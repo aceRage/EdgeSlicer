@@ -1037,6 +1037,10 @@ inline bool is_bbl_special_tool_command(int tool_number)
         std::map<unsigned int, std::set<unsigned int>> m_first_layer_phase_layers; // see set_first_layer_phase_layers()
         ExtruderColors m_extruder_colors;
         ExtruderTemps m_extruder_temps;
+        // The physical extruder each filament prints with. Empty when the printer has one extruder or the config does not say it
+        // for every filament. See set_filament_physical_extruders().
+        std::vector<int> m_filament_physical_extruders;
+        std::set<int>    m_physical_extruders; // the printer's physical extruder numbers, empty as above
         ExtruderTemps m_extruder_temps_config;
         ExtruderTemps m_extruder_temps_first_layer_config;
         bool  m_is_XL_printer = false;
@@ -1282,6 +1286,13 @@ inline bool is_bbl_special_tool_command(int tool_number)
         void process_M104(const GCodeReader::GCodeLine& line);
         // Store the nozzle temperature an M104 or M109 sets for the tool its T names
         void set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature);
+        // The same on a Bambu printer: T names a physical extruder, I a filament (H3C / P3C rack hotends).
+        void set_bambu_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature);
+        void set_bambu_current_nozzle_temperature(float temperature);
+        void set_bambu_extruder_temperature(int extruder, float temperature);
+        // Fills m_filament_physical_extruders from filament_map (1-based) and physical_extruder_map.
+        void set_filament_physical_extruders(const ConfigOptionInts* filament_map, const ConfigOptionInts* physical_extruder_map,
+                                             const ConfigOptionFloats* nozzle_diameter, size_t filaments);
 
         // Set fan speed
         void process_M106(const GCodeReader::GCodeLine& line);

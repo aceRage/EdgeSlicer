@@ -1024,6 +1024,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_result.filament_vitrification_temperature.resize(extruders_count);
     m_result.filament_costs.resize(extruders_count);
     m_extruder_temps.resize(extruders_count);
+    set_filament_physical_extruders(&config.filament_map, &config.physical_extruder_map, &config.nozzle_diameter, extruders_count);
     m_extruder_temps_config.resize(extruders_count);
     m_extruder_temps_first_layer_config.resize(extruders_count);
     m_result.nozzle_hrc = static_cast<int>(config.nozzle_hrc.getInt());
@@ -1319,6 +1320,8 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     }
 
     m_extruder_temps.resize(m_result.extruders_count);
+    set_filament_physical_extruders(config.option<ConfigOptionInts>("filament_map"), config.option<ConfigOptionInts>("physical_extruder_map"),
+                                    config.option<ConfigOptionFloats>("nozzle_diameter"), m_result.extruders_count);
 
     const ConfigOptionFloat* machine_load_filament_time = config.option<ConfigOptionFloat>("machine_load_filament_time");
     if (machine_load_filament_time != nullptr)
@@ -1557,6 +1560,8 @@ void GCodeProcessor::reset()
     for (size_t i = 0; i < MIN_EXTRUDERS_COUNT; ++i) {
         m_extruder_temps[i] = 0.0f;
     }
+    m_filament_physical_extruders.clear();
+    m_physical_extruders.clear();
     m_highest_bed_temp = 0;
 
     m_extruded_last_z = 0.0f;
@@ -2600,6 +2605,17 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     // ";VG1 E4 F.." after the T line) its time only.
     if (s_EstimateVirtualFlush && boost::starts_with(comment, "VG1 ")) {
         process_virtual_flush_move(comment);
+        return;
+    }
+    // ";VM109 S230" / ";VM104 S230" (Bambu change_filament_gcode, after its T line): the temperature the firmware gives the
+    // new filament's nozzle by itself. No other line of the filament change says it. Read as Bambu Studio does.
+    if (s_IsBBLPrinter && (boost::starts_with(comment, "VM109 ") || boost::starts_with(comment, "VM104 "))) {
+        if (const size_t pos = comment.find(" S"); pos != std::string_view::npos) {
+            const std::string_view value = comment.substr(pos + 2);
+            float                  temperature;
+            if (parse_number(value.substr(0, value.find_first_of(" \t;\r\n")), temperature))
+                set_bambu_current_nozzle_temperature(temperature);
+        }
         return;
     }
     
@@ -4178,11 +4194,14 @@ void GCodeProcessor::process_M104(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
 {
+    if (s_IsBBLPrinter) {
+        set_bambu_nozzle_temperature(line, temperature);
+        return;
+    }
     const int filament_id = static_cast<int>(m_extruder_id);
     float     tool;
-    // Bambu firmware numbers its physical extruders, so T is not read there.
     // Edge has no is_imex; IDEX printers here number T as tools, which match filaments.
-    if (s_IsBBLPrinter || !line.has_value('T', tool) ||
+    if (!line.has_value('T', tool) ||
         static_cast<int>(tool) == (m_selected_tool >= 0 ? m_selected_tool : filament_id)) {
         m_extruder_temps[filament_id] = temperature;
         return;
@@ -4194,6 +4213,71 @@ void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, 
     const size_t other_filament = filament_of_output_tool(static_cast<unsigned int>(tool));
     if (other_filament < m_extruder_temps.size())
         m_extruder_temps[other_filament] = temperature;
+}
+
+void GCodeProcessor::set_bambu_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
+{
+    float value;
+    // "M104 I<filament>" (H3C / P3C): the rack hotend that holds this filament.
+    if (line.has_value('I', value)) {
+        const int filament = static_cast<int>(std::lround(value));
+        if (filament >= 0 && static_cast<size_t>(filament) < m_extruder_temps.size())
+            m_extruder_temps[filament] = temperature;
+        return;
+    }
+    // "M104 T<physical extruder>" (H2D, H2C, X2D). The pre-heat and pre-cool lines for the idle nozzle must not count for the
+    // filament that is printing.
+    if (line.has_value('T', value)) {
+        const int extruder = static_cast<int>(std::lround(value));
+        if (m_physical_extruders.count(extruder) > 0) {
+            set_bambu_extruder_temperature(extruder, temperature);
+            return;
+        }
+    }
+    // No T, one extruder, or a config that does not say which extruder this is: the nozzle that is printing.
+    set_bambu_current_nozzle_temperature(temperature);
+}
+
+void GCodeProcessor::set_bambu_current_nozzle_temperature(float temperature)
+{
+    const size_t current = m_extruder_id;
+    m_extruder_temps[current] = temperature;
+    if (current < m_filament_physical_extruders.size())
+        set_bambu_extruder_temperature(m_filament_physical_extruders[current], temperature);
+}
+
+void GCodeProcessor::set_bambu_extruder_temperature(int extruder, float temperature)
+{
+    // The temperature is the nozzle's: every filament that prints with this extruder has it.
+    for (size_t i = 0; i < m_filament_physical_extruders.size() && i < m_extruder_temps.size(); ++i)
+        if (m_filament_physical_extruders[i] == extruder)
+            m_extruder_temps[i] = temperature;
+}
+
+void GCodeProcessor::set_filament_physical_extruders(const ConfigOptionInts* filament_map, const ConfigOptionInts* physical_extruder_map,
+                                                     const ConfigOptionFloats* nozzle_diameter, size_t filaments)
+{
+    m_filament_physical_extruders.clear();
+    m_physical_extruders.clear();
+    if (filament_map == nullptr || physical_extruder_map == nullptr || nozzle_diameter == nullptr)
+        return;
+    // An opened file without the keys has their defaults here (one entry each), which do not cover two extruders.
+    const std::vector<int> &physical  = physical_extruder_map->values;
+    const size_t            extruders = nozzle_diameter->values.size();
+    if (extruders < 2 || physical.size() != extruders)
+        return;
+    std::set<int> numbers(physical.begin(), physical.end());
+    if (numbers.size() != extruders)
+        return;
+    std::vector<int> filament_extruders;
+    for (size_t i = 0; i < filaments; ++i) {
+        const int extruder = i < filament_map->values.size() ? filament_map->values[i] : 0;
+        if (extruder < 1 || static_cast<size_t>(extruder) > extruders)
+            return;
+        filament_extruders.push_back(physical[extruder - 1]);
+    }
+    m_physical_extruders          = std::move(numbers);
+    m_filament_physical_extruders = std::move(filament_extruders);
 }
 
 void GCodeProcessor::process_M106(const GCodeReader::GCodeLine& line)

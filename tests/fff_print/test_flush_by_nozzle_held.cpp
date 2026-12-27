@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -108,7 +109,7 @@ DynamicPrintConfig machine_config(const Machine &m, size_t filaments, bool tower
 }
 
 // One 20 x 20 x 2 mm cube per filament: every layer prints every filament.
-std::string slice(Print &print, Model &model, const DynamicPrintConfig &cfg, size_t filaments)
+std::string slice(Print &print, Model &model, const DynamicPrintConfig &cfg, size_t filaments, GCodeProcessorResult *result = nullptr)
 {
     for (size_t i = 0; i < filaments; ++i) {
         TriangleMesh cube = Test::mesh(Test::TestMesh::cube_20x20x20);
@@ -127,7 +128,7 @@ std::string slice(Print &print, Model &model, const DynamicPrintConfig &cfg, siz
     print.apply(model, cfg);
     print.validate();
     print.set_status_silent();
-    return Test::gcode(print);
+    return result != nullptr ? Test::gcode(print, *result) : Test::gcode(print);
 }
 
 struct Change
@@ -1369,4 +1370,50 @@ TEST_CASE("Objects of one layer height change to each filament once per tower la
     const TowerReplay r     = check_tower_changes(print, nozzle_map_of(gcode));
     CHECK(r.changes > 0);
     CHECK(r.repeats == 0);
+}
+
+// The preview's temperatures with the real H2C profile (its change template and the injected pre-heat / pre-cool lines), of the
+// slice itself and of the exported file opened again.
+TEST_CASE("H2C: the preview shows each filament's nozzle temperature on the first layer", "[FlushByNozzleHeld][GCode][BambuTemperature]")
+{
+    DynamicPrintConfig cfg = machine_config(H2C, 2, true, "1,2");
+    // The profile has the same number of entries (one per nozzle variant) for each filament, filament 1's first.
+    for (const char *key : { "nozzle_temperature_initial_layer", "nozzle_temperature" }) {
+        std::vector<int> &values = cfg.option<ConfigOptionInts>(key, true)->values;
+        REQUIRE(values.size() >= 2);
+        REQUIRE(values.size() % 2 == 0);
+        for (size_t i = 0; i < values.size(); ++i)
+            values[i] = i < values.size() / 2 ? 225 : 215;
+    }
+    Print                print;
+    Model                model;
+    GCodeProcessorResult sliced;
+    const std::string    gcode = slice(print, model, cfg, 2, &sliced);
+    REQUIRE(gcode.find("\n;VM109 S") != std::string::npos);
+
+    const boost::filesystem::path file = Test::scratch_path();
+    const bool                    was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard              restore([&file, was_bbl_printer] {
+        GCodeProcessor::s_IsBBLPrinter = was_bbl_printer;
+        boost::system::error_code ec;
+        boost::filesystem::remove(file, ec);
+    });
+    save_string_file(file, gcode);
+    GCodeProcessor::s_IsBBLPrinter = true;
+    GCodeProcessor processor;
+    processor.process_file(file.string());
+    const GCodeProcessorResult opened = processor.extract_result();
+
+    // The outer walls of layer 1. The nozzle is pre-cooled during the last moves before a change (opened file only), so the
+    // first wall move of each filament is compared.
+    auto first_layer = [](const GCodeProcessorResult &result) {
+        std::map<int, float> first;
+        for (const GCodeProcessorResult::MoveVertex &m : result.moves)
+            if (m.type == EMoveType::Extrude && m.extrusion_role == erExternalPerimeter && m.position.z() < 0.25f)
+                first.emplace(int(m.extruder_id), m.temperature);
+        return first;
+    };
+    const std::map<int, float> expected{ { 0, 225.f }, { 1, 215.f } };
+    CHECK(first_layer(sliced) == expected);
+    CHECK(first_layer(opened) == expected);
 }
