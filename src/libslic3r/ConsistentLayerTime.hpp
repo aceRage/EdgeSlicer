@@ -64,6 +64,15 @@ inline constexpr const char *CLT_ONLY_END_TAG   = ";CLT_ONLY_END";
 // filament in use (stage 1 is single-filament only), or a target of 0 (automatic: see consistent_layer_time_auto()).
 float consistent_layer_time_effective_target(const PrintConfig &config, const std::vector<unsigned int> &filaments);
 
+// The mode is on where it cannot even out the speeds (more than one filament in use, or printing by object) but can still
+// make short layers wait. Not in spiral vase mode. The wait itself may be off: see consistent_layer_time_wait_target().
+bool consistent_layer_time_wait_only(const PrintConfig &config, const std::vector<unsigned int> &filaments);
+// There: the seconds a short layer waits up to, else 0. consistent_layer_time_target raised to the cooling floor; with
+// the automatic target (0), which needs the single-filament solver, the cooling floor itself. 0 when the wait is off or
+// nothing gives a time. Cooling slowdown, speeds and fan stay as with the mode off (consistent_layer_time_effective_target()
+// is 0 there).
+float consistent_layer_time_wait_target(const PrintConfig &config, const std::vector<unsigned int> &filaments);
+
 // PR 7: the longest slow_down_layer_time of the given filaments whose cooling slowdown is on (0 if none): the lowest
 // target the mode ever uses.
 float consistent_layer_time_cooling_floor(const PrintConfig &config, const std::vector<unsigned int> &filaments);

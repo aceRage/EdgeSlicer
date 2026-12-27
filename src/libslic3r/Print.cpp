@@ -1272,11 +1272,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_c
         "consistent_layer_time_tower_min_speed",
         // Edge (consistent layer time PR 10): chosen at slice time; they re-make the infill (below).
         "consistent_layer_time_infill_lines_max",
-        "consistent_layer_time_infill_density_max",
-        // Edge: minimum layer time pause position (G-code export only).
-        "min_layer_time_pause_park",
-        "min_layer_time_pause_park_x",
-        "min_layer_time_pause_park_y"
+        "consistent_layer_time_infill_density_max"
     };
 
     static std::unordered_set<std::string> steps_ignore;
@@ -3923,21 +3919,52 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     // Edge (consistent layer time, PR 2): say when the mode does nothing, or does it with a longer target.
     if (m_config.consistent_layer_time.value) {
-        if (consistent_layer_time_auto_refused_low_ram(m_config))
+        // The filaments as the export counts them (with the custom tool changes).
+        const std::vector<unsigned int> clt_filaments = this->extruders(true);
+        if (m_config.spiral_mode.value)
+            warn(L("Consistent layer time is off in spiral vase mode."), "consistent_layer_time");
+        else if (consistent_layer_time_wait_only(m_config, clt_filaments)) {
+            // More than one filament, or by object (owner 2026-12-26): short layers wait, the speeds stay as with the mode off.
+            const float       target    = consistent_layer_time_wait_target(m_config, clt_filaments);
+            const bool        automatic = m_config.consistent_layer_time_target.value <= 0.;
+            const std::string seconds   = float_to_string_decimal_point(target, 1);
+            if (m_config.consistent_layer_time_wait.value == cltwOff)
+                warn(L("Consistent layer time does nothing in this print: speeds are only evened out with one filament printed "
+                       "by layer, and \"Wait for the rest\" is off."),
+                     "consistent_layer_time_wait");
+            else if (target <= 0.f)
+                warn(L("Consistent layer time does nothing in this print: the automatic target only works with one filament "
+                       "printed by layer, and no filament has a minimum layer time to use instead. Set a target layer time."),
+                     "consistent_layer_time_target");
+            else {
+                if (m_config.print_sequence.value == PrintSequence::ByObject)
+                    warn(Slic3r::format(L("Consistent layer time does not even out the speeds when printing by object. Layers shorter "
+                                          "than %1% s wait beside the object instead."), seconds),
+                         "consistent_layer_time");
+                else if (m_config.consistent_layer_time_wait.value == cltwPrimeTower && this->has_wipe_tower())
+                    warn(Slic3r::format(L("Consistent layer time does not even out the speeds with more than one filament. Layers shorter "
+                                          "than %1% s wait over the prime tower instead."), seconds),
+                         "consistent_layer_time");
+                else
+                    warn(Slic3r::format(L("Consistent layer time does not even out the speeds with more than one filament. Layers shorter "
+                                          "than %1% s wait away from the print instead."), seconds),
+                         "consistent_layer_time");
+                if (automatic)
+                    warn(Slic3r::format(L("Consistent layer time: the automatic target only works with one filament printed by layer. "
+                                          "This print uses %1% s, the longest minimum layer time of its filaments. Set a target "
+                                          "layer time to use another."), seconds),
+                         "consistent_layer_time_target");
+                else if (target > m_config.consistent_layer_time_target.value + 1e-3)
+                    warn((boost::format(L("Consistent layer time uses a target of %1% s, the longest minimum layer time of the filaments "
+                                          "in use, which is longer than the target layer time.")) % seconds)
+                             .str(),
+                         "consistent_layer_time_target");
+            }
+        } else if (consistent_layer_time_auto_refused_low_ram(m_config))
             // PR 7 (design 5.2): the automatic target buffers the whole print.
             warn(L("Consistent layer time: the automatic target layer time (0) is not available in Low RAM mode, so consistent "
                    "layer time does nothing. Set a target layer time."),
                  "consistent_layer_time_target");
-        else if (m_config.spiral_mode.value)
-            warn(L("Consistent layer time is off in spiral vase mode."), "consistent_layer_time");
-        else if (m_config.print_sequence.value == PrintSequence::ByObject)
-            warn(L("Consistent layer time is off when printing by object."), "consistent_layer_time");
-        else if (this->extruders(true).size() > 1)
-            // Stage 1 (owner 2026-12-17): one filament only; the G-code is as with the mode off. With the custom tool
-            // changes, as the export counts them.
-            warn(L("Consistent layer time works with one filament for now. This print uses more than one filament, so "
-                   "consistent layer time does nothing (the G-code is as with it off)."),
-                 "consistent_layer_time");
         else {
             const float target = consistent_layer_time_effective_target(m_config, extruders);
             if (m_config.consistent_layer_time_target.value > 0. && target > m_config.consistent_layer_time_target.value + 1e-3)
@@ -4436,7 +4463,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             for (const FilamentNozzleVariant &variant : parse_filament_nozzle_variants(key_value))
                 for (const auto &kv : variant.values)
                     if (! is_filament_nozzle_variant_key(kv.first))
-                        variant_errors.push_back("\"" + kv.first + "\" is not a filament value");
+                        variant_errors.push_back(Slic3r::format(_u8L("\"%1%\" is not a filament value"), kv.first));
         if (! variant_errors.empty())
             warn(std::string(L("Some per-nozzle filament values were ignored: ")) + variant_errors.front(), "filament_nozzle_variants");
         bool shared_tool = false;

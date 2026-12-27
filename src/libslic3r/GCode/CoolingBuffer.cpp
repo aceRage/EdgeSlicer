@@ -168,7 +168,7 @@ struct CoolingLine
         // its feed rate encodes the local bead height (F_seg proportional to h_seg). Such a
         // block may only ever be slowed PROPORTIONALLY - see slow_down_to_feedrate().
         TYPE_ZAA_SCALED                = 1 << 21,
-        // Edge (min_layer_time_pause): a whole park-and-return block, from its START to its END tag.
+        // Edge (consistent layer time): a whole park-and-return block, from its START to its END tag.
         TYPE_MIN_LAYER_PAUSE           = 1 << 22,
         // Bambu Studio 02.09.02.62: M624, the start of an object the printer may skip (pre_start_fan_time).
         TYPE_OBJECT_START              = 1 << 23,
@@ -207,10 +207,13 @@ struct CoolingLine
     float   time_max;
     // If marked with the "slowdown" flag, the line has been slowed down.
     bool    slowdown;
-    // TYPE_MIN_LAYER_PAUSE: the minimum layer time in seconds.
+    // TYPE_MIN_LAYER_PAUSE: the target layer time in seconds.
     float   pause_target { 0.f };
-    // Edge (consistent layer time PR 3), TYPE_MIN_LAYER_PAUSE: 0 = the minimum layer time pause decides the block
-    // from pause_target; 1 = the mode keeps it with a wait of clt_wait seconds; 2 = the mode drops it. PR 5: 3 = it keeps
+    // Edge (consistent layer time, wait only), TYPE_MIN_LAYER_PAUSE: 0 or more = the mode's own wait on a print it cannot
+    // even out the speeds of, up to pause_target with this tolerance (clt_wait_state stays 0).
+    float   wait_tolerance { -1.f };
+    // Edge (consistent layer time PR 3), TYPE_MIN_LAYER_PAUSE: 0 = the block is decided from pause_target and the layer
+    // time; 1 = the mode keeps it with a wait of clt_wait seconds; 2 = the mode drops it. PR 5: 3 = it keeps
     // it with its DWELL line's shuttle (MinLayerTimePause::shuttle_wait_gcode()) of clt_wait seconds.
     uint8_t clt_wait_state { 0 };
     float   clt_wait { 0.f };
@@ -753,7 +756,7 @@ std::string CoolingBuffer::cool_layer(size_t layer_id, std::vector<PerExtruderAd
                                            });
     m_last_layer_paused = false;
     out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
-    // Edge (min_layer_time_pause): a paused layer is as long as it should be; speed smoothing leaves it alone.
+    // Edge (consistent layer time): a layer that waits is as long as it should be; speed smoothing leaves it alone.
     m_last_layer_slowed_down = m_last_layer_slowed_down || m_last_layer_paused;
     m_gcode.clear();
     return out;
@@ -932,6 +935,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 line.type         = CoolingLine::TYPE_MIN_LAYER_PAUSE;
                 line.line_end     = line_end - gcode.c_str();
                 line.pause_target = float(atof_decimal_point(std::string_view(sline).substr(strlen(MinLayerTimePause::START_TAG))));
+                line.wait_tolerance = MinLayerTimePause::parse_wait_tolerance(sline);
                 adjustment->lines.emplace_back(std::move(line));
                 continue;
             }
@@ -1662,7 +1666,7 @@ float CoolingBuffer::slow_down_layer(const std::string &gcode, std::vector<PerEx
                                        float(m_config.slow_down_layer_time.get_at(extruder_id)) });
     // Object filament overrides PR 4: and an object's own fan-speed or slowdown layer time (-1 without one).
     longest_threshold = std::max(longest_threshold, m_parse_obj_threshold);
-    // Edge (min_layer_time_pause): the pause's layer time is a threshold too.
+    // Edge (consistent layer time): the time a layer waits up to is a threshold too.
     for (const PerExtruderAdjustments &adj : per_extruder_adjustments)
         for (const CoolingLine &line : adj.lines)
             if (line.type & CoolingLine::TYPE_MIN_LAYER_PAUSE)
@@ -2188,9 +2192,11 @@ std::string CoolingBuffer::apply_layer_cooldown(
                     dip = MinLayerTimePause::parse_dip(dwell_line);
                 }
                 dwell = MinLayerTimePause::wait_dwell_gcode(span, dip, line->clt_wait, m_config.gcode_flavor.value);
-            } else
-                dwell = line->clt_wait_state == 2 ? std::string() :
-                                                    MinLayerTimePause::dwell_gcode(line->pause_target, layer_time);
+            } else if (line->clt_wait_state != 2)
+                dwell = line->wait_tolerance >= 0.f ?
+                            MinLayerTimePause::short_layer_wait_gcode(line->pause_target, line->wait_tolerance,
+                                                                      longest_minimum_layer_time(per_extruder_adjustments), layer_time) :
+                            MinLayerTimePause::dwell_gcode(line->pause_target, layer_time);
             if (! dwell.empty()) {
                 if (dwell_pos != std::string_view::npos) {
                     new_gcode.append(block.data(), dwell_pos);

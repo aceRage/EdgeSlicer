@@ -326,7 +326,7 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
                 // or sometimes the application crashes into wxDialogBase() destructor
                 // so we put it into an inner scope
                 MessageDialog msg_wingow(nullptr, _L("Switching the language requires application restart.\n") + "\n" + _L("Do you want to continue?"),
-                                         L("Language selection"), wxICON_QUESTION | wxOK | wxCANCEL);
+                                         _L("Language selection"), wxICON_QUESTION | wxOK | wxCANCEL);
                 if (msg_wingow.ShowModal() == wxID_CANCEL) {
                     combobox->SetSelection(m_current_language_selected);
                     return;
@@ -407,7 +407,7 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
         auto info = wxGetApp().sm_get_userinfo();
         if (info && info->is_user_login()) {
             MessageDialog msg_wingow(this, _L("Changing the region will log out your account and restart.\n") + "\n" + _L("Do you want to continue?"),
-                                     L("Region selection"), wxICON_QUESTION | wxOK | wxCANCEL);
+                                     _L("Region selection"), wxICON_QUESTION | wxOK | wxCANCEL);
 
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
@@ -418,7 +418,7 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
         } else {
             MessageDialog msg_wingow(nullptr,
                                      _L("Switching the region requires application restart.\n") + "\n" + _L("Do you want to continue?"),
-                                     L("Region selection"), wxICON_QUESTION | wxOK | wxCANCEL);
+                                     _L("Region selection"), wxICON_QUESTION | wxOK | wxCANCEL);
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
                 return;

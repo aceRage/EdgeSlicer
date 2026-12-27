@@ -283,13 +283,13 @@ bool support_set_from_json(const nlohmann::json     &j,
     };
 
     if (! j.is_object())
-        return fail("not a JSON object");
+        return fail(_u8L("not a JSON object"));
     if (j.contains("type") && j["type"].is_string() && j["type"].get<std::string>() != SUPPORT_SET_TYPE)
-        return fail("not a support set (type is \"" + j["type"].get<std::string>() + "\")");
+        return fail(Slic3r::format(_u8L("not a support set (type is \"%1%\")"), j["type"].get<std::string>()));
     if (j.contains("version") && j["version"].is_number_integer() && j["version"].get<int>() > SUPPORT_SET_VERSION)
-        return fail("written by a newer version of the application");
+        return fail(_u8L("written by a newer version of the application"));
     if (! j.contains("name") || ! j["name"].is_string() || j["name"].get<std::string>().empty())
-        return fail("no name");
+        return fail(_u8L("no name"));
 
     set = SupportSet();
     set.name = j["name"].get<std::string>();
@@ -377,7 +377,7 @@ bool SupportSetStore::load_file(const std::string &path, SupportSet &set, std::s
         boost::nowide::ifstream ifs(path);
         if (! ifs.good()) {
             if (err != nullptr)
-                *err = "cannot open " + path;
+                *err = Slic3r::format(_u8L("cannot open %1%"), path);
             return false;
         }
         std::string text((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
@@ -401,7 +401,7 @@ bool SupportSetStore::save_file(const std::string &path, const SupportSet &set, 
         boost::nowide::ofstream ofs(path, std::ios::binary | std::ios::trunc);
         if (! ofs.good()) {
             if (err != nullptr)
-                *err = "cannot write " + path;
+                *err = Slic3r::format(_u8L("cannot write %1%"), path);
             return false;
         }
         ofs << support_set_to_json_string(set) << "\n";

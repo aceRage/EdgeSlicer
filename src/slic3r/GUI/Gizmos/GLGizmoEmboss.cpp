@@ -4214,7 +4214,7 @@ bool GLGizmoEmboss::choose_font_by_wxdialog()
         wxString message = GUI::format_wxstr(
             _L("Font \"%1%\" can't be used. Please select another."),
             emboss_style.name);
-        wxString      title = "Selected font is NOT True-type.";
+        wxString      title = _L("Selected font is NOT True-type.");
         MessageDialog not_loaded_font_message(nullptr, message, title, wxOK);
         not_loaded_font_message.ShowModal();
         return choose_font_by_wxdialog();
@@ -4251,7 +4251,7 @@ bool GLGizmoEmboss::choose_true_type_file()
     wxArrayString input_files;
     wxString      fontDir      = wxEmptyString;
     wxString      selectedFile = wxEmptyString;
-    wxFileDialog  dialog(nullptr, "Choose one or more files (TTF, TTC):",
+    wxFileDialog  dialog(nullptr, _L("Choose one or more files (TTF, TTC):"),
                         fontDir, selectedFile, file_wildcards(FT_FONTS),
                         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dialog.ShowModal() == wxID_OK) AgentPicker::picked_paths(dialog, input_files);

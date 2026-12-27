@@ -21,8 +21,8 @@ static const std::unordered_map<wxString, wxString> ACCESSORY_DISPLAY_STR = {
     {"O2L_10B", L("Laser 10 W")},
     {"O2L_40B", L("Laser 40 W")},
     {"O2L_PCM", L("Cutting Module")},
-    {"O2L_ACM", "Active Cutting Module"},
-    {"O2L_UCM", "Ultrasonic Cutting Module"},
+    {"O2L_ACM", L("Active Cutting Module")},
+    {"O2L_UCM", L("Ultrasonic Cutting Module")},
 };
 
 enum FIRMWARE_STASUS
@@ -105,7 +105,7 @@ MachineInfoPanel::MachineInfoPanel(wxWindow* parent, wxWindowID id, const wxPoin
     m_staticText_ver_val->Wrap(-1);
     
 
-    m_staticText_beta_version = new wxStaticText(this, wxID_ANY, "Beta", wxDefaultPosition, wxDefaultSize, 0);
+    m_staticText_beta_version = new wxStaticText(this, wxID_ANY, _L("Beta"), wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_beta_version->SetForegroundColour("#778899");
     m_staticText_beta_version->Wrap(-1);
     m_staticText_beta_version->Hide();
@@ -811,7 +811,7 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
                     wxString result = it->second.name.substr(0, pos);
                     result.MakeUpper();
                     if (auto str_it = ACCESSORY_DISPLAY_STR.find(result); str_it != ACCESSORY_DISPLAY_STR.end())
-                        result = str_it->second;
+                        result = _(str_it->second);
                     ams_device_name = result + "-%s";
                 }
 
@@ -1457,7 +1457,7 @@ bool UpgradePanel::Show(bool show)
      m_staticText_ams_ver_val->SetForegroundColour("#262E30");
      m_staticText_ams_ver_val->Wrap(-1);
      
-     m_staticText_beta_version = new wxStaticText(this, wxID_ANY, "Beta", wxDefaultPosition, wxDefaultSize, 0);
+     m_staticText_beta_version = new wxStaticText(this, wxID_ANY, _L("Beta"), wxDefaultPosition, wxDefaultSize, 0);
      m_staticText_beta_version->SetForegroundColour("#778899");
      m_staticText_beta_version->Wrap(-1);
      m_staticText_beta_version->Hide();

@@ -1326,7 +1326,6 @@ static std::vector<std::string> s_Preset_print_options {
      "consistent_layer_time_dip", "consistent_layer_time_dip_min_wait",
      "consistent_layer_time_tower", "consistent_layer_time_tower_loops", "consistent_layer_time_tower_min_speed",
      "consistent_layer_time_infill_lines_max", "consistent_layer_time_infill_density_max",
-     "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",
      // Object filament overrides PR 1: the Process-tab (global) level. obj_override_filament is not on the Process
      // tab (there the overrides apply to every filament); it is listed so the full config always has it.
      "obj_override_filament", "obj_z_hop", "obj_z_hop_types", "obj_retract_lift_above", "obj_retract_lift_below", "obj_retraction_length",

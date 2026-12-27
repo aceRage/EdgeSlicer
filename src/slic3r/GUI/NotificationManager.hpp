@@ -188,6 +188,8 @@ enum class NotificationType
     // EdgeSlicer: a project's flushing volumes were damaged (a scrambled Bambu per-nozzle list) and were recalculated
     // from the filament colours on open (H2C flush fix PR 2). One at a time. Appended.
     FlushVolumesRepaired,
+    // EdgeSlicer: the opened project used a setting that was removed; the hyperlink shows its replacement. Appended.
+    RemovedSettingIgnored,
 };
 
 class NotificationManager

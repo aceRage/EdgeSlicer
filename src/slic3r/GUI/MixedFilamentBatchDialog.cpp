@@ -2621,7 +2621,7 @@ void MixedFilamentBatchDialog::launch_background_match()
 
         if (result.success && result.mappings.empty()) {
             result.success = false;
-            result.error_message = "No valid recipes found for any model color";
+            result.error_message = L("No valid recipes found for any model color");
             result.error_code = 1;
         }
         if (result.success) {
@@ -2669,7 +2669,7 @@ void MixedFilamentBatchDialog::handle_batch_match_result(const BatchMatchResult&
         // User cancellation is not an error — don't show the error banner.
         const bool cancelled = (result.error_code == 2);
         if (!cancelled) {
-            set_error(wxString::FromUTF8(result.error_message));
+            set_error(_(result.error_message));
         }
         // Restore the prior result ONLY when the user-facing input is unchanged since
         // that result was produced (same mode + same filament selections: manual combos for

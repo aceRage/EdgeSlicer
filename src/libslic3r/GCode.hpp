@@ -619,10 +619,9 @@ private:
         const size_t                     single_object_idx = size_t(-1),
         // BBS
         const bool                       prime_extruder = false);
-    // Edge (min_layer_time_pause): the park-and-return block that ends a layer whose pause target is `target`
-    // seconds (see GCode/MinLayerTimePause.hpp), or empty when there is nowhere to park.
-    // Edge (consistent layer time PR 3): clt_wait != cltwOff makes it the mode's wait block (cltwPrimeTower parks
-    // over the prime tower when there is one), with extra_retract mm taken and given back at the park position.
+    // Edge (consistent layer time PR 3): the park-and-return block a layer waits in for the rest of `target` seconds (see
+    // GCode/MinLayerTimePause.hpp), or empty when there is nowhere to park. clt_wait is not cltwOff; cltwPrimeTower parks
+    // over the prime tower when there is one. extra_retract mm are taken and given back at the park position.
     // Edge (consistent layer time PR 4): builds m_min_layer_pause_sites once; the point over the tower's middle the time
     // tower's wait stands at (none without a reachable tower).
     void                 ensure_min_layer_pause_sites(const Print &print);
@@ -631,9 +630,10 @@ private:
     // extrusion instead of standing (the DWELL tag line carries the span, CoolingBuffer writes the moves).
     // Edge (consistent layer time PR 8): clt_dip lets the wait carry the nozzle temperature dip (the time tower is printed
     // after it); consistent_layer_time_dip() decides whether it does.
+    // wait_tolerance >= 0: the wait of a print the mode cannot even out the speeds of (consistent_layer_time_wait_target()).
     std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false,
-                                           bool clt_dip = false);
+                                           ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle, bool clt_dip,
+                                           double wait_tolerance = -1.);
     // The nozzle temperature dip for a consistent layer time wait of this extruder (filament), or none: dip 0, a Bambu
     // Lab printer (design 8.4, v1), a calibration print, a print mode, the filament still at its first layer temperature,
     // a hotend cooling or heating rate that is missing or 0, or no room above the filament's lowest temperature.
@@ -994,7 +994,7 @@ private:
     bool                                m_last_pos_defined;
 
     std::unique_ptr<CoolingBuffer>                 m_cooling_buffer;
-    // Edge (min_layer_time_pause): park candidates' obstacles, built on the first pause of an export.
+    // Edge (consistent layer time): park candidates' obstacles, built on the first wait of an export.
     std::unique_ptr<MinLayerTimePause::Sites>      m_min_layer_pause_sites;
     // After CoolingBuffer / before FanMover. Null when mode is Off (streaming, no extra buffer).
     std::unique_ptr<LayerTimeSpeedSmoothingFilter> m_layer_time_speed_smoothing;
@@ -1005,6 +1005,8 @@ private:
     float                                          m_consistent_layer_time_target { 0.f };
     bool                                           m_consistent_layer_time_auto { false };
     float                                          m_consistent_layer_time_floor { 0.f };
+    // consistent_layer_time_wait_target(): above 0 only where the mode does not act but short layers still wait.
+    float                                          m_consistent_layer_time_wait_target { 0.f };
     // PR 7 (task B): the last layer ended with the mode's own G-code (CLT_ONLY tags), so the next layer change's retract
     // and wipe happen where that G-code left the head (over the time tower or the park spot): the mode's own too.
     bool                                           m_clt_only_tail { false };

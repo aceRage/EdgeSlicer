@@ -15129,6 +15129,24 @@ static void notify_bambu_mixed_import(NotificationManager *notifications, const 
                                      });
 }
 
+// The minimum layer time pause was replaced by consistent layer time: says so when the project used it (its values were
+// ignored), and drops what it said about the project before.
+static void notify_removed_min_layer_time_pause(NotificationManager *notifications, bool used)
+{
+    if (notifications == nullptr)
+        return;
+    notifications->close_notification_of_type(NotificationType::RemovedSettingIgnored);
+    if (!used)
+        return;
+    notifications->push_notification(NotificationType::RemovedSettingIgnored, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                     _u8L("This project uses \"Minimum layer time (pause)\". That setting was removed and is ignored. "
+                                          "Use \"Consistent layer time\" instead (Process > Speed > Layer time control)."),
+                                     _u8L("Show setting"), [](wxEvtHandler *) {
+                                         wxGetApp().sidebar().jump_to_option("consistent_layer_time", Preset::TYPE_PRINT, L"");
+                                         return true;
+                                     });
+}
+
 #ifdef SLIC3R_TEXTURE_IMPORT
 // Both callers (load_files and reload_from_disk) open the dialog only through here.
 // Returns false only when the user cancelled the import; result.skipped / fallback_to_geometry_only
@@ -15714,6 +15732,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // became EdgeSlicer mixed rows (P1, bbs_3mf.cpp) and whether its mixed color sublayer key is on.
                     if (from_bambu_studio && load_config)
                         notify_bambu_mixed_import(notification_manager.get(), config_loaded, config_substitutions.substitutions);
+                    if (load_config || config_substitutions.had_min_layer_time_pause)
+                        notify_removed_min_layer_time_pause(notification_manager.get(), config_substitutions.had_min_layer_time_pause);
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
                                                    project_presets.size() % (en_3mf_file_type == En3mfType::From_BBS) % file_version.to_string();
@@ -16099,7 +16119,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format("%1%: %2%")%it->first %it->second;
                             //
                             NotificationManager *notify_manager = q->get_notification_manager();
-                            std::string error_message = L("Invalid values found in the 3mf:");
+                            std::string error_message = _u8L("Invalid values found in the 3mf:");
                             error_message += "\n";
                             bool any_entry = false;
                             for (std::map<std::string, std::string>::iterator it=validity.begin(); it!=validity.end(); ++it) {
@@ -16124,7 +16144,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             }
                             if (any_entry && wxGetApp().app_config->get("skip_settings_mapping_warnings") != "true") {
                                 error_message += "\n";
-                                error_message += L("Please correct them in the param tabs");
+                                error_message += _u8L("Please correct them in the param tabs");
                                 notify_manager->bbl_show_3mf_warn_notification(error_message);
                             }
                         }
@@ -23221,6 +23241,8 @@ void Plater::reset_project_dirty_after_save()
     get_notification_manager()->close_notification_of_type(NotificationType::ProjectValuesReset);
     // A new project, or the repaired flushing volumes are saved: the repair notice has done its job.
     get_notification_manager()->close_notification_of_type(NotificationType::FlushVolumesRepaired);
+    // Saved without the removed setting, or a new project.
+    get_notification_manager()->close_notification_of_type(NotificationType::RemovedSettingIgnored);
 }
 void Plater::reset_project_dirty_initial_presets() { p->reset_project_dirty_initial_presets(); }
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
@@ -25675,7 +25697,7 @@ void Plater::load_gcode(const wxString& filename)
     {
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": file does not exist: " << filename;
         MessageDialog(this,
-            _L("The selected file") + ":\n" + filename + "\n" + _L("does not exist."),
+            format_wxstr(_L("The selected file:\n%1%\ndoes not exist."), filename),
             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"),
             wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
         return;
@@ -25834,9 +25856,9 @@ void Plater::load_gcode(const wxString& filename)
 
     if (p->preview->get_canvas3d()->get_gcode_layers_zs().empty()) {
         unload_file_settings();
-        MessageDialog(this, _L("The selected file") + ":\n" + filename + "\n" + _L("does not contain valid G-code."),
+        MessageDialog(this, format_wxstr(_L("The selected file:\n%1%\ndoes not contain valid G-code."), filename),
             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
-        set_project_filename(DEFAULT_PROJECT_NAME);
+        set_project_filename(_L(DEFAULT_PROJECT_NAME));
     } else {
         set_project_filename(filename);
     }
@@ -33981,7 +34003,7 @@ void Plater::apply_image_fill(const wxString &image_path)
     // correct, if coarser, result).
     const ImageFillResult res = image_fill_apply(*volume, params, model().image_assets, colors, ids);
     if (!res.ok) {
-        show_error(this, from_u8(res.error.empty() ? "The image could not be applied." : res.error));
+        show_error(this, res.error.empty() ? _L("The image could not be applied.") : _(res.error));
         return;
     }
 

@@ -2599,8 +2599,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "brim_flow_ratio"
             || opt_key == "spiral_starting_flow_ratio"
             || opt_key == "spiral_finishing_flow_ratio"
-            // Edge: read by GCode::process_layer only.
-            || opt_key == "min_layer_time_pause"
             // Edge: nothing sliced depends on it. Print::apply invalidates psWipeTower when the resolved
             // interface temperatures (Print::support_interface_temperatures) change.
             || opt_key == "support_interface_nozzle_temperature"

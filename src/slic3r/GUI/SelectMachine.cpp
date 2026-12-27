@@ -59,7 +59,7 @@ wxDEFINE_EVENT(EVT_CLEAR_IPADDRESS, wxCommandEvent);
 
 #define WRAP_GAP FromDIP(2)
 
-static wxString task_canceled_text = _L("Task canceled");
+static wxString task_canceled_text = L("Task canceled");
 
 static wxString MACHINE_BED_TYPE_STRING[BED_TYPE_COUNT] = {
     //_L("Auto"),
@@ -579,7 +579,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     auto completedimg = new wxStaticBitmap(m_panel_finish, wxID_ANY, create_scaled_bitmap("completed", m_panel_finish, 25), wxDefaultPosition, wxSize(imgsize, imgsize), 0);
     m_sizer_finish_h->Add(completedimg, 0, wxALIGN_CENTER | wxALL, FromDIP(5));
 
-    m_statictext_finish = new wxStaticText(m_panel_finish, wxID_ANY, L("send completed"), wxDefaultPosition, wxDefaultSize, 0);
+    m_statictext_finish = new wxStaticText(m_panel_finish, wxID_ANY, _L("send completed"), wxDefaultPosition, wxDefaultSize, 0);
     m_statictext_finish->Wrap(-1);
     m_statictext_finish->SetForegroundColour(wxColour(0, 150, 136));
     m_sizer_finish_h->Add(m_statictext_finish, 0, wxALIGN_CENTER | wxALL, FromDIP(5));
@@ -2600,7 +2600,7 @@ void SelectMachineDialog::on_send_print()
 
     if (m_is_canceled) {
         BOOST_LOG_TRIVIAL(info) << "print_job: m_is_canceled";
-        m_status_bar->set_status_text(task_canceled_text);
+        m_status_bar->set_status_text(_(task_canceled_text));
         return;
     }
 
@@ -2636,7 +2636,7 @@ void SelectMachineDialog::on_send_print()
 
         if (m_is_canceled || m_export_3mf_cancel) {
             BOOST_LOG_TRIVIAL(info) << "print_job: m_export_3mf_cancel or m_is_canceled";
-            m_status_bar->set_status_text(task_canceled_text);
+            m_status_bar->set_status_text(_(task_canceled_text));
             return;
         }
 
@@ -2656,7 +2656,7 @@ void SelectMachineDialog::on_send_print()
         }
         if (m_is_canceled || m_export_3mf_cancel) {
             BOOST_LOG_TRIVIAL(info) << "print_job: m_export_3mf_cancel or m_is_canceled";
-            m_status_bar->set_status_text(task_canceled_text);
+            m_status_bar->set_status_text(_(task_canceled_text));
             return;
         }
     }

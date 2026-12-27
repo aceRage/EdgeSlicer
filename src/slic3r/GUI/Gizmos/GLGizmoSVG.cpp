@@ -378,7 +378,7 @@ bool GLGizmoSVG::create_code(ModelVolumeType volume_type, const std::optional<Ve
     const ExPolygons &logo  = dialog.logo();
     CodeEmbossResult result = create_code_emboss(params, logo.empty() ? nullptr : &logo);
     if (!result.is_valid()) {
-        show_error(nullptr, result.error);
+        show_error(nullptr, _u8L(result.error));
         return false;
     }
 
@@ -2849,7 +2849,7 @@ void GLGizmoSVG::edit_code()
     const ExPolygons &new_logo = dialog.logo();
     CodeEmbossResult result = create_code_emboss(params, new_logo.empty() ? nullptr : &new_logo);
     if (!result.is_valid()) {
-        show_error(nullptr, result.error);
+        show_error(nullptr, _u8L(result.error));
         return;
     }
 

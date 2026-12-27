@@ -4861,7 +4861,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // PR 7: target 0 is the automatic target (not in Low RAM mode, which refuses it: the mode then does nothing).
         m_consistent_layer_time_auto  = Slic3r::consistent_layer_time_auto(m_config, clt_filaments);
         m_consistent_layer_time_floor = consistent_layer_time_cooling_floor(m_config, clt_filaments);
-        if (consistent_layer_time_auto_refused_low_ram(m_config))
+        // More than one filament, or by object: the mode does not act, but short layers still wait.
+        m_consistent_layer_time_wait_target = consistent_layer_time_wait_target(m_config, clt_filaments);
+        if (consistent_layer_time_auto_refused_low_ram(m_config) && !m_config.spiral_mode.value &&
+            !consistent_layer_time_wait_only(m_config, clt_filaments))
             print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                                           _(L("Consistent layer time: the automatic target layer time is not available in Low RAM mode, "
                                               "so consistent layer time does nothing. Set a target layer time.")),
@@ -4876,7 +4879,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // present as a no-op identity when this pointer is null. spiral_mode is identity
     // inside the filter (no buffer / no F rewrite).
     // Edge (consistent layer time, design D13): ignored while consistent layer time acts, which replaces it. When the
-    // mode does nothing (target 0, spiral vase, by object, more than one filament) the smoothing works as set.
+    // mode does nothing (Low RAM with target 0, spiral vase) or only waits (by object, more than one filament) the
+    // smoothing works as set; it leaves a layer that waits alone, as it does a cooled one.
     if (m_config.layer_time_speed_smoothing.value != ltssmOff && !this->consistent_layer_time_acts()) {
         m_layer_time_speed_smoothing = make_unique<LayerTimeSpeedSmoothingFilter>(m_config);
         m_layer_time_speed_smoothing->set_current_extruder(initial_extruder_id);
@@ -5880,7 +5884,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // Only a warning, so a firmware that allows it later (and the H3C) is not blocked.
         if (rack_group_mixes_nozzle_diameters(print.config(), *group_result)) {
             print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                                          L("This plate uses two nozzle diameters on the same extruder rack. H2C firmware currently refuses to change nozzle diameter during a print. Split the plate by nozzle diameter or print the objects separately."),
+                                          _(L("This plate uses two nozzle diameters on the same extruder rack. H2C firmware currently refuses to change nozzle diameter during a print. Split the plate by nozzle diameter or print the objects separately.")),
                                           PrintStateBase::SlicingRackMixedDiameter);
         }
     }
@@ -11815,7 +11819,7 @@ LayerResult GCode::process_layer(const Print& print,
     file.write(gcode);
 #endif
 
-    // Edge (min_layer_time_pause): end the layer with a park-and-return block; the CoolingBuffer, which flushes
+    // Edge (consistent layer time): end the layer with a park-and-return block; the CoolingBuffer, which flushes
     // this layer (an object layer) and knows its time after the slowdown, fills in the dwell or drops the block.
     // It goes after the layer's last extrusion and before any end-of-layer timelapse photo and the next layer's
     // layer change, so the Bambu layer-change / timelapse / tool-change sequences stay as they are. Not after
@@ -11826,9 +11830,9 @@ LayerResult GCode::process_layer(const Print& print,
     // the mode's own (CLT_ONLY tags).
     bool clt_only_open = false;
     if (object_layer != nullptr && !first_layer && !last_layer && !m_spiral_vase && m_writer.extruder() != nullptr) {
-        // Edge (consistent layer time PR 3, design D13): a layer the mode controls, with its wait on, ends with the
-        // mode's block instead (one block a layer); the CoolingBuffer fills it from the solved layer time and the
-        // target. CoolingBuffer::consistent_layer_time_controls() decides the same layers from the same layer id.
+        // Edge (consistent layer time PR 3, design D13): a layer the mode controls, with its wait on, ends with a block;
+        // the CoolingBuffer fills it from the solved layer time and the target.
+        // CoolingBuffer::consistent_layer_time_controls() decides the same layers from the same layer id.
         const ConsistentLayerTimeWait clt_wait = m_config.consistent_layer_time_wait.value;
         // The export's target (already raised to the filament's minimum layer time; 0 on a multi-filament print).
         // PR 7: with the automatic target the block carries the cooling floor (it is decided by the CoolingBuffer, which
@@ -11861,14 +11865,13 @@ LayerResult GCode::process_layer(const Print& print,
                                                       std::max(0., m_config.consistent_layer_time_wait_retract.value),
                                                       deferred_time_tower >= 0 && print.wipe_tower_type() == WipeTowerType::Type2,
                                                       deferred_time_tower >= 0);
-        } else {
-            double pause_target = 0.;
-            for (const LayerToPrint &l : layers)
-                if (l.object_layer != nullptr)
-                    for (const LayerRegion *layerm : l.object_layer->regions())
-                        pause_target = std::max(pause_target, layerm->region().config().min_layer_time_pause.value);
-            if (pause_target > 0.)
-                gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, pause_target);
+        } else if (m_consistent_layer_time_wait_target > 0.f &&
+                   layer.id() + 1 >= size_t(std::max(1, m_config.consistent_layer_time_start_layer.value))) {
+            // Edge (consistent layer time, wait only): more than one filament, or by object. The layer is cooled as with the
+            // mode off, then waits for the rest. No time tower, no shuttle, no temperature dip.
+            gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, m_consistent_layer_time_wait_target, clt_wait,
+                                                      std::max(0., m_config.consistent_layer_time_wait_retract.value), false, false,
+                                                      std::max(0., m_config.consistent_layer_time_tolerance.value));
         }
     }
 
@@ -11973,8 +11976,7 @@ LayerResult GCode::process_layer(const Print& print,
     return result;
 }
 
-// Edge (min_layer_time_pause): see GCode/MinLayerTimePause.hpp.
-// Edge (min_layer_time_pause): the bed, the objects' footprints and the tower, built once for the export.
+// Edge (consistent layer time): the bed, the objects' footprints and the tower, built once for the export.
 void GCode::ensure_min_layer_pause_sites(const Print &print)
 {
     if (m_min_layer_pause_sites)
@@ -11997,6 +11999,19 @@ void GCode::ensure_min_layer_pause_sites(const Print &print)
     for (const PrintObject *object : print.objects())
         for (const PrintInstance &instance : object->instances())
             sites->objects.emplace_back(footprint(instance));
+    // Per-object prime towers (by object): the outlines are in bed coordinates with the plate origin, as the footprints.
+    if (print.object_tower_mode()) {
+        const ObjectTowerPlan plan  = print.plan_object_towers();
+        size_t                index = 0;
+        for (const PrintObject *object : print.objects())
+            for (const PrintInstance &instance : object->instances()) {
+                if (const ObjectTowerPlacement *tower = plan.find(&instance); tower != nullptr && tower->placed && !tower->outline.empty()) {
+                    const BoundingBox box = tower->outline.bounding_box();
+                    sites->object_towers.emplace_back(index, BoundingBoxf(unscale(box.min) - offset, unscale(box.max) - offset));
+                }
+                ++index;
+            }
+    }
     if (print.has_wipe_tower()) {
         const WipeTowerData &wtd   = print.wipe_tower_data();
         const double         depth = wtd.depth;
@@ -12049,33 +12064,40 @@ std::optional<MinLayerTimePause::Dip> GCode::consistent_layer_time_dip(const Pri
 }
 
 std::string GCode::min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                              ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle, bool clt_dip)
+                                              ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle, bool clt_dip,
+                                              double wait_tolerance)
 {
     // World (model) coordinates minus the plate origin are the bed coordinates the G-code is written in.
     const Vec2f offset_f = m_writer.get_xy_offset();
     const Vec2d offset(offset_f.x(), offset_f.y());
-    auto footprint = [&offset](const PrintInstance &instance) {
-        const BoundingBoxf3 bb = const_cast<PrintInstance &>(instance).get_bounding_box();
-        return BoundingBoxf(Vec2d(bb.min.x(), bb.min.y()) - offset, Vec2d(bb.max.x(), bb.max.y()) - offset);
-    };
 
     this->ensure_min_layer_pause_sites(print);
 
-    // Printing by object: the footprint of the copy printed now.
-    std::optional<BoundingBoxf> current_object;
+    // Printing by object: the copy printed now, as an index in the sites' objects.
+    size_t current_site = size_t(-1);
     if (single_object_idx != size_t(-1) && !layers.empty()) {
         const PrintObject *object = layers.front().original_object != nullptr ? layers.front().original_object : layers.front().object();
-        if (object != nullptr && single_object_idx < object->instances().size())
-            current_object = footprint(object->instances()[single_object_idx]);
+        if (object != nullptr && single_object_idx < object->instances().size()) {
+            size_t index = 0;
+            for (const PrintObject *o : print.objects()) {
+                if (o == object)
+                    current_site = index + single_object_idx;
+                index += o->instances().size();
+            }
+        }
     }
 
     const Vec3d &pos  = m_writer.get_position();
     const Vec2d  from = Vec2d(pos.x(), pos.y()) - offset;
     const auto reachable = [this](const Vec2d &p) { return m_writer.can_reach(p); };
-    // Consistent layer time "over the prime tower": above the middle of the tower; without one (or out of reach),
-    // where the pause would park.
+    // Over the prime tower: above the middle of the tower; without one (or out of reach), away from the print.
+    // By object: beside the copy printed now, with room for the head next to the finished ones.
+    const bool           by_object = current_site != size_t(-1);
     std::optional<Vec2d> park;
-    if (clt_wait == cltwPrimeTower && !current_object)
+    if (by_object)
+        park = MinLayerTimePause::wait_point_beside(*m_min_layer_pause_sites, current_site, sequential_clearance_radius(print.config()), from,
+                                                    reachable);
+    else if (clt_wait == cltwPrimeTower)
         park = MinLayerTimePause::tower_wait_point(*m_min_layer_pause_sites, reachable);
     // Edge (consistent layer time PR 5, D10): over a Type 2 time tower the wait travels slowly from the tower's middle
     // towards +X and back, no farther than 1 mm inside the tower body's inscribed circle (any tower rotation; a rib
@@ -12096,12 +12118,10 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
             dwell_args = args;
         }
     }
-    if (!park)
-        park = MinLayerTimePause::park_point(*m_min_layer_pause_sites, m_config.min_layer_time_pause_park.value,
-                                             Vec2d(m_config.min_layer_time_pause_park_x.value, m_config.min_layer_time_pause_park_y.value),
-                                             from, current_object ? &*current_object : nullptr, reachable);
+    if (!park && !by_object)
+        park = MinLayerTimePause::park_point(*m_min_layer_pause_sites, from, reachable);
     if (!park) {
-        BOOST_LOG_TRIVIAL(warning) << "Minimum layer time pause: no free spot to park at Z " << pos.z();
+        BOOST_LOG_TRIVIAL(warning) << "Consistent layer time: no free spot to wait at Z " << pos.z();
         return {};
     }
 
@@ -12115,13 +12135,16 @@ std::string GCode::min_layer_time_pause_block(const Print &print, const std::vec
     // The object's end label goes before the pause, so excluding the object never skips it.
     m_writer.add_object_change_labels(out);
     char buf[96];
-    sprintf(buf, "%s %.3f\n", MinLayerTimePause::START_TAG, target);
+    if (wait_tolerance >= 0.)
+        std::snprintf(buf, sizeof(buf), "%s %.3f%s%.3f\n", MinLayerTimePause::START_TAG, target, MinLayerTimePause::WAIT_ARG, wait_tolerance);
+    else
+        std::snprintf(buf, sizeof(buf), "%s %.3f\n", MinLayerTimePause::START_TAG, target);
     out += buf;
     out += there;
     out += MinLayerTimePause::DWELL_TAG;
     out += dwell_args;
     // Edge (consistent layer time PR 8): the nozzle temperature dip; the CoolingBuffer uses it when the wait is long enough.
-    if (clt_dip && clt_wait != cltwOff)
+    if (clt_dip)
         if (const std::optional<MinLayerTimePause::Dip> dip = this->consistent_layer_time_dip(print, extruder_id); dip)
             out += MinLayerTimePause::dip_args(*dip);
     out += "\n";

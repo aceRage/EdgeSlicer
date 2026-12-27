@@ -99,6 +99,13 @@ if (Python3_Interpreter_FOUND)
                      ${PROJECT_SOURCE_DIR}/scripts/check_preset_name_clashes.py
                      -p ${PROJECT_SOURCE_DIR}/resources/profiles)
     set_tests_properties(profile_names PROPERTIES LABELS "profile")
+
+    # Every source file with a text in L(), _L(), _u8L() ... has to be in localization/i18n/list.txt (or, with a
+    # reason, in list_excluded.txt): the texts of a file that is in neither stay English in every language, and nothing
+    # else says so. GitHub Actions runs the same script (check_translation_sources.yml).
+    add_test(NAME i18n_source_list
+             COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/i18n_catalog.py check)
+    set_tests_properties(i18n_source_list PROPERTIES LABELS "i18n")
 else()
-    message(STATUS "Python3 interpreter not found - skipping the profile tests")
+    message(STATUS "Python3 interpreter not found - skipping the profile and translation tests")
 endif()

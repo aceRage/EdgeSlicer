@@ -7438,7 +7438,7 @@ void ObjectList::bake_fins()
         const FinBakeResult planned = plan_fin_bake(*po, FinBakeOptions{});
         if (!planned.error.empty()) {
             wxGetApp().notification_manager()->push_plater_warning_notification(
-                (boost::format(_u8L("Could not bake the fins of \"%1%\": %2%.")) % name % planned.error).str());
+                (boost::format(_u8L("Could not bake the fins of \"%1%\": %2%.")) % name % _u8L(planned.error)).str());
             return;
         }
         ExPolygons part, fins;
