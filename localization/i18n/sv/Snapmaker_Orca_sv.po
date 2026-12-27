@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 17:29-0600\n"
+"POT-Creation-Date: 2026-12-26 21:14-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -12066,20 +12066,6 @@ msgstr ""
 msgid "Mirror Object"
 msgstr "Spegelvänd Objektet"
 
-#. TRN %1% is the plate number.
-#, boost-format
-msgid ""
-"The prime tower on plate %1% no longer fits where it was placed. There is no "
-"free space left on the plate for it, so it was moved onto an object."
-msgstr ""
-
-#. TRN %1% is the plate number.
-#, boost-format
-msgid ""
-"The prime tower on plate %1% no longer fits where it was placed, so it was "
-"moved to free space on the plate."
-msgstr ""
-
 msgid "Tool Move"
 msgstr "Verktygs Förflyttning"
 
@@ -14109,6 +14095,9 @@ msgstr "Modellfil nedladdad."
 msgid "Serious warning:"
 msgstr "Allvarlig varning:"
 
+msgid "Eject"
+msgstr ""
+
 msgid " (Repair)"
 msgstr " (Reparera)"
 
@@ -14322,6 +14311,20 @@ msgstr ""
 #, boost-format
 msgid " plate %1%:"
 msgstr " platta %1%:"
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"The prime tower on plate %1% no longer fits where it was placed. There is no "
+"free space left on the plate for it, so it was moved onto an object."
+msgstr ""
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"The prime tower on plate %1% no longer fits where it was placed, so it was "
+"moved to free space on the plate."
+msgstr ""
 
 msgid "Left nozzle"
 msgstr ""
@@ -21241,6 +21244,103 @@ msgstr ""
 msgid "Open G-code file:"
 msgstr "Öppna G-kod fil:"
 
+msgid "Greyed out: it does nothing in spiral vase mode."
+msgstr ""
+
+msgid "Greyed out: it does nothing when printing by object."
+msgstr ""
+
+msgid "Greyed out: it needs a \"Target layer time\" above 0."
+msgstr ""
+
+msgid "Greyed out: there is no sparse infill."
+msgstr ""
+
+msgid "Greyed out: the sparse infill is already solid."
+msgstr ""
+
+msgid "Greyed out: it does not work with \"Infill combination\"."
+msgstr ""
+
+msgid "Greyed out: it does not work with \"Adaptive density\"."
+msgstr ""
+
+#, boost-format
+msgid "Greyed out: %1% can't change density per layer."
+msgstr ""
+
+#, boost-format
+msgid "Greyed out: %1% takes no extra lines."
+msgstr ""
+
+msgid ""
+"Greyed out: the density can't change per layer with a rotation template."
+msgstr ""
+
+msgid "Short layers get no extra infill: the object has no sparse infill."
+msgstr ""
+
+msgid "Short layers get no extra infill: the sparse infill is already solid."
+msgstr ""
+
+msgid ""
+"Short layers get no extra infill with \"Infill combination\" on. Turn it off "
+"to use the extra infill."
+msgstr ""
+
+msgid ""
+"Short layers get no extra infill with \"Adaptive density\" on. Turn it off "
+"to use the extra infill."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% with a rotation template can't change density per layer. Raise \"Up to "
+"this many infill lines\" instead."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% can't change density per layer. Raise \"Up to this many infill lines\" "
+"instead."
+msgstr ""
+
+#, boost-format
+msgid "%1% takes no extra lines. Raise \"Up to this infill density\" instead."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% with a rotation template takes neither extra lines nor a higher density. "
+"Remove the template for density, or use Cross Hatch for lines."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% takes neither extra lines nor a higher density. Use Cross Hatch for "
+"lines, or Rectilinear without the rotation template for both."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% takes neither extra lines nor a higher density. Use Cross Hatch for "
+"lines, or Rectilinear for both."
+msgstr ""
+
+msgid ""
+"Short layers get no extra infill with the automatic target layer time. Set "
+"\"Target layer time\" above 0."
+msgstr ""
+
+msgid ""
+"Short layers get extra infill only with one object on the plate for now."
+msgstr ""
+
+msgid ""
+"Short layers get no extra infill: every part of the object needs the same "
+"sparse infill pattern, density, lines and rotation template."
+msgstr ""
+
 msgid ""
 "One object has empty initial layer and can't be printed. Please Cut the "
 "bottom or enable supports."
@@ -28119,6 +28219,33 @@ msgid ""
 "The tower's loops are never slowed down below this speed; the wait covers "
 "the rest. On printers with the Orca-style prime tower the travel of the wait "
 "over the tower is no faster either."
+msgstr ""
+
+msgid "Up to this many infill lines"
+msgstr ""
+
+msgid ""
+"On layers that print faster than the target layer time, print each sparse "
+"infill line as up to this many lines side by side, on the same centres as "
+"the other layers, so the layer takes longer and the tower or the wait has "
+"less time to fill. The lines never stack differently from layer to layer, "
+"but a layer with more infill lines is stronger and heavier. 1 or the "
+"infill's own \"Fill Multiline\" = off. Needs a target layer time above 0 and "
+"one object on the plate; works with the Grid, Rectilinear, Aligned "
+"Rectilinear, Cubic, Tri-hexagon, Honeycomb, Gyroid, TPMS and Cross Hatch "
+"patterns."
+msgstr ""
+
+msgid "Up to this infill density"
+msgstr ""
+
+msgid ""
+"On layers that are still short of the target layer time after the extra "
+"infill lines, raise the sparse infill density up to this value, by at most 5 "
+"percentage points from one layer to the next. Only for the Rectilinear and "
+"Line patterns without a rotation template, whose lines cross the layer "
+"below, so a change of density does not break how the lines stack. 0 or the "
+"infill's own density = off."
 msgstr ""
 
 msgid "Minimum layer time (pause)"

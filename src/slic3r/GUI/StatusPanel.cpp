@@ -3495,17 +3495,17 @@ void StatusPanel::update_subtask(MachineObject *obj)
             bool show_percent = true;
 
             if (obj->is_in_prepare()) {
-                prepare_text = wxString::Format(_L("Downloading..."));
+                prepare_text = _L("Downloading...");
             }
             else if (obj->print_status == "SLICING") {
                 if (obj->queue_number <= 0) {
-                    prepare_text = wxString::Format(_L("Cloud Slicing..."));
+                    prepare_text = _L("Cloud Slicing...");
                 } else {
                     prepare_text = wxString::Format(_L("In Cloud Slicing Queue, there are %s tasks ahead."), std::to_string(obj->queue_number));
                     show_percent = false;
                 }
             } else
-                prepare_text = wxString::Format(_L("Downloading..."));
+                prepare_text = _L("Downloading...");
 
             if (obj->gcode_file_prepare_percent >= 0 && obj->gcode_file_prepare_percent <= 100 && show_percent)
                 prepare_text += wxString::Format("(%d%%)", obj->gcode_file_prepare_percent);

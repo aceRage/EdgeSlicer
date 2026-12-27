@@ -647,7 +647,7 @@ void MediaPlayCtrl::ToggleStream()
             if (m != m_machine) return;
             if (url.empty() || !boost::algorithm::starts_with(url, "bambu:///")) {
                 MessageDialog(this->GetParent(), wxString::Format(_L("Virtual camera initialize failed (%s)!"), url.empty() ? _L("Network unreachable") : from_u8(url)), _L("Information"),
-                              wxICON_INFORMATION)
+                              wxOK | wxICON_INFORMATION)
                     .ShowModal();
                 return;
             }

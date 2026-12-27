@@ -2807,7 +2807,7 @@ void GUI_App::init_networking_callbacks()
                                     if (msg == "5") {
                                         obj->set_access_code("");
                                         obj->erase_user_access_code();
-                                        text = wxString::Format(_L("Incorrect password"));
+                                        text = _L("Incorrect password");
                                         wxGetApp().show_dialog(text);
                                     } else {
                                         text = wxString::Format(_L("Connect %s failed! [SN:%s, code=%s]"), from_u8(obj->dev_name), obj->dev_id, msg);

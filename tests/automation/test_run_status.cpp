@@ -124,6 +124,21 @@ TEST_CASE("a plate the validation refused reports that error", "[Operations]")
     CHECK(results[0].error == "Layer height cannot exceed nozzle diameter");
 }
 
+// Edge (mcp gaps PR-17)
+TEST_CASE("a failed plate's error comes with what it points at", "[Operations]")
+{
+    SliceRunRecord failed = plate_run(11, 0, "Empty first layer");
+    failed.target.objects = {42};
+    auto results = classify_plates({0}, {{0, false, false}}, {failed});
+    CHECK(results[0].target.objects == std::vector<std::size_t>{42});
+    // Known before any run: the plate's own check.
+    results = classify_plates({0}, {{0, false, false, "Too wide", {{7}, 0, "line_width"}}}, {});
+    CHECK(results[0].target.objects == std::vector<std::size_t>{7});
+    CHECK(results[0].target.setting == "line_width");
+    // An error that names nothing.
+    CHECK(classify_plates({0}, {{0, false, false}}, {plate_run(11, 0, "Disk full")})[0].target.empty());
+}
+
 TEST_CASE("a slice stays pending until it was seen running or the grace period passed", "[Operations]")
 {
     SliceTicketState t = ticket(5, 10, 1);

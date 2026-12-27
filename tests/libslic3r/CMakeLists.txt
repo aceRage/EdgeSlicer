@@ -249,6 +249,7 @@ add_executable(${_TEST_NAME}_tests
 	test_generic_filament_dupes.cpp
 	test_filament_id_inheritance.cpp
 	test_agent_test_mode_hosts.cpp
+	test_printer_identity_keys.cpp
 	test_filament_switch_variant.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp
@@ -329,6 +330,7 @@ add_executable(${_TEST_NAME}_tests
     test_texture_displacement_edge.cpp
     test_layer_time_spread.cpp
     test_consistent_layer_time.cpp
+    test_consistent_layer_time_infill.cpp
     ../libnest2d/printer_parts.cpp
 	)
 

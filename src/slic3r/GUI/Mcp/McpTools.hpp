@@ -8,6 +8,7 @@
 
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/Mcp/ProblemText.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -108,6 +109,9 @@ const GCodeProcessorResult* plate_gcode(Plater& plater, int plate);
 // The pauses, custom G-code and filament changes of a plate's layers, as plate_list and layer_command give them
 // (PreviewTools.cpp). UI thread.
 nlohmann::json layer_commands_json(Plater& plater, int plate);
+// Finds an object (and one of its instances) by ObjectID::id, as object_list counts them. For the call it is made in only.
+// UI thread.
+ObjectLookup object_lookup(Plater& plater);
 // The selected printer, process and filament presets and which have unsaved edits, as preset_select replies them
 // (`selection`), with `external`: the types whose selected preset came from a project file rather than the data
 // folder's presets. UI thread.

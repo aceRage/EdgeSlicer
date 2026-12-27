@@ -5902,12 +5902,12 @@ bool ObjectList::check_last_selection(wxString& msg_str)
                                    m_selection_mode & smVolume   ? _(L("Part")) : _(L("Layer"));
 
         if (m_selection_mode == smInstance) {
-            msg_str = wxString::Format(_(L("Selection conflicts")) + "\n\n" +
-                _(L("If the first selected item is an object, the second should also be an object.")) + "\n");
+            msg_str = _(L("Selection conflicts")) + "\n\n" +
+                _(L("If the first selected item is an object, the second should also be an object.")) + "\n";
         }
         else {
-            msg_str = wxString::Format(_(L("Selection conflicts")) + "\n\n" +
-                _(L("If the first selected item is a part, the second should be a part in the same object.")) + "\n");
+            msg_str = _(L("Selection conflicts")) + "\n\n" +
+                _(L("If the first selected item is a part, the second should be a part in the same object.")) + "\n";
         }
 
         // Unselect last selected item, if selection is without SHIFT

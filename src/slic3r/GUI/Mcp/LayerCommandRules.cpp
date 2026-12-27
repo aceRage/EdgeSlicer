@@ -28,8 +28,8 @@ LayerCommandRefusal check_gcode(const LayerCommand& command)
     if (command.gcode.empty())
         return refuse("invalid_argument", "custom_gcode needs `gcode`");
     if (command.gcode.size() > kLayerGcodeMax)
-        return refuse("invalid_argument", "`gcode` is longer than the slider's box takes (" + std::to_string(kLayerGcodeMax) + " bytes)");
-    // What the box cannot hold: its text ends at a zero byte.
+        return refuse("invalid_argument", "`gcode` is longer than layer_command takes (" + std::to_string(kLayerGcodeMax) + " bytes)");
+    // What the slider's box cannot show: its text ends at a zero byte.
     if (command.gcode.find('\0') != std::string::npos)
         return refuse("invalid_argument", "`gcode` holds a zero byte");
     return {};

@@ -40,8 +40,9 @@ struct LayerCommandRefusal
     explicit operator bool() const { return !code.empty(); }
 };
 
-// The most the slider's "Custom G-code" box holds (its buffer less the end).
-inline constexpr std::size_t kLayerGcodeMax = 1023;
+// The most G-code layer_command puts at a layer, in bytes. The slider's own "Custom G-code" box has no limit, and a project
+// may hold more: this only bounds what a call can add.
+inline constexpr std::size_t kLayerGcodeMax = 65536;
 
 // Codes: invalid_argument, menu_disabled, by_object, no_template, one_filament, several_filaments, no_such_filament,
 // already_there, nothing_there, wrong_type, unsupported.

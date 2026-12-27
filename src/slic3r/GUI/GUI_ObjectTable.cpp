@@ -1079,7 +1079,7 @@ void ObjectGrid::paste_data( wxTextDataObject& text_data )
     if ((src_row_cnt == 1) && (src_col_cnt == 1))
     {
         if ((dst_col_cnt != 1) || (dst_left_col != src_left_col)) {
-            wxLogWarning(_L("one cell can only be copied to one or multiple cells in the same column"));
+            wxLogWarning("%s", _L("one cell can only be copied to one or multiple cells in the same column"));
         }
         else {
 			split(buf, string_array);
@@ -1099,9 +1099,9 @@ void ObjectGrid::paste_data( wxTextDataObject& text_data )
 		
     }
     else {
-        wxLogWarning(_L("Copying multiple cells is not supported."));
+        wxLogWarning("%s", _L("Copying multiple cells is not supported."));
         /*if ((src_col_cnt != 1) || (dst_left_col != src_left_col))
-            wxLogWarning(_L("Copying multiple columns is not supported."));
+            wxLogWarning("%s", _L("Copying multiple columns is not supported."));
         else {
             split(buf, string_array);
             int count = string_array.GetCount();
