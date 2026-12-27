@@ -44903,7 +44903,7 @@ msgstr ""
 
 #, boost-format
 msgid "(%1% parts)"
-msgstr "(частин: %1%)"
+msgstr "(%1% шт.)"
 
 msgid "Even parts"
 msgstr "Рівні частини"

@@ -40664,7 +40664,7 @@ msgstr ""
 
 #, boost-format
 msgid "(%1% parts)"
-msgstr "（%1% 个零件）"
+msgstr "(%1% 个)"
 
 msgid "Even parts"
 msgstr "零件均分"

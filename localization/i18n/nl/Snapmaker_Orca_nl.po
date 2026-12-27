@@ -45524,7 +45524,7 @@ msgstr ""
 
 #, boost-format
 msgid "(%1% parts)"
-msgstr "(%1% onderdelen)"
+msgstr "(%1% delen)"
 
 msgid "Even parts"
 msgstr "Gelijke delen"

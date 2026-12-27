@@ -44195,7 +44195,7 @@ msgstr ""
 
 #, boost-format
 msgid "(%1% parts)"
-msgstr "(počet dílů: %1%)"
+msgstr "(dílů: %1%)"
 
 msgid "Even parts"
 msgstr "Stejné díly"

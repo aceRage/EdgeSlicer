@@ -43453,7 +43453,7 @@ msgstr ""
 
 #, boost-format
 msgid "(%1% parts)"
-msgstr "（%1%個のパーツ）"
+msgstr "(%1%個)"
 
 msgid "Even parts"
 msgstr "均等なパーツ"
