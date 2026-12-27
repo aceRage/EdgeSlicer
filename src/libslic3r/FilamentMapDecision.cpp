@@ -11,6 +11,7 @@
 #include "MultiNozzleUtils.hpp"
 #include "Print.hpp"
 #include "Slicing.hpp"
+#include "ToolSlots.hpp"
 #include "GCode/ToolOrdering.hpp"
 
 #include <algorithm>
@@ -33,7 +34,8 @@ constexpr double TREE_SPREAD = 5.;
 // Colour paint reaches a little past the painted triangles in Z (the shells under a painted top), mm.
 constexpr double PAINT_Z_MARGIN = 0.4;
 // The window waits for the map: the work of the first search for it (ClusteringBudget::max_work, about a nanosecond a step).
-// The searches after it get less, so that all four a decision can need stay within about half a second.
+// The searches after it get less, so that all four a decision can need stay within about half a second. Two sizes on the rack
+// beside a rack pin add up to two shorter ones for each size, about a tenth of a second together.
 constexpr int64_t SEARCH_WORK = 150'000'000;
 
 // Something printed with the same filaments over a range of heights.
@@ -627,8 +629,49 @@ std::vector<int> decide_filament_map(Print &print, const PrintConfig &config, Fi
     std::vector<std::set<int>> limits = with_tower(use.out_of_reach, map_on_both_nozzles(used, filament_count));
     std::vector<int>           map    = map_for(limits, SEARCH_WORK);
     // The tower for that map can be another size.
-    if (const std::vector<std::set<int>> again = with_tower(limits, map); again != limits)
-        map = map_for(again, SEARCH_WORK / 2);
+    if (std::vector<std::set<int>> again = with_tower(limits, map); again != limits) {
+        map    = map_for(again, SEARCH_WORK / 2);
+        limits = std::move(again);
+    }
+
+    // The grouping knows nothing of nozzle sizes. A filament pinned to a size both nozzles have can be put on the rack beside
+    // filaments of another size, which the printer refuses: look for a map with one size on the rack.
+    const auto rack_sizes = [&](const std::vector<int> &m, size_t e) {
+        std::vector<double> sizes;
+        for (const auto &[filament, size] : rack_sizes_on_extruder(config, used, m, e))
+            if (std::none_of(sizes.begin(), sizes.end(), [size = size](double d) { return same_nozzle_diameter(d, size); }))
+                sizes.push_back(size);
+        return sizes;
+    };
+    const auto unreached_support = [&use](std::vector<int> m) {
+        for (int &nozzle : m)
+            --nozzle;
+        return std::count_if(use.supports.begin(), use.supports.end(), [&m](const ReachDemand &demand) { return !demand.met(m); });
+    };
+    if (has_used_rack_pins(config, used))
+        for (size_t e = 0; e < limits.size(); ++e) {
+            const std::vector<double> sizes = rack_sizes(map, e);
+            if (sizes.size() < 2)
+                continue;
+            for (const double size : sizes) {
+                std::vector<std::set<int>> one_size = limits;
+                for (const auto &[filament, other] : rack_sizes_on_extruder(config, used, std::vector<int>(filament_count, int(e) + 1), e))
+                    if (!same_nozzle_diameter(size, other))
+                        one_size[e].insert(int(filament));
+                // Only filaments the other nozzle can take: a limit on both would undo the one its walls set.
+                if (std::any_of(one_size[e].begin(), one_size[e].end(), [&](int f) { return limits[e].count(f) == 0 && limits[1 - e].count(f) != 0; }))
+                    continue;
+                try {
+                    const std::vector<int> other = map_for(one_size, SEARCH_WORK / 2);
+                    if (rack_sizes(other, e).size() < 2 && unreached_support(other) <= unreached_support(map)) {
+                        map = other;
+                        break;
+                    }
+                } catch (const Slic3r::SlicingError &) {
+                    // A pin holds one of them on the rack.
+                }
+            }
+        }
 
     std::string text;
     for (const int nozzle : map)
