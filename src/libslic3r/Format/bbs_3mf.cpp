@@ -8247,7 +8247,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         if (!m_skip_static && m_save_gcode) {
             for (int i = 0; i < plate_data_list.size(); i++) {
                 PlateData *plate_data = plate_data_list[i];
-                if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid && boost::filesystem::exists(plate_data->gcode_file)) {
+                if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid) {
+                    // The G-code is a temporary file: a sliced file that lacks it must not pass for a good one.
+                    if (!boost::filesystem::exists(plate_data->gcode_file)) {
+                        add_error("The G-code file of plate " + std::to_string(plate_data->plate_index + 1) + " is missing: " + plate_data->gcode_file);
+                        return false;
+                    }
                     if (!bbl_calc_md5(plate_data->gcode_file, plate_data->gcode_file_md5)) {
                         BOOST_LOG_TRIVIAL(error)
                             << __FUNCTION__ << ":" << __LINE__
@@ -11088,7 +11093,8 @@ bool _BBS_3MF_Exporter::_add_gcode_file_to_archive(mz_zip_archive& archive, cons
         }
 
         PlateData* plate_data = plate_data_list[i];
-        if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid && boost::filesystem::exists(plate_data->gcode_file)) {
+        // A file that is missing fails the export below.
+        if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid) {
             plate_data_list2.push_back(plate_data);
         }
     }

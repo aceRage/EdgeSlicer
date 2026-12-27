@@ -283,8 +283,10 @@ std::map<std::string, std::string> read_zip_entries(const std::string &zip_path)
     return out;
 }
 
-// Packs one sliced plate into a .gcode.3mf exactly like Plater::export_3mf does for Export plate sliced file.
-void pack_gcode_3mf(const std::string &out_path, const std::string &gcode_file)
+// Packs sliced plates into a .gcode.3mf like Plater::export_3mf does for Export (all) plate sliced file. An empty name is
+// a plate that is not sliced. False with the exporter's text in `error` if the file was not written.
+bool store_gcode_3mf(const std::string &out_path, const std::vector<std::string> &gcode_files, std::string &error,
+                     SaveStrategy extra = SaveStrategy::WithGcode | SaveStrategy::SkipModel)
 {
     boost::filesystem::create_directories(edge_test::snorca_tests_dir());
     Slic3r::set_temporary_dir((edge_test::snorca_tests_dir()).string());
@@ -297,21 +299,30 @@ void pack_gcode_3mf(const std::string &out_path, const std::string &gcode_file)
     object->ensure_on_bed();
 
     DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
-    PlateData         *plate = new PlateData();
-    plate->plate_index      = 0;
-    plate->is_sliced_valid  = true;
-    plate->gcode_file       = gcode_file;
-    plate->objects_and_instances.emplace_back(0, 0);
-
-    StoreParams sp;
+    StoreParams        sp;
+    for (size_t i = 0; i < gcode_files.size(); ++i) {
+        PlateData *plate       = new PlateData();
+        plate->plate_index     = int(i);
+        plate->is_sliced_valid = !gcode_files[i].empty();
+        plate->gcode_file      = gcode_files[i];
+        if (i == 0)
+            plate->objects_and_instances.emplace_back(0, 0);
+        sp.plate_data_list.push_back(plate);
+    }
     sp.path            = out_path.c_str();
     sp.model           = &model;
     sp.config          = &cfg;
-    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::WithGcode |
-                         SaveStrategy::SkipModel;
-    sp.plate_data_list.push_back(plate);
-    REQUIRE(store_bbs_3mf(sp));
+    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SplitModel | extra;
+    const bool stored  = store_bbs_3mf(sp);
+    error              = sp.error;
     release_PlateData_list(sp.plate_data_list);
+    return stored;
+}
+
+void pack_gcode_3mf(const std::string &out_path, const std::string &gcode_file)
+{
+    std::string error;
+    REQUIRE(store_gcode_3mf(out_path, { gcode_file }, error));
 }
 
 } // namespace
@@ -388,4 +399,45 @@ TEST_CASE("A failing script aborts before a .gcode.3mf is written", "[PostProces
     CHECK_FALSE(boost::filesystem::exists(out_3mf));
     CHECK(tmp.empty());
     CHECK(path == raw);
+}
+
+TEST_CASE("A .gcode.3mf is not written without the G-code of a sliced plate", "[3mf][Pack][MissingGcode]")
+{
+    TempDir           dir;
+    const std::string body    = "; generated\nG1 X1 Y1 E1\n";
+    const std::string first   = write_file(dir.path / "plate_1.gcode", body);
+    const std::string second  = write_file(dir.path / "plate_2.gcode", body);
+    const std::string out_3mf = (dir.path / "out.gcode.3mf").string();
+    std::string       error;
+
+    SECTION("one plate, its file deleted: an error that names the plate, and no file") {
+        REQUIRE(boost::filesystem::remove(first));
+        CHECK_FALSE(store_gcode_3mf(out_3mf, { first }, error));
+        CHECK(error.find("plate 1") != std::string::npos);
+        CHECK_FALSE(boost::filesystem::exists(out_3mf));
+        CHECK_FALSE(boost::filesystem::exists(out_3mf + ".tmp"));
+    }
+    SECTION("a file that was there before is kept") {
+        pack_gcode_3mf(out_3mf, first);
+        REQUIRE(boost::filesystem::remove(first));
+        CHECK_FALSE(store_gcode_3mf(out_3mf, { first }, error));
+        CHECK(read_zip_entries(out_3mf).at("Metadata/plate_1.gcode") == body);
+    }
+    SECTION("two plates, one file deleted") {
+        REQUIRE(boost::filesystem::remove(second));
+        CHECK_FALSE(store_gcode_3mf(out_3mf, { first, second }, error));
+        CHECK(error.find("plate 2") != std::string::npos);
+        CHECK_FALSE(boost::filesystem::exists(out_3mf));
+    }
+    SECTION("a plate that is not sliced has no G-code to miss") {
+        REQUIRE(store_gcode_3mf(out_3mf, { "", second }, error));
+        const auto entries = read_zip_entries(out_3mf);
+        CHECK(entries.count("Metadata/plate_1.gcode") == 0);
+        CHECK(entries.at("Metadata/plate_2.gcode") == body);
+    }
+    SECTION("project saves and backups pack no G-code and do not ask for it") {
+        REQUIRE(boost::filesystem::remove(first));
+        CHECK(store_gcode_3mf(out_3mf, { first }, error, SaveStrategy::ShareMesh));
+        CHECK(store_gcode_3mf(out_3mf, { first }, error, SaveStrategy::Backup));
+    }
 }

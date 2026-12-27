@@ -601,6 +601,14 @@ public:
     // the result has its moves afterwards (or never released them).
     bool reload_released_moves();
 
+    // The G-code of a sliced plate is a temporary file, which a temp cleaner can delete while the plate stays sliced.
+    // Both look at the disk: call them when the user (or a command) acts on the plate, never per frame or UI update.
+    bool gcode_file_missing() const;
+    // Turns a plate whose G-code file is missing unsliced, so that slicing it makes the file again. A plate that has
+    // nothing to slice from (a loaded .gcode.3mf) stays as it is. Call only while nothing is processing this plate.
+    // True if the plate was turned unsliced.
+    bool drop_slice_without_gcode_file();
+
     void update_slicing_percent(float percent)
     {
         m_slice_percent = percent;
