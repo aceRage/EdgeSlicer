@@ -733,7 +733,7 @@ wxString PresetComboBox::get_tooltip(const Preset &preset)
         if (preset.config.has("bed_temperature")) //get the bed_temperature
             temperature[3] = preset.config.opt_int("bed_temperature", 0);
 
-        tooltip += wxString::Format("\nNozzle First Layer:%d, Other Layer:%d\n Bed First Layer:%d, Other Layers:%d",
+        tooltip += "\n" + wxString::Format(_L("Nozzle First Layer:%d, Other Layer:%d\n Bed First Layer:%d, Other Layers:%d"),
             temperature[0], temperature[1], temperature[2], temperature[3]);
     }
 #endif

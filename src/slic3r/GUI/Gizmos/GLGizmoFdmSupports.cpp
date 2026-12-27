@@ -1593,7 +1593,7 @@ void GLGizmoFdmSupports::run_thread()
         if (!m_print_instance.print_object->support_layers().size())
         {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ",no support layer found, update status to 100%\n";
-            print->set_status(100, L("Support Generated"));
+            print->set_status(100, _u8L("Support Generated"));
             goto _finished;
         }
         GLModel::Geometry init_data;
@@ -1607,7 +1607,7 @@ void GLGizmoFdmSupports::run_thread()
         }
         m_support_volume->model.init_from(std::move(init_data));
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", finished extrusionentity_to_verts, update status to 100%";
-        print->set_status(100, L("Support Generated"));
+        print->set_status(100, _u8L("Support Generated"));
         
         record_timestamp();
     }

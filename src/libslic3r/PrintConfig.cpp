@@ -7112,7 +7112,7 @@ void PrintConfigDef::init_fff_params()
                     "Arachne will not produce more than twice \"Wall loops\" loops in any region, "
                     "so depth beyond that prints as painted solid/sparse infill). If you want an "
                     "exact thickness in millimeters, use \"Limited by distance\" instead.");
-    def->sidetext = "walls";
+    def->sidetext = L("walls");
     def->min      = 1;
     def->category = L("Advanced");
     def->mode     = comAdvanced;
@@ -7718,10 +7718,10 @@ void PrintConfigDef::init_fff_params()
             def->category = L("Machine limits");
             def->readonly = false;
             def->tooltip  = (boost::format("Maximum speed of %1% axis") % axis_upper).str();
-            (void)L("Maximum X speed");
-            (void)L("Maximum Y speed");
-            (void)L("Maximum Z speed");
-            (void)L("Maximum E speed");
+            (void)L("Maximum speed of X axis");
+            (void)L("Maximum speed of Y axis");
+            (void)L("Maximum speed of Z axis");
+            (void)L("Maximum speed of E axis");
             def->sidetext = "mm/s";	// milimeters per second, don't need translation
             def->min = 0;
             def->mode = comSimple;

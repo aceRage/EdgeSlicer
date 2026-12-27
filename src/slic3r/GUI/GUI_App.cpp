@@ -8796,14 +8796,14 @@ bool GUI_App::load_language(wxString language, bool initial)
 
     if (!use_environment_locale && (locale_language_info == nullptr || ! wxLocale::IsAvailable(locale_language_info->Language))) {
     	// Loading the language dictionary failed.
-        wxString message = "Switching EdgeSlicer to language " + language_info->CanonicalName + " failed.";
+        wxString message = wxString::Format(_L("Switching EdgeSlicer to language %s failed."), language_info->CanonicalName);
 #if !defined(_WIN32) && !defined(__APPLE__)
         // likely some linux system
-        message += "\nYou may need to reconfigure the missing locales, likely by running the \"locale-gen\" and \"dpkg-reconfigure locales\" commands.\n";
+        message += "\n" + _L("You may need to reconfigure the missing locales, likely by running the \"locale-gen\" and \"dpkg-reconfigure locales\" commands.") + "\n";
 #endif
         if (initial)
-        	message += "\n\nApplication will close.";
-        wxMessageBox(message, "EdgeSlicer - Switching language failed", wxOK | wxICON_ERROR);
+        	message += "\n\n" + _L("Application will close.");
+        wxMessageBox(message, _L("EdgeSlicer - Switching language failed"), wxOK | wxICON_ERROR);
         if (initial)
 			std::exit(EXIT_FAILURE);
 		else

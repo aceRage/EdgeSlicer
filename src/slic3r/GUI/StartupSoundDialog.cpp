@@ -260,7 +260,7 @@ void StartupSoundDialog::update_preview()
         const StartupSound::Options opt = read_options();
         const StartupSound::Result  r   = StartupSound::midi_to_steps(m_midi, opt);
         if (!r.error.empty()) {
-            summary = from_u8(r.error);
+            summary = _(r.error);
         } else {
             m_block = StartupSound::steps_to_gcode(r.steps, m_file_name);
             summary = wxString::Format(_L("%d lines, %.1f s (at %.1f ms per unit)."), int(r.steps.size()), r.duration_s, opt.ms_per_unit);

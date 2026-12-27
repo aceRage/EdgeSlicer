@@ -5139,13 +5139,13 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
         }
         } catch (const std::bad_alloc&) {
             BOOST_LOG_TRIVIAL(error) << "TextureImport: compute thread ran out of memory";
-            post_error("out of memory");
+            post_error(_u8L("out of memory"));
         } catch (const std::exception& e) {
             BOOST_LOG_TRIVIAL(error) << "TextureImport: compute thread failed: " << e.what();
             post_error(e.what());
         } catch (...) {
             BOOST_LOG_TRIVIAL(error) << "TextureImport: compute thread failed with an unknown exception";
-            post_error("unknown error");
+            post_error(_u8L("unknown error"));
         }
     });
 }

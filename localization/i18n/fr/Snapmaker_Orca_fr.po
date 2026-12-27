@@ -1386,6 +1386,21 @@ msgstr ""
 msgid "Draw cut line"
 msgstr "Tracer la ligne de coupe"
 
+msgid "Surface normal"
+msgstr ""
+
+msgid "View"
+msgstr "Affichage"
+
+msgid "Axis X"
+msgstr ""
+
+msgid "Axis Y"
+msgstr ""
+
+msgid "Axis Z"
+msgstr ""
+
 msgid "Direction"
 msgstr ""
 
@@ -1572,6 +1587,9 @@ msgid "The line does not make a usable cut surface."
 msgstr ""
 
 msgid "The stroke does not separate the part."
+msgstr ""
+
+msgid "Carry on from an end of the line until it closes on the other"
 msgstr ""
 
 msgid "Closed loop: the cut takes out the piece the line goes around."
@@ -1910,13 +1928,10 @@ msgid ""
 "best fit."
 msgstr ""
 
-msgid "Slice gap closing radius"
-msgstr "Rayon de fermeture de l’écart des tranches"
-
-msgid "will fuse this clearance shut. Keep it below"
-msgstr ""
-
-msgid "or raise the clearance."
+#, boost-format
+msgid ""
+"Slice gap closing radius (%1% mm) will fuse this clearance shut. Keep it "
+"below %2% mm, or raise the clearance."
 msgstr ""
 
 msgid ""
@@ -2388,6 +2403,14 @@ msgstr ""
 
 msgid "Connector"
 msgstr "Connecteur"
+
+#, boost-format
+msgid ""
+"Objects(%1%) have duplicated connectors. Some connectors may be missing in "
+"slicing result.\n"
+"Please report to PrusaSlicer team in which scenario this issue happened.\n"
+"Thank you."
+msgstr ""
 
 msgid ""
 "Edit cut: the painting on the cut parts could not be matched to the uncut "
@@ -3113,6 +3136,12 @@ msgid "Font \"%1%\" can't be used. Please select another."
 msgstr ""
 "La police « %1% » ne peut pas être utilisée. Veuillez en sélectionner une "
 "autre."
+
+msgid "Selected font is NOT True-type."
+msgstr ""
+
+msgid "Choose one or more files (TTF, TTC):"
+msgstr ""
 
 #, boost-format
 msgid ""
@@ -3988,9 +4017,6 @@ msgid ""
 "Only for a layer mapped with Unwrap (LSCM) - set the active layer's Mapping "
 "to Unwrap to use this view."
 msgstr ""
-
-msgid "View"
-msgstr "Affichage"
 
 msgid ""
 "Normal - the real geometry, exactly what Bake will produce. Slower to update"
@@ -5736,6 +5762,21 @@ msgstr "Sélectionner la langue"
 
 msgid "Language"
 msgstr "Langue"
+
+#, c-format
+msgid "Switching EdgeSlicer to language %s failed."
+msgstr ""
+
+msgid ""
+"You may need to reconfigure the missing locales, likely by running the "
+"\"locale-gen\" and \"dpkg-reconfigure locales\" commands."
+msgstr ""
+
+msgid "Application will close."
+msgstr ""
+
+msgid "EdgeSlicer - Switching language failed"
+msgstr ""
 
 msgid "*"
 msgstr "*"
@@ -9900,6 +9941,9 @@ msgstr "À propos de %s"
 msgid "EdgeSlicer "
 msgstr ""
 
+msgid "Based on Orca Slicer"
+msgstr ""
+
 msgid ""
 "EdgeSlicer is forked from Snapmaker Orca by Snapmaker, which is forked from "
 "Orca Slicer by SoftFever."
@@ -10310,6 +10354,9 @@ msgstr "Une erreur fatale s’est produite : « %1% »"
 
 msgid "Please save project and restart the program."
 msgstr "Veuillez enregistrer le projet et redémarrer le programme."
+
+msgid "Unknown C++ exception."
+msgstr ""
 
 msgid "Processing G-code from Previous file..."
 msgstr "Traitement du G-Code du fichier précédent…"
@@ -12722,6 +12769,9 @@ msgstr "Vue Droite"
 msgid "Bambu Lab"
 msgstr ""
 
+msgid "signed in"
+msgstr ""
+
 msgid "Log out of Bambu Account"
 msgstr ""
 
@@ -13664,6 +13714,9 @@ msgstr ""
 msgid "File '%s' was lost! Please download it again."
 msgstr "Le fichier « %s » a été perdu ! Veuillez le télécharger à nouveau."
 
+msgid "Media Files"
+msgstr ""
+
 #, c-format
 msgid ""
 "File: %s\n"
@@ -13925,6 +13978,9 @@ msgstr "Ajouter une image"
 msgid "Delete Photo"
 msgstr "Supprimer l’image"
 
+msgid "Select Images"
+msgstr ""
+
 msgid "Submit"
 msgstr "Envoyer"
 
@@ -14047,6 +14103,9 @@ msgstr ""
 msgid "Print Job Setting"
 msgstr ""
 
+msgid "The machine model has not been installed!"
+msgstr ""
+
 msgid "Create Failed"
 msgstr ""
 
@@ -14083,6 +14142,9 @@ msgid "The target machine model has not been detected. Please bind manually."
 msgstr ""
 
 msgid "Machine Bind"
+msgstr ""
+
+msgid "click to add machine"
 msgstr ""
 
 msgid "Status"
@@ -14253,6 +14315,10 @@ msgstr "ERREUR"
 msgid "COMPLETED"
 msgstr "Terminé"
 
+#, boost-format
+msgid "%1%%% - %2$.2f of %3$.2fMB uploaded"
+msgstr ""
+
 msgid "CANCELED"
 msgstr "Annulé"
 
@@ -14312,6 +14378,9 @@ msgid "Paint-on fuzzy skin"
 msgstr ""
 
 msgid "Color Pattern"
+msgstr ""
+
+msgid "Settings to modified"
 msgstr ""
 
 msgid ""
@@ -15923,17 +15992,22 @@ msgstr ""
 msgid "Import SLA archive"
 msgstr "Importer les archives SLA"
 
-msgid "The selected file"
-msgstr "Le fichier sélectionné"
-
-msgid "does not exist."
+#, boost-format
+msgid ""
+"The selected file:\n"
+"%1%\n"
+"does not exist."
 msgstr ""
 
 msgid "Error occurs while loading G-code file"
 msgstr "Une erreur se produit lors du chargement du fichier G-code"
 
-msgid "does not contain valid G-code."
-msgstr "ne contient pas de G-code valide."
+#, boost-format
+msgid ""
+"The selected file:\n"
+"%1%\n"
+"does not contain valid G-code."
+msgstr ""
 
 msgid "Opening ZIP"
 msgstr ""
@@ -16479,6 +16553,9 @@ msgid "No filaments are loaded."
 msgstr ""
 
 msgid "This image could not be read."
+msgstr ""
+
+msgid "The image could not be applied."
 msgstr ""
 
 #, boost-format
@@ -17934,6 +18011,12 @@ msgid "Cloud environment switched, please login again!"
 msgstr "L'environnement Cloud a changé, veuillez vous reconnecter !"
 
 msgid "Favorite process presets"
+msgstr ""
+
+#, c-format
+msgid ""
+"Nozzle First Layer:%d, Other Layer:%d\n"
+" Bed First Layer:%d, Other Layers:%d"
 msgstr ""
 
 msgid "System presets"
@@ -20327,6 +20410,12 @@ msgstr "Afficher tous les préréglages (y compris incompatibles)"
 msgid "Select presets to compare"
 msgstr "Sélectionnez les préréglages à comparer"
 
+msgid "Left Preset Value"
+msgstr ""
+
+msgid "Right Preset Value"
+msgstr ""
+
 msgid ""
 "You can only transfer to current active profile because it has been modified."
 msgstr ""
@@ -20352,6 +20441,12 @@ msgid ""
 msgstr ""
 "Si elle est activée, cette boîte de dialogue peut être utilisée pour "
 "convertir les valeurs sélectionnées de gauche à droite."
+
+msgid "One of the presets does not exist"
+msgstr ""
+
+msgid "Compared presets has different printer technology"
+msgstr ""
 
 msgid "Add File"
 msgstr "Ajouter un Fichier"
@@ -20579,6 +20674,12 @@ msgstr ""
 
 msgid "Login"
 msgstr "Connexion"
+
+msgid "Login failed. Please try again."
+msgstr ""
+
+msgid "parse json failed"
+msgstr ""
 
 msgid "Log out"
 msgstr ""
@@ -21132,6 +21233,9 @@ msgstr "Nom de l’imprimante"
 msgid "Where to find your printer's IP and Access Code?"
 msgstr "Où trouver l'adresse IP et le code d'accès de votre imprimante ?"
 
+msgid "How to trouble shooting"
+msgstr ""
+
 msgid "Connect"
 msgstr "Se connecter"
 
@@ -21189,8 +21293,17 @@ msgstr ""
 msgid "Cutting Module"
 msgstr ""
 
+msgid "Active Cutting Module"
+msgstr ""
+
+msgid "Ultrasonic Cutting Module"
+msgstr ""
+
 msgid "Model:"
 msgstr "Modèle :"
+
+msgid "Beta"
+msgstr ""
 
 msgid "Update firmware"
 msgstr "Mise à jour du firmware"
@@ -22643,6 +22756,10 @@ msgid ""
 "Experimental: this printer's nozzle rack holds nozzles of different "
 "diameters. Each filament prints with the rack nozzle size set for it. Bambu "
 "firmware support for this is not confirmed."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is not a filament value"
 msgstr ""
 
 msgid "Some per-nozzle filament values were ignored: "
@@ -28164,6 +28281,9 @@ msgid ""
 "instead."
 msgstr ""
 
+msgid "walls"
+msgstr ""
+
 msgid "Paint depth distance"
 msgstr ""
 
@@ -28723,17 +28843,17 @@ msgstr "Vitesse maximale Z"
 msgid "Maximum speed E"
 msgstr "Vitesse maximale E"
 
-msgid "Maximum X speed"
-msgstr "Vitesse en X maximale"
+msgid "Maximum speed of X axis"
+msgstr ""
 
-msgid "Maximum Y speed"
-msgstr "Vitesse en Y maximale"
+msgid "Maximum speed of Y axis"
+msgstr ""
 
-msgid "Maximum Z speed"
-msgstr "Vitesse en Z maximale"
+msgid "Maximum speed of Z axis"
+msgstr ""
 
-msgid "Maximum E speed"
-msgstr "Vitesse en E maximale"
+msgid "Maximum speed of E axis"
+msgstr ""
 
 msgid "Maximum acceleration X"
 msgstr "Accélérations maximum X"
@@ -31076,6 +31196,9 @@ msgid ""
 "Enable this only if you need the exact same tool sequence on every layer, "
 "including the first, at the cost of that adhesion optimization."
 msgstr ""
+
+msgid "Slice gap closing radius"
+msgstr "Rayon de fermeture de l’écart des tranches"
 
 msgid ""
 "Cracks smaller than 2x gap closing radius are being filled during the "
@@ -36279,6 +36402,10 @@ msgstr "Intervalle de temp. : "
 msgid "Wiki Guide: Temperature Calibration"
 msgstr ""
 
+#, c-format
+msgid "Supported range: 170%s - 350%s"
+msgstr ""
+
 msgid ""
 "Please input valid values:\n"
 "Start temp: <= 350\n"
@@ -36806,6 +36933,9 @@ msgid ""
 msgstr ""
 
 msgid "Checking printer..."
+msgstr ""
+
+msgid "this printer did not answer"
 msgstr ""
 
 msgid "As sliced"
@@ -37855,6 +37985,9 @@ msgstr ""
 msgid "Mismatched type of print host: %s"
 msgstr "Type d’hôte d’impression non compatible : %s"
 
+msgid "Could not parse server response"
+msgstr ""
+
 msgid "Connection to AstroBox is working correctly."
 msgstr "La connexion à l’AstroBox fonctionne correctement."
 
@@ -37902,6 +38035,9 @@ msgstr "La connexion à MKS fonctionne correctement."
 
 msgid "Could not connect to MKS"
 msgstr "Impossible de se connecter à MKS"
+
+msgid "Could not parse server response."
+msgstr ""
 
 msgid "Connection to OctoPrint is working correctly."
 msgstr "La connexion à OctoPrint fonctionne correctement."
@@ -38617,6 +38753,9 @@ msgid ""
 "diameter. Please use manual matching or replace with a smaller-size nozzle."
 msgstr ""
 
+msgid "No valid recipes found for any model color"
+msgstr ""
+
 msgid "Fair"
 msgstr ""
 
@@ -38625,6 +38764,12 @@ msgstr ""
 
 #, c-format
 msgid "Color Difference: %s (ΔE=%.1f)"
+msgstr ""
+
+msgid "No model colors to match"
+msgstr ""
+
+msgid "Need at least 2 physical filaments"
 msgstr ""
 
 msgid "CANVAS"
@@ -40558,6 +40703,58 @@ msgstr ""
 msgid "The printer didn't accept the command."
 msgstr ""
 
+msgid "Reading the print file from the printer..."
+msgstr ""
+
+msgid ""
+"The print's file isn't on the printer's storage, so its objects can't be "
+"skipped from here."
+msgstr ""
+
+msgid ""
+"The print's file on the printer is larger than 200 MB, so it isn't read from "
+"here."
+msgstr ""
+
+msgid ""
+"Skipping objects on a print EdgeSlicer didn't send needs the printer on the "
+"local network: add it on the PC by its IP address and access code."
+msgstr ""
+
+msgid ""
+"Reading the print's file from the printer needs the storage component of the "
+"PC's network plug-in, which isn't installed."
+msgstr ""
+
+msgid ""
+"This printer's firmware doesn't let the PC read its storage, so objects can "
+"only be skipped on prints sent from EdgeSlicer."
+msgstr ""
+
+msgid ""
+"The printer's storage is busy with another connection. Try again shortly."
+msgstr ""
+
+msgid ""
+"The printer took too long to send the print's file. Try again in a few "
+"minutes."
+msgstr ""
+
+msgid ""
+"The print's file couldn't be read from the printer. Try again in a few "
+"minutes."
+msgstr ""
+
+msgid ""
+"The print's file on the printer can't be read, so its objects can't be "
+"skipped from here."
+msgstr ""
+
+msgid ""
+"The file on the printer doesn't match the print that is running, so its "
+"objects can't be skipped from here."
+msgstr ""
+
 msgid "Printing now"
 msgstr ""
 
@@ -41094,6 +41291,27 @@ msgid ""
 "filament."
 msgstr ""
 
+msgid "not a JSON object"
+msgstr ""
+
+#, boost-format
+msgid "not a support set (type is \"%1%\")"
+msgstr ""
+
+msgid "written by a newer version of the application"
+msgstr ""
+
+msgid "no name"
+msgstr ""
+
+#, boost-format
+msgid "cannot open %1%"
+msgstr ""
+
+#, boost-format
+msgid "cannot write %1%"
+msgstr ""
+
 msgid "A support set needs a name."
 msgstr ""
 
@@ -41351,6 +41569,29 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Failed making a temporary copy of G-code file %1% before running a post-"
+"processing script: %2%"
+msgstr ""
+
+msgid "Post-processor can't find exported gcode file"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Post-processing script %1% on file %2% failed.\n"
+"Error code: %3%"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Post-processing script %1% on file %2% failed.\n"
+"Error code: %3%\n"
+"Output:\n"
+"%4%"
+msgstr ""
+
+#, boost-format
+msgid ""
 "Post-processing script %1% failed.\n"
 "\n"
 "The post-processing script is expected to change the G-code file %2% in "
@@ -41358,6 +41599,13 @@ msgid ""
 "Please adjust the post-processing script to change the G-code in place and "
 "consult the manual on how to optionally rename the post-processed G-code "
 "file.\n"
+msgstr ""
+
+msgid "Unable to parse desired new path from output name file"
+msgstr ""
+
+#, boost-format
+msgid "Output directory does not exist: %1%"
 msgstr ""
 
 msgid "The model must contain at least two points."
@@ -42350,6 +42598,9 @@ msgid ""
 "Press \"Perform\" to proceed."
 msgstr ""
 
+msgid "Press \"Undo\" to remove previous integration."
+msgstr ""
+
 #, boost-format
 msgid "The model link was not opened: %1%"
 msgstr ""
@@ -42615,6 +42866,15 @@ msgid "Other Colors"
 msgstr ""
 
 msgid "Official Filaments"
+msgstr ""
+
+msgid "The colours sit side by side across the filament, like slices of a pie."
+msgstr ""
+
+msgid "Gradient"
+msgstr ""
+
+msgid "The colour changes along the length of the filament and repeats."
 msgstr ""
 
 msgid "Colours"
@@ -45070,6 +45330,9 @@ msgid ""
 "The other colours use the nearest filament."
 msgstr ""
 
+msgid "No shape was found in the image."
+msgstr ""
+
 msgid "The object could not be created from this image with these settings."
 msgstr ""
 
@@ -45144,6 +45407,9 @@ msgstr ""
 msgid ""
 "Colour %1% of the picture is only in details too small to print and was left "
 "out."
+msgstr ""
+
+msgid "The object could not be created."
 msgstr ""
 
 msgid "Clicker fit test - switch"
@@ -45483,6 +45749,10 @@ msgid "Layerling did not load."
 msgstr ""
 
 #, boost-format
+msgid "GitHub answered %1%"
+msgstr ""
+
+#, boost-format
 msgid "Update to %1%"
 msgstr ""
 
@@ -45686,6 +45956,15 @@ msgstr ""
 msgid ""
 "Download Layerling (or choose your own Layerling below), then use \"Edit in "
 "Layerling\" again."
+msgstr ""
+
+msgid "no usable temporary folder"
+msgstr ""
+
+msgid "the STL could not be written"
+msgstr ""
+
+msgid "the file could not be read back"
 msgstr ""
 
 #, boost-format
@@ -45918,10 +46197,10 @@ msgstr ""
 msgid "Match"
 msgstr ""
 
-msgid "Gradient"
+msgid "Target Color"
 msgstr ""
 
-msgid "Target Color"
+msgid "Hex:"
 msgstr ""
 
 msgid "Please enter a valid 6-digit Hex value."
@@ -46858,6 +47137,17 @@ msgid ""
 "editor."
 msgstr ""
 
+msgid ""
+"This printer asks for a login on its local network API, so its files cannot "
+"be read from here."
+msgstr ""
+
+msgid ""
+"No Snapmaker printer on the local network is known yet. Connect to it on the "
+"printer page over the LAN (a printer reached only through the Snapmaker "
+"cloud has no file access from here), then refresh."
+msgstr ""
+
 msgid "Sort by"
 msgstr ""
 
@@ -47572,7 +47862,15 @@ msgstr ""
 msgid "Bind to slot %d"
 msgstr ""
 
+#, boost-format
+msgid "Spool Manager: deducted %1%"
+msgstr ""
+
 msgid "Nothing deducted. Slice a plate and bind spools to slots first."
+msgstr ""
+
+#, boost-format
+msgid "Deducted: %1%"
 msgstr ""
 
 msgid "Bake stabilizers"
@@ -48102,6 +48400,12 @@ msgid "Computing texture colors..."
 msgstr ""
 
 msgid "Repairing mesh"
+msgstr ""
+
+msgid "out of memory"
+msgstr ""
+
+msgid "unknown error"
 msgstr ""
 
 msgid "Computation failed. Please adjust parameters and retry."
@@ -48687,6 +48991,13 @@ msgstr ""
 msgid "Open Work List"
 msgstr ""
 
+msgid "The phone hub did not answer."
+msgstr ""
+
+#, boost-format
+msgid "The hub refused (%1%)."
+msgstr ""
+
 msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 
@@ -48694,6 +49005,16 @@ msgid "Add sliced files to the Work List"
 msgstr ""
 
 msgid "Sliced files"
+msgstr ""
+
+msgid ""
+"The Work List belongs to the main EdgeSlicer install; this copy can only "
+"show it."
+msgstr ""
+
+msgid ""
+"The printer model of a file could not be read; add it from a printer's lane "
+"instead."
 msgstr ""
 
 msgid "Only support selecting materials of the same type"
@@ -49009,6 +49330,12 @@ msgstr ""
 msgid "Tips"
 msgstr "Astuces"
 
+msgid ""
+"Select a slot, and click the \"Load\" or \n"
+"\"Unload\" button to load or unload \n"
+"filament."
+msgstr ""
+
 msgctxt "filament"
 msgid "Load"
 msgstr ""
@@ -49124,10 +49451,199 @@ msgstr ""
 msgid "Stop printing"
 msgstr ""
 
+msgid "Printer out of range. Please home again!"
+msgstr ""
+
+msgid "Communication with MCU interrupted!"
+msgstr ""
+
+msgid "X/Y/Z/E TMC error: GSTAT!"
+msgstr ""
+
+msgid "X/Y/Z/E motor TMC chip communication error!"
+msgstr ""
+
+msgid "MCU: Unable to connect!"
+msgstr ""
+
+msgid "Nozzle temperature below minimum temperature!"
+msgstr ""
+
+msgid "Extruder T0 not heating as expected!"
+msgstr ""
+
+msgid "Extruder T1 not heating as expected!"
+msgstr ""
+
+msgid "Heated bed not heating as expected!"
+msgstr ""
+
+msgid "Chamber not heating as expected!"
+msgstr ""
+
+msgid "Host error. Please restart!"
+msgstr ""
+
+msgid "X-axis homing error. X-axis sensor not triggered!"
+msgstr ""
+
+msgid "Y-axis homing error. Y-axis sensor not triggered!"
+msgstr ""
+
+msgid "Z-axis homing error. Z-axis sensor not triggered!"
+msgstr ""
+
+msgid "Extruder temperature < -10!"
+msgstr ""
+
+msgid "Heated bed temperature < -10!"
+msgstr ""
+
+msgid "Command exceeds queue limit!"
+msgstr ""
+
+msgid "Language initialization failed. Please retry!"
+msgstr ""
+
+msgid "USB flash drive read error!"
+msgstr ""
+
+msgid "Real-time video service failure!"
+msgstr ""
+
+msgid "Failed to enable the camera. Please check!"
+msgstr ""
+
+msgid "Insufficient storage space!"
+msgstr ""
+
+msgid "File copy error!"
+msgstr ""
+
+msgid "Model download failed!"
+msgstr ""
+
+msgid "Leveling sensor data cannot be cleared. Please check!"
+msgstr ""
+
+msgid "Leveling sensor not triggered. Please check!"
+msgstr ""
+
+msgid "Leveling sensor triggered early. Please check!"
+msgstr ""
+
+msgid "Heated bed temperature control error!"
+msgstr ""
+
+msgid "Heated bed heating timeout!"
+msgstr ""
+
+msgid "Extruder temperature control error!"
+msgstr ""
+
+msgid "Nozzle too low!"
+msgstr ""
+
+msgid "Nozzle too high!"
+msgstr ""
+
+msgid "Chamber heating timeout!"
+msgstr ""
+
+msgid "Chamber heating failed. Left heating fan speed too low!"
+msgstr ""
+
+msgid "Chamber heating failed. Right heating fan speed too low!"
+msgstr ""
+
+msgid ""
+"Abnormal chamber temperature. Air outlet temperature sensor may be damaged!"
+msgstr ""
+
+msgid "Air filter fan speed too low or stopped!"
+msgstr ""
+
+msgid "Channel 1 feeding timeout!"
+msgstr ""
+
+msgid "Channel 2 feeding timeout!"
+msgstr ""
+
+msgid "Channel 3 feeding timeout!"
+msgstr ""
+
+msgid "Channel 4 feeding timeout!"
+msgstr ""
+
+msgid "Channel 1 retracting timeout!"
+msgstr ""
+
+msgid "Channel 2 retracting timeout!"
+msgstr ""
+
+msgid "Channel 3 retracting timeout!"
+msgstr ""
+
+msgid "Channel 4 retracting timeout!"
+msgstr ""
+
+msgid "Failed to feed filament to the extruder!"
+msgstr ""
+
+msgid "IFS odometer roller 1/2/3/4 not moving!"
+msgstr ""
+
+msgid "Filament type mismatch!"
+msgstr ""
+
+msgid "Abnormal leveling data!"
+msgstr ""
+
+msgid "Z-axis print height exceeded"
+msgstr ""
+
+msgid "Extruder filament sensor error"
+msgstr ""
+
+msgid "IFS homing error"
+msgstr ""
+
+msgid "Exception in priming_handler, please copy the logs!"
+msgstr ""
+
+msgid "Exception in flush_handler, please copy the logs!"
+msgstr ""
+
+msgid "Internal error on command, please copy the logs!"
+msgstr ""
+
+msgid "Timing error, please copy the logs!"
+msgstr ""
+
+msgid "System restarted, please copy the logs!"
+msgstr ""
+
+msgid "The \"spi_transfer_response\" cannot be obtained.!"
+msgstr ""
+
+msgid "Extruder temperature error!"
+msgstr ""
+
+msgid "platform temperature error!"
+msgstr ""
+
 msgid "cancel"
 msgstr ""
 
 msgid "confirm"
+msgstr ""
+
+msgid ""
+"The current device has \n"
+"no printing projects"
+msgstr ""
+
+msgid "Full Power! Create Now!"
 msgstr ""
 
 msgid "Start Filtering"
@@ -49263,6 +49779,9 @@ msgid "Downloading cloud task..."
 msgstr ""
 
 msgid "Extracting files, please wait..."
+msgstr ""
+
+msgid "Device offline"
 msgstr ""
 
 msgid "The network is unstable. Please try again."
@@ -50227,7 +50746,16 @@ msgstr ""
 msgid "Bevelling the selected edges"
 msgstr ""
 
+msgid "Can't create empty volume."
+msgstr ""
+
+msgid "Can't create empty object."
+msgstr ""
+
 msgid "Add Emboss text object"
+msgstr ""
+
+msgid "Created text volume is empty. Change text or font."
 msgstr ""
 
 msgid ""
@@ -50235,7 +50763,7 @@ msgid ""
 "onto the surface and turn on \"Use surface\" again."
 msgstr ""
 
-msgid "Can't create empty volume."
+msgid "Bad object to create volume."
 msgstr ""
 
 #. TRN: This is the title of the action appearing in undo/redo stack.
@@ -50244,6 +50772,14 @@ msgstr ""
 
 #. TRN: This is the title of the action appearing in undo/redo stack.
 msgid "Add embossed object"
+msgstr ""
+
+msgid ""
+"It is used default volume for embossed text, try to change text or font to "
+"fix it."
+msgstr ""
+
+msgid "Empty mesh can't be created."
 msgstr ""
 
 #. TRN: This is the title of the action appearing in undo/redo stack.
@@ -50845,10 +51381,12 @@ msgstr ""
 msgid "Type to filter"
 msgstr ""
 
-msgid "The maximum temperature cannot exceed"
+#, c-format
+msgid "The maximum temperature cannot exceed%d"
 msgstr ""
 
-msgid "The minmum temperature should not be less than "
+#, c-format
+msgid "The minmum temperature should not be less than %d"
 msgstr ""
 
 msgid "Device Info"
@@ -51288,6 +51826,1109 @@ msgstr ""
 msgid "Run anyway"
 msgstr ""
 
+msgid "Text for QR code is empty."
+msgstr ""
+
+msgid "Text is too long for QR code."
+msgstr ""
+
+msgid "Text for Code 128 is empty."
+msgstr ""
+
+msgid "Code 128 supports only printable ASCII characters."
+msgstr ""
+
+msgid "EAN-13 needs 12 or 13 digits."
+msgstr ""
+
+#, boost-format
+msgid "Wrong check digit of EAN-13, expected %1%."
+msgstr ""
+
+msgid "UPC-A needs 11 or 12 digits."
+msgstr ""
+
+#, boost-format
+msgid "Wrong check digit of UPC-A, expected %1%."
+msgstr ""
+
+msgid "Text for Code 39 is empty."
+msgstr ""
+
+msgid "Code 39 supports only 0-9, A-Z, space and - . $ / + %."
+msgstr ""
+
+msgid "Unknown symbology."
+msgstr ""
+
+msgid ""
+"Quiet zone was enlarged to 1 module, it is necessary for the light part."
+msgstr ""
+
+msgid ""
+"QR code is too small to place the logo. Use longer text or higher error "
+"correction."
+msgstr ""
+
+msgid "Logo was made smaller to not cover the position patterns of QR code."
+msgstr ""
+
+msgid ""
+"Logo covers too many modules for the error correction level, the QR code may "
+"not be readable. Make the logo smaller or use higher error correction."
+msgstr ""
+
+msgid ""
+"Keep at least 2 modules of quiet zone between the QR code and the circular "
+"pattern, otherwise scanners may not find the code."
+msgstr ""
+
+msgid "Code does not contain any dark module."
+msgstr ""
+
+msgid "Invalid TAC Joint recipe pose."
+msgstr ""
+
+msgid "Unable to unite TAC Joint object parts."
+msgstr ""
+
+msgid "Unable to subtract a TAC Joint object socket."
+msgstr ""
+
+msgid "Mirroring a TAC Joint cut is not supported."
+msgstr ""
+
+msgid "Joint radius is too small."
+msgstr ""
+
+msgid ""
+"Clearance must be greater than zero, otherwise the joint prints as one solid."
+msgstr ""
+
+msgid "Gap cannot be smaller than the clearance."
+msgstr ""
+
+msgid ""
+"Major diameter is too small: a twist lock under 4 mm across has no wall left "
+"once the clearance is taken out."
+msgstr ""
+
+msgid "Rotation must be between 0 and 360 degrees."
+msgstr ""
+
+msgid "A thread needs between 1 and 4 starts."
+msgstr ""
+
+msgid "Turns must be greater than zero."
+msgstr ""
+
+msgid ""
+"Pitch is too fine to print: keep it at 1 mm or more (2 mm or more is the "
+"recommended floor on a 0.4 mm nozzle)."
+msgstr ""
+
+msgid ""
+"This pitch, start count and clearance leave no wall between one thread and "
+"the next: the groove's turns would run into each other and the lid would "
+"pull straight out. Raise the pitch, reduce the starts, or reduce the "
+"clearance."
+msgstr ""
+
+msgid ""
+"Major diameter is too small for this pitch: the thread eats the whole core. "
+"Raise the diameter, or lower the pitch."
+msgstr ""
+
+msgid ""
+"The lead-in cannot be longer than half the thread: it is tapered at both "
+"ends."
+msgstr ""
+
+msgid "A bayonet needs between 2 and 4 lugs."
+msgstr ""
+
+msgid ""
+"Lug height is too small for this clearance: the lug would vanish into its "
+"own slot."
+msgstr ""
+
+msgid "Lug thickness is too small for this clearance."
+msgstr ""
+
+msgid ""
+"The lugs are taller than the plug is wide: reduce the lug height, or raise "
+"the major diameter."
+msgstr ""
+
+msgid ""
+"These lugs are too wide, or the lock angle is too large, for this lug count: "
+"each lug's slot and track have to fit in its own share of the bore with wall "
+"to spare."
+msgstr ""
+
+msgid ""
+"The entry channel has to be at least as deep as the lug is thick, or the lug "
+"cannot drop in far enough to turn."
+msgstr ""
+
+msgid "The detent height cannot be negative."
+msgstr ""
+
+msgid ""
+"The detent is as tall as the lug: it would block the track instead of "
+"clicking."
+msgstr ""
+
+msgid "A hinge needs between 1 and 9 knuckles."
+msgstr ""
+
+msgid "Pin diameter must be greater than zero."
+msgstr ""
+
+msgid ""
+"Barrel diameter is too small for this pin and clearance: it has to clear the "
+"pin, twice the clearance and a wall on each side."
+msgstr ""
+
+msgid "Hinge length must be greater than zero."
+msgstr ""
+
+msgid ""
+"Too many knuckles for this hinge length and gap: each knuckle needs more "
+"than the gap plus 0.2 mm of length."
+msgstr ""
+
+msgid "Rotation must be between 0 and 180 degrees."
+msgstr ""
+
+msgid "Wire thickness must be greater than zero."
+msgstr ""
+
+msgid ""
+"The loops are too small for this wire and clearance: each loop's opening has "
+"to pass the other loop's wire, which needs a length and a width of at least "
+"4 x wire + 2 x clearance."
+msgstr ""
+
+msgid "Link length must be at least the link width."
+msgstr ""
+
+msgid "The upper ring's tilt must be between 0 and 30 degrees."
+msgstr ""
+
+msgid "Stem depth must be greater than zero, or the ring is not attached."
+msgstr ""
+
+msgid ""
+"The rings cannot interlock with these proportions: each has to sit clear of "
+"its own cut face and still reach through the other ring's hole. Lengthen the "
+"link, or reduce the gap, the stem or the wire."
+msgstr ""
+
+msgid "Ring width is too small for this clearance."
+msgstr ""
+
+msgid "Ring height is too small for this clearance."
+msgstr ""
+
+msgid "Ring width must be smaller than the outer radius."
+msgstr ""
+
+msgid "Neck ratio must be between 0.05 and 0.95."
+msgstr ""
+
+msgid "Hub radius leaves no room between the hub and the ring."
+msgstr ""
+
+msgid "Socket opening angle must be between 10 and 75 degrees."
+msgstr ""
+
+msgid ""
+"These parameters do not capture the joint: the mouth is as wide as the lip."
+msgstr ""
+
+msgid "The filament sequence is empty."
+msgstr ""
+
+msgid "Filament ids start at 1."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is not in the project (%2% filaments)."
+msgstr ""
+
+msgid "The band height must be above zero."
+msgstr ""
+
+msgid "Start and gap cannot be negative."
+msgstr ""
+
+msgid "The repeat count cannot be negative."
+msgstr ""
+
+msgid "The gap filament must be set."
+msgstr ""
+
+msgid "Unknown sequence gap mode."
+msgstr ""
+
+msgid "The sequence gap filament must be set."
+msgstr ""
+
+msgid "The layer height must be above zero."
+msgstr ""
+
+msgid "The object has no height."
+msgstr ""
+
+msgid "The pattern overlaps existing height ranges."
+msgstr ""
+
+msgid "Pick at least one filament for the sequence."
+msgstr ""
+
+msgid "Filament numbers start at 1."
+msgstr ""
+
+msgid "The filament gap cannot be negative."
+msgstr ""
+
+msgid "The sequence gap cannot be negative."
+msgstr ""
+
+msgid "The start cannot be negative."
+msgstr ""
+
+msgid "The repeat count must be at least 1."
+msgstr ""
+
+msgid "Pick the filament the gaps use."
+msgstr ""
+
+msgid "Pick the filament the sequence gap uses."
+msgstr ""
+
+msgid "The part has no triangles."
+msgstr ""
+
+msgid "No filaments were allowed for the image fill."
+msgstr ""
+
+msgid "No image and no gradient was chosen."
+msgstr ""
+
+msgid "This part has no texture coordinates to project through."
+msgstr ""
+
+msgid "Nothing is painted with the selected filament."
+msgstr ""
+
+msgid ""
+"The face selection is finer than the part's own triangles; paint whole "
+"facets, or apply the image to the whole part."
+msgstr ""
+
+msgid "No face of the part is square-on to that axis; try another axis."
+msgstr ""
+
+msgid ""
+"No face of the part faces that axis; try another axis, the other side of it, "
+"or \"Project through (both sides)\"."
+msgstr ""
+
+msgid "The image did not cover any of the part."
+msgstr ""
+
+msgid "The per-face colour list does not match the mesh."
+msgstr ""
+
+msgid "The image file is empty."
+msgstr ""
+
+msgid "Unsupported image format. Use a PNG or JPG image."
+msgstr ""
+
+#, boost-format
+msgid "The image is too large (%1% x %2% px)."
+msgstr ""
+
+msgid "The image is empty."
+msgstr ""
+
+msgid "The image has no visible pixels."
+msgstr ""
+
+msgid ""
+"The image is too detailed (noise or a photo?). Raise the smoothing, remove "
+"specks or use fewer colours."
+msgstr ""
+
+msgid ""
+"Nothing to trace with these settings. Change the threshold or the number of "
+"colours."
+msgstr ""
+
+msgid "Some colours had no shape left after removing specks."
+msgstr ""
+
+msgid ""
+"The trace is too detailed for an SVG part. Raise the smoothing, the "
+"simplification or remove specks, or lower the resolution."
+msgstr ""
+
+msgid "empty SVG"
+msgstr ""
+
+msgid "SVG is too large"
+msgstr ""
+
+msgid "SVG cannot be parsed"
+msgstr ""
+
+msgid "SVG has no shapes"
+msgstr ""
+
+msgid "SVG has no usable size"
+msgstr ""
+
+msgid "SVG is too wide for its height"
+msgstr ""
+
+msgid "SVG outline is too detailed"
+msgstr ""
+
+msgid "SVG has no visible area"
+msgstr ""
+
+msgid "SVG is too thin"
+msgstr ""
+
+msgid "SVG outline is not valid"
+msgstr ""
+
+msgid "SVG failed"
+msgstr ""
+
+msgid "the file is too large"
+msgstr ""
+
+msgid "the file cannot be read"
+msgstr ""
+
+msgid "the SVG cannot be used"
+msgstr ""
+
+msgid "no such extruder"
+msgstr ""
+
+msgid "an extruder needs a nozzle"
+msgstr ""
+
+#, boost-format
+msgid "the rack holds %1% nozzles"
+msgstr ""
+
+msgid "The image has no shape."
+msgstr ""
+
+msgid ""
+"Nothing is left of the shape. Lower \"Remove thin parts\" or make the object "
+"larger."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The image has %1% separate parts, only the largest one is used. Untick "
+"\"Largest part only\" to keep all."
+msgstr ""
+
+msgid "Thin parts of the shape were removed (red in the preview)."
+msgstr ""
+
+msgid "There is no shape to make a cookie cutter from."
+msgstr ""
+
+msgid "The outline of the shape could not be created."
+msgstr ""
+
+msgid "The cookie cutter could not be created."
+msgstr ""
+
+msgid ""
+"The parts of the cutter could not be joined into one mesh; they overlap, "
+"which still prints correctly."
+msgstr ""
+
+msgid "There is no shape to make a box from."
+msgstr ""
+
+msgid ""
+"The shape is too thin for a cavity, the base is solid. Make the box larger "
+"or the wall thinner."
+msgstr ""
+
+msgid ""
+"Most of the shape is too thin for a cavity; the thin parts of the base are "
+"solid."
+msgstr ""
+
+msgid "The base of the box could not be created."
+msgstr ""
+
+msgid ""
+"The shape is too thin for a lip under the lid, the lid only lies on the base."
+msgstr ""
+
+msgid "The lid of the box could not be created."
+msgstr ""
+
+msgid ""
+"Some parts of the box could not be joined into one mesh; they overlap, which "
+"still prints correctly."
+msgstr ""
+
+msgid "There is no shape to make a clicker from."
+msgstr ""
+
+msgid ""
+"The shape is too small for the switch at this place. Make the clicker larger "
+"or move the switch."
+msgstr ""
+
+msgid "The body of the clicker could not be created."
+msgstr ""
+
+msgid "The cap of the clicker could not be created."
+msgstr ""
+
+msgid ""
+"Some parts of the clicker could not be joined into one mesh; they overlap, "
+"which still prints correctly."
+msgstr ""
+
+msgid "The pin has no flat to lie on, so it prints upright."
+msgstr ""
+
+msgid ""
+"The flat is too shallow to lie on without supports (it needs about 0.15 x "
+"the diameter), so the pin prints upright."
+msgstr ""
+
+msgid ""
+"The flat is too narrow to be a stable footprint, so the pin prints upright."
+msgstr ""
+
+msgid "A pin value is not a number."
+msgstr ""
+
+msgid "Pin diameter must be at least 3 mm."
+msgstr ""
+
+msgid "Pin length must be at least 2 mm on each side."
+msgstr ""
+
+msgid "End chamfer must be between 0 and a quarter of the diameter."
+msgstr ""
+
+msgid "Clearance must be between 0 and 1 mm."
+msgstr ""
+
+msgid "Depth clearance must be between 0 and 5 mm."
+msgstr ""
+
+msgid "Mouth chamfer must be between 0 and a quarter of the diameter."
+msgstr ""
+
+msgid "Lip height must be above 0 and below a quarter of the diameter."
+msgstr ""
+
+msgid "Lip is too narrow for its height: make it wider than twice its height."
+msgstr ""
+
+msgid "Lip position must be between 0 and 100% of the length."
+msgstr ""
+
+msgid ""
+"The lip runs into the pin's end chamfer: move it towards the cut or shorten "
+"it."
+msgstr ""
+
+msgid "The lip reaches the cut plane: move it away from the cut."
+msgstr ""
+
+msgid ""
+"The lip groove runs into the hole's mouth chamfer: move the lip away from "
+"the cut."
+msgstr ""
+
+msgid "Flat depth must be above 0 and below a third of the diameter."
+msgstr ""
+
+msgid "Slot width must be at least 0.6 mm."
+msgstr ""
+
+msgid ""
+"The slot leaves the prongs too thin to print (each needs two lines): make "
+"the slot narrower, the flat shallower or the pin larger."
+msgstr ""
+
+msgid "Slot length must be at least the slot width."
+msgstr ""
+
+msgid "The slot is too long: it must stop short of the cut plane."
+msgstr ""
+
+msgid ""
+"The upper hole is deeper than the upper half is thick here: shorten the "
+"pin's upper length."
+msgstr ""
+
+msgid ""
+"The lower hole is deeper than the lower half is thick here: shorten the "
+"pin's lower length."
+msgstr ""
+
+msgid ""
+"The clearance is very small for this nozzle: the pin will need force to go "
+"in."
+msgstr ""
+
+msgid ""
+"The lip will need force without a slot or a groove: add a slot or a groove, "
+"or lower the lip."
+msgstr ""
+
+msgid "the object has no outer wall to bake - slice the plate first"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\": not a nozzle diameter in mm"
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\": the flow type after \":\" must be standard, high_flow, "
+"tpu_high_flow, tpu285 or e3d_high_flow"
+msgstr ""
+
+#, boost-format
+msgid "the extruder's own nozzle (%1% mm) is not in the rack"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the nozzle grouping prints "
+"it with a %3% mm rack nozzle on layer %4%."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the nozzle grouping prints "
+"it with a %3% mm rack nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% is pinned to rack slot %2%, but no extruder with that slot can "
+"print it."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% is pinned to a %2% mm rack nozzle, but no extruder that has one "
+"can print it."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Extruder %1%: its nozzle diameter %2% mm is not one of its rack nozzle "
+"diameters."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% asks for a %2% mm rack nozzle, but no extruder has one."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% asks for a %2% mm rack nozzle, but the %3% extruder has none."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% asks for a %2% mm rack nozzle, but extruder %3%'s rack has none."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
+msgstr ""
+
+#, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% needs a %2% nozzle, but the printer reports none of that size on this "
+"extruder (it has %3% mm). Mount a %2% nozzle, or change the slot's size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1%: this job prints with %2% separate %3% nozzles, but the printer reports "
+"%4% (it has %5% mm). Mount another %3% nozzle, or pin those filaments to one "
+"slot."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\": no \"<nozzle>:\" before the values"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\": not a nozzle diameter, flow type or tool"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\": not key=value"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is not a filament value that can differ per nozzle"
+msgstr ""
+
+msgid "no value"
+msgstr ""
+
+msgid "a value cannot contain , | or :"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is not a value of %2%"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is outside %2% .. %3%"
+msgstr ""
+
+msgid "MIDI: data byte without a status byte"
+msgstr ""
+
+msgid "MIDI: unexpected system message"
+msgstr ""
+
+msgid "MIDI: track data is cut short"
+msgstr ""
+
+msgid "Not a MIDI file"
+msgstr ""
+
+msgid "MIDI: bad header"
+msgstr ""
+
+msgid ""
+"MIDI format 2 (independent sequences) is not supported; save the file as "
+"format 0 or 1"
+msgstr ""
+
+msgid "MIDI: bad time division"
+msgstr ""
+
+msgid "MIDI: no tracks"
+msgstr ""
+
+msgid "The MIDI file has no playable notes"
+msgstr ""
+
+#, boost-format
+msgid "File not found: %1%"
+msgstr ""
+
+#, boost-format
+msgid "No extrusion moves found in: %1%"
+msgstr ""
+
+#, boost-format
+msgid "Unable to open 3mf archive: %1%"
+msgstr ""
+
+#, boost-format
+msgid "No plate gcode found in 3mf: %1%"
+msgstr ""
+
+#, boost-format
+msgid "Failed to extract %1% from %2%"
+msgstr ""
+
+#, boost-format
+msgid "Exception while loading %1%: %2%"
+msgstr ""
+
+#, boost-format
+msgid "Unknown exception while loading %1%"
+msgstr ""
+
+msgid "the object is not sliced"
+msgstr ""
+
+msgid "objects printed on a raft are not supported"
+msgstr ""
+
+msgid "support fins, fin walls and brim fins are off for this object"
+msgstr ""
+
+msgid "no brim fin fits this object with its settings (no corner sharp enough)"
+msgstr ""
+
+msgid ""
+"every brim fin was left out (support blockers, or no room beside the part)"
+msgstr ""
+
+msgid "no fin spots are painted on this object"
+msgstr ""
+
+msgid "no fin fits this object with its settings"
+msgstr ""
+
+msgid "no fin wall fits this object's overhangs with its settings"
+msgstr ""
+
+msgid "no fin, fin wall or brim fin fits this object with its settings"
+msgstr ""
+
+msgid "every fin was removed (support blockers, or no room beside the part)"
+msgstr ""
+
+msgid ""
+"every fin and fin wall was removed (support blockers, or no room beside or "
+"under the part)"
+msgstr ""
+
+msgid "the fin mesh came out empty"
+msgstr ""
+
+msgid "side stabilizers are off for this object"
+msgstr ""
+
+msgid "no stabilizer fits this object with its settings"
+msgstr ""
+
+msgid "the stabilizer mesh came out empty"
+msgstr ""
+
+msgid "That printer is not on the list any more."
+msgstr ""
+
+msgid "This printer is not in the list any more."
+msgstr ""
+
+msgid ""
+"The printing task exceeds the limit, supporting a maximum of 6 printers."
+msgstr ""
+
+msgid "no readable theme.json (at most 256 KB)"
+msgstr ""
+
+#, boost-format
+msgid "the theme \"%1%\" is not there"
+msgstr ""
+
+msgid "only installed themes can be deleted"
+msgstr ""
+
+msgid "not a readable .zip file"
+msgstr ""
+
+msgid "the zip has no theme.json at its top or in its one top folder"
+msgstr ""
+
+msgid "the theme is too big (at most 500 files and 64 MB)"
+msgstr ""
+
+#, boost-format
+msgid "could not unpack \"%1%\""
+msgstr ""
+
+#, boost-format
+msgid "could not write \"%1%\""
+msgstr ""
+
+#, boost-format
+msgid "could not copy \"%1%\": %2%"
+msgstr ""
+
+#, boost-format
+msgid "could not read the folder: %1%"
+msgstr ""
+
+#, boost-format
+msgid "could not replace the installed copy: %1%"
+msgstr ""
+
+#, boost-format
+msgid "could not move the theme into place: %1%"
+msgstr ""
+
+#, boost-format
+msgid "could not create %1%: %2%"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" cannot be a theme folder name"
+msgstr ""
+
+#, boost-format
+msgid "could not add \"%1%\" (missing, too big or not a font or image)"
+msgstr ""
+
+msgid "could not write theme.json"
+msgstr ""
+
+msgid "pick a theme folder or a .zip file"
+msgstr ""
+
+msgid "This printer has no file storage the Storage tab can read."
+msgstr ""
+
+msgid "The printer is busy and did not start the print."
+msgstr ""
+
+msgid "The printer could not find the file."
+msgstr ""
+
+msgid "The printer says the file is corrupted (MD5 check failed)."
+msgstr ""
+
+msgid "The printer could not read the file."
+msgstr ""
+
+msgid "The printer says the file's resolution does not match."
+msgstr ""
+
+msgid "The printer does not recognise the file format."
+msgstr ""
+
+msgid "The file was sliced for another printer model."
+msgstr ""
+
+msgid "This printer's answer to the file list request carries no file list."
+msgstr ""
+
+msgid "This printer's file list has no preview pictures."
+msgstr ""
+
+msgid "The printer is printing this file. Finish or cancel the print first."
+msgstr ""
+
+msgid "The printer could not delete the file."
+msgstr ""
+
+msgid "The printer acknowledged the delete, but it still lists the file."
+msgstr ""
+
+msgid "Confirm the print first."
+msgstr ""
+
+msgid ""
+"The printer changed since you confirmed (its CANVAS trays or the send "
+"choices). Press Print again to see what it will do now."
+msgstr ""
+
+msgid ""
+"The printer did not answer the start request in time; it may still start. "
+"Check the printer."
+msgstr ""
+
+msgid ""
+"This Creality printer did not report CFS slots, so there is nothing to map. "
+"The plate is sent exactly as it was sliced."
+msgstr ""
+
+msgid ""
+"Elegoo Link reports no CANVAS slot data, so there is nothing to map. The "
+"plate is sent exactly as it was sliced."
+msgstr ""
+
+msgid ""
+"PrusaLink reports the printer's state and temperatures but not what filament "
+"is loaded, so there is nothing to map. The plate is sent exactly as it was "
+"sliced."
+msgstr ""
+
+msgid ""
+"This printer answered, but did not say what is loaded in it. The plate is "
+"sent exactly as it was sliced."
+msgstr ""
+
+msgid ""
+"This host type does not report its loaded filaments, so there is nothing to "
+"map. The plate is sent exactly as it was sliced."
+msgstr ""
+
+msgid "this printer answered, but not as a Moonraker printer."
+msgstr ""
+
+msgid "this printer refused the API key or password in its preset."
+msgstr ""
+
+msgid ""
+"The printer reports no CANVAS attached, so there is nothing to map. The "
+"plate is sent exactly as it was sliced."
+msgstr ""
+
+msgid ""
+"The CANVAS reports no loaded trays, so there is nothing to map. The plate is "
+"sent exactly as it was sliced."
+msgstr ""
+
+msgid ""
+"The CFS reports no loaded slots, so there is nothing to map. The plate is "
+"sent exactly as it was sliced."
+msgstr ""
+
+msgid "this device has no address"
+msgstr ""
+
+msgid "this printer answered something this slicer could not read."
+msgstr ""
+
+msgid ""
+"The Storage tab speaks Elegoo Link (SDCP) only to the Centauri Carbon; this "
+"printer's model is not one."
+msgstr ""
+
+msgid "Flashforge printers are not supported by the Storage tab."
+msgstr ""
+
+msgid ""
+"PrusaLink and Prusa Connect printers are not supported by the Storage tab."
+msgstr ""
+
+msgid ""
+"This printer does not offer Moonraker's file API (an OctoPrint server, for "
+"instance, is not supported)."
+msgstr ""
+
+msgid "This printer's answer is not a Moonraker file list."
+msgstr ""
+
+msgid "The printer's state is not JSON."
+msgstr ""
+
+msgid "The printer did not report its print state (is Klipper running?)."
+msgstr ""
+
+msgid "theme.json is not a JSON object"
+msgstr ""
+
+msgid "theme.json has no \"name\""
+msgstr ""
+
+msgid "Set the user name and password first."
+msgstr ""
+
+msgid "Set the token first."
+msgstr ""
+
+msgid "The vault's address is not valid."
+msgstr ""
+
+msgid "Set the SAS link first."
+msgstr ""
+
+msgid "The answer is not an Azure blob listing."
+msgstr ""
+
+msgid "Set the access key ID and secret access key first."
+msgstr ""
+
+msgid "The vault's address or bucket is not valid."
+msgstr ""
+
+msgid "The answer is not an S3 bucket listing."
+msgstr ""
+
+msgid "User name"
+msgstr ""
+
+msgid "Access key ID"
+msgstr ""
+
+msgid "Secret access key"
+msgstr ""
+
+msgid "too many redirects"
+msgstr ""
+
+msgid "redirected to an address that is not allowed"
+msgstr ""
+
+msgid "The server does not offer WebDAV at this address (HTTP 405)."
+msgstr ""
+
+msgid "This is not a SAS link: it has no signature (sig=)."
+msgstr ""
+
+msgid ""
+"This SAS is for one file, not a container. Make a SAS for the container with "
+"Read and List."
+msgstr ""
+
+msgid "API key or token"
+msgstr ""
+
+msgid "The API address is not allowed."
+msgstr ""
+
+msgid "That is too large to be a connector (the limit is 256 KB)."
+msgstr ""
+
+msgid "There is nothing to import."
+msgstr ""
+
+msgid "That is not valid JSON."
+msgstr ""
+
+msgid "A connector is a JSON object."
+msgstr ""
+
+msgid "That is not an EdgeSlicer connector."
+msgstr ""
+
+msgid "That connector was made by a newer EdgeSlicer."
+msgstr ""
+
+msgid ""
+"It contains a credential (a key, token, password or secret value). "
+"Credentials are never imported."
+msgstr ""
+
+msgid "That is not a web address."
+msgstr ""
+
+msgid "The link has no host name."
+msgstr ""
+
+msgid "Links with a user name or password are not accepted."
+msgstr ""
+
+msgid "IP addresses are not accepted; use a host name."
+msgstr ""
+
+msgid "Only the standard https port is accepted."
+msgstr ""
+
+msgid "The host name has characters that are not allowed."
+msgstr ""
+
+msgid "The host name is not valid."
+msgstr ""
+
+msgid "Links to this computer or a local network are not accepted."
+msgstr ""
+
+msgid "The link redirects too many times."
+msgstr ""
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -51650,6 +53291,24 @@ msgid ""
 "ABS, appropriately increasing the heatbed temperature can reduce the "
 "probability of warping."
 msgstr ""
+
+#~ msgid "The selected file"
+#~ msgstr "Le fichier sélectionné"
+
+#~ msgid "does not contain valid G-code."
+#~ msgstr "ne contient pas de G-code valide."
+
+#~ msgid "Maximum X speed"
+#~ msgstr "Vitesse en X maximale"
+
+#~ msgid "Maximum Y speed"
+#~ msgstr "Vitesse en Y maximale"
+
+#~ msgid "Maximum Z speed"
+#~ msgstr "Vitesse en Z maximale"
+
+#~ msgid "Maximum E speed"
+#~ msgstr "Vitesse en E maximale"
 
 #~ msgid "Highlight overhang areas"
 #~ msgstr "Mettre en surbrillance les zones en surplomb"

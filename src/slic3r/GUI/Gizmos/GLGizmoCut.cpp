@@ -5233,7 +5233,7 @@ void GLGizmoCut3D::render_draw_surface_inputs()
     // a prism through the stroke, the same ray at every sample. Surface normal is
     // per-sample, so the surface follows the shape the stroke was drawn on.
     // (The draft ANGLE that rotates this toward the binormal is phase 2.)
-    static const char* dir_labels[5] = { "Surface normal", "View", "Axis X", "Axis Y", "Axis Z" };
+    static const char* dir_labels[5] = { L("Surface normal"), L("View"), L("Axis X"), L("Axis Y"), L("Axis Z") };
 
     ImGui::AlignTextToFramePadding();
     m_imgui->text(_L("Direction") + ": ");
@@ -5591,6 +5591,7 @@ void GLGizmoCut3D::render_draw_surface_inputs()
         case DrawCutError::LeavesMesh:       why = _L("The line leaves the model."); break;
         case DrawCutError::CutterDegenerate: why = _L("The line does not make a usable cut surface."); break;
         case DrawCutError::EmptySide:        why = _L("The stroke does not separate the part."); break;
+        case DrawCutError::NotClosed:        why = _L("Carry on from an end of the line until it closes on the other"); break;
         default:                             why = from_u8(draw_cut_error_message(m_draw_stroke.error())); break;
         }
         m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, why);
@@ -7748,7 +7749,7 @@ void GLGizmoCut3D::render_flexi_joint_inputs(CutConnectors& connectors)
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + m_label_width + m_control_width);
     const std::string invalid = flexi_validate(m_flexi);
     if (!invalid.empty())
-        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, invalid);
+        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, _u8L(invalid));
 
     // PIN AXIS PRINTABILITY. A pin lying flat on the bed is the EASY case - the bore's roof is
     // a short bridge the ordinary overhang settings carry. A pin standing up along Z is the one
@@ -7777,10 +7778,8 @@ void GLGizmoCut3D::render_flexi_joint_inputs(CutConnectors& connectors)
     const double closing_radius = flexi_slice_closing_radius();
     if (flexi_gap_closing_conflict(m_flexi, closing_radius))
         m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT,
-            _u8L("Slice gap closing radius") + " (" + double_to_string(closing_radius, 3).ToStdString() + " mm) " +
-            _u8L("will fuse this clearance shut. Keep it below") + " " +
-            double_to_string(flexi_max_safe_gap_closing_radius(m_flexi), 3).ToStdString() + " mm, " +
-            _u8L("or raise the clearance."));
+            GUI::format(_u8L("Slice gap closing radius (%1% mm) will fuse this clearance shut. Keep it below %2% mm, or raise the clearance."),
+                        double_to_string(closing_radius, 3), double_to_string(flexi_max_safe_gap_closing_radius(m_flexi), 3)));
 
     if (flexi_kind_is_twist(m_flexi.kind)) {
         if (m_flexi.kind == FlexiJointKind::Thread)
@@ -8081,7 +8080,7 @@ void GLGizmoCut3D::render_pushfit_inputs(CutConnectors& connectors)
         else if (m_pushfit.pose == PushFitPose::Upright)
             m_imgui->text(_u8L("Prints upright."));
         else if (!pushfit_can_lie(m_pushfit, &why))
-            m_imgui->text(_u8L("Prints upright:") + " " + why);
+            m_imgui->text(_u8L("Prints upright:") + " " + _u8L(why));
         ImGui::PopTextWrapPos();
     }
 
@@ -8111,9 +8110,9 @@ void GLGizmoCut3D::render_pushfit_inputs(CutConnectors& connectors)
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + m_label_width + m_control_width);
     const std::string invalid = pushfit_validate(m_pushfit, double(nozzle));
     if (!invalid.empty())
-        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, invalid);
+        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, _u8L(invalid));
     for (const std::string& w : pushfit_warnings(m_pushfit, double(nozzle)))
-        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, w);
+        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, _u8L(w));
     m_imgui->text(_L("Each pin becomes its own object beside the part. PETG and ABS/ASA flex better than PLA; "
                      "for PLA prefer a groove over a slot."));
     ImGui::PopTextWrapPos();
@@ -9383,7 +9382,7 @@ void GLGizmoCut3D::render_input_window_warning_lines() const
                     cut_thickness_faces(lo, hi);
                     const TacJointValidation validation = tac_joint_validate(c.tac_joint, lo, hi);
                     if (!validation.valid) {
-                        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, wxString("TAC Joint: ") + _L(validation.message));
+                        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, _L("TAC Joint") + ": " + _L(validation.message));
                         break;
                     }
                 }
@@ -10131,10 +10130,10 @@ static void check_objects_after_cut(const ModelObjectPtrs& objects)
     wxString names = from_u8(err_objects_names[0]);
     for (size_t i = 1; i < err_objects_names.size(); i++)
         names += ", " + from_u8(err_objects_names[i]);
-    WarningDialog(wxGetApp().plater(), format_wxstr("Objects(%1%) have duplicated connectors. "
+    WarningDialog(wxGetApp().plater(), format_wxstr(_L("Objects(%1%) have duplicated connectors. "
                                 "Some connectors may be missing in slicing result.\n"
                                 "Please report to PrusaSlicer team in which scenario this issue happened.\n"
-                                "Thank you.", names)).ShowModal();
+                                "Thank you."), names)).ShowModal();
 }
 
 void synchronize_model_after_cut(Model& model, const CutObjectBase& cut_id)

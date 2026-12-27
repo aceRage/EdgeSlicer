@@ -5880,7 +5880,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // Only a warning, so a firmware that allows it later (and the H3C) is not blocked.
         if (rack_group_mixes_nozzle_diameters(print.config(), *group_result)) {
             print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                                          L("This plate uses two nozzle diameters on the same extruder rack. H2C firmware currently refuses to change nozzle diameter during a print. Split the plate by nozzle diameter or print the objects separately."),
+                                          _(L("This plate uses two nozzle diameters on the same extruder rack. H2C firmware currently refuses to change nozzle diameter during a print. Split the plate by nozzle diameter or print the objects separately.")),
                                           PrintStateBase::SlicingRackMixedDiameter);
         }
     }

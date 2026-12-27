@@ -1,4 +1,6 @@
 #include "Barcode.hpp"
+#include "format.hpp"
+#include "I18N.hpp"
 
 #include <algorithm>
 #include <array>
@@ -625,7 +627,7 @@ void append_code39(std::vector<uint8_t> &modules, uint16_t encoding)
 Result encode_qr(const std::string &text, const QrOptions &options)
 {
     if (text.empty())
-        return error_result("Text for QR code is empty.");
+        return error_result(L("Text for QR code is empty."));
     int min_version = std::clamp(options.min_version, 1, 40);
     int max_version = std::clamp(options.max_version, min_version, 40);
 
@@ -645,7 +647,7 @@ Result encode_qr(const std::string &text, const QrOptions &options)
         }
     }
     if (version == 0)
-        return error_result("Text is too long for QR code.");
+        return error_result(L("Text is too long for QR code."));
 
     if (options.boost_ecc)
         for (int e = static_cast<int>(ecc) + 1; e <= static_cast<int>(QrEcc::High); ++e)
@@ -691,10 +693,10 @@ std::vector<uint8_t> qr_function_modules(int version)
 Result encode_code128(const std::string &text)
 {
     if (text.empty())
-        return error_result("Text for Code 128 is empty.");
+        return error_result(L("Text for Code 128 is empty."));
     for (char c : text)
         if (c < 32 || c > 126)
-            return error_result("Code 128 supports only printable ASCII characters.");
+            return error_result(L("Code 128 supports only printable ASCII characters."));
 
     std::vector<int> values;
     // Code set C packs pairs of digits, it is worth for runs of at least
@@ -749,11 +751,11 @@ Result encode_code128(const std::string &text)
 Result encode_ean13(const std::string &text)
 {
     if (!all_digits(text) || (text.size() != 12 && text.size() != 13))
-        return error_result("EAN-13 needs 12 or 13 digits.");
+        return error_result(L("EAN-13 needs 12 or 13 digits."));
     std::string digits = text.substr(0, 12);
     int         check  = gtin_check_digit(digits);
     if (text.size() == 13 && text[12] - '0' != check)
-        return error_result("Wrong check digit of EAN-13, expected " + std::to_string(check) + ".");
+        return error_result(Slic3r::format(_u8L("Wrong check digit of EAN-13, expected %1%."), check));
     digits += char('0' + check);
 
     std::vector<uint8_t> modules;
@@ -773,11 +775,11 @@ Result encode_ean13(const std::string &text)
 Result encode_upca(const std::string &text)
 {
     if (!all_digits(text) || (text.size() != 11 && text.size() != 12))
-        return error_result("UPC-A needs 11 or 12 digits.");
+        return error_result(L("UPC-A needs 11 or 12 digits."));
     std::string digits = text.substr(0, 11);
     int         check  = gtin_check_digit(digits);
     if (text.size() == 12 && text[11] - '0' != check)
-        return error_result("Wrong check digit of UPC-A, expected " + std::to_string(check) + ".");
+        return error_result(Slic3r::format(_u8L("Wrong check digit of UPC-A, expected %1%."), check));
     // UPC-A is EAN-13 with leading zero
     Result r = encode_ean13("0" + digits);
     if (r.is_valid())
@@ -788,12 +790,12 @@ Result encode_upca(const std::string &text)
 Result encode_code39(const std::string &text)
 {
     if (text.empty())
-        return error_result("Text for Code 39 is empty.");
+        return error_result(L("Text for Code 39 is empty."));
     std::string upper;
     for (char c : text) {
         char u = (c >= 'a' && c <= 'z') ? char(c - 'a' + 'A') : c;
         if (u == '*' || std::string(CODE39_ALPHABET).find(u) == std::string::npos)
-            return error_result("Code 39 supports only 0-9, A-Z, space and - . $ / + %.");
+            return error_result(L("Code 39 supports only 0-9, A-Z, space and - . $ / + %."));
         upper += u;
     }
     std::vector<uint8_t> modules;
@@ -816,7 +818,7 @@ Result encode(Symbology symbology, const std::string &text, const QrOptions &qr_
     case Symbology::UPCA: return encode_upca(text);
     case Symbology::Code39: return encode_code39(text);
     }
-    return error_result("Unknown symbology.");
+    return error_result(L("Unknown symbology."));
 }
 
 int recommended_quiet_zone(Symbology symbology)

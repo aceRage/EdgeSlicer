@@ -3,6 +3,7 @@
 #include "FinBake.hpp"
 
 #include "../Flow.hpp"
+#include "../I18N.hpp"
 #include "../Model.hpp"
 #include "../Print.hpp"
 #include "../PrintConfig.hpp"
@@ -24,12 +25,12 @@ StabilizerBakeResult bake_stabilizers(const PrintObject &object, const Stabilize
     StabilizerBakeResult res;
     const PrintObjectConfig &cfg = object.config();
     if (object.layers().size() < 2) {
-        res.error = "the object is not sliced";
+        res.error = L("the object is not sliced");
         return res;
     }
     // The pillars stand on the bed, which a raft is not.
     if (cfg.raft_layers.value > 0) {
-        res.error = "objects printed on a raft are not supported";
+        res.error = L("objects printed on a raft are not supported");
         return res;
     }
 
@@ -37,7 +38,7 @@ StabilizerBakeResult bake_stabilizers(const PrintObject &object, const Stabilize
     // Whatever the object's mode does live: Auto bakes the rings and the painted points, Manual the
     // painted points only.
     if (! st.ring_struts && ! st.painted_points) {
-        res.error = "side stabilizers are off for this object";
+        res.error = L("side stabilizers are off for this object");
         return res;
     }
     // Exactly the settings of the slice, so the bake is the stabilizers the preview showed. The one
@@ -60,7 +61,7 @@ StabilizerBakeResult bake_stabilizers(const PrintObject &object, const Stabilize
     res.plan   = stabilizers::plan_stabilizers(stabilizers::outlines_of(object), st, stabilizers::painted_spots(object), &res.plan_report);
     res.struts = res.plan.struts;
     if (res.struts.empty() && ! res.ribs()) {
-        res.error = "no stabilizer fits this object with its settings";
+        res.error = L("no stabilizer fits this object with its settings");
         return res;
     }
 
@@ -102,7 +103,7 @@ StabilizerBakeResult bake_stabilizers(const PrintObject &object, const Stabilize
         res.mesh = stabilizers::stabilizer_mesh(res.plan, mesh_st, mopts, &res.mesh_report);
     }
     if (res.mesh.indices.empty()) {
-        res.error = "the stabilizer mesh came out empty";
+        res.error = L("the stabilizer mesh came out empty");
         return res;
     }
 

@@ -115,7 +115,7 @@ ObjectDataViewModelNode::ObjectDataViewModelNode(ObjectDataViewModelNode* parent
     m_plate_idx(plate_idx)
 {
     if (type == itSettings) {
-        m_name = "Settings to modified";
+        m_name = _L("Settings to modified");
     }
     else if (type == itInstanceRoot) {
         m_name = _(_devL("Instances"));
