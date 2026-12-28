@@ -88,6 +88,10 @@ public:
     // of calling shutdown(), which can run only once per process.
     void shutdown();
 
+    // True once Windows is ending the process, when every other thread is killed and the locks they held are
+    // never released.
+    static bool process_exiting();
+
     // True when shutdown() would call PyEval_RestoreThread. False when this thread already holds
     // the GIL, or when there is no saved main-thread state.
     bool shutdown_would_restore_thread_state() const;
@@ -130,7 +134,7 @@ public:
                        const std::vector<std::string>& plugin_paths,
                        const std::vector<std::string>& plugin_modules);
 
-    // Destructor finalizes Python if shutdown() was not called explicitly.
+    // Finalizes Python if shutdown() was not called, unless Windows is already ending the process.
     ~PythonInterpreter();
 
     // asyncio loop class captured at interpreter init, before any plugin loads. Script runs
