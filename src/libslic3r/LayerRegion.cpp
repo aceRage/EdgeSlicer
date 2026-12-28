@@ -774,7 +774,9 @@ Surfaces expand_merge_surfaces(
     // The classified surfaces themselves are never clipped: joining them back leaves no cracks at region boundaries.
     expanded = union_ex(src, intersection_ex(closing_ex(expanded, closing_radius), fill_boundaries));
     // Edge: along the walls the area outside of all the fills (see the caller) is cut into specks of rounding size.
-    // Drop the pieces smaller than the gaps the closing bridges that hold next to nothing of a classified surface.
+    // Drop a piece below 4 * closing_radius^2 of which less than half is a classified surface. The limit grows with the line
+    // width: about 0.022 / 0.080 / 0.304 mm2 at a 0.2 / 0.4 / 0.8 mm nozzle, less than one line width squared. The classified
+    // part of a dropped piece (under half of it) is then filled by nothing.
     if (drop_specks) {
         const double max_speck_area = 4. * double(closing_radius) * double(closing_radius);
         expanded.erase(std::remove_if(expanded.begin(), expanded.end(), [&src, max_speck_area](const ExPolygon &piece) {
