@@ -225,7 +225,8 @@ std::vector<Polygons> sections(size_t num_items, const std::function<void(size_t
                     if (Polygon cut = solid.section(heights[h]); !cut.empty())
                         all.push_back(std::move(cut));
                 });
-            out[h] = std::move(all);
+            // Joined at once: the pieces of fine paint take a hundred times the memory.
+            out[h] = union_(all);
         }
     });
     return out;

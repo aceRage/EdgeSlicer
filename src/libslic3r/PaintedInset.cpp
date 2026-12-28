@@ -1,5 +1,6 @@
 #include "PaintedInset.hpp"
 
+#include "AABBTreeLines.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "Exception.hpp"
@@ -164,13 +165,33 @@ double outline_shift(const PrintObjectConfig &config)
     return std::max(std::abs(config.xy_contour_compensation.value), std::abs(config.xy_hole_compensation.value));
 }
 
-// The way a face looks, seen from above: one of eight, 45 degrees each. s and s + 4 are opposite.
-int sector(const Vec3d &normal)
+// Faces whose normals are further apart than this (the cosine) look away from each other: two sides of a wall, or of an edge sharper
+// than 75 degrees. Pockets in them never meet. Around a blunter edge they do, and the edge moves in.
+constexpr double BACK_TO_BACK = -0.26;
+
+// Faces that look about the same way.
+int direction_key(const Vec3d &normal)
 {
-    return int(std::floor((std::atan2(normal.y(), normal.x()) + 2.125 * PI) / (0.25 * PI))) % 8;
+    const int around = int(std::floor((std::atan2(normal.y(), normal.x()) / (2. * PI) + 1.) * 24. + 0.5)) % 24;
+    const int up     = normal.z() < -0.3 ? 0 : normal.z() < 0.3 ? 1 : normal.z() < 0.7 ? 2 : 3;
+    return 24 * up + around;
 }
 
-Vec3d sector_direction(int s) { return Vec3d(std::cos(0.25 * PI * s), std::sin(0.25 * PI * s), 0.); }
+// What is left of the pockets `whole` after something was taken off, without pieces that no longer reach the air in front of them:
+// they would be closed holes in the part. `front` overlaps the pockets that reach it.
+ExPolygons still_open(ExPolygons left, const ExPolygons &whole, const Polygons &front)
+{
+    if (left.empty())
+        return left;
+    ExPolygons open;
+    for (const ExPolygon &pocket : whole)
+        if (!intersection_ex(ExPolygons{ pocket }, front).empty())
+            open.push_back(pocket);
+    left.erase(std::remove_if(left.begin(), left.end(), [&](const ExPolygon &piece) {
+        return intersection_ex(ExPolygons{ piece }, front).empty() && !intersection_ex(ExPolygons{ piece }, open).empty();
+    }), left.end());
+    return left;
+}
 
 struct UnionFind
 {
@@ -414,6 +435,7 @@ public:
         , m_outline(m_num_layers)
         , m_outline_known(m_num_layers, 0)
         , m_keep_wall(object.config().inset_edge_wall.value)
+        , m_outline_lines(m_num_layers)
     {}
 
     // Level tops: straight pockets, whole layers deep.
@@ -480,6 +502,7 @@ private:
         double                  volume{ 0. }; // mm3
         double                  asked{ 0. };  // before anything was kept back
         double                  kept{ 0. };   // of that, to leave the part thick enough
+        bool                    split{ false }; // it would have cut something off
     };
     // `faces` go down by `depth`, `tops` are the level tops of the stroke that have.
     Sweep sweep(const std::vector<SweepFace> &faces, const std::vector<SweepFace> &tops, int stroke, double depth);
@@ -495,8 +518,21 @@ private:
     const bool                   m_keep_wall;
     std::map<std::pair<size_t, int>, Room> m_rooms;
     // The pockets in level tops by layer, with the stroke they belong to, and what earlier strokes took out of slopes.
-    std::map<size_t, std::vector<std::pair<int, Polygons>>> m_level_cuts;
-    std::map<size_t, Polygons>                              m_slope_cuts;
+    struct Taken
+    {
+        int         stroke;
+        BoundingBox box;
+        Polygons    area;
+    };
+    std::map<size_t, std::vector<Taken>> m_level_cuts, m_slope_cuts;
+    static void add_taken(std::map<size_t, std::vector<Taken>> &taken, size_t layer, int stroke, const Polygons &area)
+    {
+        taken[layer].push_back({ stroke, get_extents(area), area });
+    }
+    // The model parts and negative parts with their boxes, a little larger.
+    std::vector<std::pair<const ModelVolume *, BoundingBoxf3>> m_volume_boxes;
+    // The outlines of the layers, for telling what lies inside.
+    std::vector<std::unique_ptr<AABBTreeLines::LinesDistancer<Linef>>> m_outline_lines;
 };
 
 const Cutter::Room &Cutter::room_of(size_t top, int depth)
@@ -526,41 +562,78 @@ const Cutter::Room &Cutter::room_of(size_t top, int depth)
     return room;
 }
 
-// Whether the painted faces hold a spot `width` (mm) across, in their own plane. Curved paint is looked at in pieces.
+// Whether the painted faces hold a spot `width` (mm) across, in their own plane. Curved paint is looked at from several sides, each
+// showing what is turned away by up to 45 degrees, so paint that runs around a corner is seen whole from one of them.
 bool holds_spot(const std::vector<SweepFace> &faces, double width)
 {
-    std::map<int, std::vector<const SweepFace *>> pieces;
-    for (const SweepFace &face : faces)
-        pieces[face.normal.z() > 0.7 ? -1 : sector(face.normal)].push_back(&face);
-    for (const auto &[key, piece] : pieces) {
-        Vec3d normal = Vec3d::Zero();
-        for (const SweepFace *face : piece)
-            normal += (face->v[1] - face->v[0]).cross(face->v[2] - face->v[0]).norm() * face->normal;
-        normal.normalize();
+    static const std::vector<Vec3d> views = []() {
+        std::vector<Vec3d> out{ Vec3d::UnitZ() };
+        for (int k = 0; k < 16; ++k) {
+            const double angle = k * PI / 8.;
+            out.emplace_back(std::cos(angle), std::sin(angle), 0.);
+            if (k % 2 == 0)
+                for (double z : { 1., -1. })
+                    out.push_back(Vec3d(std::cos(angle), std::sin(angle), z).normalized());
+        }
+        return out;
+    }();
+    // The faces by the way they look, so most views are told by a few additions.
+    std::map<int, std::pair<Vec3d, std::vector<const SweepFace *>>> alike;
+    for (const SweepFace &face : faces) {
+        const double area = 0.5 * (face.v[1] - face.v[0]).cross(face.v[2] - face.v[0]).norm();
+        auto        &entry = alike.try_emplace(direction_key(face.normal), Vec3d::Zero(), std::vector<const SweepFace *>()).first->second;
+        entry.first += area * face.normal;
+        entry.second.push_back(&face);
+    }
+    std::vector<std::pair<double, size_t>> order;
+    for (size_t v = 0; v < views.size(); ++v) {
+        double seen = 0.;
+        for (const auto &[key, entry] : alike)
+            if (const double facing = entry.first.dot(views[v]); facing > 0.7 * entry.first.norm())
+                seen += facing;
+        if (seen > 0.)
+            order.emplace_back(-seen, v);
+    }
+    std::sort(order.begin(), order.end());
+    const auto looks = [&](const Vec3d &normal) {
         const Vec3d u = normal.unitOrthogonal(), w = normal.cross(u);
         Polygons    flat;
-        for (const SweepFace *face : piece) {
+        for (const SweepFace &face : faces) {
+            if (face.normal.dot(normal) < 0.7)
+                continue;
             Polygon triangle;
-            for (const Vec3d &v : face->v)
+            for (const Vec3d &v : face.v)
                 triangle.points.push_back(Point::new_scale(v.dot(u), v.dot(w)));
             triangle.make_counter_clockwise();
             flat.push_back(std::move(triangle));
         }
-        if (!offset_ex(smoothed(flat), -0.49f * scaled<float>(width)).empty())
-            return true;
-    }
-    return false;
+        return !flat.empty() && !offset_ex(smoothed(flat), -0.49f * scaled<float>(width)).empty();
+    };
+    // Flat paint is seen as it is.
+    if (alike.size() == 1 && looks(alike.begin()->second.first.normalized()))
+        return true;
+    return std::any_of(order.begin(), order.end(), [&](const auto &view) { return looks(views[view.second]); });
 }
 
 std::vector<SweepFace> Cutter::visible(const std::vector<SweepFace> &faces, const ModelVolume *volume)
 {
     // Only another part can lie on a face, or cut it off.
+    if (m_volume_boxes.empty())
+        for (const ModelVolume *other : m_object.model_object()->volumes)
+            if (other->is_model_part() || other->is_negative_volume()) {
+                m_volume_boxes.emplace_back(other, other->mesh().transformed_bounding_box(m_object.trafo_centered() * other->get_matrix()));
+                m_volume_boxes.back().second.offset(0.5);
+            }
+    BoundingBoxf3 painted;
+    for (const SweepFace &face : faces)
+        for (const Vec3d &p : face.v)
+            painted.merge(p);
     std::vector<BoundingBoxf3> others;
-    for (const ModelVolume *other : m_object.model_object()->volumes)
-        if (other != volume && (other->is_model_part() || other->is_negative_volume())) {
-            others.push_back(other->mesh().transformed_bounding_box(m_object.trafo_centered() * other->get_matrix()));
-            others.back().offset(0.5);
-        }
+    for (const auto &[other, box] : m_volume_boxes)
+        if (other != volume && box.intersects(painted))
+            others.push_back(box);
+    if (others.empty())
+        return faces;
     const auto near_other = [&others](const std::array<Vec3d, 3> &v) {
         BoundingBoxf3 box;
         for (const Vec3d &p : v)
@@ -577,9 +650,13 @@ std::vector<SweepFace> Cutter::visible(const std::vector<SweepFace> &faces, cons
         // The layer whose slicing plane is nearest.
         const size_t above = size_t(std::lower_bound(m_slice_z.begin(), m_slice_z.end(), float(z)) - m_slice_z.begin());
         const size_t i     = above == 0 ? 0 : above == m_num_layers || z - m_slice_z[above - 1] < m_slice_z[above] - z ? above - 1 : above;
-        const Point  at    = Point::new_scale(p.x(), p.y());
-        const ExPolygons &outline = outline_of(i);
-        return std::any_of(outline.begin(), outline.end(), [&at](const ExPolygon &e) { return e.contains(at); });
+        std::unique_ptr<AABBTreeLines::LinesDistancer<Linef>> &lines = m_outline_lines[i];
+        if (lines == nullptr)
+            lines = std::make_unique<AABBTreeLines::LinesDistancer<Linef>>(to_unscaled_linesf(outline_of(i)));
+        if (const int side = lines->outside(p.head<2>()); side != 0)
+            return side < 0;
+        const Point at = Point::new_scale(p.x(), p.y());
+        return std::any_of(outline_of(i).begin(), outline_of(i).end(), [&at](const ExPolygon &e) { return e.contains(at); });
     };
     const double top     = m_slice_z.back() + 0.5 * height;
     const auto   is_open = [&](const Vec3d &p, const Vec3d &normal) {
@@ -689,40 +766,83 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
 
     // The layers in reach, and layers of air below the bed and above the object.
     const int first = low - deepest < height ? -MIN_FLOOR_LAYERS : std::max(0, layer_at(low - deepest) - 1);
-    const int last  = std::min(int(m_num_layers) - 1 + MIN_FLOOR_LAYERS, layer_at(high + beyond) + MIN_FLOOR_LAYERS);
+    const int last  = std::min(int(m_num_layers) - 1 + MIN_FLOOR_LAYERS, layer_at(high + std::max(deepest, 1.5 * depth)) + MIN_FLOOR_LAYERS);
     const int count = last - first + 1;
     std::vector<double> heights;
     for (int i = first; i <= last; ++i)
         heights.push_back(i < 0 ? (i + 0.5) * height : i < int(m_num_layers) ? double(m_slice_z[size_t(i)]) : m_slice_z.back() + (i + 1 - int(m_num_layers)) * height);
+    // The least depth is as thin as the noise of the outlines: slivers are told from it by less.
+    const float crumb = std::min(TOL, scaled<float>(0.2 * depth));
     const auto is_layer = [this, first](int k) { return first + k >= 0 && first + k < int(m_num_layers); };
+    // The outline of each layer around the stroke: the rest of a large part, and of a thousand other strokes, does not matter.
+    BoundingBox around;
+    for (const SweepFace &face : faces)
+        for (const Vec3d &v : face.v)
+            around.merge(Point::new_scale(v.x(), v.y()));
+    around.offset(scaled<double>(deepest + beyond + 4. * line_mm + 1.));
+    std::vector<ExPolygons> outlines;
+    outlines.resize(size_t(count));
     tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
         for (int k = range.begin(); k < range.end(); ++k)
-            if (is_layer(k))
-                outline_of(size_t(first + k));
+            if (is_layer(k)) {
+                const ExPolygons &whole = outline_of(size_t(first + k));
+                outlines[size_t(k)]     = around.contains(get_extents(whole)) ? whole : intersection_ex(whole, Polygons{ around.polygon() });
+            }
     });
+    // What earlier pockets took out of a layer there. Those in level tops of this stroke are told apart.
+    const auto taken = [&around](const std::map<size_t, std::vector<Taken>> &all, size_t layer, const auto &which) {
+        Polygons out;
+        if (const auto it = all.find(layer); it != all.end())
+            for (const Taken &one : it->second)
+                if (which(one.stroke) && one.box.overlap(around))
+                    polygons_append(out, one.area);
+        return out;
+    };
+    const auto any_stroke = [](int) { return true; };
 
-    // Paint on both sides of a thin wall: the second side leaves room for the first. Faces by the way they look, eight ways.
-    std::array<std::vector<size_t>, 8> by_sector;
-    for (size_t f = 0; f < faces.size(); ++f)
-        if (std::abs(faces[f].normal.z()) < 0.7)
-            by_sector[size_t(sector(faces[f].normal))].push_back(f);
-    std::vector<char> second(faces.size(), 0);
-    std::vector<int>  second_sectors;
-    for (int s = 4; s < 8; ++s) {
-        const Vec3d way = sector_direction(s);
-        double      nearest = std::numeric_limits<double>::max(), farthest = -nearest;
-        for (size_t f : by_sector[size_t(s)])
+    // Paint on both sides of a wall, or of a sharp edge: the later side leaves room for the earlier one. The faces by the way they look.
+    struct Side
+    {
+        std::vector<size_t>   faces;
+        Vec3d                 normal{ Vec3d::Zero() };
+        BoundingBoxf3         box;
+        std::vector<size_t>   against;         // earlier sides it could meet
+        bool                  under_a_top{ false }; // it could meet the pocket in a level top of its own stroke
+        bool                  alone{ true };
+        std::vector<Polygons> pocket;
+    };
+    std::vector<Side> sides;
+    {
+        std::map<int, Side> by_key;
+        for (size_t f = 0; f < faces.size(); ++f) {
+            Side &side = by_key[direction_key(faces[f].normal)];
+            side.faces.push_back(f);
+            side.normal += (faces[f].v[1] - faces[f].v[0]).cross(faces[f].v[2] - faces[f].v[0]).norm() * faces[f].normal;
             for (const Vec3d &v : faces[f].v)
-                nearest = std::min(nearest, v.dot(way));
-        for (size_t f : by_sector[size_t(s - 4)])
-            for (const Vec3d &v : faces[f].v)
-                farthest = std::max(farthest, v.dot(way));
-        if (by_sector[size_t(s)].empty() || by_sector[size_t(s - 4)].empty() || nearest - farthest > 2. * depth + wall_mm + 0.1)
-            continue;
-        second_sectors.push_back(s);
-        for (size_t f : by_sector[size_t(s)])
-            second[f] = 1;
+                side.box.merge(v);
+        }
+        for (auto &[key, side] : by_key) {
+            side.normal.normalize();
+            sides.push_back(std::move(side));
+        }
+        for (size_t s = 0; s < sides.size(); ++s) {
+            sides[s].under_a_top = !m_keep_wall && sides[s].normal.z() < BACK_TO_BACK;
+            BoundingBoxf3 reach = sides[s].box;
+            reach.offset(depth + deepest);
+            for (size_t t = 0; t < s; ++t)
+                if (sides[s].normal.dot(sides[t].normal) < BACK_TO_BACK && reach.intersects(sides[t].box)) {
+                    sides[s].against.push_back(t);
+                    sides[s].alone = sides[t].alone = false;
+                }
+            if (sides[s].under_a_top)
+                sides[s].alone = false;
+        }
     }
+    std::vector<char> apart(faces.size(), 0);
+    for (const Side &side : sides)
+        if (!side.alone)
+            for (size_t f : side.faces)
+                apart[f] = 1;
 
     // The faces pushed in. Along the normal of each it is exact; the skewed solids only fill the gaps that leaves at inside
     // corners, and never go deeper.
@@ -740,7 +860,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 add(solid);
     };
     std::vector<Polygons> swept = sections(all.size(), [&](size_t f, const AddSolid &add) {
-        if (f >= faces.size() || !second[f])
+        if (f >= faces.size() || !apart[f])
             add_swept(f, add);
     }, heights, m_cancel);
     // The faces pushed out: paint narrower than a line is told by its width along the outline, however shallow the pocket is.
@@ -752,7 +872,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 add(solid);
     }, heights, m_cancel);
     const std::vector<Polygons> guards  = sections(faces.size(), [&](size_t f, const AddSolid &add) {
-        if (const double to = depth + behind(faces[f]); to > front)
+        if (const double to = depth + behind(faces[f]); !apart[f] && to > front)
             add(prism(faces[f], front, to));
     }, heights, m_cancel);
     // Next to the edges of the painted area: where the face ends is told a little below the surface, the wall is as deep as the pocket.
@@ -766,31 +886,98 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         whole_collars = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, -line_mm, to + 0.05)); }, heights, m_cancel);
     }
 
+    // The part as the strokes before this one left it.
+    std::vector<ExPolygons> parts;
+    parts.resize(size_t(count));
+    // Pockets in level tops keep their walls. Without them the paint on both sides of an edge takes the edge away.
+    const auto tops_around = [&](int k) {
+        return taken(m_level_cuts, size_t(first + k), [this, stroke](int owner) { return m_keep_wall || owner != stroke; });
+    };
+    tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
+        for (int k = range.begin(); k < range.end(); ++k)
+            if (is_layer(k)) {
+                m_cancel();
+                Polygons gone = tops_around(k);
+                polygons_append(gone, taken(m_slope_cuts, size_t(first + k), any_stroke));
+                parts[size_t(k)] = gone.empty() ? outlines[size_t(k)] : diff_ex(outlines[size_t(k)], gone);
+            }
+    });
+    const auto air_behind = [&](const Polygons &guard, int k) {
+        return opening_ex(diff_ex(union_ex(guard), to_polygons(parts[size_t(k)])), scaled<float>(0.49 * slot));
+    };
+
     std::vector<double> kept(size_t(count), 0.), asked(size_t(count), 0.);
-    for (int s : second_sectors) {
-        const std::vector<size_t> &mine = by_sector[size_t(s)], &theirs = by_sector[size_t(s - 4)];
-        const std::vector<Polygons> mine_swept   = sections(mine.size(), [&](size_t f, const AddSolid &add) { add_swept(mine[f], add); }, heights, m_cancel);
-        const std::vector<Polygons> mine_guards  = sections(mine.size(), [&](size_t f, const AddSolid &add) {
-            add(prism(faces[mine[f]], front, depth + behind(faces[mine[f]])));
+    // The material between the pockets of two sides: nothing that is left over there may go with one of them.
+    std::vector<Polygons> between;
+    between.resize(size_t(count));
+    for (Side &side : sides) {
+        if (side.alone)
+            continue;
+        side.pocket = sections(side.faces.size(), [&](size_t f, const AddSolid &add) { add_swept(side.faces[f], add); }, heights, m_cancel);
+        // The air behind a side is told for it alone: the one behind the other side of a sharp edge lies right in front of it.
+        const std::vector<Polygons> guard = sections(side.faces.size(), [&](size_t f, const AddSolid &add) {
+            const SweepFace &face = faces[side.faces[f]];
+            if (const double to = depth + behind(face); to > front)
+                add(prism(face, front, to));
         }, heights, m_cancel);
-        const std::vector<Polygons> theirs_swept = sections(theirs.size(), [&](size_t f, const AddSolid &add) { add_swept(theirs[f], add); }, heights, m_cancel);
+        std::vector<ExPolygons> beyond_it;
+        beyond_it.resize(size_t(count));
+        tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
+            for (int k = range.begin(); k < range.end(); ++k)
+                if (!guard[size_t(k)].empty())
+                    beyond_it[size_t(k)] = air_behind(guard[size_t(k)], k);
+        });
+        // What the pocket needs for itself, from the surface on, and the air in front: a pocket on the far side of a gap is no matter.
+        const std::vector<Polygons> needs = sections(side.faces.size(), [&](size_t f, const AddSolid &add) {
+            const SweepFace &face = faces[side.faces[f]];
+            add(prism(face, 0., depth + behind(face)));
+        }, heights, m_cancel);
+        const std::vector<Polygons> ahead = sections(side.faces.size(), [&](size_t f, const AddSolid &add) {
+            add(prism(faces[side.faces[f]], -wall_mm - 0.05, 0.));
+        }, heights, m_cancel);
+        // The pockets of the earlier sides in a layer.
+        const auto earlier = [&](int k) {
+            Polygons out;
+            if (k < 0 || k >= count)
+                return out;
+            for (size_t t : side.against)
+                polygons_append(out, sides[t].pocket[size_t(k)]);
+            if (side.under_a_top && is_layer(k))
+                polygons_append(out, taken(m_level_cuts, size_t(first + k), [stroke](int owner) { return owner == stroke; }));
+            return out;
+        };
+        std::vector<Polygons> left = side.pocket;
         tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
             for (int k = range.begin(); k < range.end(); ++k) {
-                if (!is_layer(k) || mine_swept[size_t(k)].empty())
+                if (!is_layer(k) || side.pocket[size_t(k)].empty())
                     continue;
                 m_cancel();
-                const ExPolygons gone = opening_ex(intersection_ex(union_ex(mine_guards[size_t(k)]), union_ex(theirs_swept[size_t(k)])), NOISE);
-                ExPolygons       left = union_ex(mine_swept[size_t(k)]);
-                if (!gone.empty()) {
-                    const double before = sum_area(intersection_ex(left, outline_of(size_t(first + k))));
-                    left                = diff_ex(left, offset(gone, float(wall)));
-                    const double lost = before - sum_area(intersection_ex(left, outline_of(size_t(first + k))));
-                    kept[size_t(k)] += lost;
-                    asked[size_t(k)] += lost;
+                Polygons keep;
+                if (const Polygons theirs = earlier(k); !theirs.empty()) {
+                    ExPolygons zone = diff_ex(offset_ex(needs[size_t(k)], float(wall)), ahead[size_t(k)]);
+                    append(zone, union_ex(needs[size_t(k)]));
+                    keep = offset(opening_ex(intersection_ex(union_ex(zone), theirs), NOISE), float(wall));
                 }
-                polygons_append(swept[size_t(k)], to_polygons(left));
+                for (int n = -MIN_FLOOR_LAYERS; n <= MIN_FLOOR_LAYERS; ++n) {
+                    if (n != 0)
+                        polygons_append(keep, earlier(k + n));
+                    if (k + n >= 0 && k + n < count)
+                        polygons_append(keep, n == 0 ? offset(beyond_it[size_t(k)], float(wall)) : to_polygons(beyond_it[size_t(k + n)]));
+                }
+                if (keep.empty())
+                    continue;
+                const ExPolygons &outline = outlines[size_t(k)];
+                const ExPolygons  rest    = still_open(diff_ex(side.pocket[size_t(k)], keep), union_ex(side.pocket[size_t(k)]), ahead[size_t(k)]);
+                const double      lost    = sum_area(intersection_ex(side.pocket[size_t(k)], outline)) - sum_area(intersection_ex(rest, outline));
+                kept[size_t(k)] += lost;
+                asked[size_t(k)] += lost;
+                left[size_t(k)] = to_polygons(rest);
+                polygons_append(between[size_t(k)], to_polygons(intersection_ex(offset_ex(rest, float(wall)), keep)));
             }
         });
+        side.pocket = std::move(left);
+        for (size_t k = 0; k < size_t(count); ++k)
+            polygons_append(swept[k], side.pocket[k]);
     }
 
     // The air behind the faces, and the air beside the painted area where the face ends: the pocket stays away from both.
@@ -807,22 +994,11 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
             m_cancel();
             Air &here = air[size_t(k)];
             if (is_layer(k))
-                if (const auto it = m_level_cuts.find(size_t(first + k)); it != m_level_cuts.end())
-                    for (const auto &[owner, pocket] : it->second)
-                        // Without a wall the paint on both sides of an edge takes the edge away.
-                        if (m_keep_wall || owner != stroke)
-                            polygons_append(here.pockets, pocket);
+                here.pockets = tops_around(k);
             if (guards[size_t(k)].empty() && collars[size_t(k)].empty())
                 continue;
-            Polygons part;
-            if (is_layer(k)) {
-                Polygons gone = here.pockets;
-                if (const auto it = m_slope_cuts.find(size_t(first + k)); it != m_slope_cuts.end())
-                    polygons_append(gone, it->second);
-                part = gone.empty() ? to_polygons(outline_of(size_t(first + k))) : to_polygons(diff_ex(outline_of(size_t(first + k)), gone));
-            }
-            here.behind = opening_ex(diff_ex(union_ex(guards[size_t(k)]), part), scaled<float>(0.49 * slot));
-            here.beside = opening_ex(diff_ex(union_ex(collars[size_t(k)]), part), scaled<float>(0.1));
+            here.behind = air_behind(guards[size_t(k)], k);
+            here.beside = opening_ex(diff_ex(union_ex(collars[size_t(k)]), to_polygons(parts[size_t(k)])), scaled<float>(0.1));
             if (!here.beside.empty())
                 here.whole_beside = intersection_ex(union_ex(whole_collars[size_t(k)]), offset_ex(here.beside, scaled<float>(front + 0.05)));
         }
@@ -831,13 +1007,20 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     out.first = size_t(std::max(0, first));
     out.cuts.resize(m_num_layers > out.first ? std::min(size_t(count), m_num_layers - out.first) : 0);
     std::vector<double> volume(size_t(count), 0.);
+    std::vector<char>   split(size_t(count), 0);
+    // The separate pieces of a layer, without crumbs.
+    const auto          pieces = [](ExPolygons all, float half) {
+        all = opened(all, 0.5f * half);
+        all.erase(std::remove_if(all.begin(), all.end(), [half](const ExPolygon &e) { return e.area() < 4. * half * half; }), all.end());
+        return all;
+    };
     tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
         for (int k = range.begin(); k < range.end(); ++k) {
             if (!is_layer(k) || swept[size_t(k)].empty())
                 continue;
             m_cancel();
             const size_t      i       = size_t(first + k);
-            const ExPolygons &outline = outline_of(i);
+            const ExPolygons &outline = outlines[size_t(k)];
             const float       smooth  = scaled<float>(SMOOTHING_MM);
             const double      mm      = m_object.get_layer(int(i))->height;
             // Paint edges are smoothed as on level tops. That must not wear away a pocket that is not deep, so the air in front
@@ -871,13 +1054,38 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                     return area;
                 Polygons all_of_it = to_polygons(area);
                 polygons_append(all_of_it, in_front);
-                return opened(intersection_ex(opened(closed(union_ex(all_of_it), TOL), half), area), TOL);
+                return opened(intersection_ex(opened(closed(union_ex(all_of_it), TOL), half), area), crumb);
             };
             cut = wide(cut);
+            if (cut.size() > 1 && !(between[size_t(k)].empty() && thick.empty())) {
+                // What was taken off a pocket can leave pieces of it, nearer to each other than two lines.
+                std::sort(cut.begin(), cut.end(), [](const ExPolygon &a, const ExPolygon &b) { return a.area() > b.area(); });
+                const double before = sum_area(cut);
+                ExPolygons   pieces_apart;
+                for (const ExPolygon &piece : cut) {
+                    const Polygons away = pieces_apart.empty() ? Polygons() : offset(pieces_apart, float(wall));
+                    append(pieces_apart, away.empty() ? ExPolygons{ piece } : diff_ex(ExPolygons{ piece }, away));
+                    polygons_append(between[size_t(k)], away);
+                }
+                cut = wide(pieces_apart);
+                kept[size_t(k)] += before - sum_area(cut);
+            }
+            Polygons gone = taken(m_level_cuts, i, any_stroke);
+            polygons_append(gone, taken(m_slope_cuts, i, any_stroke));
+            const Polygons before_it = gone;
+            // The air in front, a little into the pockets that open to it.
+            Polygons way_out;
+            if (!cut.empty() && !(between[size_t(k)].empty() && thick.empty() && walls.empty())) {
+                way_out = in_front;
+                polygons_append(way_out, before_it);
+                way_out             = offset(union_(way_out), 4.f * TOL);
+                const double before = sum_area(cut);
+                cut                 = still_open(std::move(cut), wanted, way_out);
+                kept[size_t(k)] += before - sum_area(cut);
+            }
             if (cut.empty())
                 continue;
             // A strip narrower than a line that would be left beside the pocket goes with it.
-            Polygons gone = cuts[i];
             polygons_append(gone, to_polygons(cut));
             const ExPolygons rest   = diff_ex(outline, gone);
             ExPolygons       strips = intersection_ex(diff_ex(rest, opened(rest, half)), offset_ex(cut, 2.f * half));
@@ -888,9 +1096,39 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 polygons_append(walls, thick);
                 strips = diff_ex(strips, walls);
             }
+            if (!strips.empty() && !between[size_t(k)].empty())
+                strips = diff_ex(strips, between[size_t(k)]);
             if (!strips.empty()) {
                 append(strips, cut);
                 cut = closed(strips, TOL);
+            }
+            // Pockets around an edge that is not painted, a chamfer say, can meet behind it. What they would cut off stays, and so does
+            // what holds it. Where the part ends above the cut, its top only goes down: hills on a painted top become islands.
+            if (const size_t above = size_t(layer_at(m_slice_z[i] + 1.5 * depth)) + 2; above < m_num_layers && int(above) <= last) {
+                Polygons         gone_there = to_polygons(intersection_ex(cut, outlines[above - size_t(first)]));
+                const ExPolygons was        = pieces(diff_ex(outline, before_it), half);
+                polygons_append(gone_there, before_it);
+                ExPolygons       now        = pieces(diff_ex(outline, gone_there), half);
+                if (now.size() > was.size()) {
+                    // Not what is cut away itself, nor what ends below that height.
+                    Polygons all_gone = before_it;
+                    polygons_append(all_gone, to_polygons(cut));
+                    const ExPolygons stays = diff_ex(intersection_ex(outline, outlines[above - size_t(first)]), all_gone);
+                    now.erase(std::remove_if(now.begin(), now.end(), [&stays, half](const ExPolygon &piece) {
+                        return sum_area(intersection_ex(ExPolygons{ piece }, stays)) < 4. * half * half;
+                    }), now.end());
+                }
+                if (now.size() > was.size()) {
+                    // The largest piece of each is the part itself.
+                    std::sort(now.begin(), now.end(), [](const ExPolygon &a, const ExPolygon &b) { return a.area() > b.area(); });
+                    now.erase(now.begin(), now.begin() + std::max<ptrdiff_t>(1, ptrdiff_t(was.size())));
+                    const double before = sum_area(cut);
+                    cut                 = wide(diff_ex(cut, offset(now, scaled<float>(depth) + float(wall))));
+                    kept[size_t(k)] += before - sum_area(cut);
+                    split[size_t(k)] = 1;
+                    if (cut.empty())
+                        continue;
+                }
             }
             volume[size_t(k)] = sum_area(cut) * mm;
             // A little into the air in front, so no specks stay where the edge of the cut runs along the outline.
@@ -899,7 +1137,15 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
             cut = closed(union_ex(beyond_outline), TOL);
             // Nor pinholes beside it, or hanging on it by a point.
             cut = opening_ex(cut, scaled<float>(0.005));
-            cut.erase(std::remove_if(cut.begin(), cut.end(), [](const ExPolygon &e) { return offset_ex(e, -TOL).empty(); }), cut.end());
+            cut.erase(std::remove_if(cut.begin(), cut.end(), [crumb](const ExPolygon &e) { return offset_ex(e, -crumb).empty(); }), cut.end());
+            // Nor crumbs of the part.
+            if (ExPolygons left = diff_ex(outline, cut); left.size() > 1) {
+                left.erase(std::remove_if(left.begin(), left.end(), [](const ExPolygon &e) { return !offset_ex(e, -TOL).empty(); }), left.end());
+                if (!left.empty()) {
+                    append(left, cut);
+                    cut = union_ex(left);
+                }
+            }
             out.cuts[i - out.first] = std::move(cut);
         }
     });
@@ -909,6 +1155,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
             out.volume += volume[size_t(k)] * SCALING_FACTOR * SCALING_FACTOR;
             out.asked += asked[size_t(k)] * mm;
             out.kept += kept[size_t(k)] * mm;
+            out.split |= split[size_t(k)] != 0;
         }
     return out;
 }
@@ -981,15 +1228,15 @@ void Cutter::cut_slopes()
 
         const double asked = depth_of_slot(m_config, patch.slot);
         Sweep        best  = this->sweep(faces, tops, stroke, asked);
-        const auto   fits  = [](const Sweep &sweep) { return sweep.kept <= 0.01 * sweep.asked; };
+        const auto   fits  = [](const Sweep &sweep) { return !sweep.split && sweep.kept <= 0.01 * sweep.asked; };
         if (!fits(best)) {
             // As deep as it can be everywhere, in steps of 0.05 mm.
             constexpr double STEP = 0.05;
-            int              good = 1, bad = int(std::ceil(asked / STEP - 1e-6));
+            int              good = 0, bad = int(std::ceil(asked / STEP - 1e-6));
             Sweep            shallow;
             while (bad - good > 1) {
                 const int middle = (good + bad) / 2;
-                Sweep     trial  = this->sweep(faces, {}, stroke, middle * STEP);
+                Sweep     trial  = this->sweep(faces, tops, stroke, middle * STEP);
                 if (trial.volume > 0. && fits(trial)) {
                     good    = middle;
                     shallow = std::move(trial);
@@ -1012,7 +1259,7 @@ void Cutter::cut_slopes()
             if (!best.cuts[k].empty()) {
                 const Polygons cut = to_polygons(best.cuts[k]);
                 polygons_append(cuts[best.first + k], cut);
-                polygons_append(m_slope_cuts[best.first + k], cut);
+                add_taken(m_slope_cuts, best.first + k, stroke, cut);
             }
     }
 }
@@ -1128,21 +1375,29 @@ void Cutter::cut_level_tops()
     std::map<size_t, Polygons> on_top;
     for (const Pocket &pocket : pockets)
         polygons_append(on_top[pocket.top], to_polygons(pocket.area));
-    std::map<size_t, ExPolygons> strips;
+    std::map<size_t, ExPolygons>         strips;
+    std::map<size_t, ResinWells::Nearby> nearby;
     for (const auto &[top, areas] : on_top) {
         m_cancel();
         const ExPolygons rest = diff_ex(exposed[top], areas);
         strips[top]           = diff_ex(rest, opened(rest, 0.5f * float(line_width(top))));
+        nearby[top]           = ResinWells::Nearby(strips[top]);
     }
+    // Among a thousand pockets each has only few strips of its own.
+    const auto strips_around = [](const ResinWells::Nearby &all, const ExPolygons &area, float line) {
+        const ExPolygons reach = offset_ex(area, line);
+        const Polygons   some  = all.around(get_extents(reach));
+        return some.empty() ? ExPolygons() : intersection_ex(reach, some);
+    };
     const auto take = [this](const Pocket &pocket, size_t layer, const Polygons &cut) {
         polygons_append(cuts[layer], cut);
-        m_level_cuts[layer].emplace_back(m_patches[pocket.patch].stroke, cut);
+        add_taken(m_level_cuts, layer, m_patches[pocket.patch].stroke, cut);
     };
     for (Pocket &pocket : pockets) {
         m_cancel();
         const float line        = float(line_width(pocket.top));
         const Room &room        = room_of(pocket.top, pocket.depth.layers);
-        ExPolygons  near_strips = intersection_ex(strips[pocket.top], offset_ex(pocket.area, line));
+        ExPolygons  near_strips = strips_around(nearby[pocket.top], pocket.area, line);
         if (!near_strips.empty())
             near_strips = intersection_ex(intersection_ex(near_strips, room.walls), room.floor);
         if (!near_strips.empty()) {
@@ -1162,6 +1417,7 @@ void Cutter::cut_level_tops()
         bottoms[k] = pockets[k].area;
     for (size_t i = m_num_layers; i-- > lowest_bottom(pockets, m_num_layers);) {
         std::map<size_t, ExPolygons>             thin; // by the top of the pocket: what stands above that is no strip
+        std::map<size_t, ResinWells::Nearby>     near_thin;
         ExPolygons                               resting;
         std::vector<std::pair<size_t, Polygons>> more;
         for (size_t k = 0; k < pockets.size(); ++k) {
@@ -1182,9 +1438,10 @@ void Cutter::cut_level_tops()
                 if (resting.empty())
                     resting = diff_ex(outline_of(i + 1), cuts[i + 1]);
                 it->second = opened(diff_ex(it->second, resting), TOL);
+                near_thin[pocket.top] = ResinWells::Nearby(it->second);
             }
             const Room &room        = room_of(pocket.top, pocket.depth.layers);
-            ExPolygons  near_strips = intersection_ex(it->second, offset_ex(pocket.area, line));
+            ExPolygons  near_strips = strips_around(near_thin[pocket.top], pocket.area, line);
             if (!near_strips.empty() && m_keep_wall)
                 near_strips = intersection_ex(near_strips, room.walls);
             if (!near_strips.empty())
