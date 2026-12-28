@@ -1433,7 +1433,8 @@ bool painted_blobs(double x, double y, double scale, double phase)
 }
 
 // Area (mm2) of the gaps between the fills of a layer, narrow enough for the closing in
-// LayerRegion::process_external_surfaces() to bridge, that neither a fill nor a wall covers.
+// LayerRegion::process_external_surfaces() to bridge, that neither a fill nor a wall covers. Gap fill does
+// not count as cover: a top that stops at a strip of it falls into blocks whose lines miss their corners.
 double narrow_gaps_between_fills(const Layer &layer)
 {
     Polygons fills, walls;
@@ -1441,7 +1442,6 @@ double narrow_gaps_between_fills(const Layer &layer)
     for (const LayerRegion *region : layer.regions()) {
         polygons_append(fills, to_polygons(region->fill_surfaces.surfaces));
         region->perimeters.polygons_covered_by_width(walls, 0.f);
-        region->thin_fills.polygons_covered_by_width(walls, 0.f);
         closing_radius = std::max(closing_radius, 0.55f * 0.65f * 1.05f * float(region->flow(frSolidInfill).scaled_spacing()));
     }
     append(walls, fills);

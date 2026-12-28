@@ -3717,6 +3717,7 @@ void PrintObject::process_external_surfaces()
     // Edge: in an object of several regions, the area of each layer that is in no region's fill area and under no wall.
     // Taken once per layer before any region is processed. It is built from the walls and the fill areas, which
     // make_perimeters() finished and nothing below writes, so the result does not depend on the order of the regions.
+    // Gap fill does not count: a top cut along a strip of it falls into blocks whose lines miss their corners.
     std::vector<ExPolygons> unowned_areas(m_layers.size());
     if (this->num_printing_regions() > 1) {
         tbb::parallel_for(size_t(0), m_layers.size(), [this, &unowned_areas](size_t layer_idx) {
@@ -3732,7 +3733,6 @@ void PrintObject::process_external_surfaces()
             for (const LayerRegion *layerm : layer.regions()) {
                 polygons_append(occupied, to_polygons(layerm->fill_expolygons));
                 layerm->perimeters.polygons_covered_by_width(occupied, 0.f);
-                layerm->thin_fills.polygons_covered_by_width(occupied, 0.f);
             }
             unowned_areas[layer_idx] = diff_ex(layer.lslices, union_(occupied));
         });
