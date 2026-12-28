@@ -219,7 +219,6 @@ TEST_CASE("project_open takes a .gcode file in agent test mode only, by the same
     CHECK(project_open_use("C:\\m\\plate_1.gcode", false) == FileUse::OpenProject);
     for (bool test_mode : {false, true}) {
         CHECK(code("C:\\m\\cube.3mf", test_mode) == "");
-        CHECK(code("C:\\m\\plate_1.gcode.3mf", test_mode) == "unsupported_type");
         CHECK(code("C:\\m\\plate_1.gcode.exe", test_mode) == "unsupported_type");
         CHECK(code("\\\\server\\share\\a.gcode", test_mode) == "network_path");
         CHECK(code("//server/share/a.gcode", test_mode) == "network_path");
@@ -233,6 +232,28 @@ TEST_CASE("project_open takes a .gcode file in agent test mode only, by the same
     for (const char* other : {"C:\\m\\cube.3mf", "C:\\m\\cube.gco", "C:\\m\\plate_1.gcode.3mf", "C:\\m\\cube.stl"})
         CHECK(check_read_path(other, FileUse::ViewGcode, true).code == "unsupported_type");
     CHECK(check_read_path("C:\\m\\plate_1.gcode", FileUse::ImportModel, true).code == "unsupported_type");
+}
+
+// Edge (mcp gaps 20): a .gcode.3mf file opens as File > Open Project opens it, in agent test mode only.
+TEST_CASE("project_open takes a .gcode.3mf file in agent test mode only, by the same path rules", "[McpFileRules]")
+{
+    const auto code = [](const std::string& path, bool test_mode) { return check_read_path(path, project_open_use(path, test_mode), true).code; };
+    CHECK(code("C:\\m\\plate_1.gcode.3mf", true) == "");
+    CHECK(code("C:\\m\\plate_1.GCODE.3MF", true) == "");
+    CHECK(code("C:\\m\\plate_1.gcode.3mf", false) == "unsupported_type");
+    CHECK(project_open_use("C:\\m\\plate_1.gcode.3mf", false) == FileUse::OpenProject);
+    CHECK(project_open_use("C:\\m\\cube.3mf", true) == FileUse::OpenProject);
+    for (bool test_mode : {false, true}) {
+        CHECK(code("\\\\server\\share\\a.gcode.3mf", test_mode) == "network_path");
+        CHECK(code("https://example.com/a.gcode.3mf", test_mode) == "url");
+        CHECK(code("a.gcode.3mf", test_mode) == "relative_path");
+        CHECK(code("C:\\m\\a.txt:b.gcode.3mf", test_mode) == "invalid_path");
+        CHECK(code("C:\\m\\.gcode.3mf", test_mode) == "unsupported_type");
+        CHECK(code("C:\\m\\plate_1.gcode.3mf.exe", test_mode) == "unsupported_type");
+    }
+    for (const char* other : {"C:\\m\\cube.3mf", "C:\\m\\plate_1.gcode", "C:\\m\\cube.stl"})
+        CHECK(check_read_path(other, FileUse::ViewSliced, true).code == "unsupported_type");
+    CHECK(check_read_path("C:\\m\\plate_1.gcode.3mf", FileUse::ImportModel, true).code == "unsupported_type");
 }
 
 // Review fix (#1540): the cases the review found untested. Only .gcode and .gcode.3mf ever come out.

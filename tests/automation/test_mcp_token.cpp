@@ -114,6 +114,32 @@ void write_server(const fs::path& datadir, int port, int pid)
 
 } // namespace
 
+// Edge (mcp gaps 20): copies that share a data folder each publish their own port.
+TEST_CASE("a named copy has a discovery file of its own beside the one without a name", "[Mcp]")
+{
+    ScopedTemporaryDir datadir("orca-mcp-instance");
+    std::string        err;
+    write_server(datadir.path(), 1111, this_pid());
+    REQUIRE(write_discovery(datadir.path(), {{"port", 2222}, {"pid", this_pid()}}, err, "b"));
+    CHECK(discovery_path(datadir.path()) == datadir.path() / "mcp" / "server.json");
+    CHECK(discovery_path(datadir.path(), "b") == datadir.path() / "mcp" / "instance-b" / "server.json"); // as edge_mcp.py looks for it
+    CHECK(load_discovery(datadir.path()).value("port", 0) == 1111);
+    CHECK(load_discovery(datadir.path(), "b").value("port", 0) == 2222);
+    CHECK(load_discovery(datadir.path(), "c").is_null());
+#ifdef _WIN32
+    const AccessList one = access_list(discovery_path(datadir.path(), "b"));
+    REQUIRE(one.read);
+    CHECK(one.entries == 1);
+    CHECK(one.all_mine);
+#endif
+    // Each goes with its own copy.
+    remove_discovery(datadir.path(), "b");
+    CHECK(load_discovery(datadir.path(), "b").is_null());
+    CHECK(load_discovery(datadir.path()).value("port", 0) == 1111);
+    remove_discovery(datadir.path());
+    CHECK(load_discovery(datadir.path()).is_null());
+}
+
 TEST_CASE("the mcp folder and the token files in it are this user's alone", "[Mcp]")
 {
     ScopedTemporaryDir datadir("orca-mcp");

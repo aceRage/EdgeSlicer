@@ -133,7 +133,7 @@ json view_state()
     const bool preview   = on_screen == MainFrame::tpPreview;
     out["tab"]           = preview ? "preview" : on_screen == MainFrame::tp3DEditor ? "prepare" : "other";
     out["user_mode"]     = wxGetApp().get_mode_str();
-    if (plater->only_gcode_mode())
+    if (viewing_sliced_file(*plater))
         out["gcode_viewer"] = true;
     const Camera& camera  = plater->get_camera();
     const Vec3d   forward = camera.get_dir_forward();

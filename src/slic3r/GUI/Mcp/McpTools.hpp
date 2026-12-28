@@ -88,8 +88,8 @@ NativeCommand inspect_tool(std::string name, std::string title, std::string desc
 // A command that changes the app or the project: listed, a job (so a call that a dialog holds up answers
 // blocked_by_dialog and goes on once dialog_answer ends the dialog), mutate guard (refused behind a modal dialog and
 // inside another call), not journaled. `group` is the heading tool_list puts it under. A command that works on the
-// project is refused with gcode_viewer while a .gcode file is on screen (gcode_viewer_rule()), in agent test mode:
-// elsewhere project_open does not open one.
+// project is refused with gcode_viewer while a sliced file is on screen (viewing_sliced_file(), gcode_viewer_rule()), in
+// agent test mode: elsewhere project_open does not open one.
 NativeCommand change_tool(std::string name, std::string title, std::string group, std::string description, nlohmann::json schema,
                           CommandFn handler);
 // The Plater on screen, fetched anew in every UI closure: opening a project in the project strip can put another
@@ -101,7 +101,10 @@ Plater& ui_plater();
 // asks for every command to be listed.
 enum class GcodeViewerRule { Runs, Refused, Unlisted };
 GcodeViewerRule gcode_viewer_rule(const std::string& command);
-// Fails with gcode_viewer while a .gcode file opened on its own is on screen. UI thread.
+// Whether what is on screen is a sliced file: a .gcode file opened on its own, or a .gcode.3mf that holds plates' G-code
+// and no models. The app keeps its own save, add and slice controls off for both. UI thread.
+bool viewing_sliced_file(Plater& plater);
+// Fails with gcode_viewer while viewing_sliced_file(). UI thread.
 void refuse_in_gcode_viewer();
 // The G-code a plate has to show: its valid slice result, or the file open in the G-code viewer. nullptr when it has
 // none. UI thread.

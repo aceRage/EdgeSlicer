@@ -64,6 +64,8 @@ namespace common
 	bool private_hub_requested();
 	// The --mcp-port value, 0 when it was not given.
 	int mcp_port();
+	// The --mcp-instance name, "" when it was not given: which of several copies on one data folder this is.
+	std::string mcp_instance();
 
 	// EdgeSlicer relaunching itself (GUI_App::request_relaunch) starts the new process with
 	// "--relaunch-after <pid of the old one>". Call this first thing in main(): it waits until

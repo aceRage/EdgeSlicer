@@ -8,14 +8,17 @@
 #include "slic3r/GUI/Mcp/LayerCommandRules.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/UiInvoker.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <set>
 #include <string>
+#include <vector>
 
 using nlohmann::json;
 using namespace Slic3r::GUI;
@@ -123,6 +126,22 @@ TEST_CASE("in agent test mode layer_command goes on to the app, and the viewer c
     NoUi ctx;
     CHECK(code_of("plate_slice", {{"no_dialog", true}}, ctx) == "not_test_mode");
     CHECK(ctx.ui_calls == 0);
+}
+
+// Edge (mcp gaps 20): the names runs_while_starting() goes by are commands there are, and none of them works on the project.
+TEST_CASE("what runs while the file of the command line still opens are commands of the catalog", "[Mcp][McpPreview]")
+{
+    std::vector<std::string> running;
+    for (const NativeCommand& command : edge_commands().commands()) {
+        INFO(command.key);
+        if (command.guard == GuardClass::Mutate)
+            CHECK_FALSE(runs_while_starting(command.key, true));
+        else if (runs_while_starting(command.key, true))
+            running.push_back(command.key);
+    }
+    std::sort(running.begin(), running.end());
+    CHECK(running == std::vector<std::string>{"app_log", "app_state", "app_wait", "dialog_answer", "menu_choose", "menu_list", "widget_click",
+                                              "widget_key", "widget_list", "widget_set", "window_list", "window_screenshot"});
 }
 
 TEST_CASE("every command that changes something is sorted for the G-code viewer", "[Mcp][McpPreview]")

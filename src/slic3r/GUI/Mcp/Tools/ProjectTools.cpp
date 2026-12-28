@@ -268,8 +268,8 @@ void register_project_tools(CommandCatalog& catalog)
         "Open a .3mf project in place of the one on screen. `path` is a full path to a local file, which is only "
         "read: the app copies it to <datadir>/mcp/in/ and opens the copy, so a later save never writes where your "
         "file is (`project` in the reply is the copy, `source` your file). Refused: a path on another machine "
-        "(\\\\server\\share, a mapped network drive, a link that leads to one), an address (nothing is downloaded), a "
-        "sliced project (.gcode.3mf), a relative path. Refused with unsaved_changes while the project or the presets have "
+        "(\\\\server\\share, a mapped network drive, a link that leads to one), an address (nothing is downloaded), "
+        "a relative path. Refused with unsaved_changes while the project or the presets have "
         "unsaved changes, unless `discard` is true. If the file makes the app ask something (settings it carries, a "
         "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. "
         "The copy is removed when project_new or project_open replaces the project and when the app exits, unless "
@@ -284,8 +284,12 @@ void register_project_tools(CommandCatalog& catalog)
         "selected as presets. The project on screen is closed for it, and also when the file turns out to hold no G-code (load_failed, once "
         "the app's message is closed: dialog_answer {button: \"close\"}). view_set, "
         "get_gcode_layers, get_gcode_text and plate_list read it; what works on a project is refused with gcode_viewer "
-        "until project_new or project_open. It cannot be sent. `presets` does not apply.",
-        object_schema({{"path", prop("string", "Full path of a local .3mf project file, or of a .gcode file.")},
+        "until project_new or project_open. It cannot be sent. `presets` does not apply.\n"
+        "A .gcode.3mf file (a sliced project, such as export_gcode writes) opens as File > Open Project opens it, in agent test "
+        "mode only: its printer and presets are selected (`presets` applies), its plates show their G-code, and the reply has `gcode_viewer` true "
+        "and `view`. The same commands read it and the same are refused. One that also holds its models opens as a project "
+        "(`gcode_viewer` false).",
+        object_schema({{"path", prop("string", "Full path of a local .3mf project file, or of a .gcode or .gcode.3mf file.")},
                        {"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")},
                        {"presets", enum_prop({"project", "preferences"}, "Whose printer the project opens on; default project.")}},
                       {"path"}),
@@ -341,6 +345,10 @@ void register_project_tools(CommandCatalog& catalog)
                 out["source"]    = path_to_utf8(source);
                 out["presets"]   = own ? "project" : "preferences";
                 out["selection"] = preset_selection_json();
+                if (use == FileUse::ViewSliced) {
+                    out["gcode_viewer"] = viewing_sliced_file(now);
+                    out["view"]         = view_state();
+                }
                 return out;
             }));
         });
