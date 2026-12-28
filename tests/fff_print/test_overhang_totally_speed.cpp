@@ -281,7 +281,9 @@ TEST_CASE("The time estimate and the acceleration near overhangs see overhang_to
     };
     const Sliced off = sliced("0", "0"), on = sliced("7", "0"), ramped = sliced("7", "1234");
     // What the estimator read is the speed that was written, and the walls take longer by it.
-    CHECK(off.move_speeds == std::set<int>{ 25 });
+    // Without the setting the ends of this overhang, next to the base, are slowed as partly supported.
+    CHECK(off.move_speeds.count(25) == 1);
+    CHECK(off.move_speeds.count(7) == 0);
     CHECK(on.move_speeds == std::set<int>{ 7 });
     REQUIRE(off.overhang_time > 0.);
     CHECK(on.overhang_time > 2.5 * off.overhang_time);
