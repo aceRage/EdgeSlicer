@@ -921,7 +921,7 @@ void register_preset_tools(CommandCatalog& catalog)
         "extruder, its filament from 1, 0 for the default). null removes an override (a height range keeps its "
         "layer_height). One undo step (undo reverts it); the object list shows the object's settings row. Refused "
         "with unknown_key: a key the target does not take. The project's own keys (wipe_tower_x / wipe_tower_y, "
-        "flush_volumes_matrix, flush_multiplier, filament_map*) are set with project_set_settings, and refused here "
+        "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type) are set with project_set_settings, and refused here "
         "with code project_key.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 100}, {"description", "Setting name to value; null removes an object's override."}}},
@@ -973,7 +973,9 @@ void register_preset_tools(CommandCatalog& catalog)
                         throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
                     }
                 }
-                preset_tab(kind).load_config(config);
+                Tab& tab = preset_tab(kind);
+                tab.load_config(config);
+                tab.refresh_page_rows(); // load_config() leaves the rows of the open page as they were
                 ui_plater().on_config_change(config);
                 PresetCollection& now    = preset_collection(ui_bundle(), kind);
                 json              result = json::object();

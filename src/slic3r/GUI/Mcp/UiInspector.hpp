@@ -45,6 +45,7 @@ class wxTopLevelWindow;
 namespace Slic3r { namespace GUI {
 
 class GLCanvas3D;
+struct AgentRegion;
 
 namespace Mcp {
 
@@ -61,7 +62,7 @@ struct UiTarget
     int                 tool_id = -1; // Tool: the button's id in its toolbar
     int                 menu_id = -1; // MenuItem
     std::string         menu_path;    // "File>Export>Export G-code"
-    std::string         name;         // Window: the text of the notebook page `page`; ImGuiItem: the recorded name; Region: "kind:label"
+    std::string         name;         // Window: the text of the notebook page `page`; ImGuiItem: the recorded name; Region: "kind:label", or "kind:option:label"
     int                 page = -1;    // Window: a page of the notebook `window`
     GLCanvas3D*         canvas = nullptr; // ImGuiItem
     unsigned            imgui_id = 0;     // ImGuiItem
@@ -209,6 +210,14 @@ Shown shown_in(wxWindow* parent, const wxRect& on_screen);
 // Scrolls the panels above `w` that scroll so `w` lies inside them, by their own scrolling (no pointer, no key).
 // Whether any moved.
 bool scroll_into_view(wxWindow* w);
+// The same for a part of `w`, in its client coordinates: `w` may be taller than the panel shows.
+bool scroll_into_view(wxWindow* w, const wxRect& part);
+// What a ref to a part of a self-painted window keeps of it: with the setting it belongs to, for two rows of one page can
+// have one label.
+std::string region_name(const AgentRegion& region);
+// Picks a row of a combo box, choice or list as a person does by a click on it in the open list. Nothing for a row it
+// does not have.
+void pick_row(wxWindow* w, int index);
 
 // A button of a toolbar that draws its own items (the title bar's File, Account, Calibration...).
 struct ToolbarItem

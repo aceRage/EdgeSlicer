@@ -6,6 +6,8 @@
 #include "MsgDialog.hpp"
 #include "libslic3r/AppConfig.hpp"
 
+#include <wx/bitmap.h>
+#include <wx/dcmemory.h>
 #include <wx/utils.h>
 #include <boost/algorithm/string/split.hpp>
 #include "libslic3r/Utils.hpp"
@@ -355,6 +357,84 @@ void OG_CustomCtrl::OnPaint(wxPaintEvent&)
         line.render(dc, h_pos, v_pos);
         v_pos += line.height;
     }
+}
+
+std::string revert_icon_state(const std::string& bitmap_name)
+{
+    // Tab: m_bmp_value_revert and m_bmp_value_unlock. "dot" and "unlock_normal" are empty pictures.
+    if (bitmap_name == "undo")
+        return "changed";
+    if (bitmap_name == "lock_normal")
+        return "own value";
+    return {};
+}
+
+std::string agent_option_key(const std::string& opt_id)
+{
+    const size_t tag = opt_id.find('#');
+    return tag == std::string::npos ? opt_id : opt_id.substr(0, tag) + "[" + opt_id.substr(tag + 1) + "]";
+}
+
+std::vector<AgentRegion> OG_CustomCtrl::agent_regions() const
+{
+    std::vector<AgentRegion> regions;
+    if (opt_group == nullptr || !opt_group->custom_ctrl)
+        return regions;
+
+    // Laid out as OnPaint() does, on copies of the lines: a row that appeared or moved since the last paint has the
+    // places of an earlier one, and reading must not change those.
+    wxBitmap   bitmap(1, 1);
+    wxMemoryDC dc(bitmap);
+    dc.SetFont(m_font);
+    const wxCoord h_pos = const_cast<OG_CustomCtrl*>(this)->get_title_width() * m_em_unit + 4;
+    wxCoord       v_pos = 0;
+    for (const CtrlLine& line : ctrl_lines) {
+        if (!line.is_visible)
+            continue;
+        const wxCoord top = v_pos;
+        v_pos += line.height;
+        const std::vector<Option>& options = line.og_line.get_options();
+        const bool                 to_sys  = line.og_line.undo_to_sys;
+
+        // The state of each icon first: most rows have none to show.
+        std::vector<std::string> states(options.size());
+        bool                     any = false;
+        for (size_t i = 0; i < options.size(); ++i) {
+            const ScalableBitmap* bmp = nullptr;
+            if (line.og_line.has_undo_ui())
+                bmp = to_sys ? line.og_line.undo_to_sys_bitmap() : line.og_line.undo_bitmap();
+            else if (Field* field = opt_group->get_field(options[i].opt_id))
+                bmp = to_sys ? field->undo_to_sys_bitmap() : field->undo_bitmap();
+            if (bmp != nullptr)
+                states[i] = revert_icon_state(bmp->name());
+            any = any || !states[i].empty();
+        }
+        if (!any)
+            continue;
+
+        CtrlLine laid_out = line;
+        laid_out.rects_undo_icon.assign(options.size(), wxRect());
+        laid_out.rects_undo_to_sys_icon.assign(options.size(), wxRect());
+        laid_out.rects_edit_icon.clear();
+        laid_out.render(dc, h_pos, top);
+        for (size_t i = 0; i < options.size(); ++i) {
+            const wxRect& rect = to_sys ? laid_out.rects_undo_to_sys_icon[i] : laid_out.rects_undo_icon[i];
+            if (states[i].empty() || rect.IsEmpty())
+                continue;
+            AgentRegion region;
+            region.kind   = "revert";
+            region.option = agent_option_key(options[i].opt_id);
+            region.label  = line.og_line.label;
+            if ((options.size() > 1 || region.label.IsEmpty()) && !options[i].opt.label.empty())
+                region.label += (region.label.IsEmpty() ? "" : ": ") + _(options[i].opt.label);
+            region.value   = from_u8(states[i]);
+            region.rect    = rect;
+            region.at      = wxPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            region.repaint = true;
+            regions.push_back(std::move(region));
+        }
+    }
+    return regions;
 }
 
 void OG_CustomCtrl::OnMotion(wxMouseEvent& event)

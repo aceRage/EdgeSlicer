@@ -759,6 +759,8 @@ public:
     void send_job_finished(wxCommandEvent& evt);
     void publish_job_finished(wxCommandEvent& evt);
     void open_platesettings_dialog(wxCommandEvent& evt);
+    // The bed type chosen in that dialog, put on the current plate.
+    void change_current_plate_bed_type(BedType type);
     void on_change_color_mode(SimpleEvent& evt);
 	void eject_drive();
 
@@ -1099,6 +1101,10 @@ public:
     // empty one takes it away, so that the plate is grouped automatically again. As the filament's "Print on" menu does
     // it; the caller takes the undo snapshot. Agent test mode only: false, and nothing changed, outside it.
     bool set_plate_filament_map_for_agent(int plate, const std::vector<int>& map);
+    // project_set_settings {plate} with curr_bed_type: what OK in the Plate Settings dialog does with the bed type chosen
+    // there, for the current plate (btDefault: as the project). One undo step. Agent test mode only: false, and nothing
+    // changed, outside it.
+    bool set_current_plate_bed_type_for_agent(BedType type);
     // The spools of the selected two-nozzle printer, for a plate whose filament map is decided when it is applied
     // (automatic_map_before_cut()). Every other plate gets them when its slice starts.
     void set_grouping_spools(Print &print, const DynamicPrintConfig &full_config);

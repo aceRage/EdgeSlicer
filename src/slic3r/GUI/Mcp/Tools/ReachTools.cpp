@@ -10,11 +10,14 @@
 //    position; a move is what a drag of the tower does) and the project-config flush / filament-map keys
 //    (mcp gaps PR-09: flush_volumes_matrix, flush_multiplier, filament_map*). With `plate`, filament_map and
 //    filament_map_mode are that plate's own (mcp gaps 13; agent test mode only).
+//  - curr_bed_type, the plate type (mcp gaps 19): the project's through the sidebar's Bed type list, a plate's own as
+//    its Plate Settings dialog sets it (agent test mode only). It goes in a call of its own.
 //
 // The rules that need no window (page names, the plate keys) are in McpReach.hpp.
 
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -27,11 +30,13 @@
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Tab.hpp"
+#include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PlateBedTypes.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -233,7 +238,108 @@ std::vector<std::string> default_project_keys()
     std::vector<std::string> keys = plate_position_keys();
     for (const std::string& key : project_config_keys())
         keys.push_back(key);
+    keys.push_back("curr_bed_type");
     return keys;
+}
+
+// The plate types the sidebar's Bed type list offers, by its rows; none when the printer has one type (the list is grey).
+std::vector<int> project_bed_types(Plater& plater)
+{
+    std::vector<int> out;
+    ComboBox*        list = plater.sidebar().get_bed_type_combox();
+    if (list == nullptr || !list->IsEnabled())
+        return out;
+    const t_config_enum_values& known = ConfigOptionEnum<BedType>::get_enum_values();
+    for (const std::string& name : plater.sidebar().get_bed_type_combo_enum_values()) {
+        const auto it = known.find(name);
+        out.push_back(it != known.end() ? it->second : int(btDefault));
+    }
+    return out;
+}
+
+// The types a plate's Plate Settings offers beside "as the project"; none when the choice is grey there.
+std::vector<int> plate_bed_types()
+{
+    std::vector<int>             out;
+    PresetBundle&                bundle  = project_bundle();
+    const PlateBedTypes::Allowed allowed = PlateBedTypes::allowed_bed_types(bundle.printers.get_edited_preset().config, bundle.is_bbl_vendor());
+    if (!PlateBedTypes::supports_bed_type_choice(allowed))
+        return out;
+    for (int type = int(btDefault) + 1; type < int(btCount); ++type)
+        if (PlateBedTypes::is_allowed(allowed, BedType(type)))
+            out.push_back(type);
+    return out;
+}
+
+int project_bed_type()
+{
+    const auto* option = project_bundle().project_config.option("curr_bed_type");
+    return option != nullptr ? option->getInt() : int(btDefault);
+}
+
+json bed_type_names(const std::vector<int>& types)
+{
+    json out = json::array();
+    for (const int type : types)
+        out.push_back(bed_type_key_name(type));
+    return out;
+}
+
+// The plate types as project_get_settings and project_set_settings report them.
+json bed_type_json(Plater& plater, int plate)
+{
+    const PartPlate& p   = *plater.get_partplate_list().get_plate(plate);
+    const BedType    own = p.get_bed_type(false);
+    return {{"project", bed_type_key_name(project_bed_type())},
+            {"plate_own", own == btDefault ? json(nullptr) : json(bed_type_key_name(own))},
+            {"plate_uses", bed_type_key_name(p.get_bed_type(true))},
+            {"project_choices", bed_type_names(project_bed_types(plater))},
+            {"plate_choices", bed_type_names(plate_bed_types())}};
+}
+
+// project_set_settings with curr_bed_type.
+json set_bed_type(const json& args, const std::optional<std::string>& wanted)
+{
+    Plater&        plater    = ui_plater();
+    PartPlateList& plates    = plater.get_partplate_list();
+    const bool     for_plate = args.contains("plate");
+    const int      plate     = plate_or_current(args, plates);
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: wait for it (app_wait) first");
+    const std::vector<int> offered = for_plate ? plate_bed_types() : project_bed_types(plater);
+    const BedTypeRequest   request = resolve_bed_type(wanted, for_plate, offered);
+    if (!request.code.empty())
+        throw ToolFailure(request.why, {{"code", request.code}, {"key", "curr_bed_type"}});
+
+    bool changed = false;
+    json out     = json::object();
+    if (for_plate) {
+        PartPlate*    target = plates.get_plate(plate);
+        const BedType own    = target->get_bed_type(false);
+        // The dialog compares with the type in use: the project's own, chosen for a plate that follows it, changes nothing.
+        if (target->get_bed_type(true) != BedType(request.type) && own != BedType(request.type)) {
+            plater.select_view_3D("3D");
+            if (plates.get_curr_plate_index() != plate && plater.select_plate(plate) != 0)
+                fail("not_ready", "Could not select plate " + std::to_string(plate));
+            if (!plater.set_current_plate_bed_type_for_agent(BedType(request.type)))
+                fail("not_ready", "The plate did not take the plate type");
+            changed = plates.get_plate(plate)->get_bed_type(false) != own;
+        } else if (own != BedType(request.type))
+            out["note"] = "The plate uses that type already, as the project's; Plate Settings then gives it none of its own";
+    } else if (project_bed_type() != request.type) {
+        const auto row = std::find(offered.begin(), offered.end(), request.type);
+        pick_row(plater.sidebar().get_bed_type_combox(), int(row - offered.begin()));
+        if (project_bed_type() != request.type)
+            fail("not_ready", "The project did not take the plate type");
+        changed = true;
+    }
+    out["requested"] = {{"curr_bed_type", wanted ? json(*wanted) : json(nullptr)}};
+    out["bed_type"]  = bed_type_json(ui_plater(), plate);
+    out["values"]    = {{"curr_bed_type", out["bed_type"][for_plate ? "plate_own" : "project"]}};
+    out["changed"]   = changed;
+    out["level"]     = for_plate ? "plate" : "project";
+    out["plate"]     = plate;
+    return out;
 }
 
 // A JSON value as the text a project_settings.config file would hold for the setting.
@@ -382,6 +488,9 @@ void register_reach_tools(CommandCatalog& catalog)
         "- Project-wide flush / filament map: flush_volumes_matrix, flush_multiplier, filament_map, filament_map_2, "
         "filament_volume_map, filament_nozzle_map, filament_map_mode. Values are text in the form a project file has "
         "them (a matrix or map is a comma-separated list).\n"
+        "- curr_bed_type: the plate type (\"Textured PEI Plate\") the sidebar's Bed type shows. `bed_type` has it as `project`, "
+        "`plate_own` (the type `plate` has of its own; null: it follows the project), `plate_uses`, and the types to choose from for each "
+        "(`project_choices`, `plate_choices`; empty when the printer has one type).\n"
         "`plate_filament_map`: the filament_map and filament_map_mode of `plate` itself; Manual with a map wins over the "
         "project's, Auto For Flush (map null) means it has none of its own.\n"
         "`keys` limits them; without it every key above is returned. A key that is not one of these goes to `unknown`.",
@@ -402,7 +511,7 @@ void register_reach_tools(CommandCatalog& catalog)
                 Plater&                   plater  = ui_plater();
                 const int                 plate   = plate_or_current(args, plater.get_partplate_list());
                 const DynamicPrintConfig& project = project_bundle().project_config;
-                json                      values = json::object(), per_plate = json::object(), unknown = json::array();
+                json                      values = json::object(), per_plate = json::object(), unknown = json::array(), bed_type;
                 for (const std::string& key : keys) {
                     if (is_plate_position_key(key)) {
                         values[key]    = tower_at(project, key, plate);
@@ -412,6 +521,9 @@ void register_reach_tools(CommandCatalog& catalog)
                             values[key] = nullptr;
                         else
                             values[key] = project.opt_serialize(key);
+                    } else if (is_bed_type_key(key)) {
+                        values[key] = bed_type_key_name(project_bed_type());
+                        bed_type    = bed_type_json(plater, plate);
                     } else {
                         unknown.push_back(key);
                     }
@@ -419,6 +531,8 @@ void register_reach_tools(CommandCatalog& catalog)
                 json out{{"plate", plate}, {"values", std::move(values)}};
                 if (std::any_of(keys.begin(), keys.end(), [](const std::string& key) { return is_plate_map_key(key); }))
                     out["plate_filament_map"] = plate_map_json(*plater.get_partplate_list().get_plate(plate));
+                if (!bed_type.is_null())
+                    out["bed_type"] = std::move(bed_type);
                 if (!per_plate.empty())
                     out["per_plate"] = std::move(per_plate);
                 if (!unknown.empty())
@@ -446,6 +560,10 @@ void register_reach_tools(CommandCatalog& catalog)
         "per filament; the mode becomes Manual), or mode \"Auto For Flush\" to take it away again. Manual without a map keeps "
         "the plate's, and is refused when it has none. `level` in the reply says plate or project. The next slice asks "
         "about a changed arrangement (plate_slice no_dialog does not).\n"
+        "- curr_bed_type, alone in its call: the plate type by its name in a project file (project_get_settings lists the choices). "
+        "Without `plate` it is picked in the sidebar's Bed type list, as a person does: the project's, "
+        "and no undo step, as in the app. With `plate` that plate is selected and gets a type of its own, as its Plate Settings does (one "
+        "undo step); null or \"Default Plate\" makes it follow the project again. Refused with one_bed_type on a printer without a choice.\n"
         "All values are checked before any is applied: a refusal, or values that are there already (`changed` false), "
         "takes no undo step. Refused: "
         "unknown_key (another key; presets' settings change with settings_set), invalid_value, locked (a locked plate "
@@ -455,12 +573,23 @@ void register_reach_tools(CommandCatalog& catalog)
                         {{"type", "object"},
                          {"minProperties", 1},
                          {"maxProperties", 20},
-                         {"description", "wipe_tower_x/y (mm or {index,value}) and/or flush/filament-map project keys."}}}},
+                         {"description", "wipe_tower_x/y (mm or {index,value}) and/or flush/filament-map project keys; or curr_bed_type alone."}}}},
                       {"values"}),
         [](const json& args, ToolContext& ctx) {
             const json values = args.at("values");
             if (!values.is_object() || values.empty())
                 fail("invalid_argument", "values maps project setting names to values");
+            if (values.contains("curr_bed_type")) {
+                const json& type = values["curr_bed_type"];
+                if (values.size() != 1)
+                    fail("invalid_argument", "curr_bed_type goes in a call of its own");
+                if (!type.is_string() && !type.is_null())
+                    throw ToolFailure("curr_bed_type takes the name of a plate type", {{"code", "invalid_value"}, {"key", "curr_bed_type"}});
+                if (args.contains("plate") && !AgentTestMode::enabled())
+                    fail("not_test_mode", "A plate's own plate type is set in agent test mode only");
+                const std::optional<std::string> wanted = type.is_string() ? std::optional<std::string>(type.get<std::string>()) : std::nullopt;
+                return ToolResult::ok(ctx.run_ui([args, wanted] { return set_bed_type(args, wanted); }));
+            }
             std::vector<std::pair<std::string, double>>              tower_wanted;
             std::vector<std::pair<std::string, std::string>>         config_wanted;
             int                                                      tower_plate = -1;
@@ -485,7 +614,7 @@ void register_reach_tools(CommandCatalog& catalog)
                     config_wanted.emplace_back(it.key(), project_setting_text(it.key(), it.value()));
                 } else {
                     throw ToolFailure(it.key() + " is not a project setting this command changes (wipe_tower_x/y, "
-                                                 "flush_volumes_matrix, flush_multiplier, filament_map*); presets' "
+                                                 "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type); presets' "
                                                  "settings change with settings_set",
                                       {{"code", "unknown_key"}, {"key", it.key()}});
                 }

@@ -12,13 +12,15 @@
 // Edge (mcp gaps PR-13): plate_list also returns print_history[] / was_sent (plate icon pop-up data).
 //
 // Edge (mcp gaps PR-04): plate_arrange runs Plater::arrange on one Edge plate (PREPARE_STATE_MENU), waits until
-// idle. Not ported: plate_add / delete / rename / orient and the rest, the layer view commands. job_cancel is in
-// AppTools.cpp.
+// idle. Not ported: plate rename / orient and the rest, the layer view commands. job_cancel is in AppTools.cpp.
+// Edge (mcp gaps 19): plate_add is the 3D view's Add plate button, plate_delete the cross beside a plate.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/ProblemText.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/GLToolbar.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -36,6 +38,8 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+
+#include <wx/glcanvas.h>
 
 #include <nlohmann/json.hpp>
 
@@ -55,6 +59,29 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 using nlohmann::json;
 
 namespace {
+
+// The Plater, for a command that adds or takes away a plate.
+Plater& plater_for_plates()
+{
+    Plater& plater = ui_plater();
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: wait for it (app_wait) first");
+    if (!plater.get_ui_job_worker().is_idle())
+        fail("busy", "The app is busy with another task; try again");
+    return plater;
+}
+
+// The plates after such a command: how many, the current one and the objects on no plate.
+json plates_after(Plater& plater)
+{
+    PartPlateList&     plates = plater.get_partplate_list();
+    const ModelObjectPtrs& objects = plater.model().objects;
+    json               loose  = json::array();
+    for (size_t i = 0; i < objects.size(); ++i)
+        if (!objects[i]->instances.empty() && plates.find_instance(int(i), 0) < 0)
+            loose.push_back({{"index", i}, {"name", objects[i]->name}});
+    return {{"count", plates.get_plate_count()}, {"current", plates.get_curr_plate_index()}, {"objects_on_no_plate", std::move(loose)}};
+}
 
 constexpr int k_default_layer_page = 100;
 constexpr int k_maximum_layer_page = 500;
@@ -453,6 +480,60 @@ void register_plate_tools(CommandCatalog& catalog)
             }));
         });
     catalog.add(select);
+
+    catalog.add(change_tool(
+        "plate_add", L("Add plate"), "Plates",
+        "Add an empty plate and make it the current one, as the Add plate button over the 3D view does (Prepare is shown). One undo "
+        "step. Agent test mode only. Refused: slicing, busy, too_many_plates. Reply: plate (its index), count, current, "
+        "objects_on_no_plate.",
+        object_schema({}), [](const json&, ToolContext& ctx) {
+            if (!AgentTestMode::enabled())
+                fail("not_test_mode", "plate_add works in agent test mode only");
+            return ToolResult::ok(ctx.run_ui([] {
+                Plater&   plater = plater_for_plates();
+                const int before = plater.get_partplate_list().get_plate_count();
+                if (!plater.can_add_plate())
+                    fail("too_many_plates", "The project has " + std::to_string(before) + " plates, the most it takes");
+                plater.select_view_3D("3D");
+                GLCanvas3D* canvas = plater.get_view3D_canvas3D();
+                if (canvas == nullptr || canvas->get_wxglcanvas() == nullptr)
+                    fail("not_ready", "The 3D view is not up yet");
+                SimpleEvent event(EVT_GLTOOLBAR_ADD_PLATE); // the button's own event
+                canvas->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                if (plater.get_partplate_list().get_plate_count() != before + 1)
+                    fail("not_ready", "The app added no plate");
+                json out     = plates_after(plater);
+                out["plate"] = before;
+                return out;
+            }));
+        }));
+
+    catalog.add(change_tool(
+        "plate_delete", L("Delete plate"), "Plates",
+        "Delete a plate, as the cross beside it in the 3D view does (Prepare is shown). Its objects stay in the project, on no plate; the plates "
+        "after it move up by one. One undo step brings it back. Agent test mode only. Refused: no_such_plate, slicing, busy, last_plate (a "
+        "project keeps one plate). Reply: deleted, count, current, objects_on_no_plate.",
+        object_schema({{"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list."}}}}, {"plate"}),
+        [](const json& args, ToolContext& ctx) {
+            if (!AgentTestMode::enabled())
+                fail("not_test_mode", "plate_delete works in agent test mode only");
+            const int index = arg_int(args, "plate", -1);
+            return ToolResult::ok(ctx.run_ui([index] {
+                Plater&   plater = plater_for_plates();
+                const int before = plater.get_partplate_list().get_plate_count();
+                if (index < 0 || index >= before)
+                    fail("no_such_plate", "No plate " + std::to_string(index) + ": the project has " + std::to_string(before));
+                if (!plater.can_delete_plate())
+                    fail("last_plate", "The project's only plate is not deleted");
+                plater.select_view_3D("3D");
+                plater.delete_plate(index);
+                if (plater.get_partplate_list().get_plate_count() != before - 1)
+                    fail("not_ready", "The app deleted no plate");
+                json out       = plates_after(plater);
+                out["deleted"] = index;
+                return out;
+            }));
+        }));
 
     NativeCommand slice = change_tool(
         "plate_slice", L("Slice"), "Plates",

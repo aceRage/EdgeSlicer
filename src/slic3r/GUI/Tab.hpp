@@ -495,6 +495,8 @@ public:
     TabPresetComboBox *  get_combo_box() { return m_presets_choice; }
 
 	virtual void    on_value_change(const std::string& opt_key, const boost::any& value);
+    // Shows and hides the rows of the open page as the settings now ask and lays it out, as after an edit in it.
+    void            refresh_page_rows();
 
     void            update_wiping_button_visibility();
 	void			activate_option(const std::string& opt_key, const wxString& category);

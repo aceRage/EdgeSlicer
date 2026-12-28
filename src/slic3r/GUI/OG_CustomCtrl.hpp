@@ -6,10 +6,13 @@
 
 #include <map>
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include "AgentRegions.hpp"
 #include "OptionsGroup.hpp"
 #include "I18N.hpp"
 
@@ -22,8 +25,15 @@
 
 namespace Slic3r { namespace GUI {
 
+// What a setting's undo icon says to the automation, by the picture drawn: "changed" (the arrow: another value than the
+// saved preset's), "own value" (the arrow with a lock: an object, part, height range or plate has a value of its own), ""
+// for a picture that shows nothing (the bullet, the open lock).
+std::string revert_icon_state(const std::string& bitmap_name);
+// "key#index" of a settings row as the tools write it: "key[index]".
+std::string agent_option_key(const std::string& opt_id);
+
 //  Static text shown among the options.
-class OG_CustomCtrl :public wxPanel
+class OG_CustomCtrl :public wxPanel, public HasAgentRegions
 {
     wxFont  m_font;
     int     m_v_gap;
@@ -119,6 +129,9 @@ public:
 
     wxPoint get_pos(const Line& line, Field* field = nullptr);
     int     get_height(const Line& line);
+
+    // The undo icons on the rows shown, where the next paint puts them.
+    std::vector<AgentRegion> agent_regions() const override;
 
     OptionsGroup*  opt_group;
 

@@ -1,12 +1,16 @@
-// override_target_takes (McpReach.hpp): which keys an object, part or height range takes. Part of libslic3r_gui, not
+// override_target_takes (McpReach.hpp): which keys an object, part or height range takes; and the plate types. Part of libslic3r_gui, not
 // libslic3r_automation, because it reads libslic3r's print config, which automation_tests do not link whole.
 
 #include "McpReach.hpp"
 
+#include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <algorithm>
+#include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -49,7 +53,53 @@ const std::set<std::string>& range_keys()
     return keys;
 }
 
+// A plate type's name without case, spaces, '_' and '-'.
+std::string plain_name(const std::string& name)
+{
+    std::string out;
+    for (const char c : name)
+        if (c != ' ' && c != '_' && c != '-')
+            out += char(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
 } // namespace
+
+std::string bed_type_key_name(int type)
+{
+    for (const auto& [name, value] : ConfigOptionEnum<BedType>::get_enum_values())
+        if (value == type)
+            return name;
+    return {};
+}
+
+BedTypeRequest resolve_bed_type(const std::optional<std::string>& wanted, bool for_plate, const std::vector<int>& offered)
+{
+    BedTypeRequest out;
+    if (offered.empty()) {
+        out.code = "one_bed_type";
+        out.why  = "The selected printer has one plate type: there is none to choose";
+        return out;
+    }
+    std::string names;
+    for (const int type : offered)
+        names += (names.empty() ? "" : ", ") + bed_type_key_name(type);
+    if (!wanted || plain_name(*wanted) == plain_name(bed_type_key_name(btDefault))) {
+        if (for_plate)
+            return out; // btDefault
+        out.code = "invalid_value";
+        out.why  = "curr_bed_type of the project is one of " + names + "; only a plate (plate) can follow the project's";
+        return out;
+    }
+    for (const int type : offered)
+        if (type != btDefault && plain_name(*wanted) == plain_name(bed_type_key_name(type))) {
+            out.type = type;
+            return out;
+        }
+    out.code = "invalid_value";
+    out.why  = "\"" + *wanted + "\" is no plate type this printer offers here: " + names;
+    return out;
+}
 
 bool override_target_takes(OverrideTarget target, const std::string& key)
 {

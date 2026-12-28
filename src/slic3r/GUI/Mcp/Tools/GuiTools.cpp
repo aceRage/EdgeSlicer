@@ -129,7 +129,9 @@ void register_gui_tools(CommandCatalog& catalog)
         "opens the menu); `menus: false` leaves them out. `query` keeps the elements whose label, value, name, class or "
         "option holds the text, or whose kind is it (button, checkbox, text, combo, list, row, tab, menu_item, dialog, html: a "
         "dialog's message...). "
-        "A setting field carries its config option key. A list's rows follow it (at most 200 per list). A field that "
+        "A setting field carries its config option key. The orange arrow beside a setting is a `revert` with that key: `changed` (another "
+        "value than the saved preset's; the arrow puts the saved one back) or `own value` (drawn with a lock: an object, part, height range or plate has "
+        "a value of its own; it goes back to the global one); a row without an arrow has none listed. A list's rows follow it (at most 200 per list). A field that "
         "holds a secret shows no value. A 3D canvas lists the ImGui buttons, menus and sliders of its last frame by name, "
         "with a menu item's eye as `[checked]` or `[unchecked]`; canvas_click clicks one by its place, in the "
         "canvas's own pixels. canvas_state lists a tool's handles, web_read reads what is in a web page, and a message box the system draws cannot "
@@ -308,6 +310,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "widget_click", L("Click an element"),
         "Clicks one element by its `ref` from widget_list, or a notification's button by its `ref` from app_state's notifications: a menu item, a button, a checkbox, switch or toggle, a "
         "notebook tab, or a static text / Label that listens for a mouse click (e.g. the Nozzles row's \"Settings ›\"), "
+        "a `revert` arrow beside a setting, "
         "or a combo box of the app's own kind or the sidebar's page list (its list opens, or closes; widget_set picks a row). "
         "The click happens inside the app: the element's own click event is handed to its handler. No "
         "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "

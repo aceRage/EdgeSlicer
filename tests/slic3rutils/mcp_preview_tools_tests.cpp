@@ -135,7 +135,7 @@ TEST_CASE("every command that changes something is sorted for the G-code viewer"
         CHECK(gcode_viewer_rule(command.key) != GcodeViewerRule::Unlisted);
         refused += gcode_viewer_rule(command.key) == GcodeViewerRule::Refused ? 1 : 0;
     }
-    CHECK(refused == 22);
+    CHECK(refused == 24);
     CHECK(gcode_viewer_rule("add_shape") == GcodeViewerRule::Refused);
     CHECK(gcode_viewer_rule("project_import") == GcodeViewerRule::Refused);
     CHECK(gcode_viewer_rule("project_new") == GcodeViewerRule::Runs);

@@ -208,7 +208,7 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
                                "add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects",
                                "add_height_range", "move_height_range", "delete_height_ranges", "get_layer_height_profile",
                                "set_layer_height_profile", "paint_facets", "clear_painting",
-                               "get_painting", "plate_arrange", "plate_list",
+                               "get_painting", "plate_add", "plate_delete", "plate_arrange", "plate_list",
                                "plate_select", "plate_slice", "get_gcode_layers", "get_gcode_text", "layer_command", "export_gcode", "job_cancel", "view_set", "vendor_list", "preset_add_system",
                                "preset_list", "preset_select", "settings_get", "settings_set",
                                "settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings",

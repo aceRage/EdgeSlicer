@@ -1,12 +1,13 @@
 #pragma once
 
 // The parts of a window that paints itself, for the automation (widget_list, widget_click): a project tile, a nozzle
-// tile, an AMS slot. The window names them; a click on one goes to the window's own mouse handlers at the point it gives.
+// tile, an AMS slot, the revert arrow of a setting. The window names them; a click on one goes to the window's own mouse handlers at the point it gives.
 // Reading them changes nothing. UI thread only.
 
 #include <wx/gdicmn.h>
 #include <wx/string.h>
 
+#include <string>
 #include <vector>
 
 namespace Slic3r { namespace GUI {
@@ -22,6 +23,8 @@ struct AgentRegion
     bool        left = true;    // whether a command may left-click it
     const char* left_instead = ""; // what does it when not
     bool        hover = false;  // the window takes the part under the pointer from its movement: a click moves there first
+    std::string option;         // the setting it belongs to ("wall_loops", "nozzle_diameter[1]"); a setting the tools do not change takes no click
+    bool        repaint = false; // the window looks a click up in the places of its last paint: it is painted before one
 };
 
 class HasAgentRegions
