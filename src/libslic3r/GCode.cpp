@@ -14304,7 +14304,7 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
     if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE && overhang_speed_on) {
         const double ref_speed     = overhang_ref_speed();
         const double totally_speed = overhang_curve_speed(
-            overhang_speed_abs(m_config.overhang_totally_speed, ref_speed), ref_speed, slowdown_curled,
+            overhang_override, overhang_speed_abs(m_config.overhang_totally_speed, ref_speed), ref_speed, slowdown_curled,
             overhang_bucket_speed(overhang_override, 3, overhang_speed_abs(m_config.overhang_4_4_speed, ref_speed)));
         if (totally_speed > 0.) {
             speed                      = totally_speed;

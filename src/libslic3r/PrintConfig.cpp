@@ -2530,26 +2530,28 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
 
     def = this->add("filament_overhang_4_4_speed", coFloats);
-    def->label = "[75%, 100%)";
+    def->label = "[75%, 87%)";
     def->category = L("Speed");
-    def->full_label = "[75%, 100%)";
-    def->tooltip = L("Speed for walls whose overhang is between 75% and 100% of the line width. 0 means using the wall speed.");
+    def->full_label = "[75%, 87%)";
+    def->tooltip = L("Speed for walls whose overhang is between 75% and 87% of the line width. 0 means using the wall speed.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
 
-    // Owner decision D6 (2026-11-25): we have no fifth process bucket. This is the speed of the fully unsupported
-    // (0% overlap) part of a wall, the slot our process fills with the bridge speed (or the 4/4 speed with "Slow
-    // down for curled perimeters"). Bridge infill keeps filament_bridge_speed there.
+    // Owner decision D6 (2026-11-25): this is the speed of the fully unsupported (0% overlap) part of a wall, the slot our
+    // process fills with the bridge speed (or the 4/4 speed with "Slow down for curled perimeters"). Bridge infill keeps
+    // filament_bridge_speed there. Set, it also wins over the process's overhang_totally_speed (Orca #18556); 0 leaves
+    // the walls that one applies to to it.
     def = this->add("filament_overhang_totally_speed", coFloats);
     def->label = "100%";
     def->category = L("Speed");
     def->full_label = "100%";
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Speed of 100% overhang wall which has 0 overlap with the lower layer. "
-                     "0 means using the bridge speed there (the 75%-100% speed with Slow down for curled perimeters).");
+                     "0 means using the process 100% speed for walls that are not straight lines, if that is set, and "
+                     "otherwise the bridge speed (the 75%-87% speed with Slow down for curled perimeters).");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -14427,9 +14429,9 @@ double overhang_bucket_speed(const FilamentOverhangOverride &ovr, int bucket, do
     return ovr.on && bucket >= 0 && bucket < 4 ? ovr.speed[bucket] : process_abs;
 }
 
-double overhang_curve_speed(double process_abs, double ref_speed, bool slowdown_curled, double oh4_abs)
+double overhang_curve_speed(const FilamentOverhangOverride &ovr, double process_abs, double ref_speed, bool slowdown_curled, double oh4_abs)
 {
-    if (!(process_abs > 0.))
+    if (!(process_abs > 0.) || (ovr.on && ovr.totally >= 0.5))
         return 0.;
     const double speed = std::min(process_abs, ref_speed);
     // A 4/4 speed of 0 is the wall speed.
