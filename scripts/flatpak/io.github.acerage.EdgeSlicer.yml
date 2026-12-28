@@ -439,3 +439,30 @@ modules:
       # umount wrapper used to redirect umount calls to udisk2
       - type: file
         path: umount
+
+  # The network plug-in (UltraNet), compiled beforehand: CI puts the two libraries and their marker
+  # in scripts/flatpak/ultranet (see scripts/flatpak/ultranet.sh). The folder is empty in the
+  # repository, and then this module does nothing. The app copies the plug-in from the folder beside
+  # its executable into its data folder at start (GUI_App, PluginGuard::ultranet_sidecar_dir).
+  # The plug-in's source is private: never make it a source here, because flatpak-builder's state
+  # folder goes into the public Actions cache.
+  - name: ultranet
+    buildsystem: simple
+    build-options:
+      # Ship the files byte for byte as built (they are already stripped), so that
+      # "ultranet.sh verify" can compare the bundle with them.
+      no-debuginfo: true
+    build-commands:
+      - |
+        set -eu
+        if [ -f libbambu_networking.so ]; then
+          install -Dm755 -t /app/bin/ultranet libbambu_networking.so libBambuSource.so
+          install -Dm644 -t /app/bin/ultranet ultranet.txt
+        else
+          echo "No network plug-in staged: this Flatpak carries none."
+        fi
+    sources:
+      # A "dir" source is never cached (flatpak-builder always rebuilds the module), so a changed
+      # plug-in always reaches the bundle.
+      - type: dir
+        path: ultranet

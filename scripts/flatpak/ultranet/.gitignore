@@ -1,0 +1,5 @@
+# The compiled network plug-in (two libraries and ultranet.txt) is put here for flatpak-builder,
+# see ../ultranet.sh and the "ultranet" module in ../io.github.acerage.EdgeSlicer.yml. Empty means a
+# Flatpak without the plug-in. Compiled files only, never source, and nothing here is committed.
+*
+!.gitignore
