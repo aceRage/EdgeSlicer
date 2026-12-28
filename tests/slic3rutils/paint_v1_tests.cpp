@@ -860,6 +860,26 @@ TEST_CASE("paint_v1 apply: a part without a spray gets the paint and no field; a
     CHECK(AB::airbrush_paint_in_sync(*o.sprayed));
 }
 
+TEST_CASE("paint_v1 apply: the inset paint of a part stays", "[paint_v1][InsetPaint]")
+{
+    SprayedObject o;
+    {
+        TriangleSelector selector(o.plain->mesh());
+        selector.set_facet(o.t_in, EnforcerBlockerType::INSET);
+        REQUIRE(o.plain->inset_facets.set(selector));
+    }
+    const TriangleSelector::TriangleSplittingData inset = o.plain->inset_facets.get_data();
+    const PaintV1::ObjectSnapshot                 s     = o.snapshot();
+    const std::string                             rev   = PaintV1::revision(s, palette());
+
+    PaintV1::ApplyPlan plan = PaintV1::plan_apply(ab_request(s, rev, 1, { { o.t_in, { 2 } } }), s, rev, nullptr, 3);
+    REQUIRE(plan.status == 200);
+    PaintV1::commit_apply(*o.object, plan);
+    CHECK(ab_fully(*o.plain, 2, o.t_in));
+    CHECK(o.plain->is_inset_painted());
+    CHECK(o.plain->inset_facets.get_data() == inset);
+}
+
 TEST_CASE("paint_v1 apply: on a sprayed part the conflict rule is unchanged (per triangle, 409 only where the PC changed it too)", "[paint_v1][Airbrush]")
 {
     SprayedObject                 o;

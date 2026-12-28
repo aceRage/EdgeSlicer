@@ -20,6 +20,7 @@ struct FakeGizmos
         Seam,
         FuzzySkin,
         PaintSplit,
+        Inset,
         MmSegmentation,
         TextureDisplacement,
         Emboss,
@@ -45,7 +46,7 @@ TEST_CASE("Measure and Assembly do not start a rectangle selection on Shift-drag
 TEST_CASE("Painter gizmos and Cut still suppress Shift-drag rectangle selection", "[GizmoRectangleSelection]")
 {
     const auto type = GENERATE(FakeGizmos::FdmSupports, FakeGizmos::Seam, FakeGizmos::Cut,
-        FakeGizmos::MmSegmentation, FakeGizmos::FuzzySkin, FakeGizmos::PaintSplit);
+        FakeGizmos::MmSegmentation, FakeGizmos::FuzzySkin, FakeGizmos::PaintSplit, FakeGizmos::Inset);
     REQUIRE_FALSE(gizmo_allows_shift_rectangle_selection<FakeGizmos>(type));
 }
 

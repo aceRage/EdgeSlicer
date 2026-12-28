@@ -1,4 +1,4 @@
-// Rule-based facet painting (supports / seam / multi_material / fuzzy_skin).
+// Rule-based facet painting (supports / seam / multi_material / fuzzy_skin / inset).
 // Edge (mcp gaps PR-07 / Prusa Y1): paint_facets, clear_painting, get_painting.
 // Selectors: all, height_band, normal_direction, painted_with. Edge object/part indexes.
 // Paint-depth policy (Lance): refuse objects that already carry MM paint while
@@ -66,6 +66,7 @@ const char* paint_kind_name(PaintKind kind)
     case PaintKind::Seam: return "seam";
     case PaintKind::MultiMaterial: return "multi_material";
     case PaintKind::FuzzySkin: return "fuzzy_skin";
+    case PaintKind::Inset: return "inset";
     }
     return "supports";
 }
@@ -104,7 +105,9 @@ PaintKind paint_kind_of(const std::string& name)
         return PaintKind::MultiMaterial;
     if (name == "fuzzy_skin")
         return PaintKind::FuzzySkin;
-    fail("invalid_argument", "kind is supports, seam, multi_material or fuzzy_skin");
+    if (name == "inset")
+        return PaintKind::Inset;
+    fail("invalid_argument", "kind is supports, seam, multi_material, fuzzy_skin or inset");
 }
 
 FacetsAnnotation& annotation_of(ModelVolume& volume, PaintKind kind)
@@ -114,6 +117,7 @@ FacetsAnnotation& annotation_of(ModelVolume& volume, PaintKind kind)
     case PaintKind::Seam: return volume.seam_facets;
     case PaintKind::MultiMaterial: return volume.mmu_segmentation_facets;
     case PaintKind::FuzzySkin: return volume.fuzzy_skin_facets;
+    case PaintKind::Inset: return volume.inset_facets;
     }
     return volume.supported_facets;
 }
@@ -222,6 +226,8 @@ EnforcerBlockerType read_state(PaintKind kind, const json& args, const char* sta
         return EnforcerBlockerType::BLOCKER;
     if (kind == PaintKind::FuzzySkin && state_name == "fuzzy_skin")
         return EnforcerBlockerType::FUZZY_SKIN;
+    if (kind == PaintKind::Inset && state_name == "inset")
+        return EnforcerBlockerType::INSET;
 
     if (kind != PaintKind::MultiMaterial || !is_extruder)
         fail("invalid_argument", "state does not belong to this painting kind");
@@ -248,6 +254,8 @@ json state_to_json(PaintKind kind, EnforcerBlockerType state)
         return "none";
     if (kind == PaintKind::FuzzySkin && state == EnforcerBlockerType::FUZZY_SKIN)
         return "fuzzy_skin";
+    if (kind == PaintKind::Inset && state == EnforcerBlockerType::INSET)
+        return "inset";
     if (kind == PaintKind::MultiMaterial) {
         json out{{"state", "extruder"}, {"extruder", int(state)}};
         return out;
@@ -497,16 +505,16 @@ void register_painting_tools(CommandCatalog& catalog)
 {
     NativeCommand paint = change_tool(
         "paint_facets", L("Paint facets"), "Objects",
-        "Paints model-part facets by rule (not a brush): kind supports|seam|multi_material|fuzzy_skin; "
+        "Paints model-part facets by rule (not a brush): kind supports|seam|multi_material|fuzzy_skin|inset; "
         "select all|height_band|normal_direction|painted_with. Edge `object` / optional `part` indexes. "
-        "state none|enforcer|blocker|fuzzy_skin|extruder (+ extruder slot). One undo step, none when nothing "
+        "state none|enforcer|blocker|fuzzy_skin|inset|extruder (+ extruder slot). One undo step, none when nothing "
         "changes (reply changed false, undo_label null). At most 300000 facets per call (too_many_facets). "
         "Refused for paint-depth (bounded paint_depth_mode with MM paint, or starting multi_material under bounded depth); "
         "clear_painting is the way out.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all model parts when omitted."}}},
-                       {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin"}, "Painting kind.")},
-                       {"state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "extruder"}, "Paint state.")},
+                       {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin", "inset"}, "Painting kind.")},
+                       {"state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "inset", "extruder"}, "Paint state.")},
                        {"extruder", {{"type", "integer"}, {"minimum", 1}, {"description", "1-based filament slot for state extruder."}}},
                        {"select", enum_prop({"all", "height_band", "normal_direction", "painted_with"}, "Facet selection rule.")},
                        {"z_min", prop("number", "height_band lower Z (mm); object bottom when omitted.")},
@@ -515,7 +523,7 @@ void register_painting_tools(CommandCatalog& catalog)
                        {"direction", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -1e6}, {"maximum", 1e6}}}, {"minItems", 3}, {"maxItems", 3},
                                       {"description", "normal_direction world vector; default [0,0,-1]."}}},
                        {"max_angle", prop("number", "normal_direction max angle degrees.")},
-                       {"painted_state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "extruder"}, "painted_with current state.")},
+                       {"painted_state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "inset", "extruder"}, "painted_with current state.")},
                        {"painted_extruder", {{"type", "integer"}, {"minimum", 1}, {"description", "painted_with extruder when painted_state is extruder."}}},
                        {"instance", {{"type", "integer"}, {"minimum", 0}, {"description", "Instance for world Z/normals; default 0."}}}},
                       {"object", "kind", "state", "select"}),
@@ -602,7 +610,7 @@ void register_painting_tools(CommandCatalog& catalog)
         "paint_depth refusal. At most 300000 facets per call.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all model parts when omitted."}}},
-                       {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin"}, "Painting kind to clear.")}},
+                       {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin", "inset"}, "Painting kind to clear.")}},
                       {"object", "kind"}),
         [](const json& args, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([args] {
@@ -634,7 +642,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 json        volumes = json::array();
                 for (ModelVolume* part : target.parts) {
                     json painting = json::object();
-                    for (PaintKind kind : {PaintKind::Supports, PaintKind::Seam, PaintKind::MultiMaterial, PaintKind::FuzzySkin}) {
+                    for (PaintKind kind : kPaintKinds) {
                         const FacetsAnnotation& annotation = annotation_of(*part, kind);
                         if (annotation.empty())
                             continue;

@@ -2926,6 +2926,14 @@ void ObjectList::del_info_item(const int obj_idx, InfoItemType type)
         break;
     }
 
+    case InfoItemType::Inset: {
+        cnv->get_gizmos_manager().reset_all_states();
+        Plater::TakeSnapshot snapshot(plater, _u8L("Remove painted insets"));
+        for (ModelVolume* mv : (*m_objects)[obj_idx]->volumes)
+            mv->inset_facets.reset();
+        break;
+    }
+
     // BBS: remove Sinking
     case InfoItemType::HeightPattern: return;   // handled by height_pattern_remove()
     case InfoItemType::Undef : assert(false); break;
@@ -4269,10 +4277,12 @@ void ObjectList::part_selection_changed()
                     //case InfoItemType::CustomSeam:
                     case InfoItemType::MmSegmentation:
                     case InfoItemType::FuzzySkin:
+                    case InfoItemType::Inset:
                     {
                         GLGizmosManager::EType gizmo_type = info_type == InfoItemType::CustomSupports ? GLGizmosManager::EType::FdmSupports :
                                                             /*info_type == InfoItemType::CustomSeam ? GLGizmosManager::EType::Seam :*/
                                                             info_type == InfoItemType::FuzzySkin        ? GLGizmosManager::EType::FuzzySkin :
+                                                            info_type == InfoItemType::Inset            ? GLGizmosManager::EType::Inset :
                                                             GLGizmosManager::EType::MmSegmentation;
                         GLGizmosManager& gizmos_mgr = wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager();
                         if (gizmos_mgr.get_current_type() != gizmo_type)
@@ -4506,6 +4516,27 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
                     if (selections->Index(item_obj) == wxNOT_FOUND) selections->Add(item_obj);
                 }
             } else
+                Select(item_obj);
+        }
+    }
+
+    // Painted insets: a row of their own, a click on it opens the Inset tool.
+    {
+        const wxDataViewItem item        = m_objects_model->GetInfoItemByType(item_obj, InfoItemType::Inset);
+        const bool           should_show = printer_technology() == ptFFF && model_object->is_inset_painted();
+        if (!item.IsOk() && should_show) {
+            m_objects_model->AddInfoChild(item_obj, InfoItemType::Inset);
+            Expand(item_obj);
+        } else if (item.IsOk() && !should_show) {
+            const bool selected = selections ? selections->Index(item) != wxNOT_FOUND : IsSelected(item);
+            if (!selections && selected)
+                Unselect(item);
+            m_objects_model->Delete(item);
+            if (selections && selected) {
+                selections->Remove(item);
+                if (selections->Index(item_obj) == wxNOT_FOUND)
+                    selections->Add(item_obj);
+            } else if (selected)
                 Select(item_obj);
         }
     }

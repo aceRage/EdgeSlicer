@@ -31,7 +31,8 @@ enum class PainterGizmoType {
     MM_SEGMENTATION,
     FUZZY_SKIN,
     TEXTURE_DISPLACEMENT,
-    PAINT_SPLIT
+    PAINT_SPLIT,
+    INSET
 };
 
 class TriangleSelectorGUI : public TriangleSelector {

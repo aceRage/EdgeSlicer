@@ -27829,6 +27829,13 @@ static void warn_live_brim_fins_dropped(NotificationManager *notifications, cons
         format(_u8L("The brim fins of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them."), list));
 }
 
+// Painted insets are made by the slicer, so no other program and no mesh has them (tests/design_painted_inset.md, section 6).
+static void warn_painted_insets_left_out(NotificationManager *notifications, bool painted)
+{
+    if (painted && notifications != nullptr)
+        notifications->push_plater_warning_notification(_u8L("Painted insets are not part of this file."));
+}
+
 void Plater::export_bambu_3mf()
 {
     wxString path = p->get_export_file(FT_3MF);
@@ -27849,6 +27856,7 @@ void Plater::export_bambu_3mf()
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
+    warn_painted_insets_left_out(p->notification_manager.get(), p->model.is_inset_painted());
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -28024,6 +28032,7 @@ void Plater::export_and_open_in_bambu_studio()
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
+    warn_painted_insets_left_out(p->notification_manager.get(), p->model.is_inset_painted());
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.
@@ -28310,11 +28319,13 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
     // A file that could not be written (a name the file system refuses, a full disk) used to be
     // reported as nothing at all; collect them and say so once.
     std::vector<std::string> failed_files;
+    bool                     insets_left_out = false;
     auto store = [&failed_files, draco, drc_bits](const std::string &file, TriangleMesh &mesh) {
         if (!(draco ? Slic3r::store_drc(file.c_str(), &mesh, drc_bits) : Slic3r::store_stl(file.c_str(), &mesh, true)))
             failed_files.push_back(file);
     };
-    auto report_failed = [this, &failed_files, draco]() {
+    auto report_failed = [this, &failed_files, &insets_left_out, draco]() {
+        warn_painted_insets_left_out(p->notification_manager.get(), insets_left_out);
         if (failed_files.empty())
             return;
         wxString files;
@@ -28328,6 +28339,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
         if (selection.is_single_full_object()) {
             const auto obj_idx = selection.get_object_idx();
             const ModelObject* model_object = p->model.objects[obj_idx];
+            insets_left_out = model_object->is_inset_painted();
             if (selection.get_mode() == Selection::Instance)
                 mesh = mesh_to_export(*model_object, (model_object->instances.size() > 1) ? -1 : selection.get_instance_idx());
             else {
@@ -28342,6 +28354,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
             const std::set<std::pair<int, int>>& instances_idxs = p->get_selection().get_selected_object_instances();
             for (const std::pair<int, int>& i : instances_idxs) {
                 ModelObject* object = p->model.objects[i.first];
+                insets_left_out |= object->is_inset_painted();
                 mesh.merge(mesh_to_export(*object, i.second));
             }
         }
@@ -28349,6 +28362,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
             const std::set<std::pair<int, int>> &instances_idxs = p->get_selection().get_selected_object_instances();
             for (const std::pair<int, int> &i : instances_idxs) {
                 ModelObject *object = p->model.objects[i.first];
+                insets_left_out |= object->is_inset_painted();
                 auto mesh = mesh_to_export(*object, i.second);
                 mesh.translate(-object->origin_translation.cast<float>());
 
@@ -28360,10 +28374,12 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
     }
     else if (!multi_stls) {
         for (const ModelObject* o : p->model.objects) {
+            insets_left_out |= o->is_inset_painted();
             mesh.merge(mesh_to_export(*o, -1));
         }
     } else {
         for (const ModelObject* o : p->model.objects) {
+            insets_left_out |= o->is_inset_painted();
             auto mesh = mesh_to_export(*o, -1);
             mesh.translate(-o->origin_translation.cast<float>());
             store(stl_export_file_path(path_u8, o->name, extension), mesh);
@@ -28466,6 +28482,8 @@ void Plater::export_stl_part()
 
     if (!Slic3r::store_stl(into_u8(out_path).c_str(), &mesh, true))
         show_error(this, _L("The following STL files could not be written:") + "\n" + out_path);
+    else
+        warn_painted_insets_left_out(p->notification_manager.get(), model_volume->is_inset_painted());
 }
 
 // "Export outline as DXF": the 2D shape an SVG or text part is embossed from, in the plane of the
@@ -28627,6 +28645,9 @@ void Plater::export_step(bool selection_only)
         summary += " " + (boost::format(_u8L("%1% part(s) have holes in their mesh and were written as surfaces, not solids.")) %
                           report.open_parts).str();
     p->notification_manager->push_exporting_finished_notification(path.string(), path.parent_path().string(), false);
+    warn_painted_insets_left_out(p->notification_manager.get(), std::any_of(items.begin(), items.end(), [](const StepExportItem &item) {
+                                                                    return item.object != nullptr && item.object->is_inset_painted();
+                                                                }));
     if (report.warnings.empty())
         p->notification_manager->push_notification(summary);
     else {
