@@ -134,6 +134,17 @@ json problems_json(const std::vector<ListedProblem>& problems, const ObjectLooku
     return out;
 }
 
+json skip_reason_json(const json& plate)
+{
+    if (plate.is_null())
+        return {{"reason_code", "gone"}, {"reason", "The plate is no longer in the project"}};
+    if (const auto problems = plate.find("problems"); problems != plate.end())
+        for (const json& one : *problems)
+            if (one.value("level", std::string()) == "error" && one.value("source", std::string()) == "check")
+                return {{"reason_code", "check_failed"}, {"reason", one.value("text", std::string())}};
+    return {{"reason_code", "not_reached"}, {"reason", "The slice ended before this plate; the check notes no error of its own"}};
+}
+
 std::optional<NotificationRef> parse_notification_ref(const std::string& ref)
 {
     const std::size_t dot = ref.find('.');

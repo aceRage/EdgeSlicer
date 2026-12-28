@@ -543,7 +543,8 @@ void register_plate_tools(CommandCatalog& catalog)
         "as in object_list, and error_setting; absent when the app names none), cancelled, empty or skipped; `status` is done, or superseded when "
         "someone sliced again or changed the project while it ran. An ok plate carries time_s, filament_mm3, "
         "filament_g, filament_changes, flush_g / flush_total_g, filament_map / filament_map_source / filament_nozzle_map / nozzle_diameter "
-        "and warnings (slice messages as text); an ok, error or skipped plate has problems and checked as in plate_list. Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
+        "and warnings (slice messages as text); an ok, error or skipped plate has problems and checked as in plate_list. A skipped plate has reason and reason_code in agent test mode: check_failed (the error that "
+        "keeps it from slicing), not_reached (the slice ended before it) or gone. Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
         "printed. If the app asks something before it slices (a filament arrangement to confirm, mixed "
         "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. With "
         "`no_dialog` the filament arrangement is not asked for, as when the phone starts the slice: a plate slices with "
@@ -685,6 +686,9 @@ void register_plate_tools(CommandCatalog& catalog)
                         if ((results[i].outcome == Ops::PlateOutcome::Error || results[i].outcome == Ops::PlateOutcome::Skipped) &&
                             plate < plates.get_plate_count())
                             one.update(plate_problems_json(*plates.get_plate(plate), plater, false));
+                        // Edge (mcp gaps 21), in agent test mode as every addition to the replies.
+                        if (results[i].outcome == Ops::PlateOutcome::Skipped && AgentTestMode::enabled())
+                            one.update(skip_reason_json(plate < plates.get_plate_count() ? one : json()));
                         if (results[i].outcome == Ops::PlateOutcome::Ok && plate < plates.get_plate_count() &&
                             Ops::plate_result_is_own(plate, call->state, obs)) {
                             const json full = plate_json(plates, plate, density, plater);

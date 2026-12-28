@@ -138,6 +138,24 @@ TEST_CASE("a plate's problems are listed once, bounded, with the texts as warnin
     CHECK(problems_json({}, lookup) == json::parse(R"({"problems": [], "warnings": []})"));
 }
 
+TEST_CASE("a skipped plate says why it was skipped", "[Mcp][PlateProblems]")
+{
+    // Its own check failed: the first error of it, not a warning before it and not what an earlier slice ended with.
+    const json failed = skip_reason_json(problems_json({{"slice", {true, "Empty layer", {}}, {}},
+                                                        {"check", warning("Too cold"), {}},
+                                                        {"check", {true, "Too wide", {{100}, 0, "line_width"}}, {}}},
+                                                       lookup));
+    CHECK(failed == json::parse(R"({"reason_code": "check_failed", "reason": "Too wide"})"));
+    // Slice All stopped at another plate.
+    CHECK(skip_reason_json(problems_json({{"check", warning("Too cold"), {}}}, lookup))["reason_code"] == "not_reached");
+    CHECK(skip_reason_json(problems_json({{"slice", {true, "Empty layer", {}}, {}}}, lookup))["reason_code"] == "not_reached");
+    CHECK(skip_reason_json(json::object())["reason_code"] == "not_reached");
+    CHECK(skip_reason_json(json())["reason_code"] == "gone");
+    // The reason goes through the same filter as the problems: no login of an address in it.
+    const json hidden = skip_reason_json(problems_json({{"check", {true, "No answer from http://user:secret@192.0.2.1/x", {}}, {}}}, lookup));
+    CHECK(hidden["reason"].get<std::string>().find("secret") == std::string::npos);
+}
+
 TEST_CASE("a text is cut between characters and says so", "[Mcp][PlateProblems]")
 {
     bool cut = true;
