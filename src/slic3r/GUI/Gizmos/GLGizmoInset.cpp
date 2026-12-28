@@ -180,15 +180,15 @@ void GLGizmoInset::render_settings(ModelObject &mo, float input_left, float inpu
     ImGui::SameLine();
     m_imgui->text(_L("mm"));
 
-    // Only when whole layers change the depth.
+    // Only when whole layers change the depth. They do on flat tops; slopes and sides get the depth as it is.
     if (!mo.layer_height_profile.empty() || !mo.layer_config_ranges.empty())
-        m_imgui->text(_L("Rounded to whole layers."));
+        m_imgui->text(_L("Flat tops: rounded to whole layers."));
     else {
         const double              asked   = std::clamp(double(m_depth), double(depth_def->min), double(depth_def->max));
         const PaintedInset::Depth printed = PaintedInset::round_depth(asked, config_with(mo, "layer_height").opt_float("layer_height"));
         if (printed.layers > 0 && std::abs(printed.mm - asked) > 0.005)
             // TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
-            m_imgui->text(format_wxstr(_L_PLURAL("Prints %1% mm deep (%2% layer)", "Prints %1% mm deep (%2% layers)", printed.layers),
+            m_imgui->text(format_wxstr(_L_PLURAL("Flat tops: %1% mm deep (%2% layer)", "Flat tops: %1% mm deep (%2% layers)", printed.layers),
                                        PaintedInset::mm_text(printed.mm), printed.layers));
     }
 
