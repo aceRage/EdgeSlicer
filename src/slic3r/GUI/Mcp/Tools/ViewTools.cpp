@@ -49,8 +49,10 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
@@ -129,6 +131,29 @@ static bool assemble_shown(Plater& plater)
 {
     GLCanvas3D* const shown = Slic3r::AgentTestMode::enabled() ? plater.get_current_canvas3D() : nullptr;
     return shown != nullptr && shown == plater.get_assmeble_canvas3D();
+}
+
+// view_set {tab: assemble}, before the rest of it: goes to the Prepare tab from another one and waits until the 3D view
+// that switch asks for by a posted event (MainFrame) is up. Coming later, it would take the Assembly View away again.
+static void go_to_prepare_for_assembly(ToolContext& ctx)
+{
+    const auto settled = std::make_shared<bool>(false); // the main thread's
+    ctx.run_ui([settled]() -> json {
+        Plater&    plater = ui_plater();
+        MainFrame* frame  = wxGetApp().mainframe;
+        if (frame == nullptr || frame->m_tabpanel == nullptr)
+            fail("not_ready", "The main window is not up yet");
+        refuse_in_gcode_viewer();
+        const bool on_prepare = frame->m_tabpanel->GetSelection() == MainFrame::tp3DEditor;
+        if (!(on_prepare && assemble_shown(plater)) && !plater.has_assmeble_view())
+            fail("not_offered", "The Assembly View button is grey: no object has several parts or an assembly place");
+        if (!on_prepare)
+            frame->select_tab(MainFrame::tp3DEditor);
+        plater.CallAfter([settled] { *settled = true; }); // behind the event, in the same queue
+        return {};
+    });
+    for (int i = 0; i < 100 && !ctx.observe_ui([settled]() -> json { return *settled; }).get<bool>(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
 }
 
 json view_state()
@@ -526,6 +551,8 @@ void register_view_tools(CommandCatalog& catalog)
             }
             const bool need_canvas = !tab.empty() || !gizmo.empty() || !camera.empty() || !fit.empty() || zoomed || layers ||
                                      !view_type.empty();
+            if (tab == "assemble")
+                go_to_prepare_for_assembly(ctx);
             json reply = ctx.run_ui([tab, gizmo, camera, fit, zoomed, zoom, zoom_at, at_x, at_y, layers, view_type, user_mode,
                                      need_canvas] {
                 json out = json::object();

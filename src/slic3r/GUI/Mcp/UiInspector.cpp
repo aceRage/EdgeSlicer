@@ -249,8 +249,8 @@ bool has_focus(wxWindow* w)
     return focused == w || (focused != nullptr && AgentTestMode::enabled() && focus_window(w) == focused);
 }
 
-// Edge (mcp gaps 21): where an open drop-down list is scrolled to, {offset, first_row, last_row, rows}, the rows counted
-// from 0 as widget_set counts them; empty for any other window, and outside agent test mode.
+// Edge (mcp gaps 21): where an open drop-down list is scrolled to, {offset, first_row, last_row, rows}, the rows it shows
+// now (all of them, or those its filter leaves) counted from 0; empty for any other window, and outside agent test mode.
 json drop_down_place(const wxWindow* w)
 {
     const auto* list = AgentTestMode::enabled() ? dynamic_cast<const ::DropDown*>(w) : nullptr;
