@@ -270,8 +270,29 @@ static std::vector<ExPolygons> level_tops(const PrintObject &object)
     return out;
 }
 
+// Whether `b` is `a`, give or take what Clipper does to an outline it does not cut (another first point, points on a line gone).
+static bool same_outline(const Polygon &a, const Polygon &b)
+{
+    const BoundingBox box_a = get_extents(a), box_b = get_extents(b);
+    const coord_t     eps   = scaled<coord_t>(0.002);
+    return (box_a.min - box_b.min).cwiseAbs().maxCoeff() <= eps && (box_a.max - box_b.max).cwiseAbs().maxCoeff() <= eps &&
+           std::abs(std::abs(a.area()) - std::abs(b.area())) <= double(eps) * a.length();
+}
+
 void change_slices(LayerRegion &layerm, const Polygons &cut, const ExPolygons &add)
 {
+    // The circle compensation flags of the outlines and holes that stay what they are (LayerRegion::auto_circle_compensation()).
+    Polygons circles, circle_holes;
+    for (const Surface &surface : layerm.slices.surfaces) {
+        if (surface.counter_circle_compensation)
+            circles.push_back(surface.expolygon.contour);
+        for (int hole : surface.holes_circle_compensation)
+            circle_holes.push_back(surface.expolygon.holes[size_t(hole)]);
+    }
+    const auto is_one_of = [](const Polygons &shapes, const Polygon &polygon) {
+        return std::any_of(shapes.begin(), shapes.end(), [&polygon](const Polygon &shape) { return same_outline(shape, polygon); });
+    };
+
     const ExPolygons near_add = add.empty() ? ExPolygons() : offset_ex(add, scaled<float>(0.01));
     const Nearby     all_cuts(cut);
     Surfaces         kept;
@@ -292,6 +313,13 @@ void change_slices(LayerRegion &layerm, const Polygons &cut, const ExPolygons &a
     }
     layerm.slices.clear();
     layerm.slices.append(std::move(changed), stInternal);
+    if (!circles.empty() || !circle_holes.empty())
+        for (Surface &surface : layerm.slices.surfaces) {
+            surface.counter_circle_compensation = is_one_of(circles, surface.expolygon.contour);
+            for (size_t hole = 0; hole < surface.expolygon.holes.size(); ++hole)
+                if (is_one_of(circle_holes, surface.expolygon.holes[hole]))
+                    surface.holes_circle_compensation.push_back(int(hole));
+        }
     for (Surface &surface : kept)
         layerm.slices.surfaces.push_back(std::move(surface));
 }

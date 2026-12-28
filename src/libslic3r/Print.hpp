@@ -986,7 +986,8 @@ public:
     const ThinFeatureSummary &thin_feature_summary() const { return m_thin_feature_summary; }
     // Resin wells: what the last slicing step made.
     const ResinWellsSummary  &resin_wells() const { return m_resin_wells; }
-    // Painted insets: what the last slicing step made, and whether that step makes any (known before slicing).
+    // Painted insets: what the last slicing step made, and whether the paint asks for any (true for any paint until that step
+    // has looked for specks).
     const PaintedInsetSummary &painted_insets() const { return m_painted_insets; }
     bool                       has_painted_insets() const;
     void               set_curved_tops_clipped(bool clipped);
@@ -1090,6 +1091,7 @@ private:
 
     // Painted insets (PaintedInset.cpp). make: cuts the painted pockets into the layer outlines, before the resin wells. warn: the
     // object's one line about them, in posEstimateCurledExtrusions.
+    void find_inset_paint();
     void make_painted_insets();
     void warn_painted_insets();
     // Resin wells (ResinWells.cpp). make: the end of the slicing step, cuts pockets into the layer outlines or adds a wall to
@@ -1148,6 +1150,9 @@ private:
     ThinFeatureSummary                      m_thin_feature_summary;
     ResinWellsSummary                       m_resin_wells;
     PaintedInsetSummary                     m_painted_insets;
+    // From find_inset_paint(): whether the inset paint is more than specks, and the patches for make_painted_insets().
+    bool                                    m_inset_paint_counts { true };
+    std::shared_ptr<const std::vector<PaintedInset::Patch>> m_inset_patches;
     // The floors of the painted insets, with the layer each is the top of. For make_resin_wells().
     std::vector<std::pair<size_t, ExPolygons>> m_painted_inset_floors;
     std::string                             m_curved_tops_guard_inputs;

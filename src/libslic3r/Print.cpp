@@ -8123,8 +8123,9 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 if (obj->set_started(posSlice)) {
                     // The wells and the painted insets came with the layers.
                     if (const PrintObject *src = obj->get_shared_object()) {
-                        obj->m_resin_wells    = src->m_resin_wells;
-                        obj->m_painted_insets = src->m_painted_insets;
+                        obj->m_resin_wells        = src->m_resin_wells;
+                        obj->m_painted_insets     = src->m_painted_insets;
+                        obj->m_inset_paint_counts = src->m_inset_paint_counts;
                     }
                     obj->set_done(posSlice);
                 }

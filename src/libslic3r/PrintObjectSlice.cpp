@@ -901,6 +901,8 @@ void PrintObject::slice()
     m_print->throw_if_canceled();
     m_typed_slices = false;
     this->clear_layers();
+    // Before the layers: painted insets keep the slicing planes at mid-layer (compute_slice_z()).
+    this->find_inset_paint();
     {
         std::vector<coordf_t> object_layers = generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value);
         // precise_z_height brings the top of the last layer to the object's height by sharing the difference out

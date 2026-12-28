@@ -7,8 +7,7 @@
 // (ModelVolume::inset_facets) into patches, works out for each layer what to take away and cuts that out of the layer outlines.
 // From there on a pocket is an ordinary recess: the resin wells can seal it, the shells close its floor.
 //
-// Today only level tops are sunk (level_pocket() in PaintedInset.cpp). Paint on slopes, sides and undersides is counted and
-// left alone.
+// Today only level tops are sunk. Paint on slopes, sides and undersides is counted and left alone.
 
 #include <string>
 #include <vector>
@@ -20,7 +19,7 @@ class PrintObjectConfig;
 // What make_painted_insets() did to one object.
 struct PaintedInsetSummary
 {
-    bool   enabled{ false }; // a part of the object has inset paint
+    bool   enabled{ false }; // a part of the object has inset paint, more than specks
     bool   vase{ false };    // spiral vase wins: no insets
     int    made{ 0 };
     // Patches left as they are, by reason.
@@ -56,6 +55,9 @@ constexpr double SMOOTHING_MM = 0.1;
 constexpr int    MAX_SLOTS = 4;
 // Paint facing down more steeply than 45 degrees is on an underside.
 constexpr double UNDERSIDE_NORMAL_Z = -0.70710678;
+
+// A connected painted area of one part (PaintedInset.cpp).
+struct Patch;
 
 // The depth of a slot, mm.
 double depth_of_slot(const PrintObjectConfig &config, int slot);

@@ -356,6 +356,22 @@ TEST_CASE("Inset paint: a project file keeps it, a Bambu one leaves it out", "[I
         CHECK_FALSE(back.is_inset_painted());
         CHECK(back.objects.front()->volumes.front()->fuzzy_skin_facets.equals(v.fuzzy_skin_facets));
     }
+    SECTION("a damaged string drops the paint of that triangle only")
+    {
+        // The first two triangle trees end too early, as after a bad edit of the file.
+        v.inset_facets.reset();
+        v.inset_facets.set_triangle_from_string(0, "3");
+        v.inset_facets.set_triangle_from_string(1, "4443");
+        v.inset_facets.set_triangle_from_string(2, "4");
+        v.inset_facets.set_triangle_from_string(3, "paint");
+        REQUIRE(ip_store(path, model));
+        Model back;
+        REQUIRE(ip_load(path, back));
+        const ModelVolume &b = *back.objects.front()->volumes.front();
+        // One whole triangle of a face of the cube.
+        CHECK_THAT(ip_area(b, b.inset_facets), Catch::WithinAbs(50., 0.01));
+        CHECK(b.fuzzy_skin_facets.equals(v.fuzzy_skin_facets));
+    }
     SECTION("Bambu 3MF")
     {
         REQUIRE(ip_store(path, model, true));
