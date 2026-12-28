@@ -638,13 +638,24 @@ struct Predictor
         case erGapFill: rt.speed = process(rc.gap_infill_speed); break;
         default: rt.speed = inner; break;
         }
-        if (overhang_curve && overhang_slowdown_enabled(overhang_override, get_value_at(pc, rc.enable_overhang_speed, ConfigFlowDomain::Process, filament))) {
-            // Orca #18556: GCode::path_speed prints these walls at overhang_totally_speed.
+        double max_flow = max_volumetric;
+        if (const double table_flow = flow_table.max_flow_at(height); table_flow > 0.)
+            max_flow = max_flow > 0. ? std::min(max_flow, table_flow) : table_flow;
+        const double flow_speed = max_flow > 0. && mm3_per_mm > 0. ? max_flow / mm3_per_mm : 0.;
+        const bool   process_slowdown = get_value_at(pc, rc.enable_overhang_speed, ConfigFlowDomain::Process, filament);
+        if (overhang_curve && process_slowdown && overhang_slowdown_enabled(overhang_override, process_slowdown)) {
+            // Orca #18556: GCode::path_speed prints these walls at overhang_totally_speed. Its % is of the inner wall speed
+            // within the flow and speed limits of the filament.
+            double ref_speed = inner > 0. ? inner : flow_speed;
+            if (flow_speed > 0.)
+                ref_speed = std::min(ref_speed, flow_speed);
+            if (max_print_speed > 0.)
+                ref_speed = std::min(ref_speed, max_print_speed);
             const auto abs_speed = [&](const ConfigOptionFloatsOrPercents &o) {
                 const FloatOrPercent v = get_value_at(pc, o, ConfigFlowDomain::Process, filament);
-                return v.percent ? v.value * 0.01 * inner : v.value;
+                return v.percent ? v.value * 0.01 * ref_speed : v.value;
             };
-            const double curve = overhang_curve_speed(overhang_override, abs_speed(rc.overhang_totally_speed), inner,
+            const double curve = overhang_curve_speed(overhang_override, abs_speed(rc.overhang_totally_speed), ref_speed,
                                                       get_value_at(pc, rc.slowdown_for_curled_perimeters, ConfigFlowDomain::Process, filament),
                                                       overhang_bucket_speed(overhang_override, 3, abs_speed(rc.overhang_4_4_speed)));
             if (curve > 0.)
@@ -657,11 +668,8 @@ struct Predictor
         }
         if (!(rt.speed > 0.))
             rt.speed = inner > 0. ? inner : 50.;
-        double max_flow = max_volumetric;
-        if (const double table_flow = flow_table.max_flow_at(height); table_flow > 0.)
-            max_flow = max_flow > 0. ? std::min(max_flow, table_flow) : table_flow;
-        if (max_flow > 0. && mm3_per_mm > 0.)
-            rt.speed = std::min(rt.speed, max_flow / mm3_per_mm);
+        if (flow_speed > 0.)
+            rt.speed = std::min(rt.speed, flow_speed);
         if (max_print_speed > 0.)
             rt.speed = std::min(rt.speed, max_print_speed);
         return rt;

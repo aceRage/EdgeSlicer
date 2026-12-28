@@ -517,6 +517,8 @@ SCENARIO("Export Bambu 3MF lays a two-extruder project out the way Bambu Studio 
     cfg.set_key_value("print_extruder_id", new ConfigOptionInts({ 1 }));
     cfg.set_key_value("retraction_length", new ConfigOptionFloats({ 0.8, 1.2 }));
     cfg.set_key_value("outer_wall_speed", new ConfigOptionFloats({ 200. }));
+    cfg.set_key_value("inner_wall_speed", new ConfigOptionFloats({ 300. }));
+    cfg.set_key_value("overhang_totally_speed", new ConfigOptionFloatsOrPercents({ FloatOrPercent(50, true) }));
     cfg.set_key_value("nozzle_temperature", new ConfigOptionInts({ 220, 240 }));
     cfg.set_key_value("machine_max_speed_x", new ConfigOptionFloats({ 500., 200. }));
     cfg.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({ 0., 100., 120., 0. }));
@@ -540,6 +542,8 @@ SCENARIO("Export Bambu 3MF lays a two-extruder project out the way Bambu Studio 
     CHECK(j["nozzle_volume_type"] == json::array({ "Standard", "High Flow" }));
     CHECK(j["retraction_length"] == json::array({ "0.8", "1.2" }));
     CHECK(j["outer_wall_speed"] == json::array({ "200", "200" }));
+    // The slicer takes this % of the inner wall speed (Orca #18556).
+    CHECK(j["overhang_totally_speed"] == json::array({ "150", "150" }));
     CHECK(j["nozzle_temperature"] == json::array({ "220", "220", "240", "240" }));
     CHECK(j["machine_max_speed_x"] == json::array({ "500", "200", "500", "200" }));
     // Flushing is per extruder in Bambu: one multiplier and one filament x filament matrix each.

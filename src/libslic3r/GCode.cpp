@@ -8384,15 +8384,17 @@ static bool split_extrusion_collection_for_pointillism_paths(
             }
         };
 
-        if (const auto* path = dynamic_cast<const ExtrusionPath*>(entity)) {
-            split_one_path(*path);
-        } else if (const auto* multipath = dynamic_cast<const ExtrusionMultiPath*>(entity)) {
-            for (const ExtrusionPath& path : multipath->paths)
-                split_one_path(path);
-        } else if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(entity)) {
-            for (const ExtrusionPath& path : loop->paths)
-                split_one_path(path);
-        }
+        // The pieces are extruded one by one, so what makes an overhang a curve is looked at before it is cut.
+        ExtrusionPaths marked;
+        if (const auto* path = dynamic_cast<const ExtrusionPath*>(entity))
+            marked.push_back(*path);
+        else if (const auto* multipath = dynamic_cast<const ExtrusionMultiPath*>(entity))
+            marked = multipath->paths;
+        else if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(entity))
+            marked = loop->paths;
+        mark_fully_overhanging_curves(marked, dynamic_cast<const ExtrusionLoop*>(entity) != nullptr);
+        for (const ExtrusionPath& path : marked)
+            split_one_path(path);
     }
 
     for (const std::unique_ptr<ExtrusionEntityCollection>& bucket : out_by_extruder) {
@@ -14300,8 +14302,10 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
     // Orca #18556, overhang_totally_speed: a fully overhanging wall that is not a straight line prints at this speed
     // instead of the bridge speed, because nothing holds it up and it curls at bridge speed. A straight one is the edge
     // of a bridge and keeps the bridge speed. 0 leaves both at the speed they get without this setting.
+    // Edge: with the filament's overhang override on, the process slowdown has to be on as well for the process's speed.
     bool use_overhang_totally_speed = false;
-    if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE && overhang_speed_on) {
+    if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE && overhang_speed_on &&
+        this->process_flow_value(m_config.enable_overhang_speed)) {
         const double ref_speed     = overhang_ref_speed();
         const double totally_speed = overhang_curve_speed(
             overhang_override, overhang_speed_abs(m_config.overhang_totally_speed, ref_speed), ref_speed, slowdown_curled,

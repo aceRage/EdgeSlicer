@@ -27,8 +27,14 @@ void mark_fully_overhanging_curves(ExtrusionPaths &paths, bool closed)
                (paths[idx].polyline.first_point() - paths[prev].polyline.last_point()).cast<double>().norm() <= SCALED_EPSILON;
     };
     bool any = false;
-    for (size_t idx = 0; idx < count && !any; ++idx)
-        any = overhang(idx);
+    for (size_t idx = 0; idx < count; ++idx)
+        if (overhang(idx)) {
+            // Edge: pieces of a wall that was marked before it was cut. On its own a piece can look straight, or, once a cut
+            // has moved its end, not straight any more.
+            if (paths[idx].overhang_degree != 0.)
+                return;
+            any = true;
+        }
     if (!any)
         return;
 
@@ -53,9 +59,9 @@ void mark_fully_overhanging_curves(ExtrusionPaths &paths, bool closed)
             const ExtrusionPath &last  = paths[(start + done + run - 1) % count];
             const double         chord = (last.polyline.last_point() - paths[first].polyline.first_point()).cast<double>().norm();
             // Straight when it is no longer than the line between its ends.
-            if (chord + SCALED_EPSILON < length)
-                for (size_t idx = 0; idx < run; ++idx)
-                    paths[(start + done + idx) % count].overhang_degree = FULLY_OVERHANGING_CURVE;
+            const double mark = chord + SCALED_EPSILON < length ? FULLY_OVERHANGING_CURVE : FULLY_OVERHANGING_LINE;
+            for (size_t idx = 0; idx < run; ++idx)
+                paths[(start + done + idx) % count].overhang_degree = mark;
         }
         done += run;
     }

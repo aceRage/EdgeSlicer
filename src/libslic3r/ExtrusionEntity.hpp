@@ -205,8 +205,9 @@ public:
     // solid infill does not go by the length of their moves (GCode::_needSAFC).
     bool narrow_area_fill { false };
 
-    // Orca #18556: FULLY_OVERHANGING_CURVE on a fully overhanging wall that is not a straight line, set by
-    // mark_fully_overhanging_curves() when the G-code is written. 0 on every other path.
+    // Orca #18556: FULLY_OVERHANGING_CURVE on a fully overhanging wall that is not a straight line and
+    // FULLY_OVERHANGING_LINE on one that is, set by mark_fully_overhanging_curves() when the G-code is written. 0 on
+    // every other path.
     double overhang_degree { 0. };
 
     // ZAA (Z contouring): per-position Z deltas relative to this path's own base Z
@@ -423,6 +424,9 @@ typedef std::vector<ExtrusionPath> ExtrusionPaths;
 // Orca #18556: the mark in ExtrusionPath::overhang_degree for a fully overhanging wall that is not a straight line.
 // Nothing else sets overhang_degree, so any value other than its default of 0 works.
 constexpr double FULLY_OVERHANGING_CURVE = 5.;
+// Edge: the mark of one that was looked at and is a straight line. A piece cut from a wall keeps the answer the whole wall
+// got, so it is not looked at again.
+constexpr double FULLY_OVERHANGING_LINE = 4.;
 
 // Marks the fully overhanging walls that overhang_totally_speed applies to: an overhang that is not a straight line.
 // A straight one is the edge of a bridge, held at both ends like the bridge, so it keeps the bridge speed. Touching

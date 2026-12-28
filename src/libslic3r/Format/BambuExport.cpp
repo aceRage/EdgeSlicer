@@ -35,9 +35,12 @@ namespace {
 // Format/BambuKeyAliases.cpp: the same table drives the import direction (handle_legacy), so a
 // Bambu project that round-trips through us keeps these settings.
 
-// Options whose "%" is relative to something our ConfigOptionDef does not name in ratio_over.
+// Options whose "%" is relative to something our ConfigOptionDef does not name in ratio_over, or names wrongly:
+// overhang_totally_speed names the outer wall speed (as Orca does), but a fully overhanging wall is sliced against the
+// inner wall speed (GCode::path_speed). The slicer also limits that speed by the flow of each wall, unknown here.
 const std::pair<const char *, const char *> EXTRA_RATIO_OVER[] = {
     { "seam_gap", "nozzle_diameter" },
+    { "overhang_totally_speed", "inner_wall_speed" },
 };
 
 // Lists Bambu reads differently when present-but-empty than when absent. Bambu Studio's CLI

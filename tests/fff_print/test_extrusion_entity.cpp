@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 
@@ -345,4 +346,41 @@ TEST_CASE("Only fully overhanging walls that are not straight are marked", "[Ext
     CHECK(assigned.overhang_degree == FULLY_OVERHANGING_CURVE);
     ExtrusionPath moved(std::move(assigned));
     CHECK(moved.overhang_degree == FULLY_OVERHANGING_CURVE);
+
+    // A straight piece cut from a straight wall stays one when the cut moves its end off the line by 0.02 mm, as the
+    // image stripes do to join a piece to a wider one. Looked at for the first time it would be a curve.
+    ExtrusionPaths line{ path(erOverhangPerimeter, { pt(0, 0), pt(1, 0), pt(6, 0) }) };
+    mark_fully_overhanging_curves(line, false);
+    ExtrusionPaths joined{ ExtrusionPath(Polyline(Points{ pt(0, 0.02), pt(1, 0), pt(6, 0) }), line.front()) };
+    CHECK(marks(joined, false) == Marks{ false });
+    joined.front().overhang_degree = 0.;
+    CHECK(marks(joined, false) == Marks{ true });
+}
+
+TEST_CASE("Short pieces of a marked wall keep what the whole wall is", "[ExtrusionEntity][orca18556]")
+{
+    // Walls cut into short paths before they are extruded: each piece is then looked at alone (GCode::extrude_path).
+    auto pieces_marked = [](const Points &points) {
+        ExtrusionPaths wall{ ExtrusionPath(erOverhangPerimeter, 1.0, 1.0, 1.0) };
+        wall.front().polyline = Polyline(points);
+        mark_fully_overhanging_curves(wall, false);
+        std::vector<bool> out;
+        Polyline          rest = wall.front().polyline;
+        while (rest.length() > scale_(1.5)) {
+            Polyline head, tail;
+            rest.split_at_length(scale_(0.8), &head, &tail);
+            ExtrusionPaths piece{ ExtrusionPath(head, wall.front()) };
+            mark_fully_overhanging_curves(piece, false);
+            out.push_back(piece.front().overhang_degree == FULLY_OVERHANGING_CURVE);
+            rest = tail;
+        }
+        return out;
+    };
+    auto pt = [](double x, double y) { return Point(scaled<coord_t>(x), scaled<coord_t>(y)); };
+    const std::vector<bool> corner = pieces_marked({ pt(0, 0), pt(10, 0), pt(10, 5) });
+    REQUIRE(corner.size() > 10);
+    CHECK(std::count(corner.begin(), corner.end(), true) == std::ptrdiff_t(corner.size()));
+    const std::vector<bool> line = pieces_marked({ pt(0, 0), pt(4, 0), pt(10, 5e-6), pt(15, 0) });
+    REQUIRE(line.size() > 10);
+    CHECK(std::count(line.begin(), line.end(), true) == 0);
 }

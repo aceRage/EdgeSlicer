@@ -165,7 +165,8 @@ this table they **can** carry a `nil` - they are vectors - and take the backfill
 Bambu prints every fully overhanging wall it marks at that speed; ours applies to those that are
 not a straight line, and 0 (our default) leaves them at the bridge speed. Bambu takes a 0 there as
 "unset" and prints at the filament's maximum flow, so "Export Bambu 3MF" writes the bridge speed
-for our 0.
+for our 0. That does not come back as 0: such a file opened here holds the bridge speed, which
+then applies along the whole wall. A percent is exported as that part of the inner wall speed.
 
 ### D. Non-nullable vectors that can still receive a `nil`
 

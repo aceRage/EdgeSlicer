@@ -24,7 +24,7 @@ using namespace Slic3r;
 
 namespace {
 
-// The bridge speed is 25 and the 75-87% overhang speed 12.
+// The bridge speed is 25 and the 75-87% overhang speed 12. A % is of the inner wall speed, 60; the outer walls have 40.
 DynamicPrintConfig overhang_totally_speed_config(const std::string &totally_speed, bool overhang_speed)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -38,7 +38,7 @@ DynamicPrintConfig overhang_totally_speed_config(const std::string &totally_spee
         { "overhang_4_4_speed", "12" },
         { "overhang_totally_speed", totally_speed },
         { "bridge_speed", "25" },
-        { "outer_wall_speed", "60" },
+        { "outer_wall_speed", "40" },
         { "inner_wall_speed", "60" },
         { "filament_max_volumetric_speed", "100" },
         { "slow_down_for_layer_cooling", "0" },
@@ -117,7 +117,7 @@ TEST_CASE("A fully overhanging wall that is not straight prints at overhang_tota
     CAPTURE(totally_speed, overhang_speed);
     const std::set<int> speeds = overhang_wall_speeds(plate_on_small_pillar(), overhang_totally_speed_config(totally_speed, overhang_speed));
 
-    // 0, or overhang speeds off, keeps the bridge speed. 10% is of the 60 mm/s wall speed.
+    // 0, or overhang speeds off, keeps the bridge speed. 10% is of the 60 mm/s inner wall speed.
     const int expected = ! overhang_speed || totally_speed == "0" ? 25 : totally_speed == "7" ? 7 : 6;
     CHECK(speeds == std::set<int>{ expected });
 }
@@ -185,7 +185,7 @@ TEST_CASE("overhang_totally_speed uses the reference wall speed of the other ove
         config.set_deserialize_strict({ { "slowdown_for_curled_perimeters", "1" } });
         CHECK(overhang_wall_speeds(plate_on_small_pillar(), config) == std::set<int>{ totally_speed == "7" ? 7 : 12 });
     }
-    SECTION("It is never faster than the wall speed") {
+    SECTION("It is never faster than the inner wall speed") {
         CHECK(overhang_wall_speeds(plate_on_small_pillar(), overhang_totally_speed_config("100", true)) == std::set<int>{ 60 });
     }
     SECTION("A percentage is of the wall speed after the volumetric limit") {
@@ -247,6 +247,14 @@ TEST_CASE("A filament's own 100% overhang speed wins over overhang_totally_speed
         CHECK(speeds(sliced("7", "1", "1", "0")) == std::set<int>{ 7 });
         CHECK(speeds(sliced("0", "1", "1", "0")) == std::set<int>{ 25 });
     }
+    SECTION("the process slowdown is off, so the process has no speed for these walls either") {
+        DynamicPrintConfig config = overhang_totally_speed_config("7", false);
+        config.set_deserialize_strict({ { "override_process_overhang_speed", "1" },
+                                        { "filament_enable_overhang_speed", "1" },
+                                        { "filament_overhang_totally_speed", "0" },
+                                        { "filament_bridge_speed", "25" } });
+        CHECK(overhang_wall_speeds(plate_on_small_pillar(), config).count(7) == 0);
+    }
     SECTION("the filament switches the overhang slowdown off, and this speed with it") {
         CHECK(speeds(sliced("7", "1", "0", "0")) == std::set<int>{ 25 });
     }
@@ -295,9 +303,10 @@ TEST_CASE("The time estimate and the acceleration near overhangs see overhang_to
 
 TEST_CASE("The layer time prediction of the infill plan sees overhang_totally_speed", "[ConsistentLayerTime][orca18556]")
 {
-    auto predicted = [](const std::string &totally_speed, const std::string &override_on) {
+    auto predicted = [](const std::string &totally_speed, const std::string &override_on, const std::string &max_flow = "100") {
         DynamicPrintConfig config = overhang_totally_speed_config(totally_speed, true);
-        config.set_deserialize_strict({ { "override_process_overhang_speed", override_on }, { "filament_overhang_totally_speed", "5" } });
+        config.set_deserialize_strict({ { "override_process_overhang_speed", override_on }, { "filament_overhang_totally_speed", "5" },
+                                        { "filament_max_volumetric_speed", max_flow } });
         Print print;
         Model model;
         Test::init_print({ plate_on_small_pillar() }, print, model, config);
@@ -313,4 +322,8 @@ TEST_CASE("The layer time prediction of the infill plan sees overhang_totally_sp
     CHECK(longer < 10.);
     // The filament's own speed wins, as in the G-code.
     CHECK(predicted("7", "1") == Approx(predicted("0", "1")));
+    // 10% of the inner wall speed of 60 mm/s.
+    CHECK(predicted("10%", "0") == Approx(predicted("6", "0")));
+    // A flow limit that keeps these walls below 30 mm/s: 50% is half of what is left, so they take twice as long.
+    CHECK(predicted("50%", "0", "2") - predicted("100%", "0", "2") > 2.);
 }
