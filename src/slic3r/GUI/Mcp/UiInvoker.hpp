@@ -104,7 +104,8 @@ private:
 
 // Edge (mcp gaps 20): whether `command` runs while the app still opens the files it was started with. The endpoint serves
 // then only so that a question the load asks can be read and answered; the rest of the start-up is still to come, so
-// everything else is refused (code "starting"). With a dialog, menu or picker open (`modal`) also what works inside it.
+// everything else is refused (code "starting"; "dialog_open" while a dialog is, as the start then waits for its answer).
+// With a dialog, menu or picker open (`modal`) also what works inside it runs.
 bool runs_while_starting(const std::string& command, bool modal);
 
 // What a refused call is told about whatever is innermost of `dialogs`, a snapshot like ModalTracker::snapshot(): a menu, a

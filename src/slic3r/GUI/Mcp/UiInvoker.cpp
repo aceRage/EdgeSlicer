@@ -102,13 +102,12 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
             } else if (shared->generation && shared->generation() != generation) {
                 error   = "The UI was recreated (language change) before the call ran; it was not run, so it is safe to retry";
                 not_run = true;
-            } else if (guard == GuardClass::Mutate && g.modal) {
+            } else if (g.modal && (guard == GuardClass::Mutate || (g.starting && !runs_while_starting(tool, true)))) {
                 const nlohmann::json dialogs = shared->open_dialogs ? shared->open_dialogs() : g.dialogs;
                 error   = open_dialog_message(dialogs);
                 details = open_dialog_details(dialogs);
             } else if (g.starting && !runs_while_starting(tool, g.modal)) {
-                error   = "EdgeSlicer is still opening the file it was started with. app_wait {for:\"ready\"} first; if app_state lists a "
-                          "dialog, that is what it waits for: answer it (widget_list, dialog_answer)";
+                error   = "EdgeSlicer is still opening the file it was started with: app_wait {for:\"ready\"} first";
                 details = {{"code", "starting"}};
             } else if (guard == GuardClass::Mutate && !shared->running_tools.empty())
                 error = "Busy: " + shared->running_tools.front() + " is still running; only inspection and dialog tools can run now";

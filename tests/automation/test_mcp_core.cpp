@@ -271,7 +271,11 @@ TEST_CASE("while the file of the command line still opens, only reading and answ
     CHECK(code_of(GuardClass::Recover, "dialog_answer") == "ok");
     CHECK(code_of(GuardClass::Recover, "widget_click") == "ok");
     CHECK(code_of(GuardClass::Mutate, "app_quit") == "dialog_open");
-    CHECK(code_of(GuardClass::Inspect, "settings_get") == "starting");
+    CHECK(code_of(GuardClass::Inspect, "settings_get") == "dialog_open"); // that is what the start waits for
+    CHECK(code_of(GuardClass::Recover, "app_quit") == "dialog_open");     // `edge_mcp.py stop` does not wait for it
+    guards = {};
+    guards.modal = true;
+    CHECK(code_of(GuardClass::Inspect, "settings_get") == "ok"); // once started, a dialog does not hold up reading
     guards = {};
     CHECK(code_of(GuardClass::Mutate, "app_quit") == "ok");
 }

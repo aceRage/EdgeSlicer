@@ -189,6 +189,26 @@ void wait_for_canvas(ToolContext& ctx)
     }
 }
 
+// After a .gcode.3mf file was opened: {view, slicing?} once the Preview has the layers. The app reads the G-code in the
+// background, as a slice that starts a moment after the load. A plate without G-code never gets any layers: that is taken
+// for one after 3 s without a slice. `slicing` is true when it still runs after 30 s, or when the call was stopped.
+json wait_for_plate_gcode(ToolContext& ctx)
+{
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+        json       now    = ctx.run_ui([]() -> json { return {{"view", view_state()}, {"slicing", ui_plater().is_background_process_slicing()}}; });
+        const bool busy   = now["slicing"].get<bool>();
+        const auto waited = std::chrono::steady_clock::now() - start;
+        if (!busy && (now["view"].contains("layers") || waited >= std::chrono::seconds(3))) {
+            now.erase("slicing");
+            return now;
+        }
+        if (ctx.cancelled() || waited >= std::chrono::seconds(30))
+            return now;
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+}
+
 // project_open's second half for a .gcode file: `copy` in the G-code viewer. UI thread.
 json open_gcode(const fs::path& copy, const fs::path& source)
 {
@@ -287,7 +307,7 @@ void register_project_tools(CommandCatalog& catalog)
         "until project_new or project_open. It cannot be sent. `presets` does not apply.\n"
         "A .gcode.3mf file (a sliced project, such as export_gcode writes) opens as File > Open Project opens it, in agent test "
         "mode only: its printer and presets are selected (`presets` applies), its plates show their G-code, and the reply has `gcode_viewer` true "
-        "and `view`. The same commands read it and the same are refused. One that also holds its models opens as a project "
+        "and `view`, once the G-code is read (`slicing` true: it still is, app_wait {for: \"idle\"}). The same commands read it and the same are refused. One that also holds its models opens as a project "
         "(`gcode_viewer` false).",
         object_schema({{"path", prop("string", "Full path of a local .3mf project file, or of a .gcode or .gcode.3mf file.")},
                        {"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")},
@@ -313,7 +333,7 @@ void register_project_tools(CommandCatalog& catalog)
             inbox_copies().add(copy);
             if (use == FileUse::ViewGcode)
                 wait_for_canvas(ctx);
-            return ToolResult::ok(ctx.run_ui([discard, copy, source, own, use] {
+            json opened = ctx.run_ui([discard, copy, source, own, use] {
                 Plater& plater = ui_plater();
                 refuse_while_busy(plater);
                 refuse_unsaved(plater, discard, "opening a project");
@@ -345,12 +365,13 @@ void register_project_tools(CommandCatalog& catalog)
                 out["source"]    = path_to_utf8(source);
                 out["presets"]   = own ? "project" : "preferences";
                 out["selection"] = preset_selection_json();
-                if (use == FileUse::ViewSliced) {
+                if (use == FileUse::ViewSliced)
                     out["gcode_viewer"] = viewing_sliced_file(now);
-                    out["view"]         = view_state();
-                }
                 return out;
-            }));
+            });
+            if (use == FileUse::ViewSliced)
+                opened.update(wait_for_plate_gcode(ctx));
+            return ToolResult::ok(std::move(opened));
         });
     catalog.add(open);
 
