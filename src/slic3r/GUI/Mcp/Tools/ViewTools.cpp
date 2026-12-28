@@ -40,6 +40,7 @@
 #include <nlohmann/json.hpp>
 
 #include <wx/dialog.h>
+#include <wx/glcanvas.h>
 #include <wx/popupwin.h>
 #include <wx/toplevel.h>
 #include <wx/weakref.h>
