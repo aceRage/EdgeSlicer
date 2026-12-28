@@ -518,7 +518,7 @@ SCENARIO("Export Bambu 3MF lays a two-extruder project out the way Bambu Studio 
     cfg.set_key_value("retraction_length", new ConfigOptionFloats({ 0.8, 1.2 }));
     cfg.set_key_value("outer_wall_speed", new ConfigOptionFloats({ 200. }));
     cfg.set_key_value("inner_wall_speed", new ConfigOptionFloats({ 300. }));
-    cfg.set_key_value("overhang_totally_speed", new ConfigOptionFloatsOrPercents({ FloatOrPercent(50, true) }));
+    cfg.set_key_value("overhang_totally_speed", new ConfigOptionFloatsOrPercents({ FloatOrPercent{ 50., true } }));
     cfg.set_key_value("nozzle_temperature", new ConfigOptionInts({ 220, 240 }));
     cfg.set_key_value("machine_max_speed_x", new ConfigOptionFloats({ 500., 200. }));
     cfg.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({ 0., 100., 120., 0. }));
