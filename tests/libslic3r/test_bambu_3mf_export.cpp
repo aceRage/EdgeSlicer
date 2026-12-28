@@ -406,6 +406,9 @@ SCENARIO("Export Bambu 3MF writes a project Bambu Studio loads with its settings
         REQUIRE(project["travel_speed_z"].is_array());
         CHECK(project["travel_speed_z"][0] == "12");
         CHECK(project["ironing_speed"] == "30");
+        // Our 0 is the bridge speed; Bambu would print a 0 at the filament's maximum flow (Orca #18556).
+        REQUIRE(project["overhang_totally_speed"].is_array());
+        CHECK(project["overhang_totally_speed"] == project["bridge_speed"]);
         REQUIRE(project["fan_max_speed"].is_array());
         CHECK(project["fan_max_speed"][0] == "96");
     }

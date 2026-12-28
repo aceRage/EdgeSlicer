@@ -57,7 +57,7 @@ vector backfill - see table A):
 | of those, options that actually reach `deserialize()` and throw | 35 |
 | options dropped earlier as unknown keys (no fix needed) | 15 |
 
-The 15 dropped options (`vertical_shell_speed`, `overhang_totally_speed`,
+The 15 dropped options (`vertical_shell_speed`, `overhang_totally_speed` (read since Orca #18556, see C),
 `filament_retraction_length`, `filament_z_hop`, `filament_wipe`, ...) are cleared by
 `PrintConfigDef::handle_legacy`'s ignore set or its `!print_config_def.has(opt_key)` fallback
 before any deserialize happens. They are not part of the problem and need no translation.
@@ -118,9 +118,9 @@ Asymmetries land in the missing-key counts instead:
   `filament_enable_overhang_speed`, `filament_overhang_{1,2,3,4}_4_speed`,
   `filament_overhang_totally_speed`. They were dropped as unknown keys until Bambu parity PR 3
   ported them under Bambu's own names, nullable and per flow variant, together with
-  `override_process_overhang_speed` (Filament > Setting Overrides > Speed). The process has no
-  "totally" bucket: the filament's 100% speed takes the fully unsupported slot of our overhang
-  estimator for walls (owner decision D6).
+  `override_process_overhang_speed` (Filament > Setting Overrides > Speed). The filament's 100%
+  speed takes the fully unsupported slot of our overhang estimator for walls (owner decision D6),
+  and where it is set it wins over the process one.
 - Fork-only nullable options (3): `filament_retract_length_toolchange`,
   `filament_retract_restart_extra_toolchange`, `filament_retract_lift_enforce`.
 
@@ -151,6 +151,7 @@ they are silent precision/semantics differences.
 | `overhang_2_4_speed` | `coFloatsOrPercents` | `coFloats` |
 | `overhang_3_4_speed` | `coFloatsOrPercents` | `coFloats` |
 | `overhang_4_4_speed` | `coFloatsOrPercents` | `coFloats` |
+| `overhang_totally_speed` | `coFloatsOrPercents` | `coFloats` |
 
 `coFloats` reading a Bambu `coInts` value is safe (widening). The `coFloatOrPercent` rows are a
 fork superset: the fork accepts everything Bambu writes plus a percent form.
@@ -159,6 +160,12 @@ The four `overhang_N_4_speed` rows used to be a double mismatch (scalar-vs-vecto
 the High-Flow retype only the base type differs: a Bambu value of `"50"` means 50 mm/s on both
 sides, and a fork-side percent has no Bambu equivalent (a fork-only extension). Unlike the rest of
 this table they **can** carry a `nil` - they are vectors - and take the backfill path (table D2).
+
+`overhang_totally_speed` was dropped as an unknown key until Orca #18556 was ported (2026-12-28).
+Bambu prints every fully overhanging wall it marks at that speed; ours applies to those that are
+not a straight line, and 0 (our default) leaves them at the bridge speed. Bambu takes a 0 there as
+"unset" and prints at the filament's maximum flow, so "Export Bambu 3MF" writes the bridge speed
+for our 0.
 
 ### D. Non-nullable vectors that can still receive a `nil`
 
