@@ -1044,7 +1044,8 @@ void SearchObjectDialog::Dismiss()
         return;
     }
     // Edge (mcp gaps 22): agent test mode: as in SearchDialog::Dismiss(), neither the focus nor the real pointer is in a
-    // copy on a hidden desktop. A picked row or a close (window_set) ends the list, and so does a hidden search field.
+    // copy on a hidden desktop. Only a picked row, Esc or a close (window_set) ends the list: it stays when the Process panel goes
+    // back to Global, which hides the field and which a person's click would have closed it for.
     if (AgentTestMode::enabled() && search_line->IsShownOnScreen())
         return;
     auto pos = wxGetMousePosition();

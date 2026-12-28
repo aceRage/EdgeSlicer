@@ -346,7 +346,9 @@ void register_gui_tools(CommandCatalog& catalog)
         " A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
         "window, \"Edit\" in a filament row's menu the Filament one: its pages are its TabCtrl selector, its rows take widget_set, and "
         "window_set {state: \"closed\"} closes it. The button \"Search in preset\" there opens the search field: widget_set types in it, and its "
-        "search_result rows are clicked. A notification's button (n12.link, n12.more, n12.minimize, n12.close; agent test mode only) does "
+        "search_result rows are clicked. The object list's search opens with `button: \"focus\"` on the text field above the list "
+        "(settings_page_select {region: \"objects\"} shows it): widget_set {commit: \"none\"} filters, a click on a search_result selects "
+        "the object, window_set {state: \"closed\"} closes the list; changing the tab or page does not. A notification's button (n12.link, n12.more, n12.minimize, n12.close; agent test mode only) does "
         "what a click on it does: \"Jump to\" selects the object and opens the setting. One listed with `refused` (it opens a web page or a "
         "folder, stores a preference, starts an update, ...) is refused with refused_link; the ref is stale once the text changes.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7, or a notification button's from app_state, for example n12.link")},
