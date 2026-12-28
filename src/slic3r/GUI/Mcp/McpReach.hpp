@@ -42,6 +42,16 @@ bool override_target_takes(OverrideTarget target, const std::string& key);
 // A key the target keeps whatever is asked: a height range's layer_height (the range is defined by it).
 bool override_key_required(OverrideTarget target, const std::string& key);
 
+// ---- settings with one value per extruder or flow type ----------------------------------------
+
+// Edge (mcp gaps 21): whether `key` is a list that holds one value per extruder, flow type or mode. Its field changes
+// the value on view and never how many there are. False for a single value and for a list of any length (a list of
+// presets, the corners of the bed, a G-code). In McpReachKeys.cpp, as it reads the print config.
+bool is_per_slot_setting(const std::string& key);
+// Why `given` values may not take the place of the `held` ones of such a setting (now `held_text`), or "": a shorter
+// list would drop the values of an extruder or flow type, which no field of the app does.
+std::string short_list_refusal(const std::string& key, std::size_t held, std::size_t given, const std::string& held_text);
+
 // ---- per-plate project keys -------------------------------------------------------------------
 
 // The project keys that hold one value per plate and project_set_settings writes: the prime tower's position

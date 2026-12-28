@@ -101,6 +101,28 @@ BedTypeRequest resolve_bed_type(const std::optional<std::string>& wanted, bool f
     return out;
 }
 
+bool is_per_slot_setting(const std::string& key)
+{
+    const ConfigOptionDef* def = print_config_def.get(key);
+    if (def == nullptr || def->is_scalar())
+        return false;
+    switch (def->type) {
+    case coFloats:
+    case coInts:
+    case coPercents:
+    case coBools:
+    case coFloatsOrPercents:
+    case coEnums: return true;
+    default: break;
+    }
+    // Texts and points are mostly lists of any length; the ones a preset keeps per extruder or flow type are known.
+    if (is_filament_flow_variant_option(key) || is_process_flow_variant_option(key) || is_printer_extruder_variant_option(key))
+        return true;
+    const std::vector<std::string>& per_extruder = print_config_def.extruder_option_keys();
+    return key != "default_filament_profile" && // the names of the printer's own filaments, as many as there are
+           std::find(per_extruder.begin(), per_extruder.end(), key) != per_extruder.end();
+}
+
 bool override_target_takes(OverrideTarget target, const std::string& key)
 {
     if (target == OverrideTarget::Global)

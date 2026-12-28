@@ -345,6 +345,29 @@ TEST_CASE("an object takes the keys its settings tab shows", "[Mcp][McpReach]")
     }
 }
 
+TEST_CASE("the settings with one value per extruder or flow type are known", "[Mcp][McpReach]")
+{
+    // The gap's own setting, a process speed, a printer's retraction, a machine limit (normal, silent), and lists of texts
+    // and points with one entry per extruder.
+    for (const char* key : {"override_process_overhang_speed", "outer_wall_speed", "overhang_1_4_speed", "nozzle_temperature", "retraction_length",
+                            "z_hop_types", "machine_max_speed_x", "nozzle_diameter", "extruder_offset", "extruder_colour"}) {
+        INFO(key);
+        CHECK(is_per_slot_setting(key));
+    }
+    // One value, and lists of any length.
+    for (const char* key : {"layer_height", "wall_loops", "compatible_printers", "printable_area", "bed_exclude_area", "default_filament_profile",
+                            "post_process", "filament_start_gcode", "no_such_setting"}) {
+        INFO(key);
+        CHECK_FALSE(is_per_slot_setting(key));
+    }
+    // Every setting the app edits per flow type or extruder is one of them, whatever is added later.
+    for (const std::vector<std::string>& keys : {Slic3r::filament_flow_variant_options(), Slic3r::process_flow_variant_options()})
+        for (const std::string& key : keys) {
+            INFO(key);
+            CHECK(is_per_slot_setting(key));
+        }
+}
+
 TEST_CASE("an object, a part and a height range take the keys their rows offer", "[Mcp][McpReach]")
 {
     // Region settings: all three.

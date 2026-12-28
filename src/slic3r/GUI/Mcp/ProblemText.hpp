@@ -60,6 +60,12 @@ struct ListedProblem
 // text once, as before). "problems_left_out" counts what did not fit.
 nlohmann::json problems_json(const std::vector<ListedProblem>& problems, const ObjectLookup& lookup);
 
+// Edge (mcp gaps 21): why plate_slice skipped a plate, from what plate_list says of it now (problems_json with `checked`):
+// {"reason_code", "reason"}. "check_failed": the check before a slice found an error, whose text is the reason;
+// "not_reached": no such error is noted, so the slice ended before it; "gone": there is no such plate (`plate` is null). An
+// error of an earlier slice of the plate is no reason: that slice had passed the check.
+nlohmann::json skip_reason_json(const nlohmann::json& plate);
+
 // A button of a notification on screen, as app_state names it: "n12.link".
 struct NotificationRef
 {

@@ -145,7 +145,7 @@ public:
     // button, a RadioGroup, a combo box, choice or list box (one of its rows, by label or by index; an editable
     // combo also takes free text that is not a row — secrets stay refused), and a slider.
     // `commit`, for a text field: "focus" (the field is left, which is when our setting fields store the value),
-    // "enter" (Enter, then left) or "none" (the text only). Throws ToolFailure as click() does, and for a value
+    // "enter" (Enter, then left), "enter_stay" (Enter, and the field is not left) or "none" (the text only). Throws ToolFailure as click() does, and for a value
     // the control cannot take (invalid_arguments, with the rows of a list), a read-only field (read_only), a
     // field that holds a secret and any other control (unsupported, with its class).
     nlohmann::json set_value(const std::string& ref, const nlohmann::json& value, const std::string& commit = "focus");
@@ -160,6 +160,11 @@ public:
     // if it had the keyboard. Which keys on which kind: widget_key_refusal(). The window's shortcuts and a dialog's
     // default button are not reached. Queued, with its answer in `sent`. Throws as click() does.
     nlohmann::json press_key(const std::string& ref, const KeyPress& key, int repeat, const std::shared_ptr<SentInput>& sent);
+    // Edge (mcp gaps 21): puts the keyboard focus on what `ref` stands for, as a person's Tab or click there would, and
+    // so takes it from the control that has it: that one's own handlers run, and an open drop-down list closes. Queued,
+    // with its answer in `sent`: `focused`, and `focus_on` when another window ended up with it. Throws as click() does,
+    // and for a control that takes no focus (unsupported).
+    nlohmann::json take_focus(const std::string& ref, const std::shared_ptr<SentInput>& sent);
     // The canvas and the ImGui id of an item in the 3D view, or nothing for a ref of any other kind or a stale one.
     std::optional<std::pair<GLCanvas3D*, unsigned>> imgui_target(const std::string& ref) const;
 

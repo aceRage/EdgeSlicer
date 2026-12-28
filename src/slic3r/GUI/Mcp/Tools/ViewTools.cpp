@@ -40,6 +40,7 @@
 #include <nlohmann/json.hpp>
 
 #include <wx/dialog.h>
+#include <wx/glcanvas.h>
 #include <wx/popupwin.h>
 #include <wx/toplevel.h>
 #include <wx/weakref.h>
@@ -48,8 +49,10 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
@@ -122,6 +125,37 @@ json preview_view_type_enum_prop()
 
 } // namespace
 
+// Edge (mcp gaps 21): whether the main window shows the Assembly View, which lies on the Prepare tab in place of the 3D
+// editor. Told apart in agent test mode only: elsewhere view_set and app_state call it prepare, as before.
+static bool assemble_shown(Plater& plater)
+{
+    GLCanvas3D* const shown = Slic3r::AgentTestMode::enabled() ? plater.get_current_canvas3D() : nullptr;
+    return shown != nullptr && shown == plater.get_assmeble_canvas3D();
+}
+
+// view_set {tab: assemble}, before the rest of it: goes to the Prepare tab from another one and waits until the 3D view
+// that switch asks for by a posted event (MainFrame) is up. Coming later, it would take the Assembly View away again.
+static void go_to_prepare_for_assembly(ToolContext& ctx)
+{
+    const auto settled = std::make_shared<bool>(false); // the main thread's
+    ctx.run_ui([settled]() -> json {
+        Plater&    plater = ui_plater();
+        MainFrame* frame  = wxGetApp().mainframe;
+        if (frame == nullptr || frame->m_tabpanel == nullptr)
+            fail("not_ready", "The main window is not up yet");
+        refuse_in_gcode_viewer();
+        const bool on_prepare = frame->m_tabpanel->GetSelection() == MainFrame::tp3DEditor;
+        if (!(on_prepare && assemble_shown(plater)) && !plater.has_assmeble_view())
+            fail("not_offered", "The Assembly View button is grey: no object has several parts or an assembly place");
+        if (!on_prepare)
+            frame->select_tab(MainFrame::tp3DEditor);
+        plater.CallAfter([settled] { *settled = true; }); // behind the event, in the same queue
+        return {};
+    });
+    for (int i = 0; i < 100 && !ctx.observe_ui([settled]() -> json { return *settled; }).get<bool>(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+}
+
 json view_state()
 {
     json       out;
@@ -131,7 +165,7 @@ json view_state()
         return out;
     const int  on_screen = frame->m_tabpanel->GetSelection();
     const bool preview   = on_screen == MainFrame::tpPreview;
-    out["tab"]           = preview ? "preview" : on_screen == MainFrame::tp3DEditor ? "prepare" : "other";
+    out["tab"]           = preview ? "preview" : on_screen != MainFrame::tp3DEditor ? "other" : assemble_shown(*plater) ? "assemble" : "prepare";
     out["user_mode"]     = wxGetApp().get_mode_str();
     if (viewing_sliced_file(*plater))
         out["gcode_viewer"] = true;
@@ -166,7 +200,7 @@ void register_view_tools(CommandCatalog& catalog)
         "(normal, maximized, minimized, fullscreen) and `resizable`. A dialog the system draws has `native: true` and "
         "nothing else. A popup open from a window (a drop-down list, a popup panel: what widget_list lists for the "
         "target popup) follows that window: `kind` popup, `owner` (the window's title), `class`, `ref`, position and "
-        "size; it has no state, and window_screenshot takes its ref. A menu the system draws is not listed. "
+        "size; it has no state, and window_screenshot takes its ref. An open drop-down list also has `scrolled` in agent test mode: `offset` in pixels, `first_row` and `last_row` shown and how many `rows` it has, counted from 0. A menu the system draws is not listed. "
         "It only reads.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
@@ -189,7 +223,8 @@ void register_view_tools(CommandCatalog& catalog)
         "without activating it on its own desktop; the test copy's desktop is its own). Does not synthesize an "
         "edge/corner drag or aspect-lock sizing (that stays a later gap). Refused: a stale ref, a popup, a native "
         "system dialog, a window hidden from automation, no geometry and no state, and on macOS `minimized` "
-        "(`unsupported`: a minimized window of the hidden test copy could show in the Dock).",
+        "(`unsupported`: a minimized window of the hidden test copy could show in the Dock). While a modal dialog is open only "
+        "that dialog is moved or resized (`x`, `y`, `width`, `height`, no `state`; agent test mode only), any other window is refused with the open dialog.",
         object_schema({{"target", prop("string", "main (default) or a window's ref from window_list")},
                        {"state", enum_prop({"normal", "maximized", "minimized", "closed"}, "Window state; omit to leave it")},
                        {"x", {{"type", "integer"}, {"minimum", kWindowMinPos}, {"maximum", kWindowMaxPos}, {"description", "Screen x of the top-left corner"}}},
@@ -247,7 +282,7 @@ void register_view_tools(CommandCatalog& catalog)
                     return true;
                 }).get<bool>())
                 return ToolResult::ok(json{{"target", target}, {"queued", true}, {"closing", "popup"}});
-            return ToolResult::ok(ctx.run_ui([&runtime, target, state, has_x, has_y, has_w, has_h, args] {
+            const auto apply = [&runtime, target, state, has_x, has_y, has_w, has_h, args]() -> json {
                 wxTopLevelWindow* tlw = nullptr;
                 if (target == "main") {
                     tlw = wxGetApp().mainframe;
@@ -314,7 +349,18 @@ void register_view_tools(CommandCatalog& catalog)
                 return json{{"target", target == "main" ? json("main") : json(target)},
                             {"before", std::move(before)},
                             {"after", std::move(after)}};
-            }));
+            };
+            // Edge (mcp gaps 21): the innermost modal dialog itself. A change is refused while one is open (UiInvoker), so this
+            // runs as a look does: it changes nothing but the dialog's place. Any other window falls through to that refusal.
+            if (Slic3r::AgentTestMode::enabled() && state.empty() && target != "main") {
+                json moved = ctx.observe_ui([&runtime, &apply, target]() -> json {
+                    wxDialog* const top = runtime.modals().held() ? nullptr : runtime.modals().top();
+                    return top != nullptr && runtime.inspector().top_level(target) == top ? apply() : json();
+                });
+                if (!moved.is_null())
+                    return ToolResult::ok(std::move(moved));
+            }
+            return ToolResult::ok(ctx.run_ui(apply));
         });
     catalog.add(win_set);
 
@@ -410,8 +456,9 @@ void register_view_tools(CommandCatalog& catalog)
         "the Preview tab (the sliced plate's toolpaths), as a click on the tab does. Showing the Preview is refused with "
         "code not_sliced while the current plate has no slice result, because the tab would start a slice by itself: "
         "call plate_slice first. While a .gcode file is open in the G-code viewer (`gcode_viewer` in the reply) the Prepare "
-        "tab is refused with that code. Without `tab`, the tab on screen (Prepare or Preview) is the one set up, and a layer "
-        "or view_type field shows the Preview.\n"
+        "tab is refused with that code. `tab` assemble (agent test mode only) shows the Assembly View, as its button at the top right of Prepare does, and is refused with "
+        "not_offered where that button is grey (no object has several parts or an assembly place); `tab` prepare leaves it. It takes camera, fit objects and zoom. "
+        "Without `tab`, the tab on screen is the one set up, and a layer or view_type field shows the Preview.\n"
         "- Camera, on the tab shown: `camera` turns it to a view preset as the View menu does (iso, top, bottom, front, "
         "rear, left, right); `fit` then frames the selection (Prepare only), the current plate, the bed or all objects; "
         "`zoom` then zooms by that factor (2 = twice as close), as the wheel does, toward `zoom_at` if given. On Prepare, `zoom` with neither "
@@ -433,7 +480,7 @@ void register_view_tools(CommandCatalog& catalog)
         "The reply reads the view back as app_state's `view` gives it: tab, user_mode, camera (type, zoom) and on the "
         "Preview view_type plus layers [first, last, count] with z [bottom, top] in mm. The 3D view draws a moment later: "
         "`app_wait {for:\"idle\"}`, then `window_screenshot {target:\"canvas\"}` pictures it.",
-        object_schema({{"tab", enum_prop({"prepare", "preview"}, "The tab to show; default the one on screen.")},
+        object_schema({{"tab", enum_prop({"prepare", "preview", "assemble"}, "The tab or view to show; default the one on screen.")},
                        {"camera", enum_prop({"iso", "top", "bottom", "front", "rear", "left", "right"}, "View preset.")},
                        {"fit", enum_prop({"selection", "plate", "bed", "objects"}, "Frame this, after camera.")},
                        {"zoom", prop("number", "Zoom by this factor (0.05 to 50), after camera and fit.")},
@@ -485,12 +532,16 @@ void register_view_tools(CommandCatalog& catalog)
             if (tab.empty() && gizmo.empty() && camera.empty() && fit.empty() && !zoomed && !layers && view_type.empty() &&
                 user_mode.empty())
                 fail("invalid_argument", "Give tab, or a camera, layer, view_type, user_mode or gizmo field");
-            if (!gizmo.empty() && tab == "preview")
+            if (tab == "assemble" && !Slic3r::AgentTestMode::enabled())
+                fail("not_test_mode", "The Assembly View is shown in agent test mode only");
+            if (!gizmo.empty() && (tab == "preview" || tab == "assemble"))
                 fail("invalid_argument", "gizmo applies to the Prepare tab only");
-            if ((layers || !view_type.empty()) && tab == "prepare")
+            if ((layers || !view_type.empty()) && (tab == "prepare" || tab == "assemble"))
                 fail("invalid_argument", "The layer and view_type fields apply to the Preview tab");
             if (fit == "selection" && tab == "preview")
                 fail("invalid_argument", "fit selection applies to the Prepare tab");
+            if (tab == "assemble" && !fit.empty() && fit != "objects")
+                fail("invalid_argument", "The Assembly View has no plates and no bed: fit objects");
             if (layers) {
                 // Checked before anything changes; the layers themselves are known once the Preview shows them.
                 const LayerPick shape = resolve_layer_request(args, {1.0}, {0, 0});
@@ -499,6 +550,8 @@ void register_view_tools(CommandCatalog& catalog)
             }
             const bool need_canvas = !tab.empty() || !gizmo.empty() || !camera.empty() || !fit.empty() || zoomed || layers ||
                                      !view_type.empty();
+            if (tab == "assemble")
+                go_to_prepare_for_assembly(ctx);
             json reply = ctx.run_ui([tab, gizmo, camera, fit, zoomed, zoom, zoom_at, at_x, at_y, layers, view_type, user_mode,
                                      need_canvas] {
                 json out = json::object();
@@ -528,10 +581,12 @@ void register_view_tools(CommandCatalog& catalog)
                 MainFrame* frame  = wxGetApp().mainframe;
                 if (frame == nullptr || frame->m_tabpanel == nullptr)
                     fail("not_ready", "The main window is not up yet");
-                const int on_screen = frame->m_tabpanel->GetSelection();
-                std::string shown   = tab;
+                const int  on_screen = frame->m_tabpanel->GetSelection();
+                const bool assembly  = on_screen == MainFrame::tp3DEditor && assemble_shown(plater);
+                std::string shown    = tab;
                 if (shown.empty())
                     shown = layers || !view_type.empty() || on_screen == MainFrame::tpPreview ? "preview" :
+                            assembly && gizmo.empty()                                        ? "assemble" :
                             on_screen == MainFrame::tp3DEditor                               ? "prepare" :
                                                                                                "";
                 if (shown.empty()) {
@@ -541,8 +596,14 @@ void register_view_tools(CommandCatalog& catalog)
                         fail("not_shown", "Neither Prepare nor Preview is shown: give tab");
                 }
                 // The app asks to close the file when a person clicks the Prepare tab then.
-                if (shown == "prepare" && on_screen != MainFrame::tp3DEditor)
+                if (shown == "assemble" || (shown == "prepare" && on_screen != MainFrame::tp3DEditor))
                     refuse_in_gcode_viewer();
+                if (shown == "assemble") {
+                    if (!fit.empty() && fit != "objects")
+                        fail("invalid_argument", "The Assembly View has no plates and no bed: fit objects");
+                    if (!assembly && !plater.has_assmeble_view())
+                        fail("not_offered", "The Assembly View button is grey: no object has several parts or an assembly place");
+                }
                 if (shown == "preview") {
                     if (!gizmo.empty())
                         fail("invalid_argument", "gizmo applies to the Prepare tab only");
@@ -553,10 +614,18 @@ void register_view_tools(CommandCatalog& catalog)
                         fail("not_sliced", "The current plate is not sliced, and the Preview tab would slice it: call plate_slice first");
                     if (on_screen != MainFrame::tpPreview)
                         frame->select_tab(MainFrame::tpPreview);
-                } else if (on_screen != MainFrame::tp3DEditor) {
-                    frame->select_tab(MainFrame::tp3DEditor);
+                } else {
+                    if (on_screen != MainFrame::tp3DEditor)
+                        frame->select_tab(MainFrame::tp3DEditor);
+                    // As the Assembly View button of Prepare, and the return button of that view.
+                    if (shown == "assemble" && !assembly)
+                        plater.select_view_3D("Assemble");
+                    else if (shown == "prepare" && assembly)
+                        plater.select_view_3D("3D");
                 }
-                GLCanvas3D* canvas = shown == "preview" ? plater.get_preview_canvas3D() : plater.get_view3D_canvas3D();
+                GLCanvas3D* canvas = shown == "preview"  ? plater.get_preview_canvas3D() :
+                                     shown == "assemble" ? plater.get_assmeble_canvas3D() :
+                                                           plater.get_view3D_canvas3D();
                 out["tab"]         = shown;
                 if (canvas == nullptr)
                     return out;
@@ -609,6 +678,14 @@ void register_view_tools(CommandCatalog& catalog)
                             gizmos.reset_all_states();
                         else if (const GLGizmoBase* tool = gizmos.get_gizmo(type); tool == nullptr || !tool->is_selectable() || !gizmos.open_gizmo(type))
                             fail("invalid_argument", "The " + gizmo + " tool cannot open on this selection");
+                        // Edge (mcp gaps 21): a panel hides itself for the frame it is measured in and settles in the next, so
+                        // these two are drawn here and the first widget_list has it.
+                        if (Slic3r::AgentTestMode::enabled())
+                            for (int frame_no = 0; frame_no < 2 && canvas->get_wxglcanvas() != nullptr && canvas->get_wxglcanvas()->IsShownOnScreen() &&
+                                                   !GLCanvas3D::is_frame_in_progress(); ++frame_no) {
+                                canvas->set_as_dirty();
+                                canvas->render();
+                            }
                     }
                     out["gizmo"] = gizmo;
                 }
