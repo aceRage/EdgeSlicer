@@ -342,13 +342,13 @@ void register_gui_tools(CommandCatalog& catalog)
         "what was typed there, and an open drop-down list closes. The reply has `focused`, and `focus_on` when something else has it. Leaving a temperature field sends its value even when nothing was typed, at whatever call moves the focus on, and may open a "
         "message there. `button: \"left_slow\"` (agent test mode only) presses a button of the app's own kind, lets the events the press caused run, and only then "
         "releases it, where a plain click does both in one go: the field that had the focus is left first, and a message it opens comes "
-        "between the two (`pressed: true`, `released: false`, dialog_open: true), so the button may never act."
+        "between the two and takes the release (`released: false`, dialog_open: true). `acted` says whether the button's own click was raised all the same (left out while a dialog that click opened is up)."
         " A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
         "window, \"Edit\" in a filament row's menu the Filament one: its pages are its TabCtrl selector, its rows take widget_set, and "
         "window_set {state: \"closed\"} closes it. The button \"Search in preset\" there opens the search field: widget_set types in it, and its "
         "search_result rows are clicked. The object list's search opens with `button: \"focus\"` on the text field above the list "
         "(settings_page_select {region: \"objects\"} shows it): widget_set {commit: \"none\"} filters, a click on a search_result selects "
-        "the object, window_set {state: \"closed\"} closes the list; changing the tab or page does not. A notification's button (n12.link, n12.more, n12.minimize, n12.close; agent test mode only) does "
+        "the object, window_set {state: \"closed\"} closes the list, and so does another tab, but not going back to region global. A notification's button (n12.link, n12.more, n12.minimize, n12.close; agent test mode only) does "
         "what a click on it does: \"Jump to\" selects the object and opens the setting. One listed with `refused` (it opens a web page or a "
         "folder, stores a preference, starts an update, ...) is refused with refused_link; the ref is stale once the text changes.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7, or a notification button's from app_state, for example n12.link")},

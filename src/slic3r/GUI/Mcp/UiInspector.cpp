@@ -2561,6 +2561,21 @@ json UiInspector::take_focus(const std::string& ref, const std::shared_ptr<SentI
     return reply;
 }
 
+namespace {
+
+// Counts a button's clicks beside its own handlers, which still get them.
+struct ClickCount : wxEvtHandler
+{
+    int  clicks = 0;
+    void on_click(wxCommandEvent& event)
+    {
+        ++clicks;
+        event.Skip();
+    }
+};
+
+} // namespace
+
 json UiInspector::press_then_release(const std::string& ref, const std::shared_ptr<SentInput>& sent)
 {
     const UiTarget& t = input_target(ref);
@@ -2593,20 +2608,24 @@ json UiInspector::press_then_release(const std::string& ref, const std::shared_p
         }
         const std::uint64_t before = m_modals.opened();
         sent->result["pressed"]    = true;
+        const auto count = std::make_shared<ClickCount>();
+        still->Bind(wxEVT_BUTTON, &ClickCount::on_click, count.get());
         // The release is queued after the press, so what the press queued (show_error() opens its box so) comes first.
         send(still, wxEVT_LEFT_DOWN);
-        wxGetApp().CallAfter([this, weak, send, sent, before] {
+        wxGetApp().CallAfter([this, weak, send, sent, before, count] {
             const Finished  finished{*sent};
             wxWindow* const now = weak.get();
             // A dialog or menu that came up meanwhile took the release, as it does from a real mouse.
             const bool taken         = m_modals.opened() != before;
             sent->result["released"] = now != nullptr && !taken;
-            if (now == nullptr)
-                return;
-            if (!taken)
+            if (now != nullptr && !taken)
                 send(now, wxEVT_LEFT_UP);
-            else if (now->HasCapture())
+            else if (now != nullptr && now->HasCapture())
                 now->ReleaseMouse();
+            // Asked for after the release: our Button also takes a press it lost to a dialog for a click.
+            sent->result["acted"] = count->clicks > 0;
+            if (wxWindow* left = weak.get())
+                left->Unbind(wxEVT_BUTTON, &ClickCount::on_click, count.get());
         });
     });
     return reply;
