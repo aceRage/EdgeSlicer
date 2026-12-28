@@ -84,6 +84,14 @@ const char* override_target_name(OverrideTarget target)
 
 bool override_key_required(OverrideTarget target, const std::string& key) { return target == OverrideTarget::HeightRange && key == "layer_height"; }
 
+std::string short_list_refusal(const std::string& key, std::size_t held, std::size_t given, const std::string& held_text)
+{
+    if (given >= held)
+        return {};
+    return key + " holds " + std::to_string(held) + " values, one per extruder or flow type (now " + held_text + "), and " +
+           std::to_string(given) + (given == 1 ? " was" : " were") + " given: give all " + std::to_string(held) + " as a list";
+}
+
 const std::vector<std::string>& plate_position_keys()
 {
     static const std::vector<std::string> keys{"wipe_tower_x", "wipe_tower_y"};
