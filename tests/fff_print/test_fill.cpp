@@ -3285,8 +3285,7 @@ TEST_CASE("An inactive modifier leaves the top fill of active regions unchanged"
         INFO((print == &unmodified ? "unmodified" : print == &baseline ? "baseline" : "modified") << ":\n" << describe_tops(layer));
         ExPolygons top = top_mask(layer);
         INFO("top fill: " << describe_pieces(top));
-        // EdgeSlicer: a CHECK, upstream has a REQUIRE, so that one failure does not hide the other measurements.
-        CHECK(top.size() == 1);
+        REQUIRE(top.size() == 1);
         // Physical classification has only the raised feature's hole. Fill grouping
         // uses the standard safety offset to join independently rounded region edges.
         const ExPolygons classified = top_mask(layer, true);
