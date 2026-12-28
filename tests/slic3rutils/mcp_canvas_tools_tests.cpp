@@ -19,6 +19,7 @@
 
 #include <functional>
 #include <set>
+#include <stdexcept>
 #include <string>
 
 using nlohmann::json;
@@ -252,8 +253,9 @@ TEST_CASE("the focus, Enter without leaving a field, and the Assembly View: in a
     }
     AgentTestMode::ScopedForTests on;
     NoUi                          ctx;
-    CHECK(code_of("widget_click", focus, ctx) == "no_ui"); // goes on to the app
-    CHECK(code_of("widget_set", enter, ctx) == "no_ui");
+    // They go on to the app, which a test has not.
+    CHECK_THROWS_AS(code_of("widget_click", focus, ctx), std::logic_error);
+    CHECK_THROWS_AS(code_of("widget_set", enter, ctx), std::logic_error);
     CHECK(code_of("view_set", assemble, ctx) == "no_ui");
     const int asked = ctx.ui_calls;
     CHECK(code_of("view_set", {{"tab", "assemble"}, {"gizmo", "move"}}, ctx) == "invalid_argument");
