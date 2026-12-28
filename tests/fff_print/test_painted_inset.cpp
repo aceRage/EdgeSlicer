@@ -245,8 +245,8 @@ TEST_CASE("Painted inset: a disc on a plate is a pocket with straight walls", "[
         for (int k = 0; k < 256; ++k)
             circle.points.emplace_back(Point::new_scale(15. + 6. * std::cos(2. * PI * k / 256.), 10. + 6. * std::sin(2. * PI * k / 256.)));
         circle.translate(-s.object().center_offset());
-        // The brush paints whole small triangles, some of them reach over its edge.
-        CHECK(diff_ex(missing, offset(circle, scaled<float>(0.15))).empty());
+        // But for a few tips of the smoothed outline.
+        CHECK(pi_mm2(diff_ex(missing, offset(circle, scaled<float>(0.15)))) < 0.005);
         CHECK(diff_ex(offset_ex(ExPolygon(circle), -scaled<float>(0.08)), missing).empty());
     }
     // The floor is a top surface.
@@ -423,6 +423,8 @@ TEST_CASE("Painted inset: paint narrower than a line", "[PaintedInset]")
             state.state   = p.z() > 2.99f && p.y() > 5.f && p.y() < 15.f && (in(5.f, 0.15f) || in(10.f, 0.3f) || in(15.f, 0.6f)) ?
                                 EnforcerBlockerType::INSET :
                                 EnforcerBlockerType::NONE;
+            // Look closely around the strips, or the samples miss them.
+            state.leaf_area = p.x() > 4.f && p.x() < 17.f && p.y() > 4.f && p.y() < 16.f ? 0.01f : 0.f;
             return state;
         }, 0.02f);
         v.inset_facets.set(selector);
@@ -727,20 +729,50 @@ TEST_CASE("Painted inset: colour and fuzzy skin on the same area", "[PaintedInse
         CAPTURE(deep, coloured, pi_mm2(inner));
         CHECK_THAT(coloured, Catch::WithinAbs(deep ? 0. : pi_mm2(inner), 1.));
     }
-    SECTION("fuzzy skin paint on the top does not reach the walls of the pocket")
+    SECTION("fuzzy skin: only where the setting or the paint asks for the walls inside")
     {
-        PiSliced s(pi_config(), {pi_plate()}, [](Model &m) {
-            ModelVolume &v = *m.objects.front()->volumes.front();
-            pi_disc(v, Vec3d(15, 10, 3), 6.f);
+        // How much the radius of a wall loop around the pocket varies, at most.
+        const auto spread = [](FuzzySkinType type, const std::function<void(ModelVolume &)> &paint) {
+            auto config = pi_config();
+            config.set_key_value("fuzzy_skin", new ConfigOptionEnum<FuzzySkinType>(type));
+            PiSliced s(config, {pi_plate()}, [&paint](Model &m) {
+                ModelVolume &v = *m.objects.front()->volumes.front();
+                pi_disc(v, Vec3d(15, 10, 3), 6.f);
+                if (paint)
+                    paint(v);
+            });
+            s.process();
+            CHECK(pi_deep(s) == 3);
+            const Vec2d centre = Vec2d(15., 10.) - unscale(s.object().center_offset());
+            double      most   = -1.;
+            for (const ExtrusionEntity *e : s.layer(13).get_region(0)->perimeters.flatten().entities) {
+                if (!e->is_loop() || get_extents(e->as_polylines()).size().x() > scaled(15.))
+                    continue;
+                double lo = 1e9, hi = 0.;
+                for (const Polyline &line : e->as_polylines())
+                    for (const Point &p : line.points) {
+                        const double r = (unscale(p) - centre).norm();
+                        lo             = std::min(lo, r);
+                        hi             = std::max(hi, r);
+                    }
+                most = std::max(most, hi - lo);
+            }
+            return most;
+        };
+        const double plain = spread(FuzzySkinType::None, nullptr);
+        const double top   = spread(FuzzySkinType::None, [](ModelVolume &v) {
             pi_disc(v, Vec3d(15, 10, 3), 8.f, &ModelVolume::fuzzy_skin_facets, EnforcerBlockerType::FUZZY_SKIN);
         });
-        s.process();
-        CHECK(pi_deep(s) == 3);
-        size_t points = 0;
-        for (const ExtrusionEntity *e : s.layer(13).get_region(0)->perimeters.flatten().entities)
-            if (e->is_loop() && get_extents(e->as_polylines()).size().x() < scaled(15.))
-                points = std::max(points, e->as_polylines().front().size());
-        CAPTURE(points);
-        CHECK(points > 0);
+        const double sides = spread(FuzzySkinType::None, [](ModelVolume &v) {
+            pi_paint(v, [](const Vec3d &, const Vec3d &n) { return std::abs(n.z()) < 0.01; }, &ModelVolume::fuzzy_skin_facets, EnforcerBlockerType::FUZZY_SKIN);
+        });
+        const double outside = spread(FuzzySkinType::External, nullptr);
+        const double all     = spread(FuzzySkinType::All, nullptr);
+        CAPTURE(plain, top, sides, outside, all);
+        CHECK(plain >= 0.);
+        CHECK_THAT(top, Catch::WithinAbs(plain, 0.01));
+        CHECK_THAT(sides, Catch::WithinAbs(plain, 0.01));
+        CHECK_THAT(outside, Catch::WithinAbs(plain, 0.01));
+        CHECK(all > plain + 0.05);
     }
 }
