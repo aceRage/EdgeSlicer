@@ -3214,14 +3214,19 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     }
 
     update();
-    if(m_active_page)
-        m_active_page->update_visibility(view_filter(), true);
-    m_page_view->GetParent()->Layout();
+    refresh_page_rows();
 
     if (refresh_mixed_filament_panel && wxGetApp().plater() != nullptr) {
         wxGetApp().sidebar().update_mixed_filament_panel(false);
         wxGetApp().sidebar().update_color_mix_panel();
     }
+}
+
+void Tab::refresh_page_rows()
+{
+    if(m_active_page)
+        m_active_page->update_visibility(view_filter(), true);
+    m_page_view->GetParent()->Layout();
 }
 
 void Tab::show_timelapse_warning_dialog() {
@@ -6604,6 +6609,7 @@ PageShp TabFilament::add_filament_overrides_page()
 
         line.near_label_widget = [this, optgroup_wk = ConfigOptionsGroupWkp(ironing_optgroup), opt_key](wxWindow* parent) {
             auto check_box = new ::CheckBox(parent); // ORCA modernize checkboxes
+            check_box->SetName("override " + opt_key); // what the automation lists it as
             check_box->Bind(wxEVT_TOGGLEBUTTON, [this, optgroup_wk, opt_key](wxCommandEvent& evt) {
                 const bool is_checked = evt.IsChecked();
                 if (auto optgroup_sh = optgroup_wk.lock(); optgroup_sh) {

@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -52,7 +53,10 @@ bool                            is_plate_position_key(const std::string& key);
 // besides the per-plate tower: flush matrix / multiplier and filament map* (mcp gaps PR-09).
 const std::vector<std::string>& project_config_keys();
 bool                            is_project_config_key(const std::string& key);
-// Either a plate-position key or a project-config key.
+// The plate type (curr_bed_type), which the sidebar sets for the project and Plate Settings for one plate (mcp gaps 19).
+// Not among project_config_keys(): it is never written into the project config, the app's own controls change it.
+bool                            is_bed_type_key(const std::string& key);
+// A plate-position key, a project-config key or the plate type.
 bool                            is_project_setting_key(const std::string& key);
 
 // Review fix 2026-12-18: what project_set_settings checks in a parsed project-config value before anything is
@@ -101,6 +105,19 @@ struct PlateMapRequest
 // 1..extruders for each of the project's filaments, and a printer with one extruder.
 PlateMapRequest resolve_plate_map(const std::string& mode, const std::vector<double>* map, const std::vector<int>& own,
                                   std::size_t filaments, std::size_t extruders);
+
+// The plate types project_set_settings takes, by the names a project file has ("Textured PEI Plate"). In McpReachKeys.cpp.
+struct BedTypeRequest
+{
+    std::string code; // of a refusal: "one_bed_type" or "invalid_value"; empty when it may be set
+    std::string why;
+    int         type = 0; // the BedType; 0 (btDefault): the plate has none of its own and takes the project's
+};
+// `wanted` is the name, case, spaces, '_' and '-' ignored; nullopt or "Default Plate" stands for the project's, which only
+// a plate can take. `offered` are the types (BedType) the app offers there now; none: the printer has one plate type.
+BedTypeRequest resolve_bed_type(const std::optional<std::string>& wanted, bool for_plate, const std::vector<int>& offered);
+// The name of a BedType in a project file; "" for a number that is none.
+std::string bed_type_key_name(int type);
 
 // ---- settings pages ---------------------------------------------------------------------------
 

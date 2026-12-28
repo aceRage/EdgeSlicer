@@ -725,7 +725,14 @@ Shown shown_of(wxWindow* w)
     return shown_in(w->GetParent(), w->GetScreenRect());
 }
 
-bool scroll_into_view(wxWindow* w)
+std::string region_name(const AgentRegion& region)
+{
+    return std::string(region.kind) + ":" + (region.option.empty() ? std::string() : region.option + ":") + into_u8(region.label);
+}
+
+bool scroll_into_view(wxWindow* w) { return w != nullptr && scroll_into_view(w, wxRect(w->ScreenToClient(w->GetScreenPosition()), w->GetSize())); }
+
+bool scroll_into_view(wxWindow* w, const wxRect& part)
 {
     bool moved = false;
     for (wxWindow* p = w != nullptr ? w->GetParent() : nullptr; p != nullptr && !ends_clipping(p); p = p->GetParent()) {
@@ -735,8 +742,8 @@ bool scroll_into_view(wxWindow* w)
         int unit_x = 0, unit_y = 0;
         scroller->GetScrollPixelsPerUnit(&unit_x, &unit_y);
         // Where the control is now: an inner panel scrolled a moment ago has moved it.
-        const wxPoint pos  = w->GetScreenPosition() - p->ClientToScreen(wxPoint(0, 0));
-        const wxSize  size = w->GetSize(), client = p->GetClientSize();
+        const wxPoint pos  = w->ClientToScreen(part.GetPosition()) - p->ClientToScreen(wxPoint(0, 0));
+        const wxSize  size = part.GetSize(), client = p->GetClientSize();
         const int     dx   = scroll_units(scroll_delta(pos.x, size.x, client.x), unit_x);
         const int     dy   = scroll_units(scroll_delta(pos.y, size.y, client.y), unit_y);
         if (dx == 0 && dy == 0)
@@ -1256,7 +1263,7 @@ std::optional<AgentRegion> find_region(const UiTarget& t)
         return std::nullopt;
     int twin = 0;
     for (const AgentRegion& region : painted->agent_regions())
-        if (std::string(region.kind) + ":" + into_u8(region.label) == t.name && twin++ == t.row_twin)
+        if (region_name(region) == t.name && twin++ == t.row_twin)
             return region;
     return std::nullopt;
 }
@@ -1455,6 +1462,7 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
             part.label   = into_u8(region.label);
             part.value   = into_u8(region.value);
             part.enabled = w->IsEnabled();
+            part.option  = region.option;
             part.checked = region.checked;
             part.depth   = child_depth;
             part.x = origin.x + region.rect.x, part.y = origin.y + region.rect.y, part.w = region.rect.width, part.h = region.rect.height;
@@ -1462,9 +1470,11 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
             UiTarget t;
             t.kind     = UiTarget::Kind::Region;
             t.window   = w;
-            t.name     = part.kind + ":" + part.label;
+            t.name     = region_name(region);
             t.row_twin = seen[t.name]++;
             t.locator  = {{part.kind, part.label}};
+            if (!region.option.empty())
+                t.locator["option"] = region.option;
             push(std::move(part), std::move(t), nodes, omitted, o);
         }
     }
@@ -2067,9 +2077,13 @@ json UiInspector::click_region(const UiTarget& t, bool right)
         throw ToolFailure("That part is not shown any more; call widget_list again", {{"code", "stale_ref"}});
     if (!right && !region->left)
         throw ToolFailure(std::string("A ") + region->kind + " takes a right-click only here: " + region->left_instead, {{"code", "unsupported"}});
-    // A search result is a window of its own in a list that scrolls, as any other row's control.
-    if (region_shown(w, *region) != Shown::Visible && shown_of(w) == Shown::ScrolledOut)
-        bring_into_view(w);
+    if (!region->option.empty())
+        refuse_refused_field(region->option);
+    // A search result is a window of its own in a list that scrolls, as any other row's control; a group of settings is
+    // a tall one, of which the panel shows a part.
+    bool scrolled = false;
+    if (region_shown(w, *region) != Shown::Visible && wxRect(w->GetClientSize()).Contains(region->at))
+        scrolled = scroll_into_view(w, region->rect);
     if (region_shown(w, *region) != Shown::Visible)
         throw ToolFailure("That part is scrolled out of its list or has no room in the window", {{"code", "not_shown"}});
     const wxWeakRef<wxWindow> weak(w);
@@ -2077,10 +2091,21 @@ json UiInspector::click_region(const UiTarget& t, bool right)
         wxWindow* still = weak.get();
         if (m_modals.held() || !still_usable(still))
             return;
-        if (const std::optional<AgentRegion> now = find_region(t); now && region_shown(still, *now) == Shown::Visible)
-            send_mouse_click(still, now->at, right, m_modals, nullptr, now->hover);
+        const std::optional<AgentRegion> now = find_region(t);
+        if (!now || region_shown(still, *now) != Shown::Visible)
+            return;
+        if (now->repaint) {
+            still->Refresh();
+            still->Update();
+        }
+        send_mouse_click(still, now->at, right, m_modals, nullptr, now->hover);
     });
-    return {{"queued", true}, {"clicked", into_u8(region->label)}, {"kind", region->kind}, {"button", right ? "right" : "left"}};
+    json reply{{"queued", true}, {"clicked", into_u8(region->label)}, {"kind", region->kind}, {"button", right ? "right" : "left"}};
+    if (!region->option.empty())
+        reply["option"] = region->option;
+    if (scrolled)
+        reply["scrolled"] = true;
+    return reply;
 }
 
 json UiInspector::right_click(const std::string& ref)
@@ -2472,7 +2497,8 @@ void send_pick_event(wxEvtHandler* handler, wxObject* object, int id, wxEventTyp
     handler->ProcessEvent(event);
 }
 
-// Picks a row as a person does by a click on it in the open list.
+} // namespace
+
 void pick_row(wxWindow* w, int index)
 {
     auto* items = dynamic_cast<wxItemContainer*>(w);
@@ -2490,6 +2516,8 @@ void pick_row(wxWindow* w, int index)
     const wxEventType type = dynamic_cast<wxChoice*>(w) != nullptr ? wxEVT_CHOICE : dynamic_cast<wxListBox*>(w) != nullptr ? wxEVT_LISTBOX : wxEVT_COMBOBOX;
     send_pick_event(w->GetEventHandler(), w, w->GetId(), type, index, text);
 }
+
+namespace {
 
 // Puts text into a field and commits it as a person does by leaving the field (and, with `enter`, by Enter
 // first). Our setting fields store the value when the field loses the focus; the focus itself is not touched:

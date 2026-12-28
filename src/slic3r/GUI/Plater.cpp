@@ -32615,7 +32615,12 @@ int Plater::select_plate(int plate_index, bool need_slice)
     // Whatever changed so far was checked for the plate that was current, unless a check is still to come.
     if (plate_left != nullptr && !is_background_process_update_scheduled())
         plate_left->problems().confirm(p->content_revision);
-    ret = p->partplate_list.select_plate(plate_index);
+    {
+        // The list takes a snapshot of its own when the plate is another one: no change either.
+        const uint64_t revision = p->project_revision;
+        ret                     = p->partplate_list.select_plate(plate_index);
+        p->project_revision     = revision;
+    }
     if (!ret) {
         if (is_view3D_shown())
             wxGetApp().plater()->canvas3D()->render();
@@ -32884,6 +32889,28 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
     return;
 }
 
+void Plater::change_current_plate_bed_type(BedType type)
+{
+    PartPlate* curr_plate = p->partplate_list.get_curr_plate();
+    if (curr_plate->get_bed_type(true) != type) {
+        curr_plate->set_bed_type(type);
+        update_project_dirty_from_presets();
+        set_plater_dirty(true);
+    }
+}
+
+bool Plater::set_current_plate_bed_type_for_agent(BedType type)
+{
+    if (!Slic3r::AgentTestMode::enabled() || p->partplate_list.get_curr_plate() == nullptr)
+        return false;
+    // As OK in the Plate Settings dialog, with nothing else changed there.
+    take_snapshot(_u8L("Plate Settings"));
+    change_current_plate_bed_type(type);
+    update();
+    wxGetApp().obj_list()->update_selections();
+    return true;
+}
+
 void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
     int plate_index = evt.GetInt();
     PlateSettingsDialog dlg(this, _L("Plate Settings"), evt.GetString() == "only_layer_sequence");
@@ -32915,13 +32942,8 @@ void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
     dlg.Bind(EVT_SET_BED_TYPE_CONFIRM, [this, plate_index, &dlg](wxCommandEvent& e) {
         take_snapshot(_u8L("Plate Settings"));
         PartPlate* curr_plate = p->partplate_list.get_curr_plate();
-        BedType old_bed_type = curr_plate->get_bed_type(true);
         auto bt_sel = BedType(dlg.get_bed_type_choice());
-        if (old_bed_type != bt_sel) {
-            curr_plate->set_bed_type(bt_sel);
-            update_project_dirty_from_presets();
-            set_plater_dirty(true);
-        }
+        change_current_plate_bed_type(bt_sel);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format("select bed type %1% for plate %2% at plate side") % bt_sel % plate_index;
 
         if (dlg.get_first_layer_print_seq_choice() != 0)
