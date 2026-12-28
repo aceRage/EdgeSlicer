@@ -27,6 +27,7 @@ class DropDown : public PopupWindow
     const std::vector<char> *     disabled     = nullptr;
     const std::vector<wxColour> * text_colours = nullptr;
     bool                          need_sync  = false;
+    int                           measured_parent_width = -1; // ORCA The list is as wide as its parent, see messureSize()
     int                         selection = -1;
     int                         hover_item = -1;
 
