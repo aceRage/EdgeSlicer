@@ -577,6 +577,7 @@ struct Predictor
     // The filament's own limits: its fastest print speed (mm/s, 0 = none) and its table of max flow by layer height.
     double                   max_print_speed = 0.;
     AdaptiveFlowTable        flow_table;
+    FilamentOverhangOverride overhang_override;
     // Running state.
     bool                     has_pos = false;
     Point                    pos;
@@ -593,6 +594,7 @@ struct Predictor
         max_volumetric = get_value_at(pc, pc.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
         max_print_speed = ResolvedFilamentFlow::uncached_max_print_speed(pc, filament);
         flow_table      = ResolvedFilamentFlow::uncached_adaptive_table(pc, filament);
+        overhang_override = filament_overhang_override(pc, filament);
         const double len    = first(pc.retraction_length, 0.);
         const double rspeed = first(pc.retraction_speed, 0.);
         const double dspeed = first(pc.deretraction_speed, 0.);
@@ -609,7 +611,7 @@ struct Predictor
         return out;
     }
 
-    RoleTiming timing(const PrintRegionConfig &rc, ExtrusionRole role, double mm3_per_mm, double height, bool small_loop) const
+    RoleTiming timing(const PrintRegionConfig &rc, ExtrusionRole role, double mm3_per_mm, double height, bool small_loop, bool overhang_curve) const
     {
         const auto process = [&](const ConfigOptionFloats &o) { return get_value_at(pc, o, ConfigFlowDomain::Process, filament); };
         const double outer = process(rc.outer_wall_speed);
@@ -635,6 +637,18 @@ struct Predictor
         case erTopSolidInfill: rt.speed = process(rc.top_surface_speed); break;
         case erGapFill: rt.speed = process(rc.gap_infill_speed); break;
         default: rt.speed = inner; break;
+        }
+        if (overhang_curve && overhang_slowdown_enabled(overhang_override, get_value_at(pc, rc.enable_overhang_speed, ConfigFlowDomain::Process, filament))) {
+            // Orca #18556: GCode::path_speed prints these walls at overhang_totally_speed.
+            const auto abs_speed = [&](const ConfigOptionFloatsOrPercents &o) {
+                const FloatOrPercent v = get_value_at(pc, o, ConfigFlowDomain::Process, filament);
+                return v.percent ? v.value * 0.01 * inner : v.value;
+            };
+            const double curve = overhang_curve_speed(overhang_override, abs_speed(rc.overhang_totally_speed), inner,
+                                                      get_value_at(pc, rc.slowdown_for_curled_perimeters, ConfigFlowDomain::Process, filament),
+                                                      overhang_bucket_speed(overhang_override, 3, abs_speed(rc.overhang_4_4_speed)));
+            if (curve > 0.)
+                rt.speed = curve;
         }
         if (small_loop && (role == erExternalPerimeter || role == erPerimeter)) {
             // GCode::extrude_loop: a loop no longer than the small perimeter threshold prints at small_perimeter_speed.
@@ -672,12 +686,25 @@ struct Predictor
         if (pts.size() < 2)
             return;
         travel_to(pts.front());
-        const RoleTiming rt = timing(rc, path.role(), path.mm3_per_mm, path.height, small_loop);
+        const RoleTiming rt = timing(rc, path.role(), path.mm3_per_mm, path.height, small_loop,
+                                         path.overhang_degree == FULLY_OVERHANGING_CURVE);
         const double     t  = polyline_time(pts, rt.speed, rt.accel);
         t_total += t;
         if (path.role() == erInternalInfill)
             t_sparse += t;
         pos = pts.back();
+    }
+
+    void paths(const PrintRegionConfig &rc, const ExtrusionPaths &paths, bool closed, bool small_loop)
+    {
+        // Marked as GCode marks them; only a wall with an overhang needs the copy.
+        ExtrusionPaths marked;
+        if (std::any_of(paths.begin(), paths.end(), [](const ExtrusionPath &p) { return p.role() == erOverhangPerimeter; })) {
+            marked = paths;
+            mark_fully_overhanging_curves(marked, closed);
+        }
+        for (const ExtrusionPath &p : marked.empty() ? paths : marked)
+            path(rc, p, small_loop);
     }
 
     void entity(const PrintRegionConfig &rc, const ExtrusionEntity &e)
@@ -689,13 +716,14 @@ struct Predictor
         } else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(&e)) {
             const double threshold = get_value_at(pc, rc.small_perimeter_threshold, ConfigFlowDomain::Process, filament);
             const bool   small     = loop->length() <= SMALL_PERIMETER_LENGTH(threshold);
-            for (const ExtrusionPath &p : loop->paths)
-                path(rc, p, small);
+            paths(rc, loop->paths, true, small);
         } else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath *>(&e)) {
-            for (const ExtrusionPath &p : multi->paths)
-                path(rc, p, false);
+            paths(rc, multi->paths, false, false);
         } else if (const auto *single = dynamic_cast<const ExtrusionPath *>(&e)) {
-            path(rc, *single, false);
+            if (single->role() == erOverhangPerimeter)
+                paths(rc, { *single }, false, false);
+            else
+                path(rc, *single, false);
         }
     }
 };

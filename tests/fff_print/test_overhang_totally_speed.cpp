@@ -7,9 +7,11 @@
 #include <sstream>
 #include <string>
 
+#include "libslic3r/ConsistentLayerTimeInfill.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -287,4 +289,26 @@ TEST_CASE("The time estimate and the acceleration near overhangs see overhang_to
     CHECK(ramped.move_speeds == std::set<int>{ 7 });
     CHECK(on.accelerations.find("S1234") == std::string::npos);
     CHECK(ramped.accelerations.find("S1234") != std::string::npos);
+}
+
+TEST_CASE("The layer time prediction of the infill plan sees overhang_totally_speed", "[ConsistentLayerTime][orca18556]")
+{
+    auto predicted = [](const std::string &totally_speed, const std::string &override_on) {
+        DynamicPrintConfig config = overhang_totally_speed_config(totally_speed, true);
+        config.set_deserialize_strict({ { "override_process_overhang_speed", override_on }, { "filament_overhang_totally_speed", "5" } });
+        Print print;
+        Model model;
+        Test::init_print({ plate_on_small_pillar() }, print, model, config);
+        print.process();
+        const Layer *plate = print.objects().front()->get_layer_at_printz(1.2, 0.01);
+        REQUIRE(plate != nullptr);
+        return consistent_layer_time_infill_predict(*plate, 0).t_layer;
+    };
+    // Two loops of about 38 mm in mid air, at 7 instead of 25 mm/s.
+    const double longer = predicted("7", "0") - predicted("0", "0");
+    CAPTURE(longer);
+    CHECK(longer > 6.);
+    CHECK(longer < 10.);
+    // The filament's own speed wins, as in the G-code.
+    CHECK(predicted("7", "1") == Approx(predicted("0", "1")));
 }
