@@ -274,3 +274,75 @@ TEST_CASE("Scarf loop drops the micro segments the seam insertion leaves at both
         CHECK_THAT(unscale_(loop.paths.front().polyline.lines().back().length()), WithinAbs(0.3, 1e-3));
     }
 }
+
+// Ported from OrcaSlicer #18556 (a20ecef656).
+TEST_CASE("Splitting a loop keeps the overhang mark of the path it splits", "[ExtrusionEntity][orca18556]")
+{
+    // GCode marks fully overhanging walls in overhang_degree before the seam splits the loop at a point inside a path.
+    const coord_t o = 0, five = scaled<coord_t>(5.), ten = scaled<coord_t>(10.);
+    ExtrusionPath first(erOverhangPerimeter, 1.0, 1.0, 1.0);
+    first.polyline = Polyline(Points{ Point(o, o), Point(ten, o), Point(ten, ten) });
+    first.overhang_degree = FULLY_OVERHANGING_CURVE;
+    ExtrusionPath second(erOverhangPerimeter, 1.0, 1.0, 1.0);
+    second.polyline = Polyline(Points{ Point(ten, ten), Point(o, ten), Point(o, o) });
+    second.overhang_degree = FULLY_OVERHANGING_CURVE;
+    ExtrusionLoop loop(ExtrusionPaths{ first, second });
+    loop.split_at(Point(five, o), false);
+    REQUIRE(loop.paths.size() == 3);
+    for (const ExtrusionPath &path : loop.paths)
+        CHECK(path.overhang_degree == FULLY_OVERHANGING_CURVE);
+}
+
+TEST_CASE("Only fully overhanging walls that are not straight are marked", "[ExtrusionEntity][orca18556]")
+{
+    auto pt   = [](double x, double y) { return Point(scaled<coord_t>(x), scaled<coord_t>(y)); };
+    auto path = [](ExtrusionRole role, Points points) {
+        ExtrusionPath out(role, 1.0, 1.0, 1.0);
+        out.polyline = Polyline(std::move(points));
+        return out;
+    };
+    auto marks = [](ExtrusionPaths paths, bool closed) {
+        mark_fully_overhanging_curves(paths, closed);
+        std::vector<bool> out;
+        for (const ExtrusionPath &p : paths)
+            out.push_back(p.overhang_degree == FULLY_OVERHANGING_CURVE);
+        return out;
+    };
+    using Marks = std::vector<bool>;
+
+    // One path: straight, straight with a point on the line, and a corner.
+    CHECK(marks({ path(erOverhangPerimeter, { pt(0, 0), pt(10, 0) }) }, false) == Marks{ false });
+    CHECK(marks({ path(erOverhangPerimeter, { pt(0, 0), pt(4, 0), pt(10, 0) }) }, false) == Marks{ false });
+    CHECK(marks({ path(erOverhangPerimeter, { pt(0, 0), pt(10, 0), pt(10, 5) }) }, false) == Marks{ true });
+    CHECK(marks({ path(erExternalPerimeter, { pt(0, 0), pt(10, 0), pt(10, 5) }) }, false) == Marks{ false });
+
+    // Two straight halves of one corner, and the same with a gap between them.
+    CHECK(marks({ path(erOverhangPerimeter, { pt(0, 0), pt(10, 0) }), path(erOverhangPerimeter, { pt(10, 0), pt(10, 5) }) }, false) ==
+          Marks{ true, true });
+    CHECK(marks({ path(erOverhangPerimeter, { pt(0, 0), pt(10, 0) }), path(erOverhangPerimeter, { pt(12, 0), pt(12, 5) }) }, false) ==
+          Marks{ false, false });
+
+    // The start of the loop is in the corner: its halves are the first and the last path. As an open wall they are two.
+    const ExtrusionPaths corner_at_start{ path(erOverhangPerimeter, { pt(0, 0), pt(10, 0) }), path(erPerimeter, { pt(10, 0), pt(10, 10), pt(0, 10) }),
+                                          path(erOverhangPerimeter, { pt(0, 10), pt(0, 0) }) };
+    CHECK(marks(corner_at_start, true) == Marks{ true, false, true });
+    CHECK(marks(corner_at_start, false) == Marks{ false, false, false });
+    // Two straight overhangs of one loop, as the edges of a bridge.
+    CHECK(marks({ path(erOverhangPerimeter, { pt(0, 0), pt(10, 0) }), path(erPerimeter, { pt(10, 0), pt(10, 10) }),
+                  path(erOverhangPerimeter, { pt(10, 10), pt(0, 10) }), path(erPerimeter, { pt(0, 10), pt(0, 0) }) }, true) ==
+          Marks{ false, false, false, false });
+    // A loop that overhangs all round.
+    CHECK(marks({ path(erOverhangPerimeter, { pt(0, 0), pt(10, 0), pt(10, 10), pt(0, 0) }) }, true) == Marks{ true });
+
+    // A straight piece cut from a marked wall keeps its mark, however it is copied, and when it is looked at again.
+    ExtrusionPaths wall{ path(erOverhangPerimeter, { pt(0, 0), pt(10, 0), pt(10, 5) }) };
+    mark_fully_overhanging_curves(wall, false);
+    ExtrusionPaths piece{ ExtrusionPath(Polyline(Points{ pt(0, 0), pt(10, 0) }), wall.front()) };
+    CHECK(piece.front().overhang_degree == FULLY_OVERHANGING_CURVE);
+    mark_fully_overhanging_curves(piece, false);
+    ExtrusionPath assigned;
+    assigned = piece.front();
+    CHECK(assigned.overhang_degree == FULLY_OVERHANGING_CURVE);
+    ExtrusionPath moved(std::move(assigned));
+    CHECK(moved.overhang_degree == FULLY_OVERHANGING_CURVE);
+}

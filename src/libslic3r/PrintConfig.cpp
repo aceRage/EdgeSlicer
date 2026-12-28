@@ -2364,7 +2364,9 @@ void PrintConfigDef::init_fff_params()
                      "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n\n"
                      "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is "
                      "applied even if the overhanging perimeter is part of a bridge. For example, when the perimeters are 100% overhanging"
-                     ", with no wall supporting them from underneath, the 100% overhang speed will be applied.");
+                     ", with no wall supporting them from underneath, the 75%-87% overhang speed will be applied. "
+                     "If the 100% overhang speed is set, a 100% overhanging perimeter that is not a straight line prints at that speed "
+                     "instead, limited to the 75%-87% overhang speed.");
     def->mode = comAdvanced;
     // OrcaSlicer #13870: off by default (owner accepted the default change, 2026-10-15).
     def->set_default_value(new ConfigOptionBools { false });
@@ -2406,11 +2408,30 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
 
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
-    def->label = "[75%, 100%)";
+    def->label = "[75%, 87%)";
     def->category = L("Speed");
-    def->full_label = "[75%, 100%)";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 75% and 100% line width. "
+    def->full_label = "[75%, 87%)";
+    //def->tooltip = L("Speed for line of wall which has degree of overhang between 75% and 87% line width. "
     //                 "0 means using original wall speed.");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
+
+    def = this->add("overhang_totally_speed", coFloatsOrPercents);
+    def->label = "100%";
+    def->category = L("Speed");
+    def->full_label = L("Fully overhanging wall speed");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Speed of overhang walls that have no overlap with the layer below. "
+                     "A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the "
+                     "external bridge speed. Needs Detect overhang walls and Slow down for overhangs. "
+                     "It is limited to the reference wall speed, and with Slow down for curled perimeters enabled, "
+                     "to the 75%-87% speed. "
+                     "A value of 0 prints these walls at the external bridge speed, or with Slow down for curled "
+                     "perimeters enabled, at the 75%-87% speed, limited by the bridge speed. "
+                     "Values in % are relative to the reference wall speed.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2423,7 +2444,8 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Speed of the externally visible bridge extrusions.\n\n"
                      "In addition, if Slow down for curled perimeters is disabled or Classic overhang mode is enabled, "
                      "it will be the print speed of overhang walls that are supported by less than 13%, "
-                     "whether they are part of a bridge or an overhang.");
+                     "whether they are part of a bridge or an overhang. A fully overhanging wall that is not "
+                     "straight prints at the 100% overhang speed instead, if that is set.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 1;
     def->mode = comAdvanced;
@@ -14027,6 +14049,7 @@ const std::vector<std::string>& process_flow_variant_options()
         "overhang_2_4_speed",
         "overhang_3_4_speed",
         "overhang_4_4_speed",
+        "overhang_totally_speed",
         "enable_overhang_speed",
         // Bambu Studio 02.09.01.70 height slowdown: NOZZLE_CONFIG (per variant) in GCode::slowDownByHeight.
         "enable_height_slowdown",
@@ -14402,6 +14425,15 @@ double overhang_bridge_speed(const FilamentOverhangOverride &ovr, double process
 double overhang_bucket_speed(const FilamentOverhangOverride &ovr, int bucket, double process_abs)
 {
     return ovr.on && bucket >= 0 && bucket < 4 ? ovr.speed[bucket] : process_abs;
+}
+
+double overhang_curve_speed(double process_abs, double ref_speed, bool slowdown_curled, double oh4_abs)
+{
+    if (!(process_abs > 0.))
+        return 0.;
+    const double speed = std::min(process_abs, ref_speed);
+    // A 4/4 speed of 0 is the wall speed.
+    return slowdown_curled ? std::min(speed, oh4_abs < 0.5 ? ref_speed : oh4_abs) : speed;
 }
 
 double overhang_fully_unsupported_speed(const FilamentOverhangOverride &ovr, bool bridge_infill, bool slowdown_curled,
@@ -15070,7 +15102,7 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         "retraction_distance_when_cut",
         "extruder_type",
         "internal_bridge_support_thickness", "top_area_threshold", "reduce_wall_solid_infill","filament_load_time","filament_unload_time",
-        "smooth_coefficient", "overhang_totally_speed", "silent_mode",
+        "smooth_coefficient", "silent_mode",
         // EdgeSlicer: the minimum layer time pause, removed for consistent layer time (its wait). Not converted; an opened
         // project that used it gets a notice (ConfigSubstitutionContext::had_min_layer_time_pause).
         "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",

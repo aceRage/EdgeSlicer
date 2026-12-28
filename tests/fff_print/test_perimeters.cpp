@@ -139,7 +139,7 @@ double overhang_length_at(const Print &print, double print_z) { return role_leng
 TEST_CASE("Regions with different overhang wall speeds get walls of their own", "[Perimeters][Regression]")
 {
     const std::string option = GENERATE(as<std::string>{}, "bridge_speed", "enable_overhang_speed", "overhang_2_4_speed",
-                                        "slowdown_for_curled_perimeters");
+                                        "overhang_totally_speed", "slowdown_for_curled_perimeters");
     CAPTURE(option);
     Print print;
     Model model;
@@ -154,6 +154,9 @@ TEST_CASE("Regions with different overhang wall speeds get walls of their own", 
             value = ! value;
     else if (option == "overhang_2_4_speed")
         for (FloatOrPercent &value : changed.overhang_2_4_speed.values)
+            value.value += 10.;
+    else if (option == "overhang_totally_speed")
+        for (FloatOrPercent &value : changed.overhang_totally_speed.values)
             value.value += 10.;
     else
         for (unsigned char &value : changed.slowdown_for_curled_perimeters.values)
