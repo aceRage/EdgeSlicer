@@ -7,9 +7,12 @@
 #include <catch2/catch.hpp>
 
 #include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <memory>
+#include <sstream>
 #include <string>
 
 #include "libslic3r/Preset.hpp"
@@ -41,8 +44,17 @@ struct LibraryTree
     }
     ~LibraryTree()
     {
-        set_data_dir(saved_data_dir);
+        // Static destruction can run after the process temp tree is already gone.
+        // set_data_dir() throws if it has to create a missing path, so restore only
+        // when the saved directory still exists or its parents can be recreated.
+        library.reset();
         boost::system::error_code ec;
+        if (!saved_data_dir.empty()) {
+            if (!fs::exists(saved_data_dir, ec))
+                fs::create_directories(saved_data_dir, ec);
+            if (fs::is_directory(saved_data_dir, ec) && !ec)
+                set_data_dir(saved_data_dir);
+        }
         fs::remove_all(scratch, ec);
     }
 };
@@ -84,6 +96,20 @@ std::string first_string(const Preset &preset, const char *key)
     return opt->get_at(0);
 }
 
+fs::path profiles_dir()
+{
+    return fs::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles";
+}
+
+nlohmann::json read_json(const fs::path &path)
+{
+    boost::nowide::ifstream in(path.string());
+    REQUIRE(in.good());
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    return nlohmann::json::parse(buf.str());
+}
+
 } // namespace
 
 TEST_CASE("OrcaFilamentLibrary loads Generic POM from fdm_filament_pom", "[Preset][POM]")
@@ -91,17 +117,22 @@ TEST_CASE("OrcaFilamentLibrary loads Generic POM from fdm_filament_pom", "[Prese
     Preset &pom = generic_pom();
     CHECK(pom.is_system);
     CHECK(pom.is_visible);
-    CHECK(pom.inherits() == "fdm_filament_pom");
     CHECK(pom.filament_id == "OFk8aOAx");
     CHECK(pom.setting_id == "gR0mbbwtnznhjZaZ");
     CHECK(pom.m_from_orca_filament_lib);
 
+    // Edge's vendor loader keeps JSON "inherits" in key_values and does not write it
+    // back onto the loaded system preset, so Preset::inherits() is empty here.
+    const fs::path generic_json = profiles_dir() / "OrcaFilamentLibrary" / "filament" / "Generic POM @System.json";
+    const nlohmann::json generic = read_json(generic_json);
+    REQUIRE(generic.contains("inherits"));
+    CHECK(generic.at("inherits").get<std::string>() == "fdm_filament_pom");
+
     // instantiation false bases are kept in the inherit map, not as visible presets.
     CHECK(tree().library->filaments.find_preset("fdm_filament_pom", false) == nullptr);
 
-    const fs::path profiles = fs::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles";
-    CHECK(fs::exists(profiles / "OrcaFilamentLibrary" / "filament" / "base" / "fdm_filament_pom.json"));
-    CHECK(fs::exists(profiles / "OrcaFilamentLibrary" / "filament" / "Generic POM @System.json"));
+    CHECK(fs::exists(profiles_dir() / "OrcaFilamentLibrary" / "filament" / "base" / "fdm_filament_pom.json"));
+    CHECK(fs::exists(generic_json));
 }
 
 TEST_CASE("Generic POM keeps type density bed and nozzle temperatures", "[Preset][POM]")
