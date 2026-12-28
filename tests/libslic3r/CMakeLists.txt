@@ -249,6 +249,7 @@ add_executable(${_TEST_NAME}_tests
 	test_preset_import_order.cpp
 	test_generic_filament_dupes.cpp
 	test_filament_id_inheritance.cpp
+	test_pom_filament_library.cpp
 	test_agent_test_mode_hosts.cpp
 	test_printer_identity_keys.cpp
 	test_filament_switch_variant.cpp
