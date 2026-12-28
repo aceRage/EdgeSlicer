@@ -180,6 +180,7 @@ add_executable(${_TEST_NAME}_tests
     option_group_line_tests.cpp
     test_field_number_text.cpp
     layer_range_edit_tests.cpp
+    bed_shape_check_tests.cpp
     app_update_check_tests.cpp
     bambu_studio_launcher_tests.cpp
     bambu_connect_tests.cpp

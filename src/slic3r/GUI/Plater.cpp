@@ -4896,39 +4896,20 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         // printer's remembered one changed its slice settings, owner log 2026-11-08 "curr_bed_type").
         if (!p->plater->is_loading_project() && !ProjectSwapGuard::active()) {
             std::string printer_name = wxGetApp().preset_bundle->printers.get_selected_preset_name();
-            auto str_bed_type = wxGetApp().app_config->get_printer_setting(printer_name, "curr_bed_type");
-            
-            BedType bed_type_to_use;
-            bool is_first_time = str_bed_type.empty();
-            
-            if (!is_first_time) {
-                // This printer has saved bed type configuration
-                int bed_type_value = atoi(str_bed_type.c_str());
-                if (bed_type_value == 0)
-                    bed_type_value = 1;
-                bed_type_to_use = (BedType)bed_type_value;
-            } else {
-                // Orca: First time using this printer, get default bed type
-                bed_type_to_use = preset_bundle.printers.get_edited_preset().get_default_bed_type(&preset_bundle);
-                
-                // Orca: Save to app_config immediately to prevent bed type inheritance
-                wxGetApp().app_config->set("curr_bed_type", std::to_string(int(bed_type_to_use)));
-                wxGetApp().app_config->set_printer_setting(printer_name, "curr_bed_type", std::to_string(int(bed_type_to_use)));
-            }
-            
+            // The printer's own remembered type, or its default the first time it is used.
+            BedType bed_type_to_use = PlateBedTypes::remembered_bed_type(
+                *wxGetApp().app_config, printer_name, preset_bundle.printers.get_edited_preset().get_default_bed_type(&preset_bundle));
+
             // Orca: Update proj_config directly to avoid callback context issues
             if (is_snapmaker_u1 && !support_multi_bed_types) {
                 // Edge: Cool Plate is a U1 plate too; a remembered Cool Steel Plate maps to it.
-                if (bed_type_to_use != btPTE && bed_type_to_use != btPEI && bed_type_to_use != btGESP && bed_type_to_use != btPC) {
+                if (bed_type_to_use != btPTE && bed_type_to_use != btPEI && bed_type_to_use != btGESP && bed_type_to_use != btPC)
                     bed_type_to_use = bed_type_to_use == btSuperTack ? btPC : btPTE;
-                    wxGetApp().app_config->set("curr_bed_type", std::to_string(int(bed_type_to_use)));
-                    wxGetApp().app_config->set_printer_setting(printer_name, "curr_bed_type", std::to_string(int(bed_type_to_use)));
-                }
-            } else if (const BedType listed = listed_bed_type(bed_type_to_use); listed != bed_type_to_use) {
-                bed_type_to_use = listed;
-                wxGetApp().app_config->set("curr_bed_type", std::to_string(int(bed_type_to_use)));
-                wxGetApp().app_config->set_printer_setting(printer_name, "curr_bed_type", std::to_string(int(bed_type_to_use)));
-            }
+            } else
+                bed_type_to_use = listed_bed_type(bed_type_to_use);
+            // Saved at once, the app's own value too: the next printer must not inherit this one's plate, nor this one keep
+            // the previous printer's.
+            PlateBedTypes::remember_bed_type(*wxGetApp().app_config, printer_name, bed_type_to_use);
 
             wxGetApp().preset_bundle->project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type_to_use));
             int sel_idx = get_selection_index();
@@ -16253,7 +16234,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 if (is_bbl_preset) {
                                     AppConfig* app_config = wxGetApp().app_config;
                                     if (app_config)
-                                        app_config->set("curr_bed_type", std::to_string(int(bed_type)));
+                                        PlateBedTypes::remember_bed_type(*app_config, preset_bundle->printers.get_selected_preset_name(), bed_type);
                                 }
                                 q->on_bed_type_change(bed_type);
                             }
