@@ -11558,12 +11558,11 @@ private:
 
     ~_BBS_Backup_Manager() {
 #ifdef _WIN32
-        // Runs among the DLL's static destructors, after ExitProcess has terminated the worker thread.
-        // If that thread died holding m_mutex, push_task() would wait forever. The thread is gone either way.
-        if (! m_mutex.try_lock()) {
-            m_thread.detach();
-            return;
-        }
+        // In a DLL this runs after ExitProcess has killed the worker, possibly while it held m_mutex.
+        // Test executables link libslic3r directly, so the worker can still be running here.
+        while (! m_mutex.try_lock())
+            if (m_thread.timed_join(boost::posix_time::milliseconds(1)))
+                return;
         m_mutex.unlock();
 #endif
         push_task({Exit});
