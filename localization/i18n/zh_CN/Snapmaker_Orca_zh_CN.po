@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 09:19-0600\n"
+"POT-Creation-Date: 2026-12-28 12:35-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -7158,6 +7158,9 @@ msgstr "切换到对象设置模式，以编辑所选对象的工艺参数"
 msgid "Remove paint-on fuzzy skin"
 msgstr "移除手绘绒毛表面"
 
+msgid "Remove painted insets"
+msgstr ""
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "删除的连接件属于切割对象的一部分"
 
@@ -11120,6 +11123,9 @@ msgstr "从STL文件加载形状..."
 msgid "Settings"
 msgstr "设置"
 
+msgid "Value is out of range."
+msgstr "值越界。"
+
 msgid "Texture"
 msgstr "纹理"
 
@@ -11864,9 +11870,6 @@ msgstr "层"
 
 msgid "Empty string"
 msgstr "空字符串"
-
-msgid "Value is out of range."
-msgstr "值越界。"
 
 #, c-format
 msgid "%s can't be a percentage"
@@ -14736,6 +14739,9 @@ msgstr "切割连接件"
 msgid "Paint-on fuzzy skin"
 msgstr "手绘绒毛表面"
 
+msgid "Painted insets"
+msgstr ""
+
 msgid "Color Pattern"
 msgstr "颜色图案"
 
@@ -16574,6 +16580,9 @@ msgid ""
 "Studio will not print them."
 msgstr ""
 "%1% 的Brim鳍片属于EdgeSlicer设置，已被省略，因此Bambu Studio不会打印它们。"
+
+msgid "Painted insets are not part of this file."
+msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "为Bambu Studio导出项目失败。"
@@ -33834,6 +33843,22 @@ msgstr ""
 "树脂凹槽周围的墙层数，至少为2。外边缘处保留或添加的墙为这么多条线宽。设为0则"
 "使用墙层数。"
 
+msgid "Inset depth"
+msgstr ""
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers."
+msgstr ""
+
+msgid "Keep a wall at the edge"
+msgstr ""
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+
 msgid "Top shell thickness"
 msgstr "顶部壳体厚度"
 
@@ -36206,6 +36231,15 @@ msgstr ""
 msgid ""
 "The loopback port of the MCP endpoint; 0 or left out lets the system pick "
 "one, which <datadir>/mcp/server.json then names. Implies --mcp."
+msgstr ""
+
+msgid "MCP instance name"
+msgstr ""
+
+msgid ""
+"For automated tests only, with --mcp: a name for this copy when several run "
+"on one data folder. Its server.json is then <datadir>/mcp/instance-<name>/"
+"server.json. Letters, digits, '-' and '_', at most 32."
 msgstr ""
 
 msgid "Private phone hub (agent test mode)"
@@ -42827,10 +42861,69 @@ msgstr ""
 "请将耗材丝映射设为手动：在耗材丝菜单中选择喷嘴（打印喷嘴：左或右），然后重新"
 "切片。"
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "%1% 个太窄"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% not on a flat top"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr ""
+
+msgid "Spiral vase: painted insets are not made."
+msgstr ""
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr ""
+
+msgid "Offset layers"
+msgstr "错层"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -42876,9 +42969,6 @@ msgstr "%1% 个比设定值浅，以保留实心底部。"
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "%1% 个的模型壁薄于两条线宽。"
-
-msgid "Offset layers"
-msgstr "错层"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -52583,6 +52673,42 @@ msgstr "退出手绘绒毛表面"
 
 msgid "Paint-on fuzzy skin editing"
 msgstr "手绘绒毛表面编辑"
+
+msgid "Inset"
+msgstr ""
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr ""
+
+msgid "Add inset"
+msgstr ""
+
+msgid "Remove inset"
+msgstr ""
+
+msgid "Change inset"
+msgstr ""
+
+msgid "Rounded to whole layers."
+msgstr ""
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Prints %1% mm deep (%2% layer)"
+msgid_plural "Prints %1% mm deep (%2% layers)"
+msgstr[0] ""
+
+msgid "Click a face to paint it up to its edges."
+msgstr ""
+
+msgid "Entering Inset"
+msgstr ""
+
+msgid "Leaving Inset"
+msgstr ""
+
+msgid "Inset editing"
+msgstr ""
 
 msgid "Entering Measure gizmo"
 msgstr "进入测量工具"

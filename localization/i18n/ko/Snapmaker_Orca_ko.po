@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 09:19-0600\n"
+"POT-Creation-Date: 2026-12-28 12:35-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -7522,6 +7522,9 @@ msgstr "객체별 설정 모드로 전환하여 선택한 객체의 프로세스
 msgid "Remove paint-on fuzzy skin"
 msgstr "칠한 퍼지 스킨 제거"
 
+msgid "Remove painted insets"
+msgstr ""
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "잘라내기의 일부인 객체에서 커넥터 삭제"
 
@@ -11660,6 +11663,9 @@ msgstr "STL에서 모양 불러오기..."
 msgid "Settings"
 msgstr "설정"
 
+msgid "Value is out of range."
+msgstr "값이 범위를 벗어났습니다."
+
 msgid "Texture"
 msgstr "텍스처"
 
@@ -12430,9 +12436,6 @@ msgstr "레이어"
 
 msgid "Empty string"
 msgstr "빈 문자열"
-
-msgid "Value is out of range."
-msgstr "값이 범위를 벗어났습니다."
 
 #, c-format
 msgid "%s can't be a percentage"
@@ -15368,6 +15371,9 @@ msgstr "잘라내기 커넥터"
 msgid "Paint-on fuzzy skin"
 msgstr "퍼지 스킨 칠하기"
 
+msgid "Painted insets"
+msgstr ""
+
 msgid "Color Pattern"
 msgstr "색상 패턴"
 
@@ -17338,6 +17344,9 @@ msgid ""
 msgstr ""
 "%1%의 브림 날개는 EdgeSlicer 설정이어서 제외했으므로 Bambu Studio에서는 출력"
 "되지 않습니다."
+
+msgid "Painted insets are not part of this file."
+msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Bambu Studio용 프로젝트를 내보내지 못했습니다."
@@ -35824,6 +35833,22 @@ msgstr ""
 "레진 홈을 둘러싼 벽 수로, 최소 2개입니다. 바깥 가장자리에 남기거나 추가하는 "
 "벽의 너비는 선 이 개수만큼입니다. 0으로 설정하면 '벽 루프'를 사용합니다."
 
+msgid "Inset depth"
+msgstr ""
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers."
+msgstr ""
+
+msgid "Keep a wall at the edge"
+msgstr ""
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+
 msgid "Top shell thickness"
 msgstr "상단 쉘 두께"
 
@@ -38341,6 +38366,15 @@ msgstr ""
 msgid ""
 "The loopback port of the MCP endpoint; 0 or left out lets the system pick "
 "one, which <datadir>/mcp/server.json then names. Implies --mcp."
+msgstr ""
+
+msgid "MCP instance name"
+msgstr ""
+
+msgid ""
+"For automated tests only, with --mcp: a name for this copy when several run "
+"on one data folder. Its server.json is then <datadir>/mcp/instance-<name>/"
+"server.json. Letters, digits, '-' and '_', at most 32."
 msgstr ""
 
 msgid "Private phone hub (agent test mode)"
@@ -45403,10 +45437,69 @@ msgstr ""
 "필라멘트 매핑을 수동으로 설정하세요. 필라멘트 메뉴에서 노즐을 선택한 다음(출"
 "력 위치: 왼쪽 또는 오른쪽) 다시 슬라이스하세요."
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "너무 좁음 %1%곳"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% not on a flat top"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr ""
+
+msgid "Spiral vase: painted insets are not made."
+msgstr ""
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr ""
+
+msgid "Offset layers"
+msgstr "옵셋 레이어"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -45453,9 +45546,6 @@ msgstr "%1%개는 꽉 찬 바닥을 유지하기 위해 설정보다 얕게 만�
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "%1%개는 모델 벽이 선 두 개보다 얇습니다."
-
-msgid "Offset layers"
-msgstr "옵셋 레이어"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -55735,6 +55825,42 @@ msgstr "퍼지 스킨 칠하기 나가기"
 
 msgid "Paint-on fuzzy skin editing"
 msgstr "퍼지 스킨 칠하기 편집"
+
+msgid "Inset"
+msgstr ""
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr ""
+
+msgid "Add inset"
+msgstr ""
+
+msgid "Remove inset"
+msgstr ""
+
+msgid "Change inset"
+msgstr ""
+
+msgid "Rounded to whole layers."
+msgstr ""
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Prints %1% mm deep (%2% layer)"
+msgid_plural "Prints %1% mm deep (%2% layers)"
+msgstr[0] ""
+
+msgid "Click a face to paint it up to its edges."
+msgstr ""
+
+msgid "Entering Inset"
+msgstr ""
+
+msgid "Leaving Inset"
+msgstr ""
+
+msgid "Inset editing"
+msgstr ""
 
 msgid "Entering Measure gizmo"
 msgstr "측정 변형도구 진입"
