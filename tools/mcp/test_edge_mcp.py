@@ -741,7 +741,8 @@ class Instances(unittest.TestCase):
             live = edge_mcp.live_copies(fake.scratch)
             self.assertEqual({name: copy["pid"] for name, copy in live.items()}, {"": first.copy.pid, "b": second.copy.pid})
             code, out = command(["stop", "--datadir", str(fake.scratch), "--instance", "b", "--timeout", "10"])
-            self.assertEqual((code, json.loads(out)["holder_ended"]), (0, True))
+            reply = next(json.loads(line) for line in out.splitlines() if line.startswith("{"))  # beside the holder's own lines
+            self.assertEqual((code, reply["holder_ended"]), (0, True))
             self.assertEqual(list(edge_mcp.live_copies(fake.scratch)), [""])
             self.assertTrue(first.copy.fake.open)
             self.assertEqual((fake.scratch / "EdgeSlicer.conf").read_bytes(), conf)
