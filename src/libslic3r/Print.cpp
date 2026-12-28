@@ -7950,6 +7950,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 return false;
             if (!model_volume1.fuzzy_skin_facets.equals(model_volume2.fuzzy_skin_facets))
                 return false;
+            if (!model_volume1.inset_facets.equals(model_volume2.inset_facets))
+                return false;
             if (model_volume1.config.get() != model_volume2.config.get())
                 return false;
         }
@@ -8119,14 +8121,17 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 hook_after(obj, was_done, posPerimeters, SlicingPipelineStepPlugin::posPerimeters);
             }, [](PrintObject *obj) {
                 if (obj->set_started(posSlice)) {
-                    // The wells came with the layers.
-                    if (const PrintObject *src = obj->get_shared_object())
-                        obj->m_resin_wells = src->m_resin_wells;
+                    // The wells and the painted insets came with the layers.
+                    if (const PrintObject *src = obj->get_shared_object()) {
+                        obj->m_resin_wells    = src->m_resin_wells;
+                        obj->m_painted_insets = src->m_painted_insets;
+                    }
                     obj->set_done(posSlice);
                 }
                 if (obj->set_started(posPerimeters))
                     obj->set_done(posPerimeters);
             });
+        this->check_painted_insets();
         this->check_resin_wells();
         for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posEstimateCurledExtrusions);
@@ -8134,6 +8139,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 hook_after(obj, was_done, posEstimateCurledExtrusions, SlicingPipelineStepPlugin::posEstimateCurledExtrusions);
             }, [](PrintObject *obj) {
                 if (obj->set_started(posEstimateCurledExtrusions)) {
+                    obj->warn_painted_insets();
                     obj->warn_resin_wells();
                     obj->set_done(posEstimateCurledExtrusions);
                 }

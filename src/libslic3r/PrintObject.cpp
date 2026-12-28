@@ -993,6 +993,9 @@ bool PrintObject::need_z_contouring() const
     // Resin wells win: their walls and floors stay in the layer.
     if (m_resin_wells.made > 0)
         return false;
+    // So do painted insets: the pocket is not in the mesh the contour follows.
+    if (this->has_painted_insets())
+        return false;
 
     size_t num_regions = this->num_printing_regions();
     bool   any_enabled = false;
@@ -1049,9 +1052,9 @@ void PrintObject::contour_z()
     // EdgeSlicer: curved tops share this step and its mesh (CurvedTops.cpp). With
     // curved_tops_enabled off (the default) this is exactly the ZAA-only step it was.
     const bool zaa         = this->need_z_contouring();
-    const bool curved_tops = m_config.curved_tops_enabled.value && !m_instances.empty() && m_resin_wells.made == 0;
+    const bool curved_tops = m_config.curved_tops_enabled.value && !m_instances.empty() && m_resin_wells.made == 0 && !this->has_painted_insets();
     if (!curved_tops && m_config.curved_tops_enabled.value)
-        // Resin wells turned them off: no guard was read, so none re-plans them.
+        // Resin wells or painted insets turned them off: no guard was read, so none re-plans them.
         this->set_curved_tops_guard_inputs_used({});
     if (!zaa && !curved_tops) {
         this->set_done(posContouring);
@@ -1588,6 +1591,7 @@ void PrintObject::generate_support_material()
 void PrintObject::estimate_curled_extrusions()
 {
     if (this->set_started(posEstimateCurledExtrusions)) {
+        this->warn_painted_insets();
         this->warn_resin_wells();
         const auto &regions = this->print()->m_print_regions;
         // The rule this step always had: curled lines exist only when some region has overhang speed on
@@ -2004,7 +2008,20 @@ bool PrintObject::invalidate_state_by_config_options(
                 return true;
         return false;
     }();
+    // Painted insets are cut into the slices too, and keep a wall of two lines.
+    const bool painted_insets = m_model_object->is_inset_painted();
     for (const t_config_option_key &opt_key : opt_keys) {
+        if (opt_key == "inset_depth" || opt_key == "inset_edge_wall") {
+            // Without paint they do nothing.
+            if (painted_insets)
+                steps.emplace_back(posSlice);
+            continue;
+        }
+        if (painted_insets && (opt_key == "line_width" || opt_key == "outer_wall_line_width" || opt_key == "inner_wall_line_width" ||
+                               opt_key == "nozzle_outer_wall_line_width" || opt_key == "nozzle_inner_wall_line_width" ||
+                               opt_key == "wall_filament" || opt_key == "outer_wall_filament" || opt_key == "zaa_enabled" || opt_key == "offset_layers" ||
+                               opt_key == "curved_tops_enabled"))
+            steps.emplace_back(posSlice);
         if (opt_key == "resin_well_mode" ||
             (resin_wells && (opt_key == "resin_rim_layers" || opt_key == "resin_rim_wall_loops" || opt_key == "wall_loops" ||
                              opt_key == "wall_generator" || opt_key == "wall_filament" || opt_key == "outer_wall_filament" ||

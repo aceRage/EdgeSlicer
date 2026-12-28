@@ -1,0 +1,76 @@
+#ifndef slic3r_PaintedInset_hpp_
+#define slic3r_PaintedInset_hpp_
+
+// EdgeSlicer, painted inset (tests/design_painted_inset.md): an area painted on the part is sunk into it by a depth in mm.
+//
+// PrintObject::make_painted_insets() runs in the slicing step, right before the resin wells. It turns the paint
+// (ModelVolume::inset_facets) into patches, works out for each layer what to take away and cuts that out of the layer outlines.
+// From there on a pocket is an ordinary recess: the resin wells can seal it, the shells close its floor.
+//
+// Today only level tops are sunk (level_pocket() in PaintedInset.cpp). Paint on slopes, sides and undersides is counted and
+// left alone.
+
+#include <string>
+#include <vector>
+
+namespace Slic3r {
+
+class PrintObjectConfig;
+
+// What make_painted_insets() did to one object.
+struct PaintedInsetSummary
+{
+    bool   enabled{ false }; // a part of the object has inset paint
+    bool   vase{ false };    // spiral vase wins: no insets
+    int    made{ 0 };
+    // Patches left as they are, by reason.
+    int    too_narrow{ 0 };
+    int    too_thin{ 0 };
+    int    covered{ 0 };     // under another part, or cut away by a negative part
+    int    not_level{ 0 };   // slopes and sides
+    int    underside{ 0 };
+    // Patches made with a limit.
+    int    shallower{ 0 };
+    double shallow_min{ 0. }; // depths of the shallower ones, mm
+    double shallow_max{ 0. };
+    int    trimmed{ 0 };      // cut only where a floor remains
+    // Features off for this object because of its insets.
+    bool   zaa_off{ false };
+    bool   curved_tops_off{ false };
+    bool   offset_layers_off{ false };
+
+    int         left_out() const { return too_narrow + too_thin + covered + not_level + underside; }
+    // "2 too narrow, 1 too thin", empty when nothing was left out.
+    std::string reasons() const;
+    // The one line shown for the object, empty when every patch worked and nothing was changed on the way.
+    std::string notice() const;
+};
+
+namespace PaintedInset {
+
+// Solid layers that must remain below a pocket.
+constexpr int    MIN_FLOOR_LAYERS = 3;
+// The painted outline is closed and opened by this much, against the zigzag of the brush.
+constexpr double SMOOTHING_MM = 0.1;
+// Paint states 1 to MAX_SLOTS are depth slots. Only slot 1 can be painted today.
+constexpr int    MAX_SLOTS = 4;
+// Paint facing down more steeply than 45 degrees is on an underside.
+constexpr double UNDERSIDE_NORMAL_Z = -0.70710678;
+
+// The depth of a slot, mm.
+double depth_of_slot(const PrintObjectConfig &config, int slot);
+
+struct Depth
+{
+    int    layers{ 0 };
+    double mm{ 0. };
+};
+// `depth` as whole layers of one height: at least one, half a layer rounds up.
+Depth  round_depth(double depth, double layer_height);
+// The same for layers of different heights, given from the painted top downwards: the nearest total.
+Depth  round_depth(double depth, const std::vector<double> &heights_down);
+
+} // namespace PaintedInset
+} // namespace Slic3r
+
+#endif // slic3r_PaintedInset_hpp_

@@ -27,6 +27,7 @@
 #include "BrimSkirtReach.hpp"
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
+#include "PaintedInset.hpp"
 #include "ResinWells.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "PrintMode.hpp"
@@ -985,6 +986,9 @@ public:
     const ThinFeatureSummary &thin_feature_summary() const { return m_thin_feature_summary; }
     // Resin wells: what the last slicing step made.
     const ResinWellsSummary  &resin_wells() const { return m_resin_wells; }
+    // Painted insets: what the last slicing step made, and whether that step makes any (known before slicing).
+    const PaintedInsetSummary &painted_insets() const { return m_painted_insets; }
+    bool                       has_painted_insets() const;
     void               set_curved_tops_clipped(bool clipped);
     const std::string &curved_tops_guard_inputs_used() const { return m_curved_tops_guard_inputs; }
     void               set_curved_tops_guard_inputs_used(std::string inputs);
@@ -1084,6 +1088,10 @@ private:
     void build_over_support_below();
     void clear_over_support_below();
 
+    // Painted insets (PaintedInset.cpp). make: cuts the painted pockets into the layer outlines, before the resin wells. warn: the
+    // object's one line about them, in posEstimateCurledExtrusions.
+    void make_painted_insets();
+    void warn_painted_insets();
     // Resin wells (ResinWells.cpp). make: the end of the slicing step, cuts pockets into the layer outlines or adds a wall to
     // them and notes the wells on the layers. warn: the object's one line about them, in posEstimateCurledExtrusions. solidify: the
     // floors, at the end of shell discovery.
@@ -1139,6 +1147,9 @@ private:
     // EdgeSlicer, thin feature notice: written by make_perimeters() after its parallel loop.
     ThinFeatureSummary                      m_thin_feature_summary;
     ResinWellsSummary                       m_resin_wells;
+    PaintedInsetSummary                     m_painted_insets;
+    // The floors of the painted insets, with the layer each is the top of. For make_resin_wells().
+    std::vector<std::pair<size_t, ExPolygons>> m_painted_inset_floors;
     std::string                             m_curved_tops_guard_inputs;
     // BBS
     std::shared_ptr<TreeSupportData>        m_tree_support_preview_cache;
@@ -1908,6 +1919,7 @@ public:
     const PrintRegionConfig& default_region_config() const { return m_default_region_config; }
     // Throws when resin wells are asked for and no object of the plate got one.
     void                     check_resin_wells() const;
+    void                     check_painted_insets() const;
     const MixedFilamentManager& mixed_filament_manager() const { return m_mixed_filament_mgr; }
     MixedFilamentManager&       mixed_filament_manager()       { return m_mixed_filament_mgr; }
     ConstPrintObjectPtrsAdaptor objects() const { return ConstPrintObjectPtrsAdaptor(&m_objects); }

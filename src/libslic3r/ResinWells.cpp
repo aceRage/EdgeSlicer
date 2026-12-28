@@ -5,6 +5,7 @@
 #include "Flow.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
+#include "LayerCuts.hpp"
 #include "Model.hpp"
 #include "Print.hpp"
 #include "TriangleMeshSlicer.hpp"
@@ -116,46 +117,6 @@ static bool holds_width(const ExPolygons &expolygons, coord_t width)
 static bool any_overlap(const ExPolygon &a, const ExPolygons &b) { return !b.empty() && !intersection_ex(ExPolygons{ a }, b).empty(); }
 
 namespace {
-
-// The polygons of a layer with their extents, to work on what lies around one small shape instead of on the whole layer. Keeps
-// pointers: the shapes must outlive it.
-class Nearby
-{
-public:
-    Nearby() = default;
-    explicit Nearby(const ExPolygons &shapes)
-    {
-        for (const ExPolygon &shape : shapes) {
-            this->add(shape.contour);
-            for (const Polygon &hole : shape.holes)
-                this->add(hole);
-        }
-    }
-    explicit Nearby(const Polygons &shapes)
-    {
-        for (const Polygon &shape : shapes)
-            this->add(shape);
-    }
-    bool     empty() const { return m_polygons.empty(); }
-    // Good for clipping anything inside `bbox`.
-    Polygons around(const BoundingBox &bbox) const
-    {
-        const BoundingBox box = bbox.inflated(scaled(0.1));
-        Polygons          out;
-        for (const auto &[extents, polygon] : m_polygons)
-            if (box.contains(extents))
-                out.push_back(*polygon);
-            else if (box.overlap(extents))
-                if (Polygon part = ClipperUtils::clip_clipper_polygon_with_subject_bbox(*polygon, box); !part.empty())
-                    out.push_back(std::move(part));
-        return out;
-    }
-    Polygons around(const ExPolygon &shape) const { return this->around(get_extents(shape)); }
-
-private:
-    void add(const Polygon &polygon) { m_polygons.emplace_back(get_extents(polygon), &polygon); }
-    std::vector<std::pair<BoundingBox, const Polygon *>> m_polygons;
-};
 
 struct UnionFind
 {
@@ -309,8 +270,7 @@ static std::vector<ExPolygons> level_tops(const PrintObject &object)
     return out;
 }
 
-// Cuts `cut` out of the region's slices, or joins `add` to them. Surfaces neither touches keep their flags.
-static void change_slices(LayerRegion &layerm, const Polygons &cut, const ExPolygons &add)
+void change_slices(LayerRegion &layerm, const Polygons &cut, const ExPolygons &add)
 {
     const ExPolygons near_add = add.empty() ? ExPolygons() : offset_ex(add, scaled<float>(0.01));
     const Nearby     all_cuts(cut);
@@ -436,7 +396,10 @@ void PrintObject::make_resin_wells()
         return out;
     };
 
-    const std::vector<ExPolygons> level = level_tops(*this);
+    std::vector<ExPolygons> level = level_tops(*this);
+    // The floors of painted insets are as level as the tops they were cut into.
+    for (const auto &[layer, floor] : m_painted_inset_floors)
+        append(level[layer], floor);
     std::vector<Nearby>           near_level;
     for (const ExPolygons &tops : level)
         near_level.emplace_back(tops);
@@ -860,9 +823,11 @@ void PrintObject::make_resin_wells()
         const int made                  = std::exchange(m_resin_wells.made, 0);
         m_resin_wells.zaa_off           = this->need_z_contouring();
         m_resin_wells.made              = made;
-        m_resin_wells.curved_tops_off   = m_config.curved_tops_enabled.value;
+        // Painted insets have turned them off already, and say so.
+        const bool off_already          = this->has_painted_insets();
+        m_resin_wells.curved_tops_off   = !off_already && m_config.curved_tops_enabled.value;
         for (size_t r = 0; r < num_regions; ++r)
-            m_resin_wells.offset_layers_off |= config_of(r).offset_layers.value;
+            m_resin_wells.offset_layers_off |= !off_already && config_of(r).offset_layers.value;
     }
     BOOST_LOG_TRIVIAL(info) << "Resin wells: made " << m_resin_wells.made << ", narrow " << m_resin_wells.too_narrow << ", sloped " << m_resin_wells.sloped
                             << ", thin " << m_resin_wells.too_thin << ", drained " << m_resin_wells.drained << ", not closed " << m_resin_wells.not_closed

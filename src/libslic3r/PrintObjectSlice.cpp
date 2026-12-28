@@ -69,7 +69,8 @@ static coordf_t compute_slice_z(PrintObject *print_object, size_t i_layer, coord
         }
     }
 
-    if (!zaa_active || i_layer == 0)
+    // Painted insets turn Z contouring off for the object (PrintObject::need_z_contouring()), so the plane stays mid-layer too.
+    if (!zaa_active || i_layer == 0 || print_object->has_painted_insets())
         return 0.5 * (lo + hi);
 
     coordf_t slice_z = lo + z_offset;
@@ -990,6 +991,9 @@ void PrintObject::slice()
 
     // Detect and process holes that should be converted to polyholes
     this->_transform_hole_to_polyholes();
+
+    // Painted insets: pockets in the outlines, which the resin wells then see as recesses of the model.
+    this->make_painted_insets();
 
     // Resin wells: the last change to the outlines.
     this->make_resin_wells();

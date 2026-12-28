@@ -1,0 +1,741 @@
+// Painted inset (libslic3r/PaintedInset.hpp): painted flat tops are sunk into the part by a depth in mm.
+
+#include <catch2/catch.hpp>
+
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Exception.hpp"
+#include "libslic3r/Flow.hpp"
+#include "libslic3r/Layer.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/PaintedInset.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/ResinWells.hpp"
+#include "libslic3r/TriangleSelector.hpp"
+
+#include "test_data.hpp"
+
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <vector>
+
+using namespace Slic3r;
+
+namespace {
+
+// Where in the object's own coordinates to paint: centre and unit normal of a model triangle.
+using FaceAt = std::function<bool(const Vec3d &centre, const Vec3d &normal)>;
+
+DynamicPrintConfig pi_config(double depth = 0.6, bool edge_wall = false)
+{
+    auto config = DynamicPrintConfig::full_print_config();
+    REQUIRE_THAT(config.opt_float("inset_depth"), Catch::WithinAbs(0.6, 1e-9));
+    REQUIRE(config.opt_bool("inset_edge_wall"));
+    config.set_deserialize_strict({{"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"wall_generator", "arachne"},
+                                   {"wall_loops", 2},
+                                   {"top_shell_layers", 4},
+                                   {"top_shell_thickness", 0.0},
+                                   {"bottom_shell_layers", 3},
+                                   {"sparse_infill_density", "15%"},
+                                   {"elefant_foot_compensation", 0},
+                                   {"skirt_loops", 0}});
+    config.set_key_value("inset_depth", new ConfigOptionFloat(depth));
+    config.set_key_value("inset_edge_wall", new ConfigOptionBool(edge_wall));
+    return config;
+}
+
+TriangleMesh pi_box(double x0, double y0, double z0, double x1, double y1, double z1)
+{
+    TriangleMesh mesh = make_cube(x1 - x0, y1 - y0, z1 - z0);
+    mesh.translate(float(x0), float(y0), float(z0));
+    return mesh;
+}
+
+// The 30 x 20 x 3 mm plate, layers 0 to 14.
+TriangleMesh pi_plate() { return pi_box(0, 0, 0, 30, 20, 3); }
+
+FaceAt pi_top(double z)
+{
+    return [z](const Vec3d &c, const Vec3d &n) { return n.z() > 0.99 && std::abs(c.z() - z) < 0.01; };
+}
+
+void pi_paint(ModelVolume &volume, const FaceAt &where, FacetsAnnotation ModelVolume::*layer = &ModelVolume::inset_facets,
+              EnforcerBlockerType state = EnforcerBlockerType::INSET)
+{
+    const indexed_triangle_set &its = volume.mesh().its;
+    const Transform3d           m   = volume.get_matrix();
+    TriangleSelector            selector(volume.mesh());
+    selector.deserialize((volume.*layer).get_data(), false);
+    for (int f = 0; f < int(its.indices.size()); ++f) {
+        const Vec3d a = m * its.vertices[its.indices[f](0)].cast<double>(), b = m * its.vertices[its.indices[f](1)].cast<double>(),
+                    c = m * its.vertices[its.indices[f](2)].cast<double>();
+        if (where((a + b + c) / 3., (b - a).cross(c - a).normalized()))
+            selector.set_facet(f, state);
+    }
+    (volume.*layer).set(selector);
+}
+
+// A round brush stroke on the top at `z`, as fine as the tool's brush.
+void pi_disc(ModelVolume &volume, const Vec3d &centre, float radius, FacetsAnnotation ModelVolume::*layer = &ModelVolume::inset_facets,
+             EnforcerBlockerType state = EnforcerBlockerType::INSET)
+{
+    const indexed_triangle_set &its = volume.mesh().its;
+    const Vec3f                 p   = (volume.get_matrix().inverse() * centre).cast<float>();
+    int                         facet = -1;
+    for (int f = 0; f < int(its.indices.size()) && facet < 0; ++f) {
+        const Vec3f a = its.vertices[its.indices[f](0)], b = its.vertices[its.indices[f](1)], c = its.vertices[its.indices[f](2)];
+        if ((b - a).cross(c - a).normalized().z() < 0.99f || std::abs(a.z() - p.z()) > 0.01f)
+            continue;
+        const auto side = [&p](const Vec3f &u, const Vec3f &v) { return (v.x() - u.x()) * (p.y() - u.y()) - (v.y() - u.y()) * (p.x() - u.x()); };
+        if (side(a, b) >= -1e-4f && side(b, c) >= -1e-4f && side(c, a) >= -1e-4f)
+            facet = f;
+    }
+    REQUIRE(facet >= 0);
+    TriangleSelector selector(volume.mesh(), 0.05f);
+    selector.deserialize((volume.*layer).get_data(), false);
+    selector.select_patch(facet,
+                          std::make_unique<TriangleSelector::Circle>(p, Vec3f(p + Vec3f(0.f, 0.f, 50.f)), radius, Transform3d::Identity(),
+                                                                     TriangleSelector::ClippingPlane()),
+                          state, Transform3d::Identity(), true, 0.f);
+    (volume.*layer).set(selector);
+}
+
+struct PiSliced
+{
+    Model              model;
+    Print              print;
+    DynamicPrintConfig config;
+
+    PiSliced(const DynamicPrintConfig &c, const std::vector<TriangleMesh> &meshes, const std::function<void(Model &)> &prepare) : config(c)
+    {
+        std::vector<TriangleMesh> copy = meshes;
+        Test::init_print(std::move(copy), print, model, config);
+        if (prepare)
+            prepare(model);
+        print.apply(model, config);
+    }
+    void               process() { print.process(); }
+    const PrintObject &object(size_t i = 0) const { return *print.objects()[i]; }
+    int                count() const { return int(object().layer_count()); }
+    const Layer       &layer(int i) const { return *object().get_layer(i); }
+};
+
+double pi_mm2(const ExPolygons &expolygons)
+{
+    double a = 0;
+    for (const ExPolygon &e : expolygons)
+        a += e.area();
+    return a * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+ExPolygons pi_outline(const Layer &layer)
+{
+    ExPolygons all;
+    for (const LayerRegion *region : layer.regions())
+        append(all, to_expolygons(region->slices.surfaces));
+    return union_ex(all);
+}
+
+// What is missing on the layer inside the outline of the plate's first layer.
+ExPolygons pi_missing(const PiSliced &s, int i) { return opening_ex(diff_ex(pi_outline(s.layer(0)), pi_outline(s.layer(i))), scaled<float>(0.01)); }
+
+std::string pi_notice(const PrintObject &object)
+{
+    for (const PrintStateBase::Warning &w : object.step_state_with_warnings(posEstimateCurledExtrusions).warnings)
+        if (w.message_id == int(PrintStateBase::SlicingPaintedInsets))
+            return w.message;
+    return {};
+}
+
+// How many layers from the top have a pocket of more than half a mm2.
+int pi_deep(const PiSliced &s)
+{
+    int deep = 0;
+    for (int i = s.count(); i-- > 0 && pi_mm2(pi_missing(s, i)) > 0.5;)
+        ++deep;
+    return deep;
+}
+
+double pi_two_lines(const Layer &layer)
+{
+    const LayerRegion &region = *layer.get_region(0);
+    return unscale<double>(ResinWells::wall_width(region.flow(frExternalPerimeter), region.flow(frPerimeter), 2));
+}
+
+std::function<void(Model &)> pi_paint_first(const FaceAt &where)
+{
+    return [where](Model &model) { pi_paint(*model.objects.front()->volumes.front(), where); };
+}
+
+} // namespace
+
+TEST_CASE("Painted inset: the depth in whole layers", "[PaintedInset]")
+{
+    const std::vector<std::pair<double, int>> table{{0.05, 1}, {0.1, 1}, {0.25, 1}, {0.3, 2}, {0.5, 3}, {0.6, 3}, {0.7, 4}, {1.0, 5}};
+    for (const auto &[depth, layers] : table) {
+        CAPTURE(depth);
+        CHECK(PaintedInset::round_depth(depth, 0.2).layers == layers);
+        CHECK_THAT(PaintedInset::round_depth(depth, 0.2).mm, Catch::WithinAbs(0.2 * layers, 1e-9));
+        // Layers that happen to have one height give the same.
+        CHECK(PaintedInset::round_depth(depth, std::vector<double>(40, 0.2)).layers == layers);
+    }
+    CHECK(PaintedInset::round_depth(0.6, 0.).layers == 0);
+    // The nearest total, from the top down.
+    CHECK(PaintedInset::round_depth(0.5, std::vector<double>{0.1, 0.1, 0.2, 0.3}).layers == 3);
+    CHECK(PaintedInset::round_depth(0.6, std::vector<double>{0.1, 0.1, 0.2, 0.3}).layers == 4);
+    CHECK_THAT(PaintedInset::round_depth(0.6, std::vector<double>{0.1, 0.1, 0.2, 0.3}).mm, Catch::WithinAbs(0.7, 1e-9));
+    CHECK(PaintedInset::round_depth(0.05, std::vector<double>{0.3, 0.3}).layers == 1);
+    CHECK(PaintedInset::round_depth(5., std::vector<double>{0.3, 0.3}).layers == 2);
+    CHECK(PaintedInset::round_depth(5., std::vector<double>{}).layers == 0);
+}
+
+TEST_CASE("Painted inset: the line about an object", "[PaintedInset]")
+{
+    PaintedInsetSummary s;
+    CHECK(s.notice().empty());
+    s.enabled = true;
+    s.made    = 5;
+    CHECK(s.notice().empty());
+    s.shallower   = 1;
+    s.shallow_min = s.shallow_max = 0.4;
+    s.too_thin    = 1;
+    s.underside   = 1;
+    CHECK(s.notice() == "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (1 where the part is too thin, 1 on an underside).");
+    s.shallower   = 2;
+    s.shallow_min = 0.2;
+    s.too_thin = s.underside = 0;
+    CHECK(s.notice() == "Painted insets: 5 made, 2 shallower (0.2-0.4 mm).");
+    s.shallower = 0;
+    s.zaa_off   = true;
+    CHECK(s.notice() == "Off for this object because it has painted insets: Z contouring.");
+    s.vase = true;
+    CHECK(s.notice() == "Spiral vase: painted insets are not made.");
+}
+
+TEST_CASE("Painted inset: a disc on a plate is a pocket with straight walls", "[PaintedInset]")
+{
+    const double depth  = GENERATE(0.1, 0.3, 0.5, 0.6, 1.0);
+    const int    layers = PaintedInset::round_depth(depth, 0.2).layers;
+    CAPTURE(depth);
+    PiSliced s(pi_config(depth), {pi_plate()}, [](Model &m) { pi_disc(*m.objects.front()->volumes.front(), Vec3d(15, 10, 3), 6.f); });
+    const ModelVolume         &volume  = *s.model.objects.front()->volumes.front();
+    const indexed_triangle_set painted = volume.inset_facets.get_facets_strict(volume, EnforcerBlockerType::INSET);
+    double                     area    = 0.;
+    for (const Vec3i32 &f : painted.indices)
+        area += 0.5 * double((painted.vertices[f[1]] - painted.vertices[f[0]]).cross(painted.vertices[f[2]] - painted.vertices[f[0]]).norm());
+    CHECK_THAT(area, Catch::WithinRel(36. * PI, 0.02));
+    s.process();
+    REQUIRE(s.count() == 15);
+    CHECK(s.object().painted_insets().made == 1);
+    CHECK(pi_notice(s.object()).empty());
+    for (int i = 0; i < 15; ++i) {
+        CAPTURE(i);
+        const ExPolygons missing = pi_missing(s, i);
+        if (i < 15 - layers) {
+            CHECK(missing.empty());
+            continue;
+        }
+        CHECK_THAT(pi_mm2(missing), Catch::WithinRel(area, 0.01));
+        // The same outline on every layer, in the slices and in what later steps read.
+        CHECK(pi_mm2(xor_ex(missing, pi_missing(s, 14))) < 0.001);
+        CHECK(pi_mm2(xor_ex(s.layer(i).lslices, pi_outline(s.layer(i)))) < 0.01);
+        Polygon circle;
+        for (int k = 0; k < 256; ++k)
+            circle.points.emplace_back(Point::new_scale(15. + 6. * std::cos(2. * PI * k / 256.), 10. + 6. * std::sin(2. * PI * k / 256.)));
+        circle.translate(-s.object().center_offset());
+        CHECK(diff_ex(missing, offset(circle, scaled<float>(0.06))).empty());
+        CHECK(diff_ex(offset_ex(ExPolygon(circle), -scaled<float>(0.08)), missing).empty());
+    }
+    // The floor is a top surface.
+    double top = 0.;
+    for (const Surface &surface : s.layer(14 - layers).get_region(0)->slices.surfaces)
+        if (surface.surface_type == stTop)
+            top += pi_mm2({surface.expolygon});
+    CHECK_THAT(top, Catch::WithinRel(area, 0.02));
+}
+
+TEST_CASE("Painted inset: a floor of three layers stays", "[PaintedInset]")
+{
+    SECTION("shallower, and said")
+    {
+        // Five layers: two can go.
+        PiSliced s(pi_config(1.), {pi_box(0, 0, 0, 30, 20, 1.)}, pi_paint_first(pi_top(1.)));
+        s.process();
+        CHECK(pi_deep(s) == 2);
+        CHECK(pi_notice(s.object()) == "Painted insets: 1 made, 1 shallower (0.4 mm).");
+    }
+    SECTION("too thin for any pocket")
+    {
+        PiSliced s(pi_config(), {pi_box(0, 0, 0, 30, 20, 0.6)}, pi_paint_first(pi_top(0.6)));
+        CHECK_THROWS_WITH(s.process(), Catch::Contains("1 where the part is too thin"));
+        CHECK(pi_notice(s.object()).empty());
+    }
+    SECTION("a cavity close below makes it shallower")
+    {
+        PiSliced s(pi_config(1.), {pi_plate()}, [](Model &m) {
+            pi_paint(*m.objects.front()->volumes.front(), pi_top(3.));
+            m.objects.front()->add_volume(pi_box(10, 5, 1., 20, 15, 2.), ModelVolumeType::NEGATIVE_VOLUME);
+        });
+        s.process();
+        CHECK(pi_deep(s) == 2);
+        CHECK(pi_notice(s.object()) == "Painted insets: 1 made, 1 shallower (0.4 mm).");
+    }
+    SECTION("a cavity right below: sunk everywhere else")
+    {
+        PiSliced s(pi_config(), {pi_plate()}, [](Model &m) {
+            pi_paint(*m.objects.front()->volumes.front(), pi_top(3.));
+            m.objects.front()->add_volume(pi_box(10, 5, 1., 20, 15, 2.4), ModelVolumeType::NEGATIVE_VOLUME);
+        });
+        s.process();
+        CHECK(pi_notice(s.object()) == "Painted insets: 1 made, 1 cut only where the part is thick enough.");
+        CHECK_THAT(pi_mm2(pi_missing(s, 14)), Catch::WithinAbs(500., 1.));
+        CHECK_THAT(pi_mm2(pi_missing(s, 12)), Catch::WithinAbs(500., 1.));
+        CHECK_THAT(pi_mm2(pi_outline(s.layer(11))), Catch::WithinAbs(500., 1.));
+    }
+}
+
+TEST_CASE("Painted inset: the wall at the edge", "[PaintedInset]")
+{
+    const TriangleMesh plate = pi_plate();
+    SECTION("off: the whole top is just lower")
+    {
+        PiSliced s(pi_config(), {plate}, pi_paint_first(pi_top(3.)));
+        s.process();
+        CHECK(s.object().painted_insets().made == 1);
+        for (int i = 12; i < 15; ++i)
+            CHECK(pi_outline(s.layer(i)).empty());
+        CHECK_THAT(pi_mm2(pi_outline(s.layer(11))), Catch::WithinAbs(600., 0.1));
+    }
+    SECTION("on: a rim of two lines, also around a through-hole")
+    {
+        PiSliced s(pi_config(0.6, true), {plate}, [](Model &m) {
+            pi_paint(*m.objects.front()->volumes.front(), pi_top(3.));
+            m.objects.front()->add_volume(pi_box(13, 8, -1, 17, 12, 4), ModelVolumeType::NEGATIVE_VOLUME);
+        });
+        s.process();
+        CHECK(s.object().painted_insets().made == 1);
+        CHECK(pi_notice(s.object()).empty());
+        const double wall = pi_two_lines(s.layer(14));
+        const double want = (30. - 2. * wall) * (20. - 2. * wall) - (4. + 2. * wall) * (4. + 2. * wall);
+        for (int i = 12; i < 15; ++i) {
+            CAPTURE(i);
+            const ExPolygons outline = pi_outline(s.layer(i));
+            CHECK_THAT(600. - 16. - pi_mm2(outline), Catch::WithinAbs(want, 0.5));
+            // The rim outside and the one around the hole.
+            CHECK(outline.size() == 2);
+            size_t loops = 0;
+            for (const ExtrusionEntity *e : s.layer(i).get_region(0)->perimeters.flatten().entities)
+                loops += e->is_loop() ? 1 : 0;
+            CHECK(loops >= 4);
+        }
+        CHECK_THAT(pi_mm2(pi_outline(s.layer(11))), Catch::WithinAbs(584., 0.1));
+    }
+    SECTION("off: a hair-thin strip beside the paint goes too, a wide one stays")
+    {
+        for (double strip : {0.25, 1.}) {
+            CAPTURE(strip);
+            // Three boxes flush with each other: the middle one is painted up to `strip` from the edge.
+            PiSliced s(pi_config(), {plate}, [strip](Model &m) {
+                ModelVolume &v = *m.objects.front()->volumes.front();
+                TriangleSelector selector(v.mesh(), 0.02f);
+                selector.resample([strip](const Vec3f &p) {
+                    TriangleSelector::SampledState state;
+                    state.state = p.z() > 2.99f && p.x() > strip ? EnforcerBlockerType::INSET : EnforcerBlockerType::NONE;
+                    return state;
+                }, 0.02f);
+                v.inset_facets.set(selector);
+            });
+            s.process();
+            CHECK_THAT(pi_mm2(pi_outline(s.layer(14))), Catch::WithinAbs(strip < 0.4 ? 0. : 20. * strip, 0.6));
+        }
+    }
+}
+
+TEST_CASE("Painted inset: letters on a painted backdrop", "[PaintedInset]")
+{
+    const bool one_mesh = GENERATE(true, false);
+    const bool wall     = GENERATE(true, false);
+    CAPTURE(one_mesh, wall);
+    // Letters of 3 x 14 mm, 0.8 mm high, on the plate. Only the plate's top is painted.
+    const TriangleMesh letters[2] = {pi_box(6, 3, 3, 9, 17, 3.8), pi_box(20, 3, 3, 23, 17, 3.8)};
+    TriangleMesh       base       = pi_plate();
+    if (one_mesh)
+        for (const TriangleMesh &letter : letters)
+            base.merge(letter);
+    PiSliced s(pi_config(0.6, wall), {base}, [&](Model &m) {
+        if (!one_mesh)
+            for (const TriangleMesh &letter : letters)
+                m.objects.front()->add_volume(letter);
+        pi_paint(*m.objects.front()->volumes.front(), pi_top(3.));
+    });
+    s.process();
+    CHECK(s.object().painted_insets().made == 1);
+    CHECK(pi_notice(s.object()).empty());
+    Polygons standing;
+    for (double x : {6., 20.}) {
+        Polygon p{Point::new_scale(x, 3), Point::new_scale(x + 3, 3), Point::new_scale(x + 3, 17), Point::new_scale(x, 17)};
+        p.translate(-s.object().center_offset());
+        standing.push_back(p);
+    }
+    const double rim = wall ? 600. - (30. - 2. * pi_two_lines(s.layer(14))) * (20. - 2. * pi_two_lines(s.layer(14))) : 0.;
+    for (int i = 12; i < 19; ++i) {
+        CAPTURE(i);
+        const ExPolygons outline = pi_outline(s.layer(i));
+        // The letters are whole from the bed up: not undercut, not lowered.
+        CHECK(pi_mm2(diff_ex(union_ex(standing), outline)) < 0.05);
+        CHECK_THAT(pi_mm2(outline), Catch::WithinAbs(84. + (i < 15 ? rim : 0.), 0.5));
+    }
+    CHECK_THAT(pi_mm2(pi_outline(s.layer(11))), Catch::WithinAbs(600., 0.1));
+}
+
+TEST_CASE("Painted inset: painted letter tops, one pocket each", "[PaintedInset]")
+{
+    // A 5 mm stroke takes a pocket inside its walls, a 1.5 mm one does not.
+    TriangleMesh mesh = pi_plate();
+    mesh.merge(pi_box(2, 3, 3, 7, 17, 4.6));
+    mesh.merge(pi_box(10, 3, 3, 15, 17, 4.6));
+    mesh.merge(pi_box(20, 3, 3, 21.5, 17, 4.6));
+    PiSliced s(pi_config(0.6, true), {mesh}, pi_paint_first(pi_top(4.6)));
+    s.process();
+    CHECK(s.object().painted_insets().made == 2);
+    CHECK(pi_notice(s.object()) == "Painted insets: 2 made, 1 left out (1 too narrow).");
+    const double wall = pi_two_lines(s.layer(22));
+    for (int i = 20; i < 23; ++i)
+        CHECK_THAT(pi_mm2(pi_outline(s.layer(i))), Catch::WithinAbs(161. - 2. * (5. - 2. * wall) * (14. - 2. * wall), 0.3));
+    CHECK_THAT(pi_mm2(pi_outline(s.layer(19))), Catch::WithinAbs(161., 0.1));
+}
+
+TEST_CASE("Painted inset: paint narrower than a line", "[PaintedInset]")
+{
+    PiSliced s(pi_config(), {pi_plate()}, [](Model &m) {
+        ModelVolume     &v = *m.objects.front()->volumes.front();
+        TriangleSelector selector(v.mesh(), 0.02f);
+        selector.resample([](const Vec3f &p) {
+            TriangleSelector::SampledState state;
+            const auto in = [&p](float x, float w) { return p.x() > x && p.x() < x + w; };
+            state.state   = p.z() > 2.99f && p.y() > 5.f && p.y() < 15.f && (in(5.f, 0.15f) || in(10.f, 0.3f) || in(15.f, 0.6f)) ?
+                                EnforcerBlockerType::INSET :
+                                EnforcerBlockerType::NONE;
+            return state;
+        }, 0.02f);
+        v.inset_facets.set(selector);
+    });
+    s.process();
+    CHECK(s.object().painted_insets().made == 1);
+    CHECK(pi_notice(s.object()) == "Painted insets: 1 made, 2 left out (2 too narrow).");
+    CHECK_THAT(pi_mm2(pi_missing(s, 14)), Catch::WithinAbs(6., 0.6));
+}
+
+TEST_CASE("Painted inset: paint that is not on an open flat top", "[PaintedInset]")
+{
+    const auto side  = [](const Vec3d &, const Vec3d &n) { return n.x() > 0.99; };
+    const auto below = [](const Vec3d &, const Vec3d &n) { return n.z() < -0.99; };
+    SECTION("sides and undersides are counted")
+    {
+        PiSliced s(pi_config(), {pi_plate()}, [&](Model &m) {
+            for (const FaceAt &where : {pi_top(3.), FaceAt(side), FaceAt(below)})
+                pi_paint(*m.objects.front()->volumes.front(), where);
+        });
+        s.process();
+        CHECK(pi_notice(s.object()) == "Painted insets: 1 made, 2 left out (1 not on a flat top, 1 on an underside).");
+    }
+    SECTION("an error when that is all there is")
+    {
+        PiSliced s(pi_config(), {pi_plate()}, pi_paint_first(side));
+        CHECK_THROWS_WITH(s.process(), Catch::Contains("1 not on a flat top"));
+    }
+    SECTION("under another part")
+    {
+        PiSliced s(pi_config(), {pi_plate()}, [](Model &m) {
+            m.objects.front()->add_volume(pi_box(0, 0, 3, 30, 20, 5));
+            pi_paint(*m.objects.front()->volumes.front(), pi_top(3.));
+        });
+        CHECK_THROWS_WITH(s.process(), Catch::Contains("1 covered by another part"));
+    }
+    SECTION("cut away by a negative part")
+    {
+        PiSliced s(pi_config(), {pi_plate()}, [](Model &m) {
+            m.objects.front()->add_volume(pi_box(15, -1, 2, 31, 21, 4), ModelVolumeType::NEGATIVE_VOLUME);
+            pi_paint(*m.objects.front()->volumes.front(), pi_top(3.));
+        });
+        s.process();
+        CHECK(s.object().painted_insets().made == 1);
+        // Only what is left of the top is sunk; the floor the negative part made stays.
+        CHECK(pi_outline(s.layer(14)).empty());
+        CHECK(pi_outline(s.layer(12)).empty());
+        CHECK_THAT(pi_mm2(pi_outline(s.layer(11))), Catch::WithinAbs(300., 0.1));
+        CHECK_THAT(pi_mm2(pi_outline(s.layer(9))), Catch::WithinAbs(600., 0.1));
+    }
+}
+
+TEST_CASE("Painted inset: scaled, turned and mirrored parts keep the depth in mm", "[PaintedInset]")
+{
+    PiSliced s(pi_config(), {pi_plate()}, [](Model &m) {
+        ModelInstance &instance = *m.objects.front()->instances.front();
+        instance.set_scaling_factor(Vec3d(2., 2., 2.));
+        instance.set_rotation(Vec3d(0., 0., 0.4));
+        instance.set_mirror(Vec3d(-1., 1., 1.));
+        pi_disc(*m.objects.front()->volumes.front(), Vec3d(8, 10, 3), 4.f);
+    });
+    s.process();
+    CHECK(s.count() == 30);
+    CHECK(s.object().painted_insets().made == 1);
+    CHECK(pi_deep(s) == 3);
+    CHECK_THAT(pi_mm2(pi_missing(s, 29)), Catch::WithinRel(4. * 16. * PI, 0.02));
+}
+
+TEST_CASE("Painted inset: variable layer heights, raft and elephant foot compensation", "[PaintedInset]")
+{
+    SECTION("the nearest total of the local heights")
+    {
+        PiSliced s(pi_config(0.5, true), {pi_plate()}, [](Model &m) {
+            pi_paint(*m.objects.front()->volumes.front(), pi_top(3.));
+            m.objects.front()->layer_height_profile.set({0., 0.2, 1.6, 0.2, 2.2, 0.1, 3., 0.1});
+        });
+        s.process();
+        REQUIRE(s.count() > 16);
+        const int deep = pi_deep(s);
+        double    mm   = 0.;
+        for (int i = s.count() - deep; i < s.count(); ++i)
+            mm += s.layer(i).height;
+        CHECK_THAT(mm, Catch::WithinAbs(0.5, 0.051));
+    }
+    SECTION("raft")
+    {
+        auto config = pi_config(0.6, true);
+        config.set_deserialize_strict({{"raft_layers", 2}});
+        PiSliced s(config, {pi_plate()}, pi_paint_first(pi_top(3.)));
+        s.process();
+        CHECK(pi_deep(s) == 3);
+    }
+    SECTION("elephant foot compensation reaches the pocket")
+    {
+        auto config = pi_config(0.6, true);
+        config.set_deserialize_strict({{"elefant_foot_compensation", 0.2}, {"elefant_foot_compensation_layers", 6}});
+        PiSliced s(config, {pi_box(0, 0, 0, 30, 20, 1.2)}, pi_paint_first(pi_top(1.2)));
+        s.process();
+        CHECK(s.object().painted_insets().made == 1);
+        for (int i = 3; i < 6; ++i) {
+            CHECK(pi_mm2(pi_missing(s, i)) > 400.);
+            CHECK(pi_mm2(intersection_ex(s.layer(i).lslices, pi_missing(s, i))) < 0.01);
+        }
+        CHECK(pi_mm2(pi_missing(s, 2)) < 0.01);
+    }
+}
+
+TEST_CASE("Painted inset: nothing painted, or painted and erased, slices the same", "[PaintedInset]")
+{
+    const auto other_paint = [](Model &m) {
+        ModelVolume &v = *m.objects.front()->volumes.front();
+        pi_paint(v, [](const Vec3d &, const Vec3d &n) { return n.x() > 0.99; }, &ModelVolume::fuzzy_skin_facets);
+        pi_paint(v, [](const Vec3d &, const Vec3d &n) { return n.y() > 0.99; }, &ModelVolume::seam_facets);
+    };
+    PiSliced plain(pi_config(0.6, true), {pi_plate()}, other_paint);
+    PiSliced erased(pi_config(2., false), {pi_plate()}, [&](Model &m) {
+        other_paint(m);
+        ModelVolume &v = *m.objects.front()->volumes.front();
+        pi_disc(v, Vec3d(15, 10, 3), 6.f);
+        TriangleSelector selector(v.mesh());
+        selector.deserialize(v.inset_facets.get_data(), false);
+        selector.reset();
+        v.inset_facets.set(selector);
+    });
+    plain.process();
+    erased.process();
+    CHECK_FALSE(erased.object().painted_insets().enabled);
+    REQUIRE(plain.count() == erased.count());
+    for (int i = 0; i < plain.count(); ++i) {
+        CAPTURE(i);
+        CHECK(pi_outline(plain.layer(i)) == pi_outline(erased.layer(i)));
+        const auto length = [](const ExtrusionEntityCollection &c) {
+            double sum = 0.;
+            for (const ExtrusionEntity *e : c.flatten().entities)
+                sum += e->length();
+            return sum;
+        };
+        CHECK(length(plain.layer(i).get_region(0)->fills) == length(erased.layer(i).get_region(0)->fills));
+    }
+}
+
+TEST_CASE("Painted inset: slicing again after a change", "[PaintedInset]")
+{
+    PiSliced s(pi_config(0.6, true), {pi_plate()}, {});
+    s.process();
+    // Without paint the settings do nothing.
+    s.config.set_key_value("inset_depth", new ConfigOptionFloat(1.));
+    s.print.apply(s.model, s.config);
+    CHECK(s.object().is_step_done(posSlice));
+
+    pi_paint(*s.model.objects.front()->volumes.front(), pi_top(3.));
+    s.print.apply(s.model, s.config);
+    CHECK_FALSE(s.object().is_step_done(posSlice));
+    s.process();
+    CHECK(pi_deep(s) == 5);
+    // The object's own settings win.
+    s.model.objects.front()->config.set_key_value("inset_depth", new ConfigOptionFloat(0.4));
+    s.print.apply(s.model, s.config);
+    CHECK_FALSE(s.object().is_step_done(posSlice));
+    s.process();
+    CHECK(pi_deep(s) == 2);
+    s.model.objects.front()->config.set_key_value("inset_edge_wall", new ConfigOptionBool(false));
+    s.print.apply(s.model, s.config);
+    s.process();
+    CHECK(pi_outline(s.layer(14)).empty());
+    s.model.objects.front()->volumes.front()->inset_facets.reset();
+    s.print.apply(s.model, s.config);
+    s.process();
+    CHECK(pi_deep(s) == 0);
+}
+
+TEST_CASE("Painted inset: what gives way", "[PaintedInset]")
+{
+    SECTION("Spiral vase wins")
+    {
+        auto config = pi_config();
+        config.set_deserialize_strict({{"spiral_mode", 1}, {"wall_loops", 1}, {"top_shell_layers", 0}, {"sparse_infill_density", "0%"}});
+        PiSliced s(config, {make_cube(20, 20, 6)}, pi_paint_first(pi_top(6.)));
+        REQUIRE_NOTHROW(s.process());
+        CHECK(pi_notice(s.object()) == "Spiral vase: painted insets are not made.");
+    }
+    SECTION("Z contouring, curved tops and offset layers are off")
+    {
+        auto config = pi_config();
+        config.set_deserialize_strict({{"zaa_enabled", 1}, {"offset_layers", 1}, {"curved_tops_enabled", 1}});
+        PiSliced s(config, {pi_plate()}, [](Model &m) { pi_disc(*m.objects.front()->volumes.front(), Vec3d(15, 10, 3), 6.f); });
+        s.process();
+        CHECK_FALSE(s.object().need_z_contouring());
+        CHECK(pi_notice(s.object()) == "Off for this object because it has painted insets: Z contouring, Curved tops, Offset layers.");
+        // Cut on mid-layer planes, as without Z contouring.
+        for (const Layer *layer : s.object().layers())
+            CHECK_THAT(layer->slice_z, Catch::WithinAbs(layer->print_z - 0.5 * layer->height, 1e-6));
+        CHECK(pi_deep(s) == 3);
+        for (const Layer *layer : s.object().layers()) {
+            const ExtrusionEntityCollection flat = layer->get_region(0)->perimeters.flatten();
+            for (const ExtrusionEntity *e : flat.entities)
+                if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(e))
+                    for (const ExtrusionPath &path : loop->paths) {
+                        CHECK(path.z_offset == 0.);
+                        CHECK_FALSE(path.z_contoured());
+                    }
+        }
+    }
+}
+
+TEST_CASE("Painted inset: resin wells see a pocket as a recess of the model", "[PaintedInset][ResinWells]")
+{
+    using Mode      = ResinWellMode;
+    const auto disc = [](Model &m) { pi_disc(*m.objects.front()->volumes.front(), Vec3d(15, 10, 3), 6.f); };
+    const auto with = [](Mode mode, bool wall = false) {
+        auto config = pi_config(0.6, wall);
+        config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(mode));
+        // Shells that would not close the floor by themselves.
+        config.set_deserialize_strict({{"top_shell_layers", 1}, {"wall_loops", 1}});
+        return config;
+    };
+    SECTION("Seal recesses closes it: two loops all around, a solid floor three layers thick")
+    {
+        const char *generator = GENERATE("classic", "arachne");
+        CAPTURE(generator);
+        auto config = with(Mode::Seal);
+        config.set_deserialize_strict({{"wall_generator", generator}});
+        PiSliced s(config, {pi_plate()}, disc);
+        s.process();
+        CHECK(s.object().resin_wells().made == 1);
+        CHECK(s.object().resin_wells().left_out() == 0);
+        const ExPolygons pocket = pi_missing(s, 14);
+        for (int i = 12; i < 15; ++i) {
+            CAPTURE(i);
+            CHECK_THAT(pi_mm2(s.layer(i).resin_wells), Catch::WithinRel(36. * PI, 0.02));
+            // Two closed loops around the pocket.
+            size_t around = 0;
+            for (const ExtrusionEntity *e : s.layer(i).get_region(0)->perimeters.flatten().entities)
+                if (e->is_loop() && get_extents(e->as_polylines()).inflated(scaled(-3.)).size().x() < scaled(12.))
+                    ++around;
+            CHECK(around == 2);
+        }
+        for (int i = 9; i < 12; ++i) {
+            CAPTURE(i);
+            double solid = 0.;
+            const ExPolygons inner = offset_ex(pocket, -scaled<float>(1.));
+            for (const Surface &surface : s.layer(i).get_region(0)->fill_surfaces.surfaces)
+                if (surface.is_solid())
+                    solid += pi_mm2(intersection_ex(ExPolygons{surface.expolygon}, inner));
+            CHECK_THAT(solid, Catch::WithinRel(pi_mm2(inner), 0.01));
+        }
+    }
+    SECTION("the Lower modes do not cut it deeper")
+    {
+        // A backdrop pocket below a letter: LowerBackdrop would take three layers of any top that is no recess.
+        TriangleMesh mesh = pi_plate();
+        mesh.merge(pi_box(1, 1, 3, 4, 19, 3.8));
+        PiSliced s(with(Mode::LowerBackdrop), {mesh}, disc);
+        s.process();
+        Polygon middle{Point::new_scale(13, 8), Point::new_scale(17, 8), Point::new_scale(17, 12), Point::new_scale(13, 12)};
+        middle.translate(-s.object().center_offset());
+        for (int i = 0; i < 15; ++i) {
+            CAPTURE(i);
+            CHECK_THAT(pi_mm2(diff_ex(ExPolygons{ExPolygon(middle)}, pi_outline(s.layer(i)))), Catch::WithinAbs(i < 12 ? 0. : 16., 0.01));
+        }
+    }
+    SECTION("a painted pocket with a drilled floor is one with a hole in its floor")
+    {
+        PiSliced s(with(Mode::Seal), {pi_plate()}, [&disc](Model &m) {
+            disc(m);
+            m.objects.front()->add_volume(pi_box(14, 9, -1, 16, 11, 4), ModelVolumeType::NEGATIVE_VOLUME);
+        });
+        CHECK_THROWS_WITH(s.process(), Catch::Contains("1 with a hole in the floor"));
+    }
+}
+
+TEST_CASE("Painted inset: colour and fuzzy skin on the same area", "[PaintedInset]")
+{
+    SECTION("colour: walls and floor print in what the layers had there")
+    {
+        const bool deep   = GENERATE(false, true);
+        auto       config = pi_config(deep ? 1.6 : 0.4);
+        config.set_num_extruders(2);
+        config.set_num_filaments(2);
+        config.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4"},
+                                       {"filament_diameter", "1.75,1.75"},
+                                       {"filament_colour", "#FF0000;#00FF00"},
+                                       {"single_extruder_multi_material", 1},
+                                       {"enable_prime_tower", 0}});
+        PiSliced s(config, {pi_plate()}, [](Model &m) {
+            ModelVolume &v = *m.objects.front()->volumes.front();
+            pi_disc(v, Vec3d(15, 10, 3), 6.f);
+            pi_disc(v, Vec3d(15, 10, 3), 6.f, &ModelVolume::mmu_segmentation_facets, EnforcerBlockerType::Extruder2);
+        });
+        s.process();
+        CHECK(s.object().painted_insets().made == 1);
+        const int        layers = deep ? 8 : 2;
+        const ExPolygons inner  = offset_ex(pi_missing(s, 14), -scaled<float>(0.5));
+        REQUIRE_FALSE(inner.empty());
+        // The painted colour reaches as deep as the top shell: four layers here. A floor within that has the colour,
+        // a deeper one the part's own filament.
+        const Layer &floor    = s.layer(14 - layers);
+        double       coloured = 0.;
+        for (const LayerRegion *region : floor.regions())
+            if (region->region().config().wall_filament.value == 2)
+                coloured += pi_mm2(intersection_ex(to_expolygons(region->slices.surfaces), inner));
+        CAPTURE(deep, coloured, pi_mm2(inner));
+        CHECK_THAT(coloured, Catch::WithinAbs(deep ? 0. : pi_mm2(inner), 1.));
+    }
+    SECTION("fuzzy skin paint on the top does not reach the walls of the pocket")
+    {
+        PiSliced s(pi_config(), {pi_plate()}, [](Model &m) {
+            ModelVolume &v = *m.objects.front()->volumes.front();
+            pi_disc(v, Vec3d(15, 10, 3), 6.f);
+            pi_disc(v, Vec3d(15, 10, 3), 8.f, &ModelVolume::fuzzy_skin_facets, EnforcerBlockerType::FUZZY_SKIN);
+        });
+        s.process();
+        CHECK(pi_deep(s) == 3);
+        size_t points = 0;
+        for (const ExtrusionEntity *e : s.layer(13).get_region(0)->perimeters.flatten().entities)
+            if (e->is_loop() && get_extents(e->as_polylines()).size().x() < scaled(15.))
+                points = std::max(points, e->as_polylines().front().size());
+        CAPTURE(points);
+        CHECK(points > 0);
+    }
+}

@@ -245,6 +245,7 @@ src/libslic3r/CurveModel.cpp
 src/libslic3r/CurvedTops.cpp
 src/libslic3r/FDMHollowing.cpp
 src/libslic3r/NozzleProcess.cpp
+src/libslic3r/PaintedInset.cpp
 src/libslic3r/ResinWells.cpp
 src/libslic3r/SupportSet.cpp
 src/libslic3r/TextureImportMeshRepair.cpp
