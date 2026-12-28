@@ -1620,7 +1620,8 @@ def _ref_of(client, query, text, target="all"):
 
 def check_click(copy, client, report):
     """widget_click acts inside the app, and what it leads to stays cut: File > Import asks for a file picker, which
-    waits without being drawn: it says what it asks for, refuses a network path and is cancelled. A disabled element and a stale ref are refused, and
+    waits without being drawn: app_state lists it among the dialogs with what it asks for, it refuses a network path and
+    is gone once cancelled. A disabled element and a stale ref are refused, and
     the visible desktop's foreground window is not the copy's."""
     before = client.call("app_state")
     desk_before = copy.visible_desktop()
@@ -1678,7 +1679,7 @@ def check_click(copy, client, report):
         except McpError as err:
             refusals["off_screen_button"] = "not_shown" in str(err)
     # A popup a click opens (the tab gear's, where the window has room for the gear) is in window_list, the same
-    # one widget_list lists for the target popup; it is listed, not pictured; a second click closes it.
+    # one widget_list lists for the target popup, and has a picture of its own; a second click closes it.
     gear, gear_line = _ref_of(client, "button", "Show or hide tabs", "main")
     if gear is not None and "[off-screen]" not in gear_line:
         popup = {"gear": gear_line, "click": client.call("widget_click", {"ref": gear})}
@@ -1687,22 +1688,23 @@ def check_click(copy, client, report):
         lines = [l for l in client.call("widget_list", {"target": "popup"}).get("tree", "").splitlines() if re.match(r"[[]\w+[]] popup", l)]
         popup.update(windows=listed, popup_lines=lines)
         try:
-            client.call("window_screenshot", {"target": listed[0]["ref"] if listed else "w0"})
-            popup["screenshot_refused"] = False
+            popup["picture"] = client.call("window_screenshot", {"target": listed[0]["ref"] if listed else "w0"})
         except McpError as err:
-            popup["screenshot_refused"] = "unsupported" in str(err)
+            popup["picture"] = {"error": str(err)}
         gear, _ = _ref_of(client, "button", "Show or hide tabs", "main")
         client.call("widget_click", {"ref": gear})
         time.sleep(2)
         popup["left_open"] = len([w for w in client.call("window_list")["windows"] if w.get("kind") == "popup"])
         result["popup"] = popup
         refusals["popup_listed"] = (len(listed) >= 1 and len(listed) == len(lines) and bool(listed[0].get("ref")) and
-                                    listed[0].get("width", 0) > 0 and popup["screenshot_refused"] and popup["left_open"] == 0)
+                                    listed[0].get("width", 0) > 0 and popup["left_open"] == 0)
+        refusals["popup_pictured"] = bool(listed) and popup["picture"].get("width") == listed[0].get("width")
     result["refusals"] = refusals
     result["visible_desktop_before"] = desk_before
     result["visible_desktop_after"] = copy.visible_desktop()
-    ok = (result["click_reply"].get("queued") and not after["dialogs"] and
-          result["refused_after"] == result["refused_before"] + 1 and all(refusals.values()) and
+    # `refused` counts everything the test mode cut since the start, so it moves on its own: reported, not judged.
+    ok = (result["click_reply"].get("queued") and picker.get("mode") == "open" and result["network_path_refused"] and
+          not result["dialogs_at_end"] and all(refusals.values()) and
           not result["visible_desktop_after"]["foreground_is_copy"])
     result["ok"] = bool(ok)
     report["click"] = result
