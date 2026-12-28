@@ -7,6 +7,9 @@
 #include "PrintConfig.hpp"
 
 namespace Slic3r {
+
+class AppConfig;
+
 namespace PlateBedTypes {
 
 // Orca #15916 (per-plate bed type handling), adapted for EdgeSlicer: which per-plate bed type
@@ -45,6 +48,16 @@ bool normalize(std::vector<BedType> &plate_bed_types, const Allowed &allowed);
 // `wanted` when it is listed, else `printer_default` (Preset::get_default_bed_type) when that is listed, else
 // the first plate listed. `wanted` when the list holds no plate.
 BedType listed_bed_type(BedType wanted, const std::vector<std::string> &listed_keys, BedType printer_default);
+
+// ---- the plate type remembered for each printer ---------------------------------------------------------
+// The app config keeps "curr_bed_type" twice: with each printer's settings (what the printer goes back to when it is
+// selected again) and once for the app, which follows the selected printer.
+//
+// The type remembered for the printer, or `printer_default` (Preset::get_default_bed_type) when there is none or it
+// is no plate.
+BedType remembered_bed_type(const AppConfig &config, const std::string &printer_name, BedType printer_default);
+// Remembers `type` for the printer and makes it the app's.
+void remember_bed_type(AppConfig &config, const std::string &printer_name, BedType type);
 
 // ---- CLI --bed-type -----------------------------------------------------------------------------------
 // The plate (bed) types a command line run can ask for, short key first: cool, engineering, high_temp,

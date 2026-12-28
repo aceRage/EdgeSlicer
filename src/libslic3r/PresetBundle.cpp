@@ -3,6 +3,7 @@
 #include "PresetBundle.hpp"
 #include "AgentTestMode.hpp"
 #include "InstanceLock.hpp"
+#include "PlateBedTypes.hpp"
 #include "PresetFlowVariant.hpp"
 #include "StartupProfile.hpp"
 #include "FilamentColorLibrary.hpp"
@@ -2847,13 +2848,12 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     printers.select_preset_by_name(selected_printer ? selected_printer->name : initial_printer_profile_name, true);
     Preset &edited_printer = printers.get_edited_preset();
     if (edited_printer.printer_technology() == ptFFF) {
-        BedType bed_type = edited_printer.get_default_bed_type(this);
-        const std::string saved_bed_type = config.get_printer_setting(edited_printer.name, "curr_bed_type");
-        const int saved_bed_type_value = atoi(saved_bed_type.c_str());
-        if (saved_bed_type_value > btDefault && saved_bed_type_value < btCount)
-            bed_type = static_cast<BedType>(saved_bed_type_value);
+        const BedType bed_type = PlateBedTypes::remembered_bed_type(config, edited_printer.name, edited_printer.get_default_bed_type(this));
         project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
-        config.set("curr_bed_type", std::to_string(static_cast<int>(bed_type)));
+        if (edited_printer.is_default) // nothing is kept for the "Default Printer" placeholder (export_selections)
+            config.set("curr_bed_type", std::to_string(static_cast<int>(bed_type)));
+        else
+            PlateBedTypes::remember_bed_type(config, edited_printer.name, bed_type);
     }
     CNumericLocalesSetter locales_setter;
 
@@ -2985,6 +2985,9 @@ void PresetBundle::export_selections(AppConfig &config)
         return;
     }
 
+    // The plate type remembered for this printer stays. The app's own "curr_bed_type" is no source for it: right after
+    // a switch that one still is the previous printer's.
+    const std::string bed_type = config.get_printer_setting(printer_name, "curr_bed_type");
     config.clear_printer_settings(printer_name);
     config.set_printer_setting(printer_name, PRESET_PRINTER_NAME, printer_name);
     config.set_printer_setting(printer_name, PRESET_PRINT_NAME, this->plate_print_preset_name()); // P8: the plate's, whichever view the Process tab shows
@@ -2997,7 +3000,8 @@ void PresetBundle::export_selections(AppConfig &config)
     else
         first_filament_name = filament_presets.front();
     config.set_printer_setting(printer_name, PRESET_FILAMENT_NAME, first_filament_name);
-    config.set_printer_setting(printer_name, "curr_bed_type", config.get("curr_bed_type"));
+    if (!bed_type.empty())
+        config.set_printer_setting(printer_name, "curr_bed_type", bed_type);
     // Per-nozzle process P1: remembered per printer, like its filaments.
     // Written empty too, so going back to the plate's process on every nozzle is remembered as well.
     if (supports_nozzle_processes(this->nozzle_tool_config())) {
