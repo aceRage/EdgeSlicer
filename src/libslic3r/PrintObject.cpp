@@ -3714,11 +3714,39 @@ void PrintObject::process_external_surfaces()
 	    BOOST_LOG_TRIVIAL(debug) << "Collecting surfaces covered with extrusions in parallel - end";
 	}
 
+    // Edge: the area of each layer shared by several regions that is in no region's fill area and under no wall.
+    // Taken once per layer before any region is processed. It is built from the walls and the fill areas, which
+    // make_perimeters() finished and nothing below writes, so the result does not depend on the order of the regions.
+    std::vector<ExPolygons> unowned_areas(m_layers.size());
+    if (this->num_printing_regions() > 1) {
+        tbb::parallel_for(size_t(0), m_layers.size(), [this, &unowned_areas](size_t layer_idx) {
+            m_print->throw_if_canceled();
+            const Layer &layer        = *m_layers[layer_idx];
+            size_t       num_active   = 0;
+            bool         has_external = false;
+            for (const LayerRegion *layerm : layer.regions()) {
+                num_active += ! layerm->slices.empty();
+                has_external = has_external || std::any_of(layerm->fill_surfaces.surfaces.begin(), layerm->fill_surfaces.surfaces.end(),
+                                                           [](const Surface &surface) { return surface.is_external(); });
+            }
+            if (num_active < 2 || ! has_external)
+                return;
+            Polygons occupied;
+            for (const LayerRegion *layerm : layer.regions()) {
+                polygons_append(occupied, to_polygons(layerm->fill_expolygons));
+                layerm->perimeters.polygons_covered_by_width(occupied, 0.f);
+                layerm->thin_fills.polygons_covered_by_width(occupied, 0.f);
+            }
+            unowned_areas[layer_idx] = diff_ex(layer.lslices, union_(occupied));
+        });
+        m_print->throw_if_canceled();
+    }
+
 	for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id) {
         BOOST_LOG_TRIVIAL(debug) << "Processing external surfaces for region " << region_id << " in parallel - start";
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, m_layers.size()),
-            [this, &surfaces_covered, region_id](const tbb::blocked_range<size_t>& range) {
+            [this, &surfaces_covered, &unowned_areas, region_id](const tbb::blocked_range<size_t>& range) {
                 for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
                     m_print->throw_if_canceled();
                     // BOOST_LOG_TRIVIAL(trace) << "Processing external surface, layer" << m_layers[layer_idx]->print_z;
@@ -3726,7 +3754,8 @@ void PrintObject::process_external_surfaces()
                         // lower layer
                     	(layer_idx == 0) ? nullptr : m_layers[layer_idx - 1],
                         // lower layer polygons with density > 0%
-                    	(layer_idx == 0 || surfaces_covered.empty() || surfaces_covered[layer_idx - 1].empty()) ? nullptr : &surfaces_covered[layer_idx - 1]);
+                    	(layer_idx == 0 || surfaces_covered.empty() || surfaces_covered[layer_idx - 1].empty()) ? nullptr : &surfaces_covered[layer_idx - 1],
+                        unowned_areas[layer_idx]);
                 }
             }
         );

@@ -119,7 +119,9 @@ public:
     // wall filament's circle compensation coefficients and flag the ones below its diameter limit.
     // manual_offset is scaled.
     void    auto_circle_compensation(SurfaceCollection &slices, const PrintConfig &print_config, float manual_offset = 0.f);
-    void    process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered);
+    // Edge: unowned_area is the part of the layer that is in no region's fill area and under no wall, see
+    // PrintObject::process_external_surfaces(). Empty where at most one region has slices.
+    void    process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered, const ExPolygons &unowned_area);
     double  infill_area_threshold() const;
     // Trim surfaces by trimming polygons. Used by the elephant foot compensation at the 1st layer.
     void    trim_surfaces(const Polygons &trimming_polygons);

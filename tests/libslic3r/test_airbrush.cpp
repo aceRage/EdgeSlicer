@@ -1452,6 +1452,7 @@ double narrow_gaps_between_fills(const Layer &layer)
 TEST_CASE("Painted colours on a top surface leave no unfilled slivers between them", "[Airbrush][MMSegmentation][edge1471]")
 {
     const auto [scale, phase] = GENERATE(table<double, double>({ { 1., 0. }, { 0.7, 0.4 } }));
+    const bool arachne = GENERATE(false, true);
     Model        model;
     ModelObject *obj = model.add_object();
     obj->name        = "blob_slab";
@@ -1459,7 +1460,7 @@ TEST_CASE("Painted colours on a top surface leave no unfilled slivers between th
     obj->add_instance();
     obj->ensure_on_bed();
     paint_blobs(*vol, scale, phase);
-    DynamicPrintConfig config = speck_config(PerimeterGeneratorType::Classic);
+    DynamicPrintConfig config = speck_config(arachne ? PerimeterGeneratorType::Arachne : PerimeterGeneratorType::Classic);
     config.set_deserialize_strict({ { "layer_height", 0.12 }, { "wall_loops", 3 }, { "top_shell_layers", 5 }, { "top_shell_thickness", 1. },
                                     { "only_one_wall_top", true }, { "paint_depth_mode", "walls" }, { "sparse_infill_density", "15%" },
                                     { "enable_prime_tower", false } });
@@ -1470,11 +1471,17 @@ TEST_CASE("Painted colours on a top surface leave no unfilled slivers between th
     REQUIRE(print.objects().size() == 1);
 
     double total = 0., worst = 0.;
-    size_t worst_layer = 0, painted_layers = 0;
+    size_t worst_layer = 0, painted_layers = 0, tops = 0, specks = 0;
     for (const Layer *layer : print.objects().front()->layers()) {
         size_t used = 0;
         for (const LayerRegion *region : layer->regions())
             used += !region->slices.surfaces.empty();
+        for (const LayerRegion *region : layer->regions())
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                if (surface.surface_type == stTop) {
+                    ++tops;
+                    specks += surface.expolygon.area() * SCALING_FACTOR * SCALING_FACTOR < 0.01;
+                }
         painted_layers += used > 1;
         const double area = narrow_gaps_between_fills(*layer);
         total += area;
@@ -1485,9 +1492,13 @@ TEST_CASE("Painted colours on a top surface leave no unfilled slivers between th
     }
     // Slivers are only possible where two colours share a layer.
     REQUIRE(painted_layers > 0);
-    INFO("blob scale " << scale << ": " << total << " mm2 of narrow gaps, worst layer " << worst_layer << " with " << worst);
-    // 0.008 - 0.014 mm2 with the slivers covered, 0.29 - 0.38 mm2 with the closing clipped to each region's own fill area.
+    INFO((arachne ? "Arachne" : "classic") << " walls, blob scale " << scale << ": " << total << " mm2 of narrow gaps, worst layer " << worst_layer << " with " << worst);
+    // Up to 0.02 mm2 with the slivers covered, 0.12 - 0.38 mm2 with the closing clipped to each region's own fill area.
     CHECK(total < 0.05);
+    // Covering them must not cut specks along the walls. The smallest real piece of a top is 0.07 mm2.
+    INFO(tops << " top surfaces, " << specks << " below 0.01 mm2");
+    REQUIRE(tops > 0);
+    CHECK(specks == 0);
 }
 
 // =============================================================================================
