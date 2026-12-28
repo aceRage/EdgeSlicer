@@ -3143,6 +3143,9 @@ std::vector<NotificationManager::ShownNotification> NotificationManager::shown_n
 		one.plate_key = n.plate_key();
 		one.buttons   = n.shown_buttons();
 		one.collapsed = !one.buttons.empty() && one.buttons.front().id == "more";
+		if (const auto* progress = dynamic_cast<const SlicingProgressNotification*>(&n); progress != nullptr)
+			if (std::optional<DailyTipsPanel::Shown> tip = progress->shown_tip())
+				one.tip = ShownNotification::Tip{std::move(tip->text), tip->page, tip->pages, tip->collapsed};
 		out.push_back(std::move(one));
 	}
 	return out;

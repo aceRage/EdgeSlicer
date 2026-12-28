@@ -165,6 +165,11 @@ public:
     // with its answer in `sent`: `focused`, and `focus_on` when another window ended up with it. Throws as click() does,
     // and for a control that takes no focus (unsupported).
     nlohmann::json take_focus(const std::string& ref, const std::shared_ptr<SentInput>& sent);
+    // Edge (mcp gaps 22): presses the button `ref` stands for and releases it only after the events the press caused have
+    // run, as with a real mouse, where click() does both in one go: the control that had the focus is left, and a message
+    // that opens over it comes between the two and takes the release. Our own Button and SideButton only (unsupported).
+    // Queued, with its answer in `sent`: `pressed`, then `released` and `acted` (its click was raised). Throws as click() does.
+    nlohmann::json press_then_release(const std::string& ref, const std::shared_ptr<SentInput>& sent);
     // The canvas and the ImGui id of an item in the 3D view, or nothing for a ref of any other kind or a stale one.
     std::optional<std::pair<GLCanvas3D*, unsigned>> imgui_target(const std::string& ref) const;
 
