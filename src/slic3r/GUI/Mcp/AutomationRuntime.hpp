@@ -61,6 +61,11 @@ public:
     void resume();
     bool suspended() const { return m_suspended; }
 
+    // Edge (mcp gaps 20): the endpoint serves already while post_init() opens the files of the command line, because a
+    // question that load asks holds post_init() up until it is answered. Until mark_ready() only what reads the app or
+    // answers a dialog runs (runs_while_starting()).
+    void set_starting() { m_starting = true; }
+    bool starting() const { return m_starting; }
     // The main frame finished starting up (end of GUI_App::post_init). Ready follows once the Prepare canvas has
     // loaded OpenGL, at once when it already has, and after 10 s whatever the canvas says.
     void mark_ready();
@@ -99,6 +104,7 @@ private:
 
     std::atomic<bool>     m_client_scope_open{false};
     std::atomic<bool>     m_ready{false};
+    std::atomic<bool>     m_starting{false};
     // Polls for the Prepare canvas's OpenGL between mark_ready() and ready. UI thread.
     std::unique_ptr<wxTimer> m_ready_timer;
     std::atomic<bool>     m_suspended{false};

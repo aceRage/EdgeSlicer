@@ -56,7 +56,8 @@ const std::vector<std::string>& read_extensions(FileUse use)
 #endif
     };
     static const std::vector<std::string> gcode{".gcode"};
-    return use == FileUse::OpenProject ? project : use == FileUse::ViewGcode ? gcode : model;
+    static const std::vector<std::string> sliced{".gcode.3mf"};
+    return use == FileUse::OpenProject ? project : use == FileUse::ViewGcode ? gcode : use == FileUse::ViewSliced ? sliced : model;
 }
 
 bool is_device_name(const std::string& name)
@@ -119,7 +120,7 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows)
     if (use == FileUse::PickedFile)
         return is_program_name(name) ? refuse("unsupported_type", "A file of a type the system runs is not opened") : FileRefusal{};
     // A sliced file carries G-code, and the app opens it in its G-code viewer mode.
-    if (ends_with(name, ".gcode.3mf") || (ends_with(name, ".gcode") && use != FileUse::ViewGcode))
+    if ((ends_with(name, ".gcode.3mf") && use != FileUse::ViewSliced) || (ends_with(name, ".gcode") && use != FileUse::ViewGcode))
         return refuse("unsupported_type", "A sliced file is not opened");
     if (ends_with(name, ".zip.amf"))
         return refuse("unsupported_type", "A zipped model file is not read");
@@ -131,12 +132,16 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows)
         list += (list.empty() ? "" : ", ") + ext;
     return refuse("unsupported_type", use == FileUse::OpenProject ? "A project is a .3mf file; project_import reads model files" :
                                       use == FileUse::ViewGcode   ? "The G-code viewer opens a .gcode file" :
+                                      use == FileUse::ViewSliced  ? "A sliced project is a .gcode.3mf file" :
                                                                       "Model files read: " + list);
 }
 
 FileUse project_open_use(const std::string& path, bool agent_test_mode)
 {
-    return agent_test_mode && ends_with(lower(leaf(path)), ".gcode") ? FileUse::ViewGcode : FileUse::OpenProject;
+    const std::string name = lower(leaf(path));
+    if (!agent_test_mode)
+        return FileUse::OpenProject;
+    return ends_with(name, ".gcode") ? FileUse::ViewGcode : ends_with(name, ".gcode.3mf") ? FileUse::ViewSliced : FileUse::OpenProject;
 }
 
 bool is_program_name(const std::string& name)

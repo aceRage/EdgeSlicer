@@ -245,31 +245,39 @@ std::string regenerate_token(const fs::path& datadir, std::string& err)
     return token;
 }
 
-fs::path discovery_path(const fs::path& datadir) { return datadir / "mcp" / "server.json"; }
-
-bool write_discovery(const fs::path& datadir, const nlohmann::json& info, std::string& err)
+fs::path discovery_path(const fs::path& datadir, const std::string& instance)
 {
-    mcp_dir(datadir);
-    return write_private_file(discovery_path(datadir), info.dump(2) + "\n", err);
+    const fs::path dir = datadir / "mcp";
+    // The prefix keeps a name such as "nul" from being a device's, and an instance's folder from being mcp/in or mcp/out.
+    return (instance.empty() ? dir : dir / ("instance-" + instance)) / "server.json";
 }
 
-nlohmann::json load_discovery(const fs::path& datadir)
+bool write_discovery(const fs::path& datadir, const nlohmann::json& info, std::string& err, const std::string& instance)
 {
-    boost::nowide::ifstream in(path_to_utf8(discovery_path(datadir)).c_str());
+    mcp_dir(datadir); // private to this user, and so is what is made inside it
+    const fs::path file = discovery_path(datadir, instance);
+    boost::system::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    return write_private_file(file, info.dump(2) + "\n", err);
+}
+
+nlohmann::json load_discovery(const fs::path& datadir, const std::string& instance)
+{
+    boost::nowide::ifstream in(path_to_utf8(discovery_path(datadir, instance)).c_str());
     if (!in)
         return nullptr;
     nlohmann::json info = nlohmann::json::parse(in, nullptr, false);
     return info.is_object() ? info : nlohmann::json();
 }
 
-void remove_discovery(const fs::path& datadir)
+void remove_discovery(const fs::path& datadir, const std::string& instance)
 {
     // A file that does not parse names no owner and is removed.
-    const nlohmann::json info = load_discovery(datadir);
+    const nlohmann::json info = load_discovery(datadir, instance);
     if (info.is_object() && info.value("pid", 0) != current_pid())
         return;
     boost::system::error_code ec;
-    fs::remove(discovery_path(datadir), ec);
+    fs::remove(discovery_path(datadir, instance), ec);
 }
 
 bool discovery_held_by_other(const fs::path& datadir, int port)

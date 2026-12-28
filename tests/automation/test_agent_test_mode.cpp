@@ -81,6 +81,33 @@ TEST_CASE("--mcp: the ports EdgeSlicer uses for something else are refused", "[M
         CHECK_FALSE(Guard::port_reserved(port));
 }
 
+TEST_CASE("--mcp-instance: a name that is safe as part of a folder name, and only with --mcp", "[McpLaunchGuard]")
+{
+    for (const char* good : {"a", "B2", "second-copy", "x_1", "nul", "0123456789abcdef0123456789ABCDEF"}) {
+        INFO(good);
+        CHECK(Guard::instance_name_ok(good));
+    }
+    for (const char* bad : {"", "-a", "_a", "a b", "a/b", "a\\b", "..", "a.b", "a:b", "\xc3\xa9", "0123456789abcdef0123456789ABCDEF0"}) {
+        INFO(bad);
+        CHECK_FALSE(Guard::instance_name_ok(bad));
+    }
+    ScopedTemporaryDir          dir("edge-mcp-instance");
+    const std::filesystem::path scratch(dir.path().string());
+    Guard::Request              request;
+    request.mcp          = true;
+    request.datadir      = scratch.generic_u8string();
+    request.has_instance = true;
+    request.instance     = "b";
+    CHECK(Guard::refusal(request, scratch, {}).empty());
+    request.instance = "../b";
+    CHECK(Guard::refusal(request, scratch, {}).find("--mcp-instance") == 0);
+    request.instance = "";
+    CHECK(Guard::refusal(request, scratch, {}).find("--mcp-instance") == 0);
+    request.instance = "b";
+    request.mcp      = false;
+    CHECK(Guard::refusal(request, scratch, {}).find("needs --mcp") != std::string::npos);
+}
+
 TEST_CASE("--mcp: refused unless --datadir is a scratch folder outside every folder with real profiles", "[McpLaunchGuard]")
 {
     ScopedTemporaryDir          dir("edge-mcp-guard");

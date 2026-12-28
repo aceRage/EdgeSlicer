@@ -443,9 +443,9 @@ void register_plate_tools(CommandCatalog& catalog)
         "layer_commands: the pauses, custom G-code and filament changes set at its layers (see layer_command; of a .gcode file only "
         "what its pause and custom G-code marks say, without text or filament changes: get_gcode_text has them): z in mm, "
         "type, `filament` (1-based) and color of a filament_change, `gcode` of custom_gcode (the first 1000 bytes, `cut` "
-        "when there is more), and `layer` (1-based) on the plate the Preview shows. `gcode_viewer` is true when a .gcode "
-        "file opened with project_open is on screen instead of a project: the current plate then has the file's numbers, "
-        "`sliced` stays false and gcode_file is the app's copy of it. `slicing` says whether a slice is running.",
+        "when there is more), and `layer` (1-based) on the plate the Preview shows. `gcode_viewer` is true when a sliced "
+        "file opened with project_open is on screen instead of a project. With a .gcode file the current plate has the file's numbers, "
+        "`sliced` stays false and gcode_file is the app's copy of it; a .gcode.3mf file has its own plates, `sliced`. `slicing` says whether a slice is running.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
@@ -455,7 +455,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 json                      list    = json::array();
                 for (int i = 0; i < plates.get_plate_count(); ++i)
                     list.push_back(plate_json(plates, i, density, plater));
-                return json{{"plates", std::move(list)}, {"current", plates.get_curr_plate_index()}, {"slicing", plater.is_background_process_slicing()}, {"gcode_viewer", plater.only_gcode_mode()}};
+                return json{{"plates", std::move(list)}, {"current", plates.get_curr_plate_index()}, {"slicing", plater.is_background_process_slicing()}, {"gcode_viewer", viewing_sliced_file(plater)}};
             }));
         });
     list.group = "Plates";

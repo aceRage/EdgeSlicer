@@ -28,8 +28,9 @@ FAKE_APP = r'''
 import argparse, http.server, json, os, signal, subprocess, sys, threading, time
 from pathlib import Path
 
-parser = argparse.ArgumentParser()
+parser = argparse.ArgumentParser(allow_abbrev=False)
 parser.add_argument("--mode", default="normal")
+parser.add_argument("--mcp-instance", default="")
 parser.add_argument("--datadir", required=True)
 parser.add_argument("--pidfile", default="")
 args, _ = parser.parse_known_args()
@@ -88,6 +89,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 port = server.server_address[1]
 mcp = Path(args.datadir) / "mcp"
+if args.mcp_instance:
+    mcp = mcp / ("instance-" + args.mcp_instance)
 mcp.mkdir(parents=True, exist_ok=True)
 pid = 1 if mode == "wrong_pid" else os.getpid()
 (mcp / "server.json").write_text(json.dumps({"url": "http://127.0.0.1:%d/mcp" % port, "token": "secret", "port": port,
@@ -240,6 +243,15 @@ class StartAndStop(unittest.TestCase):
                 listed = subprocess.run(["ps", "-o", "command=", "-p", str(stand.copy.pid)], capture_output=True, text=True).stdout
                 for part in ("--mcp", "--datadir " + str(stand.datadir), "--no-hub", "--extra"):
                     self.assertIn(part, listed)
+            stand.copy.stop(10, stand.copy.client)
+
+    def test_a_copy_with_a_name_has_its_own_server_json(self):
+        with Stand() as stand:
+            stand.copy.instance = "b"
+            client = stand.copy.start().wait_server(30)
+            self.assertEqual(client.call("app_state")["pid"], stand.copy.pid)
+            self.assertFalse((stand.datadir / "mcp" / "server.json").exists())
+            self.assertTrue((stand.datadir / "mcp" / "instance-b" / "server.json").exists())
             stand.copy.stop(10, stand.copy.client)
 
     def test_a_stale_server_json_is_removed_before_the_start(self):

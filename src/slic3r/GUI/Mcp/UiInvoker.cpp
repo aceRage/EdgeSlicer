@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,10 +102,13 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
             } else if (shared->generation && shared->generation() != generation) {
                 error   = "The UI was recreated (language change) before the call ran; it was not run, so it is safe to retry";
                 not_run = true;
-            } else if (guard == GuardClass::Mutate && g.modal) {
+            } else if (g.modal && (guard == GuardClass::Mutate || (g.starting && !runs_while_starting(tool, true)))) {
                 const nlohmann::json dialogs = shared->open_dialogs ? shared->open_dialogs() : g.dialogs;
                 error   = open_dialog_message(dialogs);
                 details = open_dialog_details(dialogs);
+            } else if (g.starting && !runs_while_starting(tool, g.modal)) {
+                error   = "EdgeSlicer is still opening the file it was started with: app_wait {for:\"ready\"} first";
+                details = {{"code", "starting"}};
             } else if (guard == GuardClass::Mutate && !shared->running_tools.empty())
                 error = "Busy: " + shared->running_tools.front() + " is still running; only inspection and dialog tools can run now";
         }
@@ -228,6 +232,13 @@ void UiInvoker::shutdown()
 bool UiInvoker::is_shutdown() const { return m_shared->stopped; }
 
 nlohmann::json UiInvoker::open_dialogs() const { return m_shared->open_dialogs ? m_shared->open_dialogs() : nlohmann::json::array(); }
+
+bool runs_while_starting(const std::string& command, bool modal)
+{
+    static const std::set<std::string> always{"app_state", "app_wait", "app_log", "window_list", "widget_list", "window_screenshot", "menu_list"};
+    static const std::set<std::string> in_dialog{"dialog_answer", "widget_click", "widget_set", "widget_key", "menu_choose"};
+    return always.count(command) != 0 || (modal && in_dialog.count(command) != 0);
+}
 
 std::string open_dialog_message(const nlohmann::json& dialogs)
 {

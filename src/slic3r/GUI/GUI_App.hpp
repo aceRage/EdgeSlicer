@@ -1007,8 +1007,9 @@ public:
     void                    mcp_frame_closing(bool recreate);
 
 private:
-    // Starts the runtime and opens the endpoint; called at the end of post_init() in agent test mode.
-    void                      mcp_start();
+    // Starts the runtime and opens the endpoint; called at the end of post_init() in agent test mode. `before_files`:
+    // called earlier, before post_init() opens the files of the command line; the call at the end then marks it ready.
+    void                      mcp_start(bool before_files = false);
     // Ends both for good; OnExit().
     void                      mcp_stop();
     Mcp::AutomationRuntimePtr m_automation;

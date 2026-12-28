@@ -250,6 +250,8 @@ json app_state(AutomationRuntime& runtime)
                {"mcp", endpoint != nullptr ? endpoint->describe() : json{{"serving", false}}},
                {"agent_test_mode", {{"on", AgentTestMode::enabled()}, {"refused", AgentTestMode::refused_count()}}},
                {"jobs", runtime.jobs().list()}};
+    if (runtime.starting())
+        state["starting"] = true;
     // The Bambu network plug-in as the app found it; agent test mode never loads it.
     state["network_plugin"] = {{"loaded", app.getAgent() != nullptr}};
     // The folder Help > Show Configuration Folder opens: the presets, the app configuration and the logs.
@@ -368,7 +370,8 @@ void register_app_tools(CommandCatalog& catalog)
     catalog.add(inspect_tool(
         "app_state", L("Get app state"),
         "Snapshot of EdgeSlicer. Call it first and whenever you are unsure what the app is doing. The app: version, "
-        "platform, whether it is ready, the main window (title, size, maximized, minimized, shown), the MCP endpoint (mcp), "
+        "platform, whether it is ready (`starting`: it still opens the file it was started with; a dialog listed then is what it "
+        "waits for), the main window (title, size, maximized, minimized, shown), the MCP endpoint (mcp), "
         "`agent_test_mode` (on, and `refused`: how many operations it has refused since start: sends, printer control, "
         "requests to other hosts, discovery, program launches), `network_plugin` (loaded: never in agent test mode) and "
         "`config_folder` (presets, app configuration and logs). The project: current tab (index and title), name, path "
@@ -391,7 +394,8 @@ void register_app_tools(CommandCatalog& catalog)
 
     NativeCommand wait = inspect_tool(
         "app_wait", L("Wait for a condition"),
-        "Block until a condition holds or `timeout_s` passes (max 50). `for: \"ready\"` (startup finished), \"idle\" (no dialog, "
+        "Block until a condition holds or `timeout_s` passes (max 50). `for: \"ready\"` (startup finished; when it never is, "
+        "app_state may list a dialog the file it was started with opened), \"idle\" (no dialog, "
         "no running job, nothing slicing or arranging), \"dialog\" / \"no_dialog\", or \"job\" with a job id an earlier call "
         "returned, whose result is then the reply. On timeout the reply is `{satisfied: false}`, or for a job "
         "`{status: \"running\", job, note}`: call it again.",
