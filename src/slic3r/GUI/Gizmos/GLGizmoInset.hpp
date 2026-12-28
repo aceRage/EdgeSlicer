@@ -3,10 +3,16 @@
 
 #include "GLGizmoPainterBase.hpp"
 
+#include "libslic3r/PaintedInsetGhost.hpp"
+#include "libslic3r/Point.hpp"
+#include "slic3r/GUI/GLModel.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
+#include <array>
+#include <cstddef>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace Slic3r::GUI {
 
@@ -49,6 +55,15 @@ private:
     void render_settings(ModelObject &mo, float input_left, float input_width, float tooltip_width);
     void set_object_option(ModelObject &mo, const std::string &key, ConfigOption *value, bool undo_step);
     void store_depth(ModelObject &mo, bool undo_step);
+    void render_seal(ModelObject &mo, float tooltip_width);
+    // The depth pockets in flat tops are cut with: whole layers, where all layers are as high.
+    double level_depth(const ModelObject &mo, double depth) const;
+
+    // "Show result": the paint moved into the part, drawn in place of the painted surface.
+    // Brings the ghost up to date. False when the paint is to be shown as it is.
+    bool update_ghost();
+    void render_ghost();
+    void render_ghost_cut();
 
     void             on_opening() override {}
     void             on_shutdown() override;
@@ -61,6 +76,24 @@ private:
     // The depth field; while it is edited it is not read back from the object, so "0." can be typed on the way to "0.4".
     float m_depth        = 0.6f;
     bool  m_depth_edited = false;
+
+    bool  m_show_result  = true;
+
+    struct GhostView
+    {
+        PaintedInset::Ghost      ghost;
+        GLModel                  model;
+        // What it was made from.
+        std::vector<size_t>      revisions; // of the paint, one per part
+        std::vector<Transform3d> trafos;
+        std::array<double, 2>    depths{ -1., -1. }; // in flat tops, elsewhere
+        double                   build_ms{ 0. };     // the last time it was made anew
+        // The pockets on the section plane.
+        GLModel                  cut;
+        std::array<double, 4>    cut_plane{ 0., 0., 0., 0. };
+        bool                     cut_known{ false };
+    };
+    GhostView m_ghost;
 };
 
 } // namespace Slic3r::GUI

@@ -12,8 +12,35 @@
 #include <functional>
 #include <vector>
 
+struct indexed_triangle_set;
+
 namespace Slic3r {
 namespace PaintedInset {
+
+// How a painted face lies on the plate: a top (level to within half a degree), an underside, or anything between them.
+enum class Facing { Level, Slope, Underside };
+
+// The triangles of a model as they stand on the plate. Paint is told by the triangle it lies on: the painted ones can be too small.
+class PaintedSurface
+{
+public:
+    struct Face
+    {
+        Vec3d  normal{ Vec3d::Zero() }; // unit length, zero for a triangle without an area
+        Facing facing{ Facing::Slope };
+    };
+
+    PaintedSurface(const indexed_triangle_set &its, const Transform3d &trafo);
+    // Worked out at the first call.
+    const Face &face(int triangle);
+
+private:
+    const indexed_triangle_set &m_its;
+    const Transform3d           m_trafo;
+    const double                m_sign; // mirrored parts turn the triangles over
+    std::vector<Face>           m_faces;
+    std::vector<char>           m_known;
+};
 
 // A painted triangle, in mm.
 struct SweepFace

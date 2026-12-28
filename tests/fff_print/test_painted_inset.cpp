@@ -10,7 +10,9 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintedInset.hpp"
+#include "libslic3r/PaintedInsetGhost.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ResinWells.hpp"
 #include "libslic3r/Surface.hpp"
 #include "libslic3r/Tesselate.hpp"
@@ -1883,6 +1885,55 @@ TEST_CASE("Painted inset: supports are built for a pocket in a side", "[PaintedI
         CHECK(pi_mm2(diff_ex(pi_outline(plain.layer(i)), pi_outline(s.layer(i)))) < 0.01);
     }
     CHECK_FALSE(s.object().support_layers().empty());
+}
+
+TEST_CASE("Painted inset: pockets that seal for resin cannot close are told", "[PaintedInset][PaintedInsetSlope]")
+{
+    const auto paint = [](Model &m) {
+        // One in the top, one in a side, one that goes over the edge between them.
+        pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &p) {
+            return (p.z() > 9.99 && std::hypot(p.x() - 6., p.y() - 10.) < 3.) || (p.y() < 0.01 && std::hypot(p.x() - 6., p.z() - 5.) < 2.) ||
+                (((p.z() > 9.99 && p.y() < 5.) || (p.y() < 0.01 && p.z() > 6.)) && std::abs(p.x() - 20.) < 3.);
+        }, 0.05f, 0.5f);
+    };
+    const auto notice = [&paint](const char *wells, bool on_object) {
+        auto config = pi_config(0.6);
+        if (!on_object)
+            config.set_deserialize_strict("resin_well_mode", wells);
+        PiSliced s(config, {pi_box(0, 0, 0, 30, 20, 10)}, [&](Model &m) {
+            paint(m);
+            if (on_object)
+                m.objects.front()->config.set_key_value("resin_well_mode", new ConfigOptionEnum<ResinWellMode>(std::string(wells) == "seal" ? ResinWellMode::Seal : ResinWellMode::Off));
+        });
+        s.process();
+        CHECK(s.object().painted_insets().made == 3);
+        return pi_notice(s.object());
+    };
+    CHECK(notice("off", true).empty());
+    CHECK(notice("seal", true) == "Painted insets: 3 made, 2 not sealed for resin (on a slope or side).");
+    CHECK(notice("seal", false) == "Painted insets: 3 made, 2 not sealed for resin (on a slope or side).");
+}
+
+TEST_CASE("Painted inset: the sketch in the Inset tool matches the slices", "[PaintedInset][PaintedInsetSlope][InsetGhost]")
+{
+    const double degrees = GENERATE(20., 45., 70.);
+    CAPTURE(degrees);
+    const auto paint = pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.z() > 0.1; });
+    PiPair     s(pi_config(0.6), {pi_wedge(degrees)}, paint);
+    const ModelVolume &v = *s.painted.model.objects.front()->volumes.front();
+    TriangleSelector   selector(v.mesh());
+    selector.deserialize(v.inset_facets.get_data(), false);
+    PaintedInset::Ghost ghost;
+    ghost.add(selector, v.mesh().its, s.painted.object().trafo_centered() * v.get_matrix());
+    ghost.set_depth(0.6, 0.6);
+    for (int i = 22; i < s.count(); i += 3) {
+        CAPTURE(i);
+        Transform3d level = Transform3d::Identity();
+        level.pretranslate(Vec3d(0., 0., -s.plain.layer(i).slice_z));
+        const ExPolygons sketch = union_ex(ghost.section(level)), cut = s.cut(i);
+        CHECK(pi_mm2(diff_ex(sketch, cut)) < 0.05 * pi_mm2(cut) + 0.5);
+        CHECK(pi_mm2(diff_ex(cut, sketch)) < 0.05 * pi_mm2(cut) + 0.5);
+    }
 }
 
 // How long the step takes on paint as fine as the brush leaves it: [PaintedInsetSpeed], run by hand.

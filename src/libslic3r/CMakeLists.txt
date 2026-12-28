@@ -642,6 +642,8 @@ set(lisbslic3r_sources
     FineDetail.hpp
     PaintedInset.cpp
     PaintedInset.hpp
+    PaintedInsetGhost.cpp
+    PaintedInsetGhost.hpp
     PaintedInsetSweep.cpp
     PaintedInsetSweep.hpp
     LayerCuts.hpp

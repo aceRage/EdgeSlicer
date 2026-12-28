@@ -30,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <utility>
 
 namespace Slic3r {
@@ -59,7 +60,7 @@ std::string PaintedInsetSummary::notice() const
     if (vase)
         return _u8L("Spiral vase: painted insets are not made.");
     std::string out;
-    if (left_out() > 0 || shallower > 0 || trimmed > 0) {
+    if (left_out() > 0 || shallower > 0 || trimmed > 0 || unsealed > 0) {
         // TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
         out = Slic3r::format(_u8L("Painted insets: %1% made"), made);
         if (shallower > 0) {
@@ -71,6 +72,9 @@ std::string PaintedInsetSummary::notice() const
         if (trimmed > 0)
             // TRN %1% is a count of painted areas.
             out += ", " + Slic3r::format(_u8L("%1% cut only where the part is thick enough"), trimmed);
+        if (unsealed > 0)
+            // TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+            out += ", " + Slic3r::format(_u8L("%1% not sealed for resin (on a slope or side)"), unsealed);
         if (left_out() > 0)
             // TRN %1% is a count of painted areas, %2% the reasons with their counts.
             out += ", " + Slic3r::format(_u8L("%1% left out (%2%)"), left_out(), reasons());
@@ -210,8 +214,6 @@ struct UnionFind
 
 } // namespace
 
-enum class Facing { Level, Slope, Underside };
-
 // One connected painted area of one part, all of it facing the same way.
 struct Patch
 {
@@ -247,19 +249,16 @@ Polygons seen_from_above(const std::vector<SweepFace> &faces)
 // The painted areas of the object, in its print coordinates.
 std::vector<Patch> collect_patches(const PrintObject &object, const std::function<void()> &cancel)
 {
-    // As for the resin wells: a top that rises by less than half a degree is level.
-    static const double level_z = std::cos(Geometry::deg2rad(0.5));
-
     std::vector<Patch> out;
     int                first_id = 0; // of the corners of this volume and slot
     for (const ModelVolume *volume : object.model_object()->volumes) {
         if (!volume->is_model_part() || !volume->is_inset_painted() || volume->mesh().empty())
             continue;
         const Transform3d           trafo = object.trafo_centered() * volume->get_matrix();
-        const double                sign  = trafo.linear().determinant() < 0. ? -1. : 1.;
         const indexed_triangle_set &its   = volume->mesh().its;
         TriangleSelector            selector(volume->mesh());
         selector.deserialize(volume->inset_facets.get_data(), false);
+        PaintedSurface              surface(its, trafo);
         for (int slot = 1; slot <= MAX_SLOTS; ++slot) {
             cancel();
             if (!volume->inset_facets.has_facets(*volume, EnforcerBlockerType(slot)))
@@ -269,39 +268,13 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
             if (painted.indices.empty())
                 continue;
             const std::vector<stl_vertex> sliced = transform_mesh_vertices_for_slicing(painted, trafo);
-            // Which way a painted triangle faces is read from the model's triangle it lies on: the small ones are too small for it.
-            struct Source
-            {
-                Vec3d  normal{ Vec3d::Zero() }; // zero for a triangle without an area
-                Facing facing{ Facing::Slope };
-                bool   known{ false };
-            };
-            std::vector<Source> sources(its.indices.size());
-            const auto          source_of = [&](int face) -> const Source & {
-                Source &s = sources[size_t(face)];
-                if (!s.known) {
-                    Vec3d v[3];
-                    for (int k = 0; k < 3; ++k)
-                        v[k] = trafo * its.vertices[its.indices[size_t(face)][k]].cast<double>();
-                    const Vec3d  normal = sign * (v[1] - v[0]).cross(v[2] - v[0]);
-                    const double length = normal.norm();
-                    if (length > 0.)
-                        s.normal = normal / length;
-                    s.facing = length > 0. && normal.z() >= level_z * length            ? Facing::Level :
-                               length > 0. && normal.z() < UNDERSIDE_NORMAL_Z * length ? Facing::Underside :
-                                                                                         Facing::Slope;
-                    s.known  = true;
-                }
-                return s;
-            };
-
             // Patches: painted triangles that share a corner and face the same way. Strokes: the same, however they face.
             const int  num_vertices = int(painted.vertices.size());
             UnionFind  same_facing(size_t(num_vertices) * 3), touching(size_t(num_vertices) * 2);
             const auto node        = [num_vertices](int vertex, Facing f) { return vertex + num_vertices * int(f); };
             const auto stroke_node = [num_vertices](int vertex, Facing f) { return vertex + (f == Facing::Underside ? num_vertices : 0); };
             for (size_t t = 0; t < painted.indices.size(); ++t) {
-                const Facing f = source_of(source[t]).facing;
+                const Facing f = surface.face(source[t]).facing;
                 for (int k = 1; k < 3; ++k) {
                     same_facing.unite(node(painted.indices[t][0], f), node(painted.indices[t][k], f));
                     touching.unite(stroke_node(painted.indices[t][0], f), stroke_node(painted.indices[t][k], f));
@@ -310,7 +283,7 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
             std::map<int, size_t> patch_of;
             for (size_t t = 0; t < painted.indices.size(); ++t) {
                 const stl_triangle_vertex_indices &face = painted.indices[t];
-                const Source                      &s    = source_of(source[t]);
+                const PaintedSurface::Face        &s    = surface.face(source[t]);
                 const auto [it, added]                  = patch_of.emplace(same_facing.find(node(face[0], s.facing)), out.size());
                 if (added) {
                     out.emplace_back();
@@ -1521,10 +1494,14 @@ void PrintObject::make_painted_insets()
 
     // One stroke of the brush counts once, also where it goes over an edge.
     std::map<int, std::vector<Outcome>> strokes;
+    // The strokes with a pocket on a slope or side. The resin wells only close the ones in level tops.
+    std::set<int>                       open_ones;
     for (size_t p = 0; p < patches.size(); ++p)
-        if (patches[p].facing != Facing::Underside)
+        if (patches[p].facing != Facing::Underside) {
             strokes[patches[p].stroke].push_back(cutter.outcomes[p]);
-        else if (!patches[p].speck)
+            if (patches[p].facing == Facing::Slope && !patches[p].speck && cutter.outcomes[p].made)
+                open_ones.insert(patches[p].stroke);
+        } else if (!patches[p].speck)
             ++m_painted_insets.underside;
     for (const auto &[stroke, parts] : strokes) {
         const Outcome outcome = joined(parts);
@@ -1543,6 +1520,13 @@ void PrintObject::make_painted_insets()
         else if (outcome.reason == Outcome::Reason::TooThin)
             ++m_painted_insets.too_thin;
     }
+
+    // The mode of the object itself, as in make_resin_wells().
+    ResinWellMode wells = m_print->default_region_config().resin_well_mode.value;
+    if (const ConfigOption *opt = this->model_object()->config.option("resin_well_mode"))
+        wells = ResinWellMode(opt->getInt());
+    if (wells != ResinWellMode::Off)
+        m_painted_insets.unsealed = int(open_ones.size());
 
     // Change the slices.
     std::vector<Polygons> &cuts        = cutter.cuts;
