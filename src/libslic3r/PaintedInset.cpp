@@ -58,8 +58,8 @@ std::string PaintedInsetSummary::notice() const
         // TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
         out = Slic3r::format(_u8L("Painted insets: %1% made"), made);
         if (shallower > 0) {
-            const std::string low  = float_to_string_decimal_point(shallow_min, 2);
-            const std::string high = float_to_string_decimal_point(shallow_max, 2);
+            const std::string low  = PaintedInset::mm_text(shallow_min);
+            const std::string high = PaintedInset::mm_text(shallow_max);
             // TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
             out += ", " + Slic3r::format(_u8L("%1% shallower (%2% mm)"), shallower, low == high ? low : low + "-" + high);
         }
@@ -87,6 +87,8 @@ std::string PaintedInsetSummary::notice() const
 }
 
 namespace PaintedInset {
+
+std::string mm_text(double mm) { return float_to_string_decimal_point(std::round(mm * 100.) / 100.); }
 
 double depth_of_slot(const PrintObjectConfig &config, int slot)
 {

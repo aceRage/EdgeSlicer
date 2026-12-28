@@ -70,6 +70,9 @@ Depth  round_depth(double depth, double layer_height);
 // The same for layers of different heights, given from the painted top downwards: the nearest total.
 Depth  round_depth(double depth, const std::vector<double> &heights_down);
 
+// "0.4", "0.64": at most two decimals, for the texts people read.
+std::string mm_text(double mm);
+
 } // namespace PaintedInset
 } // namespace Slic3r
 

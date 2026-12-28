@@ -227,7 +227,9 @@ TEST_CASE("Inset paint: only inset painted is painting too", "[InsetPaint]")
     CHECK(v.is_any_painted());
     CHECK(RepairPaint::Saved(v).has_painting());
     REQUIRE(v.save_painting().has_value());
-    const auto   saved  = v.save_painting();
+    auto         saved  = v.save_painting();
+    // restore_painting() looks the new mesh up in the frame it had before it was centred.
+    saved->mesh.translate(v.mesh().get_init_shift().cast<float>());
     const double before = ip_area(v, v.inset_facets);
     v.restore_painting(saved);
     CHECK_THAT(ip_area(v, v.inset_facets), Catch::WithinRel(before, 0.05));

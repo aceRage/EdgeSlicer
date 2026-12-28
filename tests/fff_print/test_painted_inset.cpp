@@ -245,7 +245,8 @@ TEST_CASE("Painted inset: a disc on a plate is a pocket with straight walls", "[
         for (int k = 0; k < 256; ++k)
             circle.points.emplace_back(Point::new_scale(15. + 6. * std::cos(2. * PI * k / 256.), 10. + 6. * std::sin(2. * PI * k / 256.)));
         circle.translate(-s.object().center_offset());
-        CHECK(diff_ex(missing, offset(circle, scaled<float>(0.06))).empty());
+        // The brush paints whole small triangles, some of them reach over its edge.
+        CHECK(diff_ex(missing, offset(circle, scaled<float>(0.15))).empty());
         CHECK(diff_ex(offset_ex(ExPolygon(circle), -scaled<float>(0.08)), missing).empty());
     }
     // The floor is a top surface.
@@ -340,7 +341,9 @@ TEST_CASE("Painted inset: the wall at the edge", "[PaintedInset]")
             PiSliced s(pi_config(), {plate}, [strip](Model &m) {
                 ModelVolume &v = *m.objects.front()->volumes.front();
                 TriangleSelector selector(v.mesh(), 0.02f);
-                selector.resample([strip](const Vec3f &p) {
+                const Transform3f to_object = v.get_matrix().cast<float>();
+                selector.resample([strip, to_object](const Vec3f &local) {
+                    const Vec3f                    p = to_object * local;
                     TriangleSelector::SampledState state;
                     state.state = p.z() > 2.99f && p.x() > strip ? EnforcerBlockerType::INSET : EnforcerBlockerType::NONE;
                     return state;
@@ -412,7 +415,9 @@ TEST_CASE("Painted inset: paint narrower than a line", "[PaintedInset]")
     PiSliced s(pi_config(), {pi_plate()}, [](Model &m) {
         ModelVolume     &v = *m.objects.front()->volumes.front();
         TriangleSelector selector(v.mesh(), 0.02f);
-        selector.resample([](const Vec3f &p) {
+        const Transform3f to_object = v.get_matrix().cast<float>();
+        selector.resample([to_object](const Vec3f &local) {
+            const Vec3f                    p = to_object * local;
             TriangleSelector::SampledState state;
             const auto in = [&p](float x, float w) { return p.x() > x && p.x() < x + w; };
             state.state   = p.z() > 2.99f && p.y() > 5.f && p.y() < 15.f && (in(5.f, 0.15f) || in(10.f, 0.3f) || in(15.f, 0.6f)) ?

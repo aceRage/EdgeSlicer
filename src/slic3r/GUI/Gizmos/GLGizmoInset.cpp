@@ -1,6 +1,5 @@
 #include "GLGizmoInset.hpp"
 
-#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintedInset.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -190,7 +189,7 @@ void GLGizmoInset::render_settings(ModelObject &mo, float input_left, float inpu
         if (printed.layers > 0 && std::abs(printed.mm - asked) > 0.005)
             // TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
             m_imgui->text(format_wxstr(_L_PLURAL("Prints %1% mm deep (%2% layer)", "Prints %1% mm deep (%2% layers)", printed.layers),
-                                       float_to_string_decimal_point(printed.mm, 2), printed.layers));
+                                       PaintedInset::mm_text(printed.mm), printed.layers));
     }
 
     const ConfigOptionDef *wall_def  = print_config_def.get("inset_edge_wall");
