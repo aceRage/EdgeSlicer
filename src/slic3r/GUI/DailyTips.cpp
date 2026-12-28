@@ -24,6 +24,7 @@ public:
     void update_data(const DailyTipsData& data);
     void render(const ImVec2& pos, const ImVec2& size) const;
     bool has_image() const;
+    const std::string& main_text() const { return m_data.main_text; }
     void on_change_color_mode(bool is_dark);
     void set_fade_opacity(float opacity);
 
@@ -357,6 +358,17 @@ void DailyTipsPanel::collapse()
 bool DailyTipsPanel::is_expanded()
 {
     return m_is_expanded;
+}
+
+std::optional<DailyTipsPanel::Shown> DailyTipsPanel::shown() const
+{
+    if (!m_first_enter)
+        return std::nullopt;
+    if (m_can_expand && !m_is_expanded)
+        return Shown{{}, 0, 0, true};
+    // The page as render_controller_buttons() counts it.
+    HintDatabase& hints = HintDatabase::get_instance();
+    return Shown{m_dailytips_renderer->main_text(), hints.get_index() + 1, hints.get_count(), false};
 }
 
 void DailyTipsPanel::on_change_color_mode(bool is_dark)

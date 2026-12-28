@@ -964,6 +964,8 @@ SearchObjectDialog::SearchObjectDialog(GUI::ObjectList* object_list, wxWindow* p
     search_line->Bind(wxEVT_LEFT_UP, &SearchObjectDialog::OnLeftUpInTextCtrl, this);
     search_line2 = search_line->GetTextCtrl();
     close_on_escape(this, [this] { Die(); });
+    if (AgentTestMode::enabled())
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { Die(); });
 
 
     // scroll window
@@ -1041,6 +1043,11 @@ void SearchObjectDialog::Dismiss()
         PopupWindow::Dismiss();
         return;
     }
+    // Edge (mcp gaps 22): agent test mode: as in SearchDialog::Dismiss(), neither the focus nor the real pointer is in a
+    // copy on a hidden desktop. A picked row, Esc, a close (window_set) or another tab ends the list. It stays when the Process panel goes
+    // back to Global, which hides the field and which a person's click would have closed it for.
+    if (AgentTestMode::enabled() && search_line->IsShownOnScreen())
+        return;
     auto pos = wxGetMousePosition();
     auto focus_window = wxWindow::FindFocus();
     if (!focus_window)
