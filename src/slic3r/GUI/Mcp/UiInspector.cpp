@@ -2561,6 +2561,57 @@ json UiInspector::take_focus(const std::string& ref, const std::shared_ptr<SentI
     return reply;
 }
 
+json UiInspector::press_then_release(const std::string& ref, const std::shared_ptr<SentInput>& sent)
+{
+    const UiTarget& t = input_target(ref);
+    wxWindow* const w = t.kind == UiTarget::Kind::Window && t.page < 0 ? usable_window(t) : nullptr;
+    if (dynamic_cast<::Button*>(w) == nullptr && dynamic_cast<::SideButton*>(w) == nullptr)
+        throw ToolFailure("Only a button of the app's own kind is pressed and released apart; button left clicks the others",
+                          {{"code", "unsupported"}});
+
+    const bool scrolled = bring_into_view(w);
+    json       reply{{"clicked", label_of(w)}, {"kind", kind_of(w)}};
+    if (scrolled)
+        reply["scrolled"] = true;
+    const wxWeakRef<wxWindow> weak(w);
+    const auto                send = [](wxWindow* x, wxEventType type) {
+        const wxSize size = x->GetSize();
+        wxMouseEvent event(type);
+        event.SetEventObject(x);
+        event.SetId(x->GetId());
+        event.m_x        = size.x / 2;
+        event.m_y        = size.y / 2;
+        event.m_leftDown = type == wxEVT_LEFT_DOWN;
+        x->GetEventHandler()->ProcessEvent(event);
+    };
+    wxGetApp().CallAfter([this, weak, send, sent] {
+        wxWindow* const still = weak.get();
+        if (m_modals.held() || !still_usable(still) || (m_modals.top() != nullptr && owning_window(still) != m_modals.top())) {
+            sent->result["stopped"] = "the button changed or a dialog opened before the press";
+            sent->done              = true;
+            return;
+        }
+        const std::uint64_t before = m_modals.opened();
+        sent->result["pressed"]    = true;
+        // The release is queued after the press, so what the press queued (show_error() opens its box so) comes first.
+        send(still, wxEVT_LEFT_DOWN);
+        wxGetApp().CallAfter([this, weak, send, sent, before] {
+            const Finished  finished{*sent};
+            wxWindow* const now = weak.get();
+            // A dialog or menu that came up meanwhile took the release, as it does from a real mouse.
+            const bool taken         = m_modals.opened() != before;
+            sent->result["released"] = now != nullptr && !taken;
+            if (now == nullptr)
+                return;
+            if (!taken)
+                send(now, wxEVT_LEFT_UP);
+            else if (now->HasCapture())
+                now->ReleaseMouse();
+        });
+    });
+    return reply;
+}
+
 // ---- set a value ------------------------------------------------------------------------------
 
 namespace {
