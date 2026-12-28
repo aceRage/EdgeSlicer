@@ -26,8 +26,6 @@
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/Point.hpp"
 
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include "test_data.hpp"
 
 using namespace Slic3r;
