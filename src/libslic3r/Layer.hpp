@@ -120,7 +120,7 @@ public:
     // manual_offset is scaled.
     void    auto_circle_compensation(SurfaceCollection &slices, const PrintConfig &print_config, float manual_offset = 0.f);
     // Edge: unowned_area is the part of the layer that is in no region's fill area and under no wall, see
-    // PrintObject::process_external_surfaces(). Empty where at most one region has slices.
+    // PrintObject::process_external_surfaces(). Empty in an object of a single region.
     void    process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered, const ExPolygons &unowned_area);
     double  infill_area_threshold() const;
     // Trim surfaces by trimming polygons. Used by the elephant foot compensation at the 1st layer.

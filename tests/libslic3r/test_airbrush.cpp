@@ -1401,10 +1401,10 @@ TEST_CASE("Airbrush P1: painted top islands too small to print never punch holes
 
 namespace {
 
-// Rounded blobs of Extruder2 on the top of a 30 x 30 slab. Their outlines leave thin slivers between
-// the two colours' fills that belong to no region's fill area; only the closing of a neighbouring
-// top surface covers them.
-void paint_blobs(ModelVolume &vol, double scale, double phase)
+// Extruder2 on the top of a 30 x 30 slab where painted() says so, 2 mm away from its edge. The outlines leave
+// thin slivers between the two colours' fills that belong to no region's fill area; only the closing of a
+// neighbouring top surface covers them.
+template<typename Painted> void paint_slab_top(ModelVolume &vol, const Painted &painted)
 {
     const indexed_triangle_set &its   = vol.mesh().its;
     const int                   depth = 3;   // 1 mm grid -> 0.125 mm leaves
@@ -1420,12 +1420,16 @@ void paint_blobs(ModelVolume &vol, double scale, double phase)
         for (size_t l = 0; l < per; ++l) {
             const Vec3f  c = leaves[l].centroid() - o;
             const double x = c.x(), y = c.y();
-            if (x > 2. && y > 2. && x < 28. && y < 28. &&
-                std::sin(1.3 * scale * x + phase) * std::cos(1.1 * scale * y) + 0.5 * std::sin(scale * (0.7 * x + 1.9 * y)) > 0.1)
+            if (x > 2. && y > 2. && x < 28. && y < 28. && painted(x, y))
                 states[t * per + l] = 2;
         }
     }
     vol.mmu_segmentation_facets.set_data(image_fill_encode(its.indices.size(), depth, states));
+}
+
+bool painted_blobs(double x, double y, double scale, double phase)
+{
+    return std::sin(1.3 * scale * x + phase) * std::cos(1.1 * scale * y) + 0.5 * std::sin(scale * (0.7 * x + 1.9 * y)) > 0.1;
 }
 
 // Area (mm2) of the gaps between the fills of a layer, narrow enough for the closing in
@@ -1451,7 +1455,7 @@ double narrow_gaps_between_fills(const Layer &layer)
 
 TEST_CASE("Painted colours on a top surface leave no unfilled slivers between them", "[Airbrush][MMSegmentation][edge1471]")
 {
-    const auto [scale, phase] = GENERATE(table<double, double>({ { 1., 0. }, { 0.7, 0.4 } }));
+    const std::string scene = GENERATE(as<std::string>{}, "small blobs", "large blobs", "stripes");
     const bool arachne = GENERATE(false, true);
     Model        model;
     ModelObject *obj = model.add_object();
@@ -1459,7 +1463,10 @@ TEST_CASE("Painted colours on a top surface leave no unfilled slivers between th
     ModelVolume *vol = obj->add_volume(TriangleMesh(grid_box(30, 30, 3, 1)));
     obj->add_instance();
     obj->ensure_on_bed();
-    paint_blobs(*vol, scale, phase);
+    paint_slab_top(*vol, [&scene](double x, double y) {
+        return scene == "stripes" ? std::fmod(x + 0.6 * y, 4.) < 2. :
+               scene == "small blobs" ? painted_blobs(x, y, 1., 0.) : painted_blobs(x, y, 0.7, 0.4);
+    });
     DynamicPrintConfig config = speck_config(arachne ? PerimeterGeneratorType::Arachne : PerimeterGeneratorType::Classic);
     config.set_deserialize_strict({ { "layer_height", 0.12 }, { "wall_loops", 3 }, { "top_shell_layers", 5 }, { "top_shell_thickness", 1. },
                                     { "only_one_wall_top", true }, { "paint_depth_mode", "walls" }, { "sparse_infill_density", "15%" },
@@ -1491,8 +1498,8 @@ TEST_CASE("Painted colours on a top surface leave no unfilled slivers between th
         }
     }
     // Slivers are only possible where two colours share a layer.
-    REQUIRE(painted_layers > 0);
-    INFO((arachne ? "Arachne" : "classic") << " walls, blob scale " << scale << ": " << total << " mm2 of narrow gaps, worst layer " << worst_layer << " with " << worst);
+    CHECK(painted_layers > 0);
+    INFO((arachne ? "Arachne" : "classic") << " walls, " << scene << ": " << total << " mm2 of narrow gaps, worst layer " << worst_layer << " with " << worst);
     // Up to 0.02 mm2 with the slivers covered, 0.12 - 0.38 mm2 with the closing clipped to each region's own fill area.
     CHECK(total < 0.05);
     // Covering them must not cut specks along the walls. The smallest real piece of a top is 0.07 mm2.

@@ -3714,22 +3714,19 @@ void PrintObject::process_external_surfaces()
 	    BOOST_LOG_TRIVIAL(debug) << "Collecting surfaces covered with extrusions in parallel - end";
 	}
 
-    // Edge: the area of each layer shared by several regions that is in no region's fill area and under no wall.
+    // Edge: in an object of several regions, the area of each layer that is in no region's fill area and under no wall.
     // Taken once per layer before any region is processed. It is built from the walls and the fill areas, which
     // make_perimeters() finished and nothing below writes, so the result does not depend on the order of the regions.
     std::vector<ExPolygons> unowned_areas(m_layers.size());
     if (this->num_printing_regions() > 1) {
         tbb::parallel_for(size_t(0), m_layers.size(), [this, &unowned_areas](size_t layer_idx) {
             m_print->throw_if_canceled();
-            const Layer &layer        = *m_layers[layer_idx];
-            size_t       num_active   = 0;
-            bool         has_external = false;
-            for (const LayerRegion *layerm : layer.regions()) {
-                num_active += ! layerm->slices.empty();
-                has_external = has_external || std::any_of(layerm->fill_surfaces.surfaces.begin(), layerm->fill_surfaces.surfaces.end(),
-                                                           [](const Surface &surface) { return surface.is_external(); });
-            }
-            if (num_active < 2 || ! has_external)
+            const Layer &layer = *m_layers[layer_idx];
+            // Only external surfaces are expanded and closed.
+            if (std::none_of(layer.regions().begin(), layer.regions().end(), [](const LayerRegion *layerm) {
+                    return std::any_of(layerm->fill_surfaces.surfaces.begin(), layerm->fill_surfaces.surfaces.end(),
+                                       [](const Surface &surface) { return surface.is_external(); });
+                }))
                 return;
             Polygons occupied;
             for (const LayerRegion *layerm : layer.regions()) {

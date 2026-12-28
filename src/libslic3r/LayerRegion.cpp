@@ -743,7 +743,7 @@ Surfaces expand_merge_surfaces(
     std::vector<ExpansionZone>& expansion_zones,
     const float closing_radius,
     const ExPolygons& fill_boundaries,
-    const bool drop_closing_specks,
+    const bool drop_specks,
     const double bridge_angle = -1
 )
 {
@@ -772,17 +772,16 @@ Surfaces expand_merge_surfaces(
     // look for narrow_ensure_vertical_wall_thickness_region_radius filter.
     // ORCA: the closing must not fuse the fills on both sides of a wall, nor reach into a neighbouring region.
     // The classified surfaces themselves are never clipped: joining them back leaves no cracks at region boundaries.
-    ExPolygons merged = union_ex(src, intersection_ex(closing_ex(expanded, closing_radius), fill_boundaries));
+    expanded = union_ex(src, intersection_ex(closing_ex(expanded, closing_radius), fill_boundaries));
     // Edge: along the walls the area outside of all the fills (see the caller) is cut into specks of rounding size.
-    // Drop the pieces smaller than the gaps the closing bridges that consist mostly of what the closing added.
-    if (drop_closing_specks) {
+    // Drop the pieces smaller than the gaps the closing bridges that hold next to nothing of a classified surface.
+    if (drop_specks) {
         const double max_speck_area = 4. * double(closing_radius) * double(closing_radius);
-        merged.erase(std::remove_if(merged.begin(), merged.end(), [&expanded, max_speck_area](const ExPolygon &piece) {
+        expanded.erase(std::remove_if(expanded.begin(), expanded.end(), [&src, max_speck_area](const ExPolygon &piece) {
             const double piece_area = piece.area();
-            return piece_area < max_speck_area && area(intersection_ex(ExPolygons{ piece }, expanded)) < 0.5 * piece_area;
-        }), merged.end());
+            return piece_area < max_speck_area && area(intersection_ex(ExPolygons{ piece }, src)) < 0.5 * piece_area;
+        }), expanded.end());
     }
-    expanded = std::move(merged);
     // Trim the zones by the expanded expolygons. ORCA: all of them, the closing reaches into zones not expanded into.
     for (ExpansionZone& expansion_zone : expansion_zones)
         expansion_zone.expolygons = diff_ex(expansion_zone.expolygons, expanded);
