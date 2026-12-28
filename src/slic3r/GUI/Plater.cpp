@@ -27832,8 +27832,11 @@ static void warn_live_brim_fins_dropped(NotificationManager *notifications, cons
 // Painted insets are made by the slicer, so no other program and no mesh has them (tests/design_painted_inset.md, section 6).
 static void warn_painted_insets_left_out(NotificationManager *notifications, bool painted)
 {
-    if (painted && notifications != nullptr)
-        notifications->push_plater_warning_notification(_u8L("Painted insets are not part of this file."));
+    if (painted && notifications != nullptr) {
+        // Not a plater warning: one the user closed would never show again.
+        notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                         _u8L("Painted insets are not part of this file."));
+    }
 }
 
 void Plater::export_bambu_3mf()

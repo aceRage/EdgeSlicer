@@ -77,12 +77,13 @@ void pi_paint(ModelVolume &volume, const FaceAt &where, FacetsAnnotation ModelVo
     (volume.*layer).set(selector);
 }
 
-// A round brush stroke on the top at `z`, as fine as the tool's brush.
-void pi_disc(ModelVolume &volume, const Vec3d &centre, float radius, FacetsAnnotation ModelVolume::*layer = &ModelVolume::inset_facets,
-             EnforcerBlockerType state = EnforcerBlockerType::INSET)
+// A round brush, held still or drawn along to `to`, as fine as the tool's brush.
+void pi_stroke(ModelVolume &volume, const Vec3d &centre, const Vec3d &to, float radius, EnforcerBlockerType state,
+               FacetsAnnotation ModelVolume::*layer = &ModelVolume::inset_facets)
 {
     const indexed_triangle_set &its = volume.mesh().its;
     const Vec3f                 p   = (volume.get_matrix().inverse() * centre).cast<float>();
+    const Vec3f                 q   = (volume.get_matrix().inverse() * to).cast<float>();
     int                         facet = -1;
     for (int f = 0; f < int(its.indices.size()) && facet < 0; ++f) {
         const Vec3f a = its.vertices[its.indices[f](0)], b = its.vertices[its.indices[f](1)], c = its.vertices[its.indices[f](2)];
@@ -95,11 +96,21 @@ void pi_disc(ModelVolume &volume, const Vec3d &centre, float radius, FacetsAnnot
     REQUIRE(facet >= 0);
     TriangleSelector selector(volume.mesh(), 0.05f);
     selector.deserialize((volume.*layer).get_data(), false);
-    selector.select_patch(facet,
-                          std::make_unique<TriangleSelector::Circle>(p, Vec3f(p + Vec3f(0.f, 0.f, 50.f)), radius, Transform3d::Identity(),
-                                                                     TriangleSelector::ClippingPlane()),
-                          state, Transform3d::Identity(), true, 0.f);
+    const Vec3f                               eye = p + Vec3f(0.f, 0.f, 50.f);
+    const TriangleSelector::ClippingPlane     no_clip;
+    std::unique_ptr<TriangleSelector::Cursor> brush;
+    if (p == q)
+        brush = std::make_unique<TriangleSelector::Circle>(p, eye, radius, Transform3d::Identity(), no_clip);
+    else
+        brush = std::make_unique<TriangleSelector::Capsule2D>(p, q, eye, radius, Transform3d::Identity(), no_clip);
+    selector.select_patch(facet, std::move(brush), state, Transform3d::Identity(), true, 0.f);
     (volume.*layer).set(selector);
+}
+
+void pi_disc(ModelVolume &volume, const Vec3d &centre, float radius, FacetsAnnotation ModelVolume::*layer = &ModelVolume::inset_facets,
+             EnforcerBlockerType state = EnforcerBlockerType::INSET)
+{
+    pi_stroke(volume, centre, centre, radius, state, layer);
 }
 
 struct PiSliced
@@ -245,8 +256,7 @@ TEST_CASE("Painted inset: a disc on a plate is a pocket with straight walls", "[
         for (int k = 0; k < 256; ++k)
             circle.points.emplace_back(Point::new_scale(15. + 6. * std::cos(2. * PI * k / 256.), 10. + 6. * std::sin(2. * PI * k / 256.)));
         circle.translate(-s.object().center_offset());
-        // But for a few tips of the smoothed outline.
-        CHECK(pi_mm2(diff_ex(missing, offset(circle, scaled<float>(0.15)))) < 0.005);
+        CHECK(diff_ex(missing, offset(circle, scaled<float>(0.08))).empty());
         CHECK(diff_ex(offset_ex(ExPolygon(circle), -scaled<float>(0.08)), missing).empty());
     }
     // The floor is a top surface.
@@ -255,6 +265,37 @@ TEST_CASE("Painted inset: a disc on a plate is a pocket with straight walls", "[
         if (surface.surface_type == stTop)
             top += pi_mm2({surface.expolygon});
     CHECK_THAT(top, Catch::WithinRel(area, 0.02));
+}
+
+// The triangles of a slanted stroke end in sharp notches all along its edge.
+TEST_CASE("Painted inset: the edge of a slanted brush stroke is smooth", "[PaintedInset]")
+{
+    const bool  erase = GENERATE(false, true);
+    const float turn  = GENERATE(0.f, 0.05f, 0.3f, 0.7f, 1.2f);
+    CAPTURE(erase, turn);
+    const Vec3d along(6. * std::cos(turn), 6. * std::sin(turn), 0.);
+    const Vec3d from = Vec3d(15, 10, 3) - along, to = Vec3d(15, 10, 3) + along;
+    PiSliced    s(pi_config(0.6), {pi_plate()}, [&](Model &m) {
+        ModelVolume &volume = *m.objects.front()->volumes.front();
+        if (erase)
+            pi_paint(volume, pi_top(3.));
+        pi_stroke(volume, from, to, 1.f, erase ? EnforcerBlockerType::NONE : EnforcerBlockerType::INSET);
+    });
+    s.process();
+    REQUIRE(s.count() == 15);
+    Polyline line({Point::new_scale(from.x(), from.y()), Point::new_scale(to.x(), to.y())});
+    line.translate(-s.object().center_offset());
+    ExPolygons made = pi_missing(s, 14);
+    if (erase) {
+        // The strip left standing.
+        const ExPolygons inner = offset_ex(pi_outline(s.layer(0)), -scaled<float>(1.));
+        made                   = intersection_ex(diff_ex(inner, made), inner);
+    }
+    REQUIRE(made.size() == 1);
+    CHECK(diff_ex(made, offset(line, scaled<float>(1.08), jtRound, scaled<double>(0.002), etOpenRound)).empty());
+    CHECK(diff_ex(union_ex(offset(line, scaled<float>(0.92), jtRound, scaled<double>(0.002), etOpenRound)), made).empty());
+    // No teeth: the edge is about as long as that of the stroke.
+    CHECK_THAT(unscale<double>(made.front().contour.length()), Catch::WithinRel(24. + 2. * PI, 0.02));
 }
 
 TEST_CASE("Painted inset: a floor of three layers stays", "[PaintedInset]")

@@ -131,6 +131,21 @@ double sum_area(const ExPolygons &expolygons)
     return std::accumulate(expolygons.begin(), expolygons.end(), 0., [](double a, const ExPolygon &e) { return a + e.area(); });
 }
 
+// Opening and closing for painted outlines. A mitred offset shoots out of the sharp notches the brush leaves, up to three times
+// the distance, so the first offset is round. The second is mitred and clipped to where it started: real corners stay sharp.
+const double ARC = scaled<double>(0.002);
+
+ExPolygons opened(const ExPolygons &in, float delta)
+{
+    const ExPolygons inner = offset_ex(in, -delta, jtRound, ARC);
+    return inner.empty() ? inner : intersection_ex(offset_ex(inner, delta), in);
+}
+
+ExPolygons closed(const ExPolygons &in, float delta)
+{
+    return in.empty() ? in : union_ex(offset_ex(offset_ex(in, delta, jtRound, ARC), -delta), in);
+}
+
 enum class Facing { Level, Slope, Underside };
 
 // One connected painted area of one part, all of it facing the same way.
@@ -382,13 +397,14 @@ void PrintObject::make_painted_insets()
             for (const auto &[top, triangles] : patch.tops) {
                 cancel();
                 const float smooth  = scaled<float>(SMOOTHING_MM);
-                ExPolygons  painted = opening_ex(closing_ex(union_ex(triangles), smooth), smooth);
+                ExPolygons  painted = opened(closed(union_ex(triangles), smooth), smooth);
                 if (painted.empty()) {
                     // Hair-thin paint: too narrow, if it is in sight at all.
                     visible |= !intersection_ex(union_ex(triangles), exposed[top]).empty();
                     continue;
                 }
-                painted = opening_ex(intersection_ex(painted, exposed[top]), TOL);
+                // The brush leaves a corner every few hundredths of a mm.
+                painted = opened(intersection_ex(expolygons_simplify(painted, scaled<double>(0.01)), exposed[top]), TOL);
                 if (painted.empty())
                     continue;
                 visible          = true;
@@ -399,7 +415,7 @@ void PrintObject::make_painted_insets()
                     heights.push_back(m_layers[i]->height);
                 const int  wanted = round_depth(asked, heights).layers;
                 // The pocket with its edge wall, nothing narrower than a line.
-                const auto shape  = [&](int depth) { return opening_ex(intersection_ex(painted, room_of(top, depth).walls), half); };
+                const auto shape  = [&](int depth) { return opened(intersection_ex(painted, room_of(top, depth).walls), half); };
                 if (sum_area(shape(1)) <= 0.)
                     continue;
                 wide = true;
@@ -409,7 +425,7 @@ void PrintObject::make_painted_insets()
                 ExPolygons area;
                 for (int d = std::min(wanted, int(top) + 1 - MIN_FLOOR_LAYERS); d > 0 && depth == 0; --d) {
                     ExPolygons candidate = shape(d);
-                    if (!candidate.empty() && opening_ex(diff_ex(candidate, room_of(top, d).floor), half).empty()) {
+                    if (!candidate.empty() && opened(diff_ex(candidate, room_of(top, d).floor), half).empty()) {
                         depth = d;
                         area  = std::move(candidate);
                     }
@@ -418,7 +434,7 @@ void PrintObject::make_painted_insets()
                     // Some of it has nothing below at any depth: only the rest is sunk, where most of it can be.
                     double best = 0.;
                     for (int d = std::min(wanted, int(top) + 1 - MIN_FLOOR_LAYERS); d > 0; --d) {
-                        ExPolygons   candidate = opening_ex(intersection_ex(shape(d), room_of(top, d).floor), half);
+                        ExPolygons   candidate = opened(intersection_ex(shape(d), room_of(top, d).floor), half);
                         const double size      = sum_area(candidate);
                         if (size > 1.01 * best) {
                             best  = size;
@@ -468,7 +484,7 @@ void PrintObject::make_painted_insets()
         for (const auto &[top, areas] : on_top) {
             cancel();
             const ExPolygons rest = diff_ex(exposed[top], areas);
-            strips[top]           = diff_ex(rest, opening_ex(rest, 0.5f * float(line_width(top))));
+            strips[top]           = diff_ex(rest, opened(rest, 0.5f * float(line_width(top))));
         }
         for (Pocket &pocket : pockets) {
             cancel();
@@ -479,7 +495,7 @@ void PrintObject::make_painted_insets()
                 near_strips = intersection_ex(intersection_ex(near_strips, room.walls), room.floor);
             if (!near_strips.empty()) {
                 append(near_strips, pocket.area);
-                pocket.area = closing_ex(near_strips, TOL);
+                pocket.area = closed(near_strips, TOL);
             }
             const size_t bottom = pocket.top + 1 - size_t(pocket.depth.layers);
             // The same outline on every layer, so the walls are straight.
