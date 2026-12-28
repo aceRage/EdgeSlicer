@@ -224,8 +224,7 @@ void register_view_tools(CommandCatalog& catalog)
         "edge/corner drag or aspect-lock sizing (that stays a later gap). Refused: a stale ref, a popup, a native "
         "system dialog, a window hidden from automation, no geometry and no state, and on macOS `minimized` "
         "(`unsupported`: a minimized window of the hidden test copy could show in the Dock). While a modal dialog is open only "
-        "that dialog is moved or resized (`x`, `y`, `width`, `height`, no `state`; agent test mode only), any other window is refused with the open dialog; "
-        "a dialog that holds up a slice or another job waits for its answer first.",
+        "that dialog is moved or resized (`x`, `y`, `width`, `height`, no `state`; agent test mode only), any other window is refused with the open dialog.",
         object_schema({{"target", prop("string", "main (default) or a window's ref from window_list")},
                        {"state", enum_prop({"normal", "maximized", "minimized", "closed"}, "Window state; omit to leave it")},
                        {"x", {{"type", "integer"}, {"minimum", kWindowMinPos}, {"maximum", kWindowMaxPos}, {"description", "Screen x of the top-left corner"}}},
