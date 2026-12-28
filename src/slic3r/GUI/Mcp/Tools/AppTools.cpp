@@ -230,6 +230,8 @@ json notifications_json(Plater& plater)
             buttons.push_back(std::move(b));
         }
         one["buttons"] = std::move(buttons);
+        if (shown.tip && Slic3r::AgentTestMode::enabled())
+            one["tip"] = tip_json(shown.tip->text, shown.tip->page, shown.tip->pages, shown.tip->collapsed);
         out.push_back(std::move(one));
     }
     json reply{{"notifications", std::move(out)}};
@@ -383,7 +385,9 @@ void register_app_tools(CommandCatalog& catalog)
         "text_withheld for an upload, a download or a printer's access code), gray (about a state that has changed since), collapsed "
         "(the app draws two lines and \"More\"), plate (index, for a check's or slice's message), objects, setting and nozzle as in "
         "plate_list's problems, and buttons: ref, label, and `refused` with the reason when an agent may not press it. widget_click "
-        "takes such a ref. At most 40 (notifications_left_out). `memory`: the process's private bytes and heap live bytes (MB, Windows; "
+        "takes such a ref. The slicing card (while slicing, complete, cancelled) also has `tip` in agent test mode: the daily tip's text "
+        "(headline, line break, tip), page and pages, or collapsed: true when it is folded away; none in streamer mode. "
+        "At most 40 (notifications_left_out). `memory`: the process's private bytes and heap live bytes (MB, Windows; "
         "0 elsewhere) and per open project its meshes (count, triangles, MB), the plates holding G-code moves, and per "
         "canvas (prepare, preview, assemble, showcase) the GLVolumes, triangles, geometry still in CPU memory and on the "
         "GPU, raycasters (count, MB) and the G-code preview's vertices and CPU/GPU MB.",

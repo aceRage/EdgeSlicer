@@ -27,6 +27,10 @@ std::string reply_text(const std::string& text, std::size_t limit = kMaxProblemT
 // `text` with the user name and password, the query and the fragment of every address in it ("scheme://...") left out.
 std::string hide_address_secrets(const std::string& text);
 
+// Edge (mcp gaps 22): the daily tip in the slicing progress card: {"text", "cut"?, "page", "pages"}, the text without the marks that
+// make a word bold or draw an icon; {"collapsed": true} for one that is folded away.
+nlohmann::json tip_json(const std::string& text, std::size_t page, std::size_t pages, bool collapsed);
+
 // A setting as a notification's link names it: "outer_wall_line_width@T2" is that setting of the second nozzle's own
 // process. `nozzle` counts from 1, 0 for none.
 struct SettingName
