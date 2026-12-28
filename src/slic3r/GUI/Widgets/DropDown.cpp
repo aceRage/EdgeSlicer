@@ -702,6 +702,20 @@ void DropDown::EnableTypeToFilter(bool on)
     need_sync = true;
 }
 
+DropDown::ScrollPlace DropDown::GetScrollPlace() const
+{
+    ScrollPlace place;
+    place.offset = -offset.y;
+    place.rows   = rowCount();
+    const int viewport = GetSize().y - headerH();
+    if (rowSize.y <= 0 || viewport <= 0 || place.rows == 0)
+        return place;
+    // A row that is only partly in the list counts as shown.
+    place.first = std::max(0, place.offset / rowSize.y);
+    place.last  = std::min(place.rows, (place.offset + viewport + rowSize.y - 1) / rowSize.y) - 1;
+    return place;
+}
+
 int DropDown::headerH() const { return filter_enabled ? FromDIP(28) : 0; }
 
 int DropDown::itemAt(int row) const

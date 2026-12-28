@@ -228,6 +228,40 @@ wxTextEntry* text_entry(wxWindow* w)
     return dynamic_cast<wxTextEntry*>(w);
 }
 
+// The window inside `w` that has the keyboard when `w` does: the text field of our inputs and of a combo box that is
+// typed into, `w` itself for the rest.
+wxWindow* focus_window(wxWindow* w)
+{
+    if (auto* pages = dynamic_cast<::TabDropDown*>(w); pages != nullptr && pages->IsDropDown())
+        return pages->GetComboBox();
+    wxTextCtrl* inner = nullptr;
+    if (auto* spin = dynamic_cast<::SpinInput*>(w))
+        inner = spin->GetTextCtrl();
+    else if (auto* input = dynamic_cast<::TextInput*>(w))
+        inner = input->GetTextCtrl();
+    return inner != nullptr && inner->IsShown() ? inner : w;
+}
+
+// Whether `w` has the keyboard. In agent test mode a field of ours has it when its text control does.
+bool has_focus(wxWindow* w)
+{
+    const wxWindow* focused = wxWindow::FindFocus();
+    return focused == w || (focused != nullptr && AgentTestMode::enabled() && focus_window(w) == focused);
+}
+
+// Edge (mcp gaps 21): where an open drop-down list is scrolled to, {offset, first_row, last_row, rows}, the rows counted
+// from 0 as widget_set counts them; empty for any other window, and outside agent test mode.
+json drop_down_place(const wxWindow* w)
+{
+    const auto* list = AgentTestMode::enabled() ? dynamic_cast<const ::DropDown*>(w) : nullptr;
+    if (list == nullptr)
+        return {};
+    const ::DropDown::ScrollPlace place = list->GetScrollPlace();
+    if (place.last < place.first)
+        return {};
+    return {{"offset", place.offset}, {"first_row", place.first}, {"last_row", place.last}, {"rows", place.rows}};
+}
+
 // A wxBookCtrlBase whose pages a person picks by their titles; a wxSimplebook shows none.
 bool has_page_titles(const wxBookCtrlBase& book)
 {
@@ -1308,7 +1342,7 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
         node.name    = name;
         node.option  = option_key_of(w);
         node.enabled = w->IsEnabled();
-        node.focused = wxWindow::FindFocus() == w;
+        node.focused = has_focus(w);
         node.checked = checked_of(w);
         node.depth   = depth;
         if (list) {
@@ -1333,7 +1367,10 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
                         node.note += "; row tooltip: " + tip;
                 }
             }
-        } else if (holds_secret(w))
+        } else if (const json place = drop_down_place(w); !place.empty())
+            node.note = "scrolled to rows " + std::to_string(place["first_row"].get<int>()) + " to " + std::to_string(place["last_row"].get<int>()) +
+                        " of " + std::to_string(place["rows"].get<int>());
+        else if (holds_secret(w))
             node.note = "value withheld";
         else if (kind == "canvas")
             node.note = "its ImGui buttons, menus and sliders follow; gizmos and plate icons are not listed yet";
@@ -1692,6 +1729,8 @@ json UiInspector::popup_entry(wxWindow& popup, wxTopLevelWindow& owner)
     p["x"] = pos.x, p["y"] = pos.y;
     const wxSize size = popup.GetSize();
     p["width"] = size.x, p["height"] = size.y;
+    if (json place = drop_down_place(&popup); !place.empty())
+        p["scrolled"] = std::move(place);
     return p;
 }
 
@@ -2220,6 +2259,8 @@ struct ScrollPlace
 
 std::pair<int, int> scroll_place_of(wxWindow* w)
 {
+    if (const auto* list = dynamic_cast<const ::DropDown*>(w))
+        return {0, list->GetScrollPlace().offset};
     if (wxScrollHelperBase* scroller = scroller_of(w)) {
         const wxPoint start = scroller->GetViewStart();
         return {start.x, start.y};
@@ -2385,7 +2426,7 @@ json UiInspector::turn_wheel(const std::string& ref, int notches, const std::sha
             wxWindow* top = still;
             while (top != nullptr && !ends_clipping(top))
                 top = top->GetParent();
-            return dynamic_cast<wxPopupWindow*>(top) != nullptr;
+            return dynamic_cast<wxPopupWindow*>(top) != nullptr && dynamic_cast<::DropDown*>(top) == nullptr;
         }();
         for (int i = 0; i < std::abs(notches); ++i) {
             if (weak_over.get() == nullptr || m_modals.opened() != dialogs) {
@@ -2402,7 +2443,7 @@ json UiInspector::turn_wheel(const std::string& ref, int notches, const std::sha
             sent->result["moved"] = !sent->result["scrolled"].empty() || after != value;
             if (popup && sent->result["moved"] == false) {
                 sent->result.erase("moved");
-                sent->result["note"] = "A drop-down list does not say where it is scrolled to: compare screenshots";
+                sent->result["note"] = "This popup does not say where it is scrolled to: compare screenshots";
             }
         }
     });
@@ -2483,6 +2524,43 @@ json UiInspector::press_key(const std::string& ref, const KeyPress& key, int rep
     return reply;
 }
 
+json UiInspector::take_focus(const std::string& ref, const std::shared_ptr<SentInput>& sent)
+{
+    const UiTarget& t = input_target(ref);
+    if (t.kind != UiTarget::Kind::Window || t.page >= 0)
+        throw ToolFailure("The focus goes to a control: a button, a field, a list ...", {{"code", "unsupported"}});
+    wxWindow* const   w    = usable_window(t);
+    const std::string kind = kind_of(w);
+    if (kind.empty() || kind == "canvas" || kind == "webview" || kind == "popup" || dynamic_cast<wxTopLevelWindow*>(w) != nullptr)
+        throw ToolFailure("The focus goes to a control: a button, a field, a list ...", {{"code", "unsupported"}, {"class", short_class(w)}});
+    refuse_input_to(w);
+    wxWindow* const target = focus_window(w);
+    if (!target->IsFocusable())
+        throw ToolFailure("This " + kind + " (" + short_class(w) + ") takes no keyboard focus", {{"code", "unsupported"}, {"class", short_class(w)}});
+
+    const bool scrolled = bring_into_view(w);
+    json       reply{{"focus", label_of(w)}, {"kind", kind}, {"class", short_class(w)}};
+    if (scrolled)
+        reply["scrolled_into_view"] = true;
+    const wxWeakRef<wxWindow> weak(w);
+    wxGetApp().CallAfter([this, weak, sent] {
+        const Finished  finished{*sent};
+        wxWindow* const still = weak.get();
+        if (m_modals.held() || !still_usable(still) || (m_modals.top() != nullptr && owning_window(still) != m_modals.top())) {
+            sent->result["stopped"] = "the control changed or a dialog opened before the focus moved";
+            return;
+        }
+        focus_window(still)->SetFocus();
+        // The handlers of the field that lost the focus may have done anything, a dialog included.
+        wxWindow* const now     = weak.get();
+        const bool      focused = now != nullptr && has_focus(now);
+        sent->result["focused"] = focused;
+        if (wxWindow* other = wxWindow::FindFocus(); !focused && other != nullptr)
+            sent->result["focus_on"] = {{"label", label_of(other)}, {"class", short_class(other)}};
+    });
+    return reply;
+}
+
 // ---- set a value ------------------------------------------------------------------------------
 
 namespace {
@@ -2519,16 +2597,20 @@ void pick_row(wxWindow* w, int index)
 
 namespace {
 
+// How widget_set {commit} ends a text: Enter, the field left, both or neither.
+struct Commit
+{
+    bool enter = false, leave = false;
+};
+
 // Puts text into a field and commits it as a person does by leaving the field (and, with `enter`, by Enter
 // first). Our setting fields store the value when the field loses the focus; the focus itself is not touched:
 // the field's own handler gets the event.
-void type_text(wxWindow* field, wxTextEntry* entry, const wxString& text, bool commit, bool enter)
+void type_text(wxWindow* field, wxTextEntry* entry, const wxString& text, const Commit& commit)
 {
     entry->SetValue(text); // sends wxEVT_TEXT
-    if (!commit)
-        return;
     const wxWeakRef<wxWindow> weak(field);
-    if (enter) {
+    if (commit.enter) {
         wxCommandEvent event(wxEVT_TEXT_ENTER, field->GetId());
         event.SetEventObject(field);
         event.SetString(text);
@@ -2536,6 +2618,8 @@ void type_text(wxWindow* field, wxTextEntry* entry, const wxString& text, bool c
         if (weak.get() == nullptr) // Enter closed its window
             return;
     }
+    if (!commit.leave)
+        return;
     wxFocusEvent lost(wxEVT_KILL_FOCUS, field->GetId());
     lost.SetEventObject(field);
     field->GetEventHandler()->ProcessEvent(lost);
@@ -2578,8 +2662,9 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
                               kSupported,
                           {{"code", "unsupported"}});
     wxWindow* w = usable_window(t);
-    if (commit != "focus" && commit != "enter" && commit != "none")
-        throw ToolFailure("commit is focus (default), enter or none", {{"code", "invalid_arguments"}});
+    if (commit != "focus" && commit != "enter" && commit != "enter_stay" && commit != "none")
+        throw ToolFailure("commit is focus (default), enter, enter_stay or none", {{"code", "invalid_arguments"}});
+    const Commit how{commit == "enter" || commit == "enter_stay", commit == "focus" || commit == "enter"};
 
     const std::string kind = kind_of(w).empty() ? std::string("panel") : kind_of(w);
     const auto        unsupported = [&](const std::string& why) {
@@ -2643,12 +2728,11 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
             throw ToolFailure("Give a whole number for a " + kind, {{"code", "invalid_arguments"}});
         reply["value_before"] = spin_ours->GetValue();
         reply["value"]        = number;
-        const bool     send = commit != "none", enter = commit == "enter";
         const wxString typed = wxString::Format("%ld", number);
-        action = [typed, send, enter](wxWindow* x) {
+        action = [typed, how](wxWindow* x) {
             // Typed into the number field and committed there: SpinInput reads its text when the field is left.
             if (const auto [field, entry] = text_field(x); field != nullptr)
-                type_text(field, entry, typed, send, enter);
+                type_text(field, entry, typed, how);
         };
     } else if (auto* spin = dynamic_cast<wxSpinCtrl*>(w)) {
         const std::optional<std::string> text = wanted_text(value);
@@ -2745,16 +2829,15 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
             reply["value"]  = *text;
             reply["commit"] = commit;
             reply["typed"]  = true; // free text, not a row pick
-            const bool     send = commit != "none", enter = commit == "enter";
             const wxString typed = from_u8(*text);
-            action = [typed, send, enter](wxWindow* x) {
+            action = [typed, how](wxWindow* x) {
                 if (auto* ours = dynamic_cast<::ComboBox*>(x)) {
                     if (wxTextCtrl* tc = ours->GetTextCtrl(); tc != nullptr && tc->IsShown() && tc->IsEditable()) {
-                        type_text(tc, tc, typed, send, enter);
+                        type_text(tc, tc, typed, how);
                         ours->SetValue(typed);
                     }
                 } else if (auto* cb = dynamic_cast<wxComboBox*>(x); cb != nullptr && cb->IsEditable())
-                    type_text(cb, cb, typed, send, enter);
+                    type_text(cb, cb, typed, how);
             };
         }
     } else if (const auto [field, entry] = text_field(w); field != nullptr) {
@@ -2768,11 +2851,10 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
         reply["value_before"] = into_u8(entry->GetValue());
         reply["value"]        = *text;
         reply["commit"]       = commit;
-        const bool     send = commit != "none", enter = commit == "enter";
         const wxString typed = from_u8(*text);
-        action = [typed, send, enter](wxWindow* x) {
+        action = [typed, how](wxWindow* x) {
             if (const auto [f, e] = text_field(x); f != nullptr && e->IsEditable())
-                type_text(f, e, typed, send, enter);
+                type_text(f, e, typed, how);
         };
     } else
         throw unsupported("widget_set does not set a " + kind + " (" + short_class(w) + "); it sets " + kSupported);
