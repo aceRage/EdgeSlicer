@@ -106,6 +106,7 @@ TEST_CASE("layer_command does nothing outside agent test mode", "[Mcp][McpPrevie
     NoUi ctx;
 #ifdef _WIN32
     CHECK(code_of("project_open", {{"path", "C:\\nowhere\\plate_1.gcode"}}, ctx) == "unsupported_type");
+    CHECK(code_of("project_open", {{"path", "C:\\nowhere\\plate_1.gcode.3mf"}}, ctx) == "unsupported_type");
 #else
     CHECK(code_of("project_open", {{"path", "/nowhere/plate_1.gcode"}}, ctx) == "unsupported_type");
 #endif
