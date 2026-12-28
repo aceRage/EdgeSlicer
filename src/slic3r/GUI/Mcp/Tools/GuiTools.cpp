@@ -40,12 +40,12 @@ using nlohmann::json;
 
 namespace {
 
-// Edge: what widget_click {button:"wheel"} and widget_key share: `queue` puts the input on its way, as a click is, and
+// Edge: what widget_click {button:"wheel"} or {button:"focus"} and widget_key share: `queue` puts the input on its way, as a click is, and
 // the reply waits for what came of it, unless a dialog it opened keeps the handler.
 ToolResult send_and_read(ToolContext& ctx, const std::function<json(UiInspector&, const std::shared_ptr<SentInput>&)>& queue)
 {
     if (!AgentTestMode::enabled())
-        fail("not_test_mode", "The wheel and keys are sent only in agent test mode");
+        fail("not_test_mode", "The wheel, keys and the focus are sent only in agent test mode");
     AutomationRuntime& runtime = ctx.runtime();
     const auto         sent    = std::make_shared<SentInput>();
     const json         asked   = ctx.run_ui([&]() -> json {
@@ -337,14 +337,18 @@ void register_gui_tools(CommandCatalog& catalog)
         "The 3D view's menu is canvas_click's. `button: \"wheel\"` turns the mouse wheel over the element by `notches` (1 up, -1 down): "
         "the control under it scrolls or passes it on to the panel around it, as with a real wheel; give any control of a page to "
         "scroll that page. The reply has `scrolled` (what moved, `before` and `after`), the element's value before and after, and "
-        "`moved: false` when nothing did; the 3D view's wheel is canvas_click's, a web page's web_scroll. A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
+        "`moved: false` when nothing did; the 3D view's wheel is canvas_click's, a web page's web_scroll. `button: \"focus\"` (agent test mode only) "
+        "clicks nothing and puts the keyboard focus on the control, as Tab or a click there would (a button, a field, a list): the field that had it is left, which stores "
+        "what was typed there, and an open drop-down list closes. The reply has `focused`, and `focus_on` when something else has it. Leaving a temperature field sends its value even when nothing was typed, at whatever call moves the focus on, and may open a "
+        "message there."
+        " A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
         "window, \"Edit\" in a filament row's menu the Filament one: its pages are its TabCtrl selector, its rows take widget_set, and "
         "window_set {state: \"closed\"} closes it. The button \"Search in preset\" there opens the search field: widget_set types in it, and its "
         "search_result rows are clicked. A notification's button (n12.link, n12.more, n12.minimize, n12.close; agent test mode only) does "
         "what a click on it does: \"Jump to\" selects the object and opens the setting. One listed with `refused` (it opens a web page or a "
         "folder, stores a preference, starts an update, ...) is refused with refused_link; the ref is stale once the text changes.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7, or a notification button's from app_state, for example n12.link")},
-                       {"button", enum_prop({"left", "right", "wheel"}, "The mouse button; default left")},
+                       {"button", enum_prop({"left", "right", "wheel", "focus"}, "The mouse button, or focus to give the control the keyboard; default left")},
                        {"notches", prop("integer", "Needed with button wheel: 1 to 50 up, -1 to -50 down")}},
                       {"ref"}),
         [](const json& args, ToolContext& ctx) {
@@ -364,6 +368,8 @@ void register_gui_tools(CommandCatalog& catalog)
             }
             if (args.is_object() && args.contains("notches"))
                 fail("invalid_argument", "notches goes with button wheel");
+            if (arg_string(args, "button", "left") == "focus")
+                return send_and_read(ctx, [ref](UiInspector& inspector, const std::shared_ptr<SentInput>& sent) { return inspector.take_focus(ref, sent); });
             const bool         right   = arg_string(args, "button", "left") == "right";
             AutomationRuntime& runtime = ctx.runtime();
             return ToolResult::ok(ctx.run_ui([&runtime, ref, right] {
@@ -397,7 +403,8 @@ void register_gui_tools(CommandCatalog& catalog)
         "rows of a preset list that start the setup wizard are no choice). An editable combo also takes free text "
         "that is not a row (`typed: true` in the reply); secret fields stay refused. `commit`, for a text or number "
         "field: focus (default: the field is left, which is when a "
-        "setting field stores what was typed), enter (Enter first, then left) or none (the text only, nothing "
+        "setting field stores what was typed), enter (Enter first, then left), enter_stay (agent test mode only: Enter, and the field is not left, so a warning "
+        "Enter opens stays to be read: widget_list {target:\"popup\"}) or none (the text only, nothing "
         "stored). It is queued and runs right after the reply, because a change may open a dialog (a preset "
         "switch asks about unsaved changes, a field refuses a value): the reply says what was asked "
         "(`value_before`, and `value`, `checked` or `index` + `selected`), not what came of it. Follow with "
@@ -421,12 +428,14 @@ void register_gui_tools(CommandCatalog& catalog)
         object_schema({{"ref", prop("string", "The control's ref from widget_list, for example w12")},
                        {"value", json{{"type", json::array({"string", "number", "boolean"})},
                                       {"description", "The text, the number, true or false, or a row's label or index"}}},
-                       {"commit", enum_prop({"focus", "enter", "none"}, "How a text or number field stores the text; default focus")}},
+                       {"commit", enum_prop({"focus", "enter", "enter_stay", "none"}, "How a text or number field stores the text; default focus")}},
                       {"ref", "value"}),
         [](const json& args, ToolContext& ctx) {
             const std::string  ref     = arg_string(args, "ref");
             const std::string  commit  = arg_string(args, "commit", "focus");
             const json         value   = args.is_object() && args.contains("value") ? args["value"] : json();
+            if (commit == "enter_stay" && !AgentTestMode::enabled())
+                fail("not_test_mode", "commit enter_stay works in agent test mode only");
             AutomationRuntime& runtime = ctx.runtime();
             // An item of a panel in the 3D view is worked by the mouse and keys of the canvas commands.
             const bool in_canvas = ctx.run_ui([&runtime, &ref]() -> json {
@@ -434,6 +443,8 @@ void register_gui_tools(CommandCatalog& catalog)
                 return runtime.inspector().imgui_target(ref).has_value();
             }).get<bool>();
             if (in_canvas) {
+                if (commit == "enter_stay")
+                    fail("invalid_arguments", "commit enter_stay is for the fields of a window; an input of the 3D view takes focus, enter or none");
                 const std::optional<std::string> text = wanted_text(value);
                 if (!text || value.is_boolean())
                     fail("invalid_arguments", "Give a string or a number for an input of the 3D view (canvas_click works a checkbox there)");

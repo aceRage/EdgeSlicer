@@ -112,10 +112,13 @@ GcodeViewerRule gcode_viewer_rule(const std::string& command)
     return runs.count(command) != 0 ? GcodeViewerRule::Runs : refused.count(command) != 0 ? GcodeViewerRule::Refused : GcodeViewerRule::Unlisted;
 }
 
+bool viewing_sliced_file(Plater& plater) { return plater.only_gcode_mode() || plater.using_exported_file(); }
+
 void refuse_in_gcode_viewer()
 {
-    if (Plater* plater = wxGetApp().plater(); plater != nullptr && plater->only_gcode_mode())
-        fail("gcode_viewer", "A .gcode file is open in the G-code viewer, which has no project to work on: project_new or project_open first");
+    if (Plater* plater = wxGetApp().plater(); plater != nullptr && viewing_sliced_file(*plater))
+        fail("gcode_viewer", std::string("A ") + (plater->only_gcode_mode() ? ".gcode file" : ".gcode.3mf file") +
+                                 " is open to look at, which has no project to work on: project_new or project_open first");
 }
 
 const GCodeProcessorResult* plate_gcode(Plater& plater, int index)

@@ -111,6 +111,7 @@ GuardState AutomationRuntime::guards_on_ui() const
 {
     GuardState g;
     g.suspended = m_suspended;
+    g.starting  = m_starting;
     // The gate is closed for a quit and for a rebuild; a rebuild is `suspended`.
     g.closing   = m_stopping || wxTheApp == nullptr || wxGetApp().is_closing() || (!m_suspended && RemoteAccess::gui_closing());
     if (m_modals) {
@@ -194,6 +195,7 @@ void AutomationRuntime::resume()
 
 void AutomationRuntime::mark_ready()
 {
+    m_starting = false;
     if (m_ready || m_ready_timer)
         return;
     // Starting on Home, the Prepare canvas loads OpenGL at idle after post_init(). When the hidden canvas can't get

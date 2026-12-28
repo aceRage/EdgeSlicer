@@ -9,6 +9,7 @@
 // EdgeSlicer does not use for something else. See tests/design_orca_mcp_port.md, section 4.2.
 
 #include <cctype>
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -77,7 +78,24 @@ struct Request
     bool        port_ok  = true;  // its value is a whole number
     int         port     = 0;     // 0 lets the system pick
     std::string datadir;          // --datadir, UTF-8; empty when not given
+    bool        has_instance = false; // --mcp-instance was given
+    std::string instance;             // its value
 };
+
+// A name for one of several copies that share a data folder (--mcp-instance): 1 to 32 ASCII letters, digits, '-' and
+// '_', starting with a letter or a digit. It becomes part of a folder name (Mcp/McpToken.hpp), so nothing else passes.
+inline bool instance_name_ok(const std::string& name)
+{
+    if (name.empty() || name.size() > 32)
+        return false;
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char c     = name[i];
+        const bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if (!alnum && (i == 0 || (c != '-' && c != '_')))
+            return false;
+    }
+    return true;
+}
 
 // "" when the start may go ahead, else the reason to print before the process exits. `datadir` is the request's
 // folder as a path (the caller converts from UTF-8 the way its platform needs).
@@ -85,7 +103,9 @@ inline std::string refusal(const Request& request, const std::filesystem::path& 
                            const std::vector<std::filesystem::path>& protected_roots)
 {
     if (!request.mcp)
-        return {};
+        return request.has_instance ? "--mcp-instance names a copy of an automated test: it needs --mcp" : std::string();
+    if (request.has_instance && !instance_name_ok(request.instance))
+        return "--mcp-instance needs a name of 1 to 32 letters, digits, '-' and '_' that starts with a letter or a digit";
     if (request.datadir.empty() || datadir.empty())
         return "--mcp needs --datadir <scratch folder>: the MCP endpoint never runs on the default data folder";
     if (!datadir.is_absolute())

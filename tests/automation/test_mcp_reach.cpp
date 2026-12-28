@@ -42,6 +42,21 @@ TEST_CASE("a height range keeps its layer height", "[McpReach]")
     CHECK_FALSE(override_key_required(OverrideTarget::HeightRange, "wall_loops"));
 }
 
+TEST_CASE("a list with one value per extruder or flow type is never shortened", "[McpReach]")
+{
+    const std::string why = short_list_refusal("outer_wall_speed", 2, 1, "200,300");
+    CHECK(why.find("outer_wall_speed holds 2 values") != std::string::npos);
+    CHECK(why.find("now 200,300") != std::string::npos);
+    CHECK(why.find("1 was given") != std::string::npos);
+    CHECK(why.find("give all 2 as a list") != std::string::npos);
+    CHECK(short_list_refusal("nozzle_diameter", 4, 2, "0.4,0.4,0.4,0.4").find("2 were given") != std::string::npos);
+    CHECK_FALSE(short_list_refusal("outer_wall_speed", 2, 0, "200,300").empty());
+    CHECK(short_list_refusal("outer_wall_speed", 2, 2, "200,300").empty());
+    CHECK(short_list_refusal("outer_wall_speed", 1, 1, "200").empty());
+    CHECK(short_list_refusal("outer_wall_speed", 1, 2, "200").empty()); // longer is the caller's business, as before
+    CHECK(short_list_refusal("outer_wall_speed", 0, 0, "").empty());
+}
+
 TEST_CASE("the per-plate keys are the prime tower's position", "[McpReach]")
 {
     CHECK(plate_position_keys() == std::vector<std::string>{"wipe_tower_x", "wipe_tower_y"});

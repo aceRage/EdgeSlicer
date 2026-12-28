@@ -205,6 +205,12 @@ namespace common
                 g_mcp_request.port_ok = !value.empty() && value.size() <= 5 &&
                                         value.find_first_not_of("0123456789") == std::string::npos;
                 g_mcp_request.port    = g_mcp_request.port_ok ? std::atoi(value.c_str()) : 0;
+            } else if (a == "--mcp-instance" || a.rfind("--mcp-instance=", 0) == 0) {
+                g_mcp_request.has_instance = true;
+                if (a != "--mcp-instance")
+                    g_mcp_request.instance = a.substr(15);
+                else if (i + 1 < argc)
+                    g_mcp_request.instance = args[size_t(++i)];
             }
         }
         g_mcp_request.datadir = g_datadir_override;
@@ -243,9 +249,14 @@ namespace common
 
     int mcp_port() { return g_mcp_request.has_port && g_mcp_request.port_ok ? g_mcp_request.port : 0; }
 
+    std::string mcp_instance()
+    {
+        return g_mcp_request.has_instance && Slic3r::McpLaunchGuard::instance_name_ok(g_mcp_request.instance) ? g_mcp_request.instance : std::string();
+    }
+
     std::string mcp_launch_refusal()
     {
-        if (!g_mcp_request.mcp && !g_private_hub)
+        if (!g_mcp_request.mcp && !g_private_hub && !g_mcp_request.has_instance)
             return {};
         // The folders that hold real profiles: the per-user application data folder as a whole (EdgeSlicer's own
         // folder, the ones it was renamed from and other slicers' all sit in it) and the portable data_dir.

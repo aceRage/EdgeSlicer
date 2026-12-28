@@ -19,6 +19,7 @@
 
 #include <functional>
 #include <set>
+#include <stdexcept>
 #include <string>
 
 using nlohmann::json;
@@ -231,9 +232,36 @@ TEST_CASE("widget_key and the wheel: refused outside agent test mode and for a w
     CHECK(code_of("widget_click", {{"ref", "w1"}, {"button", "wheel"}}, ctx) == "invalid_argument");
     CHECK(code_of("widget_click", {{"ref", "w1"}, {"button", "wheel"}, {"notches", 0}}, ctx) == "invalid_argument");
     CHECK(code_of("widget_click", {{"ref", "w1"}, {"notches", 1}}, ctx) == "invalid_argument");
+    CHECK(code_of("widget_click", {{"ref", "w1"}, {"button", "focus"}, {"notches", 1}}, ctx) == "invalid_argument");
     CHECK(code_of("widget_key", {{"ref", "w1"}, {"key", "click"}}, ctx) == "invalid_argument");
     CHECK(code_of("widget_key", {{"ref", "w1"}, {"key", "down"}, {"repeat", 51}}, ctx) == "invalid_argument");
     CHECK(ctx.ui_calls == 0);
+}
+
+TEST_CASE("the focus, Enter without leaving a field, and the Assembly View: in agent test mode only", "[Mcp][McpReach][AgentTestMode]")
+{
+    const json focus{{"ref", "w1"}, {"button", "focus"}};
+    const json enter{{"ref", "w1"}, {"value", "400"}, {"commit", "enter_stay"}};
+    const json assemble{{"tab", "assemble"}};
+    {
+        AgentTestMode::ScopedForTests off(false);
+        NoUi                          ctx;
+        CHECK(code_of("widget_click", focus, ctx) == "not_test_mode");
+        CHECK(code_of("widget_set", enter, ctx) == "not_test_mode");
+        CHECK(code_of("view_set", assemble, ctx) == "not_test_mode");
+        CHECK(ctx.ui_calls == 0);
+    }
+    AgentTestMode::ScopedForTests on;
+    NoUi                          ctx;
+    // They go on to the app, which a test has not.
+    CHECK_THROWS_AS(code_of("widget_click", focus, ctx), std::logic_error);
+    CHECK_THROWS_AS(code_of("widget_set", enter, ctx), std::logic_error);
+    CHECK(code_of("view_set", assemble, ctx) == "no_ui");
+    const int asked = ctx.ui_calls;
+    CHECK(code_of("view_set", {{"tab", "assemble"}, {"gizmo", "move"}}, ctx) == "invalid_argument");
+    CHECK(code_of("view_set", {{"tab", "assemble"}, {"layer", 1}}, ctx) == "invalid_argument");
+    CHECK(code_of("view_set", {{"tab", "assemble"}, {"fit", "plate"}}, ctx) == "invalid_argument");
+    CHECK(ctx.ui_calls == asked);
 }
 
 TEST_CASE("held modifiers: kept for the next command, forgotten with the pointer", "[Mcp][McpCanvas][McpKeys][AgentTestMode]")

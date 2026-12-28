@@ -227,6 +227,59 @@ TEST_CASE("guards refuse mutate calls behind a modal, while closing and while su
     CHECK(attempt(GuardClass::Inspect).find("shutting down") != std::string::npos);
 }
 
+// Edge (mcp gaps 20): a file given on the command line can ask something while it opens; the endpoint serves by then.
+TEST_CASE("while the file of the command line still opens, only reading and answering a dialog runs", "[Mcp]")
+{
+    for (const char* always : {"app_state", "app_wait", "app_log", "window_list", "widget_list", "window_screenshot", "menu_list"}) {
+        INFO(always);
+        CHECK(runs_while_starting(always, false));
+        CHECK(runs_while_starting(always, true));
+    }
+    for (const char* answers : {"dialog_answer", "widget_click", "widget_set", "widget_key", "menu_choose"}) {
+        INFO(answers);
+        CHECK_FALSE(runs_while_starting(answers, false));
+        CHECK(runs_while_starting(answers, true));
+    }
+    for (const char* other : {"app_quit", "project_open", "project_new", "plate_slice", "settings_get", "canvas_click", "job_cancel", ""}) {
+        INFO(other);
+        CHECK_FALSE(runs_while_starting(other, false));
+        CHECK_FALSE(runs_while_starting(other, true));
+    }
+
+    // What the refused caller is told: a code of its own, and with a dialog open what is always said of one.
+    ManualDispatcher ui;
+    GuardState       guards;
+    UiInvoker        invoker(ui, [&] { return guards; });
+    auto code_of = [&](GuardClass g, const std::string& tool) -> std::string {
+        auto fut = std::async(std::launch::async, [&]() -> std::string {
+            try {
+                invoker.run(g, tool, [] { return json(); });
+                return "ok";
+            } catch (const ToolFailure& f) {
+                return f.details.value("code", std::string("none"));
+            }
+        });
+        ui.pump_until([&] { return fut.wait_for(0ms) == std::future_status::ready; });
+        return fut.get();
+    };
+    guards.starting = true;
+    CHECK(code_of(GuardClass::Inspect, "app_state") == "ok");
+    CHECK(code_of(GuardClass::Inspect, "settings_get") == "starting");
+    CHECK(code_of(GuardClass::Mutate, "app_quit") == "starting");
+    CHECK(code_of(GuardClass::Recover, "widget_click") == "starting");
+    guards.modal = true;
+    CHECK(code_of(GuardClass::Recover, "dialog_answer") == "ok");
+    CHECK(code_of(GuardClass::Recover, "widget_click") == "ok");
+    CHECK(code_of(GuardClass::Mutate, "app_quit") == "dialog_open");
+    CHECK(code_of(GuardClass::Inspect, "settings_get") == "dialog_open"); // that is what the start waits for
+    CHECK(code_of(GuardClass::Recover, "app_quit") == "dialog_open");     // `edge_mcp.py stop` does not wait for it
+    guards = {};
+    guards.modal = true;
+    CHECK(code_of(GuardClass::Inspect, "settings_get") == "ok"); // once started, a dialog does not hold up reading
+    guards = {};
+    CHECK(code_of(GuardClass::Mutate, "app_quit") == "ok");
+}
+
 TEST_CASE("a mutate call is refused inside another call's nested loop but inspect runs", "[Mcp]")
 {
     ManualDispatcher ui;

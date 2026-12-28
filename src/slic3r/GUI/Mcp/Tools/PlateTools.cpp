@@ -443,9 +443,9 @@ void register_plate_tools(CommandCatalog& catalog)
         "layer_commands: the pauses, custom G-code and filament changes set at its layers (see layer_command; of a .gcode file only "
         "what its pause and custom G-code marks say, without text or filament changes: get_gcode_text has them): z in mm, "
         "type, `filament` (1-based) and color of a filament_change, `gcode` of custom_gcode (the first 1000 bytes, `cut` "
-        "when there is more), and `layer` (1-based) on the plate the Preview shows. `gcode_viewer` is true when a .gcode "
-        "file opened with project_open is on screen instead of a project: the current plate then has the file's numbers, "
-        "`sliced` stays false and gcode_file is the app's copy of it. `slicing` says whether a slice is running.",
+        "when there is more), and `layer` (1-based) on the plate the Preview shows. `gcode_viewer` is true when a sliced "
+        "file opened with project_open is on screen instead of a project. With a .gcode file the current plate has the file's numbers, "
+        "`sliced` stays false and gcode_file is the app's copy of it; a .gcode.3mf file has its own plates, `sliced`. `slicing` says whether a slice is running.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
@@ -455,7 +455,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 json                      list    = json::array();
                 for (int i = 0; i < plates.get_plate_count(); ++i)
                     list.push_back(plate_json(plates, i, density, plater));
-                return json{{"plates", std::move(list)}, {"current", plates.get_curr_plate_index()}, {"slicing", plater.is_background_process_slicing()}, {"gcode_viewer", plater.only_gcode_mode()}};
+                return json{{"plates", std::move(list)}, {"current", plates.get_curr_plate_index()}, {"slicing", plater.is_background_process_slicing()}, {"gcode_viewer", viewing_sliced_file(plater)}};
             }));
         });
     list.group = "Plates";
@@ -543,7 +543,8 @@ void register_plate_tools(CommandCatalog& catalog)
         "as in object_list, and error_setting; absent when the app names none), cancelled, empty or skipped; `status` is done, or superseded when "
         "someone sliced again or changed the project while it ran. An ok plate carries time_s, filament_mm3, "
         "filament_g, filament_changes, flush_g / flush_total_g, filament_map / filament_map_source / filament_nozzle_map / nozzle_diameter "
-        "and warnings (slice messages as text); an ok, error or skipped plate has problems and checked as in plate_list. Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
+        "and warnings (slice messages as text); an ok, error or skipped plate has problems and checked as in plate_list. A skipped plate has reason and reason_code in agent test mode: check_failed (the error that "
+        "keeps it from slicing), not_reached (the slice ended before it) or gone. Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
         "printed. If the app asks something before it slices (a filament arrangement to confirm, mixed "
         "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. With "
         "`no_dialog` the filament arrangement is not asked for, as when the phone starts the slice: a plate slices with "
@@ -685,6 +686,9 @@ void register_plate_tools(CommandCatalog& catalog)
                         if ((results[i].outcome == Ops::PlateOutcome::Error || results[i].outcome == Ops::PlateOutcome::Skipped) &&
                             plate < plates.get_plate_count())
                             one.update(plate_problems_json(*plates.get_plate(plate), plater, false));
+                        // Edge (mcp gaps 21), in agent test mode as every addition to the replies.
+                        if (results[i].outcome == Ops::PlateOutcome::Skipped && AgentTestMode::enabled())
+                            one.update(skip_reason_json(plate < plates.get_plate_count() ? one : json()));
                         if (results[i].outcome == Ops::PlateOutcome::Ok && plate < plates.get_plate_count() &&
                             Ops::plate_result_is_own(plate, call->state, obs)) {
                             const json full = plate_json(plates, plate, density, plater);

@@ -26,7 +26,8 @@ template<class T> class McpRequestGate;
 class McpEndpoint
 {
 public:
-    explicit McpEndpoint(AutomationRuntime& runtime);
+    // `instance`: the --mcp-instance name, "" for none. It picks the discovery file (McpToken.hpp).
+    explicit McpEndpoint(AutomationRuntime& runtime, std::string instance = {});
     McpEndpoint(const McpEndpoint&)            = delete;
     McpEndpoint& operator=(const McpEndpoint&) = delete;
     // Closes it. The owner drains first.
@@ -51,11 +52,12 @@ public:
     // Where the token in use comes from: "file" or "EDGE_MCP_TOKEN".
     const std::string& token_source() const { return m_token_source; }
 
-    // {serving} and, while serving, {port, url, token_source, token_file, discovery_file, discovery_error?}.
+    // {serving} and, while serving, {port, url, token_source, token_file, discovery_file, discovery_error?, instance?}.
     nlohmann::json describe() const;
 
 private:
     AutomationRuntime& m_runtime;
+    const std::string  m_instance;
 
     std::string m_token_source;
     std::string m_discovery_error;

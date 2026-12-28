@@ -295,12 +295,14 @@ class DesktopAccess(unittest.TestCase):
 
 class FakeCopy:
     """A stand-in for a running copy: an MCP endpoint on 127.0.0.1 with three tools, and the mcp/server.json a
-    copy writes into its data folder. `app_quit` stops it, as the app's own does."""
+    copy writes into its data folder. `app_quit` stops it, as the app's own does. `question`: the copy still opens the
+    file it was started with, which asks something; dialog_answer ends that."""
 
     PNG = b"\x89PNG\r\n\x1a\n" + b"picture"
 
-    def __init__(self, quits=True, unsaved=False):
+    def __init__(self, quits=True, unsaved=False, datadir=None, instance="", question=None, pid=1):
         self.quits, self.unsaved, self.calls = quits, unsaved, []
+        self.datadir, self.instance, self.question, self.pid = datadir, instance, question, pid
 
     def __enter__(self):
         import base64
@@ -330,7 +332,16 @@ class FakeCopy:
                     name, arguments = params["name"], params.get("arguments", {})
                     fake.calls.append((name, arguments))
                     text, error, blocks = "", False, []
-                    if name == "plate_slice" and arguments.get("plates") == 99:
+                    if name == "app_quit" and fake.question == "":
+                        fake.question = None  # the load ends while the caller waits
+                        text, error = 'Still opening the file\n{"code":"starting"}', True
+                    elif name == "app_wait" and fake.question:
+                        text = json.dumps({"satisfied": False})
+                    elif name == "app_state" and fake.question:
+                        text = json.dumps({"ready": False, "starting": True, "dialogs": [{"id": 1, "title": fake.question}]})
+                    elif name == "dialog_answer":
+                        fake.question, text = None, json.dumps({"queued": True})
+                    elif name == "plate_slice" and arguments.get("plates") == 99:
                         text, error = 'plates is "all", "current" or the index of a plate\n{"code":"no_such_plate"}', True
                     elif name == "app_quit" and fake.unsaved and not arguments.get("discard"):
                         text, error = 'The project has unsaved changes\n{"code":"unsaved_changes"}', True
@@ -360,12 +371,13 @@ class FakeCopy:
                     threading.Thread(target=fake.close, daemon=True).start()
 
         self.tmp = tempfile.TemporaryDirectory()
-        self.datadir = Path(self.tmp.name) / "dd"
-        (self.datadir / "mcp").mkdir(parents=True)
+        self.datadir = Path(self.datadir or Path(self.tmp.name) / "dd")
+        self.server_json = edge_mcp.server_file(self.datadir, self.instance)
+        self.server_json.parent.mkdir(parents=True, exist_ok=True)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
-        (self.datadir / "mcp" / "server.json").write_text(json.dumps(
-            {"url": "http://127.0.0.1:%d/mcp" % self.port, "token": "secret", "port": self.port, "pid": 1}), encoding="utf-8")
+        self.server_json.write_text(json.dumps(
+            {"url": "http://127.0.0.1:%d/mcp" % self.port, "token": "secret", "port": self.port, "pid": self.pid}), encoding="utf-8")
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.open = True
@@ -377,7 +389,7 @@ class FakeCopy:
             self.server.shutdown()
             self.server.server_close()
             try:
-                (self.datadir / "mcp" / "server.json").unlink()
+                self.server_json.unlink()
             except OSError:
                 pass
 
@@ -385,6 +397,80 @@ class FakeCopy:
         self.close()
         self.thread.join(5)
         self.tmp.cleanup()
+
+
+class StandIn:
+    """What make_copy() gives `start` in these tests: the launcher's side of a copy, with a FakeCopy behind it."""
+
+    made = []
+
+    def __init__(self, exe, datadir, args=(), port=0, log=print, out=None):
+        self.datadir, self.instance, self.private_hub = Path(datadir), "", False
+        self.pid, self.process, self.ended_by, self.fake = 4000 + len(StandIn.made), None, "", None
+        StandIn.made.append(self)
+
+    def start(self):
+        self.fake = FakeCopy(datadir=self.datadir, instance=self.instance, pid=self.pid)
+        self.fake.__enter__()
+
+    def wait_server(self, timeout):
+        client = edge_mcp.McpClient.from_datadir(self.datadir, self.instance)
+        client.initialize()
+        return client
+
+    def exited(self):
+        return not self.fake.open
+
+    def sample_outbound(self):
+        pass
+
+    def outbound_seen(self):
+        return []
+
+    def end(self):
+        self.fake.__exit__()
+
+
+class Holder:
+    """`edge_mcp.py start` in a thread of this process, with a StandIn for the copy. Its lines are in `lines`."""
+
+    def __init__(self, fake, *more, datadir=None, out="out"):
+        self.argv = ["start", "--exe", str(fake.exe), "--datadir", str(datadir or fake.scratch), "--out",
+                     str(fake.scratch.parent / out)] + list(more)
+        self.log = fake.scratch.parent / out / "run.log"
+
+    def __enter__(self):
+        import threading
+        import time
+        self.original, self.code = edge_mcp.make_copy, None
+        edge_mcp.make_copy = StandIn
+        count = len(StandIn.made)
+
+        def hold():
+            self.code = edge_mcp.main(self.argv)
+
+        self.thread = threading.Thread(target=hold, daemon=True)
+        self.thread.start()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and self.thread.is_alive() and "READY " not in self.text():
+            time.sleep(0.05)
+        self.copy = StandIn.made[count] if len(StandIn.made) > count else None
+        return self
+
+    def text(self):
+        try:
+            return self.log.read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+    def ready_line(self):
+        return json.loads(self.text().split("READY ", 1)[1].splitlines()[0])
+
+    def __exit__(self, *exc):
+        if self.copy is not None and self.copy.fake is not None:
+            self.copy.end()
+        self.thread.join(20)
+        edge_mcp.make_copy = self.original
 
 
 def command(argv):
@@ -518,7 +604,9 @@ class WindowSize(unittest.TestCase):
                 self.assertEqual(code, edge_mcp.EXIT_USAGE, msg=name)
                 self.assertIn("--window keep", printed, msg=name)
             self.assertEqual(conf.read_bytes(), b"not a conf")
-            self.assertFalse((fake.scratch / "mcp").exists())  # no copy was started: no session note, no token
+            # No copy was started, no session note is left and the folder is free again: only the lock file stays.
+            self.assertEqual([p.name for p in (fake.scratch / "mcp").iterdir()], ["holder.lock"])
+            self.assertEqual(edge_mcp.live_copies(fake.scratch), {})
 
 
 class SessionArguments(unittest.TestCase):
@@ -601,6 +689,172 @@ class PrivateHub(unittest.TestCase):
                 self.assertEqual(code, edge_mcp.EXIT_USAGE, msg=str(datadir))
                 self.assertEqual(sorted(p.name for p in datadir.iterdir()) if datadir.exists() else None, before, msg=str(datadir))
             self.assertEqual((copied / edge_mcp.PRIVATE_HUB_MARKER).read_bytes(), marker)
+
+
+def files_of(folder):
+    return {str(p.relative_to(folder)): p.read_bytes() if p.name != "holder.lock" else None
+            for p in Path(folder).rglob("*") if p.is_file()}
+
+
+class Instances(unittest.TestCase):
+    def start(self, fake, *more, out="out2"):
+        return command(["start", "--exe", str(fake.exe), "--datadir", str(fake.scratch), "--out", str(fake.scratch.parent / out)] + list(more))
+
+    def test_the_name_is_the_one_the_app_takes(self):
+        for good in ("a", "B2", "second-copy", "x_1", "a" * 32):
+            self.assertEqual(edge_mcp.parse_instance(good), good)
+        for bad in ("", "-a", "_a", "a b", "a/b", "..", "a.b", "a" * 33, "\u00e9", "a\n", "a\\b"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                edge_mcp.parse_instance(bad)
+        for name in ("call", "tools", "ready", "stop", "screenshot", "start"):
+            argv = [name, "--datadir", "x", "--instance", "a/b"] + {"call": ["app_state"], "screenshot": ["--file", "f"],
+                                                                      "start": ["--exe", "e", "--out", "o"]}.get(name, [])
+            self.assertEqual(command(argv)[0], edge_mcp.EXIT_USAGE, msg=name)
+        source = Path(edge_mcp.__file__).resolve().parents[2] / "src" / "slic3r" / "GUI" / "Mcp" / "McpToken.cpp"
+        self.assertIn('"%s" + instance' % edge_mcp.INSTANCE_PREFIX, source.read_text(encoding="utf-8"))
+
+    def test_each_command_reaches_the_copy_it_names(self):
+        with FakeCopy() as one, FakeCopy(datadir=one.datadir, instance="b", pid=2) as two:
+            folder = str(one.datadir)
+            command(["call", "--datadir", folder, "app_state", '{"n": 1}'])
+            command(["call", "--datadir", folder, "--instance", "b", "app_state", '{"n": 2}'])
+            self.assertEqual((one.calls, two.calls), ([("app_state", {"n": 1})], [("app_state", {"n": 2})]))
+            code, out = command(["ready", "--datadir", folder, "--instance", "b", "--timeout", "5"])
+            self.assertEqual((code, json.loads(out)), (0, {"ready": True, "pid": 2, "port": two.port, "dialogs": ["Restore"], "instance": "b"}))
+            shot = Path(folder) / "b.png"
+            code, _ = command(["screenshot", "--datadir", folder, "--instance", "b", "--file", str(shot)])
+            self.assertEqual((code, two.calls[-1][0], shot.is_file()), (0, "window_screenshot", True))
+            self.assertEqual(command(["tools", "--datadir", folder, "--instance", "b"])[0], 0)
+            code, _ = command(["stop", "--datadir", folder, "--instance", "b", "--timeout", "10"])
+            self.assertEqual((code, one.open, two.open), (0, True, False))
+            code, out = command(["call", "--datadir", folder, "--instance", "b", "app_state"])
+            self.assertEqual((code, json.loads(out)["code"]), (edge_mcp.EXIT_NO_COPY, "no_copy"))
+            self.assertIn("running there: one without --instance", json.loads(out)["error"])
+
+    def test_two_copies_are_held_on_one_folder(self):
+        with FakeProfileRoot() as fake, Holder(fake) as first, Holder(fake, "--instance", "b", out="out2") as second:
+            conf = (fake.scratch / "EdgeSlicer.conf").read_bytes()
+            self.assertEqual((first.ready_line()["pid"], "instance" in first.ready_line()), (first.copy.pid, False))
+            self.assertEqual((second.ready_line()["pid"], second.ready_line()["instance"]), (second.copy.pid, "b"))
+            self.assertIn("(conf created)", first.text())
+            self.assertIn("left alone", second.text())
+            live = edge_mcp.live_copies(fake.scratch)
+            self.assertEqual({name: copy["pid"] for name, copy in live.items()}, {"": first.copy.pid, "b": second.copy.pid})
+            code, out = command(["stop", "--datadir", str(fake.scratch), "--instance", "b", "--timeout", "10"])
+            reply = next(json.loads(line) for line in out.splitlines() if line.startswith("{"))  # beside the holder's own lines
+            self.assertEqual((code, reply["holder_ended"]), (0, True))
+            self.assertEqual(list(edge_mcp.live_copies(fake.scratch)), [""])
+            self.assertTrue(first.copy.fake.open)
+            self.assertEqual((fake.scratch / "EdgeSlicer.conf").read_bytes(), conf)
+
+    def test_a_second_start_without_a_name_is_refused_and_changes_nothing(self):
+        with FakeProfileRoot() as fake, Holder(fake) as first:
+            before = files_of(fake.scratch)
+            made = len(StandIn.made)
+            code, out = self.start(fake)
+            self.assertEqual(code, edge_mcp.EXIT_USAGE)
+            for part in ("already runs with this data folder", "pid %d" % first.copy.pid, "--instance NAME", "stop --datadir"):
+                self.assertIn(part, out)
+            code, out = command(["run", "--exe", str(fake.exe), "--datadir", str(fake.scratch), "--out", str(fake.scratch.parent / "out3")])
+            self.assertEqual(code, edge_mcp.EXIT_USAGE)
+            self.assertIn("already runs with this data folder", out)
+            self.assertEqual((files_of(fake.scratch), len(StandIn.made)), (before, made))
+            self.assertFalse((fake.scratch.parent / "out2").exists())
+            self.assertEqual(command(["call", "--datadir", str(fake.scratch), "app_state"])[0], 0)  # the first is still the one reached
+
+    def test_what_a_copy_beside_another_may_not_ask_for(self):
+        with FakeProfileRoot() as fake, Holder(fake, "--instance", "a") as first:
+            before = files_of(fake.scratch)
+            for more, why in ((["--instance", "A"], "already runs"),
+                              (["--instance", "b", "--seed-printer"], "--seed-printer write into"),
+                              (["--instance", "b", "--private-hub"], "no other copy uses"),
+                              (["--instance", "b", "--port", str(first.copy.fake.port)], "is the port of a copy")):
+                code, out = self.start(fake, *more)
+                self.assertEqual(code, edge_mcp.EXIT_USAGE, msg=more)
+                self.assertIn(why, out)
+            code, out = self.start(fake, "--instance", "b", out="out")
+            self.assertEqual(code, edge_mcp.EXIT_USAGE)
+            self.assertIn("name another", out)
+            code, out = command(["run", "--exe", str(fake.exe), "--datadir", str(fake.scratch), "--out", str(fake.scratch.parent / "out3")])
+            self.assertEqual(code, edge_mcp.EXIT_USAGE)
+            self.assertIn("no other copy uses", out)
+            after = files_of(fake.scratch)
+            after.pop(os.path.join("mcp", "holder.lock"), None)  # run made that one: it had no copy of its own name in the way
+            self.assertEqual(after, before)
+
+    def test_a_folder_with_a_private_hub_takes_no_second_copy(self):
+        hub = {"": {"pid": 5, "port": 1, "out": "", "private_hub": True}}
+        with self.assertRaisesRegex(ValueError, "no other copy uses"):
+            edge_mcp.refuse_shared_start("dd", "b", hub)
+
+    def test_a_copy_that_is_only_being_started_holds_its_folder(self):
+        with FakeProfileRoot() as fake:
+            claim = edge_mcp.Claim(fake.scratch)  # nothing serves yet
+            try:
+                code, out = self.start(fake)
+                self.assertEqual(code, edge_mcp.EXIT_USAGE)
+                self.assertIn("it is starting", out)
+            finally:
+                claim.release()
+            self.assertEqual(edge_mcp.live_copies(fake.scratch), {})
+
+    def test_what_a_copy_that_was_ended_left_behind_does_not_hold_the_folder(self):
+        with FakeProfileRoot() as fake:
+            for instance in ("", "b"):
+                folder = edge_mcp.instance_folder(fake.scratch, instance)
+                folder.mkdir(parents=True)
+                # This process's own pid: a pid that runs is not what makes a copy live.
+                (folder / "server.json").write_text(json.dumps({"url": "http://127.0.0.1:9/mcp", "token": "t", "pid": os.getpid()}), encoding="utf-8")
+                (folder / "session.json").write_text(json.dumps({"holder_pid": os.getpid(), "pid": os.getpid()}), encoding="utf-8")
+                (folder / "holder.lock").write_bytes(b"")
+            self.assertEqual(edge_mcp.live_copies(fake.scratch), {})
+            with Holder(fake) as first:
+                self.assertEqual(first.ready_line()["pid"], first.copy.pid)
+
+    def test_a_copy_of_an_older_launcher_is_seen_by_its_answer(self):
+        with FakeProfileRoot() as fake, FakeCopy(datadir=fake.scratch, pid=77):  # no holder.lock, no session.json
+            code, out = self.start(fake)
+            self.assertEqual(code, edge_mcp.EXIT_USAGE)
+            self.assertIn("pid 77", out)
+
+
+class StartQuestion(unittest.TestCase):
+    """A file given with --arg makes the app ask something while it opens."""
+
+    def test_ready_returns_at_once_with_the_dialog(self):
+        import time
+        with FakeCopy(question="Customized Preset") as fake:
+            began = time.monotonic()
+            code, out = command(["ready", "--datadir", str(fake.datadir), "--timeout", "60"])
+            reply = json.loads(out)
+            self.assertLess(time.monotonic() - began, 20)
+            self.assertEqual((code, reply["ready"], reply["code"], reply["dialogs"]),
+                             (edge_mcp.EXIT_REFUSED, False, "dialog_open", ["Customized Preset"]))
+            command(["call", "--datadir", str(fake.datadir), "dialog_answer", '{"button": "ok"}'])
+            code, out = command(["ready", "--datadir", str(fake.datadir), "--timeout", "5"])
+            self.assertEqual((code, json.loads(out)["ready"]), (0, True))
+
+    def test_start_says_so_and_keeps_the_copy(self):
+        original = StandIn.start
+
+        def asks(copy):
+            original(copy)
+            copy.fake.question = "Customized Preset"
+
+        StandIn.start = asks
+        try:
+            with FakeProfileRoot() as fake, Holder(fake) as first:
+                line = first.ready_line()
+                self.assertEqual((line["ready"], line["dialogs"]), (False, ["Customized Preset"]))
+                self.assertTrue(first.thread.is_alive())
+                self.assertEqual(command(["call", "--datadir", str(fake.scratch), "app_state"])[0], 0)
+        finally:
+            StandIn.start = original
+
+    def test_stop_waits_for_a_load_that_is_ending(self):
+        with FakeCopy(question="") as fake:
+            code, out = command(["stop", "--datadir", str(fake.datadir), "--timeout", "10"])
+            self.assertEqual((code, json.loads(out)["ended"], len(fake.calls)), (0, True, 2))
 
 
 class SessionCalls(unittest.TestCase):

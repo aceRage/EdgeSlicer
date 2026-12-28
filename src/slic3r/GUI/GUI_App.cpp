@@ -1561,6 +1561,12 @@ void GUI_App::post_init()
         }
     }
 
+    // MCP port, agent test mode only: a file may ask something as it opens ("Customized Preset", when the data folder has not
+    // the project's presets), and this function does not go on before that is answered. The endpoint opens first then, so
+    // that an agent can read and answer it (mcp gaps 20). Without a file it opens at the end, as before.
+    if (Slic3r::AgentTestMode::enabled() && is_editor() && !s_showcase_render_mode && !this->init_params->input_files.empty())
+        mcp_start(true);
+
     if (!this->init_params->input_files.empty()) {
 
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", init with input files, size %1%, input_gcode %2%")
@@ -1866,8 +1872,9 @@ void GUI_App::post_init()
     m_startup_settle_pending = true;
 
     // MCP port: the endpoint opens here, once OnInit has succeeded, the main frame exists and init_params (the
-    // --mcp-port) is set. Never earlier: a start-up that fails destroys the application object, and nothing may be
-    // serving then. A Showcase render job (the early return above) gets no endpoint.
+    // --mcp-port) is set, or did so above for a file of the command line. Never before post_init(): a start-up that
+    // fails destroys the application object, and nothing may be serving then. A Showcase render job (the early return
+    // above) gets no endpoint.
     if (Slic3r::AgentTestMode::enabled() && is_editor())
         mcp_start();
 
@@ -1935,18 +1942,24 @@ GUI_App::GUI_App()
     profiler.mark("m_fltviews.set_app");
 }
 
-void GUI_App::mcp_start()
+void GUI_App::mcp_start(bool before_files)
 {
-    if (m_automation || m_mcp_endpoint != nullptr)
+    if (m_automation || m_mcp_endpoint != nullptr) {
+        if (!before_files && m_automation && m_automation->starting())
+            m_automation->mark_ready();
         return;
+    }
     std::string err;
     m_automation.reset(new Mcp::AutomationRuntime(Mcp::edge_commands()));
     if (!m_automation->start(err)) {
         BOOST_LOG_TRIVIAL(error) << "MCP server not started: " << err;
         return;
     }
-    m_automation->mark_ready();
-    m_mcp_endpoint = new Mcp::McpEndpoint(*m_automation);
+    if (before_files)
+        m_automation->set_starting();
+    else
+        m_automation->mark_ready();
+    m_mcp_endpoint = new Mcp::McpEndpoint(*m_automation, init_params != nullptr ? init_params->mcp_instance : std::string());
     const int port = init_params != nullptr ? init_params->mcp_port : 0;
     if (!m_mcp_endpoint->open(port, err))
         BOOST_LOG_TRIVIAL(error) << "MCP server not started: " << err;

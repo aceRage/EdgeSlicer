@@ -16961,6 +16961,12 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->cli_params = "port";
     def->set_default_value(new ConfigOptionInt(0));
 
+    def = this->add("mcp_instance", coString);
+    def->label = L("MCP instance name");
+    def->tooltip = L("For automated tests only, with --mcp: a name for this copy when several run on one data folder. Its server.json is then <datadir>/mcp/instance-<name>/server.json. Letters, digits, '-' and '_', at most 32.");
+    def->cli_params = "name";
+    def->set_default_value(new ConfigOptionString());
+
     def = this->add("private_hub", coBool);
     def->label = L("Private phone hub (agent test mode)");
     def->tooltip = L("For automated tests only, with --mcp: this copy runs a phone hub of its own, reachable from this computer only, on ports the system picks and with its files in the scratch data folder. It never touches the hub that is already running. Needs a data folder made by edge_mcp.py start --private-hub.");

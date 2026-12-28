@@ -119,6 +119,16 @@ public:
         this->disabled     = disabled;
         this->text_colours = text_colours;
     }
+    // Where the open list is scrolled to: how far the rows are moved up, in pixels (0 at the top), and which of the
+    // rows it has now (all items, or the filter matches) lie in it, counted from 0. For the MCP tools.
+    struct ScrollPlace
+    {
+        int offset = 0;
+        int first  = 0;
+        int last   = -1; // before `first` when no row is shown
+        int rows   = 0;
+    };
+    ScrollPlace GetScrollPlace() const;
     bool IsItemDisabled(int n) const { return disabled && n >= 0 && n < int(disabled->size()) && (*disabled)[n]; }
     
 public:
