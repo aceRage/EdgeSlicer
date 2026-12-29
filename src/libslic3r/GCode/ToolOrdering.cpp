@@ -239,6 +239,9 @@ static std::vector<unsigned int> solve_extruder_order(const std::vector<std::vec
         if (id >= wipe_volumes.size())
             return all_extruders;
     }
+    // The filament in hand is indexed too, also when the layer does not print it (the change after a short feature).
+    if (start_extruder_id && *start_extruder_id >= wipe_volumes.size())
+        return all_extruders;
 
     bool add_start_extruder_flag = false;
 

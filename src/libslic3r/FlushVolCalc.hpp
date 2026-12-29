@@ -3,8 +3,10 @@
 
 #include "libslic3r.h"
 #include "Config.hpp"
+#include "PrintConfig.hpp"
 
 #include <string>
+#include <vector>
 
 
 namespace Slic3r {
@@ -38,6 +40,11 @@ private:
     std::string m_printer_model;
 };
 
+// The flush volume of each filament pair of `config` by its colours, as the Flushing volumes dialog's Re-calculate gives
+// it (support filaments and the printer's measured volumes included), for complete_flush_volumes(). `min_flush_volumes`:
+// get_min_flush_volumes(). A pair with a filament whose colour is missing or unreadable, or past the first `known_colours`
+// (the ones after them are only padding), has none.
+FlushVolumeByColour flush_volumes_by_colour(const DynamicPrintConfig &config, std::vector<int> min_flush_volumes, size_t known_colours);
 
 }
 

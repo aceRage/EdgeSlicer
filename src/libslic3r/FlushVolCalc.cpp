@@ -1,7 +1,9 @@
+#include <array>
 #include <cmath>
 #include <assert.h>
 #include "slic3r/Utils/ColorSpaceConvert.hpp"
 
+#include "Color.hpp"
 #include "FlushVolCalc.hpp"
 #include "FlushVolumeOverrides.hpp"
 
@@ -102,6 +104,41 @@ int FlushVolCalculator::calc_flush_vol(unsigned char src_a, unsigned char src_r,
     //float flush_multiplier = std::atof(m_flush_multiplier_ebox->GetValue().c_str());
     flush_volume += m_min_flush_vol;
     return std::min((int)flush_volume, m_max_flush_vol);
+}
+
+FlushVolumeByColour flush_volumes_by_colour(const DynamicPrintConfig &config, std::vector<int> min_flush_volumes, size_t known_colours)
+{
+    using Rgba = std::array<unsigned char, 4>;
+    std::vector<std::optional<Rgba>> colours;
+    if (const auto *opt = config.option<ConfigOptionStrings>("filament_colour"); opt != nullptr)
+        for (size_t i = 0; i < std::min(known_colours, opt->values.size()); ++i) {
+            ColorRGBA colour;
+            if (decode_color(opt->values[i], colour)) {
+                // Rounded: r_uchar() and the others cut, which can be one less than the colour's own value.
+                auto channel = [](float v) { return (unsigned char) std::lround(v * 255.f); };
+                colours.emplace_back(Rgba{ channel(colour.r()), channel(colour.g()), channel(colour.b()), channel(colour.a()) });
+            } else
+                colours.emplace_back(std::nullopt);
+        }
+    std::vector<unsigned char> support;
+    if (const auto *opt = config.option<ConfigOptionBools>("filament_is_support"); opt != nullptr)
+        support = opt->values;
+    const auto       *model_opt     = config.option<ConfigOptionString>("printer_model");
+    const std::string printer_model = model_opt == nullptr ? std::string() : model_opt->value;
+
+    return [colours = std::move(colours), support = std::move(support), min_flush = std::move(min_flush_volumes),
+            printer_model](size_t from, size_t to) -> std::optional<double> {
+        if (from >= colours.size() || to >= colours.size() || !colours[from] || !colours[to])
+            return std::nullopt;
+        const auto is_support = [&support](size_t filament) { return filament < support.size() && support[filament] != 0; };
+        if (is_support(to))
+            return double(g_flush_volume_to_support);
+        const Rgba        &a = *colours[from];
+        const Rgba        &b = *colours[to];
+        FlushVolCalculator calculator(from < min_flush.size() ? min_flush[from] : 0, g_max_flush_volume, printer_model);
+        const int          volume = calculator.calc_flush_vol(a[3], a[0], a[1], a[2], b[3], b[0], b[1], b[2]);
+        return double(is_support(from) ? std::max(volume, g_min_flush_volume_from_support) : volume);
+    };
 }
 
 }

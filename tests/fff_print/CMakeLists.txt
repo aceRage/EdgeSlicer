@@ -185,6 +185,7 @@ add_executable(${_TEST_NAME}_tests
 	test_adaptive_pa.cpp
 	test_tool_ordering.cpp
 	test_semm_flush_order.cpp
+	test_short_flush_table.cpp
 	test_adaptive_pressure_advance.cpp
 	test_cooling_filter_gcode.cpp
 	test_tool_part_fans.cpp

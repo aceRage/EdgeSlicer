@@ -25,6 +25,8 @@
 #include "PaintDepth.hpp"
 #include "AdaptiveFlowTable.hpp"
 #include <algorithm>
+#include <functional>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <boost/preprocessor/facilities/empty.hpp>
@@ -1802,6 +1804,32 @@ enum class FlushMatrixLoad
 FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments);
 // A diagonal entry above this (mm3) counts as non-zero; below it is float noise (Bambu files carry denormals).
 constexpr double FLUSH_MATRIX_DIAGONAL_EPSILON = 0.5;
+
+// Makes a flush_volumes_matrix that covers fewer than `filaments` filaments cover them all: every value stays on its
+// pair of filaments (and on its nozzle, in a list with one block per nozzle), a missing pair gets missing(from, to),
+// a new diagonal entry 0. Returns the filaments the list covered before. A list that covers `filaments` or more is
+// left exactly as it is, whatever its length.
+size_t fit_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments,
+                        const std::function<double(size_t from, size_t to)> &missing);
+
+// What complete_flush_volumes() did: nothing (completed() == false), or the pairs it added.
+struct FlushVolumesCompletion
+{
+    size_t covered   = 0;       // filaments the table covered before
+    size_t filaments = 0;       // filaments of the project
+    size_t by_default = 0;      // pairs that took the default volume
+    size_t by_colour  = 0;      // pairs by_colour() gave a volume for
+    bool   completed() const { return by_default + by_colour > 0; }
+};
+// The flush volume of a filament pair by its colours; none where it cannot be told (flush_volumes_by_colour()).
+using FlushVolumeByColour = std::function<std::optional<double>(size_t from, size_t to)>;
+// Every reader of flush_volumes_matrix (tool ordering, prime tower, G-code) needs a row and a column per filament.
+// The GUI keeps the table that size when it loads a project or a filament is added
+// (PresetBundle::update_multi_material_filament_presets()); a config that did not pass through it, such as a project
+// sliced on the command line, may carry a shorter one. This completes it (fit_flush_matrix) for the filaments of
+// `config`: a missing pair takes by_colour(), else the GUI's default, the pair's flush_volumes_vector volumes added
+// up. The table is not touched when it is long enough. Print::apply() calls it for every slice.
+FlushVolumesCompletion complete_flush_volumes(DynamicPrintConfig &config, const FlushVolumeByColour &by_colour = {});
 
 // Ultra (dual-nozzle): slice one nozzle's sub-matrix out of a packed multi-nozzle flush matrix.
 // extruder_id == size_t(-1) (or nozzle_nums == 1) returns the whole (single-nozzle) matrix unchanged.

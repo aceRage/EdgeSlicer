@@ -1810,6 +1810,9 @@ static PrintConfig config_without_filament_map(DynamicPrintConfig full_config, c
 
 Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig full_config)
 {
+    // A flushing volume table with a row for fewer filaments than the project has would be read past its end below (tool
+    // ordering, prime tower, G-code). No-op on a table the GUI keeps, or the command line has completed already.
+    complete_flush_volumes(full_config);
     bool before_cut = false;
     if (has_nozzle_diameter_override(full_config)) {
         DynamicPrintConfig sized = full_config;

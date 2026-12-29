@@ -16603,8 +16603,10 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
         // Orca: always calculate wipe volume and hence provide correct flush_length, so that MMU devices with cutter and purge bin (e.g.
         // ERCF_v2 with a filament cutter or Filametrix can take advantage of it)
         // Orca #15289: bounds-check flush_volumes_matrix — partial/legacy configs can be shorter than filament count.
-        size_t flush_idx = size_t(previous_extruder_id) * number_of_extruders + extruder_id;
-        wipe_volume      = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
+        // The table's own rows and columns are checked, not the index: past the last column it reads another pair.
+        // Print::apply() completes a table that is too short (complete_flush_volumes), so this is only a guard.
+        const bool in_table = size_t(previous_extruder_id) < number_of_extruders && size_t(extruder_id) < number_of_extruders;
+        wipe_volume         = in_table ? flush_matrix[size_t(previous_extruder_id) * number_of_extruders + extruder_id] : 0.f;
         // A project with one matrix per nozzle (Bambu Studio's 2 x N x N on an H2D / H2C) flushes by the matrix of
         // the nozzle the new filament prints from, not by one floor(sqrt) square over both.
         if (flush_matrix_layout(flush_matrix.size(), m_config.nozzle_diameter.size()).per_nozzle())
