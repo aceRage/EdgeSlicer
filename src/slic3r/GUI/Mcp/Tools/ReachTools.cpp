@@ -96,7 +96,7 @@ const PanelTab* shown_tab(const std::vector<PanelTab>& tabs)
     return nullptr;
 }
 
-// The pages a tab's page list shows (TabCtrl, or its drop-down form TabDropDown), in its order, with each page's own title.
+// The pages a tab's page list shows (TabCtrl), in its order, with each page's own title.
 std::vector<PageName> strip_pages(Tab& tab)
 {
     std::vector<PageName> out;
@@ -125,7 +125,7 @@ json tab_json(const PanelTab& t, bool shown)
     const std::vector<PageName> names    = strip_pages(*t.tab);
     const int                   selected = t.tab->page_strip() != nullptr ? t.tab->page_strip()->GetSelection() : -1;
     for (size_t i = 0; i < names.size(); ++i)
-        pages.push_back({{"index", i}, {"title", names[i].title}, {"label", names[i].label}});
+        pages.push_back({{"index", i}, {"title", names[i].title}, {"label", names[i].label}, {"changed", t.tab->page_strip()->GetItemChanges((unsigned int) i)}});
     out["pages"]    = std::move(pages);
     out["selected"] = selected >= 0 && selected < int(names.size()) ? json(names[size_t(selected)].title) : json(nullptr);
     return out;
@@ -386,8 +386,9 @@ void register_reach_tools(CommandCatalog& catalog)
         "settings_list_pages", L("List settings pages"),
         "The Process panel of the sidebar: `region` (global, the process preset; objects, the settings of what the object "
         "list has selected), `shown` (the settings tab on screen: process, object, part, height_range or plate; null when "
-        "Objects has nothing selected), `page` (the page picked in its page list) and `tabs`: each tab's list of pages, "
-        "whether it is open or closed (index, `title` as settings_page_select takes it, `label` as the page list shows it), the page picked, whether it is "
+        "Objects has nothing selected), `page` (the page picked in its page list) and `tabs`: each tab's list of pages "
+        "(index, `title` as settings_page_select takes it, `label` as its tab shows it, `changed`: how many of its settings are changed, "
+        "the orange number on its tab: from the saved preset for the process, an own value for an object, part, height range or plate), the page picked, whether it is "
         "shown and, for the object tabs, `has_target` (it holds an object's, part's or range's settings). It only reads; "
         "widget_list then reads the rows of the page on screen.",
         object_schema({{"type", tab_prop}}),

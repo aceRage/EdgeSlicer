@@ -21843,6 +21843,11 @@ msgid "Switch the settings view to Advanced: every setting."
 msgstr "설정 보기를 '고급'(모든 설정)으로 전환합니다."
 
 #, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "변경된 설정 %d개"
+
+#, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "이 페이지에 EdgeSlicer 설정 %d개 더 있음"

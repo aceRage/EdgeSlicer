@@ -22593,6 +22593,13 @@ msgid "Switch the settings view to Advanced: every setting."
 msgstr "Przełącz widok ustawień na „Zaawansowane”: wszystkie ustawienia."
 
 #, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "Zmieniono %d ustawienie"
+msgstr[1] "Zmieniono %d ustawienia"
+msgstr[2] "Zmieniono %d ustawień"
+
+#, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Jeszcze %d ustawienie EdgeSlicer na tej stronie"

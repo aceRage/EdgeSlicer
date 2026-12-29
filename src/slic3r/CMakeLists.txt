@@ -1036,6 +1036,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/StateHandler.hpp
     GUI/Widgets/StaticBox.cpp
     GUI/Widgets/StaticBox.hpp
+    GUI/Widgets/SizerWindows.hpp
     GUI/Widgets/StaticLine.cpp
     GUI/Widgets/StaticLine.hpp
     GUI/Widgets/StepCtrl.cpp
@@ -1044,8 +1045,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/SwitchButton.hpp
     GUI/Widgets/TabCtrl.cpp
     GUI/Widgets/TabCtrl.hpp
-    GUI/Widgets/TabDropDown.cpp
-    GUI/Widgets/TabDropDown.hpp
+    GUI/Widgets/TabWrap.cpp
+    GUI/Widgets/TabWrap.hpp
+    GUI/Widgets/TabWrapLayout.hpp
     GUI/Widgets/TempFinishOnce.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
