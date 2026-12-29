@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 09:19-0600\n"
+"POT-Creation-Date: 2026-12-28 12:35-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -7808,6 +7808,9 @@ msgstr ""
 msgid "Remove paint-on fuzzy skin"
 msgstr "Remover textura difusa pintada"
 
+msgid "Remove painted insets"
+msgstr ""
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "Excluir conector do objeto que é parte do corte"
 
@@ -12064,6 +12067,9 @@ msgstr "Carregar forma de STL…"
 msgid "Settings"
 msgstr "Configurações"
 
+msgid "Value is out of range."
+msgstr "O valor está fora do intervalo."
+
 msgid "Texture"
 msgstr "Textura"
 
@@ -12878,9 +12884,6 @@ msgstr "camadas"
 
 msgid "Empty string"
 msgstr "String vazia"
-
-msgid "Value is out of range."
-msgstr "O valor está fora do intervalo."
 
 #, c-format
 msgid "%s can't be a percentage"
@@ -15903,6 +15906,9 @@ msgstr "Conectores de corte"
 msgid "Paint-on fuzzy skin"
 msgstr "Textura difusa pintada"
 
+msgid "Painted insets"
+msgstr ""
+
 msgid "Color Pattern"
 msgstr "Padrão de Cores"
 
@@ -17955,6 +17961,9 @@ msgid ""
 msgstr ""
 "As aletas da borda de %1% são configurações do EdgeSlicer e foram deixadas "
 "de fora, portanto o Bambu Studio não as imprimirá."
+
+msgid "Painted insets are not part of this file."
+msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Falha ao exportar o projeto para o Bambu Studio."
@@ -37647,6 +37656,22 @@ msgstr ""
 "deixada ou adicionada em uma borda externa tem esta quantidade de linhas de "
 "largura. Defina como 0 para usar as Voltas da parede."
 
+msgid "Inset depth"
+msgstr ""
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers."
+msgstr ""
+
+msgid "Keep a wall at the edge"
+msgstr ""
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+
 msgid "Top shell thickness"
 msgstr "Espessura da casca do topo"
 
@@ -40322,6 +40347,15 @@ msgstr ""
 msgid ""
 "The loopback port of the MCP endpoint; 0 or left out lets the system pick "
 "one, which <datadir>/mcp/server.json then names. Implies --mcp."
+msgstr ""
+
+msgid "MCP instance name"
+msgstr ""
+
+msgid ""
+"For automated tests only, with --mcp: a name for this copy when several run "
+"on one data folder. Its server.json is then <datadir>/mcp/instance-<name>/"
+"server.json. Letters, digits, '-' and '_', at most 32."
 msgstr ""
 
 msgid "Private phone hub (agent test mode)"
@@ -47800,10 +47834,69 @@ msgstr ""
 "Defina o mapa de filamentos como manual: escolha o bico no menu do filamento "
 "(Imprimir no bico: Esquerdo ou Direito) e fatie novamente."
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "%1% estreitas demais"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% not on a flat top"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr ""
+
+msgid "Spiral vase: painted insets are not made."
+msgstr ""
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr ""
+
+msgid "Offset layers"
+msgstr "Camadas deslocadas"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -47852,9 +47945,6 @@ msgstr "%1% menos fundos que o definido, para manter um fundo sólido."
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "%1% com uma parede do modelo mais fina que duas linhas."
-
-msgid "Offset layers"
-msgstr "Camadas deslocadas"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -58517,6 +58607,43 @@ msgstr "Saindo de pintura de textura difusa"
 
 msgid "Paint-on fuzzy skin editing"
 msgstr "Edição de pintura de textura difusa"
+
+msgid "Inset"
+msgstr ""
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr ""
+
+msgid "Add inset"
+msgstr ""
+
+msgid "Remove inset"
+msgstr ""
+
+msgid "Change inset"
+msgstr ""
+
+msgid "Rounded to whole layers."
+msgstr ""
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Prints %1% mm deep (%2% layer)"
+msgid_plural "Prints %1% mm deep (%2% layers)"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Click a face to paint it up to its edges."
+msgstr ""
+
+msgid "Entering Inset"
+msgstr ""
+
+msgid "Leaving Inset"
+msgstr ""
+
+msgid "Inset editing"
+msgstr ""
 
 msgid "Entering Measure gizmo"
 msgstr "Entrando na ferramenta de Medida"

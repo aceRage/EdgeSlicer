@@ -105,6 +105,9 @@ public:
         // Paint Split (GLGizmoPaintSplit): split off a painted or picked region. Appended after
         // SplitToFit so the EType values before it are unchanged; its button sits after Split to Fit's.
         PaintSplit,
+        // Inset (GLGizmoInset): paint areas to sink into the part. Appended after PaintSplit so the EType
+        // values before it are unchanged; its button sits after Fuzzy skin's.
+        Inset,
         //SlaSupports,
         // BBS
         //FaceRecognition,

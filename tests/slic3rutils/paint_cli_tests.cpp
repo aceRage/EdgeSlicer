@@ -116,10 +116,10 @@ TEST_CASE("inspect_to_json reports empty for a mesh with no paint", "[InspectPai
     REQUIRE(vol["painted_facets_total"].get<size_t>() == 0);
 
     // Every paint layer reports {"empty": true}. FacetsAnnotation::empty() is
-    // true for all four, so each layer short-circuits to the empty marker and
+    // true for all of them, so each layer short-circuits to the empty marker and
     // carries no "states" array at all.
     const json &paints = vol["paints"];
-    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin"}) {
+    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin", "inset"}) {
         INFO("paint layer: " << layer);
         REQUIRE(paints.contains(layer));
         REQUIRE(paints[layer].contains("empty"));
@@ -144,7 +144,7 @@ TEST_CASE("inspect_to_json reports empty paint layers on an unpainted solid mesh
     REQUIRE(vol["painted_facets_total"].get<size_t>() == 0);
 
     const json &paints = vol["paints"];
-    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin"}) {
+    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin", "inset"}) {
         INFO("paint layer: " << layer);
         REQUIRE(paints[layer]["empty"].get<bool>() == true);
     }

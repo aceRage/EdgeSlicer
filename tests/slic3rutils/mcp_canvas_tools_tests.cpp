@@ -325,6 +325,7 @@ TEST_CASE("canvas tools of the 3D view: each has one name", "[Mcp][McpCanvas]")
     CHECK(canvas_tool_name(int(GLGizmosManager::FdmSupports)) == "supports");
     CHECK(canvas_tool_name(int(GLGizmosManager::MmSegmentation)) == "color");
     CHECK(canvas_tool_name(int(GLGizmosManager::PaintSplit)) == "paint_split");
+    CHECK(canvas_tool_name(int(GLGizmosManager::Inset)) == "inset");
     // Every name view_set offers is a tool's.
     for (const json& name : tool("view_set").input_schema["properties"]["gizmo"]["enum"]) {
         INFO(name.dump());

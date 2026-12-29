@@ -11729,6 +11729,23 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));
 
+    def = this->add("inset_depth", coFloat);
+    def->label = L("Inset depth");
+    def->category = L("Strength");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->tooltip = L("How far the painted area is sunk, measured square to the surface. Flat tops use whole layers.");
+    def->min = 0.05;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.6));
+
+    def = this->add("inset_edge_wall", coBool);
+    def->label = L("Keep a wall at the edge");
+    def->category = L("Strength");
+    def->tooltip = L("Leaves a wall along the outside and around holes, so a painted top becomes a pocket.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
     def = this->add("top_shell_thickness", coFloat);
     def->label = L("Top shell thickness");
     def->category = L("Strength");

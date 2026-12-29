@@ -16,6 +16,7 @@
 //#include "slic3r/GUI/Gizmos/GLGizmoSlaSupports.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoFdmSupports.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoFuzzySkin.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoInset.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBrimEars.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoCut.hpp"
 //#include "slic3r/GUI/Gizmos/GLGizmoFaceDetector.hpp"
@@ -82,13 +83,16 @@ std::vector<size_t> GLGizmosManager::get_selectable_idxs() const
         // stays last, so m_gizmos, the sprite ids and icon texture rows, the shortcut lookup and every
         // index by EType are unchanged. Everything that maps a toolbar slot to a gizmo goes through
         // this list (mouse hit test, drawing, the arrow, lookup by icon name).
-        // Paint Split (D14) follows Split to Fit the same way.
+        // Paint Split (D14) follows Split to Fit the same way, and Inset follows Fuzzy skin.
         const bool split_fit_known   = size_t(SplitToFit) < m_gizmos.size();
         const bool paint_split_known = size_t(PaintSplit) < m_gizmos.size();
+        const bool inset_known       = size_t(Inset) < m_gizmos.size();
         for (size_t i = 0; i < m_gizmos.size(); ++i) {
             if (split_fit_known && i == size_t(SplitToFit))
                 continue;
             if (paint_split_known && i == size_t(PaintSplit))
+                continue;
+            if (inset_known && i == size_t(Inset))
                 continue;
             if (m_gizmos[i]->is_selectable())
                 out.push_back(i);
@@ -96,6 +100,8 @@ std::vector<size_t> GLGizmosManager::get_selectable_idxs() const
                 out.push_back(size_t(SplitToFit));
             if (paint_split_known && i == size_t(Cut) && m_gizmos[PaintSplit]->is_selectable())
                 out.push_back(size_t(PaintSplit));
+            if (inset_known && i == size_t(FuzzySkin) && m_gizmos[Inset]->is_selectable())
+                out.push_back(size_t(Inset));
         }
     }
     return out;
@@ -219,6 +225,9 @@ void GLGizmosManager::switch_gizmos_icon_filename()
         case (EType::PaintSplit):
             gizmo->set_icon_filename(m_is_dark ? "toolbar_paint_split_dark.svg" : "toolbar_paint_split.svg");
             break;
+        case (EType::Inset):
+            gizmo->set_icon_filename(m_is_dark ? "toolbar_inset_dark.svg" : "toolbar_inset.svg");
+            break;
         }
 
     }
@@ -268,6 +277,7 @@ bool GLGizmosManager::init()
     m_gizmos.emplace_back(new GLGizmoCadFillet(m_parent, m_is_dark ? "toolbar_edit_dark.svg" : "toolbar_edit.svg", EType::CadFillet));
     m_gizmos.emplace_back(new GLGizmoSplitToFit(m_parent, m_is_dark ? "toolbar_split_fit_dark.svg" : "toolbar_split_fit.svg", EType::SplitToFit));
     m_gizmos.emplace_back(new GLGizmoPaintSplit(m_parent, m_is_dark ? "toolbar_paint_split_dark.svg" : "toolbar_paint_split.svg", EType::PaintSplit));
+    m_gizmos.emplace_back(new GLGizmoInset(m_parent, m_is_dark ? "toolbar_inset_dark.svg" : "toolbar_inset.svg", EType::Inset));
     //m_gizmos.emplace_back(new GLGizmoSlaSupports(m_parent, "sla_supports.svg", sprite_id++));
     //m_gizmos.emplace_back(new GLGizmoFaceDetector(m_parent, "face recognition.svg", sprite_id++));
     //m_gizmos.emplace_back(new GLGizmoHollow(m_parent, "hollow.svg", sprite_id++));
@@ -615,6 +625,8 @@ bool GLGizmosManager::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_p
         return dynamic_cast<GLGizmoCut3D*>(m_gizmos[Cut].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == FuzzySkin)
         return dynamic_cast<GLGizmoFuzzySkin*>(m_gizmos[FuzzySkin].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
+    else if (m_current == Inset)
+        return dynamic_cast<GLGizmoInset*>(m_gizmos[Inset].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == PaintSplit)
         return dynamic_cast<GLGizmoPaintSplit*>(m_gizmos[PaintSplit].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == TextureDisplacement)
@@ -636,13 +648,14 @@ bool GLGizmosManager::is_paint_gizmo() const
            m_current == EType::FuzzySkin ||
            m_current == EType::TextureDisplacement ||
            m_current == EType::PaintSplit ||
+           m_current == EType::Inset ||
            m_current == EType::Seam;
 }
 
 bool GLGizmosManager::owns_mesh_annotations(EType type)
 {
     return type == EType::FdmSupports || type == EType::Seam || type == EType::FuzzySkin || type == EType::MmSegmentation ||
-           type == EType::TextureDisplacement || type == EType::PaintSplit;
+           type == EType::TextureDisplacement || type == EType::PaintSplit || type == EType::Inset;
 }
 
 bool GLGizmosManager::is_allow_select_all() {
@@ -773,7 +786,7 @@ bool GLGizmosManager::on_mouse_wheel(const wxMouseEvent &evt)
         return false;
 
     if (/*m_current == SlaSupports || m_current == Hollow ||*/ m_current == FdmSupports || m_current == Seam || m_current == MmSegmentation || m_current == FuzzySkin || m_current == BrimEars || m_current == Sculpt ||
-        m_current == PaintSplit || m_current == TextureDisplacement) {
+        m_current == PaintSplit || m_current == TextureDisplacement || m_current == Inset) {
         float rot = (float)evt.GetWheelRotation() / (float)evt.GetWheelDelta();
         // Orca: on macOS take both Cmd, which the shortcut tooltips name, and Control, which was the only
         // key taken before. Elsewhere both are the Ctrl key.
@@ -1568,7 +1581,7 @@ void GLGizmosManager::update_hover_state(const EType &type)
 
     const GLGizmoBase &hovered_gizmo = *m_gizmos[type];
     m_hover = hovered_gizmo.is_activable() ? type : Undefined;    
-    m_tooltip = hovered_gizmo.get_name();
+    m_tooltip = hovered_gizmo.get_toolbar_tooltip();
 }
 
 bool GLGizmosManager::activate_gizmo(EType type)
@@ -1698,6 +1711,8 @@ std::string get_name_from_gizmo_etype(GLGizmosManager::EType type)
         return "Split to Fit";
     case GLGizmosManager::EType::PaintSplit:
         return "Paint Split";
+    case GLGizmosManager::EType::Inset:
+        return "Inset Painting";
     case GLGizmosManager::EType::TextureDisplacement:
         return "Texture Displacement";
     default:
