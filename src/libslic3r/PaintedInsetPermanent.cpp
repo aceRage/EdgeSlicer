@@ -20,6 +20,7 @@
 #include "TriangleSelector.hpp"
 #include "format.hpp"
 
+#include <Eigen/SVD>
 #include <boost/log/trivial.hpp>
 #include <manifold/manifold.h>
 
