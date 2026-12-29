@@ -44,11 +44,11 @@ struct Permanent
         bool         made{ false };     // its paint became the pockets; else a pocket only goes through it
         TriangleMesh mesh;              // in the coordinates of the part, as `pocket`
         TriangleMesh pocket;
-        // Colour paint of `pocket`, on its floors.
-        TriangleSelector::TriangleSplittingData colour;
         double       removed{ 0. };     // mm3, as it stands on the plate
         int          notches{ 0 };      // cut where the mesh touched itself
         bool         touches{ false };  // it still does, or that could not be found out
+        // Colour paint of `pocket`, on its floors.
+        TriangleSelector::TriangleSplittingData colour;
     };
     // Why nothing can be done, for the user. Nothing else is set then.
     std::string              error;

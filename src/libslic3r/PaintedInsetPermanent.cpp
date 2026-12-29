@@ -1228,7 +1228,7 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             std::string names;
             for (const std::string &kind : lost)
                 names += (names.empty() ? "" : ", ") + kind;
-            // TRN %1% is a list of kinds of painting, e.g. "color, seam".
+            // TRN %1% is a list of kinds of painting, e.g. "support, seam".
             out.differences.push_back(Slic3r::format(_u8L("Other painting on the sunk areas is removed: %1%."), names));
         }
         if (others)
