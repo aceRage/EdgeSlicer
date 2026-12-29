@@ -14,6 +14,7 @@
 #include <queue>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "libslic3r/AABBTreeLines.hpp"
@@ -2200,52 +2201,88 @@ void SeamPlacer::init_object_seams(const Print &print, const PrintObject *po, Se
   }
 }
 
-void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
-                            const Point &last_pos, float& overhang) const {
-  using namespace SeamPlacerImpl;
+static ExtrusionLoop::ClosestPathPoint next_loop_point(const ExtrusionLoop &loop, ExtrusionLoop::ClosestPathPoint current) {
+  current.segment_idx += 1;
+  if (current.segment_idx >= loop.paths[current.path_idx].polyline.points.size()) {
+    current.path_idx = next_idx_modulo(current.path_idx, loop.paths.size());
+    current.segment_idx = 0;
+  }
+  current.foot_pt = loop.paths[current.path_idx].polyline.points[current.segment_idx];
+  return current;
+}
+
+static const PrintObjectSeamData::LayerSeams &seams_of_layer(const SeamPlacer &placer, const Layer *layer) {
   const PrintObject *po = layer->object();
   // Must not be called with supprot layer.
   assert(dynamic_cast<const SupportLayer*>(layer) == nullptr);
   // Object layer IDs are incremented by the number of raft layers.
   assert(layer->id() >= po->slicing_parameters().raft_layers());
   const size_t layer_index = layer->id() - po->slicing_parameters().raft_layers();
+  return placer.m_seam_per_object.find(po)->second.layers[layer_index];
+}
+
+// Find the closest perimeter in the SeamPlacer to this loop.
+// Repeat search until two consecutive points of the loop are found, that result in the same closest_perimeter
+// This is beacuse with arachne, T-Junctions may exist and sometimes the wrong perimeter was chosen
+static size_t find_closest_perimeter_point(const PrintObjectSeamData::LayerSeams &layer_perimeters, const Layer *layer,
+                                           const ExtrusionLoop &loop) {
+  using namespace SeamPlacerImpl;
   const double unscaled_z = layer->slice_z;
-
-  auto get_next_loop_point = [loop](ExtrusionLoop::ClosestPathPoint current) {
-    current.segment_idx += 1;
-    if (current.segment_idx >= loop.paths[current.path_idx].polyline.points.size()) {
-      current.path_idx = next_idx_modulo(current.path_idx, loop.paths.size());
-      current.segment_idx = 0;
-    }
-    current.foot_pt = loop.paths[current.path_idx].polyline.points[current.segment_idx];
-    return current;
-  };
-
-  const PrintObjectSeamData::LayerSeams &layer_perimeters =
-      m_seam_per_object.find(layer->object())->second.layers[layer_index];
-
-  // Find the closest perimeter in the SeamPlacer to this loop.
-  // Repeat search until two consecutive points of the loop are found, that result in the same closest_perimeter
-  // This is beacuse with arachne, T-Junctions may exist and sometimes the wrong perimeter was chosen
   size_t closest_perimeter_point_index = 0;
-  { // local space for the closest_perimeter_point_index
-    Perimeter *closest_perimeter = nullptr;
-    ExtrusionLoop::ClosestPathPoint closest_point{0,0,loop.paths[0].polyline.points[0]};
-    size_t points_count = std::accumulate(loop.paths.begin(), loop.paths.end(), 0, [](size_t acc,const ExtrusionPath& p) {
-      return acc + p.polyline.points.size();
-    });
-    for (size_t i = 0; i < points_count; ++i) {
-      Vec2f unscaled_p = unscaled<float>(closest_point.foot_pt);
-      closest_perimeter_point_index = find_closest_point(*layer_perimeters.points_tree.get(),
-                                                         to_3d(unscaled_p, float(unscaled_z)));
-      if (closest_perimeter != &layer_perimeters.points[closest_perimeter_point_index].perimeter) {
-        closest_perimeter = &layer_perimeters.points[closest_perimeter_point_index].perimeter;
-        closest_point = get_next_loop_point(closest_point);
-      } else {
-        break;
-      }
+  Perimeter *closest_perimeter = nullptr;
+  ExtrusionLoop::ClosestPathPoint closest_point{0,0,loop.paths[0].polyline.points[0]};
+  size_t points_count = std::accumulate(loop.paths.begin(), loop.paths.end(), 0, [](size_t acc,const ExtrusionPath& p) {
+    return acc + p.polyline.points.size();
+  });
+  for (size_t i = 0; i < points_count; ++i) {
+    Vec2f unscaled_p = unscaled<float>(closest_point.foot_pt);
+    closest_perimeter_point_index = find_closest_point(*layer_perimeters.points_tree.get(),
+                                                       to_3d(unscaled_p, float(unscaled_z)));
+    if (closest_perimeter != &layer_perimeters.points[closest_perimeter_point_index].perimeter) {
+      closest_perimeter = &layer_perimeters.points[closest_perimeter_point_index].perimeter;
+      closest_point = next_loop_point(loop, closest_point);
+    } else {
+      break;
     }
   }
+  return closest_perimeter_point_index;
+}
+
+const SeamPlacerImpl::Perimeter *SeamPlacer::outer_wall_of(const Layer *layer, const ExtrusionLoop &loop) const {
+  const PrintObjectSeamData::LayerSeams &layer_perimeters = seams_of_layer(*this, layer);
+  return &layer_perimeters.points[find_closest_perimeter_point(layer_perimeters, layer, loop)].perimeter;
+}
+
+std::vector<SeamPlacer::WallOrder> SeamPlacer::wall_orders(const Layer *layer, const std::vector<const ExtrusionEntity*> &run,
+                                                           PlacedOuterWalls &placed) const {
+  std::vector<WallOrder> orders(run.size());
+  if (!layer->object()->config().staggered_inner_seams)
+    return orders; // Only the staggering reads them.
+
+  std::vector<const ExtrusionLoop*>             loops(run.size(), nullptr);
+  std::vector<const SeamPlacerImpl::Perimeter*> outer_walls(run.size(), nullptr);
+  std::unordered_set<const SeamPlacerImpl::Perimeter*> whole_outer_walls;
+  for (size_t i = 0; i < run.size(); ++i) {
+    const auto *loop = dynamic_cast<const ExtrusionLoop*>(run[i]);
+    if (loop == nullptr || loop->paths.empty() || loop->paths.front().polyline.points.empty())
+      continue;
+    loops[i]       = loop;
+    outer_walls[i] = this->outer_wall_of(layer, *loop);
+    if (is_outer_wall(*loop))
+      whole_outer_walls.insert(outer_walls[i]);
+  }
+  for (size_t i = 0; i < run.size(); ++i)
+    if (loops[i] != nullptr && (whole_outer_walls.count(outer_walls[i]) > 0 || placed.count(outer_walls[i]) > 0))
+      orders[i] = { &placed, i + 1 < run.size() ? loops[i + 1] : nullptr };
+  return orders;
+}
+
+void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
+                            const Point &last_pos, float& overhang, const WallOrder &order) const {
+  using namespace SeamPlacerImpl;
+  const PrintObject *po = layer->object();
+  const PrintObjectSeamData::LayerSeams &layer_perimeters = seams_of_layer(*this, layer);
+  const size_t closest_perimeter_point_index = find_closest_perimeter_point(layer_perimeters, layer, loop);
 
   Vec3f seam_position;
   size_t seam_index;
@@ -2264,6 +2301,23 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
 
   Point seam_point = Point::new_scale(seam_position.x(), seam_position.y());
   overhang = layer_perimeters.points[seam_index].unsupported_dist;
+
+  bool walk_forward = true;
+  if (order.placed_outer_walls != nullptr) {
+    PlacedOuterWalls &placed_outer_walls = *order.placed_outer_walls;
+    const Perimeter *outer_wall = &layer_perimeters.points[closest_perimeter_point_index].perimeter;
+    const bool is_ccw = loop.is_counter_clockwise();
+    const auto placed_outer_wall = placed_outer_walls.find(outer_wall);
+    const bool is_placed = placed_outer_wall != placed_outer_walls.end();
+    const bool follows_direction = is_placed && placed_outer_wall->second == is_ccw;
+    // Each wall starts ahead of the previous one, in the direction that one was printed. The exception is an outer
+    // wall printed the other way: the nozzle turns at the end of the inner wall, where a blob stays hidden.
+    const bool turns_before_outer_wall = !is_placed && order.next_loop != nullptr && is_outer_wall(*order.next_loop) &&
+                                         order.next_loop->polygon().is_counter_clockwise() != is_ccw;
+    walk_forward = follows_direction || turns_before_outer_wall;
+    if (is_placed || is_outer_wall(loop))
+      placed_outer_walls[outer_wall] = is_ccw;
+  }
 
   if (loop.role() == ExtrusionRole::erPerimeter) { //Hopefully inner perimeter
     const SeamCandidate &perimeter_point = layer_perimeters.points[seam_index];
@@ -2310,10 +2364,13 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
       //fix depth, it is sometimes strongly underestimated
       depth = std::max(loop.paths[projected_point.path_idx].width, depth);
       // Whole laps end where they started; dropping them keeps the walk below one lap. The walk measures in XY.
-      depth = std::fmod(depth, static_cast<float>(unscale<double>(loop.polygon().length())));
+      const float lap = static_cast<float>(unscale<double>(loop.polygon().length()));
+      depth = std::fmod(depth, lap);
+      if (!walk_forward)
+        depth = lap - depth;
 
       while (depth > 0.0f) {
-        auto next_point = get_next_loop_point(projected_point);
+        auto next_point = next_loop_point(loop, projected_point);
         Vec2f a = unscale(projected_point.foot_pt).cast<float>();
         Vec2f b = unscale(next_point.foot_pt).cast<float>();
         float dist = (a - b).norm();

@@ -10029,7 +10029,8 @@ LayerResult GCode::process_layer(const Print& print,
 
                     const Point seam_reference = this->last_pos_defined() ? this->last_pos() : seam_loop.first_point();
                     float       seam_overhang  = std::numeric_limits<float>::lowest();
-                    m_seam_placer.place_seam(&layer, seam_loop, seam_reference, seam_overhang);
+                    // The loop is about to be cut into paths, so its place in the print order is not known here.
+                    m_seam_placer.place_seam(&layer, seam_loop, seam_reference, seam_overhang, SeamPlacer::WallOrder{});
                     seam_anchor = seam_loop.first_point();
                     return true;
                 };
@@ -12875,7 +12876,7 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
 
 std::string GCode::extrude_loop(
     ExtrusionLoop loop, std::string description, double speed, const ConstExtrusionEntitiesPtr& region_perimeters, const Point* start_point,
-    const WipeInwardSupport* wipe_support, const ExtrusionEntity* loop_in_region)
+    const WipeInwardSupport* wipe_support, const ExtrusionEntity* loop_in_region, const SeamPlacer::WallOrder& wall_order)
 {
     // get a copy; don't modify the orientation of the original loop object otherwise
     // next copies (if any) would not detect the correct orientation
@@ -12899,7 +12900,7 @@ std::string GCode::extrude_loop(
     float seam_overhang = std::numeric_limits<float>::lowest();
     if (!m_config.spiral_mode && description == "perimeter") {
         assert(m_layer != nullptr);
-        m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang);
+        m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang, wall_order);
     } else
         loop.split_at(last_pos, false);
 
@@ -13288,14 +13289,15 @@ std::string GCode::extrude_entity(const ExtrusionEntity&            entity,
                                   std::string                       description,
                                   double                            speed,
                                   const ConstExtrusionEntitiesPtr&  region_perimeters,
-                                  const WipeInwardSupport*          wipe_support)
+                                  const WipeInwardSupport*          wipe_support,
+                                  const SeamPlacer::WallOrder&      wall_order)
 {
     if (const ExtrusionPath* path = dynamic_cast<const ExtrusionPath*>(&entity))
         return this->extrude_path(*path, description, speed);
     else if (const ExtrusionMultiPath* multipath = dynamic_cast<const ExtrusionMultiPath*>(&entity))
         return this->extrude_multi_path(*multipath, description, speed);
     else if (const ExtrusionLoop* loop = dynamic_cast<const ExtrusionLoop*>(&entity))
-        return this->extrude_loop(*loop, description, speed, region_perimeters, nullptr, wipe_support, &entity);
+        return this->extrude_loop(*loop, description, speed, region_perimeters, nullptr, wipe_support, &entity, wall_order);
     else
         throw Slic3r::InvalidArgument("Invalid argument supplied to extrude()");
     return "";
@@ -13339,6 +13341,7 @@ std::string GCode::extrude_perimeters(const Print&                              
                                       bool                                                 is_infill_first,
                                       bool                                                 unsupported_loops_only)
 {
+    SeamPlacer::PlacedOuterWalls placed_outer_walls;
     std::string gcode;
     for (const ObjectByExtruder::Island::Region& region : by_region)
         if (!region.perimeters.empty()) {
@@ -13374,11 +13377,9 @@ std::string GCode::extrude_perimeters(const Print&                              
                 wipe_support->inner_lines_complete = true;
             }
 
-            auto extrude_one = [&](const ExtrusionEntity *ee) {
-                if (defer_unsupported && waits_for_infill(ee) != unsupported_loops_only)
-                    return;
+            auto extrude_one = [&](const ExtrusionEntity *ee, const SeamPlacer::WallOrder &wall_order) {
                 gcode += this->extrude_entity(*ee, "perimeter", -1., region.perimeters,
-                                             wipe_support ? &*wipe_support : nullptr);
+                                             wipe_support ? &*wipe_support : nullptr, wall_order);
                 if (wipe_support)
                     wipe_support->append(*ee);
             };
@@ -13409,8 +13410,16 @@ std::string GCode::extrude_perimeters(const Print&                              
                 }
                 printed[best]    = 1;
                 const size_t end = best + 1 < group_starts.size() ? group_starts[best + 1] : region.perimeters.size();
+                // The walls of the group this pass prints, in their order.
+                ConstExtrusionEntitiesPtr run;
                 for (size_t i = group_starts[best]; i < end; ++i)
-                    extrude_one(region.perimeters[i]);
+                    if (!defer_unsupported || waits_for_infill(region.perimeters[i]) == unsupported_loops_only)
+                        run.push_back(region.perimeters[i]);
+                std::vector<SeamPlacer::WallOrder> wall_orders(run.size());
+                if (!run.empty() && !m_config.spiral_mode)
+                    wall_orders = m_seam_placer.wall_orders(m_layer, run, placed_outer_walls);
+                for (size_t i = 0; i < run.size(); ++i)
+                    extrude_one(run[i], wall_orders[i]);
             }
         }
     return gcode;
