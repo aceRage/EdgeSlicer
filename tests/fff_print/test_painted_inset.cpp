@@ -1450,11 +1450,11 @@ TEST_CASE("Painted inset: a top a little off level is as deep as asked on every 
     CHECK_THAT(mm3, Catch::WithinRel(0.6 * area, wall && degrees > 0.5 ? 0.04 : 0.02));
     // Not one spot higher or lower than the rest, nor a ridge where the top drops by a layer.
     std::string wrong;
-    int         odd = 0;
     for (double x = whole ? 1.5 : 23.; x < (whole ? 59. : 37.5); x += 0.23) {
         const auto [gone, open] = pi_depth_at(pair, x, 10.);
-        // Where a slope drops by a layer, a spot can be a layer deeper.
-        if (open && gone == 4 && degrees > 0.5 && ++odd <= 2)
+        // Right where a slope drops by a layer, a spot can be a layer deeper.
+        const double steps = (3.9 + x * std::tan(degrees * PI / 180.)) / 0.2;
+        if (open && gone == 4 && degrees > 0.5 && std::abs(steps - std::round(steps)) * 0.2 / std::tan(degrees * PI / 180.) < 0.1)
             continue;
         if (!open || gone != 3)
             wrong += " " + std::to_string(x) + ":" + std::to_string(gone);
