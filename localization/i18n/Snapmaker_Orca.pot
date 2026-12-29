@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 13:25-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6659,6 +6659,9 @@ msgid "Remove paint-on fuzzy skin"
 msgstr ""
 
 msgid "Remove painted insets"
+msgstr ""
+
+msgid "Remove No top layers paint"
 msgstr ""
 
 msgid "Delete connector from object which is a part of cut"
@@ -13941,6 +13944,9 @@ msgstr ""
 msgid "Painted insets"
 msgstr ""
 
+msgid "No top layers"
+msgstr ""
+
 msgid "Color Pattern"
 msgstr ""
 
@@ -15657,6 +15663,9 @@ msgid ""
 msgstr ""
 
 msgid "Apply Inset"
+msgstr ""
+
+msgid "No top layers paint is not part of this file."
 msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
@@ -38645,6 +38654,50 @@ msgid ""
 "(Print on: Left or Right), then slice again."
 msgstr ""
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, possible-boost-format
+msgid "%1% not made (%2%)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, possible-boost-format
+msgid "%1% not a level top"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, possible-boost-format
+msgid "%1% in a pocket"
+msgstr ""
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, possible-boost-format
+msgid "%1% printed solid (%2%)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, possible-boost-format
+msgid "%1% too small"
+msgstr ""
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, possible-boost-format
+msgid "%1% in other solid layers"
+msgstr ""
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, possible-boost-format
+msgid "No top layers: %1%."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, possible-boost-format
 msgid "%1% where the part is too thin"
@@ -38717,6 +38770,9 @@ msgid "seam"
 msgstr ""
 
 msgid "fuzzy skin"
+msgstr ""
+
+msgid "no top layers"
 msgstr ""
 
 msgid "There is no painted inset to apply."
@@ -48011,6 +48067,39 @@ msgid "Leaving Inset"
 msgstr ""
 
 msgid "Inset editing"
+msgstr ""
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr ""
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr ""
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+
+msgid "Erase No top layers paint"
+msgstr ""
+
+msgid "Paint No top layers"
+msgstr ""
+
+msgid "Entering No top layers"
+msgstr ""
+
+msgid "Leaving No top layers"
+msgstr ""
+
+msgid "No top layers editing"
 msgstr ""
 
 msgid "Entering Measure gizmo"

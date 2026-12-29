@@ -240,6 +240,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoFuzzySkin.hpp
     GUI/Gizmos/GLGizmoInset.cpp
     GUI/Gizmos/GLGizmoInset.hpp
+    GUI/Gizmos/GLGizmoNoTopLayers.cpp
+    GUI/Gizmos/GLGizmoNoTopLayers.hpp
     #GUI/Gizmos/GLGizmoHollow.cpp
     #GUI/Gizmos/GLGizmoHollow.hpp
     GUI/Gizmos/GLGizmoMeasure.cpp

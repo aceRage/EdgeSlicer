@@ -14,8 +14,13 @@
 #include <vector>
 
 #include "ExPolygon.hpp"
+#include "Point.hpp"
+
+struct indexed_triangle_set;
 
 namespace Slic3r {
+
+class TriangleSelector;
 
 // What became of the paint of one object.
 struct NoTopLayersSummary
@@ -43,6 +48,10 @@ struct Area
     // Where it is the top of a layer, by the index of the layer.
     std::map<size_t, ExPolygons> tops;
 };
+
+// Whether some of the paint of a part lies on a slope, a side or an underside, where it does nothing. What a stroke spills over an edge
+// does not count. `its` is the mesh `selector` was made for, `trafo` places it on the plate.
+bool painted_off_level(const TriangleSelector &selector, const indexed_triangle_set &its, const Transform3d &trafo);
 
 } // namespace NoTopLayers
 } // namespace Slic3r

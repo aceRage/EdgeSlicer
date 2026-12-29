@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 13:25-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -7813,6 +7813,9 @@ msgstr "Удалить покраску нечёткой оболочки"
 
 msgid "Remove painted insets"
 msgstr "Удалить нарисованные заглубления"
+
+msgid "Remove No top layers paint"
+msgstr "Удалить закраску «Без верхних слоёв»"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Удаление соединения из модели, которое является частью разреза"
@@ -15931,6 +15934,9 @@ msgstr "Рисование нечёткой оболочки"
 msgid "Painted insets"
 msgstr "Нарисованные заглубления"
 
+msgid "No top layers"
+msgstr "Без верхних слоёв"
+
 msgid "Color Pattern"
 msgstr "Цветовой шаблон"
 
@@ -17969,6 +17975,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Применить заглубление"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Закраска «Без верхних слоёв» не входит в этот файл."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Не удалось экспортировать проект для Bambu Studio."
@@ -47828,6 +47837,52 @@ msgstr ""
 "Переключите сопоставление прутков в ручной режим: выберите сопло в меню "
 "прутка («Печатать на сопле»: левое или правое), затем нарежьте заново."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Спиральная ваза: закраска «Без верхних слоёв» не используется."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "не выполнено: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "не на горизонтальной верхней грани: %1%"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "в углублении: %1%"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "напечатано сплошным: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "слишком мало: %1%"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "в других сплошных слоях: %1%"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Без верхних слоёв: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"На участках без верхних слоёв стоят поддержки (%1%). Заблокируйте там "
+"поддержки, иначе основание получится шероховатым."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47906,6 +47961,9 @@ msgstr "шов"
 
 msgid "fuzzy skin"
 msgstr "нечёткая оболочка"
+
+msgid "no top layers"
+msgstr "без верхних слоёв"
 
 msgid "There is no painted inset to apply."
 msgstr "Нет нарисованного заглубления, которое можно применить."
@@ -58706,6 +58764,44 @@ msgstr "Выход из «Заглубления»"
 
 msgid "Inset editing"
 msgstr "Изменение заглубления"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Без верхних слоёв: закрасьте верхнюю грань, которая будет закрыта. Она "
+"печатается открытой, как заполнение, без верхней оболочки."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Открытыми печатаются только горизонтальные верхние грани."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Закраска на наклонных, боковых и нижних гранях не учитывается."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Закраска на наклонных, боковых и нижних гранях не учитывается.\n"
+"Участки шириной примерно до 6 мм всё равно печатаются сплошными, потому что "
+"в них заходит сплошное заполнение вокруг."
+
+msgid "Erase No top layers paint"
+msgstr "Стереть закраску «Без верхних слоёв»"
+
+msgid "Paint No top layers"
+msgstr "Закрасить «Без верхних слоёв»"
+
+msgid "Entering No top layers"
+msgstr "Вход в «Без верхних слоёв»"
+
+msgid "Leaving No top layers"
+msgstr "Выход из «Без верхних слоёв»"
+
+msgid "No top layers editing"
+msgstr "Изменение «Без верхних слоёв»"
 
 msgid "Entering Measure gizmo"
 msgstr "Запуск режима измерения"

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 13:25-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -7779,6 +7779,9 @@ msgstr "Вилучити намальовану шорстку поверхню"
 
 msgid "Remove painted insets"
 msgstr "Вилучити намальовані заглиблення"
+
+msgid "Remove No top layers paint"
+msgstr "Вилучити зафарбування «Без верхніх шарів»"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Видалити конектор з об'єкта, який є частиною розрізу"
@@ -15859,6 +15862,9 @@ msgstr "Малювання шорсткої поверхні"
 msgid "Painted insets"
 msgstr "Намальовані заглиблення"
 
+msgid "No top layers"
+msgstr "Без верхніх шарів"
+
 msgid "Color Pattern"
 msgstr "Колірний шаблон"
 
@@ -17886,6 +17892,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Застосувати заглиблення"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Зафарбування «Без верхніх шарів» не входить до цього файлу."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Не вдалося експортувати проєкт для Bambu Studio."
@@ -47478,6 +47487,52 @@ msgstr ""
 "Задайте ручну карту філаментів: виберіть сопло в меню філаменту («Друкувати "
 "на»: «Ліво» чи «Право»), а потім наріжте знову."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Спіральна ваза: зафарбування «Без верхніх шарів» не використовується."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "не виконано: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "не на горизонтальній верхній грані: %1%"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "у заглибині: %1%"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "надруковано суцільним: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "замало: %1%"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "в інших суцільних шарах: %1%"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Без верхніх шарів: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"На ділянках без верхніх шарів стоять підтримки (%1%). Заблокуйте там "
+"підтримки, інакше основа вийде шорсткою."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47554,6 +47609,9 @@ msgstr "шов"
 
 msgid "fuzzy skin"
 msgstr "шорстка поверхня"
+
+msgid "no top layers"
+msgstr "без верхніх шарів"
 
 msgid "There is no painted inset to apply."
 msgstr "Немає намальованого заглиблення, яке можна застосувати."
@@ -58338,6 +58396,44 @@ msgstr "Вихід із «Заглиблення»"
 
 msgid "Inset editing"
 msgstr "Зміна заглиблення"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Без верхніх шарів: зафарбуйте верхню грань, яка буде закрита. Вона "
+"друкується відкритою, як заповнення, без верхньої оболонки."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Відкритими друкуються лише горизонтальні верхні грані."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Зафарбування на похилих, бічних і нижніх гранях не враховується."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Зафарбування на похилих, бічних і нижніх гранях не враховується.\n"
+"Ділянки завширшки приблизно до 6 мм усе одно друкуються суцільними, бо в них "
+"заходить суцільне заповнення навколо."
+
+msgid "Erase No top layers paint"
+msgstr "Стерти зафарбування «Без верхніх шарів»"
+
+msgid "Paint No top layers"
+msgstr "Зафарбувати «Без верхніх шарів»"
+
+msgid "Entering No top layers"
+msgstr "Вхід у «Без верхніх шарів»"
+
+msgid "Leaving No top layers"
+msgstr "Вихід із «Без верхніх шарів»"
+
+msgid "No top layers editing"
+msgstr "Зміна «Без верхніх шарів»"
 
 msgid "Entering Measure gizmo"
 msgstr "Відкриття Gizmo вимірювання"
