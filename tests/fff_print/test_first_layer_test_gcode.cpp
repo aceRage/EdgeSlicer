@@ -508,6 +508,35 @@ TEST_CASE("First layer test: the flow of each column", "[FirstLayerTest]")
         CHECK_THAT(flow.at(column) / flow.at(2), WithinRel(p.test.flows[size_t(column)], 0.01));
 }
 
+TEST_CASE("First layer test: the way to the first line is that of any print", "[FirstLayerTest][slow]")
+{
+    // What check_moves() leaves out before the first line is the printer's own start: the same moves without the test.
+    const auto approach = [](const std::string &text) {
+        std::vector<std::string> lines;
+        const Replay             r = replay(text);
+        for (const Move &move : r.moves) {
+            if (move.prints())
+                return lines;
+            lines.push_back(move.line);
+        }
+        lines.clear();
+        return lines;
+    };
+    const std::pair<double, ZHopType> hops[] = { { 0., zhtNormal }, { 0.4, zhtAuto }, { 0.4, zhtNormal }, { 0.4, zhtSlope }, { 0.4, zhtSpiral } };
+    for (const Machine *m : { &X1C, &A1M, &H2D, &VORON, &U1 })
+        for (const auto &[hop, type] : hops) {
+            INFO(m->printer << ", z hop " << hop << ", type " << int(type));
+            DynamicPrintConfig config = machine_config(*m);
+            set_hop(config, hop, type);
+            TestPrint                      with, without;
+            const std::vector<std::string> test  = approach(slice(with, *m, config, TWO_ROWS, TWO_FLOWS));
+            const std::vector<std::string> plain = approach(
+                slice(without, *m, config, TWO_ROWS, TWO_FLOWS, ipMonotonic, [](TestPrint &, Calib_Params &params) { params = Calib_Params(); }));
+            CHECK_FALSE(test.empty());
+            CHECK(test == plain);
+        }
+}
+
 TEST_CASE("First layer test: any square can be skipped on the printer", "[FirstLayerTest][slow]")
 {
     for (const Machine *m : { &X1C, &VORON }) {
