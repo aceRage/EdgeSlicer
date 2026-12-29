@@ -1119,13 +1119,13 @@ TriangleMesh pi_wedge(double degrees)
 
 Vec3d pi_uphill(double degrees) { return Vec3d(-std::sin(degrees * PI / 180.), 0., std::cos(degrees * PI / 180.)); }
 
-// A tube, radius 8 mm inside and 15 mm outside, of `n` flat sides.
-TriangleMesh pi_tube(int n, float height)
+// A tube, radius 8 mm inside unless told otherwise and 15 mm outside, of `n` flat sides.
+TriangleMesh pi_tube(int n, float height, float inner = 8.f)
 {
     indexed_triangle_set its;
     for (int k = 0; k < n; ++k) {
         const float c = float(std::cos(2. * PI * k / n)), s = float(std::sin(2. * PI * k / n));
-        for (float r : {8.f, 15.f})
+        for (float r : {inner, 15.f})
             for (float z : {0.f, height})
                 its.vertices.emplace_back(r * c, r * s, z);
     }
@@ -2448,9 +2448,10 @@ TEST_CASE("Painted inset: one stroke over an edge, the top and the side with dep
             CAPTURE(i);
             if (i >= 60 - layers)
                 CHECK(pi_outline(s.painted.layer(i)).empty());
-            // From 4 mm up to the top, but for the ends.
-            else if (i >= 35 && i < 60 - layers)
-                CHECK_THAT(pi_mm2(s.cut(i)), Catch::WithinAbs(20. * on_side * std::sqrt(2.), 0.6));
+            // From 4 mm up. The pocket ends at right angles to the slope, so below the edge it is only twice as wide as the layer is deep:
+            // what lies further in is below the top, and goes down by the depth of that.
+            else if (i >= 35)
+                CHECK_THAT(pi_mm2(s.cut(i)), Catch::WithinAbs(20. * std::min(on_side * std::sqrt(2.), 2. * (11.9 - 0.2 * i)), 0.6));
         }
     }
 }
@@ -2583,6 +2584,8 @@ TEST_CASE("Painted inset: a modifier that asks for wells over a painted side", "
         ModelVolume &other = *o.add_volume(pi_box(40, 0, 0, 52, 12, 6));
         pi_disc(other, Vec3d(46, 6, 6), 3.f);
         other.config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(Mode::Seal));
+        // Or the modifier would share its region.
+        other.config.set_key_value("wall_loops", new ConfigOptionInt(4));
     });
     s.process();
     CHECK(s.object().painted_insets().made == 2);
@@ -2744,15 +2747,15 @@ TEST_CASE("Painted inset: thousands of dabs of a second depth", "[.][PaintedInse
 
 TEST_CASE("Painted inset: four depths around a part that is too thin for any", "[.][PaintedInsetSpeed][PaintedInsetHeld]")
 {
-    // A thin wall in short pieces, or a tube with paint outside and inside.
+    // A thin wall, or a thin tube with paint outside and inside.
     const int shape = GENERATE(0, 1);
     CAPTURE(shape);
-    PiSliced s(pi_depths(1.6, 2., true, 2.6, 3.), {shape == 0 ? pi_box(0, 0, 0, 60, 1.6, 20) : pi_tube(90, 20.f)}, [shape](Model &m) {
+    PiSliced s(pi_depths(1.6, 2., true, 2.6, 3.), {shape == 0 ? pi_box(0, 0, 0, 60, 1.6, 20) : pi_tube(90, 8.f, 12.f)}, [shape](Model &m) {
         pi_sample_slots(*m.objects.front()->volumes.front(), [shape](const Vec3d &p) {
             const double r = std::hypot(p.x(), p.y());
             if (shape == 0)
                 return p.y() < 0.01 ? 1 + std::min(3, int(p.x() / 15.)) : 0;
-            return p.z() < 1. || p.z() > 19. || (r > 8.2 && r < 14.8) ? 0 : 1 + std::min(3, int((std::atan2(p.y(), p.x()) + PI) / (0.5 * PI)));
+            return p.z() < 1. || p.z() > 7. || (r > 12.2 && r < 14.8) ? 0 : 1 + std::min(3, int((std::atan2(p.y(), p.x()) + PI) / (0.5 * PI)));
         });
     });
     const auto start = std::chrono::steady_clock::now();

@@ -1051,6 +1051,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         ExPolygons behind, beside;
         ExPolygons whole_beside; // from the surface on: what may not be cut in the layers above and below
         Polygons   pockets; // in level tops: they keep their walls
+        Polygons   own;     // those of them that belong to this stroke
     };
     std::vector<Air> air;
     air.resize(size_t(count));
@@ -1058,8 +1059,11 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         for (int k = range.begin(); k < range.end(); ++k) {
             m_cancel();
             Air &here = air[size_t(k)];
-            if (is_layer(k))
+            if (is_layer(k)) {
                 here.pockets = tops_around(k);
+                if (m_keep_wall)
+                    here.own = taken(m_level_cuts, size_t(first + k), [stroke](int owner) { return owner == stroke; });
+            }
             if (guards[size_t(k)].empty() && collars[size_t(k)].empty())
                 continue;
             here.behind = air_behind(guards[size_t(k)], k);
@@ -1097,16 +1101,20 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
             const Polygons   in_front   = to_polygons(diff_ex(whole, outline));
             asked[size_t(k)] += sum_area(wanted);
 
-            Polygons thick, walls;
+            Polygons thick, walls, own;
             for (int n = -MIN_FLOOR_LAYERS; n <= MIN_FLOOR_LAYERS; ++n) {
                 if (k + n < 0 || k + n >= count)
                     continue;
                 const Air &other = air[size_t(k + n)];
                 polygons_append(thick, n == 0 ? offset(other.behind, float(wall)) : to_polygons(other.behind));
                 polygons_append(thick, n == 0 ? offset(other.pockets, float(wall)) : other.pockets);
+                polygons_append(own, n == 0 ? offset(other.own, float(wall)) : other.own);
                 polygons_append(walls, n == 0 ? offset(other.beside, float(wall)) : to_polygons(other.whole_beside));
             }
             ExPolygons cut = walls.empty() ? wanted : diff_ex(wanted, walls);
+            // The wall and the floor of the pocket in the top of this very stroke are an edge wall too: no reason to go less deep.
+            if (!own.empty())
+                cut = diff_ex(cut, own);
             if (!thick.empty()) {
                 const double before = sum_area(cut);
                 cut                 = diff_ex(cut, thick);
@@ -1561,16 +1569,28 @@ void Cutter::cut_level_tops()
             const int  wanted = round_depth(asked, heights).layers;
             // The pocket with its edge wall, nothing narrower than a line.
             const auto shape  = [&, top = top](int depth) { return opened(intersection_ex(painted, room_of(top, depth).walls), half); };
-            if (sum_area(shape(1)) <= 0.)
+            const ExPolygons full = shape(1);
+            if (sum_area(full) <= 0.)
                 continue;
             wide = true;
 
-            // As deep as asked, or as deep as the floor allows everywhere.
+            // Further down the part can be narrower, or hollow. The pocket follows that by as much as it is deep; what would cost more of
+            // it is too deep.
+            const auto too_narrow_below = [&, top = top](int d, const ExPolygons &candidate) {
+                if (room_of(top, d).walls == room_of(top, 1).walls)
+                    return false;
+                double mm = 0.;
+                for (int k = 0; k < d; ++k)
+                    mm += heights[size_t(k)];
+                return !opened(diff_ex(full, candidate), std::max(half, scaled<float>(0.5 * mm)) + TOL).empty();
+            };
+
+            // As deep as asked, or as deep as the part allows everywhere.
             int        depth = 0;
             ExPolygons area;
             for (int d = std::min(wanted, int(top) + 1 - MIN_FLOOR_LAYERS); d > 0 && depth == 0; --d) {
                 ExPolygons candidate = shape(d);
-                if (!candidate.empty() && opened(diff_ex(candidate, room_of(top, d).floor), half).empty()) {
+                if (!candidate.empty() && opened(diff_ex(candidate, room_of(top, d).floor), half).empty() && !too_narrow_below(d, candidate)) {
                     depth = d;
                     area  = std::move(candidate);
                 }
