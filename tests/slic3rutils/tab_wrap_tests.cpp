@@ -306,13 +306,12 @@ TEST_CASE("TabWrap: a sizer learns the height with the width, in one pass", "[Ta
     auto* page   = new wxWindow(f.frame, wxID_ANY);
     inner->Add(f.pages, 1, wxEXPAND);
     f.panel->SetSizer(inner);
+    f.panel->SetMinSize(wxDefaultSize); // wx makes the size a window is created with its least one
     column->Add(f.panel, 0, wxEXPAND);
     column->Add(page, 1, wxEXPAND);
     f.pages->SetMinSize(wxSize(200, -1));
     for (const int width : {900, 420, 300, 210, 300, 420, 900}) {
-        // What wxSizer::Layout() does, once.
-        column->CalcMin();
-        column->SetDimension(0, 0, width, 700);
+        column->SetDimension(0, 0, width, 700); // a sizer's whole Layout(), once
         f.panel->Layout();
         CHECK(f.pages->GetSize().x == width);
         CHECK(f.pages->GetSize().y == f.pages->GetBestSize().y);
