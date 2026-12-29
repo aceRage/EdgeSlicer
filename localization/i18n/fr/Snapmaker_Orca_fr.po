@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -18205,14 +18205,14 @@ msgstr ""
 "omises : Bambu Studio ne les imprimera donc pas."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"Les enfoncements peints ne font pas partie de ce fichier. Rendez-les "
-"permanents et exportez à nouveau pour les inclure."
+"Les enfoncements peints ne font pas partie de ce fichier. Appliquez-les et "
+"exportez à nouveau pour les inclure."
 
-msgid "Make permanent"
-msgstr "Rendre permanent"
+msgid "Apply Inset"
+msgstr "Appliquer l’enfoncement"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Échec de l’exportation du projet pour Bambu Studio."
@@ -48785,8 +48785,8 @@ msgstr "couture"
 msgid "fuzzy skin"
 msgstr "surface irrégulière"
 
-msgid "There is no painted inset to make permanent."
-msgstr "Il n’y a aucun enfoncement peint à rendre permanent."
+msgid "There is no painted inset to apply."
+msgstr "Il n’y a aucun enfoncement peint à appliquer."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -48818,31 +48818,35 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr "Il ne resterait rien de la pièce."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Enfoncements moins profonds que réglé, car la pièce y est trop fine : %1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
-"%1% zones peintes n’ont pas de poche, comme à l’impression (%2%), et perdent "
-"leur peinture."
+"Zones peintes qui n’ont pas reçu d’enfoncement et ont perdu leur peinture : "
+"%1% (%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
 "Avec le vase spirale activé, l’impression n’a pas d’enfoncements peints. Le "
-"maillage les reçoit."
+"maillage les a."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "Les autres peintures sur les zones enfoncées sont retirées : %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Les autres peintures sur les zones enfoncées ont été retirées : %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"Les poches traversent aussi d’autres pièces de cet objet, comme à "
-"l’impression. Celles-ci sont creusées aussi."
+"Les enfoncements traversent d’autres pièces de l’objet, comme à "
+"l’impression. Celles-ci ont été creusées aussi."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "Le texte ou le SVG d’une pièce creusée ne peut plus être modifié."
@@ -59825,11 +59829,13 @@ msgstr "Cliquez sur une face pour la peindre jusqu’à ses arêtes."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "Creuse les enfoncements peints dans le maillage, pour que les fichiers "
 "exportés et d’autres programmes les aient aussi. Chacun est exactement aussi "
-"profond que réglé, sans arrondi à des couches entières."
+"profond que réglé, sans arrondi à des couches entières. Ensuite, la "
+"profondeur ne peut plus être modifiée, sauf en annulant."
 
 msgid "Entering Inset"
 msgstr "Ouverture d’Enfoncement"
@@ -60489,27 +60495,17 @@ msgstr ""
 "Les morceaux n’ont pas pu être fusionnés en un seul solide ; ils sont "
 "conservés comme des solides qui se chevauchent, que les slicers fusionnent."
 
-msgid "Making the insets permanent"
-msgstr "Les enfoncements sont rendus permanents"
+msgid "Applying the insets"
+msgstr "Application des enfoncements"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "L’objet a été modifié entre-temps. Rien n’a été rendu permanent."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "L’objet a été modifié entre-temps. Rien n’a été appliqué."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "Un autre projet est maintenant ouvert. Rien n’a été rendu permanent."
+msgid "Another project is open now. Nothing was applied."
+msgstr "Un autre projet est maintenant ouvert. Rien n’a été appliqué."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"Les enfoncements peints deviennent une partie du maillage, aussi dans les "
-"fichiers exportés. Leur profondeur ne peut plus être modifiée."
-
-msgid "Make insets permanent"
-msgstr "Rendre les enfoncements permanents"
-
-msgid "Undo brings the painted insets back."
-msgstr "Annuler rétablit les enfoncements peints."
+msgid "Undo brings everything back."
+msgstr "Annuler rétablit tout."
 
 msgid "An unexpected error occurred"
 msgstr "Une erreur inattendue s’est produite"
@@ -63279,6 +63275,76 @@ msgstr ""
 "Saviez-vous que lors de l’impression de matériaux susceptibles de se "
 "déformer, tels que l’ABS, une augmentation appropriée de la température du "
 "plateau chauffant peut réduire la probabilité de gauchissement ?"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Les enfoncements peints ne font pas partie de ce fichier. Rendez-les "
+#~ "permanents et exportez à nouveau pour les inclure."
+
+#~ msgid "Make permanent"
+#~ msgstr "Rendre permanent"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Il n’y a aucun enfoncement peint à rendre permanent."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% zones peintes n’ont pas de poche, comme à l’impression (%2%), et "
+#~ "perdent leur peinture."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Avec le vase spirale activé, l’impression n’a pas d’enfoncements peints. "
+#~ "Le maillage les reçoit."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Les autres peintures sur les zones enfoncées sont retirées : %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Les poches traversent aussi d’autres pièces de cet objet, comme à "
+#~ "l’impression. Celles-ci sont creusées aussi."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Creuse les enfoncements peints dans le maillage, pour que les fichiers "
+#~ "exportés et d’autres programmes les aient aussi. Chacun est exactement "
+#~ "aussi profond que réglé, sans arrondi à des couches entières."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Les enfoncements sont rendus permanents"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "L’objet a été modifié entre-temps. Rien n’a été rendu permanent."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr ""
+#~ "Un autre projet est maintenant ouvert. Rien n’a été rendu permanent."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Les enfoncements peints deviennent une partie du maillage, aussi dans les "
+#~ "fichiers exportés. Leur profondeur ne peut plus être modifiée."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Rendre les enfoncements permanents"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Annuler rétablit les enfoncements peints."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr ""

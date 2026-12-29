@@ -16522,9 +16522,9 @@ CLITransformConfigDef::CLITransformConfigDef()
     def->cli_params = "part";
     def->set_default_value(new ConfigOptionString("part"));
 
-    // EdgeSlicer: "Make permanent" of the Inset tool (tests/design_painted_inset.md, section 8).
-    def = this->add("make_insets_permanent", coBool);
-    def->label = "Make insets permanent";
+    // EdgeSlicer: "Apply Inset" of the Inset tool (tests/design_painted_inset.md, section 8).
+    def = this->add("apply_insets", coBool);
+    def->label = "Apply insets";
     def->tooltip = "Cut the painted insets of every object into its mesh, so an export has them too.";
     def->set_default_value(new ConfigOptionBool(false));
 

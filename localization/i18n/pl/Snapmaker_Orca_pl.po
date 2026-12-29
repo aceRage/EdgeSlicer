@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -17909,14 +17909,14 @@ msgstr ""
 "Bambu Studio ich nie wydrukuje."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"Malowane obniżenia nie są częścią tego pliku. Utrwal je i wyeksportuj "
+"Malowane obniżenia nie są częścią tego pliku. Zastosuj je i wyeksportuj "
 "ponownie, aby je dołączyć."
 
-msgid "Make permanent"
-msgstr "Utrwal"
+msgid "Apply Inset"
+msgstr "Zastosuj obniżenie"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Nie udało się wyeksportować projektu dla Bambu Studio."
@@ -47706,8 +47706,8 @@ msgstr "szew"
 msgid "fuzzy skin"
 msgstr "skóra fuzzy"
 
-msgid "There is no painted inset to make permanent."
-msgstr "Nie ma malowanego obniżenia, które można utrwalić."
+msgid "There is no painted inset to apply."
+msgstr "Nie ma malowanego obniżenia, które można zastosować."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -47737,31 +47737,34 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr "Z części nic by nie zostało."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Obniżenia płytsze niż ustawiono, ponieważ część jest tam zbyt cienka: %1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
-"Pomalowane obszary bez kieszeni, tak jak w wydruku: %1% (%2%). Tracą swoje "
-"malowanie."
+"Pomalowane obszary, które nie dostały obniżenia i straciły malowanie: %1% "
+"(%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
-"Przy włączonym trybie wazy wydruk nie ma malowanych obniżeń. Siatka je "
-"otrzyma."
+"Przy włączonym trybie wazy wydruk nie ma malowanych obniżeń. Siatka je ma."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "Inne malowanie na obniżonych obszarach zostanie usunięte: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Inne malowanie na obniżonych obszarach zostało usunięte: %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"Kieszenie przechodzą też przez inne części tego obiektu, tak jak w wydruku. "
-"One też zostaną wycięte."
+"Obniżenia przechodzą też przez inne części obiektu, tak jak w wydruku. One "
+"też zostały wycięte."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "Tekstu ani SVG wyciętej części nie można już edytować."
@@ -58469,11 +58472,13 @@ msgstr "Kliknij powierzchnię, aby pomalować ją aż do krawędzi."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "Wycina malowane obniżenia w siatce, więc mają je też wyeksportowane pliki i "
 "inne programy. Każde ma dokładnie ustawioną głębokość, bez zaokrąglania do "
-"całych warstw."
+"całych warstw. Potem głębokości nie można już zmienić, chyba że przez "
+"cofnięcie."
 
 msgid "Entering Inset"
 msgstr "Otwieranie narzędzia Obniżenie"
@@ -59100,27 +59105,17 @@ msgstr ""
 "Kawałków nie udało się połączyć w jedną bryłę; pozostają jako nakładające "
 "się bryły, które slicery łączą."
 
-msgid "Making the insets permanent"
-msgstr "Utrwalanie obniżeń"
+msgid "Applying the insets"
+msgstr "Stosowanie obniżeń"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "Obiekt został w międzyczasie zmieniony. Niczego nie utrwalono."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Obiekt został w międzyczasie zmieniony. Niczego nie zastosowano."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "Otwarty jest teraz inny projekt. Niczego nie utrwalono."
+msgid "Another project is open now. Nothing was applied."
+msgstr "Otwarty jest teraz inny projekt. Niczego nie zastosowano."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"Malowane obniżenia stają się częścią siatki, także w wyeksportowanych "
-"plikach. Ich głębokości nie będzie już można zmienić."
-
-msgid "Make insets permanent"
-msgstr "Utrwal obniżenia"
-
-msgid "Undo brings the painted insets back."
-msgstr "Cofnij przywraca malowane obniżenia."
+msgid "Undo brings everything back."
+msgstr "Cofnij przywraca wszystko."
 
 msgid "An unexpected error occurred"
 msgstr "Wystąpił nieoczekiwany błąd"
@@ -61791,6 +61786,75 @@ msgstr ""
 "Czy wiesz, że przy drukowaniu materiałami podatnymi na odkształcenia, takimi "
 "jak ABS, odpowiednie zwiększenie temperatury stołu grzewczego może "
 "zmniejszyć prawdopodobieństwo odkształceń?"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Malowane obniżenia nie są częścią tego pliku. Utrwal je i wyeksportuj "
+#~ "ponownie, aby je dołączyć."
+
+#~ msgid "Make permanent"
+#~ msgstr "Utrwal"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Nie ma malowanego obniżenia, które można utrwalić."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "Pomalowane obszary bez kieszeni, tak jak w wydruku: %1% (%2%). Tracą "
+#~ "swoje malowanie."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Przy włączonym trybie wazy wydruk nie ma malowanych obniżeń. Siatka je "
+#~ "otrzyma."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Inne malowanie na obniżonych obszarach zostanie usunięte: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Kieszenie przechodzą też przez inne części tego obiektu, tak jak w "
+#~ "wydruku. One też zostaną wycięte."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Wycina malowane obniżenia w siatce, więc mają je też wyeksportowane pliki "
+#~ "i inne programy. Każde ma dokładnie ustawioną głębokość, bez zaokrąglania "
+#~ "do całych warstw."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Utrwalanie obniżeń"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Obiekt został w międzyczasie zmieniony. Niczego nie utrwalono."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Otwarty jest teraz inny projekt. Niczego nie utrwalono."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Malowane obniżenia stają się częścią siatki, także w wyeksportowanych "
+#~ "plikach. Ich głębokości nie będzie już można zmienić."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Utrwal obniżenia"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Cofnij przywraca malowane obniżenia."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Stały czas warstwy jest wyłączony przy druku obiekt po obiekcie."

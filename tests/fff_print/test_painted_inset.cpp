@@ -34,7 +34,9 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -3642,7 +3644,7 @@ TEST_CASE("Painted inset colour: variable layer heights", "[PaintedInset][Painte
     pi_check_same_outline(*s, *bare);
 }
 
-// ---- Make permanent: the pockets cut into the mesh.
+// ---- Apply Inset: the pockets cut into the mesh.
 
 namespace {
 
@@ -3876,6 +3878,75 @@ TEST_CASE("Painted inset, permanent: slopes and sides", "[PaintedInset][PaintedI
     }
 }
 
+TEST_CASE("Painted inset, permanent: a wall at the edge of other shapes", "[PaintedInset][PaintedInsetPermanent][PaintedInsetEdgeWall]")
+{
+    SECTION("a tight curve")
+    {
+        const float radius = float(GENERATE(1.5, 2.5, 4.));
+        CAPTURE(radius);
+        // Half a round bar, lying and standing, painted a third of the way around.
+        const bool   lying = GENERATE(false, true);
+        CAPTURE(lying);
+        TriangleMesh bar   = make_cylinder(radius, 14., PI / 36.);
+        if (lying) {
+            bar.rotate_x(float(PI / 2.));
+            bar.translate(0.f, 7.f, radius);
+        }
+        const Vec3d  axis = lying ? Vec3d(0., 0., radius) : Vec3d::Zero(), towards = lying ? Vec3d(0.8, 0., 0.6) : Vec3d(1., 0., 0.);
+        PiPermanent  p(pi_config(0.4, true), {bar}, [&](Model &m) {
+            pi_sample(*m.objects.front()->volumes.front(), [&](const Vec3d &q) {
+                Vec3d out = q - axis;
+                out[lying ? 1 : 2] = 0.;
+                return out.norm() > 0.98 * radius && out.normalized().dot(towards) > 0.6 && (lying ? std::abs(q.y()) < 4. : std::abs(q.z() - 7.) < 4.);
+            }, 0.05f, 0.3f);
+        });
+        pi_check_permanent(p);
+    }
+    SECTION("a side that lies in another part")
+    {
+        // The two halves of one block, each with its own mesh.
+        const double overlap = GENERATE(0., 0.5);
+        CAPTURE(overlap);
+        PiPermanent p(pi_config(0.8, true), {pi_wedge(45.)}, [overlap](Model &m) {
+            ModelObject &o    = *m.objects.front();
+            TriangleMesh more = pi_wedge(45.);
+            more.translate(0.f, float(20. - overlap), 0.f);
+            o.add_volume(more, false);
+            pi_paint(*o.volumes.front(), pi_facing(pi_uphill(45.)));
+        });
+        pi_check_permanent(p);
+    }
+    SECTION("a hole in the pocket")
+    {
+        const bool round = GENERATE(false, true);
+        CAPTURE(round);
+        TriangleMesh hole = round ? make_cylinder(2., 40., PI / 18.) : pi_box(-2, -2, 0, 2, 2, 40);
+        hole.translate(5.f, 10.f, -5.f);
+        std::vector<TriangleMesh> drilled;
+        REQUIRE(MeshBoolean::mfd::make_boolean(pi_wedge(45.), hole, drilled, "A_NOT_B"));
+        REQUIRE(drilled.size() == 1);
+        PiPermanent p(pi_config(0.8, true), {drilled.front()}, pi_paint_first(pi_facing(pi_uphill(45.))));
+        pi_check_permanent(p);
+    }
+    SECTION("rounded sides")
+    {
+        // Around the corners of the outline, with a slope cut off the top.
+        std::vector<Vec2d> outline;
+        for (int k = 0; k < 4; ++k)
+            for (int i = 0; i <= 9; ++i) {
+                const double a = PI * (0.5 * k + i / 18.);
+                outline.emplace_back((k == 0 || k == 3 ? 9. : -9.) + 3. * std::cos(a), (k < 2 ? 7. : -7.) + 3. * std::sin(a));
+            }
+        std::vector<Vec3f> points;
+        for (const Vec2d &q : outline) {
+            points.emplace_back(float(q.x()), float(q.y()), 0.f);
+            points.emplace_back(float(q.x()), float(q.y()), float(10. + 0.6 * q.x()));
+        }
+        PiPermanent p(pi_config(0.8, true), {TriangleMesh(its_convex_hull(points))}, pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.z() > 0.5; }));
+        pi_check_permanent(p);
+    }
+}
+
 TEST_CASE("Painted inset, permanent: what the print keeps back is kept back", "[PaintedInset][PaintedInsetPermanent]")
 {
     const bool wall = GENERATE(false, true);
@@ -4084,6 +4155,28 @@ TEST_CASE("Painted inset, permanent: two parts", "[PaintedInset][PaintedInsetPer
     }
 }
 
+TEST_CASE("Painted inset, permanent: only what is lost or did not come out as set is told", "[PaintedInset][PaintedInsetPermanent]")
+{
+    const auto told = [](double depth, double thick, const std::function<bool(const Vec3d &)> &where) {
+        PiSliced   s(pi_config(depth), {pi_box(0, 0, 0, 30, 20, thick)}, [&](Model &m) {
+            pi_sample(*m.objects.front()->volumes.front(), [&](const Vec3d &p) { return p.z() > thick - 0.01 && where(p); }, 0.05f, 0.02f);
+        });
+        const auto result = PaintedInset::make_permanent(*s.model.objects.front(), s.config);
+        CAPTURE(result.error);
+        CHECK(result.ok());
+        CHECK(result.warning.empty());
+        std::string out;
+        for (const std::string &one : result.differences)
+            out += one + "\n";
+        return out;
+    };
+    const auto middle = [](const Vec3d &p) { return p.x() > 8. && p.x() < 22. && p.y() > 6. && p.y() < 14.; };
+    CHECK(told(0.6, 3., middle).empty());
+    CHECK(told(2.8, 3., middle) == "Insets less deep than set, because the part is too thin there: 1.\n");
+    CHECK(told(0.6, 3., [&middle](const Vec3d &p) { return middle(p) || (p.x() > 3. && p.x() < 3.3 && p.y() > 6. && p.y() < 14.); }) ==
+          "Painted areas that got no inset and lost their paint: 1 (1 too narrow).\n");
+}
+
 TEST_CASE("Painted inset, permanent: the other painting stays", "[PaintedInset][PaintedInsetPermanent]")
 {
     using Facets = FacetsAnnotation ModelVolume::*;
@@ -4229,6 +4322,48 @@ TEST_CASE("Painted inset, permanent: a border next to the pocket stays as fine a
     CHECK_THAT(mm2, Catch::WithinAbs(PI * (16. - 9.), 0.3));
     CHECK(its.indices.size() < 30000);
     CHECK(p.volume().seam_facets.get_data().bitstream.size() < 1000000);
+}
+
+TEST_CASE("Painted inset, permanent: the other painting keeps its corners", "[PaintedInset][PaintedInsetPermanent]")
+{
+    // Whole triangles are painted, small ones, as filling does it. The cut mesh has few and large ones.
+    const auto fine = [](const Vec3d &size) {
+        indexed_triangle_set its = its_make_cube(size.x(), size.y(), size.z());
+        for (int round = 0; round < 5; ++round) {
+            std::map<std::pair<int, int>, int> middles;
+            const auto                         middle = [&](int a, int b) {
+                const auto [it, added] = middles.try_emplace(std::minmax(a, b), int(its.vertices.size()));
+                if (added)
+                    its.vertices.push_back(0.5f * (its.vertices[size_t(a)] + its.vertices[size_t(b)]));
+                return it->second;
+            };
+            std::vector<stl_triangle_vertex_indices> split;
+            for (const stl_triangle_vertex_indices &f : its.indices) {
+                const int ab = middle(f[0], f[1]), bc = middle(f[1], f[2]), ca = middle(f[2], f[0]);
+                split.insert(split.end(), { { f[0], ab, ca }, { ab, f[1], bc }, { ca, bc, f[2] }, { ab, bc, ca } });
+            }
+            its.indices = std::move(split);
+        }
+        return TriangleMesh(std::move(its));
+    };
+    // The painted rectangle, beside the pocket at (10, 8).
+    const std::array<double, 4> box = GENERATE(std::array<double, 4>{ 18, 3, 30, 13 }, std::array<double, 4>{ 16, 2, 26, 7 }, std::array<double, 4>{ 6, 13, 27, 15 });
+    CAPTURE(box[0], box[1], box[2], box[3]);
+    PiPermanent p(pi_config(0.6), { fine(Vec3d(32, 16, 6)) }, [&](Model &m) {
+        ModelVolume &v = *m.objects.front()->volumes.front();
+        pi_disc(v, Vec3d(10, 8, 6), 3.f);
+        pi_paint(v, [&](const Vec3d &c, const Vec3d &n) { return n.z() > 0.99 && c.x() > box[0] && c.x() < box[2] && c.y() > box[1] && c.y() < box[3]; },
+                 &ModelVolume::seam_facets, EnforcerBlockerType::ENFORCER);
+    });
+    pi_check_permanent(p);
+    const auto area = [](const ModelVolume &v) {
+        const indexed_triangle_set its = v.seam_facets.get_facets(v, EnforcerBlockerType::ENFORCER);
+        double                     mm2 = 0.;
+        for (const stl_triangle_vertex_indices &t : its.indices)
+            mm2 += 0.5 * (its.vertices[size_t(t[1])] - its.vertices[size_t(t[0])]).cast<double>().cross((its.vertices[size_t(t[2])] - its.vertices[size_t(t[0])]).cast<double>()).norm();
+        return mm2;
+    };
+    CHECK_THAT(area(p.volume()), Catch::WithinAbs(area(*p.object().volumes.front()), 0.3));
 }
 
 TEST_CASE("Painted inset, permanent: a sealed pocket stays sealed", "[PaintedInset][PaintedInsetPermanent][ResinWells]")
@@ -4498,4 +4633,253 @@ TEST_CASE("Painted inset, permanent: how long it takes", "[.][PaintedInsetSpeed]
     const auto         result    = PaintedInset::make_permanent(*s.model.objects.front(), s.config);
     WARN("permanent " << shape << ": " << triangles << " painted triangles, " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s, " << result.error
                       << (result.parts.empty() ? 0 : result.parts.front().mesh.its.indices.size()) << " triangles");
+}
+
+// ---- How straight the sides of a pocket in a slope are.
+
+namespace {
+
+// A block 22 mm wide in y with a slope of 14 mm that rises along x from 4 mm, and 6 mm of level top behind it. The slope has edges along a
+// rectangle from 3 to 11 mm up and from 6 to 16 mm across.
+struct PiRamp
+{
+    // The last two are painted up to the sides, where a wall stays; in the last the sides lean in.
+    enum Paint { Whole, Fine, Sampled, Diagonal, Brush, Edge, Leaning };
+
+    double      rise, depth, left, right, lean{ 0. }, skew{ 0. };
+    Vec3d       origin{ 0, 0, 4 }, u{ Vec3d::UnitY() }, v, n;
+    TriangleMesh mesh;
+
+    PiRamp(double degrees, double depth, Paint paint) : rise(degrees * PI / 180.), depth(depth), left(paint == Brush ? 8. : 6.), right(paint == Brush ? 14. : 16.)
+    {
+        v = Vec3d(std::cos(rise), 0., std::sin(rise));
+        n = Vec3d(-std::sin(rise), 0., std::cos(rise));
+        const auto steps = [paint](std::vector<double> at) {
+            std::vector<double> out{ at.front() };
+            for (size_t i = 1; i < at.size(); ++i) {
+                const int parts = paint == Fine ? std::max(1, int(std::round((at[i] - at[i - 1]) / 0.7))) : 1;
+                for (int k = 1; k <= parts; ++k)
+                    out.push_back(at[i - 1] + (at[i] - at[i - 1]) * k / parts);
+            }
+            return out;
+        };
+        if (paint == Diagonal)
+            skew = PI / 6.;
+        if (paint == Edge || paint == Leaning) {
+            left  = 0.;
+            right = paint == Edge ? 22. : 32.;
+            lean  = paint == Edge ? 0. : std::tan(PI / 7.);
+        }
+        const double              c  = std::cos(rise);
+        const bool                own = paint == Whole || paint == Fine;
+        const std::vector<double> xs = steps(own ? std::vector<double>{ 0., 3. * c, 11. * c, 14. * c, 14. * c + 6. } : std::vector<double>{ 0., 14. * c, 14. * c + 6. });
+        const std::vector<double> ys = steps(own ? std::vector<double>{ 0., 6., 16., 22. } : std::vector<double>{ 0., paint == Leaning ? 32. : 22. });
+        indexed_triangle_set      its;
+        const int                 nx = int(xs.size()), ny = int(ys.size());
+        const auto                id = [ny](int i, int j, int top) { return 2 * (i * ny + j) + top; };
+        for (double x : xs)
+            for (double y : ys) {
+                its.vertices.emplace_back(float(x), float(y), 0.f);
+                const double z = 4. + std::tan(rise) * std::min(x, 14. * c);
+                its.vertices.emplace_back(float(x), float(y + (y > 10. ? -1. : 1.) * lean * z), float(z));
+            }
+        for (int i = 0; i + 1 < nx; ++i)
+            for (int j = 0; j + 1 < ny; ++j) {
+                its.indices.emplace_back(id(i, j, 1), id(i + 1, j, 1), id(i + 1, j + 1, 1));
+                its.indices.emplace_back(id(i, j, 1), id(i + 1, j + 1, 1), id(i, j + 1, 1));
+                its.indices.emplace_back(id(i, j, 0), id(i + 1, j + 1, 0), id(i + 1, j, 0));
+                its.indices.emplace_back(id(i, j, 0), id(i, j + 1, 0), id(i + 1, j + 1, 0));
+            }
+        const auto side = [&](int a, int b, int c, int d) {
+            its.indices.emplace_back(id(a, b, 0), id(c, d, 0), id(c, d, 1));
+            its.indices.emplace_back(id(a, b, 0), id(c, d, 1), id(a, b, 1));
+        };
+        for (int i = 0; i + 1 < nx; ++i) {
+            side(i, 0, i + 1, 0);
+            side(i + 1, ny - 1, i, ny - 1);
+        }
+        for (int j = 0; j + 1 < ny; ++j) {
+            side(nx - 1, j, nx - 1, j + 1);
+            side(0, j + 1, 0, j);
+        }
+        mesh = TriangleMesh(its);
+    }
+    // Across the slope, up the slope and below it, of a point of the object.
+    Vec3d place(const Vec3d &p) const
+    {
+        // Turned about the middle of the paint, where that lies across the slope.
+        const double a = u.dot(p - origin) - 11., b = v.dot(p - origin) - 7., c = std::cos(skew), s = std::sin(skew);
+        return Vec3d(11. + c * a + s * b, 7. - s * a + c * b, -n.dot(p - origin));
+    }
+    bool  walled() const { return left == 0.; }
+    // How far a point is beside the two sides of the pocket.
+    std::array<double, 2> beside(const Vec3d &p) const { const double across = lean > 0. ? p.y() : place(p).x(); return { left + lean * p.z() - across, across - (right - lean * p.z()) }; }
+
+    void paint(Model &m, Paint how, double turn) const
+    {
+        ModelObject &object = *m.objects.front();
+        object.instances.front()->set_rotation(Vec3d(0., 0., turn * PI / 180.));
+        ModelVolume &volume = *object.volumes.front();
+        const auto   within = [this](const Vec3d &p) {
+            const Vec3d q = place(p);
+            return std::abs(q.z()) < 0.01 && (walled() || (q.x() > 6. && q.x() < 16. && q.y() > 3. && q.y() < 11.));
+        };
+        if (how != Sampled && how != Diagonal && how != Brush)
+            pi_paint(volume, [&within](const Vec3d &c, const Vec3d &) { return within(c); });
+        else if (how != Brush)
+            pi_sample(volume, within, 0.05f, 0.3f);
+        else {
+            const Transform3f to_mesh = volume.get_matrix().inverse().cast<float>();
+            const Vec3f       p = to_mesh * Vec3d(origin + 11. * u + 5. * v).cast<float>(), q = to_mesh * Vec3d(origin + 11. * u + 9. * v).cast<float>();
+            const Vec3f       eye = p + 50.f * n.cast<float>();
+            TriangleSelector  selector(volume.mesh(), 0.6f);
+            int               facet = -1;
+            const auto       &its   = volume.mesh().its;
+            for (int f = 0; f < int(its.indices.size()) && facet < 0; ++f) {
+                const Vec3f a = its.vertices[its.indices[f](0)], b = its.vertices[its.indices[f](1)], c = its.vertices[its.indices[f](2)], w = (b - a).cross(c - a);
+                if (w.normalized().dot(n.cast<float>()) > 0.99f && std::abs(w.normalized().dot(p - a)) < 0.01f && w.dot((b - a).cross(p - a)) >= 0.f &&
+                    w.dot((c - b).cross(p - b)) >= 0.f && w.dot((a - c).cross(p - c)) >= 0.f)
+                    facet = f;
+            }
+            REQUIRE(facet >= 0);
+            const TriangleSelector::ClippingPlane no_clip;
+            selector.select_patch(facet, std::make_unique<TriangleSelector::Capsule2D>(p, q, eye, 3.f, Transform3d::Identity(), no_clip), EnforcerBlockerType::INSET,
+                                  Transform3d::Identity(), true, 0.f);
+            volume.inset_facets.set(selector);
+        }
+    }
+};
+
+// How far a pocket is off its two straight sides, mm: into the part, and into the pocket.
+struct PiOff
+{
+    double out{ 0. }, in{ 0. };
+    int    left{ 0 }, right{ 0 }; // points seen of each side
+    Vec3d  worst_at{ Vec3d::Zero() };
+
+    double worst() const { return std::max(out, in); }
+    // A line between two points of the object: half way up the slope, away from the painted face and from the floor.
+    void add(const PiRamp &ramp, const Vec3d &a, const Vec3d &b)
+    {
+        const int steps = std::max(1, int((b - a).norm() / 0.02));
+        for (int k = 0; k <= steps; ++k) {
+            const Vec3d p = a + (b - a) * (double(k) / steps), q = ramp.place(p);
+            if (q.y() < 5.5 || q.y() > 8.5 || q.z() < 0.19 || q.z() > ramp.depth - 0.19)
+                continue;
+            const std::array<double, 2> by = ramp.beside(p);
+            for (size_t side : { 0, 1 })
+                if (std::abs(by[side]) < 0.6) {
+                    ++(side == 0 ? left : right);
+                    if (std::abs(by[side]) > worst())
+                        worst_at = q;
+                    out = std::max(out, by[side]);
+                    in  = std::max(in, -by[side]);
+                }
+        }
+    }
+    std::string text() const
+    {
+        const auto um = [](double mm) { return std::to_string(int(std::lround(1000. * mm))); };
+        return um(out) + "/" + um(in) + " um" + (worst() > 0.02 ? " at " + um(worst_at.x()) + " " + um(worst_at.y()) + " " + um(worst_at.z()) : "") +
+            (left > 0 && right > 0 ? "" : ", a side is missing");
+    }
+};
+
+// The mesh, cut along the slope at several depths.
+PiOff pi_mesh_off(const PiRamp &ramp, const TriangleMesh &mesh, const Transform3d &to_object)
+{
+    PiOff out;
+    for (const stl_triangle_vertex_indices &t : mesh.its.indices)
+        for (double deep = 0.2; deep < ramp.depth - 0.19; deep += 0.05) {
+            std::vector<Vec3d> cut;
+            for (int k = 0; k < 3; ++k) {
+                const Vec3d  a = to_object * mesh.its.vertices[t[k]].cast<double>(), b = to_object * mesh.its.vertices[t[(k + 1) % 3]].cast<double>();
+                const double from = ramp.place(a).z() - deep, until = ramp.place(b).z() - deep;
+                if ((from < 0.) != (until < 0.))
+                    cut.push_back(a + from / (from - until) * (b - a));
+            }
+            if (cut.size() == 2)
+                out.add(ramp, cut[0], cut[1]);
+        }
+    return out;
+}
+
+// The outlines of the layers.
+PiOff pi_layers_off(const PiRamp &ramp, const PiSliced &s)
+{
+    PiOff             out;
+    const Transform3d back = s.object().trafo_centered().inverse();
+    for (int i = 0; i < s.count(); ++i)
+        for (const ExPolygon &e : pi_outline(s.layer(i)))
+            for (const Line &line : to_lines(e)) {
+                const Vec2d a = unscale(line.a), b = unscale(line.b);
+                out.add(ramp, back * Vec3d(a.x(), a.y(), s.layer(i).slice_z), back * Vec3d(b.x(), b.y(), s.layer(i).slice_z));
+            }
+    return out;
+}
+
+struct PiStraight
+{
+    std::string error, name;
+    PiOff       mesh, print, print_of_mesh;
+
+    PiStraight(PiRamp::Paint how, double degrees, double turn, double height, bool keep_wall)
+    {
+        PiRamp ramp(degrees, 0.8, how);
+        auto   config = pi_config(0.8, keep_wall || ramp.walled());
+        config.set_deserialize_strict({{"layer_height", height}});
+        PiPermanent p(config, {ramp.mesh}, [&](Model &m) { ramp.paint(m, how, turn); });
+        if (ramp.walled()) {
+            const double wall = pi_two_lines(p.painted.layer(20));
+            ramp.left += wall;
+            ramp.right -= wall;
+        }
+        static const char *names[] = { "whole", "fine", "rectangle", "diagonal", "brush", "edge", "leaning" };
+        name  = std::string(names[int(how)]) + (keep_wall ? ", wall on" : "") + ", " + std::to_string(int(degrees)) + " degrees, turned " + std::to_string(int(turn)) + ", layers " +
+            std::to_string(height).substr(0, 4);
+        error = p.result.error;
+        if (!p.result.ok())
+            return;
+        mesh          = pi_mesh_off(ramp, p.result.parts.front().mesh, p.painted.model.objects.front()->volumes.front()->get_matrix());
+        print         = pi_layers_off(ramp, p.painted);
+        print_of_mesh = pi_layers_off(ramp, *p.made);
+    }
+    std::string text() const { return name + ": " + error + "mesh " + mesh.text() + "; print " + print.text() + "; print of the mesh " + print_of_mesh.text(); }
+};
+
+} // namespace
+
+TEST_CASE("Painted inset: the sides of a pocket on a slope are straight", "[PaintedInset][PaintedInsetPermanent][PaintedInsetStraight]")
+{
+    const auto [how, keep_wall, mesh_off] = GENERATE(table<PiRamp::Paint, bool, double>({
+        { PiRamp::Whole, true, 0.001 },
+        { PiRamp::Sampled, false, 0.01 },
+        { PiRamp::Diagonal, true, 0.03 }, // the paint has steps of 0.05 mm, and a side is as smooth as the slicer makes it
+        { PiRamp::Brush, true, 0.04 },
+        { PiRamp::Edge, true, 0.001 },
+        { PiRamp::Leaning, true, 0.001 },
+    }));
+    const double degrees        = GENERATE(20., 35., 45., 60.);
+    const auto [turn, height]   = GENERATE(table<double, double>({ { 0., 0.2 }, { 30., 0.12 }, { 90., 0.2 } }));
+    const PiStraight s(how, degrees, turn, height, keep_wall);
+    INFO(s.text());
+    REQUIRE(s.error.empty());
+    CHECK(s.mesh.left > 0);
+    CHECK(s.mesh.right > 0);
+    CHECK(s.mesh.worst() < mesh_off);
+    CHECK(s.print.left > 0);
+    CHECK(s.print.right > 0);
+    // Where the paint itself has steps, a single corner of a layer can lie farther off.
+    const double print_off = how == PiRamp::Diagonal || how == PiRamp::Brush ? 0.1 : 0.02;
+    CHECK(s.print.worst() < print_off);
+    CHECK(s.print_of_mesh.worst() < print_off);
+}
+
+TEST_CASE("Painted inset: how straight the sides on slopes are", "[.][PaintedInsetStraightTable]")
+{
+    for (PiRamp::Paint how : { PiRamp::Whole, PiRamp::Fine, PiRamp::Sampled, PiRamp::Diagonal, PiRamp::Brush, PiRamp::Edge, PiRamp::Leaning })
+        for (double degrees : { 20., 35., 45., 60. })
+            for (double turn : { 0., 30., 90. })
+                for (double height : { 0.2, 0.12 })
+                    std::cout << PiStraight(how, degrees, turn, height, true).text() << std::endl;
 }

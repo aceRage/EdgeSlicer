@@ -100,6 +100,91 @@ struct Hit
     Vec3f local  = Vec3f::Zero(); // point on the source, in its volume mesh coords
 };
 
+// The lines where the painting of the sources changes, in the coordinates of the target.
+class Borders
+{
+public:
+    // The lines around every painted area of `selector`.
+    void add(const TriangleSelector &selector, const Transform3f &to_target)
+    {
+        for (int state = 1; state <= int(EnforcerBlockerType::ExtruderMax); ++state) {
+            if (! selector.has_facets(EnforcerBlockerType(state)))
+                continue;
+            const indexed_triangle_set its       = selector.get_facets_strict(EnforcerBlockerType(state));
+            const std::vector<Vec3i32> neighbors = its_face_neighbors(its);
+            for (size_t f = 0; f < its.indices.size(); ++f)
+                for (int k = 0; k < 3; ++k)
+                    if (neighbors[f](k) < 0)
+                        m_lines.push_back({ to_target * its.vertices[its.indices[f][k]], to_target * its.vertices[its.indices[f][(k + 1) % 3]] });
+        }
+    }
+    void finish()
+    {
+        struct Box
+        {
+            size_t              m_idx;
+            Eigen::AlignedBox3f m_bbox;
+            size_t                     idx() const { return m_idx; }
+            const Eigen::AlignedBox3f &bbox() const { return m_bbox; }
+            Vec3f                      centroid() const { return m_bbox.center(); }
+        };
+        std::vector<Box> boxes;
+        boxes.reserve(m_lines.size());
+        for (size_t i = 0; i < m_lines.size(); ++i) {
+            Eigen::AlignedBox3f box(m_lines[i][0]);
+            box.extend(m_lines[i][1]);
+            boxes.push_back({ i, box });
+        }
+        m_tree.build(std::move(boxes));
+    }
+    // Whether one of them runs through the triangle, more than `tol` inside its edges and no farther than that from its plane.
+    bool in(const Vec3f &a, const Vec3f &b, const Vec3f &c, float tol) const
+    {
+        Vec3f       normal = (b - a).cross(c - a);
+        const float size   = normal.norm();
+        if (size < 1e-12f)
+            return false;
+        normal /= size;
+        // What a point must have in front of it: the three edges and both sides of the plane.
+        std::array<std::pair<Vec3f, float>, 5> limits;
+        size_t                                 n = 0;
+        for (const auto &[from, to] : { std::pair(a, b), std::pair(b, c), std::pair(c, a) }) {
+            const Vec3f inward = normal.cross(to - from).normalized();
+            limits[n++]        = { inward, inward.dot(from) + tol };
+        }
+        limits[n++] = { normal, normal.dot(a) - tol };
+        limits[n++] = { Vec3f(-normal), -normal.dot(a) - tol };
+        Eigen::AlignedBox3f box(a);
+        box.extend(b);
+        box.extend(c);
+        box.min().array() -= tol;
+        box.max().array() += tol;
+        bool found = false;
+        AABBTreeIndirect::traverse(m_tree, AABBTreeIndirect::intersecting(box), [&](const auto &node) {
+            const std::array<Vec3f, 2> &line = m_lines[node.idx];
+            float                       from = 0.f, to = 1.f;
+            for (const auto &[inward, least] : limits) {
+                const float at_from = inward.dot(line[0]) - least, at_to = inward.dot(line[1]) - least;
+                if (at_from < 0.f && at_to < 0.f)
+                    return true;
+                if (at_from < 0.f)
+                    from = std::max(from, at_from / (at_from - at_to));
+                else if (at_to < 0.f)
+                    to = std::min(to, at_from / (at_from - at_to));
+                if (from > to)
+                    return true;
+            }
+            found = true;
+            return false;
+        });
+        return found;
+    }
+
+private:
+    std::vector<std::array<Vec3f, 2>> m_lines;
+    AABBTreeIndirect::Tree3f          m_tree;
+};
+
 } // namespace
 
 struct Transfer::Impl
@@ -455,6 +540,17 @@ Stats Transfer::to(ModelVolume &target, const Transform3d &target_to_world, int 
         std::optional<TriangleSelector> selector;
         if (sample) {
             selector.emplace(target.mesh());
+            const float limit = opts.edge_limit > 0.f ? opts.edge_limit : EDGE_LIMIT;
+            // The triangles of a mesh fresh out of a boolean lie across the painted ones, so samples are not enough there.
+            std::function<bool(const Vec3f &, const Vec3f &, const Vec3f &)> border_in;
+            Borders                                                          borders;
+            if (opts.halve_long) {
+                for (size_t i = 0; i < sources.size(); ++i)
+                    if (selectors[i] && ! sources[i].cutter)
+                        borders.add(*selectors[i], (target_to_world.inverse() * sources[i].to_world).cast<float>());
+                borders.finish();
+                border_in = [&borders, tol = 0.5f * limit](const Vec3f &a, const Vec3f &b, const Vec3f &c) { return borders.in(a, b, c, tol); };
+            }
             selector->resample_facets([&](const Vec3f &pt, int target_facet) {
                 TriangleSelector::SampledState out;
                 const Vec3f *n = nullptr;
@@ -474,7 +570,7 @@ Stats Transfer::to(ModelVolume &target, const Transform3d &target_to_world, int 
                 if (colour && out.state == EnforcerBlockerType::NONE && sources[hit.source].filament != base_filament)
                     out.state = EnforcerBlockerType(sources[hit.source].filament);
                 return out;
-            }, opts.edge_limit > 0.f ? opts.edge_limit : EDGE_LIMIT, facet_map ? &copied : nullptr, opts.halve_long);
+            }, limit, facet_map ? &copied : nullptr, opts.halve_long, border_in);
         }
         stats.resample_ms += ms_since(t_resample);
 

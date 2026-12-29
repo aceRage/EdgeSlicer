@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -17961,14 +17961,14 @@ msgstr ""
 "поэтому Bambu Studio их не напечатает."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"Нарисованные заглубления не входят в этот файл. Сделайте их постоянными и "
-"экспортируйте ещё раз, чтобы они в него попали."
+"Нарисованные заглубления не входят в этот файл. Примените их и экспортируйте "
+"ещё раз, чтобы они в него попали."
 
-msgid "Make permanent"
-msgstr "Сделать постоянным"
+msgid "Apply Inset"
+msgstr "Применить заглубление"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Не удалось экспортировать проект для Bambu Studio."
@@ -47907,8 +47907,8 @@ msgstr "шов"
 msgid "fuzzy skin"
 msgstr "нечёткая оболочка"
 
-msgid "There is no painted inset to make permanent."
-msgstr "Нет нарисованного заглубления, которое можно сделать постоянным."
+msgid "There is no painted inset to apply."
+msgstr "Нет нарисованного заглубления, которое можно применить."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -47938,31 +47938,35 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr "От части ничего не останется."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Заглубления мельче заданного, потому что модель там слишком тонкая: %1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
-"Закрашенных областей без кармана, как и при печати: %1% (%2%). Их закраска "
-"будет удалена."
+"Закрашенные области, которые не получили заглубления и потеряли закраску: "
+"%1% (%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
 "При включённой спиральной вазе в печати нет нарисованных заглублений. В "
-"сетке они появятся."
+"сетке они есть."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "Другая закраска на заглублённых областях удаляется: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Другая закраска на заглублённых областях удалена: %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"Карманы проходят и через другие части этой модели, как и при печати. Они "
-"тоже будут вырезаны."
+"Заглубления проходят и через другие части модели, как и при печати. Они тоже "
+"вырезаны."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "Текст или SVG вырезанной части больше нельзя редактировать."
@@ -58686,11 +58690,13 @@ msgstr "Щёлкните по грани, чтобы закрасить её д�
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "Вырезает нарисованные заглубления в сетке, чтобы они были и в "
 "экспортированных файлах, и в других программах. Глубина каждого точно равна "
-"заданной, без округления до целых слоёв."
+"заданной, без округления до целых слоёв. После этого глубину уже нельзя "
+"изменить, только отменив действие."
 
 msgid "Entering Inset"
 msgstr "Вход в «Заглубление»"
@@ -59319,27 +59325,17 @@ msgstr ""
 "Куски не удалось объединить в одно твёрдое тело; они оставлены как "
 "пересекающиеся тела, которые слайсеры объединяют."
 
-msgid "Making the insets permanent"
-msgstr "Заглубления становятся постоянными"
+msgid "Applying the insets"
+msgstr "Применение заглублений"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "Модель тем временем изменилась. Ничего не сделано постоянным."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Модель тем временем изменилась. Ничего не применено."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "Сейчас открыт другой проект. Ничего не сделано постоянным."
+msgid "Another project is open now. Nothing was applied."
+msgstr "Сейчас открыт другой проект. Ничего не применено."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"Нарисованные заглубления станут частью сетки, в том числе в экспортированных "
-"файлах. Изменить их глубину будет уже нельзя."
-
-msgid "Make insets permanent"
-msgstr "Сделать заглубления постоянными"
-
-msgid "Undo brings the painted insets back."
-msgstr "Отмена действия вернёт нарисованные заглубления."
+msgid "Undo brings everything back."
+msgstr "Отмена действия вернёт всё."
 
 msgid "An unexpected error occurred"
 msgstr "Произошла непредвиденная ошибка"
@@ -61999,6 +61995,75 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Нарисованные заглубления не входят в этот файл. Сделайте их постоянными и "
+#~ "экспортируйте ещё раз, чтобы они в него попали."
+
+#~ msgid "Make permanent"
+#~ msgstr "Сделать постоянным"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Нет нарисованного заглубления, которое можно сделать постоянным."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "Закрашенных областей без кармана, как и при печати: %1% (%2%). Их "
+#~ "закраска будет удалена."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "При включённой спиральной вазе в печати нет нарисованных заглублений. В "
+#~ "сетке они появятся."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Другая закраска на заглублённых областях удаляется: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Карманы проходят и через другие части этой модели, как и при печати. Они "
+#~ "тоже будут вырезаны."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Вырезает нарисованные заглубления в сетке, чтобы они были и в "
+#~ "экспортированных файлах, и в других программах. Глубина каждого точно "
+#~ "равна заданной, без округления до целых слоёв."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Заглубления становятся постоянными"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Модель тем временем изменилась. Ничего не сделано постоянным."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Сейчас открыт другой проект. Ничего не сделано постоянным."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Нарисованные заглубления станут частью сетки, в том числе в "
+#~ "экспортированных файлах. Изменить их глубину будет уже нельзя."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Сделать заглубления постоянными"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Отмена действия вернёт нарисованные заглубления."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Постоянное время слоя выключено при печати по очереди."

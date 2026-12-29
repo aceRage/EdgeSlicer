@@ -1790,6 +1790,14 @@ void Cutter::cut_slopes()
                 for (size_t k = 0; k < best.cuts.size(); ++k)
                     if (!best.cuts[k].empty())
                         pocket.edge_wall = std::max(pocket.edge_wall, unscale<double>(edge_wall(best.first + k)));
+            if (m_keep_wall) {
+                std::map<coord_t, int> walls;
+                for (size_t k = 0; k < best.cuts.size(); ++k)
+                    if (!best.cuts[k].empty())
+                        ++walls[edge_wall(best.first + k)];
+                if (!walls.empty())
+                    pocket.wall = unscale<double>(std::max_element(walls.begin(), walls.end(), [](const auto &a, const auto &b) { return a.second < b.second; })->first);
+            }
             for (size_t k = 0; k < best.cuts.size(); ++k)
                 if (!best.cuts[k].empty())
                     pocket.cuts[best.first + k] = best.cuts[k];

@@ -81,7 +81,7 @@ manifold::mat3x4 to_mat(const Transform3d &t)
 const Manifold &checked(const Manifold &solid)
 {
     if (solid.Status() != Manifold::Error::NoError) {
-        BOOST_LOG_TRIVIAL(warning) << "Painted insets, make permanent: Manifold status " << int(solid.Status());
+        BOOST_LOG_TRIVIAL(warning) << "Painted insets, apply: Manifold status " << int(solid.Status());
         throw BooleanFailed();
     }
     return solid;
@@ -576,6 +576,235 @@ std::vector<Manifold> StrokeSweep::solids()
     return out;
 }
 
+// The wall that is kept where the part ends beside a pocket ("Keep a wall at the edge"), as one clean solid. The slicer makes it on
+// every layer, by moving the outline there into the part. That is the same as moving the faces of the part that stand beside the
+// pocket, on the level and square to them.
+class EdgeWalls
+{
+public:
+    EdgeWalls(const ModelObject &object, const Transform3d &trafo);
+    std::vector<Manifold> solids(const SlopePocket &pocket, const std::vector<Pockets::LayerOutline> &layers, const Cancel &cancel) const;
+
+private:
+    const Vec3d &corner(size_t t, size_t k) const { return m_vertices[size_t(m_indices[t][int(k % 3)])]; }
+    // Where the face looks on the level, zero for one that lies nearly flat: above and below that there are layers, no wall.
+    Vec3d aside(size_t t) const
+    {
+        const Vec3d level(m_normals[t].x(), m_normals[t].y(), 0.);
+        const double length = level.norm();
+        return length < 0.1 ? Vec3d(Vec3d::Zero()) : Vec3d(level / length);
+    }
+
+    std::vector<Vec3d>                       m_vertices;
+    std::vector<stl_triangle_vertex_indices> m_indices;
+    std::vector<Vec3d>                       m_normals; // away from the plastic
+    std::vector<Vec3i32>                     m_beside;
+    std::vector<size_t>                      m_surface; // the same number for faces that are one curved surface
+    AABBTreeIndirect::Tree3d                 m_tree;
+};
+
+EdgeWalls::EdgeWalls(const ModelObject &object, const Transform3d &trafo)
+{
+    for (const ModelVolume *volume : object.volumes) {
+        if (!volume->is_model_part() && !volume->is_negative_volume())
+            continue;
+        const indexed_triangle_set &its    = volume->mesh().its;
+        const Transform3d           place  = trafo * volume->get_matrix();
+        const double                sign   = (place.linear().determinant() < 0.) == volume->is_model_part() ? -1. : 1.;
+        const int                   vertex = int(m_vertices.size()), triangle = int(m_indices.size());
+        for (const stl_vertex &v : its.vertices)
+            m_vertices.push_back(place * v.cast<double>());
+        for (const stl_triangle_vertex_indices &t : its.indices)
+            m_indices.push_back(t + stl_triangle_vertex_indices(vertex, vertex, vertex));
+        for (const Vec3i32 &n : its_face_neighbors(its))
+            m_beside.push_back(Vec3i32(n[0] < 0 ? -1 : n[0] + triangle, n[1] < 0 ? -1 : n[1] + triangle, n[2] < 0 ? -1 : n[2] + triangle));
+        for (size_t t = size_t(triangle); t < m_indices.size(); ++t)
+            m_normals.push_back(sign * (corner(t, 1) - corner(t, 0)).cross(corner(t, 2) - corner(t, 0)).normalized());
+    }
+    UnionFind surfaces(m_indices.size());
+    for (size_t t = 0; t < m_indices.size(); ++t)
+        for (int k = 0; k < 3; ++k)
+            if (const int next = m_beside[t][k]; next >= 0 && m_normals[t].dot(m_normals[size_t(next)]) > SMOOTH_COS)
+                surfaces.unite(t, size_t(next));
+    m_surface.resize(m_indices.size());
+    for (size_t t = 0; t < m_indices.size(); ++t)
+        m_surface[t] = surfaces.find(t);
+    m_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(m_vertices, m_indices);
+}
+
+std::vector<Manifold> EdgeWalls::solids(const SlopePocket &pocket, const std::vector<Pockets::LayerOutline> &layers, const Cancel &cancel) const
+{
+    std::vector<Manifold> out;
+    if (pocket.wall <= 0.)
+        return out;
+    // The faces that go down beside an edge of the paint. Closer to the surface than CLOSE it is a face that only goes on, a little
+    // round; one that turns away for good is this deep at least, or looks elsewhere.
+    constexpr double CLOSE = 0.015, DEEP = 0.3, ELSEWHERE = 0.7;
+    // The painted surface itself, where it is curved tightly, turns away as well.
+    constexpr double         AWAY = 0.3;
+    // A face inside of another part of the object is no side.
+    const auto               open = [&layers](const Vec3d &p) {
+        const auto layer = std::lower_bound(layers.begin(), layers.end(), p.z(), [](const Pockets::LayerOutline &l, double z) { return l.print_z < z; });
+        if (layer == layers.end())
+            return true;
+        const Point at = Point::new_scale(p.x(), p.y());
+        return std::none_of(layer->outline.begin(), layer->outline.end(), [&at](const ExPolygon &e) { return e.contains(at); });
+    };
+    // Nor is a face that is painted too.
+    std::vector<Vec3d>                       painted_points;
+    std::vector<stl_triangle_vertex_indices> painted_faces;
+    for (const std::vector<SweepFace> *some : { &pocket.faces, &pocket.tops })
+        for (const SweepFace &face : *some) {
+            const int first = int(painted_points.size());
+            painted_points.insert(painted_points.end(), { face.v[0], face.v[1], face.v[2] });
+            painted_faces.emplace_back(first, first + 1, first + 2);
+        }
+    const auto painted_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(painted_points, painted_faces);
+    const auto is_painted   = [&](const Vec3d &p) {
+        return !AABBTreeIndirect::all_triangles_in_radius(painted_points, painted_faces, painted_tree, p, 0.005 * 0.005).empty();
+    };
+    std::map<size_t, size_t> number;
+    std::vector<size_t>      faces;
+    std::set<size_t>         near_by; // only close to the ends of an edge
+    size_t                   seen = 0;
+    for (const SweepEdge &edge : open_edges(pocket.faces)) {
+        if (++seen % 256 == 0)
+            cancel();
+        const double to     = std::max(pocket.depths[size_t(edge.slot)], 0.65) + pocket.wall;
+        const Vec3d  along  = (edge.b - edge.a).normalized();
+        const double length = (edge.b - edge.a).norm();
+        // Below the edge, on both sides of it, and a little longer than it is.
+        const Vec3d  middle = 0.5 * (edge.a + edge.b) - 0.5 * to * edge.normal;
+        const double reach  = Vec3d(0.5 * length + pocket.wall, to, 0.5 * to).norm();
+        std::set<size_t> own;
+        for (size_t t : AABBTreeIndirect::all_triangles_in_radius(m_vertices, m_indices, m_tree, Vec3d(0.5 * (edge.a + edge.b)), 0.002 * 0.002))
+            if (m_normals[t].dot(edge.normal) > SMOOTH_COS)
+                own.insert(m_surface[t]);
+        for (size_t t : AABBTreeIndirect::all_triangles_in_radius(m_vertices, m_indices, m_tree, middle, reach * reach)) {
+            if (number.count(t) || aside(t) == Vec3d::Zero() || (own.count(m_surface[t]) && m_normals[t].dot(edge.normal) > AWAY))
+                continue;
+            std::vector<Vec3d> piece;
+            for (size_t k = 0; k < 3; ++k) {
+                const Vec3d p = corner(t, k) - edge.a;
+                piece.emplace_back(p.dot(along), p.dot(edge.outward), -p.dot(edge.normal));
+            }
+            // How much of the piece is over the edge itself.
+            const auto over_it = [&piece, length]() {
+                double low = length, high = 0.;
+                for (const Vec3d &p : piece) {
+                    low  = std::min(low, p.x());
+                    high = std::max(high, p.x());
+                }
+                return std::min(high, length) - std::max(low, 0.);
+            };
+            const auto cut_off = [&piece](int axis, double side, double at) {
+                std::vector<Vec3d> rest;
+                for (size_t k = 0; k < piece.size(); ++k) {
+                    const Vec3d &a = piece[k], &b = piece[(k + 1) % piece.size()];
+                    const double from = side * (a[axis] - at), until = side * (b[axis] - at);
+                    if (from <= 0.)
+                        rest.push_back(a);
+                    if ((from < 0. && until > 0.) || (from > 0. && until < 0.))
+                        rest.push_back(a + from / (from - until) * (b - a));
+                }
+                piece = std::move(rest);
+            };
+            cut_off(0, -1., -pocket.wall);
+            cut_off(0, 1., length + pocket.wall);
+            cut_off(1, -1., -to);
+            cut_off(1, 1., pocket.wall);
+            cut_off(2, -1., CLOSE);
+            cut_off(2, 1., to);
+            if (piece.size() < 3)
+                continue;
+            const double deepest = std::max_element(piece.begin(), piece.end(), [](const Vec3d &a, const Vec3d &b) { return a.z() < b.z(); })->z();
+            if (deepest < DEEP && m_normals[t].dot(edge.normal) > ELSEWHERE)
+                continue;
+            Vec3d centre = Vec3d::Zero();
+            for (const Vec3d &p : piece)
+                centre += p / double(piece.size());
+            const Vec3d at = edge.a + centre.x() * along + centre.y() * edge.outward - centre.z() * edge.normal;
+            if (!open(at + 0.1 * aside(t)) || is_painted(at))
+                continue;
+            if (over_it() < std::min(0.01, 0.25 * length)) {
+                near_by.insert(t);
+                continue;
+            }
+            number.emplace(t, faces.size());
+            faces.push_back(t);
+        }
+    }
+    // A wall goes on past the end of the paint, in the same plane.
+    const auto same_plane = [this](size_t s, size_t t) { return m_normals[s].dot(m_normals[t]) > 1. - 1e-9; };
+    for (size_t i = 0; i < faces.size(); ++i)
+        for (int k = 0; k < 3; ++k)
+            if (const int next = m_beside[faces[i]][k]; next >= 0 && near_by.count(size_t(next)) && same_plane(faces[i], size_t(next)) && !number.count(size_t(next))) {
+                number.emplace(size_t(next), faces.size());
+                faces.push_back(size_t(next));
+            }
+    // Those in one plane make one solid.
+    const auto beside = [&](size_t i, size_t k) {
+        const int t = m_beside[faces[i]][int(k)];
+        return t < 0 ? number.end() : number.find(size_t(t));
+    };
+    UnionFind planes(faces.size());
+    for (size_t i = 0; i < faces.size(); ++i)
+        for (size_t k = 0; k < 3; ++k)
+            if (const auto it = beside(i, k); it != number.end() && same_plane(faces[i], it->first))
+                planes.unite(i, it->second);
+    std::map<size_t, std::vector<size_t>> by_plane;
+    for (size_t i = 0; i < faces.size(); ++i)
+        by_plane[planes.find(i)].push_back(i);
+    // Not only touching the air.
+    constexpr double PAD = 0.05;
+    for (const auto &[root, members] : by_plane) {
+        cancel();
+        const Vec3d &normal = m_normals[faces[root]], &origin = corner(faces[root], 0);
+        const Vec3d  side = aside(faces[root]), u = Vec3d::UnitZ().cross(normal).normalized(), v = normal.cross(u);
+        Polygons     area;
+        const auto   add = [&](const std::vector<Vec3d> &points) {
+            Polygon polygon;
+            for (const Vec3d &p : points)
+                polygon.points.push_back(Point::new_scale(u.dot(p - origin), v.dot(p - origin)));
+            if (polygon.area() != 0.) {
+                polygon.make_counter_clockwise();
+                area.push_back(std::move(polygon));
+            }
+        };
+        for (size_t i : members) {
+            const size_t t = faces[i];
+            add({ corner(t, 0), corner(t, 1), corner(t, 2) });
+            // Where the next face comes towards this one the two walls meet in a corner of their own. Where it turns away they overlap.
+            for (size_t k = 0; k < 3; ++k) {
+                const int next = m_beside[t][int(k)];
+                if (next < 0)
+                    continue;
+                const Vec3d &a = corner(t, k), &b = corner(t, k + 1), &third = corner(t, k + 2);
+                const Vec3d  across = (corner(size_t(next), 0) + corner(size_t(next), 1) + corner(size_t(next), 2)) / 3.;
+                const Vec3d  other  = aside(size_t(next));
+                if (normal.dot(across - a) < 1e-6 || other == Vec3d::Zero() || other.dot(side) < -0.9)
+                    continue;
+                // The tangent of half the angle between them.
+                const double by = std::min(2.5, side.cross(other).norm() / (1. + side.dot(other))) * pocket.wall;
+                const Vec3d  on = (u.dot(0.5 * (a + b) - third) > 0. ? by : -by) * u;
+                // Level edges have nothing beside them.
+                if (std::abs((b - a).normalized().dot(u)) < 1. - 1e-6)
+                    add({ a, b, b + on, a + on });
+            }
+        }
+        const ExPolygons outline = closing_ex(union_ex(area), scaled<float>(0.001));
+        if (outline.empty())
+            continue;
+        Transform3d place = Transform3d::Identity();
+        place.matrix().block<3, 1>(0, 0) = u;
+        place.matrix().block<3, 1>(0, 1) = v;
+        place.matrix().block<3, 1>(0, 2) = -(pocket.wall + PAD) * side;
+        place.matrix().block<3, 1>(0, 3) = origin + PAD * side;
+        out.push_back(column(outline, 0., 1.).Transform(to_mat(place)));
+    }
+    return out;
+}
+
 // Shapes on some layers, as solids. Layers that have the same one share it, so upright walls are not cut up.
 class Slabs
 {
@@ -644,7 +873,7 @@ Manifold as_sliced(Manifold solid, const SlopePocket &pocket, const Pockets &poc
             if (!here.keep.empty()) {
                 // The nearest decides about what lies beyond the outline at this height, but not above or below it.
                 const double reach = std::clamp(0.5 * (layer.print_z - layer.bottom_z) * sideways, 0.1, 3.);
-                const float  step  = scaled<float>(std::max(0.1, reach / 5.));
+                const float  step  = scaled<float>(std::max(0.02, reach / 12.));
                 const BoundingBox around = get_extents(here.keep).inflated(scaled<coord_t>(reach + 1.));
                 ExPolygons   cut   = intersection_ex(layer.cut, Polygons{ around.polygon() });
                 for (double left = scaled<double>(reach); left > 0.5 * step; left -= step) {
@@ -1043,13 +1272,13 @@ Parted clean_mesh(Manifold solid, const Matrix3d &to_mesh, int rounds, const Can
         if (round == 0)
             first = { its, 0, true };
         if (!crossing) {
-            BOOST_LOG_TRIVIAL(warning) << "Painted insets, make permanent: the mesh could not be checked, round " << round;
+            BOOST_LOG_TRIVIAL(warning) << "Painted insets, apply: the mesh could not be checked, round " << round;
             return first;
         }
-        BOOST_LOG_TRIVIAL(info) << "Painted insets, make permanent: " << crossing->size() << " pairs of triangles touch, round " << round;
+        BOOST_LOG_TRIVIAL(info) << "Painted insets, apply: " << crossing->size() << " pairs of triangles touch, round " << round;
         // A notch can leave a few new contacts at its own edges, fewer each time.
         if (round >= rounds || crossing->size() > 50000) {
-            BOOST_LOG_TRIVIAL(warning) << "Painted insets, make permanent: some triangles still touch";
+            BOOST_LOG_TRIVIAL(warning) << "Painted insets, apply: some triangles still touch";
             return first;
         }
         const double          size = 0.01 + 0.003 * std::min(round, 8);
@@ -1105,7 +1334,7 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
         chosen[v] = object.volumes[v]->is_model_part() && object.volumes[v]->is_inset_painted() &&
             (options.parts.empty() || std::find(options.parts.begin(), options.parts.end(), object.volumes[v]->id()) != options.parts.end());
     if (std::none_of(chosen.begin(), chosen.end(), [](char c) { return c != 0; }) || object.instances.empty())
-        return failed(_u8L("There is no painted inset to make permanent."));
+        return failed(_u8L("There is no painted inset to apply."));
     if (!copies_agree(object))
         return failed(_u8L("The copies of this object are scaled or tilted differently, so one mesh cannot hold the pockets of all of them. "
                            "Make them separate objects first."));
@@ -1130,7 +1359,8 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
                 cancel();
                 level[{ pocket.volume, pocket.slot }].push_back(level_solid(pocket, pockets, cancel));
             }
-        std::vector<Manifold> solids;
+        std::unique_ptr<EdgeWalls> edge_walls;
+        std::vector<Manifold>      solids;
         for (auto &[key, some] : level)
             solids.push_back(joined(std::move(some), cancel));
         size_t done = 0;
@@ -1142,6 +1372,12 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             if (surface == nullptr)
                 surface = std::make_unique<PartSurface>(*pocket.volume, pockets.trafo * pocket.volume->get_matrix());
             Manifold swept = joined(StrokeSweep(pocket, *surface, cancel).solids(), cancel);
+            if (pocket.wall > 0.) {
+                if (edge_walls == nullptr)
+                    edge_walls = std::make_unique<EdgeWalls>(object, pockets.trafo);
+                if (std::vector<Manifold> walls = edge_walls->solids(pocket, pockets.layers, cancel); !walls.empty())
+                    swept = checked(swept - joined(std::move(walls), cancel));
+            }
             solids.push_back(as_sliced(std::move(swept), pocket, pockets, cancel));
         }
         const Manifold all = joined(std::move(solids), cancel);
@@ -1215,13 +1451,18 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             return failed(_u8L("No painted inset can be made on this object. Change the depth or the paint."));
 
         out.made = pockets.summary.made;
-        if (std::all_of(object.volumes.begin(), object.volumes.end(), [&](const ModelVolume *volume) { return !volume->is_inset_painted() || is_chosen(volume); }))
+        // The counts are those of the whole object.
+        if (std::all_of(object.volumes.begin(), object.volumes.end(), [&](const ModelVolume *volume) { return !volume->is_inset_painted() || is_chosen(volume); })) {
+            if (const int held_back = pockets.summary.shallower + pockets.summary.trimmed; held_back > 0)
+                // TRN %1% is a count of painted insets.
+                out.differences.push_back(Slic3r::format(_u8L("Insets less deep than set, because the part is too thin there: %1%."), held_back));
             if (pockets.summary.left_out() > 0)
                 // TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
-                out.differences.push_back(Slic3r::format(_u8L("%1% painted areas get no pocket, as in the print (%2%), and lose their paint."),
+                out.differences.push_back(Slic3r::format(_u8L("Painted areas that got no inset and lost their paint: %1% (%2%)."),
                                                          pockets.summary.left_out(), pockets.summary.reasons()));
+        }
         if (config.has("spiral_mode") && config.opt_bool("spiral_mode"))
-            out.differences.push_back(_u8L("With spiral vase on, the print has no painted insets. The mesh gets them."));
+            out.differences.push_back(_u8L("With spiral vase on, a print has no painted insets. The mesh has them."));
         std::vector<std::string> lost;
         for (size_t v = 0; v < object.volumes.size(); ++v)
             if (chosen[v])
@@ -1233,10 +1474,10 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             for (const std::string &kind : lost)
                 names += (names.empty() ? "" : ", ") + kind;
             // TRN %1% is a list of kinds of painting, e.g. "support, seam".
-            out.differences.push_back(Slic3r::format(_u8L("Other painting on the sunk areas is removed: %1%."), names));
+            out.differences.push_back(Slic3r::format(_u8L("Other painting on the sunk areas was removed: %1%."), names));
         }
         if (others)
-            out.differences.push_back(_u8L("The pockets also go through other parts of this object, as in the print. Those are cut too."));
+            out.differences.push_back(_u8L("The insets go through other parts of the object, as in the print. Those were cut too."));
         if (std::any_of(out.parts.begin(), out.parts.end(), [&object](const Permanent::Part &part) {
                 const ModelVolume &volume = *object.volumes[part.volume];
                 return !part.pocket.empty() && (volume.text_configuration || volume.emboss_shape);

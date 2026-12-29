@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -17890,14 +17890,14 @@ msgstr ""
 "Studio jų nespausdins."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"Pieštų įgilinimų šiame faile nėra. Padarykite juos nuolatinius ir "
-"eksportuokite dar kartą, kad jie būtų įtraukti."
+"Pieštų įgilinimų šiame faile nėra. Pritaikykite juos ir eksportuokite dar "
+"kartą, kad jie būtų įtraukti."
 
-msgid "Make permanent"
-msgstr "Padaryti nuolatinį"
+msgid "Apply Inset"
+msgstr "Taikyti įgilinimą"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Nepavyko eksportuoti projekto į Bambu Studio."
@@ -47575,8 +47575,8 @@ msgstr "siūlė"
 msgid "fuzzy skin"
 msgstr "grublėtas paviršius"
 
-msgid "There is no painted inset to make permanent."
-msgstr "Nėra piešto įgilinimo, kurį būtų galima padaryti nuolatinį."
+msgid "There is no painted inset to apply."
+msgstr "Nėra piešto įgilinimo, kurį būtų galima pritaikyti."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -47607,31 +47607,33 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr "Iš dalies nieko neliktų."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr "Įgilinimai, seklesni nei nustatyta, nes detalė ten per plona: %1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
-"Nupieštų sričių be kišenės, kaip ir spausdinant: %1% (%2%). Jų piešinys "
-"dingsta."
+"Nupieštos sritys, kurios negavo įgilinimo ir neteko piešinio: %1% (%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
-"Kai įjungta spiralinė vaza, spaudinyje pieštų įgilinimų nėra. Tinklelis juos "
-"gaus."
+"Kai įjungta spiralinė vaza, spaudinyje pieštų įgilinimų nėra. Tinklelyje jie "
+"yra."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "Kitas piešinys įgilintose srityse pašalinamas: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Kitas piešinys įgilintose srityse pašalintas: %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"Kišenės eina ir per kitas šio objekto dalis, kaip ir spausdinant. Jos taip "
-"pat išpjaunamos."
+"Įgilinimai eina ir per kitas objekto dalis, kaip ir spausdinant. Jos taip "
+"pat išpjautos."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "Išpjautos dalies teksto ar SVG nebegalima redaguoti."
@@ -58376,11 +58378,13 @@ msgstr "Spustelėkite paviršių, kad nupieštumėte jį iki kraštų."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "Išpjauna pieštus įgilinimus tinklelyje, kad juos turėtų ir eksportuoti "
 "failai, ir kitos programos. Kiekvienas yra tiksliai nustatyto gylio, "
-"neapvalinant iki ištisų sluoksnių."
+"neapvalinant iki ištisų sluoksnių. Po to gylio keisti nebegalima, nebent "
+"anuliavus."
 
 msgid "Entering Inset"
 msgstr "Įjungiamas įgilinimas"
@@ -59015,27 +59019,17 @@ msgstr ""
 "Dalių nepavyko sulieti į vieną vientisą kūną; jos paliktos kaip "
 "persidengiantys kūnai, kuriuos sluoksniuokliai sulieja."
 
-msgid "Making the insets permanent"
-msgstr "Įgilinimai daromi nuolatiniai"
+msgid "Applying the insets"
+msgstr "Pritaikomi įgilinimai"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "Objektas tuo metu buvo pakeistas. Niekas nepadaryta nuolatiniu."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Objektas tuo metu buvo pakeistas. Niekas nepritaikyta."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "Dabar atidarytas kitas projektas. Niekas nepadaryta nuolatiniu."
+msgid "Another project is open now. Nothing was applied."
+msgstr "Dabar atidarytas kitas projektas. Niekas nepritaikyta."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"Piešti įgilinimai tampa tinklelio dalimi, taip pat ir eksportuotuose "
-"failuose. Jų gylio nebebus galima pakeisti."
-
-msgid "Make insets permanent"
-msgstr "Padaryti įgilinimus nuolatinius"
-
-msgid "Undo brings the painted insets back."
-msgstr "„Anuliuoti“ grąžina pieštus įgilinimus."
+msgid "Undo brings everything back."
+msgstr "„Anuliuoti“ grąžina viską."
 
 msgid "An unexpected error occurred"
 msgstr "Įvyko netikėta klaida"
@@ -61714,6 +61708,75 @@ msgstr ""
 "Ar žinojote, kad spausdinant medžiagas, kurios linkusios deformuotis, "
 "pavyzdžiui, ABS, tinkamai padidinus kaitinimo pagrindo temperatūrą galima "
 "sumažinti deformavimosi tikimybę."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Pieštų įgilinimų šiame faile nėra. Padarykite juos nuolatinius ir "
+#~ "eksportuokite dar kartą, kad jie būtų įtraukti."
+
+#~ msgid "Make permanent"
+#~ msgstr "Padaryti nuolatinį"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Nėra piešto įgilinimo, kurį būtų galima padaryti nuolatinį."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "Nupieštų sričių be kišenės, kaip ir spausdinant: %1% (%2%). Jų piešinys "
+#~ "dingsta."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Kai įjungta spiralinė vaza, spaudinyje pieštų įgilinimų nėra. Tinklelis "
+#~ "juos gaus."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Kitas piešinys įgilintose srityse pašalinamas: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Kišenės eina ir per kitas šio objekto dalis, kaip ir spausdinant. Jos "
+#~ "taip pat išpjaunamos."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Išpjauna pieštus įgilinimus tinklelyje, kad juos turėtų ir eksportuoti "
+#~ "failai, ir kitos programos. Kiekvienas yra tiksliai nustatyto gylio, "
+#~ "neapvalinant iki ištisų sluoksnių."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Įgilinimai daromi nuolatiniai"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Objektas tuo metu buvo pakeistas. Niekas nepadaryta nuolatiniu."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Dabar atidarytas kitas projektas. Niekas nepadaryta nuolatiniu."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Piešti įgilinimai tampa tinklelio dalimi, taip pat ir eksportuotuose "
+#~ "failuose. Jų gylio nebebus galima pakeisti."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Padaryti įgilinimus nuolatinius"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "„Anuliuoti“ grąžina pieštus įgilinimus."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Spausdinant po objektą pastovus sluoksnio laikas išjungtas."

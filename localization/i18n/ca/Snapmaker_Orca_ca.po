@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -18058,14 +18058,14 @@ msgstr ""
 "Bambu Studio no les imprimirà."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"Els enfonsaments pintats no formen part d'aquest fitxer. Feu-los permanents "
-"i exporteu de nou per incloure'ls."
+"Els enfonsaments pintats no formen part d'aquest fitxer. Apliqueu-los i "
+"exporteu de nou per incloure'ls."
 
-msgid "Make permanent"
-msgstr "Fer permanent"
+msgid "Apply Inset"
+msgstr "Aplicar l'enfonsament"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "No s'ha pogut exportar el projecte per a Bambu Studio."
@@ -48207,8 +48207,8 @@ msgstr "costura"
 msgid "fuzzy skin"
 msgstr "pell difusa"
 
-msgid "There is no painted inset to make permanent."
-msgstr "No hi ha cap enfonsament pintat per fer permanent."
+msgid "There is no painted inset to apply."
+msgstr "No hi ha cap enfonsament pintat per aplicar."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -48239,31 +48239,36 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr "No quedaria res de la peça."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Enfonsaments menys profunds del que s'ha ajustat, perquè la peça hi és massa "
+"prima: %1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
-"%1% zones pintades es queden sense cavitat, com a la impressió (%2%), i "
-"perden la pintura."
+"Zones pintades que no han rebut cap enfonsament i han perdut la pintura: %1% "
+"(%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
 "Amb el gerro en espiral activat, la impressió no té enfonsaments pintats. La "
-"malla sí que els rep."
+"malla sí que en té."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "S'elimina l'altra pintura de les zones enfonsades: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "S'ha eliminat l'altra pintura de les zones enfonsades: %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"Les cavitats també travessen altres peces d'aquest objecte, com a la "
-"impressió. Aquestes també es tallen."
+"Els enfonsaments travessen altres peces de l'objecte, com a la impressió. "
+"Aquestes també s'han tallat."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "El text o l'SVG d'una peça tallada ja no es pot editar."
@@ -59152,11 +59157,13 @@ msgstr "Feu clic en una cara per pintar-la fins a les arestes."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "Talla els enfonsaments pintats a la malla, perquè els fitxers exportats i "
 "altres programes també els tinguin. Cadascun té exactament la profunditat "
-"ajustada, sense arrodonir a capes senceres."
+"ajustada, sense arrodonir a capes senceres. Després, la profunditat ja no es "
+"pot canviar, excepte desfent."
 
 msgid "Entering Inset"
 msgstr "Entrant a Enfonsament"
@@ -59803,27 +59810,17 @@ msgstr ""
 "No s'han pogut fusionar les parts en un sol sòlid; es conserven com a sòlids "
 "superposats, que els laminadors fusionen."
 
-msgid "Making the insets permanent"
-msgstr "S'estan fent permanents els enfonsaments"
+msgid "Applying the insets"
+msgstr "S'estan aplicant els enfonsaments"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "L'objecte s'ha modificat mentrestant. No s'ha fet res permanent."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "L'objecte s'ha modificat mentrestant. No s'ha aplicat res."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "Ara hi ha un altre projecte obert. No s'ha fet res permanent."
+msgid "Another project is open now. Nothing was applied."
+msgstr "Ara hi ha un altre projecte obert. No s'ha aplicat res."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"Els enfonsaments pintats passen a formar part de la malla, també als fitxers "
-"exportats. La seva profunditat ja no es pot canviar."
-
-msgid "Make insets permanent"
-msgstr "Fer permanents els enfonsaments"
-
-msgid "Undo brings the painted insets back."
-msgstr "Desfer recupera els enfonsaments pintats."
+msgid "Undo brings everything back."
+msgstr "Desfer ho recupera tot."
 
 msgid "An unexpected error occurred"
 msgstr "S'ha produït un error inesperat"
@@ -62559,6 +62556,75 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Els enfonsaments pintats no formen part d'aquest fitxer. Feu-los "
+#~ "permanents i exporteu de nou per incloure'ls."
+
+#~ msgid "Make permanent"
+#~ msgstr "Fer permanent"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "No hi ha cap enfonsament pintat per fer permanent."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% zones pintades es queden sense cavitat, com a la impressió (%2%), i "
+#~ "perden la pintura."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Amb el gerro en espiral activat, la impressió no té enfonsaments pintats. "
+#~ "La malla sí que els rep."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "S'elimina l'altra pintura de les zones enfonsades: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Les cavitats també travessen altres peces d'aquest objecte, com a la "
+#~ "impressió. Aquestes també es tallen."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Talla els enfonsaments pintats a la malla, perquè els fitxers exportats i "
+#~ "altres programes també els tinguin. Cadascun té exactament la profunditat "
+#~ "ajustada, sense arrodonir a capes senceres."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "S'estan fent permanents els enfonsaments"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "L'objecte s'ha modificat mentrestant. No s'ha fet res permanent."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Ara hi ha un altre projecte obert. No s'ha fet res permanent."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Els enfonsaments pintats passen a formar part de la malla, també als "
+#~ "fitxers exportats. La seva profunditat ja no es pot canviar."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Fer permanents els enfonsaments"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Desfer recupera els enfonsaments pintats."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "El temps de capa constant està desactivat en imprimir per objecte."

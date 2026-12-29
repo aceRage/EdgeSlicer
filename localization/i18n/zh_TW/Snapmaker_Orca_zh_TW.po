@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -16601,12 +16601,12 @@ msgstr ""
 "%1% 的 Brim 鰭片是 EdgeSlicer 設定，已略去，因此 Bambu Studio 不會列印它們。"
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
-msgstr "繪製的下沉不包含在此檔案中。請先將其設為永久，然後重新匯出。"
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr "繪製的下沉不包含在此檔案中。請先套用，然後重新匯出。"
 
-msgid "Make permanent"
-msgstr "設為永久"
+msgid "Apply Inset"
+msgstr "套用下沉"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "無法匯出供 Bambu Studio 使用的專案。"
@@ -43040,8 +43040,8 @@ msgstr "接縫"
 msgid "fuzzy skin"
 msgstr "絨毛表面"
 
-msgid "There is no painted inset to make permanent."
-msgstr "沒有可設為永久的繪製下沉。"
+msgid "There is no painted inset to apply."
+msgstr "沒有可套用的繪製下沉。"
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -43067,25 +43067,28 @@ msgstr "此物件無法製作繪製的下沉（%1%）。請變更深度或繪製
 msgid "Nothing of the part would be left."
 msgstr "零件將什麼都不剩。"
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr "因零件過薄而比設定淺的下沉：%1%。"
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
-msgstr "%1% 個繪製區域與列印時一樣沒有凹槽（%2%），並會失去其繪製。"
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr "未得到下沉並失去繪製的區域：%1%（%2%）。"
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
-msgstr "開啟螺旋花瓶模式時，列印件沒有繪製的下沉。網格中會有。"
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr "開啟螺旋花瓶模式時，列印件沒有繪製的下沉。網格中有。"
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "下沉區域上的其他繪製會被移除：%1%。"
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "下沉區域上的其他繪製已被移除：%1%。"
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
-msgstr "與列印時一樣，凹槽也會穿過此物件的其他零件。它們也會被切割。"
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr "與列印時一樣，下沉會穿過物件的其他零件。它們也已被切割。"
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "被切割零件的文字或 SVG 將無法再編輯。"
@@ -52976,10 +52979,11 @@ msgstr "點擊一個面，將其繪製到邊緣。"
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "將繪製的下沉切入網格，使匯出的檔案和其他程式中也有。每處的深度與設定完全一"
-"致，不以整層取整。"
+"致，不以整層取整。之後除非復原，否則無法再變更深度。"
 
 msgid "Entering Inset"
 msgstr "進入下沉"
@@ -53558,26 +53562,17 @@ msgid ""
 "solids, which slicers merge."
 msgstr "各部分無法合併為單一實體；保留為重疊的實體，切片軟體會合併它們。"
 
-msgid "Making the insets permanent"
-msgstr "正在將下沉設為永久"
+msgid "Applying the insets"
+msgstr "正在套用下沉"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "物件在此期間已變更。未將任何內容設為永久。"
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "物件在此期間已變更。未套用任何內容。"
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "現在開啟的是另一個專案。未將任何內容設為永久。"
+msgid "Another project is open now. Nothing was applied."
+msgstr "現在開啟的是另一個專案。未套用任何內容。"
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"繪製的下沉將成為網格的一部分，匯出的檔案中也是如此。之後無法再變更其深度。"
-
-msgid "Make insets permanent"
-msgstr "將下沉設為永久"
-
-msgid "Undo brings the painted insets back."
-msgstr "復原可找回繪製的下沉。"
+msgid "Undo brings everything back."
+msgstr "復原可找回一切。"
 
 msgid "An unexpected error occurred"
 msgstr "發生未預期的錯誤"
@@ -56053,6 +56048,65 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？列印 ABS 等容易翹曲的材料時，適當提高熱床溫度可降低翹曲的機率。"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr "繪製的下沉不包含在此檔案中。請先將其設為永久，然後重新匯出。"
+
+#~ msgid "Make permanent"
+#~ msgstr "設為永久"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "沒有可設為永久的繪製下沉。"
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr "%1% 個繪製區域與列印時一樣沒有凹槽（%2%），並會失去其繪製。"
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr "開啟螺旋花瓶模式時，列印件沒有繪製的下沉。網格中會有。"
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "下沉區域上的其他繪製會被移除：%1%。"
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr "與列印時一樣，凹槽也會穿過此物件的其他零件。它們也會被切割。"
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "將繪製的下沉切入網格，使匯出的檔案和其他程式中也有。每處的深度與設定完全一"
+#~ "致，不以整層取整。"
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "正在將下沉設為永久"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "物件在此期間已變更。未將任何內容設為永久。"
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "現在開啟的是另一個專案。未將任何內容設為永久。"
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "繪製的下沉將成為網格的一部分，匯出的檔案中也是如此。之後無法再變更其深度。"
+
+#~ msgid "Make insets permanent"
+#~ msgstr "將下沉設為永久"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "復原可找回繪製的下沉。"
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "逐件列印時穩定層時間關閉。"

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -17722,14 +17722,14 @@ msgstr ""
 "Studio skriver inte ut dem."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"Målade försänkningar ingår inte i den här filen. Gör dem permanenta och "
-"exportera igen för att få med dem."
+"Målade försänkningar ingår inte i den här filen. Applicera dem och exportera "
+"igen för att få med dem."
 
-msgid "Make permanent"
-msgstr "Gör permanent"
+msgid "Apply Inset"
+msgstr "Applicera försänkning"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Det gick inte att exportera projektet för Bambu Studio."
@@ -47060,8 +47060,8 @@ msgstr "söm"
 msgid "fuzzy skin"
 msgstr "ojämn yta"
 
-msgid "There is no painted inset to make permanent."
-msgstr "Det finns ingen målad försänkning att göra permanent."
+msgid "There is no painted inset to apply."
+msgstr "Det finns ingen målad försänkning att applicera."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -47091,30 +47091,35 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr "Inget av delen skulle bli kvar."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Försänkningar som är grundare än inställt, eftersom delen är för tunn där: "
+"%1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
-"%1% målade områden får ingen ficka, som i utskriften (%2%), och förlorar sin "
-"färg."
+"Målade områden som inte fick någon försänkning och förlorade sin färg: %1% "
+"(%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
-"Med spiral vas på har utskriften inga målade försänkningar. Nätet får dem."
+"Med spiral vas på har en utskrift inga målade försänkningar. Nätet har dem."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "Annan målning på de sänkta områdena tas bort: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Annan målning på de sänkta områdena togs bort: %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"Fickorna går även genom andra delar av objektet, som i utskriften. De skärs "
-"också."
+"Försänkningarna går genom andra delar av objektet, som i utskriften. De "
+"skars också."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "Texten eller SVG:n i en skuren del kan inte längre redigeras."
@@ -57785,11 +57790,13 @@ msgstr "Klicka på en yta för att måla den ut till kanterna."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "Skär in de målade försänkningarna i nätet, så att exporterade filer och "
 "andra program också har dem. Var och en blir exakt så djup som inställt, "
-"inte avrundad till hela lager."
+"inte avrundad till hela lager. Djupet kan sedan inte ändras längre, utom "
+"genom att ångra."
 
 msgid "Entering Inset"
 msgstr "Öppnar Försänkning"
@@ -58416,27 +58423,17 @@ msgstr ""
 "Delarna kunde inte slås ihop till en solid; de behålls som överlappande "
 "solider, som slicers slår ihop."
 
-msgid "Making the insets permanent"
-msgstr "Gör försänkningarna permanenta"
+msgid "Applying the insets"
+msgstr "Applicerar försänkningarna"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "Objektet ändrades under tiden. Inget gjordes permanent."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Objektet ändrades under tiden. Inget applicerades."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "Ett annat projekt är öppet nu. Inget gjordes permanent."
+msgid "Another project is open now. Nothing was applied."
+msgstr "Ett annat projekt är öppet nu. Inget applicerades."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"De målade försänkningarna blir en del av nätet, även i exporterade filer. "
-"Deras djup kan inte längre ändras."
-
-msgid "Make insets permanent"
-msgstr "Gör försänkningar permanenta"
-
-msgid "Undo brings the painted insets back."
-msgstr "Ångra tar tillbaka de målade försänkningarna."
+msgid "Undo brings everything back."
+msgstr "Ångra tar tillbaka allt."
 
 msgid "An unexpected error occurred"
 msgstr "Ett oväntat fel uppstod"
@@ -61097,6 +61094,74 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Målade försänkningar ingår inte i den här filen. Gör dem permanenta och "
+#~ "exportera igen för att få med dem."
+
+#~ msgid "Make permanent"
+#~ msgstr "Gör permanent"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Det finns ingen målad försänkning att göra permanent."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% målade områden får ingen ficka, som i utskriften (%2%), och förlorar "
+#~ "sin färg."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Med spiral vas på har utskriften inga målade försänkningar. Nätet får dem."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Annan målning på de sänkta områdena tas bort: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Fickorna går även genom andra delar av objektet, som i utskriften. De "
+#~ "skärs också."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Skär in de målade försänkningarna i nätet, så att exporterade filer och "
+#~ "andra program också har dem. Var och en blir exakt så djup som inställt, "
+#~ "inte avrundad till hela lager."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Gör försänkningarna permanenta"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Objektet ändrades under tiden. Inget gjordes permanent."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Ett annat projekt är öppet nu. Inget gjordes permanent."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "De målade försänkningarna blir en del av nätet, även i exporterade filer. "
+#~ "Deras djup kan inte längre ändras."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Gör försänkningar permanenta"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Ångra tar tillbaka de målade försänkningarna."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Jämn lagertid är av vid utskrift objekt för objekt."

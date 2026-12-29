@@ -1,7 +1,7 @@
 #ifndef slic3r_PaintedInsetPermanent_hpp_
 #define slic3r_PaintedInsetPermanent_hpp_
 
-// EdgeSlicer, painted inset, "Make permanent" (tests/design_painted_inset.md, section 8): the pockets the print would have,
+// EdgeSlicer, painted inset, "Apply Inset" (tests/design_painted_inset.md, section 8): the pockets the print would have,
 // cut into the mesh. They then survive an export to STL, to another slicer, or to a program that knows no painted insets.
 //
 // The object is sliced once, so what the print keeps back or leaves out is kept back and left out here as well. The pockets
@@ -54,7 +54,7 @@ struct Permanent
     std::string              error;
     std::vector<Part>        parts;
     int                      made{ 0 }; // insets
-    // What will not be as in the print of the painted object, one sentence each. Only what applies to this object.
+    // What is lost, or is not as it was asked for or as in the print of the painted object, one sentence each. Empty when all went as it should.
     std::vector<std::string> differences;
     // One sentence to show after the cut, empty when there is nothing to tell: a mesh still touches itself.
     std::string              warning;
@@ -62,11 +62,11 @@ struct Permanent
     bool ok() const { return error.empty(); }
 };
 
-// Whether there is paint to make permanent.
+// Whether there is paint to apply.
 bool can_make_permanent(const ModelObject &object);
 // `config` is the full print config the object would be sliced with. Leaves the object as it is.
 Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &config, const PermanentOptions &options = {});
-// Puts the meshes in, carries the other painting over, takes the inset paint of the parts that were made permanent, and the
+// Puts the meshes in, carries the other painting over, takes the inset paint of the parts it was applied to, and the
 // inset settings of the object once no part needs them. A cut part is no text, SVG or copy of a file any more: making it again from
 // those would lose the pockets. `object` must be as it was, or a copy of it.
 void apply_permanent(ModelObject &object, const Permanent &result);
