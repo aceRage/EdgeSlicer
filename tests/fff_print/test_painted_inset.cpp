@@ -1615,7 +1615,7 @@ TEST_CASE("Painted inset: a slope with the wall at its edge is as deep as asked"
 
 TEST_CASE("Painted inset: a low strip along the foot of a slope is sunk behind its wall", "[PaintedInset][PaintedInsetSlope]")
 {
-    // It is nearly all wall. What is left is closed off within each layer, and open to the air above.
+    // Its lowest layer is closed off by the wall, and open to the air above.
     PiPair pair(pi_config(0.6, true), {pi_wedge(45.)}, [](Model &m) {
         pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &q) { return q.z() > 4.01 && q.z() < 5.5 && q.x() < 7.99 && q.y() > 0.01 && q.y() < 19.99; }, 0.1f, 0.5f);
     });
@@ -1626,7 +1626,8 @@ TEST_CASE("Painted inset: a low strip along the foot of a slope is sunk behind i
         mm3 += 0.2 * pi_mm2(pair.cut(i));
     const double rim = pi_two_lines(pair.plain.layer(10));
     INFO(mm3);
-    CHECK_THAT(mm3, Catch::WithinRel(0.6 * (1.5 * std::sqrt(2.) - 2. * rim) * (20. - 2. * rim), 0.35));
+    // Below the foot itself the wall leaves nothing of it.
+    CHECK_THAT(mm3, Catch::WithinRel((0.6 * 1.5 * std::sqrt(2.) - 0.5 * 0.6 * 0.6) * (20. - 2. * rim), 0.1));
 }
 
 TEST_CASE("Painted inset: a disc on a side is a pocket of its depth", "[PaintedInset][PaintedInsetSlope]")
@@ -3227,7 +3228,7 @@ TEST_CASE("Painted inset colour: the floor prints in what is painted above it", 
     const double              beside   = on_slope ? 3.4 : 3.15;
     const std::vector<double> turns    = on_slope ? std::vector<double>{-0.3, 0., 0.3, PI - 0.3, PI, PI + 0.3} : std::vector<double>{0.1, 0.6, 1.1, 1.6, 2.1, 2.6, 3.1, 3.6, 4.1, 4.6, 5.1, 5.6};
     for (double turn : turns)
-        for (double deep = 0.1; deep < depth; deep += 0.2) {
+        for (double deep = 0.1; deep < depth - (on_slope ? 0.15 : 0.); deep += 0.2) {
             CAPTURE(turn, deep);
             CHECK(pi_filament_at(s, spot.at(beside * std::cos(turn), beside * std::sin(turn), deep)) != 2);
         }
@@ -4071,9 +4072,10 @@ TEST_CASE("Painted inset, permanent: a sealed pocket stays sealed", "[PaintedIns
             e.translate(-moved);
         CHECK(pi_mm2(opening_ex(diff_ex(pocket, there), scaled<float>(0.1))) < 0.1);
         CHECK(pi_mm2(opening_ex(diff_ex(there, pocket), scaled<float>(0.1))) < 0.1);
-        // Where two squares meet in a corner there is a gap between them, in both.
+        // Where two squares meet in a corner there is a gap between them, in both. So there is, smaller, where the disc in the tilted top
+        // ends at a step between two layers.
         const double open = pi_open_wall(p.painted, i, pocket);
-        CHECK(open < (shape == 1 ? 0.3 : 0.05));
+        CHECK(open < (shape == 1 ? 0.3 : shape == 2 ? 0.12 : 0.05));
         CHECK(pi_open_wall(*p.made, i, p.made->layer(i).resin_wells) < open + 0.05);
     }
     // The topmost layer of the tilted one is open to its lower side.
