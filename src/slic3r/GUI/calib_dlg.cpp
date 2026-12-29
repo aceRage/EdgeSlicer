@@ -14,7 +14,9 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "FlowTypeHelper.hpp"
+#include "CalibPresetSave.hpp"
 #include "MaxFlowResultDialog.hpp"
+#include "Plater.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <algorithm>
 #include <cmath>
@@ -2125,6 +2127,301 @@ void IroningFlow_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
     m_tiLength->Rescale();
     GetSizer()->SetSizeHints(this);
     Refresh();
+}
+
+FirstLayer_Calibration_Dlg::FirstLayer_Calibration_Dlg(wxWindow* parent)
+    : DPIDialog(parent, wxID_ANY, _L("First layer test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE)
+{
+    SetBackgroundColour(*wxWHITE);
+    SetFont(Label::Body_14);
+    const int gap = FromDIP(8);
+
+    auto* top  = new wxBoxSizer(wxVERTICAL);
+    auto* grid = new wxFlexGridSizer(2, gap, FromDIP(12));
+    auto  row  = [this, grid](const wxString& label, wxWindow* control, wxSizer* controls) {
+        grid->Add(new ::Label(this, label), 0, wxALIGN_CENTER_VERTICAL);
+        if (controls != nullptr)
+            grid->Add(controls, 0, wxALIGN_CENTER_VERTICAL);
+        else {
+            grid->Add(control, 0, wxALIGN_CENTER_VERTICAL);
+            control->SetName(label);
+        }
+    };
+    auto range_row = [this, row, gap](const wxString& label, const wxString& unit, const wxString& tip) {
+        Range range;
+        auto* sizer = new wxBoxSizer(wxHORIZONTAL);
+        auto  field = [this, &label, &unit, &tip, sizer, gap](const wxString& name) {
+            auto* text = new ::Label(this, name);
+            sizer->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+            auto* input = new TextInput(this, wxEmptyString, unit, "", wxDefaultPosition, wxSize(FromDIP(85), -1), wxTE_PROCESS_ENTER);
+            input->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
+            input->SetToolTip(tip);
+            input->SetName(label + " " + name);
+            sizer->Add(input, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap);
+            return input;
+        };
+        range.from = field(_L("from"));
+        range.to   = field(_L("to"));
+        range.step = field(_L("step"));
+        row(label, nullptr, sizer);
+        return range;
+    };
+    m_z    = range_row(_L("Z offset"), _L("mm"), _L("One row of squares for each value. Lower prints closer to the plate."));
+    m_flow = range_row(_L("First layer flow"), wxEmptyString,
+                       _L("One column of squares for each value: the Bottom surface flow ratio. It changes the lines that fill a square, not "
+                          "the wall around it."));
+
+    const PresetBundle&    bundle      = *wxGetApp().preset_bundle;
+    const ConfigOptionDef* pattern_def = print_config_def.get("bottom_surface_pattern");
+    m_pattern = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(240), -1), 0, nullptr, wxCB_READONLY);
+    const auto* current  = bundle.prints.get_edited_preset().config.option<ConfigOptionEnum<InfillPattern>>("bottom_surface_pattern");
+    int         selected = 0;
+    for (size_t i = 0; i < pattern_def->enum_values.size(); ++i) {
+        const auto it = pattern_def->enum_keys_map->find(pattern_def->enum_values[i]);
+        if (it == pattern_def->enum_keys_map->end())
+            continue;
+        if (current != nullptr && int(current->value) == it->second)
+            selected = int(m_patterns.size());
+        m_patterns.push_back(InfillPattern(it->second));
+        m_pattern->Append(_(pattern_def->enum_labels[i]));
+    }
+    m_pattern->SetSelection(selected);
+    row(_L("Bottom surface pattern"), m_pattern, nullptr);
+
+    if (bundle.filament_presets.size() > 1) {
+        m_filament = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(330), -1), 0, nullptr, wxCB_READONLY);
+        for (size_t i = 0; i < bundle.filament_presets.size(); ++i)
+            m_filament->Append(wxString::Format("%d: ", int(i) + 1) + from_u8(bundle.filament_presets[i]));
+        m_filament->SetSelection(0);
+        row(_L("Filament"), m_filament, nullptr);
+    }
+    top->Add(grid, 0, wxALL, FromDIP(15));
+
+    m_error = new ::Label(this, Label::Head_14, wxEmptyString);
+    m_error->SetForegroundColour(wxColour("#E14747"));
+    top->Add(m_error, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
+    m_info = new ::Label(this, Label::Body_13, wxEmptyString);
+    top->Add(m_info, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
+
+    auto* buttons = new DialogButtons(this, { "OK", "Cancel" });
+    top->Add(buttons, 0, wxEXPAND);
+    SetSizer(top);
+    m_ok = buttons->GetOK();
+    m_ok->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_start(); });
+    buttons->GetCANCEL()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
+
+    const FirstLayerTestSetup now   = setup();
+    const FirstLayerTestRange flows = first_layer_test_default_flows(now);
+    m_flow.write(flows);
+    m_z.write(first_layer_test_default_z_offsets(now, flows.to));
+
+    for (const Range* range : { &m_z, &m_flow })
+        for (TextInput* field : range->fields()) {
+            wxTextCtrl* text = field->GetTextCtrl();
+            text->Bind(wxEVT_TEXT, [this](wxCommandEvent& e) {
+                e.Skip();
+                m_snapped.clear();
+                update();
+            });
+            text->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { on_start(); });
+            text->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) {
+                e.Skip();
+                // OK snaps by itself, and then stays open so that the line is seen.
+                if (e.GetWindow() != m_ok && IsShown() && snap())
+                    update();
+            });
+        }
+    m_pattern->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& e) {
+        e.Skip();
+        update();
+    });
+    if (m_filament != nullptr)
+        m_filament->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& e) {
+            e.Skip();
+            // The filaments have Z offsets of their own, so the limits move.
+            m_snapped.clear();
+            snap();
+            update();
+        });
+
+    wxGetApp().UpdateDlgDarkUI(this);
+    update();
+    CenterOnParent();
+}
+
+void FirstLayer_Calibration_Dlg::on_dpi_changed(const wxRect&)
+{
+    for (const Range* range : { &m_z, &m_flow })
+        for (TextInput* field : range->fields())
+            field->Rescale();
+    for (ComboBox* box : { m_pattern, m_filament })
+        if (box != nullptr)
+            box->Rescale();
+    Fit();
+    Refresh();
+}
+
+bool FirstLayer_Calibration_Dlg::Range::read(FirstLayerTestRange& range) const
+{
+    return read_number(from, range.from) && read_number(to, range.to) && read_number(step, range.step);
+}
+
+void FirstLayer_Calibration_Dlg::Range::write(const FirstLayerTestRange& range) const
+{
+    from->GetTextCtrl()->ChangeValue(wxString::FromCDouble(range.from, 2));
+    to->GetTextCtrl()->ChangeValue(wxString::FromCDouble(range.to, 2));
+    step->GetTextCtrl()->ChangeValue(wxString::FromCDouble(range.step, 2));
+}
+
+int FirstLayer_Calibration_Dlg::filament_slot() const { return m_filament != nullptr ? std::max(0, m_filament->GetSelection()) : 0; }
+
+const DynamicPrintConfig& FirstLayer_Calibration_Dlg::filament_config() const
+{
+    return calibration_filament(*wxGetApp().preset_bundle, filament_slot()).config;
+}
+
+FirstLayerTestSetup FirstLayer_Calibration_Dlg::setup() const
+{
+    const PresetBundle& bundle = *wxGetApp().preset_bundle;
+    return first_layer_test_setup(bundle.printers.get_edited_preset().config, bundle.prints.get_edited_preset().config, filament_config());
+}
+
+bool FirstLayer_Calibration_Dlg::snap()
+{
+    FirstLayerTestRange z, flow;
+    if (!m_z.read(z) || !m_flow.read(flow))
+        return false;
+    wxString said;
+    auto     clamp = [](double& value, double low, double high) {
+        const double old = value;
+        value            = std::clamp(value, low, high);
+        return std::abs(value - old) > 1e-6;
+    };
+    const bool flow_from = clamp(flow.from, first_layer_test_min_flow, first_layer_test_max_flow);
+    const bool flow_to   = clamp(flow.to, first_layer_test_min_flow, first_layer_test_max_flow);
+    if (flow_from || flow_to)
+        said = format_wxstr(_L("The flow was set back: this test goes from %1% to %2%."), wxString::FromCDouble(first_layer_test_min_flow, 2),
+                            wxString::FromCDouble(first_layer_test_max_flow, 2));
+
+    const FirstLayerTestSetup  now    = setup();
+    const std::vector<double>  flows  = first_layer_test_values(flow);
+    const FirstLayerTestLimits limits = first_layer_test_limits(now.layer_height, now.z_sum(), flows.empty() ? flow.to : flows.back());
+    if (!limits.impossible()) {
+        const double low = limits.lowest(), high = limits.highest();
+        const bool   up   = z.from < low || z.to < low;
+        const bool   down = z.from > high || z.to > high;
+        clamp(z.from, low, high);
+        clamp(z.to, low, high);
+        auto add = [&said](const wxString& line) { said += (said.empty() ? wxString() : wxString("\n")) + line; };
+        if (up && limits.rule == FirstLayerTestLimits::Rule::OverFill)
+            add(format_wxstr(_L("Z offset set to %1% mm: lower would press too much plastic into the gap at a flow of %2%."),
+                             wxString::FromCDouble(low, 2), wxString::FromCDouble(flows.empty() ? flow.to : flows.back(), 2)));
+        else if (up && limits.rule == FirstLayerTestLimits::Rule::CommandedZ)
+            add(format_wxstr(_L("Z offset set to %1% mm: the nozzle must stay at least %2% mm above the plate, your Z offsets included."),
+                             wxString::FromCDouble(low, 2), wxString::FromCDouble(first_layer_test_min_z, 2)));
+        else if (up && limits.rule == FirstLayerTestLimits::Rule::Depth)
+            add(format_wxstr(_L("Z offset set to %1% mm: the test goes at most %2% mm lower than now."), wxString::FromCDouble(low, 2),
+                             wxString::FromCDouble(first_layer_test_max_drop, 2)));
+        else if (up)
+            add(format_wxstr(_L("Z offset set to %1% mm: the test goes at most %2%%% of the first layer height lower than now."),
+                             wxString::FromCDouble(low, 2), int(std::lround(first_layer_test_max_drop_share * 100.))));
+        if (down)
+            add(format_wxstr(_L("Z offset set to %1% mm, the highest this test prints."), wxString::FromCDouble(high, 2)));
+    }
+    if (said.empty())
+        return false;
+    m_z.write(z);
+    m_flow.write(flow);
+    m_snapped = said;
+    return true;
+}
+
+void FirstLayer_Calibration_Dlg::update()
+{
+    const PresetBundle&       bundle   = *wxGetApp().preset_bundle;
+    const DynamicPrintConfig& printer  = bundle.printers.get_edited_preset().config;
+    const DynamicPrintConfig& process  = bundle.prints.get_edited_preset().config;
+    const DynamicPrintConfig& filament = filament_config();
+    const FirstLayerTestSetup now      = setup();
+    auto                      number   = [](double value) { return wxString::FromCDouble(value, 2); };
+
+    FirstLayerTestRange z, flow;
+    const bool          readable = m_z.read(z) && m_flow.read(flow);
+    const auto          rows     = first_layer_test_values(z);
+    const auto          columns  = first_layer_test_values(flow);
+    const auto          limits   = first_layer_test_limits(now.layer_height, now.z_sum(), columns.empty() ? first_layer_test_min_flow : columns.back());
+    const auto          pattern  = m_patterns[size_t(std::max(0, m_pattern->GetSelection()))];
+    m_test                       = readable ? plan_first_layer_test(now, z, flow, pattern, filament_slot() + 1) : FirstLayerTest();
+    const FirstLayerTestLayout layout = first_layer_test_layout(m_test, first_layer_test_printable(printer));
+
+    wxString error;
+    if (limits.impossible())
+        error = format_wxstr(_L("No test possible: with your Z offsets the first layer already prints at %1% mm."), number(now.layer_height + now.z_sum()));
+    else if (!readable)
+        error = _L("Enter a number in every field.");
+    else if (z.to < z.from || flow.to < flow.from || (z.to > z.from && z.step < 0.01) || (flow.to > flow.from && flow.step < 0.01))
+        error = _L("\"From\" must be below \"to\", and the step at least 0.01.");
+    else if (rows.empty() || columns.empty())
+        error = format_wxstr(_L("At most %1% values each. Use a larger step or a smaller range."), first_layer_test_max_count);
+    else if (m_test.valid() && !layout.fits())
+        error = _L("The squares do not fit on the plate. Use fewer values.");
+    m_ok->Enable(error.empty());
+    if (error.empty())
+        error = m_snapped;
+
+    wxString info;
+    auto     line = [&info](const wxString& text) { info += (info.empty() ? wxString() : wxString("\n")) + text; };
+
+    double fill_speed = 0.;
+    if (const auto* opt = process.option<ConfigOptionFloats>("initial_layer_infill_speed"); opt != nullptr && !opt->values.empty())
+        fill_speed = opt->values.front();
+    const ConfigOptionDef* bed_def = print_config_def.get("curr_bed_type");
+    const auto             bed     = std::find(bed_def->enum_values.begin(), bed_def->enum_values.end(), bundle.project_config.opt_serialize("curr_bed_type"));
+    const wxString         plate   = bed == bed_def->enum_values.end() ? wxString() : _(bed_def->enum_labels[size_t(bed - bed_def->enum_values.begin())]) + ", ";
+    line(format_wxstr(_L("First layer %1% mm, %2%%3% mm/s (from your settings)"), number(now.layer_height), plate, trimmed_number(fill_speed, 1)));
+
+    if (m_test.valid() && layout.fits()) {
+        double line_width = 0., density = 0.;
+        if (const auto* opt = process.option<ConfigOptionFloatOrPercent>("initial_layer_line_width"))
+            line_width = opt->get_abs_value(now.nozzle_diameter);
+        if (line_width <= 0.)
+            line_width = 1.125 * now.nozzle_diameter;
+        if (const auto* opt = filament.option<ConfigOptionFloats>("filament_density"); opt != nullptr && !opt->values.empty())
+            density = opt->values.front();
+        const FirstLayerTestEstimate takes = first_layer_test_estimate(m_test, layout, line_width, fill_speed, density);
+        line(format_wxstr(_L("%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and start G-code)"), m_test.rows() * m_test.columns(),
+                          int(std::lround(layout.size.x())), int(std::lround(layout.size.y())), std::max(1, int(std::lround(takes.minutes))),
+                          wxString::FromCDouble(takes.grams, 1)));
+    }
+    if (!limits.impossible())
+        line(format_wxstr(_L("Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."), number(limits.lowest())));
+    if (std::abs(now.z_sum()) > 1e-6)
+        line(format_wxstr(_L("Your printer and filament already have a Z offset of %1% mm together. The test adds to it."), trimmed_number(now.z_sum(), 3)));
+    if (const auto* opt = printer.option<ConfigOptionString>("machine_start_gcode"); opt != nullptr && start_gcode_moves_z(opt->value))
+        line(_L("The printer's start G-code also shifts Z on some plates. The test adds to that too."));
+
+    const int wrap = FromDIP(500);
+    m_error->SetLabel(error);
+    m_error->Wrap(wrap);
+    m_error->Show(!error.empty());
+    m_info->SetLabel(info);
+    m_info->Wrap(wrap);
+    Layout();
+    Fit();
+}
+
+void FirstLayer_Calibration_Dlg::on_start()
+{
+    const bool snapped = snap();
+    update();
+    if (snapped || !m_ok->IsEnabled() || !m_test.valid())
+        return;
+    FirstLayerTestRange z, flow;
+    if (!m_z.read(z) || !m_flow.read(flow))
+        return;
+    EndModal(wxID_OK);
+    if (Plater* plater = calib_plater())
+        plater->calib_first_layer(z, flow, m_test.pattern, m_test.filament);
 }
 
 }} // namespace Slic3r::GUI
