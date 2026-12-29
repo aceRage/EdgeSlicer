@@ -942,8 +942,8 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     const double skin    = 0.05 + shifted;
     // Air closer to the face than this is the air in front of it.
     const double front   = 0.15 + shifted + std::max(0., m_config.elefant_foot_compensation.value);
-    // As close as the outline tells it on a face that is a little round.
-    constexpr double NEAR_FACE = 0.02;
+    // As close to the face and to its end as air there is told from a face that goes on, also if that is round.
+    constexpr double NEAR_FACE = 0.015, NEAR_END = 0.3;
     // Air thinner than this is an edge of the paint that is not exact, or a slot that prints shut. The look goes as much further.
     const double slot    = 0.3;
     // What must stay behind a pocket: three layers below it, two lines beside it.
@@ -1103,7 +1103,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         const std::vector<SweepEdge> edges = open_edges(faces);
         const auto                   to    = [&](const SweepEdge &edge) { return std::max(depths[size_t(edge.slot)], front + 0.5); };
         collars       = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, front, to(edges[e]))); }, heights, m_cancel);
-        near_collars  = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, NEAR_FACE + shifted, to(edges[e]))); }, heights, m_cancel);
+        near_collars  = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], NEAR_END, NEAR_FACE + shifted, to(edges[e]))); }, heights, m_cancel);
         whole_collars = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, -line_mm, to(edges[e]) + 0.05)); }, heights, m_cancel);
     }
 
@@ -1298,7 +1298,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                     covered.erase(std::remove_if(covered.begin(), covered.end(), [&face](const ExPolygon &piece) { return !intersection_ex(ExPolygons{ piece }, face).empty(); }), covered.end());
                 if (!covered.empty())
                     // Where the face goes on without paint there is only the air above it.
-                    if (const ExPolygons below = opening_ex(diff_ex(union_ex(near_collars[size_t(k)]), to_polygons(parts[size_t(k)])), NOISE); !below.empty()) {
+                    if (const ExPolygons below = opening_ex(diff_ex(union_ex(near_collars[size_t(k)]), to_polygons(parts[size_t(k)])), scaled<float>(0.01)); !below.empty()) {
                         ExPolygons beside = opening_ex(diff_ex(union_ex(whole_collars[size_t(k)]), to_polygons(parts[size_t(k)])), scaled<float>(0.1));
                         beside.erase(std::remove_if(beside.begin(), beside.end(), [&below](const ExPolygon &air) { return intersection_ex(ExPolygons{ air }, below).empty(); }), beside.end());
                         polygons_append(walls, to_polygons(intersection_ex(offset_ex(beside, float(wall)), covered)));
