@@ -36,6 +36,9 @@ namespace Slic3r::GUI {
 static const char *SHOW_RESULT_KEY = "inset_show_result";
 // While a stroke is being painted the ghost follows it only if it is made this fast. Else the paint is shown until the stroke ends.
 static constexpr double GHOST_WHILE_PAINTING_MS = 30.;
+// The walls are drawn this far inside the pocket, mm. (An offset in depth that is enough for a wall seen at a flat angle pulls one
+// that is seen from its edge through the face in front of it.)
+static constexpr double WALL_SHIFT = 0.01;
 
 void GLGizmoInset::GhostView::clear()
 {
@@ -340,23 +343,40 @@ void GLGizmoInset::upload_ghost(GhostView::Part &part)
         return;
     GLModel::Geometry data;
     data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
-    data.reserve_vertices(ghost.points().size());
-    // As render_ghost() draws them.
-    std::vector<const PaintedInset::Ghost::Triangles *> all;
-    for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot)
-        for (const auto *triangles : { &ghost.floor(slot), &ghost.walls(slot), &ghost.undersides(slot) })
-            all.push_back(triangles);
+    size_t count = 0, count_walls = 0;
+    for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot) {
+        count += ghost.floor(slot).size() + ghost.undersides(slot).size();
+        count_walls += ghost.walls(slot).size();
+    }
     for (const PaintedInset::Ghost::Steps &steps : ghost.steps())
-        all.push_back(&steps.triangles);
-    size_t count = 0;
-    for (const auto *triangles : all)
-        count += triangles->size();
-    data.reserve_indices(3 * count);
+        count += steps.triangles.size();
+    data.reserve_vertices(ghost.points().size() + 3 * count_walls);
+    data.reserve_indices(3 * (count + count_walls));
     for (const Vec3d &p : ghost.points())
         data.add_vertex(Vec3f(p.cast<float>()));
-    for (const auto *triangles : all)
-        for (const std::array<int, 3> &t : *triangles)
+    const auto add = [&data](const PaintedInset::Ghost::Triangles &triangles) {
+        for (const std::array<int, 3> &t : triangles)
             data.add_triangle(unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
+    };
+    unsigned   next      = unsigned(ghost.points().size());
+    const auto add_walls = [&data, &ghost, &next](const PaintedInset::Ghost::Triangles &triangles) {
+        for (const std::array<int, 3> &t : triangles) {
+            const Vec3d &a = ghost.points()[size_t(t[0])], &b = ghost.points()[size_t(t[1])], &c = ghost.points()[size_t(t[2])];
+            const Vec3d  shift = WALL_SHIFT * (b - a).cross(c - a).normalized();
+            for (const Vec3d *p : { &a, &b, &c })
+                data.add_vertex(Vec3f((*p + shift).cast<float>()));
+            data.add_triangle(next, next + 1, next + 2);
+            next += 3;
+        }
+    };
+    // As render_ghost() draws them.
+    for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot) {
+        add(ghost.floor(slot));
+        add_walls(ghost.walls(slot));
+        add(ghost.undersides(slot));
+    }
+    for (const PaintedInset::Ghost::Steps &steps : ghost.steps())
+        add(steps.triangles);
     part.model.init_from(std::move(data));
 }
 
@@ -383,7 +403,7 @@ void GLGizmoInset::render_ghost()
     shader->set_uniform("show_wireframe", false);
 
     // Where the paint ends at an edge of the part, a wall lies in the face next to it. It shows from inside the pocket only, and there
-    // it is in front of that face.
+    // it is a hair in front of that face (WALL_SHIFT).
     glsafe(::glEnable(GL_CULL_FACE));
     for (const std::unique_ptr<GhostView::Part> &part : m_ghost.parts) {
         if (part->ghost.empty())
@@ -399,10 +419,7 @@ void GLGizmoInset::render_ghost()
         };
         for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot) {
             draw(part->ghost.floor(slot), slot, 0.7f);
-            glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
-            glsafe(::glPolygonOffset(-1.f, -1.f));
             draw(part->ghost.walls(slot), slot, 0.45f);
-            glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
             draw(part->ghost.undersides(slot), slot, 1.f);
         }
         // The step from one depth to another belongs to the deeper pocket.
