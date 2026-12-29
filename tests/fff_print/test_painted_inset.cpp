@@ -4037,6 +4037,8 @@ TEST_CASE("Painted inset, permanent: a wall at the edge of other shapes", "[Pain
             return n.dot(towards) > 0.6 && (lying ? std::abs(n.y()) < 0.01 && std::abs(c.y()) < 4. : std::abs(n.z()) < 0.01 && std::abs(c.z() - 7.) < 4.);
         }));
         pi_check_permanent(p);
+        // The surface goes on around the paint: no wall there, though it turns away. Layers are too coarse to tell. 22 of the 72 sides.
+        CHECK_THAT(p.removed(), Catch::WithinRel(22. / 72. * PI * (radius * radius - (radius - 0.4) * (radius - 0.4)) * 8., 0.06));
     }
     SECTION("a side that lies in another part")
     {
