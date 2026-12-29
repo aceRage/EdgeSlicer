@@ -1248,15 +1248,34 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         all.erase(std::remove_if(all.begin(), all.end(), [half](const ExPolygon &e) { return e.area() < 4. * half * half; }), all.end());
         return all;
     };
+    // Nothing narrower than a line, together with the air in front.
+    const auto wide = [crumb](const ExPolygons &area, const Polygons &in_front, float half) {
+        if (area.empty())
+            return area;
+        Polygons all_of_it = to_polygons(area);
+        polygons_append(all_of_it, in_front);
+        return opened(intersection_ex(opened(closed(union_ex(all_of_it), TOL), half), area), crumb);
+    };
+    // What a layer loses, before it is known which pieces of that are open to the air through the layers next to it.
+    struct Stage
+    {
+        ExPolygons        cut;
+        Polygons          in_front, thick, walls;
+        Polygons          before_it; // what earlier pockets took
+        ExPolygons        shut;      // pieces with no way out within the layer
+        std::vector<char> thin;      // of those: closed off to leave the part thick enough
+    };
+    std::vector<Stage> stages;
+    stages.resize(size_t(count));
     tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
         for (int k = range.begin(); k < range.end(); ++k) {
             if (!is_layer(k) || swept[size_t(k)].empty())
                 continue;
             m_cancel();
+            Stage            &stage   = stages[size_t(k)];
             const size_t      i       = size_t(first + k);
             const ExPolygons &outline = outlines[size_t(k)];
             const float       smooth  = scaled<float>(SMOOTHING_MM);
-            const double      mm      = m_object.get_layer(int(i))->height;
             // Paint edges are smoothed as on level tops. That must not wear away a pocket that is not deep, so the air in front
             // counts as part of it.
             Polygons with_front = swept[size_t(k)];
@@ -1285,16 +1304,8 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 cut                 = diff_ex(cut, thick);
                 kept[size_t(k)] += before - sum_area(cut);
             }
-            // Nothing narrower than a line.
             const float half = 0.5f * float(line_width(i));
-            const auto  wide = [&](const ExPolygons &area) {
-                if (area.empty())
-                    return area;
-                Polygons all_of_it = to_polygons(area);
-                polygons_append(all_of_it, in_front);
-                return opened(intersection_ex(opened(closed(union_ex(all_of_it), TOL), half), area), crumb);
-            };
-            cut = wide(cut);
+            cut = wide(cut, in_front, half);
             if (cut.size() > 1 && !(between[size_t(k)].empty() && thick.empty())) {
                 // What was taken off a pocket can leave pieces of it, nearer to each other than two lines.
                 std::sort(cut.begin(), cut.end(), [](const ExPolygon &a, const ExPolygon &b) { return a.area() > b.area(); });
@@ -1305,31 +1316,113 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                     append(pieces_apart, away.empty() ? ExPolygons{ piece } : diff_ex(ExPolygons{ piece }, away));
                     polygons_append(between[size_t(k)], away);
                 }
-                cut = wide(pieces_apart);
+                cut = wide(pieces_apart, in_front, half);
                 kept[size_t(k)] += before - sum_area(cut);
             }
-            Polygons gone = taken(m_level_cuts, i, any_stroke);
-            polygons_append(gone, taken(m_slope_cuts, i, any_stroke));
-            const Polygons before_it = gone;
-            // The air in front, a little into the pockets that open to it.
-            Polygons way_out;
+            stage.before_it = taken(m_level_cuts, i, any_stroke);
+            polygons_append(stage.before_it, taken(m_slope_cuts, i, any_stroke));
             if (!cut.empty() && !(between[size_t(k)].empty() && thick.empty() && walls.empty())) {
-                way_out = in_front;
-                polygons_append(way_out, before_it);
-                way_out             = offset(union_(way_out), 4.f * TOL);
+                // The air in front, a little into the pockets that open to it.
+                Polygons way_out = in_front;
+                polygons_append(way_out, stage.before_it);
+                way_out                 = offset(union_(way_out), 4.f * TOL);
                 const ExPolygons before = cut;
                 cut                     = still_open(std::move(cut), wanted, way_out);
-                // At the foot of a slope the edge wall alone can close off a piece. That is no sign of a thin part.
                 if (cut.size() < before.size()) {
+                    // At the foot of a slope the edge wall alone can close off a piece. That is no sign of a thin part.
                     Polygons others = thick;
                     polygons_append(others, between[size_t(k)]);
                     for (const ExPolygon &piece : before)
-                        if (intersection_ex(ExPolygons{ piece }, cut).empty())
-                            (others.empty() || intersection_ex(offset_ex(piece, half), others).empty() ? shut : kept)[size_t(k)] += piece.area();
+                        if (intersection_ex(ExPolygons{ piece }, cut).empty()) {
+                            stage.shut.push_back(piece);
+                            stage.thin.push_back(!others.empty() && !intersection_ex(offset_ex(piece, half), others).empty());
+                        }
                 }
             }
-            if (cut.empty())
+            stage.cut      = std::move(cut);
+            stage.in_front = in_front;
+            stage.thick    = std::move(thick);
+            stage.walls    = std::move(walls);
+        }
+    });
+
+    // A pocket in a slope is open to the air above it as well, and one in an underside to the air below: a piece that is walled in within
+    // its layer is a hole in the part only if no such way leads out of it.
+    if (std::any_of(stages.begin(), stages.end(), [](const Stage &stage) { return !stage.shut.empty(); })) {
+        struct Piece
+        {
+            const ExPolygon *area;
+            BoundingBox      box;
+            bool             open;
+        };
+        std::vector<std::vector<Piece>> pieces_of;
+        pieces_of.resize(size_t(count));
+        const auto half_at = [this, first](int k) { return 0.5f * float(line_width(size_t(first + k))); };
+        tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
+            for (int k = range.begin(); k < range.end(); ++k) {
+                const Stage &stage = stages[size_t(k)];
+                if (stage.cut.empty() && stage.shut.empty())
+                    continue;
+                m_cancel();
+                Polygons way_out = stage.in_front;
+                polygons_append(way_out, stage.before_it);
+                way_out            = offset(union_(way_out), 4.f * TOL);
+                const auto is_bare = [&](const ExPolygons &piece, int next) {
+                    return first + next >= int(m_num_layers) ||
+                           (next >= 0 && next < count && is_layer(next) && !opening_ex(diff_ex(piece, parts[size_t(next)]), half_at(k)).empty());
+                };
+                for (const ExPolygons *some : { &stage.cut, &stage.shut })
+                    for (const ExPolygon &area : *some) {
+                        const ExPolygons piece{ area };
+                        pieces_of[size_t(k)].push_back({ &area, get_extents(area),
+                                                         (some == &stage.cut && !intersection_ex(piece, way_out).empty()) || is_bare(piece, k + 1) || is_bare(piece, k - 1) });
+                    }
+            }
+        });
+        std::vector<std::pair<int, size_t>> todo;
+        for (int k = 0; k < count; ++k)
+            for (size_t p = 0; p < pieces_of[size_t(k)].size(); ++p)
+                if (pieces_of[size_t(k)][p].open)
+                    todo.emplace_back(k, p);
+        while (!todo.empty()) {
+            m_cancel();
+            const auto [k, p] = todo.back();
+            todo.pop_back();
+            const Piece from = pieces_of[size_t(k)][p];
+            for (int next : { k - 1, k + 1 })
+                if (next >= 0 && next < count)
+                    for (size_t q = 0; q < pieces_of[size_t(next)].size(); ++q)
+                        if (Piece &to = pieces_of[size_t(next)][q]; !to.open && to.box.overlap(from.box) &&
+                                                                    !opening_ex(intersection_ex(ExPolygons{ *from.area }, ExPolygons{ *to.area }), half_at(k)).empty()) {
+                            to.open = true;
+                            todo.emplace_back(next, q);
+                        }
+        }
+        for (int k = 0; k < count; ++k) {
+            Stage       &stage = stages[size_t(k)];
+            const size_t had   = stage.cut.size();
+            for (size_t p = 0; p < stage.shut.size(); ++p)
+                if (pieces_of[size_t(k)][had + p].open)
+                    stage.cut.push_back(stage.shut[p]);
+                else
+                    (stage.thin[p] ? kept : shut)[size_t(k)] += stage.shut[p].area();
+        }
+    }
+
+    tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
+        for (int k = range.begin(); k < range.end(); ++k) {
+            Stage &stage = stages[size_t(k)];
+            if (stage.cut.empty())
                 continue;
+            m_cancel();
+            const size_t      i         = size_t(first + k);
+            const ExPolygons &outline   = outlines[size_t(k)];
+            const double      mm        = m_object.get_layer(int(i))->height;
+            const float       half      = 0.5f * float(line_width(i));
+            const Polygons   &in_front  = stage.in_front, &thick = stage.thick, &before_it = stage.before_it;
+            Polygons         &walls     = stage.walls;
+            ExPolygons       &cut       = stage.cut;
+            Polygons          gone      = before_it;
             // A strip narrower than a line that would be left beside the pocket goes with it.
             polygons_append(gone, to_polygons(cut));
             const ExPolygons rest   = diff_ex(outline, gone);
@@ -1368,7 +1461,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                     std::sort(now.begin(), now.end(), [](const ExPolygon &a, const ExPolygon &b) { return a.area() > b.area(); });
                     now.erase(now.begin(), now.begin() + std::max<ptrdiff_t>(1, ptrdiff_t(was.size())));
                     const double before = sum_area(cut);
-                    cut                 = wide(diff_ex(cut, offset(now, scaled<float>(depth) + float(wall))));
+                    cut                 = wide(diff_ex(cut, offset(now, scaled<float>(depth) + float(wall))), in_front, half);
                     kept[size_t(k)] += before - sum_area(cut);
                     split[size_t(k)] = 1;
                     if (cut.empty())
