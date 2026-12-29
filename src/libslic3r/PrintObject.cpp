@@ -3772,6 +3772,8 @@ void PrintObject::discover_vertical_shells()
     {
         // Collected polygons, offsetted
         Polygons    top_surfaces;
+        // Tops of regions without top shell layers, only collected when the shells of all regions are planned as one.
+        Polygons    open_tops;
         Polygons    bottom_surfaces;
         Polygons    holes;
     };
@@ -3824,8 +3826,9 @@ void PrintObject::discover_vertical_shells()
                     for (size_t region_id = 0; region_id < num_regions; ++ region_id) {
                         LayerRegion &layerm               = *layer.m_regions[region_id];
                         float        top_bottom_expansion = float(layerm.flow(frSolidInfill).scaled_spacing()) * top_bottom_expansion_coeff;
-                        // Top surfaces.
-                        append(cache.top_surfaces, offset(layerm.slices.filter_by_type(stTop), top_bottom_expansion));
+                        // Top surfaces. A region without top shell layers has an open top: the regions below it build no shell for it.
+                        append(layerm.region().config().top_shell_layers.value > 0 ? cache.top_surfaces : cache.open_tops,
+                               offset(layerm.slices.filter_by_type(stTop), top_bottom_expansion));
 //                        append(cache.top_surfaces, offset(layerm.fill_surfaces.filter_by_type(stTop), top_bottom_expansion));
                         // Bottom surfaces.
                         append(cache.bottom_surfaces, offset(layerm.slices.filter_by_types(surfaces_bottom), top_bottom_expansion));
@@ -3988,12 +3991,15 @@ void PrintObject::discover_vertical_shells()
                         int i = int(idx_layer) + 1;
                         int itop = int(idx_layer) + n_top_layers;
                         bool at_least_one_top_projected = false;
+                        Polygons open_tops;
 	                    for (; i < int(cache_top_botom_regions.size()) &&
 	                         (i < itop || m_layers[i]->print_z - print_z < region_config.top_shell_thickness - EPSILON);
 	                        ++ i) {
                             at_least_one_top_projected = true;
 	                        const DiscoverVerticalShellsCacheEntry &cache = cache_top_botom_regions[i];
-                            combine_holes(cache.holes);
+                            // What ends below this layer in an open top is not missing here: it needs no shell.
+                            polygons_append(open_tops, cache_top_botom_regions[i - 1].open_tops);
+                            combine_holes(open_tops.empty() ? cache.holes : union_(cache.holes, open_tops));
                             combine_shells(cache.top_surfaces);
 	                    }
                         if (!at_least_one_top_projected && i < int(cache_top_botom_regions.size())) {
