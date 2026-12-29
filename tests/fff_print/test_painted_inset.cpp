@@ -3878,28 +3878,164 @@ TEST_CASE("Painted inset, permanent: slopes and sides", "[PaintedInset][PaintedI
     }
 }
 
+namespace {
+
+// A round bar that stands, with corners at the heights `rings` all around.
+TriangleMesh pi_ringed_bar(float radius, int sides, const std::vector<float> &rings)
+{
+    indexed_triangle_set its;
+    for (float z : rings)
+        for (int k = 0; k < sides; ++k)
+            its.vertices.emplace_back(radius * float(std::cos(2. * PI * k / sides)), radius * float(std::sin(2. * PI * k / sides)), z);
+    const int low = int(its.vertices.size()), high = low + 1, top = sides * (int(rings.size()) - 1);
+    its.vertices.emplace_back(0.f, 0.f, rings.front());
+    its.vertices.emplace_back(0.f, 0.f, rings.back());
+    for (int k = 0; k < sides; ++k) {
+        const int next = (k + 1) % sides;
+        for (int a = 0; a < top; a += sides) {
+            its.indices.emplace_back(a + k, a + next, a + sides + next);
+            its.indices.emplace_back(a + k, a + sides + next, a + sides + k);
+        }
+        its.indices.emplace_back(low, next, k);
+        its.indices.emplace_back(high, top + k, top + next);
+    }
+    return TriangleMesh(its);
+}
+
+// A stroke of the tool's round brush, looked at from `out`.
+void pi_brush(ModelVolume &volume, const Vec3d &from, const Vec3d &to, const Vec3d &out, float radius)
+{
+    const indexed_triangle_set &its     = volume.mesh().its;
+    const Transform3f           to_mesh = volume.get_matrix().inverse().cast<float>();
+    const Vec3f                 p = to_mesh * from.cast<float>(), q = to_mesh * to.cast<float>(), up = out.cast<float>();
+    int                         facet = -1;
+    float                       least = std::numeric_limits<float>::max();
+    for (int f = 0; f < int(its.indices.size()); ++f) {
+        const Vec3f a = its.vertices[its.indices[f](0)], b = its.vertices[its.indices[f](1)], c = its.vertices[its.indices[f](2)];
+        const float away = (AABBTreeIndirect::detail::closest_point_to_triangle<Vec3f>(p, a, b, c) - p).norm();
+        if ((b - a).cross(c - a).dot(up) > 0.f && away < least) {
+            least = away;
+            facet = f;
+        }
+    }
+    REQUIRE(facet >= 0);
+    TriangleSelector selector(volume.mesh(), 0.05f);
+    selector.deserialize(volume.inset_facets.get_data(), false);
+    const TriangleSelector::ClippingPlane no_clip;
+    selector.select_patch(facet, std::make_unique<TriangleSelector::Capsule2D>(p, q, Vec3f(p + 100.f * up), radius, Transform3d::Identity(), no_clip),
+                          EnforcerBlockerType::INSET, Transform3d::Identity(), true, 0.f);
+    volume.inset_facets.set(selector);
+}
+
+} // namespace
+
+TEST_CASE("Painted inset, permanent: fine paint on round parts is no burden", "[PaintedInset][PaintedInsetPermanent][PaintedInsetFinePaint]")
+{
+    // Paint cuts long narrow faces into tens of thousands of splinters. The solids of the pockets must not have them all: cutting them
+    // out took minutes and up to 28 GB, and could not be stopped meanwhile.
+    TriangleMesh                 mesh;
+    std::function<void(Model &)> paint;
+    size_t                       most = 0; // triangles of the pockets
+    SECTION("a thin bar")
+    {
+        mesh = make_cylinder(1.5, 14., PI / 36.);
+        mesh.rotate_x(float(PI / 2.));
+        mesh.translate(0.f, 7.f, 1.5f);
+        most  = 10000;
+        paint = [](Model &m) {
+            pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &q) {
+                const Vec3d out(q.x(), 0., q.z() - 1.5);
+                return out.norm() > 0.98 * 1.5 && out.normalized().dot(Vec3d(0.8, 0., 0.6)) > 0.6 && std::abs(q.y()) < 4.;
+            }, 0.05f, 0.3f);
+        };
+    }
+    SECTION("inside of a tube")
+    {
+        mesh  = pi_tube(60, 12.f);
+        most  = 30000;
+        paint = [](Model &m) {
+            pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &q) {
+                return std::hypot(q.x(), q.y()) < 8.01 && q.y() > 0. && std::hypot(q.x(), q.z() - 6.) < 3.;
+            }, 0.05f, 0.3f);
+        };
+    }
+    SECTION("brush strokes on a cylinder")
+    {
+        mesh = make_cylinder(20., 40., 2. * PI / 216.);
+        mesh.rotate_x(float(PI / 2.));
+        mesh.translate(0.f, 20.f, 20.f);
+        most  = 70000;
+        paint = [](Model &m) {
+            for (int s = 0; s < 4; ++s) {
+                const double a = 0.25 * s, b = a + 0.2;
+                pi_brush(*m.objects.front()->volumes.front(), Vec3d(20. * std::cos(a), -8. + 2. * s, 20. + 20. * std::sin(a)),
+                         Vec3d(20. * std::cos(b), 8. - s, 20. + 20. * std::sin(b)), Vec3d(std::cos(a), 0., std::sin(a)), 2.f);
+            }
+        };
+    }
+    SECTION("brush strokes on a ball")
+    {
+        mesh  = make_sphere(12., PI / 45.);
+        most  = 40000;
+        paint = [](Model &m) {
+            for (int s = 0; s < 4; ++s) {
+                const Vec3d a = Vec3d(1., 0.35 * s - 0.4, 0.3).normalized(), b = Vec3d(1., 0.35 * s - 0.2, -0.2).normalized();
+                pi_brush(*m.objects.front()->volumes.front(), 12. * a, 12. * b, a, 1.5f);
+            }
+        };
+    }
+    struct TooLong {};
+    using Clock = std::chrono::steady_clock;
+    const auto seconds = [](Clock::time_point from, Clock::time_point to) { return std::chrono::duration<double>(to - from).count(); };
+    PiSliced                       s(pi_config(0.4, true), {mesh}, paint);
+    PaintedInset::PermanentOptions options;
+    PaintedInset::Permanent        result;
+    const Clock::time_point        start = Clock::now();
+    Clock::time_point              last  = start;
+    double                         unasked = 0.; // the longest time in which it could not be stopped
+    options.throw_on_cancel = [&]() {
+        const Clock::time_point now = Clock::now();
+        unasked = std::max(unasked, seconds(last, now));
+        last    = now;
+        if (seconds(start, now) > 90.)
+            throw TooLong();
+    };
+    bool in_time = true;
+    try {
+        result = PaintedInset::make_permanent(*s.model.objects.front(), s.config, options);
+        options.throw_on_cancel();
+    } catch (const TooLong &) {
+        in_time = false;
+    }
+    // A second or two here. Wide limits, for slow machines.
+    CAPTURE(seconds(start, last), unasked);
+    CHECK(unasked < 10.);
+    REQUIRE(in_time);
+    REQUIRE(result.ok());
+    REQUIRE(result.parts.size() == 1);
+    CHECK(result.parts.front().pocket.facets_count() < most);
+    // And it is the pocket that is printed.
+    pi_check_permanent(PiPermanent(pi_config(0.4, true), {mesh}, paint));
+}
+
 TEST_CASE("Painted inset, permanent: a wall at the edge of other shapes", "[PaintedInset][PaintedInsetPermanent][PaintedInsetEdgeWall]")
 {
     SECTION("a tight curve")
     {
         const float radius = float(GENERATE(1.5, 2.5, 4.));
         CAPTURE(radius);
-        // Half a round bar, lying and standing, painted a third of the way around.
+        // A round bar, lying and standing, painted a third of the way around. By whole faces: how finely paint is cut is another test.
         const bool   lying = GENERATE(false, true);
         CAPTURE(lying);
-        TriangleMesh bar   = make_cylinder(radius, 14., PI / 36.);
+        TriangleMesh bar   = pi_ringed_bar(radius, 72, {0.f, 3.f, 11.f, 14.f});
         if (lying) {
             bar.rotate_x(float(PI / 2.));
             bar.translate(0.f, 7.f, radius);
         }
-        const Vec3d  axis = lying ? Vec3d(0., 0., radius) : Vec3d::Zero(), towards = lying ? Vec3d(0.8, 0., 0.6) : Vec3d(1., 0., 0.);
-        PiPermanent  p(pi_config(0.4, true), {bar}, [&](Model &m) {
-            pi_sample(*m.objects.front()->volumes.front(), [&](const Vec3d &q) {
-                Vec3d out = q - axis;
-                out[lying ? 1 : 2] = 0.;
-                return out.norm() > 0.98 * radius && out.normalized().dot(towards) > 0.6 && (lying ? std::abs(q.y()) < 4. : std::abs(q.z() - 7.) < 4.);
-            }, 0.05f, 0.3f);
-        });
+        const Vec3d towards = lying ? Vec3d(0.8, 0., 0.6) : Vec3d(1., 0., 0.);
+        PiPermanent p(pi_config(0.4, true), {bar}, pi_paint_first([&](const Vec3d &c, const Vec3d &n) {
+            return n.dot(towards) > 0.6 && (lying ? std::abs(n.y()) < 0.01 && std::abs(c.y()) < 4. : std::abs(n.z()) < 0.01 && std::abs(c.z() - 7.) < 4.);
+        }));
         pi_check_permanent(p);
     }
     SECTION("a side that lies in another part")
@@ -4492,12 +4628,14 @@ TEST_CASE("Painted inset, permanent: stopped at any point", "[PaintedInset][Pain
     CAPTURE(all);
     REQUIRE(all > 20);
     std::set<int> reached;
-    for (int step = 0; step <= 8; ++step) {
-        const int at = std::max(1, all * step / 8);
-        CAPTURE(at);
+    // The last one while the pockets are made: that is quick, and evenly spread stops can miss it.
+    for (int step = 0; step <= 9; ++step) {
+        const bool in_pockets = step == 9;
+        const int  at         = in_pockets ? all : std::max(1, all * step / 8);
+        CAPTURE(at, in_pockets);
         calls   = 0;
         percent = 0;
-        options.throw_on_cancel = [&calls, at]() { if (++calls >= at) throw Stop(); };
+        options.throw_on_cancel = [&]() { if (++calls >= at || (in_pockets && percent >= 30)) throw Stop(); };
         bool stopped = false;
         try {
             PaintedInset::make_permanent(object, s.config, options);
