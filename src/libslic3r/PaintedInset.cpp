@@ -1306,8 +1306,12 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 if (!face.empty())
                     covered.erase(std::remove_if(covered.begin(), covered.end(), [&face](const ExPolygon &piece) { return !intersection_ex(ExPolygons{ piece }, face).empty(); }), covered.end());
                 if (!covered.empty())
-                    if (const ExPolygons beside = opening_ex(diff_ex(union_ex(near_collars[size_t(k)]), to_polygons(parts[size_t(k)])), scaled<float>(0.1)); !beside.empty())
+                    // Where the face goes on without paint there is only the air above it.
+                    if (const ExPolygons below = opening_ex(diff_ex(union_ex(near_collars[size_t(k)]), to_polygons(parts[size_t(k)])), NOISE); !below.empty()) {
+                        ExPolygons beside = opening_ex(diff_ex(union_ex(whole_collars[size_t(k)]), to_polygons(parts[size_t(k)])), scaled<float>(0.1));
+                        beside.erase(std::remove_if(beside.begin(), beside.end(), [&below](const ExPolygon &air) { return intersection_ex(ExPolygons{ air }, below).empty(); }), beside.end());
                         polygons_append(walls, to_polygons(intersection_ex(offset_ex(beside, float(wall)), covered)));
+                    }
             }
             ExPolygons cut = walls.empty() ? wanted : diff_ex(wanted, walls);
             // The wall and the floor of the pocket in the top of this very stroke are an edge wall too: no reason to go less deep.
