@@ -223,6 +223,7 @@ add_executable(${_TEST_NAME}_tests
     emboss_free_transform_tests.cpp
     dark_mode_background_tests.cpp
     labeled_static_box_tests.cpp
+    sizer_windows_tests.cpp
     job_worker_tests.cpp
     selection_local_displacement_tests.cpp
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
