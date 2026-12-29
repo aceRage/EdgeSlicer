@@ -416,6 +416,9 @@ public:
     void cut_level_tops();
     // Slopes and side faces, one stroke at a time. After the level tops.
     void cut_slopes();
+    // Last: joins what goes out of a layer, with no more points than the slicer leaves on the outline of a part. Paint has a corner
+    // every few hundredths of a mm. Before the slices of the layer are changed.
+    void join_cuts(size_t i, double tolerance);
 
     // What to take out of each layer. Whatever makes pockets adds to it.
     std::vector<Polygons>                      cuts;
@@ -1200,6 +1203,19 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     return out;
 }
 
+void Cutter::join_cuts(size_t i, double tolerance)
+{
+    if (tolerance <= 0.) {
+        cuts[i] = union_(cuts[i]);
+        return;
+    }
+    // Where a pocket ends at the outline of the part its edge goes a little into the air, so no hair of the part stays there when
+    // the edge moves.
+    const ExPolygons cut  = union_ex(cuts[i]);
+    const ExPolygons rest = diff_ex(outline_of(i), cut);
+    cuts[i]               = to_polygons(expolygons_simplify(diff_ex(offset_ex(cut, 2.f * TOL), rest), scaled<double>(tolerance)));
+}
+
 void Cutter::cut_slopes()
 {
     std::map<int, std::vector<size_t>> strokes;
@@ -1599,11 +1615,13 @@ void PrintObject::make_painted_insets()
     std::vector<Polygons> &cuts        = cutter.cuts;
     const size_t           compensated = m_config.raft_layers.value == 0 && m_config.elefant_foot_compensation.value > 0. ?
         size_t(std::max(0, m_config.elefant_foot_compensation_layers.value)) : 0;
+    const double           tolerance   = MeshSlicingParamsEx::resolution_of_parts(m_print->config().resolution);
     for (size_t i = 0; i < num_layers; ++i) {
         if (cuts[i].empty())
             continue;
         cancel();
-        cuts[i]      = union_(cuts[i]);
+        // Compensated layers are left alone: their outline is not the one the pockets end at.
+        cutter.join_cuts(i, i < compensated ? 0. : tolerance);
         Layer &layer = *m_layers[i];
         for (size_t r = 0; r < num_regions; ++r)
             ResinWells::change_slices(*layer.get_region(int(r)), cuts[i], {});

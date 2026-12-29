@@ -21,9 +21,11 @@
 
 #include "test_data.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -1247,6 +1249,90 @@ void pi_check_solid(const PiPair &s, double corner = 0.)
 
 } // namespace
 
+TEST_CASE("Painted inset: outlines as simple as those of a model", "[PaintedInset][PaintedInsetOutline]")
+{
+    // A dot on a flat top, one on a gentle slope, half a round top with the paint running out at the edge, and a filled top.
+    const int  shape = GENERATE(0, 1, 2, 3);
+    const bool wall  = GENERATE(false, true);
+    CAPTURE(shape, wall);
+    const TriangleMesh mesh = shape == 1 ? pi_wedge(15.) : shape == 2 ? pi_prism(pi_polygon(48, 10.), 3.) : pi_plate();
+    const auto         paint = [shape](Model &m) {
+        ModelVolume &volume = *m.objects.front()->volumes.front();
+        if (shape == 0)
+            pi_disc(volume, Vec3d(15, 10, 3), 6.f);
+        else if (shape == 1) {
+            const Vec3d up = pi_uphill(15.);
+            BoundingBoxf3 slope;
+            for (const auto &t : volume.mesh().its.indices) {
+                const Vec3d a = volume.mesh().its.vertices[t[0]].cast<double>(), b = volume.mesh().its.vertices[t[1]].cast<double>(),
+                            c = volume.mesh().its.vertices[t[2]].cast<double>();
+                if ((b - a).cross(c - a).normalized().dot(up) > 0.999)
+                    for (const Vec3d &v : {a, b, c})
+                        slope.merge(volume.get_matrix() * v);
+            }
+            const Vec3d middle = slope.center();
+            // On the slope, not on the bed below it.
+            pi_sample(volume, [middle, up](const Vec3d &p) { return std::abs((p - middle).dot(up)) < 0.01 && (p - middle).norm() < 5.; }, 0.05f, 0.3f);
+        } else if (shape == 2)
+            pi_sample(volume, [](const Vec3d &p) { return p.z() > 2.99 && p.x() + 0.3 * std::sin(2. * p.y()) > 0.; }, 0.05f, 0.3f);
+        else
+            pi_paint(volume, pi_top(3.));
+    };
+    // Without a resolution the slicer takes no points off, here neither.
+    DynamicPrintConfig fine_config = pi_config(0.6, wall), config = pi_config(0.6, wall);
+    fine_config.set_key_value("resolution", new ConfigOptionFloat(0.));
+    PiSliced fine(fine_config, {mesh}, paint), s(config, {mesh}, paint);
+    fine.process();
+    s.process();
+    CHECK(s.object().painted_insets().made == 1);
+    CHECK(pi_notice(s.object()) == pi_notice(fine.object()));
+    REQUIRE(s.count() == fine.count());
+
+    // The most a corner of one lies off the outline of the other, mm.
+    const auto off = [](const ExPolygons &from, const ExPolygons &to) {
+        double      most  = 0.;
+        const Lines lines = to_lines(to);
+        for (const Point &p : to_points(from)) {
+            double least = std::numeric_limits<double>::max();
+            for (const Line &line : lines)
+                least = std::min(least, line.distance_to(p));
+            most = std::max(most, least);
+        }
+        return most * SCALING_FACTOR;
+    };
+    size_t points = 0, fine_points = 0;
+    double shift = 0.;
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i);
+        // As the layer was sliced: put together again from its tops, bottoms and insides it would have seams.
+        const ExPolygons &now = s.layer(i).lslices, &before = fine.layer(i).lslices;
+        points += count_points(now);
+        fine_points += count_points(before);
+        REQUIRE(now.size() == before.size());
+        for (size_t e = 0; e < now.size(); ++e) {
+            // The outline as painted can have specks beside it, of less than a thousandth of a mm2.
+            CHECK(now[e].holes.size() == size_t(std::count_if(before[e].holes.begin(), before[e].holes.end(),
+                                                              [](const Polygon &hole) { return std::abs(hole.area()) * SCALING_FACTOR * SCALING_FACTOR > 1e-3; })));
+            CHECK(now[e].is_valid());
+        }
+        shift = std::max({ shift, off(now, before), off(before, now) });
+        // No hairs: they would go here, and rounded corners cost next to nothing.
+        CHECK(pi_mm2(now) - pi_mm2(opening_ex(now, scaled<float>(0.02))) < 0.005);
+        if (shape == 3)
+            // Straight edges and corners stay as they are.
+            CHECK(now == before);
+    }
+    CAPTURE(points, fine_points, shift);
+    CHECK(shift < 0.0025 + 1e-4);
+    if (shape < 2)
+        CHECK(2 * points < fine_points);
+    if (shape == 2)
+        // Most of its corners are the model's own.
+        CHECK(points < fine_points);
+    if (shape < 3)
+        WARN("outline: shape " << shape << ", " << points << " points, " << fine_points << " as painted, largest shift " << shift << " mm");
+}
+
 TEST_CASE("Painted inset: a slope is sunk square to its surface", "[PaintedInset][PaintedInsetSlope]")
 {
     const double degrees = GENERATE(15., 30., 45., 60., 80.);
@@ -1970,8 +2056,9 @@ TEST_CASE("Painted inset: a gentle run-in and the sharp lip at its end", "[Paint
     CHECK(s.made() == 1);
     size_t top_layer = 0;
     for (int i = 0; i < s.count(); ++i) {
-        const ExPolygons rest = pi_outline(s.painted.layer(i));
-        CAPTURE(i, pi_pieces(pi_outline(s.plain.layer(i))), pi_pieces(rest));
+        // Put together again from its tops, bottoms and insides a layer would have seams.
+        const ExPolygons &rest = s.painted.layer(i).lslices;
+        CAPTURE(i, pi_pieces(s.plain.layer(i).lslices), pi_pieces(rest));
         CHECK(s.only_less(i));
         for (const ExPolygon &piece : rest) {
             if (pi_mm2({ piece }) < 0.5)
@@ -1979,7 +2066,7 @@ TEST_CASE("Painted inset: a gentle run-in and the sharp lip at its end", "[Paint
             top_layer = size_t(i);
             // It stands on the layer below, with most of what it stood on before.
             if (i > 0)
-                CHECK(pi_mm2(intersection_ex(ExPolygons{ piece }, pi_outline(s.painted.layer(i - 1)))) > 0.5 * pi_mm2({ piece }));
+                CHECK(pi_mm2(intersection_ex(ExPolygons{ piece }, s.painted.layer(i - 1).lslices)) > 0.5 * pi_mm2({ piece }));
         }
     }
     // Only the top of the lip goes down.
