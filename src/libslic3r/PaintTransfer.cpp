@@ -42,7 +42,7 @@ int effective_filament(const ModelVolume &volume)
 bool has_painting(const ModelVolume &volume)
 {
     return volume.is_fdm_support_painted() || volume.is_seam_painted() || volume.is_mm_painted() || volume.is_fuzzy_skin_painted() ||
-           volume.is_inset_painted();
+           volume.is_inset_painted() || volume.is_open_top_painted();
 }
 
 bool worth_transferring(const std::vector<Source> &sources)
@@ -73,13 +73,14 @@ namespace {
 
 using Layer = FacetsAnnotation ModelVolume::*;
 
-// The paint layers every Orca build has, and EdgeSlicer's painted inset. The colour layer is also where the filament of each
+// The paint layers every Orca build has, and EdgeSlicer's painted inset and open tops. The colour layer is also where the filament of each
 // input goes. Paint-depth / texture-displacement are not carried.
 const Layer COLOUR_LAYER = &ModelVolume::mmu_segmentation_facets;
 const Layer LAYERS[]     = { &ModelVolume::supported_facets, &ModelVolume::seam_facets,
-                             &ModelVolume::mmu_segmentation_facets, &ModelVolume::fuzzy_skin_facets, &ModelVolume::inset_facets };
+                             &ModelVolume::mmu_segmentation_facets, &ModelVolume::fuzzy_skin_facets, &ModelVolume::inset_facets,
+                             &ModelVolume::open_top_facets };
 // The LayerMask bit of each entry of LAYERS.
-const unsigned LAYER_BITS[] = { LAYER_SUPPORT, LAYER_SEAM, LAYER_COLOUR, LAYER_FUZZY, LAYER_INSET };
+const unsigned LAYER_BITS[] = { LAYER_SUPPORT, LAYER_SEAM, LAYER_COLOUR, LAYER_FUZZY, LAYER_INSET, LAYER_OPEN_TOP };
 
 struct PreparedSource
 {

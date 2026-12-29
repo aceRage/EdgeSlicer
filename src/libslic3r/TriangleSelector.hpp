@@ -27,6 +27,8 @@ enum class EnforcerBlockerType : int16_t {
     FUZZY_SKIN = ENFORCER,
     // Painted inset (PaintedInset.hpp): the first depth slot. States 2 to 4 are kept for more depths.
     INSET = ENFORCER,
+    // A top that prints without a shell (NoTopLayers.hpp): one value too.
+    OPEN_TOP = ENFORCER,
     // Paint-on supports carry a third state: the side stabilizer points (Support/Stabilizers.hpp),
     // spots where a stabilizer strut must touch the part. Serialized like any state above BLOCKER.
     STABILIZER = 3,
@@ -483,6 +485,7 @@ public:
         TriangleSplittingData mmu;
         TriangleSplittingData fuzzy;
         TriangleSplittingData inset;
+        TriangleSplittingData open_top;
         // Airbrush P3 (A4): the volume's colour field, and the map from the field's space (the
         // volume's own mesh) into the frame `mesh` was saved in (identity unless the caller moved
         // `mesh`, as Cut::save_paintings() does). ModelVolume::restore_painting() remaps the paint

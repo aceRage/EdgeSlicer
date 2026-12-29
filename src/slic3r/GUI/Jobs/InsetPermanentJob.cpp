@@ -37,7 +37,8 @@ std::vector<size_t> state_of(const ModelObject &object)
         add(volume->get_matrix());
         out.insert(out.end(), { volume->id().id, size_t(volume->mesh_ptr().get()), size_t(volume->type()), changed(volume->config),
                                 size_t(volume->inset_facets.timestamp()), size_t(volume->supported_facets.timestamp()), size_t(volume->seam_facets.timestamp()),
-                                size_t(volume->mmu_segmentation_facets.timestamp()), size_t(volume->fuzzy_skin_facets.timestamp()) });
+                                size_t(volume->mmu_segmentation_facets.timestamp()), size_t(volume->fuzzy_skin_facets.timestamp()),
+                                size_t(volume->open_top_facets.timestamp()) });
     }
     return out;
 }

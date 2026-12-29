@@ -7952,6 +7952,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 return false;
             if (!model_volume1.inset_facets.equals(model_volume2.inset_facets))
                 return false;
+            if (!model_volume1.open_top_facets.equals(model_volume2.open_top_facets))
+                return false;
             if (model_volume1.config.get() != model_volume2.config.get())
                 return false;
         }
