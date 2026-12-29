@@ -980,6 +980,12 @@ double overhang_bridge_speed(const FilamentOverhangOverride &ovr, double process
 // The speed of overhang bucket `bucket` (0 = 1/4 .. 3 = 4/4) in mm/s; process_abs is the process bucket resolved
 // against the reference speed. 0 keeps the wall speed, as for the process buckets.
 double overhang_bucket_speed(const FilamentOverhangOverride &ovr, int bucket, double process_abs);
+// Orca #18556: the speed in mm/s of a fully overhanging wall that is not a straight line, 0 = overhang_totally_speed has
+// none for it and it prints as without the setting. process_abs is overhang_totally_speed resolved against the reference
+// speed. Like the other overhang speeds it is at most the reference speed, and with "Slow down for curled perimeters" at
+// most the 4/4 speed, so these walls don't print faster than the overhang before them. A filament override that sets its
+// own 100% speed (filament_overhang_totally_speed) wins: these walls then print as before the process had the setting.
+double overhang_curve_speed(const FilamentOverhangOverride &ovr, double process_abs, double ref_speed, bool slowdown_curled, double oh4_abs);
 // D6: the speed of the estimator's fully unsupported slot in mm/s (below 0.5 = the wall speed). Without the
 // override it is what the process uses there: the bridge speed, or with "Slow down for curled perimeters" the
 // 4/4 speed for every role but bridge infill. With it, walls take filament_overhang_totally_speed when that is set;
@@ -2690,6 +2696,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloatsOrPercents,       overhang_2_4_speed))
     ((ConfigOptionFloatsOrPercents,       overhang_3_4_speed))
     ((ConfigOptionFloatsOrPercents,       overhang_4_4_speed))
+    ((ConfigOptionFloatsOrPercents,       overhang_totally_speed))
     ((ConfigOptionBool,                 only_one_wall_top))
 
     //SoftFever

@@ -2364,17 +2364,22 @@ void PrintConfigDef::init_fff_params()
                      "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n\n"
                      "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is "
                      "applied even if the overhanging perimeter is part of a bridge. For example, when the perimeters are 100% overhanging"
-                     ", with no wall supporting them from underneath, the 100% overhang speed will be applied.");
+                     ", with no wall supporting them from underneath, the 87% overhang speed will be applied. "
+                     "If the Curved overhang speed is set, a 100% overhanging perimeter that is not a straight line prints at that speed "
+                     "instead, limited to the 87% overhang speed.");
     def->mode = comAdvanced;
     // OrcaSlicer #13870: off by default (owner accepted the default change, 2026-10-15).
     def->set_default_value(new ConfigOptionBools { false });
 
     def = this->add("overhang_1_4_speed", coFloatsOrPercents);
-    def->label = "(10%, 25%)";
+    def->label = "25%";
     def->category = L("Speed");
-    def->full_label = "(10%, 25%)";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 10% and 25% line width. "
-    //                 "0 means using original wall speed.");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Overhang speed at 25%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when 25% of the line width overhangs the layer below. "
+                     "Up to 10% overhang walls keep their normal speed, and between 10% and 25% the speed changes gradually to this one. "
+                     "0 means using the wall speed.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2382,11 +2387,14 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
 
     def = this->add("overhang_2_4_speed", coFloatsOrPercents);
-    def->label = "[25%, 50%)";
+    def->label = "50%";
     def->category = L("Speed");
-    def->full_label = "[25%, 50%)";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 25% and 50% line width. "
-    //                 "0 means using original wall speed.");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Overhang speed at 50%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when 50% of the line width overhangs the layer below. "
+                     "Between 25% and 50% the speed changes gradually from the 25% speed to this one. "
+                     "0 means using the wall speed.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2394,11 +2402,14 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
 
     def = this->add("overhang_3_4_speed", coFloatsOrPercents);
-    def->label = "[50%, 75%)";
+    def->label = "75%";
     def->category = L("Speed");
-    def->full_label = "[50%, 75%)";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 50% and 75% line width. "
-    //                 "0 means using original wall speed.");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Overhang speed at 75%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when 75% of the line width overhangs the layer below. "
+                     "Between 50% and 75% the speed changes gradually from the 50% speed to this one. "
+                     "0 means using the wall speed.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2406,11 +2417,38 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
 
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
-    def->label = "[75%, 100%)";
+    def->label = "87%";
     def->category = L("Speed");
-    def->full_label = "[75%, 100%)";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 75% and 100% line width. "
-    //                 "0 means using original wall speed.");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Overhang speed at 87%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when 87% of the line width overhangs the layer below. "
+                     "Between 75% and 87% the speed changes gradually from the 75% speed to this one. "
+                     "0 means using the wall speed.\n\n"
+                     "Above 87% the speed changes gradually to the speed of a wall with nothing below it: "
+                     "the filament's 100% speed if the filament overrides the overhang speeds and has one set, "
+                     "otherwise this 87% speed with Slow down for curled perimeters on, or the external bridge speed with it off. "
+                     "Curved is a separate speed and not the end of this change.");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
+
+    def = this->add("overhang_totally_speed", coFloatsOrPercents);
+    def->label = L("Curved");
+    def->category = L("Speed");
+    def->full_label = L("Fully overhanging curved wall speed");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Speed of walls that hang fully over the layer below and are not one straight line: they curve or turn a corner. "
+                     "The whole overhanging wall prints at this speed. "
+                     "A straight one is taken as the edge of a bridge and does not use it. "
+                     "Needs Detect overhang walls and Slow down for overhangs.\n\n"
+                     "It is limited to the reference wall speed, and with Slow down for curled perimeters enabled, to the 87% overhang speed. "
+                     "A 100% speed set in a filament that overrides the overhang speeds is used instead of this one. "
+                     "A value of 0 prints these walls at the external bridge speed, or with Slow down for curled perimeters enabled, "
+                     "at the 87% overhang speed, limited by the bridge speed. "
+                     "Values in % are relative to the reference wall speed.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2420,10 +2458,12 @@ void PrintConfigDef::init_fff_params()
     def = this->add("bridge_speed", coFloats);
     def->label = L("External");
     def->category = L("Speed");
+    // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Speed of the externally visible bridge extrusions.\n\n"
                      "In addition, if Slow down for curled perimeters is disabled or Classic overhang mode is enabled, "
                      "it will be the print speed of overhang walls that are supported by less than 13%, "
-                     "whether they are part of a bridge or an overhang.");
+                     "whether they are part of a bridge or an overhang. A fully overhanging wall that is not "
+                     "straight prints at the Curved overhang speed instead, if that is set.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 1;
     def->mode = comAdvanced;
@@ -2475,10 +2515,14 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBoolsNullable{ true });
 
     def = this->add("filament_overhang_1_4_speed", coFloats);
-    def->label = "(10%, 25%)";
+    def->label = "25%";
     def->category = L("Speed");
-    def->full_label = "(10%, 25%)";
-    def->tooltip = L("Speed for walls whose overhang is between 10% and 25% of the line width. 0 means using the wall speed.");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Overhang speed at 25%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when 25% of the line width overhangs the layer below. "
+                     "Up to 10% overhang walls keep their normal speed, and between 10% and 25% the speed changes gradually to this one. "
+                     "0 means using the wall speed.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -2486,10 +2530,14 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
 
     def = this->add("filament_overhang_2_4_speed", coFloats);
-    def->label = "[25%, 50%)";
+    def->label = "50%";
     def->category = L("Speed");
-    def->full_label = "[25%, 50%)";
-    def->tooltip = L("Speed for walls whose overhang is between 25% and 50% of the line width. 0 means using the wall speed.");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Overhang speed at 50%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when 50% of the line width overhangs the layer below. "
+                     "Between 25% and 50% the speed changes gradually from the 25% speed to this one. "
+                     "0 means using the wall speed.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -2497,10 +2545,14 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
 
     def = this->add("filament_overhang_3_4_speed", coFloats);
-    def->label = "[50%, 75%)";
+    def->label = "75%";
     def->category = L("Speed");
-    def->full_label = "[50%, 75%)";
-    def->tooltip = L("Speed for walls whose overhang is between 50% and 75% of the line width. 0 means using the wall speed.");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Overhang speed at 75%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when 75% of the line width overhangs the layer below. "
+                     "Between 50% and 75% the speed changes gradually from the 50% speed to this one. "
+                     "0 means using the wall speed.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -2508,26 +2560,37 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
 
     def = this->add("filament_overhang_4_4_speed", coFloats);
-    def->label = "[75%, 100%)";
+    def->label = "87%";
     def->category = L("Speed");
-    def->full_label = "[75%, 100%)";
-    def->tooltip = L("Speed for walls whose overhang is between 75% and 100% of the line width. 0 means using the wall speed.");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Overhang speed at 87%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when 87% of the line width overhangs the layer below. "
+                     "Between 75% and 87% the speed changes gradually from the 75% speed to this one. "
+                     "0 means using the wall speed.\n\n"
+                     "Above 87% the speed changes gradually to the speed of a wall with nothing below it: "
+                     "the 100% speed below if it is set, "
+                     "otherwise this 87% speed with Slow down for curled perimeters on, or the bridge speed with it off.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ 0 });
 
-    // Owner decision D6 (2026-11-25): we have no fifth process bucket. This is the speed of the fully unsupported
-    // (0% overlap) part of a wall, the slot our process fills with the bridge speed (or the 4/4 speed with "Slow
-    // down for curled perimeters"). Bridge infill keeps filament_bridge_speed there.
+    // Owner decision D6 (2026-11-25): this is the speed of the fully unsupported (0% overlap) part of a wall, the slot our
+    // process fills with the bridge speed (or the 4/4 speed with "Slow down for curled perimeters"). Bridge infill keeps
+    // filament_bridge_speed there. Set, it also wins over the process's overhang_totally_speed (Orca #18556); 0 leaves
+    // the walls that one applies to to it.
     def = this->add("filament_overhang_totally_speed", coFloats);
     def->label = "100%";
     def->category = L("Speed");
-    def->full_label = "100%";
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Speed of 100% overhang wall which has 0 overlap with the lower layer. "
-                     "0 means using the bridge speed there (the 75%-100% speed with Slow down for curled perimeters).");
+    def->full_label = L("Overhang speed at 100%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Wall speed reached when the whole line width overhangs the layer below. "
+                     "Between 87% and 100% the speed changes gradually from the 87% speed to this one.\n\n"
+                     "0 means using the process's Curved overhang speed for walls that are not one straight line, if that is set, and "
+                     "otherwise the bridge speed (the 87% overhang speed with Slow down for curled perimeters).");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -14027,6 +14090,7 @@ const std::vector<std::string>& process_flow_variant_options()
         "overhang_2_4_speed",
         "overhang_3_4_speed",
         "overhang_4_4_speed",
+        "overhang_totally_speed",
         "enable_overhang_speed",
         // Bambu Studio 02.09.01.70 height slowdown: NOZZLE_CONFIG (per variant) in GCode::slowDownByHeight.
         "enable_height_slowdown",
@@ -14402,6 +14466,15 @@ double overhang_bridge_speed(const FilamentOverhangOverride &ovr, double process
 double overhang_bucket_speed(const FilamentOverhangOverride &ovr, int bucket, double process_abs)
 {
     return ovr.on && bucket >= 0 && bucket < 4 ? ovr.speed[bucket] : process_abs;
+}
+
+double overhang_curve_speed(const FilamentOverhangOverride &ovr, double process_abs, double ref_speed, bool slowdown_curled, double oh4_abs)
+{
+    if (!(process_abs > 0.) || (ovr.on && ovr.totally >= 0.5))
+        return 0.;
+    const double speed = std::min(process_abs, ref_speed);
+    // A 4/4 speed of 0 is the wall speed.
+    return slowdown_curled ? std::min(speed, oh4_abs < 0.5 ? ref_speed : oh4_abs) : speed;
 }
 
 double overhang_fully_unsupported_speed(const FilamentOverhangOverride &ovr, bool bridge_infill, bool slowdown_curled,
@@ -15070,7 +15143,7 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         "retraction_distance_when_cut",
         "extruder_type",
         "internal_bridge_support_thickness", "top_area_threshold", "reduce_wall_solid_infill","filament_load_time","filament_unload_time",
-        "smooth_coefficient", "overhang_totally_speed", "silent_mode",
+        "smooth_coefficient", "silent_mode",
         // EdgeSlicer: the minimum layer time pause, removed for consistent layer time (its wait). Not converted; an opened
         // project that used it gets a notice (ConfigSubstitutionContext::had_min_layer_time_pause).
         "min_layer_time_pause", "min_layer_time_pause_park", "min_layer_time_pause_park_x", "min_layer_time_pause_park_y",

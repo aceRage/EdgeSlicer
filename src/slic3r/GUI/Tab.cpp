@@ -69,7 +69,7 @@
 
 #include "Widgets/Label.hpp"
 #include "Widgets/TabCtrl.hpp"
-#include "Widgets/TabDropDown.hpp"
+#include "Widgets/TabWrap.hpp"
 #include "MarkdownTip.hpp"
 #include "Search.hpp"
 #include "BedShapeDialog.hpp"
@@ -592,14 +592,20 @@ void Tab::create_preset_tab()
     m_hsizer->Add(m_left_sizer, 0, wxEXPAND | wxLEFT | wxTOP | wxBOTTOM, 3);
 #endif
     // tree
-    // Edge: the sidebar's settings pages (process, object, part, layer range, plate) are picked from a drop-down
-    // list: they no longer fit in a row at the sidebar's usual width. The preset dialogs keep the row of tabs.
+    // Edge: the sidebar's settings pages (process, object, part, layer range, plate) are tabs that wrap onto as many
+    // rows as they need: they no longer fit in one at the sidebar's usual width. The preset dialogs keep the row of tabs.
     const long page_style = wxTR_NO_BUTTONS | wxTR_HIDE_ROOT | wxTR_SINGLE | wxTR_NO_LINES | wxBORDER_NONE | wxWANTS_CHARS | wxTR_FULL_ROW_HIGHLIGHT;
     const bool in_dialog  = m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_SLA_MATERIAL || m_type == Preset::TYPE_PRINTER;
     if (in_dialog)
         m_tabctrl = new TabCtrl(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1), page_style);
-    else
-        m_tabctrl = new TabDropDown(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1), page_style);
+    else {
+        auto *tabs = new TabWrap(panel, wxID_ANY, wxDefaultPosition, wxSize(20 * m_em_unit, -1), page_style);
+        tabs->SetChangesColour(m_modified_label_clr);
+        tabs->SetChangesTooltip([](int count) {
+            return wxString::Format(_L_PLURAL("%d setting changed", "%d settings changed", count), count);
+        });
+        m_tabctrl = tabs;
+    }
     m_tabctrl->Bind(wxEVT_RIGHT_DOWN, [this](auto &e) {}); // disable right select
     m_tabctrl->SetFont(Label::Body_14);
     //m_left_sizer->Add(m_tabctrl, 1, wxEXPAND);
@@ -842,6 +848,8 @@ void Tab::update_label_colours()
         return;
     m_sys_label_clr = wxGetApp().get_label_clr_sys();
     m_modified_label_clr = wxGetApp().get_label_clr_modified();
+    if (auto *tabs = dynamic_cast<TabWrap*>(m_tabctrl))
+        tabs->SetChangesColour(m_modified_label_clr);
 
     //update options "decoration"
     for (const auto& opt : m_options_list)
@@ -2165,6 +2173,26 @@ void Tab::get_sys_and_mod_flags(const std::string& opt_key, bool& sys_page, bool
     //modified_page |= (opt->second & osInitValue) == 0;
 }
 
+// Edge: how many settings of the page are changed, those that give its title the changed colour (update_changed_tree_ui()):
+// in a preset those that differ from the saved one, on an object, part, layer range or plate its own values (the colour's
+// flags hold what the plate sets for its objects too: not theirs, not counted). As for the colour, a setting the view mode or a condition hides counts too, and one that is no option of the page's groups (a row
+// with a widget of its own) does not.
+int Tab::changed_settings_count(const Page& page) const
+{
+    std::vector<std::string> keys;
+    for (const auto& group : page.m_optgroups)
+        for (const auto& kvp : group->opt_map())
+            keys.push_back(kvp.first);
+    if (page.title() == "General")
+        keys.insert(keys.end(), {"extruders_count", "printable_area"});
+    if (page.title() == "Dependencies" && m_type != Preset::TYPE_PRINTER) {
+        if (m_type == Preset::TYPE_FILAMENT || m_type == Preset::TYPE_SLA_MATERIAL)
+            keys.push_back("compatible_prints");
+        keys.push_back("compatible_printers");
+    }
+    return TabWrapLayout::count_changes(keys, m_options_list, m_type < Preset::TYPE_COUNT ? osInitValue : osSystemValue, own_settings());
+}
+
 void Tab::update_changed_tree_ui()
 {
     if (m_options_list.empty()) {
@@ -2173,6 +2201,10 @@ void Tab::update_changed_tree_ui()
                 page->m_is_nonsys_values = false;
             }
         }
+        for (const auto& page : m_pages)
+            page->m_changed_count = 0;
+        for (unsigned int i = 0; i < m_tabctrl->GetCount(); ++i)
+            m_tabctrl->SetItemChanges(i, 0);
         return;
     }
     auto cur_item = m_tabctrl->GetFirstVisibleItem();
@@ -2226,6 +2258,8 @@ void Tab::update_changed_tree_ui()
 
             page->m_is_nonsys_values = !sys_page;
             page->m_is_modified_values = modified_page;
+            page->m_changed_count = changed_settings_count(*page);
+            m_tabctrl->SetItemChanges(cur_item, page->m_changed_count);
 
             if (selection == title) {
                 m_is_nonsys_values = page->m_is_nonsys_values;
@@ -2536,7 +2570,7 @@ void Tab::sys_color_changed()
     for (ScalableBitmap& bmp : m_scaled_icons_list)
         //m_icons->Add(bmp.bmp());
     m_tabctrl->AssignImageList(m_icons);
-    m_tabctrl->Rescale(); // the drop-down's arrow and check mark have a dark twin
+    m_tabctrl->Rescale(); // another theme's font may need other widths
 
     // Colors for ui "decoration"
     update_label_colours();
@@ -3965,12 +3999,18 @@ void TabPrint::build()
         optgroup->append_single_option_line("overhang_shadow_inner_wall");
         optgroup->append_single_option_line("overhang_shadow_speed_ratio");
         optgroup->append_single_option_line("overhang_shadow_distance");
-        Line line = { L("Overhang speed"), L("This is the speed for various overhang degrees. Overhang degrees are expressed as a percentage of line width. 0 speed means no slowing down for the overhang degree range and wall speed is used") };
+        Line line = { L("Overhang speed"),
+                              // xgettext:no-c-format, no-boost-format
+                              L("Wall speeds by how much of the line width overhangs the layer below. Each value is the speed reached at that overhang. "
+                                "In between, the speed changes gradually, starting from the normal wall speed at 10%. 0 means using the wall speed.\n\n"
+                                "Curved is a separate speed for fully overhanging walls that are not one straight line. The whole wall prints at it, "
+                                "and 0 leaves these walls at the speed they get without it.") };
         line.label_path = "slow-down-for-overhang";
         line.append_option(optgroup->get_option("overhang_1_4_speed"));
         line.append_option(optgroup->get_option("overhang_2_4_speed"));
         line.append_option(optgroup->get_option("overhang_3_4_speed"));
         line.append_option(optgroup->get_option("overhang_4_4_speed"));
+        line.append_option(optgroup->get_option("overhang_totally_speed"));
         optgroup->append_line(line);
         optgroup->append_separator();
         line = { L("Bridge"), L("Set speed for external and internal bridges") };
@@ -10343,6 +10383,7 @@ void Tab::rebuild_page_tree()
         m_tabctrl->SetItemTextColour(curr_item, p->get_item_colour() == m_modified_label_clr ? p->get_item_colour() : StateColor(
                         std::make_pair(0x6B6B6C, (int) StateColor::NotChecked),
                         std::make_pair(p->get_item_colour(), (int) StateColor::Normal)));
+        m_tabctrl->SetItemChanges(curr_item, p->m_changed_count);
         if (translate_category(p->title(), m_type) == selected)
             item = curr_item;
         curr_item++;

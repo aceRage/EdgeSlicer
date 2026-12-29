@@ -9,7 +9,7 @@ wxDECLARE_EVENT( wxEVT_TAB_SEL_CHANGED, wxCommandEvent );
 class TabCtrl : public StaticBox
 {
     std::vector<Button*> btns;
-    std::vector<StateColor> colours; // text colour of each item
+    std::vector<int> changes; // how many settings are changed on each item's page
     wxImageList* images = nullptr;
 
     int sel = -1;
@@ -59,7 +59,11 @@ public:
     void AssignImageList(wxImageList *imageList);
 
     void SetItemTextColour(unsigned int item, const StateColor& col);
-    StateColor GetItemTextColour(unsigned int item) const;
+
+    // Edge: how many settings are changed on the item's page. Kept apart from its text, which names the page;
+    // the plain strip does not show it (TabWrap does).
+    void SetItemChanges(unsigned int item, int count);
+    int  GetItemChanges(unsigned int item) const;
 
     /* fakes */
     int GetFirstVisibleItem() const;
@@ -79,7 +83,7 @@ private:
 protected:
     virtual void relayout();
 
-    // Edge: the items, their text or colour, or the selection changed (TabDropDown mirrors them).
+    // Edge: the items, their text or number, or the selection changed.
     virtual void itemsChanged() {}
 
     void doRender(wxDC & dc) override;

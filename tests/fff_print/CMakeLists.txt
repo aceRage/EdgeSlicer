@@ -10,6 +10,7 @@ add_executable(${_TEST_NAME}_tests
 	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
 	test_overhang_ramp.cpp
+	test_overhang_totally_speed.cpp
 	test_fill.cpp
 	test_lightning_regions.cpp
 	test_octree_regions.cpp
