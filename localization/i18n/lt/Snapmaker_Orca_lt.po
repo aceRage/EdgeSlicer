@@ -22595,6 +22595,13 @@ msgid "Switch the settings view to Advanced: every setting."
 msgstr "Perjungti nustatymų rodinį į „Išplėstinis“: visi nustatymai."
 
 #, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "Pakeistas %d nustatymas"
+msgstr[1] "Pakeisti %d nustatymai"
+msgstr[2] "Pakeista %d nustatymų"
+
+#, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Šiame puslapyje dar %d EdgeSlicer nustatymas"

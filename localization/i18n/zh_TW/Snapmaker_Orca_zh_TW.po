@@ -20892,6 +20892,11 @@ msgid "Switch the settings view to Advanced: every setting."
 msgstr "將設定檢視切換為「進階」：所有設定。"
 
 #, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "已變更 %d 個設定"
+
+#, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "此頁面還有 %d 個 EdgeSlicer 設定"
