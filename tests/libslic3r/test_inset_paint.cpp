@@ -4,11 +4,13 @@
 #include <edge_test_scratch.hpp>
 #include <catch2/catch.hpp>
 
+#include <libslic3r/ClipperUtils.hpp>
 #include <libslic3r/CutUtils.hpp>
 #include <libslic3r/Format/bbs_3mf.hpp>
 #include <libslic3r/Geometry.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/PaintTransfer.hpp>
+#include <libslic3r/PaintedInsetSweep.hpp>
 #include <libslic3r/PartMeshReplace.hpp>
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/QuadricEdgeCollapse.hpp>
@@ -380,4 +382,74 @@ TEST_CASE("Inset paint: a project file keeps it, a Bambu one leaves it out", "[I
         CHECK_FALSE(back.is_inset_painted());
     }
     boost::filesystem::remove(path);
+}
+
+TEST_CASE("Inset paint: painted triangles pushed into the part", "[InsetPaint][PaintedInsetSweep]")
+{
+    using namespace PaintedInset;
+    // A square of 10 mm standing at x = 0 that looks to -x, in two triangles.
+    std::vector<SweepFace> wall(2);
+    wall[0].v = {Vec3d(0, 0, 0), Vec3d(0, 0, 10), Vec3d(0, 10, 10)};
+    wall[1].v = {Vec3d(0, 0, 0), Vec3d(0, 10, 10), Vec3d(0, 10, 0)};
+    wall[0].id = {0, 1, 2};
+    wall[1].id = {0, 2, 3};
+    wall[0].normal = wall[1].normal = -Vec3d::UnitX();
+
+    const auto area = [](const Polygons &polygons) {
+        double a = 0.;
+        for (const ExPolygon &e : union_ex(polygons))
+            a += e.area();
+        return a * SCALING_FACTOR * SCALING_FACTOR;
+    };
+    SECTION("the section of the square is a bar of the depth")
+    {
+        const std::vector<double>   heights{-0.5, 0.1, 5., 9.9, 10.5};
+        const std::vector<Polygons> cuts = sections(wall.size(), [&](size_t i, const AddSolid &add) { add(prism(wall[i], 0., 0.6)); }, heights, [] {});
+        REQUIRE(cuts.size() == heights.size());
+        CHECK(cuts.front().empty());
+        CHECK(cuts.back().empty());
+        for (size_t h = 1; h < 4; ++h)
+            CHECK_THAT(area(cuts[h]), Catch::WithinAbs(6., 0.001));
+    }
+    SECTION("a flat piece has the same normal at every corner and four open edges")
+    {
+        for (const std::array<Vec3d, 3> &corners : corner_normals(wall))
+            for (const Vec3d &n : corners)
+                CHECK_THAT((n + Vec3d::UnitX()).norm(), Catch::WithinAbs(0., 1e-9));
+        const std::vector<SweepEdge> edges = open_edges(wall);
+        REQUIRE(edges.size() == 4);
+        for (const SweepEdge &edge : edges) {
+            // Away from the middle of the square, in its plane.
+            CHECK_THAT(edge.outward.x(), Catch::WithinAbs(0., 1e-9));
+            CHECK((0.5 * (edge.a + edge.b) - Vec3d(0, 5, 5)).dot(edge.outward) > 4.9);
+        }
+    }
+    SECTION("no gap between two walls of an inside corner")
+    {
+        // The second wall goes off to -x at y = 10 and looks to -y: the part is behind both.
+        std::vector<SweepFace> faces = wall;
+        SweepFace              a, b;
+        a.v = {Vec3d(0, 10, 0), Vec3d(0, 10, 10), Vec3d(-10, 10, 10)};
+        b.v = {Vec3d(0, 10, 0), Vec3d(-10, 10, 10), Vec3d(-10, 10, 0)};
+        a.id = {3, 2, 4};
+        b.id = {3, 4, 5};
+        a.normal = b.normal = -Vec3d::UnitY();
+        faces.push_back(a);
+        faces.push_back(b);
+        const auto normals = corner_normals(faces);
+        const auto cuts    = sections(faces.size(), [&](size_t i, const AddSolid &add) {
+            add(prism(faces[i], 0., 1.));
+            for (const ConvexSolid &solid : skewed_prism(faces[i], normals[i], 1.))
+                add(solid);
+        }, {5.}, [] {});
+        const ExPolygons joined = union_ex(cuts.front());
+        REQUIRE(joined.size() == 1);
+        // The two bars, and part of the square millimetre between them; never deeper than the depth.
+        CHECK(area(cuts.front()) > 20.2);
+        CHECK(area(cuts.front()) < 21.);
+        for (const Point &p : joined.front().contour.points) {
+            CHECK(unscale<double>(p.x()) < 1. + 1e-3);
+            CHECK(unscale<double>(p.y()) < 11. + 1e-3);
+        }
+    }
 }

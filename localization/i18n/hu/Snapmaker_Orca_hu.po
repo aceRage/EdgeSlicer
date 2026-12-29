@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-28 12:35-0600\n"
+"POT-Creation-Date: 2026-12-28 15:39-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -37449,7 +37449,7 @@ msgstr ""
 
 msgid ""
 "How far the painted area is sunk, measured square to the surface. Flat tops "
-"use whole layers."
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
 msgstr ""
 
 msgid "Keep a wall at the edge"
@@ -47558,11 +47558,6 @@ msgstr "%1% túl keskeny"
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% covered by another part"
-msgstr ""
-
-#. TRN Painted insets: why painted areas were left out. %1% is a count.
-#, boost-format
-msgid "%1% not on a flat top"
 msgstr ""
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
@@ -58319,13 +58314,13 @@ msgstr ""
 msgid "Change inset"
 msgstr ""
 
-msgid "Rounded to whole layers."
+msgid "Flat tops: rounded to whole layers."
 msgstr ""
 
 #. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
 #, boost-format
-msgid "Prints %1% mm deep (%2% layer)"
-msgid_plural "Prints %1% mm deep (%2% layers)"
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
 msgstr[0] ""
 msgstr[1] ""
 

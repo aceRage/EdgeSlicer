@@ -7,7 +7,8 @@
 // (ModelVolume::inset_facets) into patches, works out for each layer what to take away and cuts that out of the layer outlines.
 // From there on a pocket is an ordinary recess: the resin wells can seal it, the shells close its floor.
 //
-// Today only level tops are sunk. Paint on slopes, sides and undersides is counted and left alone.
+// Level tops are sunk by whole layers, with straight walls and a level floor. Slopes and sides are sunk square to their surface:
+// each painted triangle is pushed into the part (PaintedInsetSweep.hpp). Paint on undersides is counted and left alone.
 
 #include <string>
 #include <vector>
@@ -26,19 +27,18 @@ struct PaintedInsetSummary
     int    too_narrow{ 0 };
     int    too_thin{ 0 };
     int    covered{ 0 };     // under another part, or cut away by a negative part
-    int    not_level{ 0 };   // slopes and sides
     int    underside{ 0 };
     // Patches made with a limit.
     int    shallower{ 0 };
     double shallow_min{ 0. }; // depths of the shallower ones, mm
     double shallow_max{ 0. };
-    int    trimmed{ 0 };      // cut only where a floor remains
+    int    trimmed{ 0 };      // cut only where enough remains behind it
     // Features off for this object because of its insets.
     bool   zaa_off{ false };
     bool   curved_tops_off{ false };
     bool   offset_layers_off{ false };
 
-    int         left_out() const { return too_narrow + too_thin + covered + not_level + underside; }
+    int         left_out() const { return too_narrow + too_thin + covered + underside; }
     // "2 too narrow, 1 too thin", empty when nothing was left out.
     std::string reasons() const;
     // The one line shown for the object, empty when every patch worked and nothing was changed on the way.

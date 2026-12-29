@@ -11733,7 +11733,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Inset depth");
     def->category = L("Strength");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
-    def->tooltip = L("How far the painted area is sunk, measured square to the surface. Flat tops use whole layers.");
+    def->tooltip = L("How far the painted area is sunk, measured square to the surface. Flat tops use whole layers. "
+                     "In a side face, the ceiling may sag above about 2 mm.");
     def->min = 0.05;
     def->max = 10;
     def->mode = comAdvanced;

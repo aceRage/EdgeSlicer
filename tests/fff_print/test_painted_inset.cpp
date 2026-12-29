@@ -1,4 +1,4 @@
-// Painted inset (libslic3r/PaintedInset.hpp): painted flat tops are sunk into the part by a depth in mm.
+// Painted inset (libslic3r/PaintedInset.hpp): painted areas are sunk into the part by a depth in mm.
 
 #include <catch2/catch.hpp>
 
@@ -13,11 +13,13 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/ResinWells.hpp"
 #include "libslic3r/Surface.hpp"
+#include "libslic3r/Tesselate.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
 #include "test_data.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -128,7 +130,8 @@ struct PiSliced
     PiSliced(const DynamicPrintConfig &c, const std::vector<TriangleMesh> &meshes, const std::function<void(Model &)> &prepare) : config(c)
     {
         std::vector<TriangleMesh> copy = meshes;
-        Test::init_print(std::move(copy), print, model, config);
+        // One object needs no arranging, which cannot take a triangular outline.
+        Test::init_print(std::move(copy), print, model, config, false, meshes.size() > 1);
         if (prepare)
             prepare(model);
         print.apply(model, config);
@@ -720,19 +723,19 @@ TEST_CASE("Painted inset: paint that is not on an open flat top", "[PaintedInset
 {
     const auto side  = [](const Vec3d &, const Vec3d &n) { return n.x() > 0.99; };
     const auto below = [](const Vec3d &, const Vec3d &n) { return n.z() < -0.99; };
-    SECTION("sides and undersides are counted")
+    SECTION("a side goes with the top, undersides are counted")
     {
         PiSliced s(pi_config(), {pi_plate()}, [&](Model &m) {
             for (const FaceAt &where : {pi_top(3.), FaceAt(side), FaceAt(below)})
                 pi_paint(*m.objects.front()->volumes.front(), where);
         });
         s.process();
-        CHECK(pi_notice(s.object()) == "Painted insets: 1 made, 2 left out (1 not on a flat top, 1 on an underside).");
+        CHECK(pi_notice(s.object()) == "Painted insets: 1 made, 1 left out (1 on an underside).");
     }
     SECTION("an error when that is all there is")
     {
-        PiSliced s(pi_config(), {pi_plate()}, pi_paint_first(side));
-        CHECK_THROWS_WITH(s.process(), Catch::Contains("1 not on a flat top"));
+        PiSliced s(pi_config(), {pi_plate()}, pi_paint_first(below));
+        CHECK_THROWS_WITH(s.process(), Catch::Contains("1 on an underside"));
     }
     SECTION("under another part")
     {
@@ -1073,4 +1076,976 @@ TEST_CASE("Painted inset: colour and fuzzy skin on the same area", "[PaintedInse
         CHECK_THAT(outside, Catch::WithinAbs(plain, 0.01));
         CHECK(all > plain + 0.05);
     }
+}
+
+namespace {
+
+// Paint by position, as fine as `step`: for shapes that whole triangles do not give.
+// Paint smaller than the model's triangles needs `piece`, an area in mm2 above which a triangle is cut up to look for it.
+void pi_sample(ModelVolume &volume, const std::function<bool(const Vec3d &)> &where, float step = 0.05f, float piece = 0.f)
+{
+    TriangleSelector  selector(volume.mesh(), step);
+    const Transform3d to_object = volume.get_matrix();
+    selector.resample([&where, to_object, piece](const Vec3f &local) {
+        TriangleSelector::SampledState state;
+        state.leaf_area = piece;
+        state.state = where(to_object * local.cast<double>()) ? EnforcerBlockerType::INSET : EnforcerBlockerType::NONE;
+        return state;
+    }, step);
+    volume.inset_facets.set(selector);
+}
+
+FaceAt pi_facing(const Vec3d &direction)
+{
+    return [direction](const Vec3d &, const Vec3d &n) { return n.dot(direction.normalized()) > 0.999; };
+}
+
+// A block 20 mm deep in y, 4 mm high, with a slope that rises to 12 mm at `degrees` and 12 mm more of level top behind it.
+TriangleMesh pi_wedge(double degrees)
+{
+    const double       run = 8. / std::tan(degrees * PI / 180.);
+    std::vector<Vec3f> points;
+    for (float y : {0.f, 20.f})
+        for (const Vec2d &p : {Vec2d(0, 0), Vec2d(0, 4), Vec2d(run, 12), Vec2d(run + 12., 12), Vec2d(run + 12., 0)})
+            points.emplace_back(float(p.x()), y, float(p.y()));
+    return TriangleMesh(its_convex_hull(points));
+}
+
+Vec3d pi_uphill(double degrees) { return Vec3d(-std::sin(degrees * PI / 180.), 0., std::cos(degrees * PI / 180.)); }
+
+// A tube, radius 8 mm inside and 15 mm outside, of `n` flat sides.
+TriangleMesh pi_tube(int n, float height)
+{
+    indexed_triangle_set its;
+    for (int k = 0; k < n; ++k) {
+        const float c = float(std::cos(2. * PI * k / n)), s = float(std::sin(2. * PI * k / n));
+        for (float r : {8.f, 15.f})
+            for (float z : {0.f, height})
+                its.vertices.emplace_back(r * c, r * s, z);
+    }
+    for (int k = 0; k < n; ++k) {
+        const int a = 4 * k, b = 4 * ((k + 1) % n); // +0 inner low, +1 inner high, +2 outer low, +3 outer high
+        const auto quad = [&its](int p, int q, int r, int t) {
+            its.indices.emplace_back(p, q, r);
+            its.indices.emplace_back(p, r, t);
+        };
+        quad(a + 2, b + 2, b + 3, a + 3);
+        quad(b, a, a + 1, b + 1);
+        quad(a + 1, a + 3, b + 3, b + 1);
+        quad(a, b, b + 2, a + 2);
+    }
+    return TriangleMesh(its);
+}
+
+// What the paint took out of a layer: the same object sliced without paint.
+struct PiPair
+{
+    PiSliced plain, painted;
+
+    PiPair(const DynamicPrintConfig &config, const std::vector<TriangleMesh> &meshes, const std::function<void(Model &)> &paint,
+           const std::function<void(Model &)> &both = {})
+        : plain(config, meshes, both)
+        , painted(config, meshes, [&](Model &m) {
+            if (both)
+                both(m);
+            paint(m);
+        })
+    {
+        plain.process();
+        painted.process();
+        REQUIRE(plain.count() == painted.count());
+    }
+    ExPolygons cut(int i) const
+    {
+        return opening_ex(diff_ex(pi_outline(plain.layer(i)), pi_outline(painted.layer(i))), scaled<float>(0.01));
+    }
+    // Nothing is ever added.
+    bool only_less(int i) const
+    {
+        return opening_ex(diff_ex(pi_outline(painted.layer(i)), pi_outline(plain.layer(i))), scaled<float>(0.005)).empty();
+    }
+    std::string notice() const { return pi_notice(painted.object()); }
+    int         made() const { return painted.object().painted_insets().made; }
+    int         count() const { return plain.count(); }
+};
+
+// The size of each island and hole, mm2.
+std::string pi_pieces(const ExPolygons &expolygons)
+{
+    std::string out;
+    for (const ExPolygon &e : expolygons) {
+        out += " [" + std::to_string(e.contour.area() * SCALING_FACTOR * SCALING_FACTOR);
+        for (const Polygon &hole : e.holes)
+            out += " -" + std::to_string(-hole.area() * SCALING_FACTOR * SCALING_FACTOR);
+        out += "]";
+    }
+    return out;
+}
+
+double pi_width(const ExPolygons &expolygons) { return expolygons.empty() ? 0. : unscale<double>(get_extents(expolygons).size().x()); }
+
+// A prism of `height` mm over a convex outline, counter-clockwise.
+TriangleMesh pi_prism(const std::vector<Vec2d> &outline, double height)
+{
+    indexed_triangle_set its;
+    for (const Vec2d &p : outline)
+        for (double z : {0., height})
+            its.vertices.emplace_back(float(p.x()), float(p.y()), float(z));
+    const int n = int(outline.size());
+    for (int k = 0; k < n; ++k) {
+        const int a = 2 * k, b = 2 * ((k + 1) % n);
+        its.indices.emplace_back(a, b, b + 1);
+        its.indices.emplace_back(a, b + 1, a + 1);
+        if (k > 0 && k + 1 < n) {
+            its.indices.emplace_back(0, b, a);
+            its.indices.emplace_back(1, a + 1, b + 1);
+        }
+    }
+    return TriangleMesh(its);
+}
+
+std::vector<Vec2d> pi_polygon(int sides, double inside_radius)
+{
+    std::vector<Vec2d> out;
+    for (int k = 0; k < sides; ++k)
+        out.emplace_back(inside_radius / std::cos(PI / sides) * std::cos(2. * PI * k / sides),
+                         inside_radius / std::cos(PI / sides) * std::sin(2. * PI * k / sides));
+    return out;
+}
+
+// Never through the part: on every layer it has as many pieces and holes as without paint, and two lines between any two pockets
+// (less the tolerance of the outlines, on both sides).
+void pi_check_solid(const PiPair &s, double corner = 0.)
+{
+    const double wall  = pi_two_lines(s.plain.layer(5));
+    // Without specks from rounding.
+    const auto   count = [](const ExPolygons &e) {
+        size_t pieces = 0, holes = 0;
+        for (const ExPolygon &one : e) {
+            pieces += pi_mm2({one}) > 1e-3 ? 1 : 0;
+            holes += one.holes.size();
+        }
+        return std::make_pair(pieces, holes);
+    };
+    for (int i = 0; i < s.count(); ++i) {
+        const ExPolygons was = pi_outline(s.plain.layer(i)), rest = pi_outline(s.painted.layer(i)), cut = s.cut(i);
+        CAPTURE(i, pi_pieces(was), pi_pieces(rest), pi_pieces(cut));
+        CHECK(count(rest).first == count(was).first);
+        CHECK(count(rest).second == count(was).second);
+        CHECK(s.only_less(i));
+        for (const ExPolygon &piece : rest)
+            CHECK((pi_mm2({piece}) < 1e-3 || !offset_ex(piece, -scaled<float>(0.5 * wall - 0.03 - corner)).empty()));
+        for (size_t a = 0; a < cut.size(); ++a)
+            for (size_t b = 0; b < a; ++b)
+                // Two that touch at a corner are one.
+                if (intersection_ex(offset_ex(cut[a], scaled<float>(0.05)), ExPolygons{cut[b]}).empty())
+                    CHECK(pi_mm2(intersection_ex(offset_ex(cut[a], scaled<float>(wall - 0.07)), ExPolygons{cut[b]})) < 0.001);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Painted inset: a slope is sunk square to its surface", "[PaintedInset][PaintedInsetSlope]")
+{
+    const double degrees = GENERATE(15., 30., 45., 60., 80.);
+    const double depth   = GENERATE(0.1, 0.6, 1.0);
+    CAPTURE(degrees, depth);
+    PiPair s(pi_config(depth), {pi_wedge(degrees)}, pi_paint_first(pi_facing(pi_uphill(degrees))));
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    const double width = depth / std::sin(degrees * PI / 180.);
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i);
+        CHECK(s.only_less(i));
+        const double     z   = s.plain.layer(i).slice_z;
+        const ExPolygons cut = s.cut(i);
+        // Away from the ends of the slope.
+        if (z > 5.3 && z < 10.7) {
+            CHECK_THAT(pi_mm2(cut), Catch::WithinAbs(20. * width, 20. * 0.03));
+            CHECK(cut.size() == 1);
+        }
+        if (z < 2.9)
+            CHECK(cut.empty());
+    }
+}
+
+TEST_CASE("Painted inset: a disc on a side is a pocket of its depth", "[PaintedInset][PaintedInsetSlope]")
+{
+    const bool   wall  = GENERATE(false, true);
+    const double depth = GENERATE(0.3, 0.6, 1.5);
+    CAPTURE(wall, depth);
+    // The plate of the first cases, standing up. In the middle of a face the edge wall changes nothing.
+    PiPair s(pi_config(depth, wall), {pi_box(0, 0, 0, 30, 4, 20)}, [](Model &m) {
+        pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &p) { return p.y() < 0.01 && std::hypot(p.x() - 15., p.z() - 10.) < 5.; });
+    });
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i);
+        const double     z     = s.plain.layer(i).slice_z;
+        const double     chord = std::abs(z - 10.) < 5. ? 2. * std::sqrt(25. - (z - 10.) * (z - 10.)) : 0.;
+        const ExPolygons cut   = s.cut(i);
+        if (chord == 0.)
+            CHECK(cut.empty());
+        else if (chord > 1.5) {
+            REQUIRE(cut.size() == 1);
+            const Vec2d size = unscale(get_extents(cut).size());
+            CHECK_THAT(size.x(), Catch::WithinAbs(chord, 0.12));
+            CHECK_THAT(size.y(), Catch::WithinAbs(depth, 0.02));
+        }
+    }
+}
+
+TEST_CASE("Painted inset: round sides, outside and inside", "[PaintedInset][PaintedInsetSlope]")
+{
+    const bool inside = GENERATE(false, true);
+    const int  sides  = GENERATE(12, 64);
+    CAPTURE(inside, sides);
+    PiPair s(pi_config(0.6), {pi_tube(sides, 6.f)}, pi_paint_first([inside](const Vec3d &c, const Vec3d &n) {
+        return std::abs(n.z()) < 0.01 && (n.x() * c.x() + n.y() * c.y() < 0.) == inside;
+    }));
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    // The hole grows, or the outside shrinks, by the depth everywhere: no gaps between the sides, no ribs left.
+    const double flat = std::cos(PI / sides);
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i);
+        const ExPolygons outline = pi_outline(s.painted.layer(i));
+        CAPTURE(pi_pieces(outline));
+        REQUIRE(outline.size() == 1);
+        REQUIRE(outline.front().holes.size() == 1);
+        Polygon loop = inside ? outline.front().holes.front() : outline.front().contour;
+        const Point centre = get_extents(pi_outline(s.plain.layer(i))).center();
+        double nearest = 1e9, farthest = 0.;
+        for (const Point &p : loop.equally_spaced_points(scaled<double>(0.1))) {
+            nearest  = std::min(nearest, unscale<double>((p - centre).cast<double>().norm()));
+            farthest = std::max(farthest, unscale<double>((p - centre).cast<double>().norm()));
+        }
+        CHECK(nearest > (inside ? 8. * flat + 0.6 : 15. * flat - 0.6) - 0.03);
+        CHECK(farthest < (inside ? (8. * flat + 0.6) / flat : (15. * flat - 0.6) / flat) + 0.03);
+    }
+}
+
+TEST_CASE("Painted inset: a stroke over an edge is one inset", "[PaintedInset][PaintedInsetSlope]")
+{
+    const auto over_edge = pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.x() > 0.99 || n.z() > 0.99; });
+    SECTION("no wall: the edge moves in and down")
+    {
+        PiPair s(pi_config(0.6), {pi_box(0, 0, 0, 30, 20, 10)}, over_edge);
+        CHECK(s.made() == 1);
+        CHECK(s.notice().empty());
+        for (int i = 0; i < 50; ++i) {
+            CAPTURE(i);
+            CHECK_THAT(pi_mm2(pi_outline(s.painted.layer(i))), Catch::WithinAbs(i < 47 ? 29.4 * 20. : 0., 0.3));
+        }
+    }
+    SECTION("with the wall: the edge stays, two lines wide")
+    {
+        PiPair s(pi_config(0.6, true), {pi_box(0, 0, 0, 30, 20, 10)}, over_edge);
+        CHECK(s.made() == 1);
+        CHECK(s.notice().empty());
+        const double wall = pi_two_lines(s.plain.layer(20));
+        // The pocket in the top has its rim.
+        for (int i = 47; i < 50; ++i) {
+            CAPTURE(i);
+            CHECK_THAT(pi_mm2(s.cut(i)), Catch::WithinAbs((30. - 2. * wall) * (20. - 2. * wall), 1.));
+            CHECK(pi_outline(s.painted.layer(i)).size() == 1);
+        }
+        // The one in the side has it at both ends, above and below.
+        for (int i = 5; i < 40; ++i) {
+            CAPTURE(i);
+            const ExPolygons cut = s.cut(i);
+            REQUIRE(cut.size() == 1);
+            CHECK_THAT(pi_mm2(cut), Catch::WithinAbs(0.6 * (20. - 2. * wall), 0.1));
+            CHECK_THAT(unscale<double>(get_extents(cut).size().y()), Catch::WithinAbs(20. - 2. * wall, 0.1));
+        }
+        CHECK(s.cut(0).empty());
+        CHECK(s.cut(2).empty());
+    }
+}
+
+TEST_CASE("Painted inset: a thin wall is never cut through", "[PaintedInset][PaintedInsetSlope]")
+{
+    SECTION("painted all around: both sides give the same")
+    {
+        const double thick = GENERATE(1.4, 1.6, 2.);
+        const bool   turned = GENERATE(false, true);
+        CAPTURE(thick, turned);
+        const auto around = pi_paint_first([](const Vec3d &, const Vec3d &n) { return std::abs(n.z()) < 0.01; });
+        PiPair s(pi_config(0.6), {pi_box(0, 0, 0, 30, thick, 12)}, around, [turned](Model &m) {
+            if (turned)
+                m.objects.front()->instances.front()->set_rotation(Vec3d(0., 0., 0.35));
+        });
+        CHECK(s.made() == 1);
+        const double lines = pi_two_lines(s.plain.layer(20));
+        CHECK(s.notice().find(" shallower (") != std::string::npos);
+        for (int i = 0; i < s.count(); ++i) {
+            CAPTURE(i);
+            const ExPolygons rest = pi_outline(s.painted.layer(i));
+            REQUIRE(rest.size() == 1);
+            CHECK(pi_mm2(rest) > 28.8 * (lines - 0.03));
+            CHECK(pi_mm2(rest) < 30. * (thick - 0.1));
+            CHECK(pi_mm2(opening_ex(rest, scaled<float>(0.5 * lines - 0.03))) > 28. * lines);
+        }
+    }
+    SECTION("two separate areas back to back: the second gets what the first left")
+    {
+        const double thick = GENERATE(1.2, 1.6, 2.2);
+        CAPTURE(thick);
+        PiPair s(pi_config(0.6), {pi_box(0, 0, 0, 30, thick, 12)},
+                 pi_paint_first([](const Vec3d &, const Vec3d &n) { return std::abs(n.y()) > 0.99; }));
+        CHECK(s.notice().empty() == (thick > 2.1));
+        const double lines = pi_two_lines(s.plain.layer(20));
+        for (int i = 0; i < s.count(); ++i) {
+            CAPTURE(i);
+            const ExPolygons rest = pi_outline(s.painted.layer(i));
+            REQUIRE(rest.size() == 1);
+            CHECK(pi_mm2(rest) > 30. * (lines - 0.03));
+        }
+    }
+    SECTION("painted on one side")
+    {
+        PiPair s(pi_config(1.5), {pi_box(0, 0, 0, 30, 1.6, 12)}, pi_paint_first(pi_facing(Vec3d(0, -1, 0))));
+        CHECK(s.made() == 1);
+        CHECK(s.notice().find("Painted insets: 1 made, 1 shallower (0.") == 0);
+        const double lines = pi_two_lines(s.plain.layer(20));
+        for (int i = 0; i < s.count(); ++i) {
+            CAPTURE(i);
+            CHECK_THAT(pi_mm2(pi_outline(s.painted.layer(i))), Catch::WithinAbs(30. * (lines + 0.04), 30. * 0.05));
+        }
+    }
+    SECTION("no thicker than two lines")
+    {
+        PiSliced s(pi_config(), {pi_box(0, 0, 0, 30, 0.8, 12)}, pi_paint_first(pi_facing(Vec3d(0, -1, 0))));
+        CHECK_THROWS_WITH(s.process(), Catch::Contains("1 where the part is too thin"));
+    }
+    SECTION("thick enough in one half only")
+    {
+        TriangleMesh mesh = pi_box(0, 0, 0, 15, 0.8, 12);
+        mesh.merge(pi_box(15, 0, 0, 30, 6, 12));
+        // Joined at the corners they share, so the paint on both is one area.
+        indexed_triangle_set its = mesh.its;
+        its_merge_vertices(its);
+        PiPair s(pi_config(), {TriangleMesh(its)}, pi_paint_first(pi_facing(Vec3d(0, -1, 0))));
+        CHECK(s.made() == 1);
+        CHECK(s.notice() == "Painted insets: 1 made, 1 cut only where the part is thick enough.");
+        for (int i = 5; i < 55; ++i) {
+            CAPTURE(i);
+            CHECK_THAT(pi_mm2(s.cut(i)), Catch::WithinAbs(0.6 * 14.5, 0.6));
+            CHECK(pi_outline(s.painted.layer(i)).size() == 1);
+        }
+    }
+}
+
+TEST_CASE("Painted inset: a slope near the bed keeps a floor", "[PaintedInset][PaintedInsetSlope]")
+{
+    // A shallow slope that runs out on the bed: below it the part ends.
+    std::vector<Vec3f> points;
+    for (float y : {0.f, 20.f})
+        for (const Vec2f &p : {Vec2f(0, 0), Vec2f(40, 8), Vec2f(50, 8), Vec2f(50, 0)})
+            points.emplace_back(p.x(), y, p.y());
+    PiPair s(pi_config(1.), {TriangleMesh(its_convex_hull(points))}, pi_paint_first(pi_facing(Vec3d(-8, 0, 40))));
+    CHECK(s.made() == 1);
+    CHECK(s.notice() == "Painted insets: 1 made, 1 cut only where the part is thick enough.");
+    // Three layers stay everywhere.
+    for (int i = 0; i < 3; ++i)
+        CHECK(s.cut(i).empty());
+    CHECK_THAT(pi_width(s.cut(25)), Catch::WithinAbs(1. / std::sin(std::atan(0.2)), 0.05));
+}
+
+TEST_CASE("Painted inset: what is in the way of a painted side", "[PaintedInset][PaintedInsetSlope]")
+{
+    const auto front = pi_facing(Vec3d(0, -1, 0));
+    SECTION("another part against half of it")
+    {
+        PiPair s(pi_config(), {pi_box(0, 0, 0, 30, 20, 10)}, pi_paint_first(front),
+                 [](Model &m) { m.objects.front()->add_volume(pi_box(15, -5, 0, 30, 0, 10)); });
+        CHECK(s.made() == 1);
+        for (int i = 1; i < 49; ++i) {
+            CAPTURE(i);
+            const ExPolygons cut = s.cut(i);
+            REQUIRE(cut.size() == 1);
+            CHECK_THAT(pi_mm2(cut), Catch::WithinAbs(0.6 * 15., 0.3));
+            CHECK_THAT(unscale<double>(get_extents(cut).size().y()), Catch::WithinAbs(0.6, 0.02));
+        }
+    }
+    SECTION("all of it covered")
+    {
+        PiSliced s(pi_config(), {pi_box(0, 0, 0, 30, 20, 10)}, [&](Model &m) {
+            pi_paint(*m.objects.front()->volumes.front(), front);
+            m.objects.front()->add_volume(pi_box(-1, -5, 0, 31, 0, 10));
+        });
+        CHECK_THROWS_WITH(s.process(), Catch::Contains("1 covered by another part"));
+    }
+    SECTION("cut away by a negative part")
+    {
+        PiPair s(pi_config(), {pi_box(0, 0, 0, 30, 20, 10)}, pi_paint_first(front), [](Model &m) {
+            m.objects.front()->add_volume(pi_box(15, -1, -1, 31, 5, 11), ModelVolumeType::NEGATIVE_VOLUME);
+        });
+        CHECK(s.made() == 1);
+        for (int i = 1; i < 49; ++i) {
+            CAPTURE(i);
+            CHECK_THAT(pi_mm2(s.cut(i)), Catch::WithinAbs(0.6 * 15., 0.6));
+        }
+    }
+    SECTION("letters that stand on it stay")
+    {
+        PiPair s(pi_config(), {pi_box(0, 0, 0, 30, 20, 10)}, pi_paint_first(front),
+                 [](Model &m) { m.objects.front()->add_volume(pi_box(10, -1, 3, 14, 0.5, 7)); });
+        CHECK(s.made() == 1);
+        for (int i = 1; i < 49; ++i) {
+            CAPTURE(i);
+            const double z      = s.plain.layer(i).slice_z;
+            const bool   letter = z > 3. && z < 7.;
+            if (std::abs(z - 3.) > 0.3 && std::abs(z - 7.) > 0.3)
+                CHECK_THAT(pi_mm2(s.cut(i)), Catch::WithinAbs(0.6 * (letter ? 26. : 30.), 0.4));
+            // The letter is still joined to the part.
+            CHECK(pi_outline(s.painted.layer(i)).size() == 1);
+        }
+    }
+}
+
+TEST_CASE("Painted inset: a dome is sunk all over", "[PaintedInset][PaintedInsetSlope]")
+{
+    const bool wall = GENERATE(false, true);
+    CAPTURE(wall);
+    TriangleMesh dome = make_sphere(10., PI / 36.);
+    PiPair s(pi_config(0.6, wall), {dome}, pi_paint_first([](const Vec3d &c, const Vec3d &n) { return c.z() > 2. && n.z() > 0.; }));
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    // The top is lower by the depth, within a layer, and the sides are in by it.
+    const auto top = [](const PiSliced &p) {
+        double z = 0.;
+        for (const Layer *layer : p.object().layers())
+            if (!pi_outline(*layer).empty())
+                z = layer->print_z;
+        return z;
+    };
+    CHECK_THAT(top(s.plain) - top(s.painted), Catch::WithinAbs(0.6, 0.21));
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i);
+        CHECK(s.only_less(i));
+        const double high = s.plain.layer(i).slice_z - 10.;
+        if (high < 3.5 || high > 8.)
+            continue;
+        const double radius = std::sqrt(pi_mm2(pi_outline(s.painted.layer(i))) / PI);
+        CHECK_THAT(radius, Catch::WithinAbs(std::sqrt(9.4 * 9.4 - high * high), 0.12));
+        // As the step left them: the later steps split a layer into its top and the rest.
+        const ExPolygons &islands = s.painted.layer(i).lslices;
+        CAPTURE(pi_pieces(islands));
+        REQUIRE(islands.size() == 1);
+        CHECK(islands.front().holes.empty());
+    }
+}
+
+TEST_CASE("Painted inset: painted sides and the other steps", "[PaintedInset][PaintedInsetSlope]")
+{
+    const auto side_and_top = [](Model &m) {
+        ModelVolume &v = *m.objects.front()->volumes.front();
+        pi_sample(v, [](const Vec3d &p) {
+            return (p.y() < 0.01 && std::hypot(p.x() - 8., p.z() - 5.) < 3.) || (p.z() > 9.99 && std::hypot(p.x() - 20., p.y() - 10.) < 5.);
+        });
+    };
+    SECTION("Seal recesses closes the pocket in the top and leaves the one in the side open")
+    {
+        auto config = pi_config(0.6);
+        config.set_key_value("resin_well_mode", new ConfigOptionEnum<ResinWellMode>(ResinWellMode::Seal));
+        PiSliced s(config, {pi_box(0, 0, 0, 30, 20, 10)}, side_and_top);
+        REQUIRE_NOTHROW(s.process());
+        CHECK(s.object().painted_insets().made == 2);
+        CHECK(s.object().resin_wells().made == 1);
+        CHECK(pi_mm2(s.layer(25).resin_wells) < 0.01);
+    }
+    SECTION("the elephant foot and size compensation do not change the depth")
+    {
+        auto config = pi_config(0.6);
+        config.set_deserialize_strict({{"elefant_foot_compensation", 0.2}, {"xy_contour_compensation", -0.1}});
+        PiPair s(config, {pi_box(0, 0, 0, 30, 20, 10)}, side_and_top);
+        CHECK(s.made() == 2);
+        CHECK(s.notice().empty());
+        // From the face of the model.
+        CHECK_THAT(unscale<double>(get_extents(s.cut(25)).size().y()), Catch::WithinAbs(0.5, 0.02));
+    }
+}
+
+TEST_CASE("Painted inset: pockets in faces that are not parallel never meet", "[PaintedInset][PaintedInsetSlope]")
+{
+    const double depth  = GENERATE(0.6, 1., 2.);
+    const double turned = GENERATE(0., 20., 37.);
+    CAPTURE(depth, turned);
+    const auto turn = [turned](Model &m) { m.objects.front()->instances.front()->set_rotation(Vec3d(0., 0., turned * PI / 180.)); };
+    const auto sides = [](const Vec3d &, const Vec3d &n) { return std::abs(n.z()) < 0.01; };
+    SECTION("a wall that gets thinner, painted along both sides and around its thin end")
+    {
+        const double taper = GENERATE(3., 10., 30.);
+        const double thin  = GENERATE(0.9, 1.6);
+        CAPTURE(taper, thin);
+        const double thick = thin + 2. * 20. * std::tan(0.5 * taper * PI / 180.);
+        PiPair s(pi_config(depth), {pi_prism({Vec2d(0, -0.5 * thick), Vec2d(20, -0.5 * thin), Vec2d(20, 0.5 * thin), Vec2d(0, 0.5 * thick)}, 4)},
+                 pi_paint_first([](const Vec3d &, const Vec3d &n) { return std::abs(n.z()) < 0.01 && n.x() > -0.9; }), turn);
+        CHECK(s.made() == 1);
+        pi_check_solid(s);
+        CHECK(pi_mm2(s.cut(10)) > 0.3);
+    }
+    SECTION("the same wall with its thin end not painted")
+    {
+        const double thin = GENERATE(1.2, 1.9);
+        CAPTURE(thin);
+        const double thick = thin + 2. * 20. * std::tan(5. * PI / 180.);
+        // One stroke: joined over the thick end.
+        PiPair s(pi_config(depth), {pi_prism({Vec2d(0, -0.5 * thick), Vec2d(20, -0.5 * thin), Vec2d(20, 0.5 * thin), Vec2d(0, 0.5 * thick)}, 4)},
+                 pi_paint_first([](const Vec3d &, const Vec3d &n) { return std::abs(n.z()) < 0.01 && n.x() < 0.9; }), turn);
+        CHECK(s.made() == 1);
+        pi_check_solid(s);
+    }
+    SECTION("sharp wedges")
+    {
+        const double angle = GENERATE(15., 30., 45., 60.);
+        CAPTURE(angle);
+        const double half = 12. * std::tan(0.5 * angle * PI / 180.);
+        PiPair s(pi_config(depth), {pi_prism({Vec2d(0, 0), Vec2d(12, -half), Vec2d(12, half)}, 4)},
+                 pi_paint_first([](const Vec3d &, const Vec3d &n) { return std::abs(n.z()) < 0.01 && n.x() < 0.9; }), turn);
+        CHECK(s.made() == 1);
+        pi_check_solid(s);
+    }
+    SECTION("posts painted all around")
+    {
+        const int    n      = GENERATE(3, 4, 5, 6, 7);
+        const double radius = GENERATE(1.5, 2.5, 6.);
+        CAPTURE(n, radius);
+        PiPair s(pi_config(depth), {pi_prism(pi_polygon(n, radius), 4)}, pi_paint_first(sides), turn);
+        CHECK(s.made() == 1);
+        // Across the corners the middle can be a little thinner than between two flat sides.
+        pi_check_solid(s, 0.05);
+        // A large post with blunt corners just gets smaller.
+        if (n > 3 && radius > 5.)
+            CHECK_THAT(pi_mm2(pi_outline(s.painted.layer(10))), Catch::WithinRel(pi_mm2(pi_outline(s.plain.layer(10))) * std::pow((radius - depth) / radius, 2), 0.01));
+    }
+    SECTION("a tube whose sides do not face each other")
+    {
+        const double thick = GENERATE(1.6, 2.4, 3.2);
+        CAPTURE(thick);
+        // A hole of seven sides in a post of twelve, joined over the top.
+        indexed_triangle_set tube;
+        const auto           ring = [&tube](const std::vector<Vec2d> &loop) {
+            const int first = int(tube.vertices.size());
+            for (const Vec2d &p : loop)
+                for (double z : {0., 4.})
+                    tube.vertices.emplace_back(float(p.x()), float(p.y()), float(z));
+            return first;
+        };
+        // 84 corners each, so the ends can be closed by strips, while the outlines keep their 12 and 7 sides.
+        const auto around = [](int n, double r) {
+            const std::vector<Vec2d> corners = pi_polygon(n, r);
+            std::vector<Vec2d>       loop;
+            for (int k = 0; k < 84; ++k) {
+                const double at = double(k) * n / 84.;
+                const int    c  = int(at);
+                loop.push_back(corners[size_t(c)] + (at - c) * (corners[size_t((c + 1) % n)] - corners[size_t(c)]));
+            }
+            return loop;
+        };
+        const int a = ring(around(7, 6.)), b = ring(around(12, 7. / std::cos(PI / 7.) + thick - 0.5));
+        for (int k = 0; k < 84; ++k) {
+            const int  i = a + 2 * k, j = a + 2 * ((k + 1) % 84), p = b + 2 * k, q = b + 2 * ((k + 1) % 84);
+            const auto quad = [&tube](int t, int u, int v, int w) {
+                tube.indices.emplace_back(t, u, v);
+                tube.indices.emplace_back(t, v, w);
+            };
+            quad(p, q, q + 1, p + 1);
+            quad(j, i, i + 1, j + 1);
+            quad(i + 1, p + 1, q + 1, j + 1);
+            quad(i, j, q, p);
+        }
+        PiPair s(pi_config(depth), {TriangleMesh(tube)}, pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.z() > -0.5; }), turn);
+        CHECK(s.made() == 1);
+        const double wall = pi_two_lines(s.plain.layer(5));
+        for (int i = 0; i < 6; ++i) {
+            CAPTURE(i);
+            const ExPolygons rest = pi_outline(s.painted.layer(i));
+            CAPTURE(pi_pieces(rest));
+            REQUIRE(rest.size() == 1);
+            CHECK(rest.front().holes.size() == 1);
+            // The ring is closed also where it is thinnest.
+            double thinnest = 0.;
+            while (thinnest < 3.) {
+                const ExPolygons inner = offset_ex(rest, -scaled<float>(0.5 * thinnest + 0.005));
+                if (inner.size() != 1 || inner.front().holes.size() != 1)
+                    break;
+                thinnest += 0.01;
+            }
+            CAPTURE(wall, thinnest);
+            const ExPolygons core = offset_ex(rest, -scaled<float>(0.5 * wall - 0.06));
+            REQUIRE(core.size() == 1);
+            CHECK(core.front().holes.size() == 1);
+        }
+    }
+}
+
+TEST_CASE("Painted inset: an edge that is not painted is not cut off", "[PaintedInset][PaintedInsetSlope]")
+{
+    // Two sides and the level top around a chamfer of 1.5 mm that keeps its own face, sunk by more than the chamfer is wide.
+    PiPair s(pi_config(2.), {pi_prism({Vec2d(1.5, 0), Vec2d(20, 0), Vec2d(20, 20), Vec2d(0, 20), Vec2d(0, 1.5)}, 10)},
+             pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.x() < -0.99 || n.y() < -0.99 || n.z() > 0.99; }));
+    CHECK(s.made() == 1);
+    for (int i = 0; i < 35; ++i) {
+        CAPTURE(i);
+        const ExPolygons rest = pi_outline(s.painted.layer(i));
+        CAPTURE(pi_pieces(rest));
+        CHECK(rest.size() == 1);
+    }
+}
+
+TEST_CASE("Painted inset: a sharp edge between a level top and a side that leans out", "[PaintedInset][PaintedInsetSlope]")
+{
+    // Seen from the side: a roof edge of 55 degrees.
+    std::vector<Vec3f> points;
+    for (float y : {0.f, 20.f})
+        for (const Vec2d &p : {Vec2d(7, 0), Vec2d(0, 10), Vec2d(25, 10), Vec2d(25, 0)})
+            points.emplace_back(float(p.x()), y, float(p.y()));
+    const double depth = GENERATE(0.6, 1.5);
+    CAPTURE(depth);
+    PiPair s(pi_config(depth), {TriangleMesh(its_convex_hull(points))}, pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.x() < -0.5 || n.z() > 0.99; }));
+    CHECK(s.made() == 1);
+    // Three layers stay between the pocket in the top and what is cut below it.
+    int deep = s.count();
+    while (deep > 0 && pi_mm2(s.cut(deep - 1)) > 300.)
+        --deep;
+    REQUIRE(deep < s.count());
+    for (int i = deep - 3; i < deep; ++i) {
+        CAPTURE(i);
+        CHECK(pi_mm2(intersection_ex(s.cut(i), s.cut(deep))) < 0.05);
+    }
+    CHECK(pi_mm2(s.cut(20)) > 20. * depth);
+}
+
+TEST_CASE("Painted inset: faces that lean out", "[PaintedInset][PaintedInsetSlope]")
+{
+    // 4 mm straight, 6 mm leaning out by 40 degrees, 8 mm straight above.
+    const double lean = 40. * PI / 180., out = 6. * std::tan(lean);
+    const double depth = GENERATE(0.6, 3.);
+    CAPTURE(depth);
+    std::vector<Vec3f> lower, upper;
+    for (float x : {0.f, 30.f}) {
+        for (const Vec2d &p : {Vec2d(8, 4), Vec2d(8 - out, 10), Vec2d(30, 10), Vec2d(30, 4)})
+            lower.emplace_back(x, float(p.x()), float(p.y()));
+        for (const Vec2d &p : {Vec2d(8 - out, 10), Vec2d(8 - out, 18), Vec2d(30, 18), Vec2d(30, 10)})
+            upper.emplace_back(x, float(p.x()), float(p.y()));
+    }
+    // Three parts that touch.
+    PiPair s(pi_config(depth), {pi_box(0, 8, 0, 30, 30, 4)},
+             [&](Model &m) {
+                 // Not to the ends, or what hangs in front of the pocket would be cut off.
+                 pi_sample(*m.objects.front()->volumes[1], [&](const Vec3d &p) {
+                     return std::abs(p.y() - (8. - (p.z() - 4.) * std::tan(lean))) < 0.01 && std::abs(p.x() - 15.) < 10.;
+                 }, 0.05f, 0.3f);
+             },
+             [&](Model &m) {
+                 m.objects.front()->add_volume(TriangleMesh(its_convex_hull(lower)));
+                 m.objects.front()->add_volume(TriangleMesh(its_convex_hull(upper)));
+             });
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i);
+        const double z     = s.plain.layer(i).slice_z;
+        const double width = pi_mm2(s.cut(i)) / 20.;
+        if (z > 4.3 + depth * std::sin(lean) && z < 9.7)
+            CHECK_THAT(width, Catch::WithinAbs(depth / std::cos(lean), 0.05));
+        // Above the paint the pocket ends square to the face, not at a ceiling somewhere on the way.
+        const double top = 10. + depth * std::sin(lean);
+        if (z > 10.3 && z < top - 0.4)
+            CHECK_THAT(width, Catch::WithinAbs((top - z) * (std::tan(lean) + 1. / std::tan(lean)), 0.12));
+        if (z > top + 0.2)
+            CHECK(width < 0.01);
+    }
+}
+
+TEST_CASE("Painted inset: turned, scaled and mirrored parts", "[PaintedInset][PaintedInsetSlope]")
+{
+    const bool mirrored = GENERATE(false, true);
+    const bool on_part  = GENERATE(false, true);
+    CAPTURE(mirrored, on_part);
+    const auto shape = [mirrored, on_part](Model &m) {
+        const Vec3d scale(1.5, 0.7, 1.2), mirror(mirrored ? -1. : 1., 1., 1.);
+        if (on_part) {
+            m.objects.front()->volumes.front()->set_scaling_factor(scale);
+            m.objects.front()->volumes.front()->set_mirror(mirror);
+        } else {
+            m.objects.front()->instances.front()->set_scaling_factor(scale);
+            m.objects.front()->instances.front()->set_mirror(mirror);
+        }
+    };
+    PiPair s(pi_config(0.8), {pi_box(0, 0, 0, 20, 20, 10)}, [](Model &m) {
+        // A quarter of a face, so a mirrored result can be told.
+        ModelVolume &v = *m.objects.front()->volumes.front();
+        TriangleSelector selector(v.mesh(), 0.05f);
+        selector.resample([](const Vec3f &p) {
+            TriangleSelector::SampledState state;
+            state.leaf_area = 0.3f;
+            state.state = p.y() < -9.99f && p.x() < 0.f && std::abs(p.z()) < 3.f ? EnforcerBlockerType::INSET : EnforcerBlockerType::NONE;
+            return state;
+        }, 0.05f);
+        v.inset_facets.set(selector);
+    }, shape);
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    const ExPolygons cut = s.cut(s.count() / 2);
+    REQUIRE(cut.size() == 1);
+    // The depth is in mm of the print, whatever the scale.
+    CHECK_THAT(unscale<double>(get_extents(cut).size().y()), Catch::WithinAbs(0.8, 0.02));
+    CHECK_THAT(unscale<double>(get_extents(cut).size().x()), Catch::WithinAbs(15., 0.15));
+    const coord_t middle = get_extents(pi_outline(s.plain.layer(s.count() / 2))).center().x();
+    CHECK((get_extents(cut).center().x() > middle) == mirrored);
+}
+
+TEST_CASE("Painted inset: a slope with layers of different heights", "[PaintedInset][PaintedInsetSlope]")
+{
+    PiPair s(pi_config(0.6), {pi_wedge(45.)}, pi_paint_first(pi_facing(pi_uphill(45.))),
+             [](Model &m) { m.objects.front()->layer_height_profile.set({0., 0.2, 5., 0.2, 6., 0.1, 9., 0.1, 10., 0.28, 12., 0.28}); });
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    double low = 1., high = 0.;
+    for (int i = 0; i < s.count(); ++i) {
+        const Layer &layer = s.plain.layer(i);
+        low                = std::min(low, layer.height);
+        high               = std::max(high, layer.height);
+        CAPTURE(i, layer.height);
+        if (layer.slice_z > 5.3 && layer.slice_z < 10.7)
+            CHECK_THAT(pi_mm2(s.cut(i)), Catch::WithinAbs(20. * 0.6 * std::sqrt(2.), 0.6));
+    }
+    CHECK(high - low > 0.1);
+}
+
+TEST_CASE("Painted inset: many separate dots on a side", "[PaintedInset][PaintedInsetSlope]")
+{
+    PiPair s(pi_config(0.6), {pi_box(0, 0, 0, 40, 6, 20)}, [](Model &m) {
+        pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &p) {
+            return p.y() < 0.01 && p.x() > 1. && p.x() < 39. && p.z() > 1. && p.z() < 19. &&
+                std::hypot(std::fmod(p.x() - 1., 3.) - 1.5, std::fmod(p.z() - 1., 3.) - 1.5) < 1.;
+        }, 0.05f, 0.3f);
+    });
+    // 12 whole ones in a row and a piece of the next, 6 rows.
+    CHECK(s.made() == 78);
+    CHECK(s.notice().empty());
+    for (int row = 0; row < 6; ++row) {
+        const ExPolygons cut = s.cut(int((2.5 + 3. * row) / 0.2));
+        CAPTURE(row, pi_pieces(cut));
+        CHECK(cut.size() == 13);
+        for (const ExPolygon &dot : cut)
+            CHECK_THAT(unscale<double>(get_extents(dot).size().y()), Catch::WithinAbs(0.6, 0.02));
+    }
+}
+
+TEST_CASE("Painted inset: a narrow stripe on a round wall, wherever it is", "[PaintedInset][PaintedInsetSlope]")
+{
+    const double at = GENERATE(0., 7.5, 22.5, 45., 100., 112.5);
+    CAPTURE(at);
+    const double a = at * PI / 180.;
+    PiPair s(pi_config(0.6), {pi_tube(64, 6.f)}, [a](Model &m) {
+        pi_sample(*m.objects.front()->volumes.front(), [a](const Vec3d &p) {
+            // 0.6 mm wide, along the height.
+            return std::hypot(p.x(), p.y()) > 14. && p.z() > 1. && p.z() < 5. && p.x() * std::cos(a) + p.y() * std::sin(a) > 0. &&
+                std::abs(p.y() * std::cos(a) - p.x() * std::sin(a)) < 0.3;
+        });
+    });
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    CHECK_THAT(pi_mm2(s.cut(15)), Catch::WithinAbs(0.36, 0.08));
+}
+
+TEST_CASE("Painted inset: the smallest depth that is left", "[PaintedInset][PaintedInsetSlope]")
+{
+    PiSliced probe(pi_config(), {pi_box(0, 0, 0, 30, 5, 4)}, {});
+    probe.process();
+    const double lines = std::max(pi_two_lines(probe.layer(0)), pi_two_lines(probe.layer(5)));
+    CAPTURE(pi_two_lines(probe.layer(0)), pi_two_lines(probe.layer(5)));
+    PiPair s(pi_config(0.6), {pi_box(0, 0, 0, 30, lines + 0.08, 4)}, pi_paint_first(pi_facing(Vec3d(0, -1, 0))));
+    CHECK(s.made() == 1);
+    CHECK(s.notice() == "Painted insets: 1 made, 1 shallower (0.05 mm).");
+}
+
+TEST_CASE("Painted inset: supports are built for a pocket in a side", "[PaintedInset][PaintedInsetSlope]")
+{
+    auto config = pi_config(2.);
+    const auto pocket = [](Model &m) {
+        pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &p) { return p.y() < 0.01 && std::abs(p.x() - 15.) < 8. && std::abs(p.z() - 10.) < 5.; });
+    };
+    PiSliced plain(config, {pi_box(0, 0, 0, 30, 20, 20)}, pocket);
+    plain.process();
+    config.set_deserialize_strict({{"enable_support", 1}, {"support_type", "normal(auto)"}, {"support_threshold_angle", 45}, {"bridge_no_support", 0}});
+    PiSliced s(config, {pi_box(0, 0, 0, 30, 20, 20)}, pocket);
+    REQUIRE_NOTHROW(s.process());
+    CHECK(s.object().painted_insets().made == 1);
+    REQUIRE(s.count() == plain.count());
+    for (int i = 0; i < s.count(); i += 7) {
+        CAPTURE(i);
+        CHECK(pi_mm2(diff_ex(pi_outline(plain.layer(i)), pi_outline(s.layer(i)))) < 0.01);
+    }
+    CHECK_FALSE(s.object().support_layers().empty());
+}
+
+TEST_CASE("Painted inset: a gentle run-in and the sharp lip at its end", "[PaintedInset][PaintedInsetSlope][PaintedInsetEdges]")
+{
+    // A kicker ramp with an upright back, painted in one stroke. The run-in looks almost straight up, only the lip looks away from
+    // the back.
+    const bool   wall  = GENERATE(false, true);
+    const double run   = GENERATE(3., 12.);
+    const double lip   = GENERATE(30., 45.);
+    const double depth = GENERATE(0.6, 1.);
+    const double turn  = GENERATE(0., 37.);
+    CAPTURE(wall, run, lip, depth, turn);
+    const auto           rad = [](double degrees) { return degrees * PI / 180.; };
+    const double         x   = 60. + 8. * std::cos(rad(lip)), rise = 3. + 60. * std::tan(rad(run));
+    const double         top = rise + 8. * std::sin(rad(lip));
+    indexed_triangle_set its;
+    for (float y : {0.f, 20.f})
+        // The fan starts at the foot of the back, which sees all of the outline.
+        for (const Vec2d &p : {Vec2d(x, 0), Vec2d(x, top), Vec2d(60., rise), Vec2d(0, 3), Vec2d(0, 0)})
+            its.vertices.emplace_back(float(p.x()), y, float(p.y()));
+    for (int k = 1; k < 4; ++k) {
+        its.indices.emplace_back(0, k, k + 1);
+        its.indices.emplace_back(5, 5 + k + 1, 5 + k);
+    }
+    for (int k = 0; k < 5; ++k) {
+        const int next = (k + 1) % 5;
+        its.indices.emplace_back(next, k, 5 + k);
+        its.indices.emplace_back(next, 5 + k, 5 + next);
+    }
+    TriangleMesh mesh(its);
+    REQUIRE(mesh.volume() > 0.);
+    PiPair s(pi_config(depth, wall), {mesh}, pi_paint_first([](const Vec3d &, const Vec3d &n) { return std::abs(n.y()) < 0.01 && (n.z() > 0.5 || n.x() > 0.99); }),
+             [turn, rad](Model &m) { m.objects.front()->instances.front()->set_rotation(Vec3d(0., 0., rad(turn))); });
+    CHECK(s.made() == 1);
+    size_t top_layer = 0;
+    for (int i = 0; i < s.count(); ++i) {
+        const ExPolygons rest = pi_outline(s.painted.layer(i));
+        CAPTURE(i, pi_pieces(pi_outline(s.plain.layer(i))), pi_pieces(rest));
+        CHECK(s.only_less(i));
+        for (const ExPolygon &piece : rest) {
+            if (pi_mm2({ piece }) < 0.5)
+                continue;
+            top_layer = size_t(i);
+            // It stands on the layer below, with most of what it stood on before.
+            if (i > 0)
+                CHECK(pi_mm2(intersection_ex(ExPolygons{ piece }, pi_outline(s.painted.layer(i - 1)))) > 0.5 * pi_mm2({ piece }));
+        }
+    }
+    // Only the top of the lip goes down.
+    CHECK(s.painted.layer(int(top_layer)).slice_z > rise);
+}
+
+TEST_CASE("Painted inset: two painted sides move an edge in", "[PaintedInset][PaintedInsetSlope][PaintedInsetEdges]")
+{
+    // Two faces of a skewed box, on both sides of its sharp edge, and nothing near behind them.
+    const double degrees = GENERATE(75., 80., 85., 90.);
+    const double depth   = GENERATE(0.6, 2.);
+    const double turn    = GENERATE(0., 20.);
+    CAPTURE(degrees, depth, turn);
+    const double a = degrees * PI / 180.;
+    const Vec2d  along(20. * std::cos(a), 20. * std::sin(a));
+    const auto   turned = [turn](Model &m) { m.objects.front()->instances.front()->set_rotation(Vec3d(0., 0., turn * PI / 180.)); };
+    PiPair       s(pi_config(depth), {pi_prism({Vec2d(0, 0), Vec2d(20, 0), Vec2d(20. + along.x(), along.y()), along}, 6)},
+                   pi_paint_first([a](const Vec3d &, const Vec3d &n) { return n.y() < -0.99 || n.dot(Vec3d(-std::sin(a), std::cos(a), 0.)) > 0.99; }), turned);
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    const double side = 20. - depth / std::sin(a);
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i, pi_pieces(pi_outline(s.painted.layer(i))));
+        CHECK(pi_outline(s.painted.layer(i)).size() == 1);
+        CHECK_THAT(pi_mm2(pi_outline(s.painted.layer(i))), Catch::WithinAbs(side * side * std::sin(a), 0.6));
+    }
+}
+
+// How long the step takes on paint as fine as the brush leaves it: [PaintedInsetSpeed], run by hand.
+TEST_CASE("Painted inset: speed on finely painted round faces", "[.][PaintedInsetSpeed]")
+{
+    const double radius = GENERATE(2., 6., 12.);
+    const bool   wall   = GENERATE(false, true);
+    TriangleMesh ball   = make_sphere(20., PI / 90.);
+    const auto   timed  = [&](bool paint) {
+        PiSliced s(pi_config(0.6, wall), {ball}, [&](Model &m) {
+            if (paint)
+                pi_sample(*m.objects.front()->volumes.front(), [radius](const Vec3d &p) { return p.x() > 0. && std::hypot(p.y(), p.z() - 5.) < radius; });
+        });
+        size_t triangles = 0;
+        if (paint) {
+            const ModelVolume &v = *s.model.objects.front()->volumes.front();
+            triangles            = v.inset_facets.get_facets_strict(v, EnforcerBlockerType::INSET).indices.size();
+        }
+        const auto start = std::chrono::steady_clock::now();
+        s.process();
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        CHECK(s.object().painted_insets().made == (paint ? 1 : 0));
+        return std::make_pair(seconds, triangles);
+    };
+    const auto plain = timed(false), painted = timed(true);
+    WARN("radius " << radius << " mm, wall " << wall << ": " << painted.second << " painted triangles, " << painted.first << " s, " << plain.first << " s without paint");
+}
+
+// For the memory it takes, run one at a time: [PaintedInsetLarge].
+TEST_CASE("Painted inset: a large painted area", "[.][PaintedInsetSpeed][PaintedInsetLarge]")
+{
+    // None, half of the ball, all of it but the bottom.
+    const int paint = GENERATE(0, 1, 2);
+    TriangleMesh ball = make_sphere(20., PI / 400.);
+    PiSliced s(pi_config(0.6, true), {ball}, [paint](Model &m) {
+        if (paint == 2)
+            pi_paint(*m.objects.front()->volumes.front(), [](const Vec3d &, const Vec3d &n) { return n.z() > -0.9; });
+        else if (paint == 1)
+            pi_paint(*m.objects.front()->volumes.front(), [](const Vec3d &c, const Vec3d &n) { return n.z() > -0.6 && n.z() < 0.9 && c.x() > 0.; });
+    });
+    const auto start = std::chrono::steady_clock::now();
+    s.process();
+    WARN("large area, paint " << paint << ": " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s, "
+                              << (paint ? s.model.objects.front()->volumes.front()->inset_facets.get_facets_strict(*s.model.objects.front()->volumes.front(), EnforcerBlockerType::INSET).indices.size() : 0)
+                              << " painted triangles, made " << s.object().painted_insets().made);
+}
+
+TEST_CASE("Painted inset: a thousand dots", "[.][PaintedInsetSpeed][PaintedInsetDots]")
+{
+    // None, on a side, on top, and for comparison no paint but a model that has the holes of the third itself.
+    const int side = GENERATE(0, 1, 2, 3);
+    if (side == 3) {
+        ExPolygon plate(Polygon::new_scale({{0., 0.}, {100., 0.}, {100., 100.}, {0., 100.}}));
+        for (double x = 1.5; x < 99.; x += 3.)
+            for (double y = 1.5; y < 99.; y += 3.) {
+                Polygon hole;
+                for (int k = 0; k < 90; ++k)
+                    hole.points.push_back(Point::new_scale(x + std::cos(k * PI / 45.), y - std::sin(k * PI / 45.)));
+                plate.holes.push_back(std::move(hole));
+            }
+        std::vector<Vec3f> corners;
+        const auto         add = [&corners](const std::vector<Vec3d> &points) {
+            for (const Vec3d &p : points)
+                corners.push_back(p.cast<float>());
+        };
+        add(triangulate_expolygon_3d(plate, 5.4, true));
+        add(triangulate_expolygon_3d(plate, 6., false));
+        for (const Line &line : to_lines(plate)) {
+            const Vec2d a = unscale(line.a), b = unscale(line.b);
+            add({Vec3d(a.x(), a.y(), 5.4), Vec3d(b.x(), b.y(), 5.4), Vec3d(b.x(), b.y(), 6.)});
+            add({Vec3d(a.x(), a.y(), 5.4), Vec3d(b.x(), b.y(), 6.), Vec3d(a.x(), a.y(), 6.)});
+        }
+        indexed_triangle_set its;
+        its.vertices = corners;
+        for (int k = 0; k + 2 < int(corners.size()); k += 3)
+            its.indices.emplace_back(k, k + 1, k + 2);
+        its_merge_vertices(its);
+        PiSliced s(pi_config(0.6, true), {pi_box(0, 0, 0, 100, 100, 5.4)}, [&its](Model &m) { m.objects.front()->add_volume(TriangleMesh(its)); });
+        const auto start = std::chrono::steady_clock::now();
+        s.process();
+        WARN("dots in the model: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s, " << pi_outline(s.layer(28)).front().holes.size() << " holes");
+        return;
+    }
+    PiSliced s(pi_config(0.6, true), {pi_box(0, 0, 0, 100, side == 2 ? 100 : 6, side == 2 ? 6 : 100)}, [side](Model &m) {
+        if (side > 0)
+            pi_sample(*m.objects.front()->volumes.front(), [side](const Vec3d &p) {
+                const double u = p.x(), v = side == 1 ? p.z() : p.y();
+                return (side == 1 ? p.y() < 0.01 : p.z() > 5.99) && std::hypot(std::fmod(u, 3.) - 1.5, std::fmod(v, 3.) - 1.5) < 1.;
+            }, 0.05f, 0.3f);
+    });
+    const auto start = std::chrono::steady_clock::now();
+    s.process();
+    WARN("dots " << side << ": " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s, made " << s.object().painted_insets().made);
 }
