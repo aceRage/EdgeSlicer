@@ -207,6 +207,19 @@ TEST_CASE("First layer test: the grid on the bed", "[FirstLayerTest]")
     CHECK_THAT(first_layer_test_layout(plan(setup(0.4, 0.8), { -0.04, 0.04, 0.02 }), bed(256., 256.)).square, WithinAbs(32., 1e-9));
 }
 
+TEST_CASE("First layer test: the estimate is near the sliced print", "[FirstLayerTest]")
+{
+    // Sliced for an X1 Carbon with PLA, without its start G-code: 12.0 min and 3.0 g, 23.7 min with a 0.2 mm nozzle.
+    const FirstLayerTest         five = plan(setup(), { -0.04, 0.04, 0.02 });
+    const FirstLayerTestEstimate x1   = first_layer_test_estimate(five, first_layer_test_layout(five, bed(256., 256.)), 0.5, 105., 500., 1.26);
+    CHECK_THAT(x1.minutes, WithinAbs(12., 1.2));
+    CHECK_THAT(x1.grams, WithinAbs(3.1, 0.3));
+    const FirstLayerTest         fine    = plan(setup(0.1, 0.2), { -0.02, 0.04, 0.02 });
+    const FirstLayerTestEstimate fine_x1 = first_layer_test_estimate(fine, first_layer_test_layout(fine, bed(256., 256.)), 0.25, 70., 500., 1.26);
+    CHECK_THAT(fine_x1.minutes, WithinAbs(23.7, 2.4));
+    CHECK(first_layer_test_estimate(five, {}, 0.5, 105., 500., 1.26).minutes == 0.);
+}
+
 TEST_CASE("First layer test: what it takes from the presets", "[FirstLayerTest]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();

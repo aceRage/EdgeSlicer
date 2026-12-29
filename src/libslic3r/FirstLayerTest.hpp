@@ -134,7 +134,7 @@ inline constexpr double first_layer_test_min_square = 12.; // mm
 FirstLayerTestLayout first_layer_test_layout(const FirstLayerTest &test, const Pointfs &printable);
 
 FirstLayerTestEstimate first_layer_test_estimate(const FirstLayerTest &test, const FirstLayerTestLayout &layout, double line_width,
-                                                 double fill_speed, double density);
+                                                 double fill_speed, double acceleration, double density);
 
 // "FL_r00_c00": the row counts from the highest offset, the column from the lowest flow.
 std::string         first_layer_test_square_name(int row, int column);

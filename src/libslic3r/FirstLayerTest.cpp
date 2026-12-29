@@ -322,10 +322,10 @@ FirstLayerTestLayout first_layer_test_layout(const FirstLayerTest &test, const P
 }
 
 FirstLayerTestEstimate first_layer_test_estimate(const FirstLayerTest &test, const FirstLayerTestLayout &layout, double line_width,
-                                                 double fill_speed, double density)
+                                                 double fill_speed, double acceleration, double density)
 {
     FirstLayerTestEstimate out;
-    if (!test.valid() || !layout.fits() || !(line_width > 0.) || !(fill_speed > 0.))
+    if (!test.valid() || !layout.fits() || !(line_width > 0.) || !(fill_speed > 0.) || !(acceleration > 0.))
         return out;
     const double count   = double(test.rows()) * double(test.columns());
     const double area    = layout.square * layout.square;
@@ -334,11 +334,16 @@ FirstLayerTestEstimate first_layer_test_estimate(const FirstLayerTest &test, con
     // The strips are solid to about their middle, and the numbers cover a fifth of them.
     const double volume  = squares + strips * (strip_base_height + 0.2 * label_height);
     out.grams            = volume * density / 1000.;
-    // Lines of a square's length, each with a turn; the lifts and the travel to the next one; the strips at the same speed.
-    const double turn    = 0.05;
-    const double lines   = layout.square / line_width;
-    const double seconds = count * (area / line_width / fill_speed + lines * turn + 3.) +
-                           (volume - squares) / (line_width * test.layer_height) / fill_speed * 1.5;
+    // Every line starts and ends at rest. First layers accelerate slowly, so a short line never gets to its speed.
+    const auto   line    = [fill_speed, acceleration](double length) {
+        return length > fill_speed * fill_speed / acceleration ? length / fill_speed + fill_speed / acceleration : 2. * std::sqrt(length / acceleration);
+    };
+    const double strip_line = 1.4 * strip_min_width; // the fill runs at 45 degrees
+    const double upper      = volume - squares - strips * test.layer_height;
+    // Walls, lifts and the travel to the next square take about 9 s. Sliced for an X1C, H2C, A1 mini and U1 this is within a tenth.
+    const double seconds = count * (layout.square / line_width * line(layout.square) + 9.) +
+                           strips / line_width / strip_line * line(strip_line) +
+                           std::max(0., upper) / (line_width * test.layer_height) / fill_speed;
     out.minutes          = seconds / 60.;
     return out;
 }
