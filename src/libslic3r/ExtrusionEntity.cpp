@@ -16,6 +16,57 @@ namespace Slic3r {
     
 static const double slope_inner_outer_wall_gap = 0.4;
 
+void mark_fully_overhanging_curves(ExtrusionPaths &paths, bool closed)
+{
+    const size_t count    = paths.size();
+    const auto   overhang = [&paths](size_t idx) { return paths[idx].role() == erOverhangPerimeter && !paths[idx].polyline.points.empty(); };
+    // The path goes on with the overhang of the one before it.
+    const auto continues = [&paths, &overhang, count](size_t idx) {
+        const size_t prev = (idx + count - 1) % count;
+        return overhang(idx) && overhang(prev) &&
+               (paths[idx].polyline.first_point() - paths[prev].polyline.last_point()).cast<double>().norm() <= SCALED_EPSILON;
+    };
+    bool any = false;
+    for (size_t idx = 0; idx < count; ++idx)
+        if (overhang(idx)) {
+            // Edge: pieces of a wall that was marked before it was cut. On its own a piece can look straight, or, once a cut
+            // has moved its end, not straight any more.
+            if (paths[idx].overhang_degree != 0.)
+                return;
+            any = true;
+        }
+    if (!any)
+        return;
+
+    // Start a loop where an overhang starts, so that none is cut in two by the start of the loop.
+    size_t start = 0;
+    if (closed) {
+        while (start < count && continues(start))
+            ++start;
+        if (start == count) {
+            for (ExtrusionPath &path : paths)
+                path.overhang_degree = FULLY_OVERHANGING_CURVE;
+            return;
+        }
+    }
+    for (size_t done = 0; done < count;) {
+        const size_t first = (start + done) % count;
+        size_t       run   = 1;
+        if (overhang(first)) {
+            double length = paths[first].polyline.length();
+            for (; done + run < count && continues((start + done + run) % count); ++run)
+                length += paths[(start + done + run) % count].polyline.length();
+            const ExtrusionPath &last  = paths[(start + done + run - 1) % count];
+            const double         chord = (last.polyline.last_point() - paths[first].polyline.first_point()).cast<double>().norm();
+            // Straight when it is no longer than the line between its ends.
+            const double mark = chord + SCALED_EPSILON < length ? FULLY_OVERHANGING_CURVE : FULLY_OVERHANGING_LINE;
+            for (size_t idx = 0; idx < run; ++idx)
+                paths[(start + done + idx) % count].overhang_degree = mark;
+        }
+        done += run;
+    }
+}
+
 void ExtrusionPath::intersect_expolygons(const ExPolygons &collection, ExtrusionEntityCollection* retval) const
 {
     this->_inflate_collection(intersection_pl(Polylines{ polyline }, collection), retval);
@@ -278,6 +329,8 @@ void ExtrusionLoop::split_at(const Point &point, bool prefer_non_overhang, const
     p2.z_offset = path.z_offset;   p2.extrusion_multiplier = path.extrusion_multiplier;
     p1.narrow_area_fill = path.narrow_area_fill;
     p2.narrow_area_fill = path.narrow_area_fill;
+    // Both halves stay as overhanging as the path, which GCode marks before the seam splits the loop.
+    p1.overhang_degree = p2.overhang_degree = path.overhang_degree;
     // ZAA: so must the contour samples. They are keyed on coordinates, so both halves - and the
     // one interpolated point the split introduces - resolve against the same shared sample set.
     p1.z_contour = path.z_contour;

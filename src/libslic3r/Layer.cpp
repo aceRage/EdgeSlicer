@@ -258,6 +258,7 @@ bool Layer::is_perimeter_compatible(const PrintRegion& a, const PrintRegion& b)
         && config.overhang_2_4_speed             == other_config.overhang_2_4_speed
         && config.overhang_3_4_speed             == other_config.overhang_3_4_speed
         && config.overhang_4_4_speed             == other_config.overhang_4_4_speed
+        && config.overhang_totally_speed         == other_config.overhang_totally_speed
         && config.slowdown_for_curled_perimeters == other_config.slowdown_for_curled_perimeters
         && config.gap_infill_speed.values.front() == other_config.gap_infill_speed.values.front()
         && config.filter_out_gap_fill.value == other_config.filter_out_gap_fill.value

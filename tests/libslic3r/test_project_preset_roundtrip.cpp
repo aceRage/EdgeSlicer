@@ -812,8 +812,8 @@ TEST_CASE("A project preset keeps the whole Overhang speed section", "[Preset][B
     const std::string H2S_OTHER    = "0.20mm Standard @BBL H2S";
     const std::string H2S_PLA      = "Bambu PLA Basic @BBL H2S";
     const std::string PROJ_H2S     = "0.16mm @H2S - Custom HQ";
-    const char       *fop_keys[]   = { "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "internal_bridge_speed" };
-    const FloatOrPercent fop_vals[] = { { 41, false }, { 32, false }, { 23, false }, { 14, false }, { 135, true } };
+    const char       *fop_keys[]   = { "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "overhang_totally_speed", "internal_bridge_speed" };
+    const FloatOrPercent fop_vals[] = { { 41, false }, { 32, false }, { 23, false }, { 14, false }, { 9, false }, { 135, true } };
 
     auto check_section = [&](const DynamicPrintConfig &cfg, const std::string &where) {
         INFO(where);
@@ -821,7 +821,7 @@ TEST_CASE("A project preset keeps the whole Overhang speed section", "[Preset][B
         CHECK(cfg.option<ConfigOptionPercent>("overhang_shadow_distance")->value == Approx(150.));
         REQUIRE(cfg.option<ConfigOptionFloats>("bridge_speed") != nullptr);
         CHECK(cfg.option<ConfigOptionFloats>("bridge_speed")->values.front() == Approx(31.));
-        for (size_t i = 0; i < 5; ++i) {
+        for (size_t i = 0; i < 6; ++i) {
             INFO(fop_keys[i]);
             const auto *opt = cfg.option<ConfigOptionFloatsOrPercents>(fop_keys[i]);
             REQUIRE(opt != nullptr);
@@ -840,7 +840,7 @@ TEST_CASE("A project preset keeps the whole Overhang speed section", "[Preset][B
     edited.set_key_value("overhang_shadow_speed_ratio", new ConfigOptionPercent(55.));
     edited.set_key_value("overhang_shadow_distance", new ConfigOptionPercent(150.));
     edited.option<ConfigOptionFloats>("bridge_speed")->values.front() = 31.;
-    for (size_t i = 0; i < 5; ++i)
+    for (size_t i = 0; i < 6; ++i)
         edited.option<ConfigOptionFloatsOrPercents>(fop_keys[i], true)->values.front() = fop_vals[i];
     bundle->prints.update_dirty();
     REQUIRE(bundle->prints.current_is_dirty());
