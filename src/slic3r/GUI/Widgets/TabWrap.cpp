@@ -30,7 +30,14 @@ TabWrap::TabWrap(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSi
     Bind(wxEVT_KEY_DOWN, &TabWrap::onKey, this);
     // Goes before StaticBox's own paint handler.
     Bind(wxEVT_PAINT, [this](wxPaintEvent &) {
+#ifdef __WXMSW__
+        // The buffer starts unfilled, and square boxes (drawn without StaticBox's own bitmap) leave gaps.
         wxBufferedPaintDC dc(this);
+        dc.SetBackground(wxBrush(GetBackgroundColour()));
+        dc.Clear();
+#else
+        wxPaintDC dc(this);
+#endif
         render(dc);
         drawTexts(dc);
     });
