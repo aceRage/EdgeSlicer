@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -17765,14 +17765,14 @@ msgstr ""
 "bırakıldı, bu yüzden Bambu Studio bunları basmayacak."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"Boyanmış gömmeler bu dosyada yer almaz. Dahil etmek için onları kalıcı yapın "
-"ve yeniden dışa aktarın."
+"Boyanmış gömmeler bu dosyada yer almaz. Dahil etmek için onları uygulayın ve "
+"yeniden dışa aktarın."
 
-msgid "Make permanent"
-msgstr "Kalıcı yap"
+msgid "Apply Inset"
+msgstr "Gömmeyi uygula"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Proje Bambu Studio için dışa aktarılamadı."
@@ -47147,8 +47147,8 @@ msgstr "dikiş"
 msgid "fuzzy skin"
 msgstr "pütürlü yüzey"
 
-msgid "There is no painted inset to make permanent."
-msgstr "Kalıcı yapılacak boyanmış gömme yok."
+msgid "There is no painted inset to apply."
+msgstr "Uygulanacak boyanmış gömme yok."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -47177,28 +47177,30 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr "Parçadan geriye bir şey kalmazdı."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr "Parça orada çok ince olduğu için ayarlanandan daha sığ gömmeler: %1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
-msgstr ""
-"%1% boyanmış alan, baskıda olduğu gibi cep almaz (%2%) ve boyasını kaybeder."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr "Gömme almayan ve boyasını kaybeden boyanmış alanlar: %1% (%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
-msgstr "Spiral vazo açıkken baskıda boyanmış gömmeler olmaz. Ağda olur."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr "Spiral vazo açıkken baskıda boyanmış gömmeler olmaz. Ağda vardır."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "Gömülen alanlardaki diğer boyama kaldırılır: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Gömülen alanlardaki diğer boyama kaldırıldı: %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"Cepler, baskıda olduğu gibi bu nesnenin diğer parçalarından da geçer. Onlar "
-"da oyulur."
+"Gömmeler, baskıda olduğu gibi nesnenin diğer parçalarından da geçer. Onlar "
+"da oyuldu."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "Oyulan bir parçanın metni veya SVG'si artık düzenlenemez."
@@ -57868,11 +57870,13 @@ msgstr "Bir yüzü kenarlarına kadar boyamak için tıklayın."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "Boyanmış gömmeleri ağa oyar; böylece dışa aktarılan dosyalarda ve başka "
 "programlarda da bulunurlar. Her biri tam ayarlanan derinliktedir, tam "
-"katmanlara yuvarlanmaz."
+"katmanlara yuvarlanmaz. Bundan sonra derinlik yalnızca geri alarak "
+"değiştirilebilir."
 
 msgid "Entering Inset"
 msgstr "Gömme aracına giriliyor"
@@ -58506,27 +58510,17 @@ msgstr ""
 "Parçalar tek bir katıda birleştirilemedi; çakışan katılar olarak tutuluyor, "
 "dilimleyiciler bunları birleştirir."
 
-msgid "Making the insets permanent"
-msgstr "Gömmeler kalıcı yapılıyor"
+msgid "Applying the insets"
+msgstr "Gömmeler uygulanıyor"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "Nesne bu arada değişti. Hiçbir şey kalıcı yapılmadı."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Nesne bu arada değişti. Hiçbir şey uygulanmadı."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "Şu anda başka bir proje açık. Hiçbir şey kalıcı yapılmadı."
+msgid "Another project is open now. Nothing was applied."
+msgstr "Şu anda başka bir proje açık. Hiçbir şey uygulanmadı."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"Boyanmış gömmeler, dışa aktarılan dosyalarda da ağın parçası olur. "
-"Derinlikleri artık değiştirilemez."
-
-msgid "Make insets permanent"
-msgstr "Gömmeleri kalıcı yap"
-
-msgid "Undo brings the painted insets back."
-msgstr "Geri al, boyanmış gömmeleri geri getirir."
+msgid "Undo brings everything back."
+msgstr "Geri al her şeyi geri getirir."
 
 msgid "An unexpected error occurred"
 msgstr "Beklenmeyen bir hata oluştu"
@@ -61177,6 +61171,73 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Boyanmış gömmeler bu dosyada yer almaz. Dahil etmek için onları kalıcı "
+#~ "yapın ve yeniden dışa aktarın."
+
+#~ msgid "Make permanent"
+#~ msgstr "Kalıcı yap"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Kalıcı yapılacak boyanmış gömme yok."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% boyanmış alan, baskıda olduğu gibi cep almaz (%2%) ve boyasını "
+#~ "kaybeder."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr "Spiral vazo açıkken baskıda boyanmış gömmeler olmaz. Ağda olur."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Gömülen alanlardaki diğer boyama kaldırılır: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Cepler, baskıda olduğu gibi bu nesnenin diğer parçalarından da geçer. "
+#~ "Onlar da oyulur."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Boyanmış gömmeleri ağa oyar; böylece dışa aktarılan dosyalarda ve başka "
+#~ "programlarda da bulunurlar. Her biri tam ayarlanan derinliktedir, tam "
+#~ "katmanlara yuvarlanmaz."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Gömmeler kalıcı yapılıyor"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Nesne bu arada değişti. Hiçbir şey kalıcı yapılmadı."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Şu anda başka bir proje açık. Hiçbir şey kalıcı yapılmadı."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Boyanmış gömmeler, dışa aktarılan dosyalarda da ağın parçası olur. "
+#~ "Derinlikleri artık değiştirilemez."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Gömmeleri kalıcı yap"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Geri al, boyanmış gömmeleri geri getirir."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Tutarlı katman süresi nesne sırasıyla yazdırırken kapalıdır."

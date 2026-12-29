@@ -87,7 +87,7 @@ bool GLGizmoInset::on_init()
     m_desc["remove_inset_caption"] = shift + _L("Left mouse button");
     m_desc["remove_inset"]         = _L("Remove inset");
     m_desc["remove_all"]                = _L("Erase all painting");
-    m_desc["permanent"]                 = _L("Make permanent");
+    m_desc["apply"]                     = _L("Apply Inset");
     m_desc["circle"]                    = _L("Circle");
     m_desc["sphere"]                    = _L("Sphere");
     m_desc["pointer"]                   = _L("Triangles");
@@ -863,16 +863,16 @@ void GLGizmoInset::on_render_input_window(float x, float y, float bottom_limit)
     }
 
     ImGui::SameLine();
-    const bool can_make = mo->is_inset_painted() && wxGetApp().plater()->get_ui_job_worker().is_idle();
-    m_imgui->disabled_begin(!can_make);
-    const bool make_clicked = m_imgui->button(m_desc.at("permanent"));
-    const bool make_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    const bool can_apply = mo->is_inset_painted() && wxGetApp().plater()->get_ui_job_worker().is_idle();
+    m_imgui->disabled_begin(!can_apply);
+    const bool apply_clicked = m_imgui->button(m_desc.at("apply"));
+    const bool apply_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
     m_imgui->disabled_end();
-    if (make_hovered)
+    if (apply_hovered)
         m_imgui->tooltip(_L("Cut the painted insets into the mesh, so exported files and other programs have them too. Each is exactly as deep "
-                            "as set, not rounded to whole layers."),
+                            "as set, not rounded to whole layers. The depth can no longer be changed after that, except by undo."),
                          max_tooltip_width);
-    if (make_clicked && can_make)
+    if (apply_clicked && can_apply)
         // The tool closes when the mesh changes, so not in the middle of its panel.
         wxGetApp().CallAfter([id = mo->id()]() {
             InsetPermanentJob::Request request;

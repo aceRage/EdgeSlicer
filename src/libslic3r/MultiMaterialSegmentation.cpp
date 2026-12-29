@@ -3721,10 +3721,12 @@ static void paint_sunk_lines(const PaintedInset::SunkColour &sunk, const size_t 
             const double length = unscale<double>(line.length());
             if (length <= 0.)
                 continue;
+            // The part is to the left of its outline.
+            const Vec2d along  = (line.b - line.a).cast<double>().normalized(), facing(along.y(), -along.x());
             const auto point_at = [&line](double t) { return Point(line.a + ((line.b - line.a).cast<double>() * t).cast<coord_t>()); };
             const auto colour_at = [&](double t) {
                 const Vec2d p = unscale(point_at(t));
-                const int   c = sunk.at(Vec3d(p.x(), p.y(), z));
+                const int   c = sunk.at(Vec3d(p.x(), p.y(), z), layer_idx, facing);
                 return c < int(num_colours) ? c : 0;
             };
             // Not right at the ends: those belong to the next line as much.

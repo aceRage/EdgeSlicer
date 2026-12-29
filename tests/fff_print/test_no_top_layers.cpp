@@ -620,7 +620,7 @@ TEST_CASE("No top layers: a pocket wins", "[NoTopLayers][PaintedInset]")
     }
 }
 
-TEST_CASE("No top layers: an inset made permanent prints as before", "[NoTopLayers][PaintedInset][PaintedInsetPermanent]")
+TEST_CASE("No top layers: an applied inset prints as before", "[NoTopLayers][PaintedInset][PaintedInsetPermanent]")
 {
     const auto prepare = [](Model &m) {
         nt_where(nt_part(m), nt_disc(8, 10, 6, 5.), &ModelVolume::inset_facets);
@@ -631,7 +631,7 @@ TEST_CASE("No top layers: an inset made permanent prints as before", "[NoTopLaye
     const auto     result = PaintedInset::make_permanent(*painted.model.objects.front(), painted.config);
     REQUIRE(result.ok());
     // The paint on what sinks goes, and that is said.
-    CHECK(std::any_of(result.differences.begin(), result.differences.end(), [](const std::string &text) { return text.find("no top layers") != std::string::npos; }));
+    CHECK(result.differences == std::vector<std::string>{ "Other painting on the sunk areas was removed: no top layers." });
     const NtSliced made(config, nt_block(), [&](Model &m) {
         prepare(m);
         PaintedInset::apply_permanent(*m.objects.front(), result);

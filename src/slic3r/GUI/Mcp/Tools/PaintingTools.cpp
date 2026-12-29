@@ -689,11 +689,11 @@ void register_painting_tools(CommandCatalog& catalog)
     get.group = "Objects";
     catalog.add(get);
 
-    NativeCommand permanent = change_tool(
-        "make_inset_permanent", L("Make inset permanent"), "Objects",
-        "Cuts the painted insets of an object (or of one `part`) into its mesh, as the Inset tool's Make permanent does, without asking. "
+    NativeCommand apply = change_tool(
+        "apply_inset", L("Apply Inset"), "Objects",
+        "Cuts the painted insets of an object (or of one `part`) into its mesh, as Apply Inset in the Inset tool does. "
         "Slices the object once and waits for it. One undo step restores mesh, painting and settings. Reply: made, differences (what "
-        "will not be as in the print of the painted object), warning (only when the cut mesh may touch itself), undo_label. Refused with the reason (cannot_make) when it cannot be done.",
+        "was lost, held back or is not as in the print; empty when all went as it should), warning (only when the cut mesh may touch itself), undo_label. Refused with the reason (cannot_make) when it cannot be done.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all painted parts when omitted."}}},
                        {"timeout_s", {{"type", "number"}, {"minimum", 1}, {"maximum", 600}, {"description", "Stop waiting after this long (default 120); it may still finish."}}}},
@@ -712,7 +712,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 if (args.contains("part"))
                     request.parts = {size_t(arg_int(args, "part", 0))};
                 if (std::none_of(target.parts.begin(), target.parts.end(), [](const ModelVolume* part) { return part->is_inset_painted(); }))
-                    fail("not_painted", "There is no painted inset to make permanent");
+                    fail("not_painted", "There is no painted inset to apply");
                 if (!make_insets_permanent(plater, request, [report](const InsetPermanentJob::Report& done) { *report = done; }))
                     fail("busy", "The app is busy with another task; try again");
                 return json(true);
@@ -737,7 +737,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 std::this_thread::sleep_for(std::chrono::milliseconds(150));
             }
         });
-    catalog.add(permanent);
+    catalog.add(apply);
 }
 
 }}} // namespace Slic3r::GUI::Mcp

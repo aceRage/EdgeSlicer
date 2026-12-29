@@ -27,6 +27,8 @@ namespace {
 constexpr double COLOUR_SPECK = 0.0025;
 // mm. How exact the outline of a layer is, and the paint in float.
 constexpr double FLOOR_TOL = 0.03, PAINT_TOL = 0.005;
+// mm. What is nearer to the painted face than this is that face itself.
+constexpr double HELD_BACK_LEAST = 0.02;
 // Painted faces that meet at less than this angle are a smooth surface: its floor has no gaps.
 const double SMOOTH_COS = std::cos(PI / 6.);
 
@@ -96,7 +98,8 @@ struct FloorPaint::Impl
     indexed_triangle_set                its;
     AABBTreeIndirect::Tree3f            tree;
     std::vector<Vec3d>                  normals;
-    std::vector<double>                 depths, slack;
+    std::vector<double>                 depths, slack, edge_wall;
+    std::vector<char>                   held_back;
     // Whether an edge is one of the painted area. Edge k is from corner k to the next.
     std::vector<std::array<bool, 3>>    open;
     std::map<int, std::set<double>>     depths_of; // by triangle of the part
@@ -122,7 +125,7 @@ FloorPaint::~FloorPaint()                                 = default;
 FloorPaint::FloorPaint(FloorPaint &&) noexcept            = default;
 FloorPaint &FloorPaint::operator=(FloorPaint &&) noexcept = default;
 
-void FloorPaint::add(const std::vector<SweepFace> &faces, const std::function<double(const SweepFace &)> &depth_of, double slack)
+void FloorPaint::add(const std::vector<SweepFace> &faces, const std::function<double(const SweepFace &)> &depth_of, double slack, bool held_back, double edge_wall)
 {
     const auto edge = [](const SweepFace &face, int k) {
         const int a = face.id[size_t(k)], b = face.id[size_t((k + 1) % 3)];
@@ -143,6 +146,8 @@ void FloorPaint::add(const std::vector<SweepFace> &faces, const std::function<do
         m->normals.push_back(face.normal);
         m->depths.push_back(depth);
         m->slack.push_back(slack);
+        m->held_back.push_back(held_back);
+        m->edge_wall.push_back(edge_wall);
         std::array<bool, 3> open;
         for (int k = 0; k < 3; ++k)
             open[size_t(k)] = shared[edge(face, k)] < 2;
@@ -192,7 +197,9 @@ FloorPaint::Spot FloorPaint::at(const Vec3d &point, const Vec3d *outward) const
     const Vec3d  way      = on.cast<double>() - point;
     const double distance = way.norm(), depth = s.depths[face];
     const double tol      = std::max(FLOOR_TOL, 0.05 * depth) + s.slack[face];
-    if (distance > depth + tol || distance < (outward != nullptr ? 0.4 : 0.6) * depth || distance <= 0.)
+    // A solid tells its floors from its walls by the way they face, so one that is held back can be at any depth.
+    const double least    = outward == nullptr ? 0.6 * depth : s.held_back[face] ? HELD_BACK_LEAST : 0.4 * depth;
+    if (distance > depth + tol || distance < least || distance <= 0.)
         return {};
     // Under the face itself, or in the gap between the ways two faces sink. Beyond the edge of the painted area is no floor.
     const double straight = way.dot(s.normals[face]) / distance;
@@ -216,6 +223,45 @@ FloorPaint::Spot FloorPaint::at(const Vec3d &point, const Vec3d *outward) const
         if (straight < 0.3)
             return {};
     }
+    return this->colour_on(on);
+}
+
+FloorPaint::Spot FloorPaint::at_held_back(const Vec3d &point, const Vec2d &facing) const
+{
+    const Impl &s = *m;
+    if (s.its.indices.empty() || s.pieces.indices.empty())
+        return {};
+    const auto nearest = [&s](const Vec3d &from, size_t &face, Vec3f &on) {
+        return AABBTreeIndirect::squared_distance_to_indexed_triangle_set(s.its.vertices, s.its.indices, s.tree, Vec3f(from.cast<float>()), face, on);
+    };
+    size_t face = 0;
+    Vec3f  on;
+    if (nearest(point, face, on) < 0.f || !s.held_back[face])
+        return {};
+    const Vec3d  way      = on.cast<double>() - point, &normal = s.normals[face];
+    const double distance = way.norm();
+    if (distance < HELD_BACK_LEAST || distance > s.depths[face] || way.dot(normal) < 0.9 * distance)
+        return {};
+    // The floor faces the way the surface does, the walls to the left and right do not.
+    const double flat = normal.head<2>().norm();
+    if (flat < 0.05 || facing.dot(normal.head<2>()) < 0.5 * flat)
+        return {};
+    // On a slope the wall at the upper edge does as well, or in an overhang that at the lower one. It stands under the end of the paint.
+    if (std::abs(normal.z()) > 0.05) {
+        const double margin = s.edge_wall[face] + 0.25;
+        const Vec2d  back   = normal.head<2>() * (-std::abs(normal.z()) / flat);
+        const Vec3d  probe  = on.cast<double>() + margin * Vec3d(back.x(), back.y(), normal.z() > 0. ? flat : -flat);
+        size_t       other  = 0;
+        Vec3f        there;
+        if (nearest(probe, other, there) > float(0.25 * margin * margin) || std::abs(s.depths[other] - s.depths[face]) > EPSILON)
+            return {};
+    }
+    return this->colour_on(on);
+}
+
+FloorPaint::Spot FloorPaint::colour_on(const Vec3f &on) const
+{
+    const Impl &s     = *m;
     size_t      piece = 0;
     Vec3f       hit;
     const float off = AABBTreeIndirect::squared_distance_to_indexed_triangle_set(s.pieces.vertices, s.pieces.indices, s.pieces_tree, on, piece, hit);
@@ -301,11 +347,17 @@ const indexed_triangle_set &SunkColour::slope_floors(size_t colour) const
     return it == m_slope_floors.end() ? none : it->second;
 }
 
-int SunkColour::at(const Vec3d &point) const
+int SunkColour::at(const Vec3d &point, size_t layer, const Vec2d &facing) const
 {
-    for (const FloorPaint &part : m_slopes)
-        if (const FloorPaint::Spot spot = part.at(point); spot.colour > 0)
+    for (const Slopes &part : m_slopes) {
+        const auto       cuts = part.held_back.find(layer);
+        FloorPaint::Spot spot = part.paint.at(point);
+        if (spot.colour == 0 && cuts != part.held_back.end())
+            spot = part.paint.at_held_back(point, facing);
+        // The far side of a thin part, or of a hollow in it, is near to the painted surface as well. The pocket does not end there.
+        if (spot.colour > 0 && (cuts == part.held_back.end() || cuts->second.distance_from_lines<false>(Vec2d(point.head<2>())) < FLOOR_TOL))
             return spot.colour;
+    }
     return 0;
 }
 
@@ -315,12 +367,14 @@ void SunkColour::fill_pockets(std::vector<std::vector<ExPolygons>> &colours) con
         std::vector<ExPolygons> &here = colours[i];
         if (m_cuts[i].empty() || std::all_of(here.begin(), here.end(), [](const ExPolygons &some) { return some.empty(); }))
             continue;
-        // The outlines were simplified on the way: no hair of another colour may stay along the floor.
+        // The outlines were simplified on the way: no hair of another colour may stay along the floor. Nor where the elephant foot
+        // compensation is still to take something off the far side, and the pocket then ends that much sooner.
+        const float more_by = scaled<float>(0.02 + (i < m_foot.size() ? m_foot[i] : 0.));
         Polygons claimed;
         for (size_t colour = 1; colour < here.size(); ++colour) {
             if (here[colour].empty())
                 continue;
-            ExPolygons more = intersection_ex(offset_ex(here[colour], scaled<float>(0.02)), m_cuts[i]);
+            ExPolygons more = intersection_ex(offset_ex(here[colour], more_by), m_cuts[i]);
             if (!more.empty() && !claimed.empty())
                 more = diff_ex(more, claimed);
             if (more.empty())
@@ -355,6 +409,9 @@ std::unique_ptr<SunkColour> SunkColour::find(const PrintObject &object, const Po
 {
     std::unique_ptr<SunkColour> out(new SunkColour());
     out->m_cuts  = std::move(cuts);
+    if (const PrintObjectConfig &config = object.config(); config.raft_layers.value == 0 && config.elefant_foot_compensation.value > 0.)
+        for (int i = 0; i < config.elefant_foot_compensation_layers.value; ++i)
+            out->m_foot.push_back(config.elefant_foot_compensation.value * (1. - double(i) / config.elefant_foot_compensation_layers.value));
     bool any     = false;
 
     std::map<size_t, ExPolygons> floors_by_layer;
@@ -411,11 +468,24 @@ std::unique_ptr<SunkColour> SunkColour::find(const PrintObject &object, const Po
         FloorPaint floor(*volume, trafo);
         for (const SlopePocket &pocket : pockets.slopes)
             if (pocket.volume == volume)
-                floor.add(pocket.faces, [&pocket](const SweepFace &face) { return pocket.depths[size_t(face.slot)]; });
+                floor.add(pocket.faces, [&pocket](const SweepFace &face) { return pocket.depths[size_t(face.slot)]; }, 0., pocket.held_back, pocket.edge_wall);
         any |= floor.finish();
         for (auto &[colour, some] : floor.floors())
             its_merge(out->m_slope_floors[colour], some);
-        out->m_slopes.push_back(std::move(floor));
+        std::map<size_t, Linesf> held_back;
+        for (const SlopePocket &pocket : pockets.slopes)
+            if (pocket.volume == volume && pocket.held_back)
+                for (const auto &entry : pocket.cuts)
+                    held_back[entry.first];
+        for (const SlopePocket &pocket : pockets.slopes)
+            if (pocket.volume == volume)
+                for (const auto &[layer, cut] : pocket.cuts)
+                    if (const auto it = held_back.find(layer); it != held_back.end())
+                        append(it->second, to_unscaled_linesf(cut));
+        Slopes slopes{ std::move(floor), {} };
+        for (auto &[layer, lines] : held_back)
+            slopes.held_back.emplace(layer, AABBTreeLines::LinesDistancer<Linef>(std::move(lines)));
+        out->m_slopes.push_back(std::move(slopes));
     }
     if (!any)
         return nullptr;

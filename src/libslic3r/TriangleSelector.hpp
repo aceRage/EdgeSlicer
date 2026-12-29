@@ -366,8 +366,11 @@ public:
     // can look at that facet's normal: repair / remesh paint carry, RepairPaint.hpp).
     // `halve_long`: a long thin triangle is halved across its longest edge instead of split into four like it. A border that crosses a
     // sliver then takes a few triangles; four at a time they get thinner and thinner, and thousands lie across it.
+    // `border_in`: whether a border of the painting runs through a triangle (mesh coords). Given, it alone tells whether a triangle whose
+    // samples agree is of one state. Samples miss the corner of a painted area that reaches in between them.
     void resample_facets(const std::function<SampledState(const Vec3f &, int)> &sampler, float edge_limit,
-                         const std::vector<bool> *skip = nullptr, bool halve_long = false);
+                         const std::vector<bool> *skip = nullptr, bool halve_long = false,
+                         const std::function<bool(const Vec3f &, const Vec3f &, const Vec3f &)> &border_in = {});
 
     // Select all triangles fully inside the circle, subdivide where needed.
     void select_patch(int                       facet_start,                   // facet of the original mesh (unsplit) that the hit point belongs to

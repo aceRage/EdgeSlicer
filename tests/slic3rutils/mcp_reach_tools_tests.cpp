@@ -530,12 +530,12 @@ TEST_CASE("painting tools are registered", "[Mcp][Painting]")
     CHECK_FALSE(check("clear_painting", R"({"object": 0})").empty());
     CHECK(check("get_painting", R"({"object": 0})").empty());
     CHECK_FALSE(check("get_painting", "{}").empty());
-    CHECK(tool("make_inset_permanent").listed);
-    CHECK_FALSE(tool("make_inset_permanent").read_only);
-    CHECK(tool("make_inset_permanent").guard == GuardClass::Mutate);
-    CHECK(check("make_inset_permanent", R"({"object": 0})").empty());
-    CHECK(check("make_inset_permanent", R"({"object": 0, "part": 1})").empty());
-    CHECK_FALSE(check("make_inset_permanent", "{}").empty());
+    CHECK(tool("apply_inset").listed);
+    CHECK_FALSE(tool("apply_inset").read_only);
+    CHECK(tool("apply_inset").guard == GuardClass::Mutate);
+    CHECK(check("apply_inset", R"({"object": 0})").empty());
+    CHECK(check("apply_inset", R"({"object": 0, "part": 1})").empty());
+    CHECK_FALSE(check("apply_inset", "{}").empty());
 }
 
 // Review fix (#1538 a, c): sizes, moves, turns, scale factors and copies have upper bounds; huge and infinite

@@ -1,8 +1,8 @@
 #ifndef slic3r_GUI_InsetPermanentJob_hpp_
 #define slic3r_GUI_InsetPermanentJob_hpp_
 
-// "Make permanent" of the Inset tool, the background half. The pockets are worked out on copies of the objects; finalize() asks the
-// user and changes the model in one undo step.
+// "Apply Inset" of the Inset tool, the background half. The pockets are worked out on copies of the objects; finalize() changes the
+// model in one undo step.
 
 #include "Job.hpp"
 
@@ -28,13 +28,13 @@ public:
     {
         std::vector<ObjectID> objects;
         std::vector<size_t>   parts;
-        // Ask and show nothing, only call `report`.
+        // Show nothing, only call `report`.
         bool                  quiet{ false };
     };
     struct Report
     {
         bool                     done{ false };
-        std::string              error; // empty when the user said no
+        std::string              error;
         int                      made{ 0 };
         std::vector<std::string> differences;
         std::string              warning; // to show after the cut

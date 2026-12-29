@@ -5202,7 +5202,7 @@ int CLI::run(int argc, char **argv)
                     model.delete_object(size_t(0));
                 }
             }
-        } else if (opt_key == "bake_fins" || opt_key == "make_insets_permanent") {
+        } else if (opt_key == "bake_fins" || opt_key == "apply_insets") {
             // Runs after orientation, below.
         } else if (opt_key == "repair") {
             // Models are repaired by default.
@@ -5303,12 +5303,12 @@ int CLI::run(int argc, char **argv)
             boost::nowide::cerr << "bake-fins: no object was baked (none has support fins, fin walls or brim fins on that fit)." << std::endl;
     }
 
-    // --make-insets-permanent: "Make permanent" of the Inset tool for every painted object, with the command's settings. The rest of
+    // --apply-insets: "Apply Inset" of the Inset tool for every painted object, with the command's settings. The rest of
     // the command, an export or a slice, then has the pockets in the mesh.
-    if (m_config.opt_bool("make_insets_permanent") && std::find(m_transforms.begin(), m_transforms.end(), "make_insets_permanent") != m_transforms.end()) {
+    if (m_config.opt_bool("apply_insets") && std::find(m_transforms.begin(), m_transforms.end(), "apply_insets") != m_transforms.end()) {
         DynamicPrintConfig inset_config = m_print_config;
         inset_config.apply(m_extra_config, true);
-        size_t made_permanent = 0;
+        size_t applied = 0;
         for (Model &model : m_models)
             for (ModelObject *object : model.objects) {
                 if (!PaintedInset::can_make_permanent(*object))
@@ -5320,20 +5320,20 @@ int CLI::run(int argc, char **argv)
                     result.error = e.what();
                 }
                 if (!result.ok()) {
-                    boost::nowide::cerr << "make-insets-permanent: " << object->name << ": " << result.error << std::endl;
+                    boost::nowide::cerr << "apply-insets: " << object->name << ": " << result.error << std::endl;
                     record_exit_reson(outfile_dir, CLI_SLICING_ERROR, 0, cli_errors[CLI_SLICING_ERROR], sliced_info);
                     flush_and_exit(CLI_SLICING_ERROR);
                 }
                 for (const std::string &difference : result.differences)
-                    boost::nowide::cout << "make-insets-permanent: " << object->name << ": " << difference << std::endl;
+                    boost::nowide::cout << "apply-insets: " << object->name << ": " << difference << std::endl;
                 if (!result.warning.empty())
-                    boost::nowide::cerr << "make-insets-permanent: " << object->name << ": " << result.warning << std::endl;
+                    boost::nowide::cerr << "apply-insets: " << object->name << ": " << result.warning << std::endl;
                 PaintedInset::apply_permanent(*object, result);
-                ++made_permanent;
-                BOOST_LOG_TRIVIAL(info) << "make_insets_permanent: " << object->name << ": " << result.made << " made";
+                ++applied;
+                BOOST_LOG_TRIVIAL(info) << "apply_insets: " << object->name << ": " << result.made << " made";
             }
-        if (made_permanent == 0)
-            boost::nowide::cerr << "make-insets-permanent: no object has a painted inset." << std::endl;
+        if (applied == 0)
+            boost::nowide::cerr << "apply-insets: no object has a painted inset." << std::endl;
     }
 
     bool is_seq_print_for_curr_plate = false;

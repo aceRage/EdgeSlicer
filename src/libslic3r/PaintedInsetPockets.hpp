@@ -2,7 +2,7 @@
 #define slic3r_PaintedInsetPockets_hpp_
 
 // EdgeSlicer, painted inset (tests/design_painted_inset.md): what PrintObject::make_painted_insets() cut, written down for
-// "Make permanent" (PaintedInsetPermanent.hpp). In the coordinates of the print object, before any compensation.
+// "Apply Inset" (PaintedInsetPermanent.hpp). In the coordinates of the print object, before any compensation.
 
 #include "ExPolygon.hpp"
 #include "PaintedInset.hpp"
@@ -44,6 +44,10 @@ struct SlopePocket
     std::vector<SweepFace>          tops;  // level tops of the stroke that have gone down already
     std::array<double, MAX_SLOTS + 1> depths{}; // mm by slot, as asked or as far as it could go
     std::map<size_t, ExPolygons>    cuts;  // by layer
+    // Somewhere less deep than that, to leave the part thick enough.
+    bool                            held_back{ false };
+    double                          edge_wall{ 0. }; // mm, what is kept along the edges of the paint where that is widest, if it is asked for
+    double                          wall{ 0. }; // mm, as most layers keep it along the edge of the part, if that is asked for
 };
 
 struct Pockets

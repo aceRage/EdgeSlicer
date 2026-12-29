@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -17710,14 +17710,14 @@ msgstr ""
 "je Bambu Studio nevytiskne."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"Malovaná zapuštění nejsou součástí tohoto souboru. Převeďte je natrvalo a "
-"exportujte znovu, aby v něm byla."
+"Malovaná zapuštění nejsou součástí tohoto souboru. Použijte je a exportujte "
+"znovu, aby v něm byla."
 
-msgid "Make permanent"
-msgstr "Převést natrvalo"
+msgid "Apply Inset"
+msgstr "Použít zapuštění"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Projekt se nepodařilo exportovat pro Bambu Studio."
@@ -46791,8 +46791,8 @@ msgstr "šev"
 msgid "fuzzy skin"
 msgstr "členitý povrch"
 
-msgid "There is no painted inset to make permanent."
-msgstr "Není tu žádné malované zapuštění, které by šlo převést natrvalo."
+msgid "There is no painted inset to apply."
+msgstr "Není tu žádné malované zapuštění, které by šlo použít."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -46822,30 +46822,33 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr "Z dílu by nic nezbylo."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Zapuštění mělčí, než je nastaveno, protože díl je tam příliš tenký: %1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
-"Namalované oblasti bez kapsy, stejně jako v tisku: %1% (%2%). Své malování "
-"ztratí."
+"Namalované oblasti, které nedostaly zapuštění a ztratily své malování: %1% "
+"(%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
-msgstr ""
-"Se zapnutou spirálovou vázou nemá tisk malovaná zapuštění. Síť je dostane."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr "Se zapnutou spirálovou vázou nemá tisk malovaná zapuštění. Síť je má."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "Ostatní malování na zapuštěných oblastech se odstraní: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Ostatní malování na zapuštěných oblastech bylo odstraněno: %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"Kapsy procházejí i jinými díly tohoto objektu, stejně jako v tisku. Vyříznou "
-"se i do nich."
+"Zapuštění procházejí i jinými díly objektu, stejně jako v tisku. Byly "
+"vyříznuty i do nich."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "Text nebo SVG vyříznutého dílu už nelze upravovat."
@@ -57438,11 +57441,12 @@ msgstr "Kliknutím na plochu ji namalujete až k jejím hranám."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "Vyřízne malovaná zapuštění do sítě, takže je mají i exportované soubory a "
 "jiné programy. Každé je přesně tak hluboké, jak je nastaveno, bez "
-"zaokrouhlení na celé vrstvy."
+"zaokrouhlení na celé vrstvy. Hloubku pak už nelze změnit, jen vrácením zpět."
 
 msgid "Entering Inset"
 msgstr "Vstup do Zapuštění"
@@ -58065,27 +58069,17 @@ msgstr ""
 "Kusy nebylo možné sloučit do jednoho tělesa; zůstávají jako překrývající se "
 "tělesa, která slicery sloučí."
 
-msgid "Making the insets permanent"
-msgstr "Zapuštění se převádějí natrvalo"
+msgid "Applying the insets"
+msgstr "Zapuštění se používají"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "Objekt se mezitím změnil. Nic nebylo převedeno natrvalo."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Objekt se mezitím změnil. Nic nebylo použito."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "Nyní je otevřený jiný projekt. Nic nebylo převedeno natrvalo."
+msgid "Another project is open now. Nothing was applied."
+msgstr "Nyní je otevřený jiný projekt. Nic nebylo použito."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"Malovaná zapuštění se stanou součástí sítě, i v exportovaných souborech. "
-"Jejich hloubku už nepůjde změnit."
-
-msgid "Make insets permanent"
-msgstr "Převést zapuštění natrvalo"
-
-msgid "Undo brings the painted insets back."
-msgstr "Zpět malovaná zapuštění vrátí."
+msgid "Undo brings everything back."
+msgstr "Krok zpět vše vrátí."
 
 msgid "An unexpected error occurred"
 msgstr "Došlo k neočekávané chybě"
@@ -60734,6 +60728,74 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Malovaná zapuštění nejsou součástí tohoto souboru. Převeďte je natrvalo a "
+#~ "exportujte znovu, aby v něm byla."
+
+#~ msgid "Make permanent"
+#~ msgstr "Převést natrvalo"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Není tu žádné malované zapuštění, které by šlo převést natrvalo."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "Namalované oblasti bez kapsy, stejně jako v tisku: %1% (%2%). Své "
+#~ "malování ztratí."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Se zapnutou spirálovou vázou nemá tisk malovaná zapuštění. Síť je dostane."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Ostatní malování na zapuštěných oblastech se odstraní: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Kapsy procházejí i jinými díly tohoto objektu, stejně jako v tisku. "
+#~ "Vyříznou se i do nich."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Vyřízne malovaná zapuštění do sítě, takže je mají i exportované soubory a "
+#~ "jiné programy. Každé je přesně tak hluboké, jak je nastaveno, bez "
+#~ "zaokrouhlení na celé vrstvy."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Zapuštění se převádějí natrvalo"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Objekt se mezitím změnil. Nic nebylo převedeno natrvalo."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Nyní je otevřený jiný projekt. Nic nebylo převedeno natrvalo."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Malovaná zapuštění se stanou součástí sítě, i v exportovaných souborech. "
+#~ "Jejich hloubku už nepůjde změnit."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Převést zapuštění natrvalo"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Zpět malovaná zapuštění vrátí."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Rovnoměrný čas vrstvy je při tisku po objektech vypnutý."

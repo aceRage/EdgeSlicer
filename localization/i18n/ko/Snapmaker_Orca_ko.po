@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 04:09-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -17346,14 +17346,14 @@ msgstr ""
 "되지 않습니다."
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
-"칠한 음각은 이 파일에 포함되지 않습니다. 포함하려면 영구 적용한 뒤 다시 내보"
-"내세요."
+"칠한 음각은 이 파일에 포함되지 않습니다. 포함하려면 적용한 뒤 다시 내보내세"
+"요."
 
-msgid "Make permanent"
-msgstr "영구 적용"
+msgid "Apply Inset"
+msgstr "음각 적용"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Bambu Studio용 프로젝트를 내보내지 못했습니다."
@@ -45544,8 +45544,8 @@ msgstr "재봉선"
 msgid "fuzzy skin"
 msgstr "퍼지 스킨"
 
-msgid "There is no painted inset to make permanent."
-msgstr "영구 적용할 칠한 음각이 없습니다."
+msgid "There is no painted inset to apply."
+msgstr "적용할 칠한 음각이 없습니다."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
@@ -45571,29 +45571,31 @@ msgstr "이 객체에는 칠한 음각을 만들 수 없습니다(%1%). 깊이�
 msgid "Nothing of the part would be left."
 msgstr "부품이 하나도 남지 않게 됩니다."
 
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr "부품이 너무 얇아 설정보다 얕은 음각: %1%."
+
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
-msgstr ""
-"칠한 영역 %1%개는 출력에서처럼 포켓이 생기지 않으며(%2%) 칠이 사라집니다."
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr "음각이 생기지 않고 칠이 사라진 영역: %1%(%2%)."
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
-"나선형 꽃병 모드가 켜져 있으면 출력에는 칠한 음각이 없습니다. 메시에는 들어갑"
-"니다."
+"나선형 꽃병 모드가 켜져 있으면 출력에는 칠한 음각이 없습니다. 메시에는 있습니"
+"다."
 
 #. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
-msgstr "들어간 영역의 다른 칠은 제거됩니다: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "들어간 영역의 다른 칠이 제거되었습니다: %1%."
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
 msgstr ""
-"포켓은 출력에서처럼 이 객체의 다른 부품도 지나갑니다. 그 부품들도 파냅니다."
+"음각은 출력에서처럼 객체의 다른 부품도 지나갑니다. 그 부품들도 파냈습니다."
 
 msgid "The text or SVG of a cut part can no longer be edited."
 msgstr "파낸 부품의 텍스트나 SVG는 더 이상 편집할 수 없습니다."
@@ -56026,10 +56028,12 @@ msgstr "면을 클릭하면 가장자리까지 칠합니다."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 "칠한 음각을 메시에 파내어 내보낸 파일과 다른 프로그램에서도 유지되게 합니다. "
-"각각 설정한 깊이 그대로이며 레이어 단위로 반올림하지 않습니다."
+"각각 설정한 깊이 그대로이며 레이어 단위로 반올림하지 않습니다. 적용한 뒤에는 "
+"실행 취소하지 않는 한 깊이를 바꿀 수 없습니다."
 
 msgid "Entering Inset"
 msgstr "음각 진입"
@@ -56641,27 +56645,17 @@ msgstr ""
 "조각들을 하나의 솔리드로 병합할 수 없어, 겹친 솔리드로 유지합니다. 슬라이서"
 "가 이를 병합합니다."
 
-msgid "Making the insets permanent"
-msgstr "음각을 영구 적용하는 중"
+msgid "Applying the insets"
+msgstr "음각을 적용하는 중"
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr "그사이 객체가 변경되었습니다. 아무것도 영구 적용되지 않았습니다."
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "그사이 객체가 변경되었습니다. 아무것도 적용되지 않았습니다."
 
-msgid "Another project is open now. Nothing was made permanent."
-msgstr "지금 다른 프로젝트가 열려 있습니다. 아무것도 영구 적용되지 않았습니다."
+msgid "Another project is open now. Nothing was applied."
+msgstr "지금 다른 프로젝트가 열려 있습니다. 아무것도 적용되지 않았습니다."
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
-msgstr ""
-"칠한 음각은 내보낸 파일에서도 메시의 일부가 됩니다. 깊이는 더 이상 바꿀 수 없"
-"습니다."
-
-msgid "Make insets permanent"
-msgstr "음각 영구 적용"
-
-msgid "Undo brings the painted insets back."
-msgstr "실행 취소하면 칠한 음각이 돌아옵니다."
+msgid "Undo brings everything back."
+msgstr "실행 취소하면 모두 돌아옵니다."
 
 msgid "An unexpected error occurred"
 msgstr "예기치 않은 오류가 발생했습니다"
@@ -59266,6 +59260,74 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "칠한 음각은 이 파일에 포함되지 않습니다. 포함하려면 영구 적용한 뒤 다시 내"
+#~ "보내세요."
+
+#~ msgid "Make permanent"
+#~ msgstr "영구 적용"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "영구 적용할 칠한 음각이 없습니다."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "칠한 영역 %1%개는 출력에서처럼 포켓이 생기지 않으며(%2%) 칠이 사라집니다."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "나선형 꽃병 모드가 켜져 있으면 출력에는 칠한 음각이 없습니다. 메시에는 들"
+#~ "어갑니다."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "들어간 영역의 다른 칠은 제거됩니다: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "포켓은 출력에서처럼 이 객체의 다른 부품도 지나갑니다. 그 부품들도 파냅니"
+#~ "다."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "칠한 음각을 메시에 파내어 내보낸 파일과 다른 프로그램에서도 유지되게 합니"
+#~ "다. 각각 설정한 깊이 그대로이며 레이어 단위로 반올림하지 않습니다."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "음각을 영구 적용하는 중"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "그사이 객체가 변경되었습니다. 아무것도 영구 적용되지 않았습니다."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr ""
+#~ "지금 다른 프로젝트가 열려 있습니다. 아무것도 영구 적용되지 않았습니다."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "칠한 음각은 내보낸 파일에서도 메시의 일부가 됩니다. 깊이는 더 이상 바꿀 "
+#~ "수 없습니다."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "음각 영구 적용"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "실행 취소하면 칠한 음각이 돌아옵니다."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "객체별 출력에서는 일정한 레이어 시간이 꺼집니다."
