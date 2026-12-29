@@ -258,7 +258,10 @@ public:
         SlicingObjectFilamentOverrides,
         // Painted insets (PaintedInset.hpp): painted areas left out or limited, and features switched off, one line per object.
         // Raised in posEstimateCurledExtrusions, after the check of the whole plate; appended, own id.
-        SlicingPaintedInsets
+        SlicingPaintedInsets,
+        // "No top layers" paint (NoTopLayers.hpp): painted areas that print solid all the same, and supports that stand on open ones, one
+        // line per object. Raised in posDetectOverhangsForLift, the last step of an object: it needs the infill and the supports. Own id.
+        SlicingNoTopLayers
     };
 
     typedef size_t TimeStamp;

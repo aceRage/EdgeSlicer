@@ -124,6 +124,7 @@ add_executable(${_TEST_NAME}_tests
 	test_repair_paint.cpp
 	test_inset_ghost.cpp
 	test_inset_paint.cpp
+	test_open_top_paint.cpp
 	test_cut_groove.cpp
 	test_cut.cpp
 	test_cut_mesh_caps.cpp

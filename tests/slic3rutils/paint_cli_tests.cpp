@@ -132,6 +132,29 @@ TEST_CASE("inspect_to_json lists the depth slots of inset paint", "[InspectPaint
     CHECK(painted[2]["state"] == json{{"state", "inset"}, {"slot", 4}});
 }
 
+TEST_CASE("inspect_to_json lists the no top layers paint", "[InspectPaint][OpenTopPaint]")
+{
+    std::vector<Model> models;
+    models.push_back(make_model("cube", make_cube(10., 10., 10.)));
+    ModelVolume     &volume = *models.front().objects.front()->volumes.front();
+    TriangleSelector selector(volume.mesh());
+    selector.set_facet(1, EnforcerBlockerType::OPEN_TOP);
+    selector.set_facet(2, EnforcerBlockerType::OPEN_TOP);
+    volume.open_top_facets.set(selector);
+
+    const json root   = dump_to_json(models, {"cube.3mf"});
+    const json states = root["objects"][0]["volumes"][0]["paints"]["open_top"]["states"];
+    REQUIRE(states.size() == 1);
+    CHECK(states[0]["state"] == "OPEN_TOP");
+    CHECK(states[0]["facets"] == 2);
+    CHECK(root["objects"][0]["volumes"][0]["paints"]["inset"]["empty"] == true);
+    CHECK(root["summary"]["painted_facets_total"] == 2);
+
+    const json painted = GUI::Mcp::painted_states_json(volume, GUI::Mcp::PaintKind::OpenTop, volume.open_top_facets.get_data(), Transform3d::Identity());
+    REQUIRE(painted.size() == 1);
+    CHECK(painted[0]["state"] == json{{"state", "open_top"}});
+}
+
 TEST_CASE("inspect_to_json reports empty for a mesh with no paint", "[InspectPaint]")
 {
     // An empty mesh: no vertices, no facets, and therefore no paint of any kind.
@@ -150,7 +173,7 @@ TEST_CASE("inspect_to_json reports empty for a mesh with no paint", "[InspectPai
     // true for all of them, so each layer short-circuits to the empty marker and
     // carries no "states" array at all.
     const json &paints = vol["paints"];
-    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin", "inset"}) {
+    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin", "inset", "open_top"}) {
         INFO("paint layer: " << layer);
         REQUIRE(paints.contains(layer));
         REQUIRE(paints[layer].contains("empty"));
@@ -175,7 +198,7 @@ TEST_CASE("inspect_to_json reports empty paint layers on an unpainted solid mesh
     REQUIRE(vol["painted_facets_total"].get<size_t>() == 0);
 
     const json &paints = vol["paints"];
-    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin", "inset"}) {
+    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin", "inset", "open_top"}) {
         INFO("paint layer: " << layer);
         REQUIRE(paints[layer]["empty"].get<bool>() == true);
     }

@@ -801,6 +801,8 @@ std::vector<std::string> paint_lost(const ModelVolume &volume)
         { &volume.supported_facets, _u8L("support") },
         { &volume.seam_facets, _u8L("seam") },
         { &volume.fuzzy_skin_facets, _u8L("fuzzy skin") },
+        // The floor of a pocket prints closed, so it stays closed.
+        { &volume.open_top_facets, _u8L("no top layers") },
     };
     if (std::all_of(kinds.begin(), kinds.end(), [](const auto &kind) { return kind.first->empty(); }))
         return out;

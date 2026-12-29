@@ -10,11 +10,16 @@
 // Level tops are sunk by whole layers, with straight walls and a level floor. Slopes and sides are sunk square to their surface:
 // each painted triangle is pushed into the part (PaintedInsetSweep.hpp). Paint on undersides is counted and left alone.
 
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "ExPolygon.hpp"
+
 namespace Slic3r {
 
+class PrintObject;
 class PrintObjectConfig;
 
 // What make_painted_insets() did to one object.
@@ -80,6 +85,16 @@ Depth  round_depth(double depth, const std::vector<double> &heights_down);
 
 // "0.4", "0.64": at most two decimals, for the texts people read.
 std::string mm_text(double mm);
+
+// A connected area with "No top layers" paint (NoTopLayers.hpp), which is read just as the inset paint is.
+struct PaintedTop
+{
+    int                          stroke{ 0 };  // areas whose paint touches, however they face
+    bool                         level{ false };
+    double                       area{ 0. };   // mm2, on the surface
+    std::map<size_t, ExPolygons> tops;         // level ones: where they are the top of a layer, smoothed
+};
+std::vector<PaintedTop> painted_open_tops(const PrintObject &object, const std::function<void()> &cancel);
 
 } // namespace PaintedInset
 } // namespace Slic3r

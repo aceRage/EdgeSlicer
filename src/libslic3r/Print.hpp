@@ -27,6 +27,7 @@
 #include "BrimSkirtReach.hpp"
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
+#include "NoTopLayers.hpp"
 #include "PaintedInset.hpp"
 #include "ResinWells.hpp"
 #include "AdaptiveLayerMerge.hpp"
@@ -992,6 +993,8 @@ public:
     // Painted insets: what the last slicing step made, and whether the paint asks for any (true for any paint until that step
     // has looked for specks).
     const PaintedInsetSummary &painted_insets() const { return m_painted_insets; }
+    // "No top layers" paint: what became of it, complete once the supports are made.
+    const NoTopLayersSummary  &no_top_layers() const { return m_no_top_layers; }
     bool                       has_painted_insets() const;
     void               set_curved_tops_clipped(bool clipped);
     const std::string &curved_tops_guard_inputs_used() const { return m_curved_tops_guard_inputs; }
@@ -1105,6 +1108,10 @@ private:
     void make_resin_wells();
     void warn_resin_wells();
     void solidify_resin_well_floors();
+    // "No top layers" paint (NoTopLayers.cpp). make: the masks of the layers, at the end of the slicing step. warn: the object's one line
+    // about it, in posDetectOverhangsForLift.
+    void make_open_tops();
+    void warn_no_top_layers();
 
     // Has any support (not counting the raft).
     void detect_surfaces_type();
@@ -1162,6 +1169,9 @@ private:
     PaintedInset::Pockets                  *m_inset_pockets { nullptr };
     // The floors of the painted insets, with the layer each is the top of. For make_resin_wells().
     std::vector<std::pair<size_t, ExPolygons>> m_painted_inset_floors;
+    NoTopLayersSummary                      m_no_top_layers;
+    // The level areas behind Layer::open_tops, one by one.
+    std::vector<NoTopLayers::Area>          m_open_top_areas;
     std::string                             m_curved_tops_guard_inputs;
     // BBS
     std::shared_ptr<TreeSupportData>        m_tree_support_preview_cache;

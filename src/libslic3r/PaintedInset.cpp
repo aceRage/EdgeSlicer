@@ -351,18 +351,19 @@ private:
     std::map<int, std::shared_ptr<const std::vector<TopFace>>>  m_tilted;
 };
 
-// The painted areas of the object, in its print coordinates.
-std::vector<Patch> collect_patches(const PrintObject &object, const std::function<void()> &cancel)
+// The painted areas of the object, in its print coordinates. `paint`: the layer of paint, with the states 1 to `slots_used`.
+std::vector<Patch> collect_patches(const PrintObject &object, const std::function<void()> &cancel,
+                                   FacetsAnnotation ModelVolume::*paint = &ModelVolume::inset_facets, int slots_used = MAX_SLOTS)
 {
     std::vector<Patch> out;
     int                first_id = 0; // of the corners of this volume
     for (const ModelVolume *volume : object.model_object()->volumes) {
-        if (!volume->is_model_part() || !volume->is_inset_painted() || volume->mesh().empty())
+        if (!volume->is_model_part() || (volume->*paint).empty() || volume->mesh().empty())
             continue;
         const Transform3d           trafo = object.trafo_centered() * volume->get_matrix();
         const indexed_triangle_set &its   = volume->mesh().its;
         TriangleSelector            selector(volume->mesh());
-        selector.deserialize(volume->inset_facets.get_data(), false);
+        selector.deserialize((volume->*paint).get_data(), false);
         PaintedSurface              surface(its, trafo);
         // The triangles of each slot. Their corners are numbered alike, so paint of two slots that touches shares them.
         struct Painted
@@ -372,9 +373,9 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
             std::vector<int>     source;
         };
         std::vector<Painted> slots;
-        for (int slot = 1; slot <= MAX_SLOTS; ++slot) {
+        for (int slot = 1; slot <= slots_used; ++slot) {
             cancel();
-            if (!volume->inset_facets.has_facets(*volume, EnforcerBlockerType(slot)))
+            if (!(volume->*paint).has_facets(*volume, EnforcerBlockerType(slot)))
                 continue;
             Painted some{ slot, {}, {} };
             some.its = selector.get_facets_strict(EnforcerBlockerType(slot), &some.source);
@@ -2129,6 +2130,23 @@ void Cutter::write_layers()
 }
 
 } // namespace
+
+std::vector<PaintedTop> painted_open_tops(const PrintObject &object, const std::function<void()> &cancel)
+{
+    const std::vector<float> slice_z = zs_from_layers(object.layers());
+    std::vector<PaintedTop>  out;
+    // Its other states are kept for a number of layers.
+    for (const Patch &patch : collect_patches(object, cancel, &ModelVolume::open_top_facets, 1)) {
+        out.push_back({ patch.stroke, patch.facing == Facing::Level, patch.area, {} });
+        if (patch.facing != Facing::Level)
+            continue;
+        for (const auto &[i, painted] : tops_by_layer(patch, slice_z))
+            if (ExPolygons area = smoothed(painted); !area.empty())
+                out.back().tops.emplace(i, std::move(area));
+    }
+    return out;
+}
+
 } // namespace PaintedInset
 
 bool PrintObject::has_painted_insets() const

@@ -8102,6 +8102,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                     for (PrintObjectStep step : { posPerimeters, posPrepareInfill, posInfill, posIroning, posContouring, posSupportMaterial,
                                                   posSimplifyPath, posSimplifyInfill, posSimplifySupportPath })
                         obj->invalidate_step_from_worker(step);
+            for (PrintObject *obj : m_objects)
+                // Its line about the "No top layers" paint is counted from the infill and the supports.
+                if (obj->model_object()->is_open_top_painted() && ! obj->is_step_done(posPrepareInfill))
+                    obj->invalidate_step_from_worker(posDetectOverhangsForLift);
         }
 
         auto needs_slicing = [&need_slicing_objects](PrintObject *obj) { return need_slicing_objects.count(obj) != 0; };
@@ -8238,8 +8242,15 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 obj->detect_overhangs_for_lift();
                 hook_after(obj, was_done, posDetectOverhangsForLift, SlicingPipelineStepPlugin::posDetectOverhangsForLift);
             }, [](PrintObject *obj) {
-                if (obj->set_started(posDetectOverhangsForLift))
+                if (obj->set_started(posDetectOverhangsForLift)) {
+                    // Counted on the object whose layers this one shares.
+                    if (const PrintObject *src = obj->get_shared_object()) {
+                        obj->m_no_top_layers = src->m_no_top_layers;
+                        obj->m_open_top_areas.clear();
+                    }
+                    obj->warn_no_top_layers();
                     obj->set_done(posDetectOverhangsForLift);
+                }
             });
     }
     else {

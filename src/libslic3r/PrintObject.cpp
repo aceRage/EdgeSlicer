@@ -1178,6 +1178,7 @@ void PrintObject::detect_overhangs_for_lift()
                 }
             });
 
+        this->warn_no_top_layers();
         this->set_done(posDetectOverhangsForLift);
     }
 }
@@ -2699,6 +2700,9 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
         if (m_config.curved_tops_enabled.value)
             invalidated |= this->invalidate_step(m_curved_tops_clipped ? posPerimeters : posContouring);
     }
+    // The line about the "No top layers" paint is counted from the infill and the supports.
+    if ((step == posSlice || step == posPerimeters || step == posPrepareInfill || step == posSupportMaterial) && m_model_object->is_open_top_painted())
+        invalidated |= Inherited::invalidate_step(posDetectOverhangsForLift);
 
     // Wipe tower depends on the ordering of extruders, which in turn depends on everything.
     // It also decides about what the flush_into_infill / wipe_into_object / flush_into_support features will do,
@@ -3049,6 +3053,9 @@ void PrintObject::detect_surfaces_type()
     // bottom is printed as at an object-wide 0 mm gap - a plain bottom, not a bridge. Empty otherwise.
     const std::vector<Polygons>  zero_gap_bottoms         = this->support_group_zero_gap_bottom_areas();
 
+    for (Layer *layer : m_layers)
+        layer->open_tops_made.clear();
+
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         // Ultra (over-support surfaces, Stage 5): per PART, i.e. per region. A part whose config
         // carries over_support_surfaces gets its own PrintRegion, so its bottoms are reclassified
@@ -3340,6 +3347,13 @@ void PrintObject::detect_surfaces_type()
                         ExPolygons new_top = diff_ex(union_ex(T, grown), to_expolygons(bottom));
                         top.clear();
                         surfaces_append(top, std::move(new_top), stTop);
+                    }
+
+                    // "No top layers" paint: no top surface there, so nothing that is made for one.
+                    if (! layer->open_tops.empty() && ! top.empty()) {
+                        ExPolygons kept = layer->without_open_tops(union_ex(to_expolygons(top)), float(layerm->flow(frTopSolidInfill).scaled_width()), offset);
+                        top.clear();
+                        surfaces_append(top, std::move(kept), stTop);
                     }
 
         #ifdef SLIC3R_DEBUG_SLICE_PROCESSING

@@ -122,6 +122,7 @@ add_executable(${_TEST_NAME}_tests
 	test_perimeters.cpp
 	test_first_layer_infill_first.cpp
 	test_resin_wells.cpp
+	test_no_top_layers.cpp
 	test_painted_inset.cpp
 	test_counterbore_bridging.cpp
 	test_extra_perimeters.cpp
