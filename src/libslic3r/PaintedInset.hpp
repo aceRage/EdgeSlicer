@@ -60,6 +60,7 @@ constexpr double UNDERSIDE_NORMAL_Z = -0.70710678;
 // A connected painted area of one part (PaintedInset.cpp).
 struct Patch;
 struct Pockets;
+class SunkColour;
 
 // The setting with the depth of a slot: "inset_depth", "inset_depth_2" and so on.
 const char *depth_key(int slot);

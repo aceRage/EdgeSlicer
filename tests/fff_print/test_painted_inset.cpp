@@ -2,6 +2,8 @@
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/Airbrush/AirbrushBake.hpp"
+#include "libslic3r/Airbrush/AirbrushField.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -9,12 +11,14 @@
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/MeshBoolean.hpp"
+#include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintedInset.hpp"
 #include "libslic3r/PaintedInsetGhost.hpp"
 #include "libslic3r/PaintedInsetPermanent.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/ResinWells.hpp"
 #include "libslic3r/Surface.hpp"
 #include "libslic3r/Tesselate.hpp"
@@ -1010,7 +1014,7 @@ TEST_CASE("Painted inset: resin wells see a pocket as a recess of the model", "[
 
 TEST_CASE("Painted inset: colour and fuzzy skin on the same area", "[PaintedInset]")
 {
-    SECTION("colour: walls and floor print in what the layers had there")
+    SECTION("colour: the floor has that of the painted surface, however deep")
     {
         const bool deep   = GENERATE(false, true);
         auto       config = pi_config(deep ? 1.6 : 0.4);
@@ -1031,15 +1035,13 @@ TEST_CASE("Painted inset: colour and fuzzy skin on the same area", "[PaintedInse
         const int        layers = deep ? 8 : 2;
         const ExPolygons inner  = offset_ex(pi_missing(s, 14), -scaled<float>(0.5));
         REQUIRE_FALSE(inner.empty());
-        // The painted colour reaches as deep as the top shell: four layers here. A floor within that has the colour,
-        // a deeper one the part's own filament.
         const Layer &floor    = s.layer(14 - layers);
         double       coloured = 0.;
         for (const LayerRegion *region : floor.regions())
             if (region->region().config().wall_filament.value == 2)
                 coloured += pi_mm2(intersection_ex(to_expolygons(region->slices.surfaces), inner));
         CAPTURE(deep, coloured, pi_mm2(inner));
-        CHECK_THAT(coloured, Catch::WithinAbs(deep ? 0. : pi_mm2(inner), 1.));
+        CHECK_THAT(coloured, Catch::WithinAbs(pi_mm2(inner), 0.5));
     }
     SECTION("fuzzy skin: only where the setting or the paint asks for the walls inside")
     {
@@ -1549,17 +1551,18 @@ TEST_CASE("Painted inset: a slope with the wall at its edge is as deep as asked"
     }
 }
 
-TEST_CASE("Painted inset: what the edge wall alone closes off", "[.][PaintedInsetShut]")
+TEST_CASE("Painted inset: what the edge wall alone closes off is told", "[PaintedInset][PaintedInsetSlope]")
 {
-    for (double degrees : {15., 30., 45., 60.})
-        for (double depth : {0.6, 1.2, 2.4})
-            for (double up : {1.5, 3., 20.}) {
-                PiPair pair(pi_config(depth, true), {pi_wedge(degrees)}, [&](Model &m) {
-                    const double run = 8. / std::tan(degrees * PI / 180.);
-                    pi_sample(*m.objects.front()->volumes.front(), [&](const Vec3d &q) { return q.z() > 4.01 && q.z() < std::min(11.99, 4. + up) && q.x() < run - 0.01 && q.y() > 0.01 && q.y() < 19.99; }, 0.1f, 0.5f);
-                });
-                WARN(degrees << " " << depth << " " << up << ": " << pair.notice());
-            }
+    // A strip along the lower edge of a slope. A low one is nearly all wall.
+    const double up = GENERATE(1.5, 20.);
+    CAPTURE(up);
+    PiPair pair(pi_config(0.6, true), {pi_wedge(45.)}, [up](Model &m) {
+        pi_sample(*m.objects.front()->volumes.front(), [up](const Vec3d &q) { return q.z() > 4.01 && q.z() < std::min(11.99, 4. + up) && q.x() < 7.99 && q.y() > 0.01 && q.y() < 19.99; }, 0.1f, 0.5f);
+    });
+    if (up < 2.)
+        CHECK_THAT(pair.notice(), Catch::Contains("1 cut only where the part is thick enough"));
+    else
+        CHECK(pair.notice().empty());
 }
 
 TEST_CASE("Painted inset: a disc on a side is a pocket of its depth", "[PaintedInset][PaintedInsetSlope]")
@@ -3095,6 +3098,261 @@ TEST_CASE("Painted inset: which filament floors and walls print in", "[.][Painte
             }
 }
 
+namespace {
+
+// The painted spot of 3 mm around the middle is sunk; `colour` gives the filament around it.
+std::function<void(Model &)> pi_sunk_spot(const PiSpot &spot, const std::function<int(double, double)> &colour, const std::function<int(double, double)> &slot = {})
+{
+    return [&spot, colour, slot](Model &m) {
+        ModelVolume &volume = *m.objects.front()->volumes.front();
+        spot.paint(volume, &ModelVolume::inset_facets, [slot](double a, double b) { return std::hypot(a, b) >= 3. ? 0 : slot ? slot(a, b) : 1; });
+        if (colour)
+            spot.paint(volume, &ModelVolume::mmu_segmentation_facets, colour);
+    };
+}
+
+DynamicPrintConfig pi_three_filaments(double depth, bool edge_wall = false)
+{
+    auto config = pi_two_filaments(depth, edge_wall);
+    config.set_num_extruders(3);
+    config.set_num_filaments(3);
+    config.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4,0.4"}, {"filament_diameter", "1.75,1.75,1.75"}, {"filament_colour", "#FF0000;#00FF00;#0000FF"}});
+    return config;
+}
+
+const std::function<int(double, double)> pi_as_large = [](double a, double b) { return std::hypot(a, b) < 3. ? 2 : 0; };
+
+// Both have the same outline on every layer.
+void pi_check_same_outline(const PiSliced &a, const PiSliced &b)
+{
+    REQUIRE(a.count() == b.count());
+    for (int i = 0; i < a.count(); ++i) {
+        CAPTURE(i);
+        CHECK(pi_mm2(opening_ex(xor_ex(pi_outline(a.layer(i)), pi_outline(b.layer(i))), scaled<float>(0.005))) < 0.01);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Painted inset colour: the floor prints in what is painted above it", "[PaintedInset][PaintedInsetColour]")
+{
+    const std::vector<PiSpot> spots   = pi_spots();
+    const PiSpot             &spot    = spots[size_t(GENERATE(0, 1, 2))];
+    const double              depth   = GENERATE(0.4, 1., 2.);
+    const bool                bounded = GENERATE(false, true);
+    CAPTURE(spot.name, depth, bounded);
+    auto config = pi_two_filaments(depth);
+    if (bounded)
+        config.set_deserialize_strict({{"paint_depth_mode", "millimeters"}, {"paint_depth_mm", "1"}});
+    PiSliced s(config, {spot.mesh}, pi_sunk_spot(spot, pi_as_large));
+    s.process();
+    for (const auto &[a, b] : {std::pair(0.3, 0.2), std::pair(-1.5, 1.), std::pair(1.2, -1.4)}) {
+        CAPTURE(a, b);
+        // The pocket is there, and its floor painted.
+        CHECK(pi_filament_at(s, spot.at(a, b, depth - 0.15)) == 0);
+        for (double below : {0.15, 0.3, 0.45, 0.6}) {
+            CAPTURE(below);
+            CHECK(pi_filament_at(s, spot.at(a, b, depth + below)) == 2);
+        }
+    }
+    if (bounded)
+        CHECK(pi_filament_at(s, spot.at(0.3, 0.2, depth + 1.6)) == 1);
+    // The walls keep the filament of the part.
+    for (double turn = 0.1; turn < 6.; turn += 0.5)
+        for (double deep = 0.1; deep < depth; deep += 0.2) {
+            CAPTURE(turn, deep);
+            CHECK(pi_filament_at(s, spot.at(3.15 * std::cos(turn), 3.15 * std::sin(turn), deep)) == 1);
+        }
+    // The pocket itself is the one without colour.
+    PiSliced bare(config, {spot.mesh}, pi_sunk_spot(spot, {}));
+    bare.process();
+    pi_check_same_outline(s, bare);
+    CHECK(s.object().painted_insets().made == 1);
+    CHECK(pi_notice(s.object()).empty());
+}
+
+TEST_CASE("Painted inset colour: a border goes straight down", "[PaintedInset][PaintedInsetColour]")
+{
+    const std::vector<PiSpot> spots = pi_spots();
+    const PiSpot             &spot  = spots[size_t(GENERATE(0, 1, 2))];
+    // Two depths as well, across the border.
+    const bool   two   = GENERATE(false, true);
+    const double depth = 1.;
+    CAPTURE(spot.name, two);
+    auto config = pi_three_filaments(depth);
+    config.set_key_value("inset_depth_2", new ConfigOptionFloat(1.6));
+    PiSliced s(config, {spot.mesh}, pi_sunk_spot(spot, [](double a, double b) { return std::hypot(a, b) >= 4. ? 0 : a < 0.5 ? 2 : 3; },
+                                                 two ? std::function<int(double, double)>([](double, double b) { return b < 0. ? 1 : 2; }) : nullptr));
+    s.process();
+    for (double b : {-1.5, -0.7, 0.7, 1.5})
+        for (double a : {-1.5, 0.3, 0.7, 1.8}) {
+            const double deep = two && b > 0. ? 1.6 : depth;
+            CAPTURE(a, b, deep);
+            CHECK(pi_filament_at(s, spot.at(a, b, deep - 0.15)) == 0);
+            CHECK(pi_filament_at(s, spot.at(a, b, deep + 0.15)) == (a < 0.5 ? 2 : 3));
+            CHECK(pi_filament_at(s, spot.at(a, b, deep + 0.35)) == (a < 0.5 ? 2 : 3));
+        }
+}
+
+TEST_CASE("Painted inset colour: a floor is printed like the painted surface", "[PaintedInset][PaintedInsetColour]")
+{
+    // The same spot, sunk by 1 mm, and on a part that is 1 mm lower.
+    const std::string with = GENERATE("nothing", "bounded", "shells", "surface", "mixed", "gradient", "classic");
+    CAPTURE(with);
+    auto config = pi_three_filaments(1.);
+    int  state  = 2;
+    if (with == "bounded")
+        config.set_deserialize_strict({{"paint_depth_mode", "walls"}});
+    else if (with == "shells")
+        config.set_deserialize_strict({{"interface_shells", 1}});
+    else if (with == "surface")
+        config.set_deserialize_strict({{"top_surface_filament", 3}});
+    else if (with == "classic")
+        config.set_deserialize_strict({{"wall_generator", "classic"}});
+    else if (with != "nothing") {
+        MixedFilamentManager mgr;
+        mgr.add_custom_filament(2, 3, 50, {"#FF0000", "#00FF00", "#0000FF"});
+        mgr.mixed_filaments().back().gradient_enabled = with == "gradient";
+        config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+        state = 4;
+    }
+    const auto spot = [state](double top) {
+        return [state, top](Model &m) { pi_disc(*m.objects.front()->volumes.front(), Vec3d(15, 10, top), 6.f, &ModelVolume::mmu_segmentation_facets, EnforcerBlockerType(state)); };
+    };
+    PiSliced low(config, {pi_box(0, 0, 0, 30, 20, 5)}, spot(5.));
+    PiSliced sunk(config, {pi_box(0, 0, 0, 30, 20, 6)}, [&spot](Model &m) {
+        spot(6.)(m);
+        pi_disc(*m.objects.front()->volumes.front(), Vec3d(15, 10, 6), 6.f);
+    });
+    low.process();
+    sunk.process();
+    REQUIRE(low.count() == 25);
+    REQUIRE(sunk.count() == 30);
+    const auto what = [](const PiSliced &s, int i, const Vec2d &p) {
+        const Point at = Point::new_scale(p.x(), p.y()) - s.object().center_offset();
+        std::string out;
+        for (const LayerRegion *region : s.layer(i).regions())
+            for (const Surface &surface : region->slices.surfaces)
+                if (surface.expolygon.contains(at)) {
+                    const PrintRegionConfig &c = region->region().config();
+                    out += std::to_string(c.wall_filament.value) + " " + std::to_string(c.solid_infill_filament.value) + " " + std::to_string(c.sparse_infill_filament.value) + " " +
+                           std::to_string(c.top_surface_filament.value) + " " + std::to_string(int(surface.surface_type)) + "; ";
+                }
+        return out;
+    };
+    bool any = false;
+    for (int i = 0; i < 25; ++i)
+        for (const Vec2d &p : {Vec2d(15.3, 10.2), Vec2d(11.5, 12.), Vec2d(18., 7.), Vec2d(15., 4.7)}) {
+            CAPTURE(i, p.x(), p.y());
+            CHECK(what(sunk, i, p) == what(low, i, p));
+            any |= what(low, i, p).find(std::to_string(state)) == 0;
+        }
+    CHECK(any);
+}
+
+TEST_CASE("Painted inset colour: only where it lies on what sinks", "[PaintedInset][PaintedInsetColour]")
+{
+    // Colour elsewhere on the part, right beside the pocket, leaves the layers as they were: what is painted goes as far as without
+    // the pocket, and the pocket takes its part of it.
+    const std::vector<PiSpot> spots = pi_spots();
+    const PiSpot             &spot  = spots[size_t(GENERATE(0, 1, 2))];
+    CAPTURE(spot.name);
+    const auto beside = [](double a, double b) { return std::hypot(a, b) > 3.05 && std::hypot(a, b) < 4.5 ? 2 : 0; };
+    PiSliced   sunk(pi_two_filaments(1.), {spot.mesh}, pi_sunk_spot(spot, beside));
+    PiSliced   plain(pi_two_filaments(1.), {spot.mesh}, [&](Model &m) { spot.paint(*m.objects.front()->volumes.front(), &ModelVolume::mmu_segmentation_facets, beside); });
+    sunk.process();
+    plain.process();
+    REQUIRE(sunk.count() == plain.count());
+    for (int i = 0; i < sunk.count(); ++i)
+        for (int filament : {1, 2}) {
+            CAPTURE(i, filament);
+            const auto of = [filament, i](const PiSliced &s) {
+                ExPolygons out;
+                for (const LayerRegion *region : s.layer(i).regions())
+                    if (region->region().config().wall_filament.value == filament)
+                        append(out, to_expolygons(region->slices.surfaces));
+                return union_ex(out);
+            };
+            CHECK(pi_mm2(opening_ex(xor_ex(of(sunk), intersection_ex(of(plain), pi_outline(sunk.layer(i)))), scaled<float>(0.01))) < 0.01);
+        }
+}
+
+TEST_CASE("Painted inset colour: a curved surface", "[PaintedInset][PaintedInsetColour]")
+{
+    // A round spot on the shoulder of a ball of 12 mm.
+    const Vec3d  middle = Vec3d(0., -1., 0.6).normalized();
+    const double depth  = GENERATE(0.6, 1.2);
+    CAPTURE(depth);
+    TriangleMesh ball = make_sphere(12., PI / 45.);
+    ball.translate(0.f, 0.f, 12.f);
+    const auto on = [&middle](const Vec3d &p) { return (p - Vec3d(0., 0., 12.)).normalized().dot(middle); };
+    PiSliced   s(pi_two_filaments(depth), {ball}, [&](Model &m) {
+        ModelVolume &volume = *m.objects.front()->volumes.front();
+        pi_sample(volume, [&](const Vec3d &p) { return on(p) > std::cos(0.45); }, 0.05f, 0.3f);
+        volume.mmu_segmentation_facets.set_data(TriangleSelector::TriangleSplittingData(volume.inset_facets.get_data()));
+        TriangleSelector          selector(volume.mesh(), 0.05f);
+        const Transform3d         to_object = volume.get_matrix();
+        selector.resample([&](const Vec3f &local) {
+            TriangleSelector::SampledState out;
+            out.leaf_area = 0.3f;
+            out.state     = EnforcerBlockerType(on(to_object * local.cast<double>()) > std::cos(0.45) ? 2 : 0);
+            return out;
+        }, 0.05f);
+        volume.mmu_segmentation_facets.set(selector);
+    });
+    s.process();
+    int floor = 0, painted = 0;
+    const Vec3d side = Vec3d::UnitX(), up = middle.cross(side);
+    for (double turn = 0.; turn < 6.2; turn += 0.2)
+        for (double away : {0.05, 0.15, 0.25, 0.35}) {
+            const Vec3d dir = std::cos(away) * middle + std::sin(away) * (std::cos(turn) * side + std::sin(turn) * up);
+            const Vec3d at  = Vec3d(0., 0., 12.) + (12. - depth - 0.25) * dir;
+            CAPTURE(turn, away);
+            CHECK(pi_filament_at(s, Vec3d(0., 0., 12.) + (12. - depth + 0.25) * dir) == 0);
+            ++floor;
+            painted += pi_filament_at(s, at) == 2 ? 1 : 0;
+        }
+    CAPTURE(floor, painted);
+    CHECK(painted == floor);
+}
+
+TEST_CASE("Painted inset colour: a sealed pocket and its floor", "[PaintedInset][PaintedInsetColour][ResinWells]")
+{
+    auto config = pi_two_filaments(1.);
+    config.set_deserialize_strict({{"resin_well_mode", "seal"}});
+    const auto spots = pi_spots();
+    PiSliced   bare(config, {spots[0].mesh}, pi_sunk_spot(spots[0], {}));
+    PiSliced   s(config, {spots[0].mesh}, pi_sunk_spot(spots[0], pi_as_large));
+    bare.process();
+    s.process();
+    CHECK(s.object().resin_wells().made == bare.object().resin_wells().made);
+    CHECK(s.object().resin_wells().made == 1);
+    pi_check_same_outline(s, bare);
+    CHECK(pi_filament_at(s, spots[0].at(0.3, 0.2, 1.15)) == 2);
+    CHECK(pi_filament_at(s, spots[0].at(3.2, 0.2, 0.5)) == 1);
+}
+
+TEST_CASE("Painted inset colour: the prime tower knows the colour of the floor", "[PaintedInset][PaintedInsetColour]")
+{
+    auto config = pi_two_filaments(2.);
+    config.set_deserialize_strict({{"enable_prime_tower", 1}, {"prime_tower_width", 30}, {"wipe_tower_x", 10}, {"wipe_tower_y", 10}});
+    const auto spots = pi_spots();
+    PiSliced   s(config, {spots[0].mesh}, pi_sunk_spot(spots[0], pi_as_large));
+    s.process();
+    // The top is at 6 mm and only the pocket is painted: four layers under its floor at 4 mm have the second filament, no other one.
+    int seen = 0;
+    for (const LayerTools &tools : s.print.get_tool_ordering()) {
+        const bool second = std::find(tools.extruders.begin(), tools.extruders.end(), 1u) != tools.extruders.end();
+        const bool floor  = tools.print_z > 3.3 && tools.print_z < 4.1;
+        CAPTURE(tools.print_z);
+        if (tools.print_z > 0.3 && !tools.extruders.empty()) {
+            CHECK(second == floor);
+            seen += second ? 1 : 0;
+        }
+    }
+    CHECK(seen == 4);
+}
+
 // ---- Make permanent: the pockets cut into the mesh.
 
 namespace {
@@ -3547,9 +3805,87 @@ TEST_CASE("Painted inset, permanent: the other painting stays", "[PaintedInset][
     for (size_t k = 0; k < kinds.size(); ++k) {
         CAPTURE(k);
         CHECK_THAT(area(v.*kinds[k], EnforcerBlockerType(2)), Catch::WithinRel(20. * 6., 0.01));
-        // On the top only the rim is left of it.
-        CHECK_THAT(area(v.*kinds[k], EnforcerBlockerType(1)), Catch::WithinAbs(on_top ? 600. - (30. - 2. * rim) * (20. - 2. * rim) : 0., 1.));
+        // On the top only the rim is left of it, but the colour goes down with the floor.
+        const double left = kinds[k] == &ModelVolume::mmu_segmentation_facets ? 600. : 600. - (30. - 2. * rim) * (20. - 2. * rim);
+        CHECK_THAT(area(v.*kinds[k], EnforcerBlockerType(1)), Catch::WithinAbs(on_top ? left : 0., 1.));
     }
+    if (on_top) {
+        CHECK_THAT(p.result.differences.front(), Catch::Contains("support"));
+        CHECK_THAT(p.result.differences.front(), Catch::Contains("seam"));
+        CHECK_THAT(p.result.differences.front(), Catch::Contains("fuzzy"));
+        CHECK_THAT(p.result.differences.front(), !Catch::Contains("color"));
+    }
+}
+
+TEST_CASE("Painted inset, permanent: the colour goes down to the floor", "[PaintedInset][PaintedInsetPermanent][PaintedInsetColour]")
+{
+    const std::vector<PiSpot> spots = pi_spots();
+    const PiSpot             &spot  = spots[size_t(GENERATE(0, 1, 2))];
+    const double              depth = GENERATE(0.4, 1.);
+    // The part stands turned and stretched on the plate.
+    const bool placed = GENERATE(false, true);
+    CAPTURE(spot.name, depth, placed);
+    // A border across the pocket, and paint right beside it.
+    PiPermanent p(pi_three_filaments(depth), {spot.mesh}, [&](Model &m) {
+        pi_sunk_spot(spot, [](double a, double b) { return std::hypot(a, b) >= 4. ? 0 : a < 0.5 ? 2 : 3; })(m);
+        if (placed) {
+            m.objects.front()->instances.front()->set_scaling_factor(Vec3d(1.5, 1.5, 1.));
+            m.objects.front()->instances.front()->set_rotation(Vec3d(0., 0., 0.4));
+        }
+    });
+    pi_check_permanent(p);
+    CHECK(p.result.differences.empty());
+    REQUIRE(p.made->count() == p.painted.count());
+    // Both print the same, as wide as a line or more.
+    const Point moved = p.made->object().center_offset() - p.painted.object().center_offset();
+    for (int filament : {1, 2, 3})
+        for (int i = 0; i < p.painted.count(); ++i) {
+            CAPTURE(filament, i);
+            const auto of = [filament, i](const PiSliced &s) {
+                ExPolygons out;
+                for (const LayerRegion *region : s.layer(i).regions())
+                    if (region->region().config().wall_filament.value == filament)
+                        append(out, to_expolygons(region->slices.surfaces));
+                return union_ex(out);
+            };
+            ExPolygons made = of(*p.made);
+            for (ExPolygon &e : made)
+                e.translate(moved);
+            const ExPolygons differs = opening_ex(xor_ex(of(p.painted), made), scaled<float>(0.21));
+            CHECK(pi_mm2(differs) < 0.3);
+        }
+}
+
+TEST_CASE("Painted inset, permanent: airbrush paint", "[PaintedInset][PaintedInsetPermanent][PaintedInsetColour]")
+{
+    using namespace Airbrush;
+    // Sprayed at full strength around the pocket and over it.
+    PiPermanent p(pi_two_filaments(1.), {pi_box(0, 0, 0, 30, 20, 6)}, [](Model &m) {
+        ModelVolume &v = *m.objects.front()->volumes.front();
+        pi_disc(v, Vec3d(15, 10, 6), 3.f);
+        AirbrushSurface surface(v.mesh().its);
+        auto            field = std::make_shared<AirbrushField>();
+        field->add_slot(2);
+        Dab dab;
+        dab.center   = (v.get_matrix().inverse() * Vec3d(15, 10, 6)).cast<float>();
+        dab.radius   = 5.f;
+        dab.hardness = 1.f;
+        dab.flow     = 1.f;
+        dab.normal   = Vec3f::UnitZ();
+        field->dab(surface, dab);
+        v.airbrush_field = field;
+        REQUIRE(airbrush_bake_volume(v, AirbrushBakeParams()));
+    });
+    pi_check_permanent(p);
+    const Vec3d middle(15, 10, 5);
+    for (const auto &[a, b] : {std::pair(0., 0.), std::pair(2., 0.3), std::pair(-1.4, -1.4)}) {
+        CAPTURE(a, b);
+        CHECK(pi_filament_at(p.painted, middle + Vec3d(a, b, -0.1)) == 2);
+        CHECK(pi_filament_at(*p.made, middle + Vec3d(a, b, -0.1)) == 2);
+    }
+    // Around the pocket it is as before.
+    CHECK(pi_filament_at(p.painted, middle + Vec3d(4., 0., 0.9)) == 2);
+    CHECK(pi_filament_at(*p.made, middle + Vec3d(4., 0., 0.9)) == 2);
 }
 
 TEST_CASE("Painted inset, permanent: a sealed pocket stays sealed", "[PaintedInset][PaintedInsetPermanent][ResinWells]")

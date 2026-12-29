@@ -11,6 +11,7 @@
 #include "LayerCuts.hpp"
 #include "LocalesUtils.hpp"
 #include "Model.hpp"
+#include "PaintedInsetColour.hpp"
 #include "PaintedInsetPockets.hpp"
 #include "PaintedInsetSweep.hpp"
 #include "Print.hpp"
@@ -436,6 +437,7 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
                     continue;
                 swept.normal = s.normal;
                 swept.slot   = slot;
+                swept.source = source[t];
                 patch.faces.push_back(swept);
                 if (s.facing == Facing::Level) {
                     if (patch.tops.empty()) {
@@ -1996,6 +1998,7 @@ void Cutter::cut_level_tops()
                 continue;
             }
         }
+        out.faces = patch.faces;
         written->level.push_back(std::move(out));
     }
     for (size_t k = 0; k < pockets.size(); ++k)
@@ -2142,6 +2145,23 @@ void PrintObject::make_painted_insets()
     BOOST_LOG_TRIVIAL(info) << "Painted insets: made " << m_painted_insets.made << ", shallower " << m_painted_insets.shallower << ", trimmed "
                             << m_painted_insets.trimmed << ", narrow " << m_painted_insets.too_narrow << ", thin " << m_painted_insets.too_thin
                             << ", covered " << m_painted_insets.covered << ", underside " << m_painted_insets.underside;
+}
+
+std::unique_ptr<PaintedInset::SunkColour> PrintObject::find_sunk_colour() const
+{
+    using namespace PaintedInset;
+
+    if (!this->has_painted_insets() || m_inset_patches == nullptr || m_layers.empty() || !may_have_sunk_colour(*this))
+        return nullptr;
+    const auto cancel = std::function<void()>([this]() { m_print->throw_if_canceled(); });
+    Pockets    pockets;
+    Cutter     cutter(*this, *m_inset_patches, cancel);
+    cutter.written = &pockets;
+    cutter.cut_level_tops();
+    cutter.cut_slopes();
+    for (Polygons &cut : cutter.cuts)
+        cut = union_(cut);
+    return SunkColour::find(*this, pockets, cutter.floors, std::move(cutter.cuts), cancel);
 }
 
 PaintedInset::Pockets PrintObject::find_painted_inset_pockets()

@@ -10,6 +10,7 @@
 #include "Model.hpp"
 #include "PaintTransfer.hpp"
 #include "PaintedInset.hpp"
+#include "PaintedInsetColour.hpp"
 #include "PaintedInsetPockets.hpp"
 #include "PaintedInsetSweep.hpp"
 #include "PartMeshReplace.hpp"
@@ -791,13 +792,12 @@ bool copies_agree(const ModelObject &object)
     });
 }
 
-// The names of the other paint that lies on the areas that go down.
+// The names of the paint that lies on the areas that go down and is of no use on their floors. Colour paint goes along.
 std::vector<std::string> paint_lost(const ModelVolume &volume)
 {
     std::vector<std::string> out;
     const std::vector<std::pair<const FacetsAnnotation *, std::string>> kinds{
-        // TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-        { &volume.mmu_segmentation_facets, _u8L("color") },
+        // TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
         { &volume.supported_facets, _u8L("support") },
         { &volume.seam_facets, _u8L("seam") },
         { &volume.fuzzy_skin_facets, _u8L("fuzzy skin") },
@@ -838,6 +838,67 @@ std::vector<std::string> paint_lost(const ModelVolume &volume)
             out.push_back(name);
     }
     return out;
+}
+
+// The colour paint above the floors of the pockets.
+std::vector<FloorPaint> floor_paint(const Pockets &pockets, const std::function<bool(const ModelVolume *)> &is_chosen, const Cancel &cancel)
+{
+    std::map<const ModelVolume *, FloorPaint> by_part;
+    const auto of = [&](const ModelVolume *volume) -> FloorPaint * {
+        if (!is_chosen(volume) || !volume->is_mm_painted())
+            return nullptr;
+        auto it = by_part.find(volume);
+        if (it == by_part.end())
+            it = by_part.emplace(volume, FloorPaint(*volume, pockets.trafo * volume->get_matrix())).first;
+        return &it->second;
+    };
+    double highest = 0.;
+    for (const Pockets::LayerOutline &layer : pockets.layers)
+        highest = std::max(highest, layer.print_z - layer.bottom_z);
+    for (const LevelPocket &pocket : pockets.level)
+        if (FloorPaint *paint = of(pocket.volume))
+            // One that is not flat has a floor by layers.
+            paint->add(pocket.faces, [&pocket](const SweepFace &) { return pocket.depth; }, highest);
+    for (const SlopePocket &pocket : pockets.slopes)
+        if (FloorPaint *paint = of(pocket.volume))
+            paint->add(pocket.faces, [&pocket](const SweepFace &face) { return pocket.depths[size_t(face.slot)]; });
+    std::vector<FloorPaint> out;
+    for (auto &entry : by_part) {
+        cancel();
+        if (entry.second.finish())
+            out.push_back(std::move(entry.second));
+    }
+    return out;
+}
+
+// That paint on the solid of the pockets, in the coordinates of a part. `trafo`: from there to the plate.
+TriangleSelector::TriangleSplittingData paint_floors(const TriangleMesh &pocket, const Transform3d &trafo, const std::vector<FloorPaint> &floors)
+{
+    const indexed_triangle_set &its  = pocket.its;
+    const double                sign = trafo.linear().determinant() < 0. ? -1. : 1.;
+    const float                 to_part = float(std::pow(std::abs(trafo.linear().determinant()), -2. / 3.));
+    std::vector<Vec3d>          outward(its.indices.size(), Vec3d::Zero());
+    for (size_t t = 0; t < its.indices.size(); ++t) {
+        const Vec3d a = trafo * its.vertices[size_t(its.indices[t][0])].cast<double>(), b = trafo * its.vertices[size_t(its.indices[t][1])].cast<double>(),
+                    c = trafo * its.vertices[size_t(its.indices[t][2])].cast<double>();
+        const Vec3d n = sign * (b - a).cross(c - a);
+        if (const double size = n.norm(); size > 0.)
+            outward[t] = n / size;
+    }
+    TriangleSelector selector(pocket);
+    selector.resample_facets([&](const Vec3f &point, int facet) {
+        TriangleSelector::SampledState out;
+        const Vec3d                    on_plate = trafo * point.cast<double>();
+        for (size_t k = 0; k < floors.size(); ++k)
+            if (const FloorPaint::Spot spot = floors[k].at(on_plate, &outward[size_t(facet)]); spot.colour > 0) {
+                out.state     = EnforcerBlockerType(spot.colour);
+                out.leaf      = (int64_t(k) << 32) | int64_t(spot.piece);
+                out.leaf_area = float(spot.area) * to_part;
+                break;
+            }
+        return out;
+    }, 0.005f);
+    return selector.serialize();
 }
 
 // The part, one closed solid. None if it is not closed.
@@ -1088,6 +1149,7 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
         }
 
         progress(70);
+        const std::vector<FloorPaint> floors = floor_paint(pockets, is_chosen, cancel);
         bool any_made = false, others = false;
         for (size_t v = 0; v < object.volumes.size(); ++v) {
             const ModelVolume &volume = *object.volumes[v];
@@ -1134,6 +1196,10 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             done_part.notches = cleaned.notches;
             done_part.touches = cleaned.touches;
             done_part.pocket = TriangleMesh(its_of(pocket));
+            if (!floors.empty()) {
+                cancel();
+                done_part.colour = paint_floors(done_part.pocket, trafo, floors);
+            }
             done_part.removed = taken;
             if (done_part.mesh.stats().open_edges > 0)
                 throw BooleanFailed();
@@ -1207,11 +1273,14 @@ void apply_permanent(ModelObject &object, const Permanent &result)
             unsigned       layers   = PaintTransfer::ALL_LAYERS;
             if (part.made)
                 layers &= ~unsigned(PaintTransfer::LAYER_INSET);
-            // The colours come from the airbrush then, which has put them back already.
-            if (volume.airbrush_field)
+            // The colour goes down to the floors.
+            if (!part.colour.triangles_to_split.empty())
+                pocket->mmu_segmentation_facets.set_data(TriangleSelector::TriangleSplittingData(part.colour));
+            // Without any there the colours come from the airbrush, which has put them back already.
+            else if (volume.airbrush_field)
                 layers &= ~unsigned(PaintTransfer::LAYER_COLOUR);
-            if (PaintTransfer::has_painting(was))
-                PaintTransfer::transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, true } }, volume,
+            if (PaintTransfer::has_painting(was) || PaintTransfer::has_painting(*pocket))
+                PaintTransfer::transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, false } }, volume,
                                         volume.get_matrix(), filament, layers);
         }
         if (part.made)

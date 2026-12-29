@@ -30,6 +30,7 @@ struct LevelPocket
     double                       depth{ 0. };     // mm below the painted face: as asked, or what the floor allows
     ExPolygons                   area;
     Vec3d                        point{ Vec3d::Zero() }, normal{ Vec3d::UnitZ() }; // the painted face
+    std::vector<SweepFace>       faces; // what is painted there
     // Layers that lose more than that: strips too thin to print, where the part gets wider below its top.
     std::map<size_t, ExPolygons> wider;
 };
