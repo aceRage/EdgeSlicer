@@ -1721,9 +1721,18 @@ void Cutter::cut_level_tops()
         std::map<size_t, ExPolygons> in_sight;
         std::set<size_t>             up;
         if (tilted != nullptr) {
+            // Smoothed as one area. By layers a thin strip would go lost, and be a fin in the end.
+            Polygons all;
             for (const auto &top : tops[p])
-                if (std::optional<ExPolygons> seen = seen_on(p, top.first))
-                    in_sight[top.first] = std::move(*seen);
+                polygons_append(all, top.second);
+            const ExPolygons whole = smoothed(all);
+            for (const auto &[top, triangles] : tops[p]) {
+                ExPolygons painted = intersection_ex(expolygons_simplify(whole, scaled<double>(0.01)), offset_ex(union_ex(triangles), 2.f * TOL));
+                if (const Polygons deeper = painted.empty() ? Polygons() : deeper_beside(p, top); !deeper.empty())
+                    painted = diff_ex(painted, deeper);
+                if (painted = opened(intersection_ex(painted, exposed[top]), NOISE); !painted.empty())
+                    in_sight[top] = std::move(painted);
+            }
             for (auto it = in_sight.rbegin(); it != in_sight.rend(); ++it) {
                 const size_t top    = it->first;
                 ExPolygons   strips = diff_ex(it->second, opened(it->second, 0.5f * float(line_width(top))));
