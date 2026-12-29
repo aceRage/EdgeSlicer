@@ -33,6 +33,7 @@ struct PaintedInsetSummary
     double shallow_min{ 0. }; // depths of the shallower ones, mm
     double shallow_max{ 0. };
     int    trimmed{ 0 };      // cut only where enough remains behind it
+    int    unsealed{ 0 };     // on slopes and sides, while the object asks for resin wells
     // Features off for this object because of its insets.
     bool   zaa_off{ false };
     bool   curved_tops_off{ false };

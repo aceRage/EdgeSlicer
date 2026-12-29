@@ -60,7 +60,7 @@ std::string PaintedInsetSummary::notice() const
     if (vase)
         return _u8L("Spiral vase: painted insets are not made.");
     std::string out;
-    if (left_out() > 0 || shallower > 0 || trimmed > 0) {
+    if (left_out() > 0 || shallower > 0 || trimmed > 0 || unsealed > 0) {
         // TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
         out = Slic3r::format(_u8L("Painted insets: %1% made"), made);
         if (shallower > 0) {
@@ -72,6 +72,9 @@ std::string PaintedInsetSummary::notice() const
         if (trimmed > 0)
             // TRN %1% is a count of painted areas.
             out += ", " + Slic3r::format(_u8L("%1% cut only where the part is thick enough"), trimmed);
+        if (unsealed > 0)
+            // TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+            out += ", " + Slic3r::format(_u8L("%1% not sealed for resin (on a slope or side)"), unsealed);
         if (left_out() > 0)
             // TRN %1% is a count of painted areas, %2% the reasons with their counts.
             out += ", " + Slic3r::format(_u8L("%1% left out (%2%)"), left_out(), reasons());
@@ -212,8 +215,6 @@ struct UnionFind
 
 } // namespace
 
-enum class Facing { Level, Slope, Underside };
-
 // One connected painted area of one part, all of it facing the same way.
 struct Patch
 {
@@ -249,19 +250,16 @@ Polygons seen_from_above(const std::vector<SweepFace> &faces)
 // The painted areas of the object, in its print coordinates.
 std::vector<Patch> collect_patches(const PrintObject &object, const std::function<void()> &cancel)
 {
-    // As for the resin wells: a top that rises by less than half a degree is level.
-    static const double level_z = std::cos(Geometry::deg2rad(0.5));
-
     std::vector<Patch> out;
     int                first_id = 0; // of the corners of this volume and slot
     for (const ModelVolume *volume : object.model_object()->volumes) {
         if (!volume->is_model_part() || !volume->is_inset_painted() || volume->mesh().empty())
             continue;
         const Transform3d           trafo = object.trafo_centered() * volume->get_matrix();
-        const double                sign  = trafo.linear().determinant() < 0. ? -1. : 1.;
         const indexed_triangle_set &its   = volume->mesh().its;
         TriangleSelector            selector(volume->mesh());
         selector.deserialize(volume->inset_facets.get_data(), false);
+        PaintedSurface              surface(its, trafo);
         for (int slot = 1; slot <= MAX_SLOTS; ++slot) {
             cancel();
             if (!volume->inset_facets.has_facets(*volume, EnforcerBlockerType(slot)))
@@ -271,39 +269,13 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
             if (painted.indices.empty())
                 continue;
             const std::vector<stl_vertex> sliced = transform_mesh_vertices_for_slicing(painted, trafo);
-            // Which way a painted triangle faces is read from the model's triangle it lies on: the small ones are too small for it.
-            struct Source
-            {
-                Vec3d  normal{ Vec3d::Zero() }; // zero for a triangle without an area
-                Facing facing{ Facing::Slope };
-                bool   known{ false };
-            };
-            std::vector<Source> sources(its.indices.size());
-            const auto          source_of = [&](int face) -> const Source & {
-                Source &s = sources[size_t(face)];
-                if (!s.known) {
-                    Vec3d v[3];
-                    for (int k = 0; k < 3; ++k)
-                        v[k] = trafo * its.vertices[its.indices[size_t(face)][k]].cast<double>();
-                    const Vec3d  normal = sign * (v[1] - v[0]).cross(v[2] - v[0]);
-                    const double length = normal.norm();
-                    if (length > 0.)
-                        s.normal = normal / length;
-                    s.facing = length > 0. && normal.z() >= level_z * length            ? Facing::Level :
-                               length > 0. && normal.z() < UNDERSIDE_NORMAL_Z * length ? Facing::Underside :
-                                                                                         Facing::Slope;
-                    s.known  = true;
-                }
-                return s;
-            };
-
             // Patches: painted triangles that share a corner and face the same way. Strokes: the same, however they face.
             const int  num_vertices = int(painted.vertices.size());
             UnionFind  same_facing(size_t(num_vertices) * 3), touching(size_t(num_vertices) * 2);
             const auto node        = [num_vertices](int vertex, Facing f) { return vertex + num_vertices * int(f); };
             const auto stroke_node = [num_vertices](int vertex, Facing f) { return vertex + (f == Facing::Underside ? num_vertices : 0); };
             for (size_t t = 0; t < painted.indices.size(); ++t) {
-                const Facing f = source_of(source[t]).facing;
+                const Facing f = surface.face(source[t]).facing;
                 for (int k = 1; k < 3; ++k) {
                     same_facing.unite(node(painted.indices[t][0], f), node(painted.indices[t][k], f));
                     touching.unite(stroke_node(painted.indices[t][0], f), stroke_node(painted.indices[t][k], f));
@@ -312,7 +284,7 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
             std::map<int, size_t> patch_of;
             for (size_t t = 0; t < painted.indices.size(); ++t) {
                 const stl_triangle_vertex_indices &face = painted.indices[t];
-                const Source                      &s    = source_of(source[t]);
+                const PaintedSurface::Face        &s    = surface.face(source[t]);
                 const auto [it, added]                  = patch_of.emplace(same_facing.find(node(face[0], s.facing)), out.size());
                 if (added) {
                     out.emplace_back();
@@ -444,6 +416,12 @@ public:
     void cut_level_tops();
     // Slopes and side faces, one stroke at a time. After the level tops.
     void cut_slopes();
+    // Last: joins what goes out of a layer, with no more points than the slicer leaves on the outline of a part. Paint has a corner
+    // every few hundredths of a mm. Before the slices of the layer are changed.
+    void join_cuts(size_t i, double tolerance);
+    // What goes out of `whole`, the outline of layer i before the elephant foot compensation took up to `foot` mm off it: the cut,
+    // and the strip that would stay in front of a pocket that is open to the side. After join_cuts().
+    Polygons cut_with_foot(size_t i, const ExPolygons &whole, double foot);
 
     // What to take out of each layer. Whatever makes pockets adds to it.
     std::vector<Polygons>                      cuts;
@@ -1228,6 +1206,26 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     return out;
 }
 
+void Cutter::join_cuts(size_t i, double tolerance)
+{
+    if (tolerance <= 0.) {
+        cuts[i] = union_(cuts[i]);
+        return;
+    }
+    // Where a pocket ends at the outline of the part its edge goes a little into the air, so no hair of the part stays there when
+    // the edge moves.
+    const ExPolygons cut  = union_ex(cuts[i]);
+    const ExPolygons rest = diff_ex(outline_of(i), cut);
+    cuts[i]               = to_polygons(expolygons_simplify(diff_ex(offset_ex(cut, 2.f * TOL), rest), scaled<double>(tolerance)));
+}
+
+Polygons Cutter::cut_with_foot(size_t i, const ExPolygons &whole, double foot)
+{
+    Polygons out = to_polygons(intersection_ex(offset_ex(cuts[i], scaled<float>(foot) + 2.f * TOL), diff_ex(whole, outline_of(i))));
+    append(out, cuts[i]);
+    return out;
+}
+
 void Cutter::cut_slopes()
 {
     std::map<int, std::vector<size_t>> strokes;
@@ -1587,12 +1585,27 @@ void PrintObject::make_painted_insets()
     cutter.cut_slopes();
     m_painted_inset_floors = std::move(cutter.floors);
 
+    // Whether a part asks for resin wells, as make_resin_wells() looks at it: by the setting of its own region.
+    std::map<const ModelVolume *, bool> wells;
+    const auto                          asks_for_wells = [this, &wells](const ModelVolume *volume) {
+        const auto [it, added] = wells.try_emplace(volume, false);
+        if (added)
+            for (const PrintObjectRegions::LayerRangeRegions &range : m_shared_regions->layer_ranges)
+                for (const PrintObjectRegions::VolumeRegion &vr : range.volume_regions)
+                    it->second |= vr.model_volume == volume && vr.region != nullptr && vr.region->config().resin_well_mode.value != ResinWellMode::Off;
+        return it->second;
+    };
+
     // One stroke of the brush counts once, also where it goes over an edge.
     std::map<int, std::vector<Outcome>> strokes;
+    // The strokes with a pocket on a slope or side of a part that asks for wells. Those only close the ones in level tops.
+    std::set<int>                       open_ones;
     for (size_t p = 0; p < patches.size(); ++p)
-        if (patches[p].facing != Facing::Underside)
+        if (patches[p].facing != Facing::Underside) {
             strokes[patches[p].stroke].push_back(cutter.outcomes[p]);
-        else if (!patches[p].speck)
+            if (patches[p].facing == Facing::Slope && !patches[p].speck && cutter.outcomes[p].made && asks_for_wells(patches[p].volume))
+                open_ones.insert(patches[p].stroke);
+        } else if (!patches[p].speck)
             ++m_painted_insets.underside;
     for (const auto &[stroke, parts] : strokes) {
         const Outcome outcome = joined(parts);
@@ -1612,22 +1625,26 @@ void PrintObject::make_painted_insets()
             ++m_painted_insets.too_thin;
     }
 
+    m_painted_insets.unsealed = int(open_ones.size());
+
     // Change the slices.
     std::vector<Polygons> &cuts        = cutter.cuts;
     const size_t           compensated = m_config.raft_layers.value == 0 && m_config.elefant_foot_compensation.value > 0. ?
         size_t(std::max(0, m_config.elefant_foot_compensation_layers.value)) : 0;
+    const double           tolerance   = MeshSlicingParamsEx::resolution_of_parts(m_print->config().resolution);
     for (size_t i = 0; i < num_layers; ++i) {
         if (cuts[i].empty())
             continue;
         cancel();
-        cuts[i]      = union_(cuts[i]);
+        // Compensated layers are left alone: their outline is not the one the pockets end at.
+        cutter.join_cuts(i, i < compensated ? 0. : tolerance);
         Layer &layer = *m_layers[i];
-        for (size_t r = 0; r < num_regions; ++r)
-            ResinWells::change_slices(*layer.get_region(int(r)), cuts[i], {});
         if (i < compensated)
             // These lslices are the outlines before the elephant foot compensation.
-            layer.lslices = diff_ex(layer.lslices, cuts[i]);
-        else
+            layer.lslices = diff_ex(layer.lslices, cutter.cut_with_foot(i, layer.lslices, m_config.elefant_foot_compensation.value * (1. - double(i) / double(compensated))));
+        for (size_t r = 0; r < num_regions; ++r)
+            ResinWells::change_slices(*layer.get_region(int(r)), cuts[i], {});
+        if (i >= compensated)
             layer.make_slices();
     }
 

@@ -10,7 +10,9 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintedInset.hpp"
+#include "libslic3r/PaintedInsetGhost.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ResinWells.hpp"
 #include "libslic3r/Surface.hpp"
 #include "libslic3r/Tesselate.hpp"
@@ -19,10 +21,13 @@
 
 #include "test_data.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1245,6 +1250,115 @@ void pi_check_solid(const PiPair &s, double corner = 0.)
 
 } // namespace
 
+TEST_CASE("Painted inset: outlines as simple as those of a model", "[PaintedInset][PaintedInsetOutline]")
+{
+    // A dot on a flat top, one on a gentle slope, half a round top with the paint running out at the edge, and a filled top. Two
+    // pockets two lines apart, one with an island in it, and one in a side down to the layers with elephant foot compensation.
+    const int  shape = GENERATE(0, 1, 2, 3, 4, 5, 6);
+    const bool wall  = GENERATE(false, true);
+    CAPTURE(shape, wall);
+    const TriangleMesh mesh = shape == 1 ? pi_wedge(15.) : shape == 2 ? pi_prism(pi_polygon(48, 10.), 3.) : pi_plate();
+    const auto         paint = [shape](Model &m) {
+        ModelVolume &volume = *m.objects.front()->volumes.front();
+        if (shape == 0)
+            pi_disc(volume, Vec3d(15, 10, 3), 6.f);
+        else if (shape == 1) {
+            const Vec3d up = pi_uphill(15.);
+            BoundingBoxf3 slope;
+            for (const auto &t : volume.mesh().its.indices) {
+                const Vec3d a = volume.mesh().its.vertices[t[0]].cast<double>(), b = volume.mesh().its.vertices[t[1]].cast<double>(),
+                            c = volume.mesh().its.vertices[t[2]].cast<double>();
+                if ((b - a).cross(c - a).normalized().dot(up) > 0.999)
+                    for (const Vec3d &v : {a, b, c})
+                        slope.merge(volume.get_matrix() * v);
+            }
+            const Vec3d middle = slope.center();
+            // On the slope, not on the bed below it.
+            pi_sample(volume, [middle, up](const Vec3d &p) { return std::abs((p - middle).dot(up)) < 0.01 && (p - middle).norm() < 5.; }, 0.05f, 0.3f);
+        } else if (shape == 2)
+            pi_sample(volume, [](const Vec3d &p) { return p.z() > 2.99 && p.x() + 0.3 * std::sin(2. * p.y()) > 0.; }, 0.05f, 0.3f);
+        else if (shape == 4)
+            pi_sample(volume, [](const Vec3d &p) {
+                const double across = p.x() - 15. + 0.4 * (p.y() - 10.);
+                return p.z() > 2.99 && std::abs(p.y() - 10.) < 7. && std::abs(across) > 0.5 && std::abs(across) < 5.;
+            }, 0.05f, 0.3f);
+        else if (shape == 5)
+            pi_sample(volume, [](const Vec3d &p) {
+                const double r = std::hypot(p.x() - 15., p.y() - 10.);
+                return p.z() > 2.99 && r < 7. && r > 2.;
+            }, 0.05f, 0.3f);
+        else if (shape == 6)
+            pi_sample(volume, [](const Vec3d &p) { return p.y() < 0.01 && std::abs(p.x() - 15. + 0.5 * std::sin(3. * p.z())) < 5.; }, 0.05f, 0.3f);
+        else
+            pi_paint(volume, pi_top(3.));
+    };
+    // Without a resolution the slicer takes no points off, here neither.
+    DynamicPrintConfig fine_config = pi_config(0.6, wall), config = pi_config(0.6, wall);
+    fine_config.set_key_value("resolution", new ConfigOptionFloat(0.));
+    if (shape == 6)
+        for (DynamicPrintConfig *c : {&fine_config, &config})
+            c->set_deserialize_strict({{"elefant_foot_compensation", 0.15}, {"elefant_foot_compensation_layers", 2}});
+    PiSliced fine(fine_config, {mesh}, paint), s(config, {mesh}, paint);
+    fine.process();
+    s.process();
+    CHECK(s.object().painted_insets().made == (shape == 4 ? 2 : 1));
+    CHECK(pi_notice(s.object()) == pi_notice(fine.object()));
+    REQUIRE(s.count() == fine.count());
+
+    // The most a corner of one lies off the outline of the other, mm.
+    const auto off = [](const ExPolygons &from, const ExPolygons &to) {
+        double      most  = 0.;
+        const Lines lines = to_lines(to);
+        for (const Point &p : to_points(from)) {
+            double least = std::numeric_limits<double>::max();
+            for (const Line &line : lines)
+                least = std::min(least, line.distance_to(p));
+            most = std::max(most, least);
+        }
+        return most * SCALING_FACTOR;
+    };
+    size_t points = 0, fine_points = 0;
+    double shift = 0.;
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i);
+        // As the layer was sliced: put together again from its tops, bottoms and insides it would have seams.
+        const ExPolygons &now = s.layer(i).lslices, &before = fine.layer(i).lslices;
+        points += count_points(now);
+        fine_points += count_points(before);
+        REQUIRE(now.size() == before.size());
+        for (size_t e = 0; e < now.size(); ++e) {
+            // The outline as painted can have specks beside it, of less than a thousandth of a mm2.
+            CHECK(now[e].holes.size() == size_t(std::count_if(before[e].holes.begin(), before[e].holes.end(),
+                                                              [](const Polygon &hole) { return std::abs(hole.area()) * SCALING_FACTOR * SCALING_FACTOR > 1e-3; })));
+            CHECK(now[e].is_valid());
+        }
+        shift = std::max({ shift, off(now, before), off(before, now) });
+        // No hairs: they would go here, and rounded corners cost next to nothing.
+        CHECK(pi_mm2(now) - pi_mm2(opening_ex(now, scaled<float>(0.02))) < 0.005);
+        if (shape == 3)
+            // Straight edges and corners stay as they are.
+            CHECK(now == before);
+    }
+    CAPTURE(points, fine_points, shift);
+    CHECK(shift < 0.0025 + 1e-4);
+    if (shape == 6 && !wall)
+        // Nor does the outline without the elephant foot compensation keep what was in front of the pocket. (With the edge wall the
+        // first layers are not cut.)
+        for (int i = 0; i < 3; ++i) {
+            CAPTURE(i);
+            // The object is around the origin.
+            const Polygons mouth{ Polygon{ { scaled(-4.), scaled(-11.) }, { scaled(4.), scaled(-11.) }, { scaled(4.), scaled(-9.5) }, { scaled(-4.), scaled(-9.5) } } };
+            CHECK(pi_mm2(intersection_ex(s.layer(i).lslices, union_ex(mouth))) < 0.001);
+        }
+    if (shape < 2 || shape == 4 || shape == 5)
+        CHECK(2 * points < fine_points);
+    if (shape == 2)
+        // Most of its corners are the model's own.
+        CHECK(points < fine_points);
+    if (shape != 3)
+        WARN("outline: shape " << shape << ", " << points << " points, " << fine_points << " as painted, largest shift " << shift << " mm");
+}
+
 TEST_CASE("Painted inset: a slope is sunk square to its surface", "[PaintedInset][PaintedInsetSlope]")
 {
     const double degrees = GENERATE(15., 30., 45., 60., 80.);
@@ -1885,6 +1999,149 @@ TEST_CASE("Painted inset: supports are built for a pocket in a side", "[PaintedI
     CHECK_FALSE(s.object().support_layers().empty());
 }
 
+TEST_CASE("Painted inset: pockets that seal for resin cannot close are told", "[PaintedInset][PaintedInsetSlope]")
+{
+    const auto paint = [](Model &m) {
+        // One in the top, one in a side, one that goes over the edge between them.
+        pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &p) {
+            return (p.z() > 9.99 && std::hypot(p.x() - 6., p.y() - 10.) < 3.) || (p.y() < 0.01 && std::hypot(p.x() - 6., p.z() - 5.) < 2.) ||
+                (((p.z() > 9.99 && p.y() < 5.) || (p.y() < 0.01 && p.z() > 6.)) && std::abs(p.x() - 20.) < 3.);
+        }, 0.05f, 0.5f);
+    };
+    const auto notice = [&paint](const char *wells, bool on_object) {
+        auto config = pi_config(0.6);
+        if (!on_object)
+            config.set_deserialize_strict("resin_well_mode", wells);
+        PiSliced s(config, {pi_box(0, 0, 0, 30, 20, 10)}, [&](Model &m) {
+            paint(m);
+            if (on_object)
+                m.objects.front()->config.set_key_value("resin_well_mode", new ConfigOptionEnum<ResinWellMode>(std::string(wells) == "seal" ? ResinWellMode::Seal : ResinWellMode::Off));
+        });
+        s.process();
+        CHECK(s.object().painted_insets().made == 3);
+        return pi_notice(s.object());
+    };
+    CHECK(notice("off", true).empty());
+    CHECK(notice("seal", true) == "Painted insets: 3 made, 2 not sealed for resin (on a slope or side).");
+    CHECK(notice("seal", false) == "Painted insets: 3 made, 2 not sealed for resin (on a slope or side).");
+}
+
+TEST_CASE("Painted inset: pockets are sealed or not by the setting of their part", "[PaintedInset][PaintedInsetSlope]")
+{
+    using Mode = ResinWellMode;
+    // A pocket in a side of each of two parts, which stand apart.
+    const auto unsealed = [](Mode process, std::optional<Mode> object, std::optional<Mode> first, std::optional<Mode> second) {
+        auto config = pi_config(0.6);
+        config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(process));
+        PiSliced s(config, {pi_box(0, 0, 0, 12, 12, 6)}, [&](Model &m) {
+            ModelObject &o    = *m.objects.front();
+            ModelVolume &part = *o.add_volume(pi_box(20, 0, 0, 32, 12, 6));
+            if (object)
+                o.config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(*object));
+            const std::optional<Mode> own[2] = { first, second };
+            for (int i = 0; i < 2; ++i) {
+                pi_paint(*o.volumes[size_t(i)], [](const Vec3d &, const Vec3d &n) { return n.y() < -0.9; });
+                if (own[i])
+                    o.volumes[size_t(i)]->config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(*own[i]));
+            }
+            CHECK(part.is_inset_painted());
+            // A pocket in a top, which can be sealed: a plate that asks for wells and gets none does not slice.
+            ModelVolume &third = *o.add_volume(pi_box(40, 0, 0, 52, 12, 6));
+            pi_disc(third, Vec3d(46, 6, 6), 3.f);
+            third.config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(Mode::Seal));
+        });
+        s.process();
+        CHECK(s.object().painted_insets().made == 3);
+        return s.object().painted_insets().unsealed;
+    };
+    const Mode on = GENERATE(Mode::Seal, Mode::LowerHighest, Mode::LowerBackdrop, Mode::LowerAll, Mode::Border);
+    CAPTURE(int(on));
+    CHECK(unsealed(Mode::Off, {}, {}, {}) == 0);
+    CHECK(unsealed(on, {}, {}, {}) == 2);
+    CHECK(unsealed(on, Mode::Off, {}, {}) == 0);
+    CHECK(unsealed(Mode::Off, on, {}, {}) == 2);
+    // The object is off, one part is not; and the other way around.
+    CHECK(unsealed(Mode::Off, Mode::Off, on, {}) == 1);
+    CHECK(unsealed(Mode::Off, {}, {}, on) == 1);
+    CHECK(unsealed(Mode::Off, on, Mode::Off, {}) == 1);
+    CHECK(unsealed(on, {}, Mode::Off, Mode::Off) == 0);
+}
+
+TEST_CASE("Painted inset: the tick box Seal for resin", "[PaintedInset][ResinWells]")
+{
+    using Mode    = ResinWellMode;
+    using Own     = std::optional<Mode>;
+    const Own none;
+    // Process, object, painted parts; ticked, a part decides, something else decides.
+    struct Row
+    {
+        Mode             process;
+        Own              object;
+        std::vector<Own> parts;
+        bool             ticked, by_part, by_other;
+    };
+    const std::vector<Row> rows{
+        { Mode::Off, none, {}, false, false, false },
+        { Mode::Off, none, { none }, false, false, false },
+        { Mode::Off, Mode::Off, { none }, false, false, false },
+        { Mode::Off, Mode::Seal, { none, none }, true, false, false },
+        { Mode::Off, Mode::Border, { none }, true, false, true },
+        { Mode::Seal, none, { none }, true, false, true },
+        { Mode::LowerAll, none, { none }, true, false, true },
+        { Mode::LowerAll, Mode::Seal, { none }, true, false, false },
+        { Mode::Seal, Mode::Off, { none }, false, false, false },
+        { Mode::Off, Mode::Off, { Mode::Seal }, true, true, false },
+        { Mode::Off, Mode::Seal, { Mode::Off }, false, true, false },
+        { Mode::Off, Mode::Seal, { Mode::Off, none }, false, true, false },
+        { Mode::Off, Mode::Seal, { Mode::Border, none }, true, true, false },
+        { Mode::Off, none, { Mode::Seal, none }, false, true, false },
+        { Mode::Seal, none, { Mode::Seal, none }, true, true, false },
+    };
+    for (size_t i = 0; i < rows.size(); ++i) {
+        CAPTURE(i);
+        const ResinWells::SealBox box = ResinWells::seal_box(rows[i].process, rows[i].object, rows[i].parts);
+        CHECK(box.ticked == rows[i].ticked);
+        CHECK(box.by_part == rows[i].by_part);
+        CHECK(box.by_other == rows[i].by_other);
+    }
+    // Ticked and unticked again, the object has what it had, or an Off that keeps the process out.
+    for (Mode process : { Mode::Off, Mode::Seal, Mode::LowerAll })
+        for (const Own &object : { none, Own(Mode::Off) }) {
+            CAPTURE(int(process), object.has_value());
+            if (ResinWells::seal_box(process, object, {}).by_other)
+                continue;
+            const Own ticked = ResinWells::seal_box_clicked(true, process, object);
+            CHECK(ticked == Mode::Seal);
+            CHECK(ResinWells::seal_box(process, ticked, {}).ticked);
+            CHECK(ResinWells::seal_box_clicked(false, process, object) == object);
+        }
+    // Ticked in an earlier session: what it replaced is not known.
+    CHECK(ResinWells::seal_box_clicked(false, Mode::Off, none) == none);
+    CHECK(ResinWells::seal_box_clicked(false, Mode::Seal, none) == Mode::Off);
+}
+
+TEST_CASE("Painted inset: the sketch in the Inset tool matches the slices", "[PaintedInset][PaintedInsetSlope][InsetGhost]")
+{
+    const double degrees = GENERATE(20., 45., 70.);
+    CAPTURE(degrees);
+    const auto paint = pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.z() > 0.1; });
+    PiPair     s(pi_config(0.6), {pi_wedge(degrees)}, paint);
+    const ModelVolume &v = *s.painted.model.objects.front()->volumes.front();
+    TriangleSelector   selector(v.mesh());
+    selector.deserialize(v.inset_facets.get_data(), false);
+    PaintedInset::Ghost ghost;
+    ghost.add(selector, v.mesh().its, s.painted.object().trafo_centered() * v.get_matrix());
+    ghost.set_depth(0.6, 0.6);
+    for (int i = 22; i < s.count(); i += 3) {
+        CAPTURE(i);
+        Transform3d level = Transform3d::Identity();
+        level.pretranslate(Vec3d(0., 0., -s.plain.layer(i).slice_z));
+        const ExPolygons sketch = union_ex(ghost.section(level)), cut = s.cut(i);
+        CHECK(pi_mm2(diff_ex(sketch, cut)) < 0.05 * pi_mm2(cut) + 0.5);
+        CHECK(pi_mm2(diff_ex(cut, sketch)) < 0.05 * pi_mm2(cut) + 0.5);
+    }
+}
+
 TEST_CASE("Painted inset: a gentle run-in and the sharp lip at its end", "[PaintedInset][PaintedInsetSlope][PaintedInsetEdges]")
 {
     // A kicker ramp with an upright back, painted in one stroke. The run-in looks almost straight up, only the lip looks away from
@@ -1919,8 +2176,9 @@ TEST_CASE("Painted inset: a gentle run-in and the sharp lip at its end", "[Paint
     CHECK(s.made() == 1);
     size_t top_layer = 0;
     for (int i = 0; i < s.count(); ++i) {
-        const ExPolygons rest = pi_outline(s.painted.layer(i));
-        CAPTURE(i, pi_pieces(pi_outline(s.plain.layer(i))), pi_pieces(rest));
+        // Put together again from its tops, bottoms and insides a layer would have seams.
+        const ExPolygons &rest = s.painted.layer(i).lslices;
+        CAPTURE(i, pi_pieces(s.plain.layer(i).lslices), pi_pieces(rest));
         CHECK(s.only_less(i));
         for (const ExPolygon &piece : rest) {
             if (pi_mm2({ piece }) < 0.5)
@@ -1928,7 +2186,7 @@ TEST_CASE("Painted inset: a gentle run-in and the sharp lip at its end", "[Paint
             top_layer = size_t(i);
             // It stands on the layer below, with most of what it stood on before.
             if (i > 0)
-                CHECK(pi_mm2(intersection_ex(ExPolygons{ piece }, pi_outline(s.painted.layer(i - 1)))) > 0.5 * pi_mm2({ piece }));
+                CHECK(pi_mm2(intersection_ex(ExPolygons{ piece }, s.painted.layer(i - 1).lslices)) > 0.5 * pi_mm2({ piece }));
         }
     }
     // Only the top of the lip goes down.

@@ -1,6 +1,9 @@
 #include "PaintedInsetSweep.hpp"
 
 #include "ClipperUtils.hpp"
+#include "Geometry.hpp"
+#include "PaintedInset.hpp"
+#include "admesh/stl.h"
 #include "libslic3r.h"
 
 #include <tbb/blocked_range.h>
@@ -16,6 +19,32 @@
 
 namespace Slic3r {
 namespace PaintedInset {
+
+PaintedSurface::PaintedSurface(const indexed_triangle_set &its, const Transform3d &trafo)
+    : m_its(its), m_trafo(trafo), m_sign(trafo.linear().determinant() < 0. ? -1. : 1.), m_faces(its.indices.size()), m_known(its.indices.size(), 0)
+{
+}
+
+const PaintedSurface::Face &PaintedSurface::face(int triangle)
+{
+    // As for the resin wells: a top that rises by less than half a degree is level.
+    static const double level_z = std::cos(Geometry::deg2rad(0.5));
+
+    Face &out = m_faces[size_t(triangle)];
+    if (!m_known[size_t(triangle)]) {
+        Vec3d v[3];
+        for (int k = 0; k < 3; ++k)
+            v[k] = m_trafo * m_its.vertices[size_t(m_its.indices[size_t(triangle)][k])].cast<double>();
+        const Vec3d  normal = m_sign * (v[1] - v[0]).cross(v[2] - v[0]);
+        const double length = normal.norm();
+        if (length > 0.) {
+            out.normal = normal / length;
+            out.facing = out.normal.z() >= level_z ? Facing::Level : out.normal.z() < UNDERSIDE_NORMAL_Z ? Facing::Underside : Facing::Slope;
+        }
+        m_known[size_t(triangle)] = 1;
+    }
+    return out;
+}
 
 std::vector<std::array<Vec3d, 3>> corner_normals(const std::vector<SweepFace> &faces)
 {
