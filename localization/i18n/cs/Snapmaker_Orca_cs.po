@@ -22331,6 +22331,13 @@ msgid "Switch the settings view to Advanced: every setting."
 msgstr "Přepne zobrazení nastavení na Pokročilé: všechna nastavení."
 
 #, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "%d změněné nastavení"
+msgstr[1] "%d změněná nastavení"
+msgstr[2] "%d změněných nastavení"
+
+#, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Ještě %d nastavení aplikace EdgeSlicer na této stránce"
