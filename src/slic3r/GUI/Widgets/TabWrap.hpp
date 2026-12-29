@@ -59,7 +59,11 @@ protected:
 
     void itemsChanged() override;
 
-    void doRender(wxDC &dc) override;
+    void doRender(wxDC &dc) override; // the boxes
+
+    // The names and numbers, on the plain DC: on the anti-aliased one the boxes are drawn on, Windows thickens
+    // the letters until a normal font looks bold.
+    void drawTexts(wxDC &dc);
 
     wxSize DoGetBestClientSize() const override;
 
@@ -68,7 +72,7 @@ protected:
     StateColor m_selected_border;     // none: the numbers' colour
     StateColor m_selected_background;
 
-    wxFont m_font, m_bold_font, m_count_font;
+    wxFont m_font, m_count_font;
 
 private:
     void updateMetrics();
@@ -84,7 +88,7 @@ private:
     void onKey(wxKeyEvent &event);
 
     std::vector<TabWrapLayout::Place> m_places;
-    std::vector<int>                  m_name_widths; // of the names as the selected tab shows them, in bold
+    std::vector<int>                  m_name_widths;
     std::vector<int>                  m_count_widths;
 
     wxColour                     m_changes_colour;
