@@ -1457,6 +1457,44 @@ TEST_CASE("Painted inset: a top a little off level is as deep as asked on every 
     CHECK(wrong == "");
 }
 
+TEST_CASE("Painted inset: behind an edge wall every layer of a slope opens to the one above", "[PaintedInset][PaintedInsetTilted]")
+{
+    // The wall closes the lowest layers of the pocket off to the side. They are no hole in the part: the pocket goes on above them.
+    const double degrees = GENERATE(0.51, 0.7, 1., 2., 5., 15., 30., 45.);
+    const double depth   = GENERATE(0.65, 0.8, 1.);
+    const double low     = GENERATE(3.88, 3.95, 4.);
+    CAPTURE(degrees, depth, low);
+    PiPair pair(pi_config(depth, true), {pi_tilted(degrees, low)}, pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.z() > 0.7 && n.z() < 0.99999; }));
+    CHECK(pair.made() == 1);
+    CHECK(pair.notice().empty());
+    std::vector<ExPolygons> before, after;
+    for (int i = 0; i < pair.count(); ++i) {
+        before.push_back(pi_outline(pair.plain.layer(i)));
+        after.push_back(pi_outline(pair.painted.layer(i)));
+    }
+    // No layer in between stays.
+    std::string wrong;
+    for (double x = 1.2; x < 58.; x += 0.7) {
+        const Point at    = Point::new_scale(x, 10.) - pair.plain.object().center_offset();
+        int         state = 0, gone = 0;
+        for (int i = pair.count(); i-- > 0;) {
+            if (!expolygons_contain(before[size_t(i)], at))
+                continue;
+            const bool cut = !expolygons_contain(after[size_t(i)], at);
+            if (state == 0 && !cut)
+                wrong += " solid on top at " + std::to_string(x);
+            if (state == 2 && cut)
+                wrong += " solid within at " + std::to_string(x);
+            state = cut ? 1 : 2;
+            gone += cut ? 1 : 0;
+        }
+        const double straight_down = depth / std::cos(degrees * PI / 180.);
+        if (x > 3. && std::abs(0.2 * gone - straight_down) > 0.21)
+            wrong += " " + std::to_string(gone) + " layers at " + std::to_string(x);
+    }
+    CHECK(wrong == "");
+}
+
 TEST_CASE("Painted inset: a tilted top that barely reaches a layer more", "[PaintedInset][PaintedInsetTilted]")
 {
     // 0.2 degrees: over the last or the first 0.1 to 0.6 mm the top is one layer higher or lower than everywhere else.
