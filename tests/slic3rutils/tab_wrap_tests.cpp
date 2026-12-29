@@ -49,6 +49,14 @@ public:
         m_selected_border     = border;
         m_selected_background = background;
     }
+    // The number's height for a hundred of the name's.
+    int count_height()
+    {
+        int name = 0, count = 0;
+        GetTextExtent("8", nullptr, &name, nullptr, nullptr, &m_bold_font);
+        GetTextExtent("8", nullptr, &count, nullptr, nullptr, &m_count_font);
+        return count * 100 / std::max(name, 1);
+    }
     wxImage painted()
     {
         wxBitmap   bitmap(GetSize().x, GetSize().y, 24);
@@ -277,7 +285,11 @@ TEST_CASE("TabWrap: the height follows the rows, at every scale", "[TabWrap]")
     for (const int dpi : {96, 120, 144, 168, 192}) {
         Fixture f;
         f.pages->dpi = dpi;
+        f.pages->SetFont(wxFont(11, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
         f.pages->Rescale();
+        // Whatever the main display's scale is.
+        CHECK(f.pages->count_height() >= 80);
+        CHECK(f.pages->count_height() < 100);
         f.add(kPages);
         f.pages->SelectItem(0);
         const int scale = dpi * 100 / 96;
@@ -448,7 +460,7 @@ TEST_CASE("TabWrap: pictures", "[.][TabWrapShots]")
                 wxInitAllImageHandlers();
                 StateColor::SetDarkMode(dark);
                 f.pages->dpi = shot.dpi;
-                f.pages->SetFont(wxFont(shot.dpi * 11 / 96, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, "HarmonyOS Sans SC"));
+                f.pages->SetFont(wxFont(11, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, "HarmonyOS Sans SC"));
                 if (app_accent)
                     f.pages->selected_look(StateColor(wxColour("#009688")), StateColor(wxColour("#E5F0EE")));
                 f.add(*shot.names);

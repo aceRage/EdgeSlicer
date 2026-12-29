@@ -68,6 +68,8 @@ protected:
     StateColor m_selected_border;     // none: the numbers' colour
     StateColor m_selected_background;
 
+    wxFont m_font, m_bold_font, m_count_font;
+
 private:
     void updateMetrics();
     void measure();
@@ -84,8 +86,6 @@ private:
     std::vector<TabWrapLayout::Place> m_places;
     std::vector<int>                  m_name_widths; // of the names as the selected tab shows them, in bold
     std::vector<int>                  m_count_widths;
-
-    wxFont m_font, m_bold_font, m_count_font;
 
     wxColour                     m_changes_colour;
     std::function<wxString(int)> m_changes_tooltip;

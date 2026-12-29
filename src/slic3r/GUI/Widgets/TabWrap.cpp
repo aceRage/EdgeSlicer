@@ -84,7 +84,13 @@ void TabWrap::updateMetrics()
 
     m_font       = Label::ThemedButtonFont(GetFont());
     m_bold_font  = m_font.Bold();
+#ifdef __WXMSW__
+    // Scaled() takes the main display's DPI, and this window may be on another one.
+    m_count_font = m_bold_font;
+    m_count_font.SetPixelSize(wxSize(0, std::max(1, m_bold_font.GetPixelSize().y * 9 / 10)));
+#else
     m_count_font = m_bold_font.Scaled(0.9f);
+#endif
     // A language with taller letters gets taller tabs.
     int height = 0;
     GetTextExtent("Ag", nullptr, &height, nullptr, nullptr, &m_bold_font);
