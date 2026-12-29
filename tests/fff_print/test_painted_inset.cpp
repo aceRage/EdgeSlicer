@@ -3970,6 +3970,33 @@ TEST_CASE("Painted inset, permanent: airbrush paint", "[PaintedInset][PaintedIns
     CHECK(pi_filament_at(*p.made, middle + Vec3d(4., 0., 0.9)) == 2);
 }
 
+TEST_CASE("Painted inset, permanent: a border next to the pocket stays as fine as it was", "[PaintedInset][PaintedInsetPermanent]")
+{
+    // The top around the pocket becomes a fan of long thin triangles, and the border of the other painting crosses all of them.
+    PiPermanent p(pi_config(0.6), {pi_box(0, 0, 0, 30, 20, 6)}, [](Model &m) {
+        ModelVolume &v = *m.objects.front()->volumes.front();
+        pi_disc(v, Vec3d(15, 10, 6), 3.f);
+        TriangleSelector  selector(v.mesh(), 0.05f);
+        const Transform3d to_object = v.get_matrix();
+        selector.resample([&to_object](const Vec3f &local) {
+            const Vec3d                    q = to_object * local.cast<double>();
+            TriangleSelector::SampledState state;
+            state.leaf_area = 0.3f;
+            state.state     = q.z() > 5.99 && std::hypot(q.x() - 15., q.y() - 10.) < 4. ? EnforcerBlockerType::ENFORCER : EnforcerBlockerType::NONE;
+            return state;
+        }, 0.05f);
+        v.seam_facets.set(selector);
+    });
+    pi_check_permanent(p);
+    const indexed_triangle_set its = p.volume().seam_facets.get_facets(p.volume(), EnforcerBlockerType::ENFORCER);
+    double                     mm2 = 0.;
+    for (const stl_triangle_vertex_indices &t : its.indices)
+        mm2 += 0.5 * (its.vertices[size_t(t[1])] - its.vertices[size_t(t[0])]).cast<double>().cross((its.vertices[size_t(t[2])] - its.vertices[size_t(t[0])]).cast<double>()).norm();
+    CHECK_THAT(mm2, Catch::WithinAbs(PI * (16. - 9.), 0.3));
+    CHECK(its.indices.size() < 30000);
+    CHECK(p.volume().seam_facets.get_data().bitstream.size() < 1000000);
+}
+
 TEST_CASE("Painted inset, permanent: a sealed pocket stays sealed", "[PaintedInset][PaintedInsetPermanent][ResinWells]")
 {
     const char *generator = GENERATE("classic", "arachne");

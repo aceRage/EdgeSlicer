@@ -901,7 +901,7 @@ TriangleSelector::TriangleSplittingData paint_floors(const TriangleMesh &pocket,
                 break;
             }
         return out;
-    }, border_step(trafo));
+    }, border_step(trafo), nullptr, true);
     return selector.serialize();
 }
 
@@ -1287,6 +1287,7 @@ void apply_permanent(ModelObject &object, const Permanent &result)
                 PaintTransfer::Transfer transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, false } });
                 PaintTransfer::Options  how;
                 how.edge_limit = border_step((object.instances.empty() ? Transform3d::Identity() : object.instances.front()->get_matrix()) * was.get_matrix());
+                how.halve_long = true;
                 transfer.set_options(how);
                 transfer.to(volume, volume.get_matrix(), filament, nullptr, layers);
             }

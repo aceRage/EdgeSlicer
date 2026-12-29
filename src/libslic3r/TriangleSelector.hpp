@@ -362,8 +362,10 @@ public:
     void resample(const std::function<SampledState(const Vec3f &)> &sampler, float edge_limit, const std::vector<bool> *skip = nullptr);
     // The same, with the original facet each sample lies on passed to the sampler as well (so it
     // can look at that facet's normal: repair / remesh paint carry, RepairPaint.hpp).
+    // `halve_long`: a long thin triangle is halved across its longest edge instead of split into four like it. A border that crosses a
+    // sliver then takes a few triangles; four at a time they get thinner and thinner, and thousands lie across it.
     void resample_facets(const std::function<SampledState(const Vec3f &, int)> &sampler, float edge_limit,
-                         const std::vector<bool> *skip = nullptr);
+                         const std::vector<bool> *skip = nullptr, bool halve_long = false);
 
     // Select all triangles fully inside the circle, subdivide where needed.
     void select_patch(int                       facet_start,                   // facet of the original mesh (unsplit) that the hit point belongs to

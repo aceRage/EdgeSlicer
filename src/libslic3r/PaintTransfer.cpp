@@ -474,7 +474,7 @@ Stats Transfer::to(ModelVolume &target, const Transform3d &target_to_world, int 
                 if (colour && out.state == EnforcerBlockerType::NONE && sources[hit.source].filament != base_filament)
                     out.state = EnforcerBlockerType(sources[hit.source].filament);
                 return out;
-            }, opts.edge_limit > 0.f ? opts.edge_limit : EDGE_LIMIT, facet_map ? &copied : nullptr);
+            }, opts.edge_limit > 0.f ? opts.edge_limit : EDGE_LIMIT, facet_map ? &copied : nullptr, opts.halve_long);
         }
         stats.resample_ms += ms_since(t_resample);
 
