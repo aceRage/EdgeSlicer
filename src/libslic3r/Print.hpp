@@ -1096,6 +1096,9 @@ private:
     // object's one line about them, in posEstimateCurledExtrusions.
     void find_inset_paint();
     void make_painted_insets();
+    // Between the two, before the layers are split by colour: what is painted on the floors the insets will have, if anything. Decides how
+    // deep they go.
+    std::unique_ptr<PaintedInset::SunkColour> find_sunk_colour();
     void warn_painted_insets();
     // Resin wells (ResinWells.cpp). make: the end of the slicing step, cuts pockets into the layer outlines or adds a wall to
     // them and notes the wells on the layers. warn: the object's one line about them, in posEstimateCurledExtrusions. solidify: the
@@ -1156,6 +1159,8 @@ private:
     // From find_inset_paint(): whether the inset paint is more than specks, and the patches for make_painted_insets().
     bool                                    m_inset_paint_counts { true };
     std::shared_ptr<const std::vector<PaintedInset::Patch>> m_inset_patches;
+    // From find_sunk_colour() for make_painted_insets(), none without colour paint.
+    std::shared_ptr<const PaintedInset::DepthChoice>        m_inset_depths;
     // Only while find_painted_inset_pockets() runs.
     PaintedInset::Pockets                  *m_inset_pockets { nullptr };
     // The floors of the painted insets, with the layer each is the top of. For make_resin_wells().

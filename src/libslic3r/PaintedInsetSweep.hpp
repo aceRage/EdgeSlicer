@@ -52,6 +52,8 @@ struct SweepFace
     Vec3d                normal{ Vec3d::UnitZ() };
     // The depth slot it is painted with.
     int                  slot{ 1 };
+    // That triangle, in the mesh of the part.
+    int                  source{ -1 };
 };
 
 // The unit normal at each corner of each face, averaged over the faces that meet there.

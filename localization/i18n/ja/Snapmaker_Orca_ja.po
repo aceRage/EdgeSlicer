@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 09:12-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -7604,7 +7604,7 @@ msgid "Remove paint-on fuzzy skin"
 msgstr "ペイントしたファジー壁面を削除"
 
 msgid "Remove painted insets"
-msgstr ""
+msgstr "ペイントした沈め込みを削除"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "カットの一部であるオブジェクトからコネクターを削除"
@@ -15486,7 +15486,7 @@ msgid "Paint-on fuzzy skin"
 msgstr "ファジー壁面のペイント"
 
 msgid "Painted insets"
-msgstr ""
+msgstr "ペイントした沈め込み"
 
 msgid "Color Pattern"
 msgstr "カラーパターン"
@@ -17480,9 +17480,11 @@ msgid ""
 "Painted insets are not part of this file. Apply them and export again to "
 "include them."
 msgstr ""
+"ペイントした沈め込みはこのファイルに含まれません。含めるには、適用してからも"
+"う一度エクスポートしてください。"
 
 msgid "Apply Inset"
-msgstr ""
+msgstr "沈め込みを適用"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Bambu Studio用のプロジェクトをエクスポートできませんでした。"
@@ -36100,34 +36102,38 @@ msgstr ""
 "この本数分の幅になります。0にすると「壁面層数」を使用します。"
 
 msgid "Inset depth"
-msgstr ""
+msgstr "沈め込みの深さ"
 
 msgid ""
 "How far the painted area is sunk, measured square to the surface. Flat tops "
 "use whole layers. In a side face, the ceiling may sag above about 2 mm."
 msgstr ""
+"ペイントした部分を沈める深さです。面に対して垂直に測ります。平らな上面では積"
+"層単位になります。側面では、約2 mmを超えると天井が垂れることがあります。"
 
 msgid "Inset depth 2"
-msgstr ""
+msgstr "沈め込みの深さ 2"
 
 msgid "Inset depth 3"
-msgstr ""
+msgstr "沈め込みの深さ 3"
 
 msgid "Inset depth 4"
-msgstr ""
+msgstr "沈め込みの深さ 4"
 
 msgid ""
 "One more depth for painted insets, for the areas painted with it. 0 uses "
 "Inset depth."
 msgstr ""
+"ペイントした沈め込みの追加の深さです。この深さでペイントした部分に使います。0"
+"の場合は「沈め込みの深さ」を使います。"
 
 msgid "Keep a wall at the edge"
-msgstr ""
+msgstr "縁に壁を残す"
 
 msgid ""
 "Leaves a wall along the outside and around holes, so a painted top becomes a "
 "pocket."
-msgstr ""
+msgstr "外周と穴のまわりに壁を残すので、ペイントした上面がポケットになります。"
 
 msgid "Top shell thickness"
 msgstr "トップ面厚さ"
@@ -45887,7 +45893,7 @@ msgstr ""
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
-msgstr ""
+msgstr "パーツが薄すぎる箇所 %1%"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
@@ -45898,40 +45904,40 @@ msgstr "%1%箇所が狭すぎる"
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% covered by another part"
-msgstr ""
+msgstr "別のパーツに覆われた箇所 %1%"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% on an underside"
-msgstr ""
+msgstr "下面 %1%"
 
 msgid "Spiral vase: painted insets are not made."
-msgstr ""
+msgstr "スパイラル: ペイントした沈め込みは作られません。"
 
 #. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
 #, boost-format
 msgid "Painted insets: %1% made"
-msgstr ""
+msgstr "ペイントした沈め込み: 作成 %1%"
 
 #. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
 #, boost-format
 msgid "%1% shallower (%2% mm)"
-msgstr ""
+msgstr "浅くなったもの %1%（%2% mm）"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
 msgid "%1% cut only where the part is thick enough"
-msgstr ""
+msgstr "パーツに十分な厚みがある箇所だけ掘ったもの %1%"
 
 #. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
 #, boost-format
 msgid "%1% not sealed for resin (on a slope or side)"
-msgstr ""
+msgstr "レジン用に密閉されないもの %1%（斜面または側面）"
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts.
 #, boost-format
 msgid "%1% left out (%2%)"
-msgstr ""
+msgstr "省いたもの %1%（%2%）"
 
 msgid "Offset layers"
 msgstr "オフセット層"
@@ -45940,6 +45946,7 @@ msgstr "オフセット層"
 #, boost-format
 msgid "Off for this object because it has painted insets: %1%."
 msgstr ""
+"ペイントした沈め込みがあるため、このオブジェクトではオフになります: %1%。"
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -45947,34 +45954,37 @@ msgid ""
 "No painted inset could be made on this plate (%1%). Change the depth or the "
 "paint, or erase the paint in the Inset tool."
 msgstr ""
+"このプレートではペイントした沈め込みを作れませんでした（%1%）。深さかペイント"
+"を変えるか、「沈め込み」ツールでペイントを消去してください。"
 
-#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-msgid "color"
-msgstr ""
-
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
 msgid "support"
-msgstr ""
+msgstr "サポート"
 
 msgid "seam"
-msgstr ""
+msgstr "継ぎ目"
 
 msgid "fuzzy skin"
-msgstr ""
+msgstr "ファジー壁面"
 
 msgid "There is no painted inset to apply."
-msgstr ""
+msgstr "適用できるペイントした沈め込みがありません。"
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
 "cannot hold the pockets of all of them. Make them separate objects first."
 msgstr ""
+"このオブジェクトのコピーは拡大縮小や傾きが異なるため、1つのメッシュに全部のポ"
+"ケットを入れられません。先に別々のオブジェクトにしてください。"
 
 msgid "The mesh of this part is not a closed solid. Repair it first."
-msgstr ""
+msgstr "このパーツのメッシュは閉じた立体ではありません。先に修復してください。"
 
 msgid ""
 "No painted inset can be made on this object. Change the depth or the paint."
 msgstr ""
+"このオブジェクトにはペイントした沈め込みを作れません。深さかペイントを変えて"
+"ください。"
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -45982,45 +45992,55 @@ msgid ""
 "No painted inset can be made on this object (%1%). Change the depth or the "
 "paint."
 msgstr ""
+"このオブジェクトにはペイントした沈め込みを作れません（%1%）。深さかペイントを"
+"変えてください。"
 
 msgid "Nothing of the part would be left."
-msgstr ""
+msgstr "パーツが何も残らなくなります。"
 
 #. TRN %1% is a count of painted insets.
 #, boost-format
 msgid "Insets less deep than set, because the part is too thin there: %1%."
-msgstr ""
+msgstr "パーツが薄すぎるため、設定より浅い沈め込み: %1%。"
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
 msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
-msgstr ""
+msgstr "沈め込みにならず、ペイントが消えた部分: %1%（%2%）。"
 
 msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
+"スパイラルがオンの間、印刷にはペイントした沈め込みがありません。メッシュには"
+"あります。"
 
-#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
 msgid "Other painting on the sunk areas was removed: %1%."
-msgstr ""
+msgstr "沈めた部分のほかのペイントを削除しました: %1%。"
 
 msgid ""
 "The insets go through other parts of the object, as in the print. Those were "
 "cut too."
 msgstr ""
+"沈め込みは、印刷時と同じくオブジェクトの別のパーツも通ります。それらも掘られ"
+"ました。"
 
 msgid "The text or SVG of a cut part can no longer be edited."
-msgstr ""
+msgstr "掘ったパーツのテキストやSVGは編集できなくなります。"
 
 msgid ""
 "The cut mesh may touch itself in a few places, which other programs can "
 "report as an error."
 msgstr ""
+"掘ったメッシュは数か所で自分自身に接している可能性があり、ほかのソフトでエ"
+"ラーと表示されることがあります。"
 
 msgid ""
 "The pockets could not be cut into this mesh. Repairing the mesh or a "
 "slightly different depth may help."
 msgstr ""
+"このメッシュにポケットを掘れませんでした。メッシュを修復するか、深さを少し変"
+"えるとうまくいくことがあります。"
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -56504,41 +56524,45 @@ msgid "Paint-on fuzzy skin editing"
 msgstr "ファジー壁面ペイントの編集"
 
 msgid "Inset"
-msgstr ""
+msgstr "沈め込み"
 
 msgid "Inset: paint an area to sink it into the part."
-msgstr ""
+msgstr "沈め込み: ペイントした部分をパーツに沈めます。"
 
 msgid "Add inset"
-msgstr ""
+msgstr "沈め込みを追加"
 
 msgid "Remove inset"
-msgstr ""
+msgstr "沈め込みを削除"
 
 #. TRN Inset tool: adds a second, third or fourth depth to paint with.
 msgid "Add depth"
-msgstr ""
+msgstr "深さを追加"
 
 #. TRN Inset tool: tick box, shows the painted areas sunk into the part.
 msgid "Show result"
-msgstr ""
+msgstr "結果を表示"
 
 #. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
 msgid "Seal for resin"
-msgstr ""
+msgstr "レジン用に密閉"
 
 msgid "Change inset"
-msgstr ""
+msgstr "沈め込みを変更"
 
 msgid ""
 "A painted part has its own Resin wells setting. Change it in the settings of "
 "that part."
 msgstr ""
+"ペイントしたパーツに「レジン溜まり」の個別設定があります。そのパーツの設定で"
+"変更してください。"
 
 msgid ""
 "Resin wells is already on for this object, and that seals pockets too. "
 "Change it in the print settings."
 msgstr ""
+"このオブジェクトでは「レジン溜まり」がすでにオンで、ポケットも密閉されます。"
+"印刷設定で変更してください。"
 
 msgid ""
 "Print the pocket walls and floor closed so the pocket can hold resin. Test "
@@ -56546,53 +56570,66 @@ msgid ""
 "Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
 "Seal recesses."
 msgstr ""
+"ポケットにレジンを入れられるよう、壁と底をすき間なく印刷します。先に水で試し"
+"てください。\n"
+"密閉できるのは平らな上面のポケットだけです。オブジェクトの「レジン溜まり」を"
+"「くぼみを密閉」に設定します。"
 
 #. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
 #, boost-format
 msgid "Depth %1%"
-msgstr ""
+msgstr "深さ %1%"
 
 msgid ""
 "This depth has paint. Erase that or paint over it with another depth first."
 msgstr ""
+"この深さでペイントした部分があります。先に消去するか、別の深さで塗り直してく"
+"ださい。"
 
 msgid ""
 "Add another depth to paint with, for pockets with steps or of different "
 "depths. Up to 4."
 msgstr ""
+"段のあるポケットや深さの異なるポケットのために、ペイントする深さを追加しま"
+"す。最大4つです。"
 
 msgid "Flat tops: rounded to whole layers."
-msgstr ""
+msgstr "平らな上面: 積層単位に丸められます。"
 
 #. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
 #, boost-format
 msgid "Flat tops: %1% mm deep (%2% layer)"
 msgid_plural "Flat tops: %1% mm deep (%2% layers)"
-msgstr[0] ""
+msgstr[0] "平らな上面: 深さ %1% mm（%2% 層）"
 
 msgid ""
 "Show the painted areas sunk by the depth before slicing. This is a sketch: "
 "edge walls and pockets that come out shallower only show in the sliced "
 "preview."
 msgstr ""
+"スライス前に、ペイントした部分を深さの分だけ沈めて表示します。これは略図で"
+"す。縁の壁や浅くなるポケットは、スライス後のプレビューでのみ確認できます。"
 
 msgid "Click a face to paint it up to its edges."
-msgstr ""
+msgstr "面をクリックすると、その面の縁までペイントします。"
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
 "have them too. Each is exactly as deep as set, not rounded to whole layers. "
 "The depth can no longer be changed after that, except by undo."
 msgstr ""
+"ペイントした沈め込みをメッシュに掘り込みます。エクスポートしたファイルやほか"
+"のソフトでも沈め込みが残ります。深さは設定どおりで、積層単位には丸められませ"
+"ん。適用後は、元に戻さないかぎり深さを変更できません。"
 
 msgid "Entering Inset"
-msgstr ""
+msgstr "沈め込みを開始"
 
 msgid "Leaving Inset"
-msgstr ""
+msgstr "沈め込みを終了"
 
 msgid "Inset editing"
-msgstr ""
+msgstr "沈め込みの編集"
 
 msgid "Entering Measure gizmo"
 msgstr "計測ギズモを開始"
@@ -57203,16 +57240,16 @@ msgstr ""
 "スライサーはこれらを結合します。"
 
 msgid "Applying the insets"
-msgstr ""
+msgstr "沈め込みを適用しています"
 
 msgid "The object was changed in the meantime. Nothing was applied."
-msgstr ""
+msgstr "その間にオブジェクトが変更されました。何も適用していません。"
 
 msgid "Another project is open now. Nothing was applied."
-msgstr ""
+msgstr "別のプロジェクトが開かれています。何も適用していません。"
 
 msgid "Undo brings everything back."
-msgstr ""
+msgstr "「元に戻す」ですべて元に戻ります。"
 
 msgid "An unexpected error occurred"
 msgstr "予期しないエラーが発生しました"
@@ -59853,6 +59890,75 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "ペイントした沈め込みはこのファイルに含まれません。含めるには、確定してから"
+#~ "もう一度エクスポートしてください。"
+
+#~ msgid "Make permanent"
+#~ msgstr "確定する"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "確定できるペイントした沈め込みがありません。"
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "ペイントした部分のうち%1%か所は、印刷時と同じくポケットにならず（%2%）、ペ"
+#~ "イントも消えます。"
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "スパイラルがオンの間、印刷にはペイントした沈め込みがありません。メッシュに"
+#~ "は入ります。"
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "沈めた部分のほかのペイントは削除されます: %1%。"
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "ポケットは、印刷時と同じくこのオブジェクトの別のパーツも通ります。それらも"
+#~ "掘られます。"
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "ペイントした沈め込みをメッシュに掘り込みます。エクスポートしたファイルやほ"
+#~ "かのソフトでも沈め込みが残ります。深さは設定どおりで、積層単位には丸められ"
+#~ "ません。"
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "沈め込みを確定しています"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "その間にオブジェクトが変更されました。何も確定していません。"
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "別のプロジェクトが開かれています。何も確定していません。"
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "ペイントした沈め込みは、エクスポートしたファイルも含めてメッシュの一部にな"
+#~ "ります。深さは変更できなくなります。"
+
+#~ msgid "Make insets permanent"
+#~ msgstr "沈め込みを確定"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "「元に戻す」でペイントした沈め込みに戻せます。"
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "オブジェクトごとの造形では、均一な層時間はオフです。"

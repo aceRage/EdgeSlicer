@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 09:12-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -7812,7 +7812,7 @@ msgid "Remove paint-on fuzzy skin"
 msgstr "Удалить покраску нечёткой оболочки"
 
 msgid "Remove painted insets"
-msgstr ""
+msgstr "Удалить нарисованные заглубления"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Удаление соединения из модели, которое является частью разреза"
@@ -15929,7 +15929,7 @@ msgid "Paint-on fuzzy skin"
 msgstr "Рисование нечёткой оболочки"
 
 msgid "Painted insets"
-msgstr ""
+msgstr "Нарисованные заглубления"
 
 msgid "Color Pattern"
 msgstr "Цветовой шаблон"
@@ -17964,9 +17964,11 @@ msgid ""
 "Painted insets are not part of this file. Apply them and export again to "
 "include them."
 msgstr ""
+"Нарисованные заглубления не входят в этот файл. Примените их и экспортируйте "
+"ещё раз, чтобы они в него попали."
 
 msgid "Apply Inset"
-msgstr ""
+msgstr "Применить заглубление"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Не удалось экспортировать проект для Bambu Studio."
@@ -37658,34 +37660,41 @@ msgstr ""
 "Задайте 0, чтобы использовать «Периметров»."
 
 msgid "Inset depth"
-msgstr ""
+msgstr "Глубина заглубления"
 
 msgid ""
 "How far the painted area is sunk, measured square to the surface. Flat tops "
 "use whole layers. In a side face, the ceiling may sag above about 2 mm."
 msgstr ""
+"Насколько закрашенная область опускается вглубь, по перпендикуляру к "
+"поверхности. На плоском верхе используются целые слои. На боковой грани "
+"потолок может провисать при глубине больше примерно 2 мм."
 
 msgid "Inset depth 2"
-msgstr ""
+msgstr "Глубина заглубления 2"
 
 msgid "Inset depth 3"
-msgstr ""
+msgstr "Глубина заглубления 3"
 
 msgid "Inset depth 4"
-msgstr ""
+msgstr "Глубина заглубления 4"
 
 msgid ""
 "One more depth for painted insets, for the areas painted with it. 0 uses "
 "Inset depth."
 msgstr ""
+"Ещё одна глубина нарисованных заглублений, для областей, закрашенных ею. При "
+"0 используется «Глубина заглубления»."
 
 msgid "Keep a wall at the edge"
-msgstr ""
+msgstr "Оставлять стенку у края"
 
 msgid ""
 "Leaves a wall along the outside and around holes, so a painted top becomes a "
 "pocket."
 msgstr ""
+"Оставляет стенку вдоль внешнего края и вокруг отверстий, так что закрашенный "
+"верх становится карманом."
 
 msgid "Top shell thickness"
 msgstr "Толщина оболочки сверху"
@@ -47822,7 +47831,7 @@ msgstr ""
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
-msgstr ""
+msgstr "%1%, где часть слишком тонкая"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
@@ -47833,40 +47842,40 @@ msgstr "слишком узких: %1%"
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% covered by another part"
-msgstr ""
+msgstr "%1% закрыто другой частью"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% on an underside"
-msgstr ""
+msgstr "%1% на нижней стороне"
 
 msgid "Spiral vase: painted insets are not made."
-msgstr ""
+msgstr "Спиральная ваза: нарисованные заглубления не выполняются."
 
 #. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
 #, boost-format
 msgid "Painted insets: %1% made"
-msgstr ""
+msgstr "Нарисованные заглубления: выполнено %1%"
 
 #. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
 #, boost-format
 msgid "%1% shallower (%2% mm)"
-msgstr ""
+msgstr "%1% мельче (%2% мм)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
 msgid "%1% cut only where the part is thick enough"
-msgstr ""
+msgstr "%1% вырезано только там, где часть достаточно толстая"
 
 #. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
 #, boost-format
 msgid "%1% not sealed for resin (on a slope or side)"
-msgstr ""
+msgstr "%1% не герметизировано под смолу (на наклоне или боковой стороне)"
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts.
 #, boost-format
 msgid "%1% left out (%2%)"
-msgstr ""
+msgstr "%1% пропущено (%2%)"
 
 msgid "Offset layers"
 msgstr "Смещённые слои"
@@ -47875,6 +47884,8 @@ msgstr "Смещённые слои"
 #, boost-format
 msgid "Off for this object because it has painted insets: %1%."
 msgstr ""
+"Отключено для этой модели, потому что у неё есть нарисованные заглубления: "
+"%1%."
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -47882,34 +47893,38 @@ msgid ""
 "No painted inset could be made on this plate (%1%). Change the depth or the "
 "paint, or erase the paint in the Inset tool."
 msgstr ""
+"Не удалось сделать ни одного нарисованного заглубления на этом столе (%1%). "
+"Измените глубину или закраску либо сотрите закраску в инструменте "
+"«Заглубление»."
 
-#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-msgid "color"
-msgstr ""
-
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
 msgid "support"
-msgstr ""
+msgstr "поддержка"
 
 msgid "seam"
-msgstr ""
+msgstr "шов"
 
 msgid "fuzzy skin"
-msgstr ""
+msgstr "нечёткая оболочка"
 
 msgid "There is no painted inset to apply."
-msgstr ""
+msgstr "Нет нарисованного заглубления, которое можно применить."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
 "cannot hold the pockets of all of them. Make them separate objects first."
 msgstr ""
+"Копии этой модели имеют разный масштаб или наклон, поэтому одна сетка не "
+"может вместить карманы всех копий. Сначала сделайте их отдельными моделями."
 
 msgid "The mesh of this part is not a closed solid. Repair it first."
-msgstr ""
+msgstr "Сетка этой части не является замкнутым телом. Сначала исправьте её."
 
 msgid ""
 "No painted inset can be made on this object. Change the depth or the paint."
 msgstr ""
+"На этой модели нельзя сделать ни одного нарисованного заглубления. Измените "
+"глубину или закраску."
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -47917,45 +47932,58 @@ msgid ""
 "No painted inset can be made on this object (%1%). Change the depth or the "
 "paint."
 msgstr ""
+"На этой модели нельзя сделать ни одного нарисованного заглубления (%1%). "
+"Измените глубину или закраску."
 
 msgid "Nothing of the part would be left."
-msgstr ""
+msgstr "От части ничего не останется."
 
 #. TRN %1% is a count of painted insets.
 #, boost-format
 msgid "Insets less deep than set, because the part is too thin there: %1%."
 msgstr ""
+"Заглубления мельче заданного, потому что модель там слишком тонкая: %1%."
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
 msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
+"Закрашенные области, которые не получили заглубления и потеряли закраску: "
+"%1% (%2%)."
 
 msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
+"При включённой спиральной вазе в печати нет нарисованных заглублений. В "
+"сетке они есть."
 
-#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
 msgid "Other painting on the sunk areas was removed: %1%."
-msgstr ""
+msgstr "Другая закраска на заглублённых областях удалена: %1%."
 
 msgid ""
 "The insets go through other parts of the object, as in the print. Those were "
 "cut too."
 msgstr ""
+"Заглубления проходят и через другие части модели, как и при печати. Они тоже "
+"вырезаны."
 
 msgid "The text or SVG of a cut part can no longer be edited."
-msgstr ""
+msgstr "Текст или SVG вырезанной части больше нельзя редактировать."
 
 msgid ""
 "The cut mesh may touch itself in a few places, which other programs can "
 "report as an error."
 msgstr ""
+"Вырезанная сетка может в нескольких местах касаться самой себя; другие "
+"программы могут сообщать об этом как об ошибке."
 
 msgid ""
 "The pockets could not be cut into this mesh. Repairing the mesh or a "
 "slightly different depth may help."
 msgstr ""
+"Не удалось вырезать карманы в этой сетке. Может помочь исправление сетки или "
+"немного другая глубина."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -58568,41 +58596,45 @@ msgid "Paint-on fuzzy skin editing"
 msgstr "Рисование нечёткой оболочки"
 
 msgid "Inset"
-msgstr ""
+msgstr "Заглубление"
 
 msgid "Inset: paint an area to sink it into the part."
-msgstr ""
+msgstr "Заглубление: закрасьте область, чтобы опустить её вглубь части."
 
 msgid "Add inset"
-msgstr ""
+msgstr "Добавить заглубление"
 
 msgid "Remove inset"
-msgstr ""
+msgstr "Удалить заглубление"
 
 #. TRN Inset tool: adds a second, third or fourth depth to paint with.
 msgid "Add depth"
-msgstr ""
+msgstr "Добавить глубину"
 
 #. TRN Inset tool: tick box, shows the painted areas sunk into the part.
 msgid "Show result"
-msgstr ""
+msgstr "Показать результат"
 
 #. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
 msgid "Seal for resin"
-msgstr ""
+msgstr "Герметизировать под смолу"
 
 msgid "Change inset"
-msgstr ""
+msgstr "Изменить заглубление"
 
 msgid ""
 "A painted part has its own Resin wells setting. Change it in the settings of "
 "that part."
 msgstr ""
+"У закрашенной части своя настройка «Углубления под смолу». Измените её в "
+"настройках этой части."
 
 msgid ""
 "Resin wells is already on for this object, and that seals pockets too. "
 "Change it in the print settings."
 msgstr ""
+"«Углубления под смолу» уже включены для этой модели, и карманы тоже "
+"герметизируются. Измените это в настройках печати."
 
 msgid ""
 "Print the pocket walls and floor closed so the pocket can hold resin. Test "
@@ -58610,55 +58642,70 @@ msgid ""
 "Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
 "Seal recesses."
 msgstr ""
+"Печатает стенки и дно кармана сплошными, чтобы он удерживал смолу. Сначала "
+"проверьте с водой.\n"
+"Герметизировать можно только карманы на плоском верхе. Задаёт параметру "
+"«Углубления под смолу» модели значение «Герметизировать впадины»."
 
 #. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
 #, boost-format
 msgid "Depth %1%"
-msgstr ""
+msgstr "Глубина %1%"
 
 msgid ""
 "This depth has paint. Erase that or paint over it with another depth first."
 msgstr ""
+"Этой глубиной что-то закрашено. Сначала сотрите это или закрасьте другой "
+"глубиной."
 
 msgid ""
 "Add another depth to paint with, for pockets with steps or of different "
 "depths. Up to 4."
 msgstr ""
+"Добавляет ещё одну глубину для рисования, для карманов со ступенями или "
+"разной глубины. До 4."
 
 msgid "Flat tops: rounded to whole layers."
-msgstr ""
+msgstr "Плоский верх: округляется до целых слоёв."
 
 #. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
 #, boost-format
 msgid "Flat tops: %1% mm deep (%2% layer)"
 msgid_plural "Flat tops: %1% mm deep (%2% layers)"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Плоский верх: глубина %1% мм (%2% слой)"
+msgstr[1] "Плоский верх: глубина %1% мм (%2% слоя)"
+msgstr[2] "Плоский верх: глубина %1% мм (%2% слоёв)"
 
 msgid ""
 "Show the painted areas sunk by the depth before slicing. This is a sketch: "
 "edge walls and pockets that come out shallower only show in the sliced "
 "preview."
 msgstr ""
+"Показывает закрашенные области опущенными на глубину ещё до нарезки. Это "
+"набросок: стенки у края и более мелкие карманы видны только в просмотре "
+"после нарезки."
 
 msgid "Click a face to paint it up to its edges."
-msgstr ""
+msgstr "Щёлкните по грани, чтобы закрасить её до самых рёбер."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
 "have them too. Each is exactly as deep as set, not rounded to whole layers. "
 "The depth can no longer be changed after that, except by undo."
 msgstr ""
+"Вырезает нарисованные заглубления в сетке, чтобы они были и в "
+"экспортированных файлах, и в других программах. Глубина каждого точно равна "
+"заданной, без округления до целых слоёв. После этого глубину уже нельзя "
+"изменить, только отменив действие."
 
 msgid "Entering Inset"
-msgstr ""
+msgstr "Вход в «Заглубление»"
 
 msgid "Leaving Inset"
-msgstr ""
+msgstr "Выход из «Заглубления»"
 
 msgid "Inset editing"
-msgstr ""
+msgstr "Изменение заглубления"
 
 msgid "Entering Measure gizmo"
 msgstr "Запуск режима измерения"
@@ -59279,16 +59326,16 @@ msgstr ""
 "пересекающиеся тела, которые слайсеры объединяют."
 
 msgid "Applying the insets"
-msgstr ""
+msgstr "Применение заглублений"
 
 msgid "The object was changed in the meantime. Nothing was applied."
-msgstr ""
+msgstr "Модель тем временем изменилась. Ничего не применено."
 
 msgid "Another project is open now. Nothing was applied."
-msgstr ""
+msgstr "Сейчас открыт другой проект. Ничего не применено."
 
 msgid "Undo brings everything back."
-msgstr ""
+msgstr "Отмена действия вернёт всё."
 
 msgid "An unexpected error occurred"
 msgstr "Произошла непредвиденная ошибка"
@@ -61948,6 +61995,75 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Нарисованные заглубления не входят в этот файл. Сделайте их постоянными и "
+#~ "экспортируйте ещё раз, чтобы они в него попали."
+
+#~ msgid "Make permanent"
+#~ msgstr "Сделать постоянным"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Нет нарисованного заглубления, которое можно сделать постоянным."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "Закрашенных областей без кармана, как и при печати: %1% (%2%). Их "
+#~ "закраска будет удалена."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "При включённой спиральной вазе в печати нет нарисованных заглублений. В "
+#~ "сетке они появятся."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Другая закраска на заглублённых областях удаляется: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Карманы проходят и через другие части этой модели, как и при печати. Они "
+#~ "тоже будут вырезаны."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Вырезает нарисованные заглубления в сетке, чтобы они были и в "
+#~ "экспортированных файлах, и в других программах. Глубина каждого точно "
+#~ "равна заданной, без округления до целых слоёв."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Заглубления становятся постоянными"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Модель тем временем изменилась. Ничего не сделано постоянным."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Сейчас открыт другой проект. Ничего не сделано постоянным."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Нарисованные заглубления станут частью сетки, в том числе в "
+#~ "экспортированных файлах. Изменить их глубину будет уже нельзя."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Сделать заглубления постоянными"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Отмена действия вернёт нарисованные заглубления."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Постоянное время слоя выключено при печати по очереди."

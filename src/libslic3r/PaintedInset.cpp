@@ -11,6 +11,7 @@
 #include "LayerCuts.hpp"
 #include "LocalesUtils.hpp"
 #include "Model.hpp"
+#include "PaintedInsetColour.hpp"
 #include "PaintedInsetPockets.hpp"
 #include "PaintedInsetSweep.hpp"
 #include "Print.hpp"
@@ -436,6 +437,7 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
                     continue;
                 swept.normal = s.normal;
                 swept.slot   = slot;
+                swept.source = source[t];
                 patch.faces.push_back(swept);
                 if (s.facing == Facing::Level) {
                     if (patch.tops.empty()) {
@@ -562,6 +564,29 @@ size_t lowest_bottom(const std::vector<Pocket> &pockets, size_t none)
     return none;
 }
 
+} // namespace
+
+// How deep the pockets go, once that is decided. Objects with colour paint are cut twice: first to tell the colours where the floors will
+// be, then for good, when the elephant foot compensation and the like have changed the outlines a little. A search for the depth can end
+// elsewhere the second time, and the floor is not where the colour is.
+struct DepthChoice
+{
+    struct Level
+    {
+        int  layers{ 0 }; // 0: too thin at any depth
+        bool trimmed{ false };
+    };
+    struct Slope
+    {
+        std::array<double, MAX_SLOTS + 1> depths{}; // mm by slot
+        Outcome                           outcome;
+    };
+    std::map<std::pair<size_t, size_t>, Level> levels; // by patch and top layer
+    std::map<int, Slope>                       slopes; // by stroke
+};
+
+namespace {
+
 // Works out what to take out of each layer of an object that is sliced already, and changes nothing itself.
 class Cutter
 {
@@ -596,6 +621,10 @@ public:
     std::set<int> slope_strokes_with_wells() const;
     // The pockets are written down here, if anybody asks for them.
     Pockets *written{ nullptr };
+    // What was decided. With `decided` the depths are those: a pocket that would now come too near to the far side of the part is trimmed
+    // there, as one is that fits at no depth.
+    DepthChoice        choice;
+    const DepthChoice *decided{ nullptr };
     // Last of all: the layers they were cut into.
     void write_layers();
 
@@ -1672,10 +1701,22 @@ void Cutter::cut_slopes()
             painted[size_t(face.slot)] = true;
             deepest                    = std::max(deepest, asked[size_t(face.slot)]);
         }
-        Sweep        best  = this->sweep(faces, tops, stroke, asked);
-        Depths       used  = asked;
+        const DepthChoice::Slope *known = nullptr;
+        if (decided != nullptr)
+            if (const auto it = decided->slopes.find(stroke); it != decided->slopes.end())
+                known = &it->second;
+        if (known != nullptr && !known->outcome.made) {
+            outcome.reason = known->outcome.reason;
+            continue;
+        }
+        Depths       used  = known != nullptr ? known->depths : asked;
+        Sweep        best  = this->sweep(faces, tops, stroke, used);
         const auto   fits  = [](const Sweep &sweep) { return !sweep.split && sweep.kept <= 0.01 * sweep.asked; };
-        if (!fits(best)) {
+        if (known != nullptr) {
+            if (known->outcome.shallower)
+                outcome.add_shallow(known->outcome.shallow_min, known->outcome.shallow_max);
+            outcome.trimmed = known->outcome.trimmed || !fits(best);
+        } else if (!fits(best)) {
             // As deep as it can be everywhere, in steps of 0.05 mm.
             constexpr double STEP = 0.05;
             Sweep            shallow;
@@ -1734,14 +1775,21 @@ void Cutter::cut_slopes()
                 outcome.trimmed = best.volume > 0.;
         }
         if (best.volume <= 0.) {
-            outcome.reason = best.kept > 0. ? Outcome::Reason::TooThin : Outcome::Reason::TooNarrow;
+            outcome.reason        = best.kept > 0. ? Outcome::Reason::TooThin : Outcome::Reason::TooNarrow;
+            choice.slopes[stroke] = { used, outcome };
             continue;
         }
         outcome.made = true;
         // A little of it at the foot of a slope is how the wall looks there. More than that is missed.
         outcome.trimmed |= best.shut > 0.1 * best.asked;
+        choice.slopes[stroke] = { used, outcome };
         if (written != nullptr) {
             SlopePocket pocket{ patch.volume, stroke, faces, tops, used };
+            pocket.held_back = best.kept > 0.;
+            if (m_keep_wall)
+                for (size_t k = 0; k < best.cuts.size(); ++k)
+                    if (!best.cuts[k].empty())
+                        pocket.edge_wall = std::max(pocket.edge_wall, unscale<double>(edge_wall(best.first + k)));
             if (m_keep_wall) {
                 std::map<coord_t, int> walls;
                 for (size_t k = 0; k < best.cuts.size(); ++k)
@@ -1942,9 +1990,27 @@ void Cutter::cut_level_tops()
             // As deep as asked, or as deep as the part allows everywhere.
             int        depth = 0;
             ExPolygons area;
+            const auto on_floor = [&, top = top](int d, const ExPolygons &candidate) { return opened(diff_ex(candidate, room_of(top, d, tilted).floor), half).empty(); };
+            const DepthChoice::Level *known = nullptr;
+            if (decided != nullptr)
+                if (const auto it = decided->levels.find({ p, top }); it != decided->levels.end())
+                    known = &it->second;
+            DepthChoice::Level &chosen = choice.levels[{ p, top }];
+            if (known != nullptr) {
+                if (known->layers == 0)
+                    continue;
+                area = shape(known->layers);
+                if (known->trimmed || !on_floor(known->layers, area)) {
+                    area            = opened(intersection_ex(area, room_of(top, known->layers, tilted).floor), half);
+                    outcome.trimmed = true;
+                }
+                if (area.empty())
+                    continue;
+                depth = known->layers;
+            }
             for (int d = std::min(wanted, int(top) + 1 - MIN_FLOOR_LAYERS); d > 0 && depth == 0; --d) {
                 ExPolygons candidate = shape(d);
-                if (!candidate.empty() && opened(diff_ex(candidate, room_of(top, d, tilted).floor), half).empty() && !too_narrow_below(d, candidate)) {
+                if (!candidate.empty() && on_floor(d, candidate) && !too_narrow_below(d, candidate)) {
                     depth = d;
                     area  = std::move(candidate);
                 }
@@ -1963,8 +2029,9 @@ void Cutter::cut_level_tops()
                 }
                 if (depth == 0)
                     continue;
-                outcome.trimmed = true;
+                outcome.trimmed = chosen.trimmed = true;
             }
+            chosen.layers = depth;
             double mm = 0.;
             for (int k = 0; k < depth; ++k)
                 mm += heights[size_t(k)];
@@ -2115,6 +2182,7 @@ void Cutter::cut_level_tops()
                 continue;
             }
         }
+        out.faces = patch.faces;
         written->level.push_back(std::move(out));
     }
     for (size_t k = 0; k < pockets.size(); ++k)
@@ -2149,6 +2217,7 @@ void PrintObject::find_inset_paint()
 
     m_inset_paint_counts = true;
     m_inset_patches.reset();
+    m_inset_depths.reset();
     if (!m_model_object->is_inset_painted())
         return;
     double width = 0.;
@@ -2175,7 +2244,8 @@ void PrintObject::make_painted_insets()
 
     m_painted_insets = PaintedInsetSummary();
     m_painted_inset_floors.clear();
-    const std::shared_ptr<const std::vector<Patch>> found = std::exchange(m_inset_patches, nullptr);
+    const std::shared_ptr<const std::vector<Patch>> found   = std::exchange(m_inset_patches, nullptr);
+    const std::shared_ptr<const DepthChoice>        decided = std::exchange(m_inset_depths, nullptr);
     if (found == nullptr || !m_inset_paint_counts || m_layers.empty())
         return;
     const std::vector<Patch> &patches = *found;
@@ -2192,8 +2262,10 @@ void PrintObject::make_painted_insets()
 
     Cutter cutter(*this, patches, cancel);
     cutter.written = m_inset_pockets;
+    cutter.decided = decided.get();
     cutter.cut_level_tops();
     cutter.cut_slopes();
+    BOOST_LOG_TRIVIAL(debug) << "Painted insets - pockets found";
     cutter.write_layers();
     m_painted_inset_floors = std::move(cutter.floors);
 
@@ -2261,6 +2333,26 @@ void PrintObject::make_painted_insets()
     BOOST_LOG_TRIVIAL(info) << "Painted insets: made " << m_painted_insets.made << ", shallower " << m_painted_insets.shallower << ", trimmed "
                             << m_painted_insets.trimmed << ", narrow " << m_painted_insets.too_narrow << ", thin " << m_painted_insets.too_thin
                             << ", covered " << m_painted_insets.covered << ", underside " << m_painted_insets.underside;
+}
+
+std::unique_ptr<PaintedInset::SunkColour> PrintObject::find_sunk_colour()
+{
+    using namespace PaintedInset;
+
+    if (!this->has_painted_insets() || m_inset_patches == nullptr || m_layers.empty() || !may_have_sunk_colour(*this))
+        return nullptr;
+    BOOST_LOG_TRIVIAL(debug) << "Painted insets: how deep they go, for the colours - start";
+    const auto cancel = std::function<void()>([this]() { m_print->throw_if_canceled(); });
+    Pockets    pockets;
+    Cutter     cutter(*this, *m_inset_patches, cancel);
+    cutter.written = &pockets;
+    cutter.cut_level_tops();
+    cutter.cut_slopes();
+    for (Polygons &cut : cutter.cuts)
+        cut = union_(cut);
+    m_inset_depths = std::make_shared<DepthChoice>(std::move(cutter.choice));
+    BOOST_LOG_TRIVIAL(debug) << "Painted insets: how deep they go, for the colours - end";
+    return SunkColour::find(*this, pockets, cutter.floors, std::move(cutter.cuts), cancel);
 }
 
 PaintedInset::Pockets PrintObject::find_painted_inset_pockets()

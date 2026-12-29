@@ -30,6 +30,7 @@ struct LevelPocket
     double                       depth{ 0. };     // mm below the painted face: as asked, or what the floor allows
     ExPolygons                   area;
     Vec3d                        point{ Vec3d::Zero() }, normal{ Vec3d::UnitZ() }; // the painted face
+    std::vector<SweepFace>       faces; // what is painted there
     // Layers that lose more than that: strips too thin to print, where the part gets wider below its top.
     std::map<size_t, ExPolygons> wider;
 };
@@ -43,6 +44,9 @@ struct SlopePocket
     std::vector<SweepFace>          tops;  // level tops of the stroke that have gone down already
     std::array<double, MAX_SLOTS + 1> depths{}; // mm by slot, as asked or as far as it could go
     std::map<size_t, ExPolygons>    cuts;  // by layer
+    // Somewhere less deep than that, to leave the part thick enough.
+    bool                            held_back{ false };
+    double                          edge_wall{ 0. }; // mm, what is kept along the edges of the paint where that is widest, if it is asked for
     double                          wall{ 0. }; // mm, as most layers keep it along the edge of the part, if that is asked for
 };
 

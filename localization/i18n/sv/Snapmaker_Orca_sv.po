@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 09:12-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -7690,7 +7690,7 @@ msgid "Remove paint-on fuzzy skin"
 msgstr "Ta bort målad ojämn yta"
 
 msgid "Remove painted insets"
-msgstr ""
+msgstr "Ta bort målade försänkningar"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Ta bort kopplingen från objekt som är en del av snittet"
@@ -15688,7 +15688,7 @@ msgid "Paint-on fuzzy skin"
 msgstr "Måla ojämn yta"
 
 msgid "Painted insets"
-msgstr ""
+msgstr "Målade försänkningar"
 
 msgid "Color Pattern"
 msgstr "Färgmönster"
@@ -17725,9 +17725,11 @@ msgid ""
 "Painted insets are not part of this file. Apply them and export again to "
 "include them."
 msgstr ""
+"Målade försänkningar ingår inte i den här filen. Applicera dem och exportera "
+"igen för att få med dem."
 
 msgid "Apply Inset"
-msgstr ""
+msgstr "Applicera försänkning"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Det gick inte att exportera projektet för Bambu Studio."
@@ -37004,34 +37006,41 @@ msgstr ""
 "Antal väggar."
 
 msgid "Inset depth"
-msgstr ""
+msgstr "Försänkningens djup"
 
 msgid ""
 "How far the painted area is sunk, measured square to the surface. Flat tops "
 "use whole layers. In a side face, the ceiling may sag above about 2 mm."
 msgstr ""
+"Hur långt det målade området sänks, mätt vinkelrätt mot ytan. Plana "
+"ovansidor använder hela lager. I en sidoyta kan taket hänga ner över cirka 2 "
+"mm."
 
 msgid "Inset depth 2"
-msgstr ""
+msgstr "Försänkningens djup 2"
 
 msgid "Inset depth 3"
-msgstr ""
+msgstr "Försänkningens djup 3"
 
 msgid "Inset depth 4"
-msgstr ""
+msgstr "Försänkningens djup 4"
 
 msgid ""
 "One more depth for painted insets, for the areas painted with it. 0 uses "
 "Inset depth."
 msgstr ""
+"Ytterligare ett djup för målade försänkningar, för de områden som målats med "
+"det. 0 använder Försänkningens djup."
 
 msgid "Keep a wall at the edge"
-msgstr ""
+msgstr "Behåll en vägg vid kanten"
 
 msgid ""
 "Leaves a wall along the outside and around holes, so a painted top becomes a "
 "pocket."
 msgstr ""
+"Lämnar en vägg längs utsidan och runt hål, så att en målad ovansida blir en "
+"ficka."
 
 msgid "Top shell thickness"
 msgstr "Övre skalets tjocklek"
@@ -46978,7 +46987,7 @@ msgstr ""
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
-msgstr ""
+msgstr "%1% där delen är för tunn"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
@@ -46989,40 +46998,40 @@ msgstr "%1% för smala"
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% covered by another part"
-msgstr ""
+msgstr "%1% täcks av en annan del"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% on an underside"
-msgstr ""
+msgstr "%1% på en undersida"
 
 msgid "Spiral vase: painted insets are not made."
-msgstr ""
+msgstr "Spiral vas: målade försänkningar görs inte."
 
 #. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
 #, boost-format
 msgid "Painted insets: %1% made"
-msgstr ""
+msgstr "Målade försänkningar: %1% gjorda"
 
 #. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
 #, boost-format
 msgid "%1% shallower (%2% mm)"
-msgstr ""
+msgstr "%1% grundare (%2% mm)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
 msgid "%1% cut only where the part is thick enough"
-msgstr ""
+msgstr "%1% skärs bara där delen är tillräckligt tjock"
 
 #. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
 #, boost-format
 msgid "%1% not sealed for resin (on a slope or side)"
-msgstr ""
+msgstr "%1% inte tätade för harts (på en lutning eller sida)"
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts.
 #, boost-format
 msgid "%1% left out (%2%)"
-msgstr ""
+msgstr "%1% utelämnade (%2%)"
 
 msgid "Offset layers"
 msgstr "Förskjutna lager"
@@ -47030,7 +47039,7 @@ msgstr "Förskjutna lager"
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
 msgid "Off for this object because it has painted insets: %1%."
-msgstr ""
+msgstr "Av för det här objektet eftersom det har målade försänkningar: %1%."
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -47038,34 +47047,37 @@ msgid ""
 "No painted inset could be made on this plate (%1%). Change the depth or the "
 "paint, or erase the paint in the Inset tool."
 msgstr ""
+"Ingen målad försänkning kunde göras på denna platta (%1%). Ändra djupet "
+"eller färgen, eller radera färgen i verktyget Försänkning."
 
-#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-msgid "color"
-msgstr ""
-
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
 msgid "support"
-msgstr ""
+msgstr "support"
 
 msgid "seam"
-msgstr ""
+msgstr "söm"
 
 msgid "fuzzy skin"
-msgstr ""
+msgstr "ojämn yta"
 
 msgid "There is no painted inset to apply."
-msgstr ""
+msgstr "Det finns ingen målad försänkning att applicera."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
 "cannot hold the pockets of all of them. Make them separate objects first."
 msgstr ""
+"Kopiorna av det här objektet är skalade eller lutade olika, så ett nät kan "
+"inte rymma allas fickor. Gör dem till separata objekt först."
 
 msgid "The mesh of this part is not a closed solid. Repair it first."
-msgstr ""
+msgstr "Delens nät är inte en sluten kropp. Reparera det först."
 
 msgid ""
 "No painted inset can be made on this object. Change the depth or the paint."
 msgstr ""
+"Ingen målad försänkning kan göras på det här objektet. Ändra djupet eller "
+"färgen."
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -47073,45 +47085,58 @@ msgid ""
 "No painted inset can be made on this object (%1%). Change the depth or the "
 "paint."
 msgstr ""
+"Ingen målad försänkning kan göras på det här objektet (%1%). Ändra djupet "
+"eller färgen."
 
 msgid "Nothing of the part would be left."
-msgstr ""
+msgstr "Inget av delen skulle bli kvar."
 
 #. TRN %1% is a count of painted insets.
 #, boost-format
 msgid "Insets less deep than set, because the part is too thin there: %1%."
 msgstr ""
+"Försänkningar som är grundare än inställt, eftersom delen är för tunn där: "
+"%1%."
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
 msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
 msgstr ""
+"Målade områden som inte fick någon försänkning och förlorade sin färg: %1% "
+"(%2%)."
 
 msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
+"Med spiral vas på har en utskrift inga målade försänkningar. Nätet har dem."
 
-#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
 msgid "Other painting on the sunk areas was removed: %1%."
-msgstr ""
+msgstr "Annan målning på de sänkta områdena togs bort: %1%."
 
 msgid ""
 "The insets go through other parts of the object, as in the print. Those were "
 "cut too."
 msgstr ""
+"Försänkningarna går genom andra delar av objektet, som i utskriften. De "
+"skars också."
 
 msgid "The text or SVG of a cut part can no longer be edited."
-msgstr ""
+msgstr "Texten eller SVG:n i en skuren del kan inte längre redigeras."
 
 msgid ""
 "The cut mesh may touch itself in a few places, which other programs can "
 "report as an error."
 msgstr ""
+"Det skurna nätet kan nudda sig självt på några ställen, vilket andra program "
+"kan rapportera som ett fel."
 
 msgid ""
 "The pockets could not be cut into this mesh. Repairing the mesh or a "
 "slightly different depth may help."
 msgstr ""
+"Fickorna kunde inte skäras in i det här nätet. Att reparera nätet eller "
+"välja ett något annat djup kan hjälpa."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -57672,41 +57697,45 @@ msgid "Paint-on fuzzy skin editing"
 msgstr "Redigering av målad ojämn yta"
 
 msgid "Inset"
-msgstr ""
+msgstr "Försänkning"
 
 msgid "Inset: paint an area to sink it into the part."
-msgstr ""
+msgstr "Försänkning: måla ett område för att sänka ner det i delen."
 
 msgid "Add inset"
-msgstr ""
+msgstr "Lägg till försänkning"
 
 msgid "Remove inset"
-msgstr ""
+msgstr "Ta bort försänkning"
 
 #. TRN Inset tool: adds a second, third or fourth depth to paint with.
 msgid "Add depth"
-msgstr ""
+msgstr "Lägg till djup"
 
 #. TRN Inset tool: tick box, shows the painted areas sunk into the part.
 msgid "Show result"
-msgstr ""
+msgstr "Visa resultat"
 
 #. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
 msgid "Seal for resin"
-msgstr ""
+msgstr "Täta för harts"
 
 msgid "Change inset"
-msgstr ""
+msgstr "Ändra försänkning"
 
 msgid ""
 "A painted part has its own Resin wells setting. Change it in the settings of "
 "that part."
 msgstr ""
+"En målad del har en egen inställning för Hartsgropar. Ändra den i den delens "
+"inställningar."
 
 msgid ""
 "Resin wells is already on for this object, and that seals pockets too. "
 "Change it in the print settings."
 msgstr ""
+"Hartsgropar är redan på för det här objektet, och det tätar även fickor. "
+"Ändra det i utskriftsinställningarna."
 
 msgid ""
 "Print the pocket walls and floor closed so the pocket can hold resin. Test "
@@ -57714,54 +57743,69 @@ msgid ""
 "Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
 "Seal recesses."
 msgstr ""
+"Skriv ut fickans väggar och botten täta så att den kan hålla harts. Testa "
+"med vatten först.\n"
+"Bara fickor i plana ovansidor kan tätas. Ställer in objektets Hartsgropar på "
+"Täta fördjupningar."
 
 #. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
 #, boost-format
 msgid "Depth %1%"
-msgstr ""
+msgstr "Djup %1%"
 
 msgid ""
 "This depth has paint. Erase that or paint over it with another depth first."
 msgstr ""
+"Det finns målning med det här djupet. Radera den eller måla över den med ett "
+"annat djup först."
 
 msgid ""
 "Add another depth to paint with, for pockets with steps or of different "
 "depths. Up to 4."
 msgstr ""
+"Lägg till ett djup att måla med, för fickor med steg eller med olika djup. "
+"Upp till 4."
 
 msgid "Flat tops: rounded to whole layers."
-msgstr ""
+msgstr "Plana ovansidor: avrundat till hela lager."
 
 #. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
 #, boost-format
 msgid "Flat tops: %1% mm deep (%2% layer)"
 msgid_plural "Flat tops: %1% mm deep (%2% layers)"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Plana ovansidor: %1% mm djupt (%2% lager)"
+msgstr[1] "Plana ovansidor: %1% mm djupt (%2% lager)"
 
 msgid ""
 "Show the painted areas sunk by the depth before slicing. This is a sketch: "
 "edge walls and pockets that come out shallower only show in the sliced "
 "preview."
 msgstr ""
+"Visa de målade områdena sänkta med djupet före beredning. Det är en skiss: "
+"kantväggar och fickor som blir grundare syns bara i den beredda "
+"förhandsvisningen."
 
 msgid "Click a face to paint it up to its edges."
-msgstr ""
+msgstr "Klicka på en yta för att måla den ut till kanterna."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
 "have them too. Each is exactly as deep as set, not rounded to whole layers. "
 "The depth can no longer be changed after that, except by undo."
 msgstr ""
+"Skär in de målade försänkningarna i nätet, så att exporterade filer och "
+"andra program också har dem. Var och en blir exakt så djup som inställt, "
+"inte avrundad till hela lager. Djupet kan sedan inte ändras längre, utom "
+"genom att ångra."
 
 msgid "Entering Inset"
-msgstr ""
+msgstr "Öppnar Försänkning"
 
 msgid "Leaving Inset"
-msgstr ""
+msgstr "Lämnar Försänkning"
 
 msgid "Inset editing"
-msgstr ""
+msgstr "Redigering av försänkning"
 
 msgid "Entering Measure gizmo"
 msgstr "Öppnar mät-gizmot"
@@ -58380,16 +58424,16 @@ msgstr ""
 "solider, som slicers slår ihop."
 
 msgid "Applying the insets"
-msgstr ""
+msgstr "Applicerar försänkningarna"
 
 msgid "The object was changed in the meantime. Nothing was applied."
-msgstr ""
+msgstr "Objektet ändrades under tiden. Inget applicerades."
 
 msgid "Another project is open now. Nothing was applied."
-msgstr ""
+msgstr "Ett annat projekt är öppet nu. Inget applicerades."
 
 msgid "Undo brings everything back."
-msgstr ""
+msgstr "Ångra tar tillbaka allt."
 
 msgid "An unexpected error occurred"
 msgstr "Ett oväntat fel uppstod"
@@ -61050,6 +61094,74 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Målade försänkningar ingår inte i den här filen. Gör dem permanenta och "
+#~ "exportera igen för att få med dem."
+
+#~ msgid "Make permanent"
+#~ msgstr "Gör permanent"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Det finns ingen målad försänkning att göra permanent."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% målade områden får ingen ficka, som i utskriften (%2%), och förlorar "
+#~ "sin färg."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Med spiral vas på har utskriften inga målade försänkningar. Nätet får dem."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Annan målning på de sänkta områdena tas bort: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Fickorna går även genom andra delar av objektet, som i utskriften. De "
+#~ "skärs också."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Skär in de målade försänkningarna i nätet, så att exporterade filer och "
+#~ "andra program också har dem. Var och en blir exakt så djup som inställt, "
+#~ "inte avrundad till hela lager."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Gör försänkningarna permanenta"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Objektet ändrades under tiden. Inget gjordes permanent."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Ett annat projekt är öppet nu. Inget gjordes permanent."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "De målade försänkningarna blir en del av nätet, även i exporterade filer. "
+#~ "Deras djup kan inte längre ändras."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Gör försänkningar permanenta"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Ångra tar tillbaka de målade försänkningarna."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Jämn lagertid är av vid utskrift objekt för objekt."

@@ -10,6 +10,7 @@
 #include "ObjectID.hpp"
 #include "Point.hpp"
 #include "TriangleMesh.hpp"
+#include "TriangleSelector.hpp"
 
 #include <functional>
 #include <string>
@@ -46,6 +47,8 @@ struct Permanent
         double       removed{ 0. };     // mm3, as it stands on the plate
         int          notches{ 0 };      // cut where the mesh touched itself
         bool         touches{ false };  // it still does, or that could not be found out
+        // Colour paint of `pocket`, on its floors.
+        TriangleSelector::TriangleSplittingData colour;
     };
     // Why nothing can be done, for the user. Nothing else is set then.
     std::string              error;

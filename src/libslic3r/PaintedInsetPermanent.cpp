@@ -10,6 +10,7 @@
 #include "Model.hpp"
 #include "PaintTransfer.hpp"
 #include "PaintedInset.hpp"
+#include "PaintedInsetColour.hpp"
 #include "PaintedInsetPockets.hpp"
 #include "PaintedInsetSweep.hpp"
 #include "PartMeshReplace.hpp"
@@ -64,6 +65,11 @@ constexpr double SKIN = 0.01;
 // for both, or they would end in one plane where they meet.
 constexpr double KEEP_OVERLAP = 0.007;
 constexpr double MORE_OVERLAP = 0.003;
+// Paint cuts a flat face into thousands of splinters. In a solid they are made one again, mm: a boolean with a part of a few large
+// triangles took minutes and many GB with them.
+constexpr double FLAT = 0.0001;
+// Pieces of one pocket on both sides of a fold go over it by this much, mm.
+constexpr double FOLD_OVERLAP = 0.002;
 // Faces up to 15 degrees apart are one curved surface.
 const double     SMOOTH_COS = std::cos(PI / 12.);
 // Differences to the sliced layers up to twice this wide are rounding: paint edges are smoothed by less.
@@ -240,6 +246,12 @@ private:
     End  end_of(size_t f, size_t k, const std::vector<char> &in_set) const;
     void add_plane(const std::vector<size_t> &set, double depth, std::vector<Manifold> &out);
     void add_shells(const std::vector<size_t> &set, double depth, std::vector<Manifold> &out);
+    // One such piece. None if its floor runs into itself, in the faces `folded`.
+    std::optional<Manifold> shell(const std::vector<size_t> &piece, double depth, std::vector<size_t> &folded) const;
+    // Its faces in one plane that hang together.
+    std::vector<std::vector<size_t>> flat_pieces(const std::vector<size_t> &piece) const;
+    // Such a flat one, straight down.
+    void add_flat(const std::vector<size_t> &flat, double depth, std::vector<Manifold> &out) const;
     void add_corners(std::vector<Manifold> &out);
 
     const Cancel                         &m_cancel;
@@ -409,100 +421,222 @@ void StrokeSweep::add_shells(const std::vector<size_t> &set, double depth, std::
                 }
         pieces.push_back(std::move(piece));
     }
-    for (size_t p = 0; p < pieces.size(); ++p) {
+    for (const std::vector<size_t> &piece : pieces) {
         m_cancel();
-        const std::vector<size_t>          &piece = pieces[p];
-        std::map<size_t, size_t>            place;
-        for (size_t i = 0; i < piece.size(); ++i)
-            place[piece[i]] = i;
-        const auto beside = [&](size_t f, size_t k) {
-            const size_t g = m_beside[f][k];
-            return g != NONE && smooth(f, g) && place.count(g) ? g : NONE;
-        };
-        // Corners that hang together through the piece are one: where it only touches itself in a point there are two.
-        UnionFind corners(3 * piece.size());
-        for (size_t i = 0; i < piece.size(); ++i)
-            for (size_t k = 0; k < 3; ++k)
-                if (const size_t g = beside(piece[i], k); g != NONE)
-                    for (size_t mine : { k, (k + 1) % 3 })
-                        for (size_t q = 0; q < 3; ++q)
-                            if (m_faces[g].id[q] == m_faces[piece[i]].id[mine])
-                                corners.unite(3 * i + mine, 3 * place[g] + q);
-        // How far each corner moves sideways: the edges where the part ends go out by the skin. Those to the next piece as well, or
-        // the two would only touch. The others stay.
-        std::map<size_t, std::vector<std::pair<Vec3d, double>>> moves;
-        for (size_t i = 0; i < piece.size(); ++i)
-            for (size_t k = 0; k < 3; ++k)
-                if (beside(piece[i], k) == NONE) {
-                    const End    end = end_of(piece[i], k, m_in_set);
-                    const double by  = end == End::Beyond || end == End::Inside ? SKIN : 0.;
-                    for (size_t c : { k, (k + 1) % 3 })
-                        moves[corners.find(3 * i + c)].emplace_back(outward(piece[i], k), by);
-                }
-        std::map<size_t, uint64_t> number;
-        manifold::MeshGL64         mesh;
-        mesh.numProp      = 3;
-        const auto vertex = [&](size_t i, size_t k) {
-            const size_t root        = corners.find(3 * i + k);
-            const auto [it, added]   = number.emplace(root, number.size());
-            if (added) {
-                Vec3d move = Vec3d::Zero();
-                if (const auto found = moves.find(root); found != moves.end()) {
-                    const auto &[one, by_one] = found->second.front();
-                    const auto &[two, by_two] = found->second.back();
-                    const double along        = one.dot(two);
-                    if (std::abs(along) > 0.98)
-                        move = std::max(by_one, by_two) * one;
-                    else {
-                        const double det = 1. - along * along;
-                        move             = (by_one - along * by_two) / det * one + (by_two - along * by_one) / det * two;
-                        if (move.norm() > 4. * SKIN)
-                            move *= 4. * SKIN / move.norm();
-                    }
-                }
-                const Vec3d &down = m_down[3 * piece[i] + k];
-                for (const Vec3d &q : { Vec3d(corner(piece[i], k) + SKIN * down + move), Vec3d(corner(piece[i], k) - depth * down + move) })
-                    mesh.vertProperties.insert(mesh.vertProperties.end(), { q.x(), q.y(), q.z() });
-            }
-            return 2 * it->second;
-        };
-        const auto at   = [&mesh](uint64_t i) { return Vec3d(mesh.vertProperties[3 * i], mesh.vertProperties[3 * i + 1], mesh.vertProperties[3 * i + 2]); };
-        const auto tri  = [&mesh](uint64_t a, uint64_t b, uint64_t c) { mesh.triVerts.insert(mesh.triVerts.end(), { a, b, c }); };
-        bool       good = true;
-        for (size_t i = 0; i < piece.size(); ++i) {
-            const size_t           f      = piece[i];
-            std::array<uint64_t, 3> c     = { vertex(i, 0), vertex(i, 1), vertex(i, 2) };
-            // Mirrored parts turn the triangles over.
-            const bool turned = (corner(f, 1) - corner(f, 0)).cross(corner(f, 2) - corner(f, 0)).dot(m_faces[f].normal) < 0.;
-            const std::array<size_t, 3> order = turned ? std::array<size_t, 3>{ 0, 2, 1 } : std::array<size_t, 3>{ 0, 1, 2 };
-            tri(c[order[0]], c[order[1]], c[order[2]]);
-            tri(c[order[0]] + 1, c[order[2]] + 1, c[order[1]] + 1);
-            // Rounder than it is deep: the floor would be inside out.
-            const Vec3d floor = (at(c[order[1]] + 1) - at(c[order[0]] + 1)).cross(at(c[order[2]] + 1) - at(c[order[0]] + 1));
-            good &= floor.dot(m_faces[f].normal) >= 0.;
-            for (size_t k = 0; k < 3; ++k)
-                if (beside(f, k) == NONE) {
-                    const uint64_t a = c[turned ? (k + 1) % 3 : k], b = c[turned ? k : (k + 1) % 3];
-                    tri(a, a + 1, b + 1);
-                    tri(a, b + 1, b);
-                }
+        std::vector<size_t> folded;
+        if (std::optional<Manifold> solid = shell(piece, depth, folded)) {
+            out.push_back(std::move(*solid));
+            continue;
         }
-        if (good)
-            if (const Manifold solid(mesh); solid.Status() == Manifold::Error::NoError) {
-                out.push_back(solid);
+        // At a fold between two flat faces the floor moves sideways, past paint that is cut finer than that. Such flat faces go down
+        // one by one, each in one piece.
+        const std::set<size_t> bad(folded.begin(), folded.end());
+        std::vector<size_t>    rest;
+        std::vector<std::vector<size_t>> flats;
+        for (std::vector<size_t> &flat : flat_pieces(piece))
+            if (bad.empty() || std::any_of(flat.begin(), flat.end(), [&bad](size_t f) { return bad.count(f) > 0; }))
+                flats.push_back(std::move(flat));
+            else
+                append(rest, std::move(flat));
+        if (!rest.empty()) {
+            if (std::optional<Manifold> solid = shell(rest, depth, folded))
+                out.push_back(std::move(*solid));
+            else
+                append(flats, flat_pieces(rest));
+        }
+        for (const std::vector<size_t> &flat : flats) {
+            m_cancel();
+            add_flat(flat, depth, out);
+        }
+    }
+}
+
+std::vector<std::vector<size_t>> StrokeSweep::flat_pieces(const std::vector<size_t> &piece) const
+{
+    std::set<size_t>                 left(piece.begin(), piece.end());
+    std::vector<std::vector<size_t>> out;
+    for (size_t seed : piece) {
+        if (left.erase(seed) == 0)
+            continue;
+        std::vector<size_t> flat{ seed };
+        for (size_t i = 0; i < flat.size(); ++i)
+            for (size_t g : m_beside[flat[i]])
+                if (g != NONE && m_faces[g].normal.dot(m_faces[seed].normal) > 1. - 1e-6 && left.erase(g) > 0)
+                    flat.push_back(g);
+        out.push_back(std::move(flat));
+    }
+    return out;
+}
+
+void StrokeSweep::add_flat(const std::vector<size_t> &flat, double depth, std::vector<Manifold> &out) const
+{
+    const std::set<size_t> own(flat.begin(), flat.end());
+    const Vec3d normal = m_faces[flat.front()].normal, origin = m_faces[flat.front()].v[0];
+    const Vec3d u = (std::abs(normal.z()) < 0.9 ? Vec3d::UnitZ() : Vec3d::UnitX()).cross(normal).normalized(), v = normal.cross(u);
+    Polygons    triangles, thin;
+    const auto  add = [&](Polygons &to, const std::vector<Vec3d> &points) {
+        Polygon polygon;
+        for (const Vec3d &p : points)
+            polygon.points.push_back(Point::new_scale(u.dot(p - origin), v.dot(p - origin)));
+        if (polygon.area() != 0.) {
+            polygon.make_counter_clockwise();
+            to.push_back(std::move(polygon));
+        }
+    };
+    // Where the surface bends inwards to another face there is a gap between the two that go straight down. One wedge for a whole fold.
+    struct Fold
+    {
+        Vec3d                                  from, along, other; // `other`: the normal beyond it
+        std::vector<std::pair<double, size_t>> corners; // how far along, and which one: 3 * face + corner
+    };
+    std::vector<Fold> folds;
+    for (size_t f : flat) {
+        add(triangles, { corner(f, 0), corner(f, 1), corner(f, 2) });
+        for (size_t k = 0; k < 3; ++k) {
+            const size_t g = m_beside[f][k];
+            if (g != NONE && own.count(g))
                 continue;
-            }
-        // One by one.
-        for (size_t f : piece) {
+            const End end = end_of(f, k, m_in_set);
+            if (end != End::Beyond && end != End::Inside)
+                continue;
+            const Vec3d a = corner(f, k), b = corner(f, k + 1), side = outward(f, k), along = (b - a).normalized();
+            const double by = end == End::Beyond ? SKIN : FOLD_OVERLAP;
+            add(thin, { a - by * (along + side), b + by * (along - side), b + by * (along + side), a - by * (along - side) });
+            if (end != End::Inside || m_faces[g].normal.dot(side) > -1e-4)
+                continue;
+            // The same plane beyond it, and on one line.
+            const Vec3d &other = m_faces[g].normal;
+            auto         it    = std::find_if(folds.begin(), folds.end(), [&](const Fold &fold) {
+                return fold.other.dot(other) > 1. - 1e-6 && (a - fold.from).cross(fold.along).norm() < 0.001 && (b - fold.from).cross(fold.along).norm() < 0.001;
+            });
+            if (it == folds.end())
+                it = folds.insert(it, { a, along, other, {} });
+            Fold &fold = *it;
+            fold.corners.emplace_back((a - fold.from).dot(fold.along), 3 * f + k);
+            fold.corners.emplace_back((b - fold.from).dot(fold.along), 3 * f + (k + 1) % 3);
+        }
+    }
+    ExPolygons area = closing_ex(union_ex(triangles), scaled<float>(0.001));
+    if (!thin.empty()) {
+        append(area, intersection_ex(union_ex(thin), offset_ex(area, scaled<float>(3. * SKIN))));
+        area = union_ex(area);
+    }
+    area = expolygons_simplify(area, scaled<double>(FLAT));
+    if (area.empty())
+        return;
+    Transform3d place = Transform3d::Identity();
+    place.matrix().block<3, 1>(0, 0) = u;
+    place.matrix().block<3, 1>(0, 1) = v;
+    place.matrix().block<3, 1>(0, 2) = normal;
+    place.matrix().block<3, 1>(0, 3) = origin;
+    out.push_back(column(area, -depth, SKIN).Transform(to_mat(place)));
+    for (Fold &fold : folds) {
+        const Vec3d &other = fold.other, middle = (normal + other) / (1. + normal.dot(other));
+        std::sort(fold.corners.begin(), fold.corners.end());
+        // Stretches of it: paint can leave a gap.
+        for (size_t i = 0; i + 1 < fold.corners.size();) {
+            size_t j = i + 1;
+            // Every edge gives two corners, and those of neighbours are at one place.
+            while (j + 2 < fold.corners.size() && fold.corners[j + 1].first - fold.corners[j].first < 1e-4)
+                j += 2;
             std::vector<manifold::vec3> points;
-            for (size_t k = 0; k < 3; ++k) {
-                points.push_back(to_vec3(corner(f, k) + SKIN * m_down[3 * f + k]));
-                points.push_back(to_vec3(corner(f, k) - depth * m_down[3 * f + k]));
+            for (size_t c : { fold.corners[i].second, fold.corners[j].second }) {
+                const Vec3d &p = corner(c / 3, c % 3);
+                // Up to where the two floors meet, and at the ends as deep as the faces around that corner go together.
+                for (const Vec3d &q : { Vec3d(p + SKIN * middle), Vec3d(p - depth * normal), Vec3d(p - depth * other), Vec3d(p - depth * middle), Vec3d(p - depth * m_down[c]) })
+                    points.push_back(to_vec3(q));
             }
             if (Manifold solid = Manifold::Hull(points); solid.Status() == Manifold::Error::NoError && !solid.IsEmpty())
                 out.push_back(std::move(solid));
+            i = j + 1;
         }
     }
+}
+
+std::optional<Manifold> StrokeSweep::shell(const std::vector<size_t> &piece, double depth, std::vector<size_t> &folded) const
+{
+    folded.clear();
+    std::map<size_t, size_t> place;
+    for (size_t i = 0; i < piece.size(); ++i)
+        place[piece[i]] = i;
+    const auto beside = [&](size_t f, size_t k) {
+        const size_t g = m_beside[f][k];
+        return g != NONE && smooth(f, g) && place.count(g) ? g : NONE;
+    };
+    // Corners that hang together through the piece are one: where it only touches itself in a point there are two.
+    UnionFind corners(3 * piece.size());
+    for (size_t i = 0; i < piece.size(); ++i)
+        for (size_t k = 0; k < 3; ++k)
+            if (const size_t g = beside(piece[i], k); g != NONE)
+                for (size_t mine : { k, (k + 1) % 3 })
+                    for (size_t q = 0; q < 3; ++q)
+                        if (m_faces[g].id[q] == m_faces[piece[i]].id[mine])
+                            corners.unite(3 * i + mine, 3 * place[g] + q);
+    // How far each corner moves sideways: the edges where the part ends go out by the skin. Those to the next piece as well, or
+    // the two would only touch. The others stay.
+    std::map<size_t, std::vector<std::pair<Vec3d, double>>> moves;
+    for (size_t i = 0; i < piece.size(); ++i)
+        for (size_t k = 0; k < 3; ++k)
+            if (beside(piece[i], k) == NONE) {
+                const End    end = end_of(piece[i], k, m_in_set);
+                const double by  = end == End::Beyond || end == End::Inside ? SKIN : 0.;
+                for (size_t c : { k, (k + 1) % 3 })
+                    moves[corners.find(3 * i + c)].emplace_back(outward(piece[i], k), by);
+            }
+    std::map<size_t, uint64_t> number;
+    manifold::MeshGL64         mesh;
+    mesh.numProp = 3;
+    const auto vertex = [&](size_t i, size_t k) {
+        const size_t root        = corners.find(3 * i + k);
+        const auto [it, added]   = number.emplace(root, number.size());
+        if (added) {
+            Vec3d move = Vec3d::Zero();
+            if (const auto found = moves.find(root); found != moves.end()) {
+                const auto &[one, by_one] = found->second.front();
+                const auto &[two, by_two] = found->second.back();
+                const double along        = one.dot(two);
+                if (std::abs(along) > 0.98)
+                    move = std::max(by_one, by_two) * one;
+                else {
+                    const double det = 1. - along * along;
+                    move             = (by_one - along * by_two) / det * one + (by_two - along * by_one) / det * two;
+                    if (move.norm() > 4. * SKIN)
+                        move *= 4. * SKIN / move.norm();
+                }
+            }
+            const Vec3d &down = m_down[3 * piece[i] + k];
+            for (const Vec3d &q : { Vec3d(corner(piece[i], k) + SKIN * down + move), Vec3d(corner(piece[i], k) - depth * down + move) })
+                mesh.vertProperties.insert(mesh.vertProperties.end(), { q.x(), q.y(), q.z() });
+        }
+        return 2 * it->second;
+    };
+    const auto at   = [&mesh](uint64_t i) { return Vec3d(mesh.vertProperties[3 * i], mesh.vertProperties[3 * i + 1], mesh.vertProperties[3 * i + 2]); };
+    const auto tri  = [&mesh](uint64_t a, uint64_t b, uint64_t c) { mesh.triVerts.insert(mesh.triVerts.end(), { a, b, c }); };
+    for (size_t i = 0; i < piece.size(); ++i) {
+        const size_t           f      = piece[i];
+        std::array<uint64_t, 3> c     = { vertex(i, 0), vertex(i, 1), vertex(i, 2) };
+        // Mirrored parts turn the triangles over.
+        const bool turned = (corner(f, 1) - corner(f, 0)).cross(corner(f, 2) - corner(f, 0)).dot(m_faces[f].normal) < 0.;
+        const std::array<size_t, 3> order = turned ? std::array<size_t, 3>{ 0, 2, 1 } : std::array<size_t, 3>{ 0, 1, 2 };
+        tri(c[order[0]], c[order[1]], c[order[2]]);
+        tri(c[order[0]] + 1, c[order[2]] + 1, c[order[1]] + 1);
+        // Rounder than it is deep: the floor would be inside out.
+        const Vec3d floor = (at(c[order[1]] + 1) - at(c[order[0]] + 1)).cross(at(c[order[2]] + 1) - at(c[order[0]] + 1));
+        if (floor.dot(m_faces[f].normal) < 0.)
+            folded.push_back(f);
+        for (size_t k = 0; k < 3; ++k)
+            if (beside(f, k) == NONE) {
+                const uint64_t a = c[turned ? (k + 1) % 3 : k], b = c[turned ? k : (k + 1) % 3];
+                tri(a, a + 1, b + 1);
+                tri(a, b + 1, b);
+            }
+    }
+    if (!folded.empty())
+        return {};
+    const Manifold solid(mesh);
+    if (solid.Status() != Manifold::Error::NoError)
+        return {};
+    return solid.Simplify(FLAT);
 }
 
 // At an inside corner the two pockets go apart from each other. What lies between them goes as well.
@@ -1020,13 +1154,12 @@ bool copies_agree(const ModelObject &object)
     });
 }
 
-// The names of the other paint that lies on the areas that go down.
+// The names of the paint that lies on the areas that go down and is of no use on their floors. Colour paint goes along.
 std::vector<std::string> paint_lost(const ModelVolume &volume)
 {
     std::vector<std::string> out;
     const std::vector<std::pair<const FacetsAnnotation *, std::string>> kinds{
-        // TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-        { &volume.mmu_segmentation_facets, _u8L("color") },
+        // TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
         { &volume.supported_facets, _u8L("support") },
         { &volume.seam_facets, _u8L("seam") },
         { &volume.fuzzy_skin_facets, _u8L("fuzzy skin") },
@@ -1069,9 +1202,70 @@ std::vector<std::string> paint_lost(const ModelVolume &volume)
     return out;
 }
 
+// The colour paint above the floors of the pockets.
+std::vector<FloorPaint> floor_paint(const Pockets &pockets, const std::function<bool(const ModelVolume *)> &is_chosen, const Cancel &cancel)
+{
+    std::map<const ModelVolume *, FloorPaint> by_part;
+    const auto of = [&](const ModelVolume *volume) -> FloorPaint * {
+        if (!is_chosen(volume) || !volume->is_mm_painted())
+            return nullptr;
+        auto it = by_part.find(volume);
+        if (it == by_part.end())
+            it = by_part.emplace(volume, FloorPaint(*volume, pockets.trafo * volume->get_matrix())).first;
+        return &it->second;
+    };
+    double highest = 0.;
+    for (const Pockets::LayerOutline &layer : pockets.layers)
+        highest = std::max(highest, layer.print_z - layer.bottom_z);
+    for (const LevelPocket &pocket : pockets.level)
+        if (FloorPaint *paint = of(pocket.volume))
+            // One that is not flat has a floor by layers.
+            paint->add(pocket.faces, [&pocket](const SweepFace &) { return pocket.depth; }, highest);
+    for (const SlopePocket &pocket : pockets.slopes)
+        if (FloorPaint *paint = of(pocket.volume))
+            paint->add(pocket.faces, [&pocket](const SweepFace &face) { return pocket.depths[size_t(face.slot)]; }, 0., pocket.held_back, pocket.edge_wall);
+    std::vector<FloorPaint> out;
+    for (auto &entry : by_part) {
+        cancel();
+        if (entry.second.finish())
+            out.push_back(std::move(entry.second));
+    }
+    return out;
+}
+
 // How finely the border of a painting is followed on a new mesh, in the coordinates of a part: 0.02 mm on the plate. The brushes paint
 // in steps of 0.05 mm; finer ones only make the slicer slow.
 float border_step(const Transform3d &trafo) { return float(0.02 / std::max(1e-6, trafo.linear().colwise().norm().maxCoeff())); }
+
+// That paint on the solid of the pockets, in the coordinates of a part. `trafo`: from there to the plate.
+TriangleSelector::TriangleSplittingData paint_floors(const TriangleMesh &pocket, const Transform3d &trafo, const std::vector<FloorPaint> &floors)
+{
+    const indexed_triangle_set &its  = pocket.its;
+    const double                sign = trafo.linear().determinant() < 0. ? -1. : 1.;
+    const float                 to_part = float(std::pow(std::abs(trafo.linear().determinant()), -2. / 3.));
+    std::vector<Vec3d>          outward(its.indices.size(), Vec3d::Zero());
+    for (size_t t = 0; t < its.indices.size(); ++t) {
+        const Vec3d a = trafo * its.vertices[size_t(its.indices[t][0])].cast<double>(), b = trafo * its.vertices[size_t(its.indices[t][1])].cast<double>(),
+                    c = trafo * its.vertices[size_t(its.indices[t][2])].cast<double>();
+        const Vec3d n = sign * (b - a).cross(c - a);
+        if (const double size = n.norm(); size > 0.)
+            outward[t] = n / size;
+    }
+    TriangleSelector selector(pocket);
+    selector.resample_facets([&](const Vec3f &point, int facet) {
+        TriangleSelector::SampledState out;
+        const Vec3d                    on_plate = trafo * point.cast<double>();
+        for (size_t k = 0; k < floors.size(); ++k)
+            if (const FloorPaint::Spot spot = floors[k].at(on_plate, &outward[size_t(facet)]); spot.colour > 0) {
+                out.state     = EnforcerBlockerType(spot.colour);
+                out.leaf      = (int64_t(k) << 32) | int64_t(spot.piece);
+                out.leaf_area = float(spot.area) * to_part;
+                break;
+            }
+        return out;
+    }, border_step(trafo), nullptr, true);
+    return selector.serialize();
+}
 
 // The part, one closed solid. None if it is not closed.
 std::optional<Manifold> part_solid(const indexed_triangle_set &its, const Cancel &cancel)
@@ -1328,6 +1522,7 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
         }
 
         progress(70);
+        const std::vector<FloorPaint> floors = floor_paint(pockets, is_chosen, cancel);
         bool any_made = false, others = false;
         for (size_t v = 0; v < object.volumes.size(); ++v) {
             const ModelVolume &volume = *object.volumes[v];
@@ -1351,7 +1546,8 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             if (!part)
                 return failed(not_closed);
             const auto     only_skin = [](const Manifold &some) { return 2. * some.Volume() < 3. * SKIN * some.SurfaceArea(); };
-            const Manifold gone  = checked(*part ^ pocket);
+            const auto [gone, left] = part->Split(pocket);
+            checked(gone);
             const double   taken = gone.Volume() * scale;
             // A part that is only touched has nothing thicker than the skin taken off it.
             if (gone.IsEmpty() || (!chosen[v] && only_skin(gone.Transform(to_mat(trafo))))) {
@@ -1360,7 +1556,7 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
                 continue;
             }
             cancel();
-            const Manifold rest = without_specks(checked(*part - pocket), 0.01 / scale);
+            const Manifold rest = without_specks(checked(left), 0.01 / scale);
             if (rest.Status() != Manifold::Error::NoError)
                 throw BooleanFailed();
             if (rest.IsEmpty() || rest.Volume() <= 0.)
@@ -1374,6 +1570,10 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             done_part.notches = cleaned.notches;
             done_part.touches = cleaned.touches;
             done_part.pocket = TriangleMesh(its_of(pocket));
+            if (!floors.empty()) {
+                cancel();
+                done_part.colour = paint_floors(done_part.pocket, trafo, floors);
+            }
             done_part.removed = taken;
             if (done_part.mesh.stats().open_edges > 0)
                 throw BooleanFailed();
@@ -1407,7 +1607,7 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             std::string names;
             for (const std::string &kind : lost)
                 names += (names.empty() ? "" : ", ") + kind;
-            // TRN %1% is a list of kinds of painting, e.g. "color, seam".
+            // TRN %1% is a list of kinds of painting, e.g. "support, seam".
             out.differences.push_back(Slic3r::format(_u8L("Other painting on the sunk areas was removed: %1%."), names));
         }
         if (others)
@@ -1452,11 +1652,14 @@ void apply_permanent(ModelObject &object, const Permanent &result)
             unsigned       layers   = PaintTransfer::ALL_LAYERS;
             if (part.made)
                 layers &= ~unsigned(PaintTransfer::LAYER_INSET);
-            // The colours come from the airbrush then, which has put them back already.
-            if (volume.airbrush_field)
+            // The colour goes down to the floors.
+            if (!part.colour.triangles_to_split.empty())
+                pocket->mmu_segmentation_facets.set_data(TriangleSelector::TriangleSplittingData(part.colour));
+            // Without any there the colours come from the airbrush, which has put them back already.
+            else if (volume.airbrush_field)
                 layers &= ~unsigned(PaintTransfer::LAYER_COLOUR);
-            if (PaintTransfer::has_painting(was)) {
-                PaintTransfer::Transfer transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, true } });
+            if (PaintTransfer::has_painting(was) || PaintTransfer::has_painting(*pocket)) {
+                PaintTransfer::Transfer transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, false } });
                 PaintTransfer::Options  how;
                 how.edge_limit = border_step((object.instances.empty() ? Transform3d::Identity() : object.instances.front()->get_matrix()) * was.get_matrix());
                 how.halve_long = true;
