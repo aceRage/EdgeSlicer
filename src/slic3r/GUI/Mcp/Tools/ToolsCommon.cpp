@@ -107,7 +107,7 @@ GcodeViewerRule gcode_viewer_rule(const std::string& command)
     static const std::set<std::string> refused{
         "project_import", "project_save", "undo", "redo", "project_set_settings", "add_shape", "add_volume", "transform_objects",
         "set_instance_count", "delete_objects", "add_height_range", "move_height_range", "delete_height_ranges", "set_layer_height_profile",
-        "object_select", "object_menu", "object_menu_click", "paint_facets", "clear_painting", "plate_slice", "plate_arrange", "plate_add", "plate_delete",
+        "object_select", "object_menu", "object_menu_click", "paint_facets", "clear_painting", "make_inset_permanent", "plate_slice", "plate_arrange", "plate_add", "plate_delete",
         "export_gcode"};
     return runs.count(command) != 0 ? GcodeViewerRule::Runs : refused.count(command) != 0 ? GcodeViewerRule::Refused : GcodeViewerRule::Unlisted;
 }

@@ -4,6 +4,7 @@
 #include <memory>
 #include <exception>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <libslic3r/TriangleMesh.hpp>
@@ -65,6 +66,8 @@ void intersect(CGALMesh &A, CGALMesh &B);
 
 bool does_self_intersect(const TriangleMesh &mesh);
 bool does_self_intersect(const CGALMesh &mesh);
+// The triangles that cross or touch each other without a common edge or corner, by index. For a closed mesh that is a manifold.
+std::vector<std::pair<size_t, size_t>> self_intersections(const indexed_triangle_set &its);
 
 //BBS
 std::vector<TriangleMesh> segment(const TriangleMesh& src, double smoothing_alpha = 0.5, int segment_number = 5);

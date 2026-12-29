@@ -11,6 +11,7 @@
 #include "LayerCuts.hpp"
 #include "LocalesUtils.hpp"
 #include "Model.hpp"
+#include "PaintedInsetPockets.hpp"
 #include "PaintedInsetSweep.hpp"
 #include "Print.hpp"
 #include "ResinWells.hpp"
@@ -421,6 +422,7 @@ struct Pocket
     size_t     top{ 0 };
     Depth      depth;
     ExPolygons area;
+    bool       held_back{ false }; // less deep than asked
 
     size_t bottom() const { return top + 1 - size_t(depth.layers); }
 };
@@ -464,6 +466,10 @@ public:
     // The strokes with a pocket on a slope or side in a region that asks for resin wells: that of the part, or of a modifier in it.
     // Before the slices are changed.
     std::set<int> slope_strokes_with_wells() const;
+    // The pockets are written down here, if anybody asks for them.
+    Pockets *written{ nullptr };
+    // Last of all: the layers they were cut into.
+    void write_layers();
 
     // What to take out of each layer. Whatever makes pockets adds to it.
     std::vector<Polygons>                      cuts;
@@ -1391,6 +1397,7 @@ void Cutter::cut_slopes()
             deepest                    = std::max(deepest, asked[size_t(face.slot)]);
         }
         Sweep        best  = this->sweep(faces, tops, stroke, asked);
+        Depths       used  = asked;
         const auto   fits  = [](const Sweep &sweep) { return !sweep.split && sweep.kept <= 0.01 * sweep.asked; };
         if (!fits(best)) {
             // As deep as it can be everywhere, in steps of 0.05 mm.
@@ -1442,6 +1449,7 @@ void Cutter::cut_slopes()
                         if (const int next = steps(common) + 1, all = steps(asked[slot]); fits_at(slot, next * STEP) && next < all && !fits_at(slot, asked[slot]))
                             depths[slot] = deepest_fit(next, all, [slot](Depths &some, double mm) { some[slot] = mm; });
                 best = std::move(shallow);
+                used = depths;
                 for (size_t slot : held)
                     if (depths[slot] < asked[slot] - EPSILON)
                         outcome.add_shallow(depths[slot], depths[slot]);
@@ -1454,6 +1462,13 @@ void Cutter::cut_slopes()
             continue;
         }
         outcome.made = true;
+        if (written != nullptr) {
+            SlopePocket pocket{ patch.volume, stroke, faces, tops, used };
+            for (size_t k = 0; k < best.cuts.size(); ++k)
+                if (!best.cuts[k].empty())
+                    pocket.cuts[best.first + k] = best.cuts[k];
+            written->slopes.push_back(std::move(pocket));
+        }
         for (size_t k = 0; k < best.cuts.size(); ++k)
             if (!best.cuts[k].empty()) {
                 const Polygons cut = to_polygons(best.cuts[k]);
@@ -1617,7 +1632,7 @@ void Cutter::cut_level_tops()
             if (depth < wanted)
                 outcome.add_shallow(mm, mm);
             outcome.made = true;
-            pockets.push_back({ p, top, { depth, mm }, std::move(area) });
+            pockets.push_back({ p, top, { depth, mm }, std::move(area), depth < wanted });
         }
         if (!outcome.made && !patch.speck) {
             outcome.reason = !visible ? Outcome::Reason::Covered : !wide ? Outcome::Reason::TooNarrow : Outcome::Reason::TooThin;
@@ -1670,6 +1685,7 @@ void Cutter::cut_level_tops()
     std::vector<ExPolygons> bottoms(pockets.size());
     for (size_t k = 0; k < pockets.size(); ++k)
         bottoms[k] = pockets[k].area;
+    std::vector<std::map<size_t, ExPolygons>> wider(written != nullptr ? pockets.size() : 0);
     for (size_t i = m_num_layers; i-- > lowest_bottom(pockets, m_num_layers);) {
         std::map<size_t, ExPolygons>             thin; // by the top of the pocket: what stands above that is no strip
         std::map<size_t, ResinWells::Nearby>     near_thin;
@@ -1706,14 +1722,59 @@ void Cutter::cut_level_tops()
             append(near_strips, pocket.area);
             near_strips = closed(near_strips, TOL);
             more.emplace_back(k, to_polygons(near_strips));
+            if (written != nullptr)
+                wider[k][i] = near_strips;
             if (i == pocket.bottom())
                 bottoms[k] = std::move(near_strips);
         }
         for (const auto &[k, cut] : more)
             take(pockets[k], i, cut);
     }
+    for (size_t k = 0; written != nullptr && k < pockets.size(); ++k) {
+        const Pocket &pocket = pockets[k];
+        const Patch  &patch  = m_patches[pocket.patch];
+        LevelPocket   out;
+        out.volume = patch.volume;
+        out.slot   = patch.slot;
+        out.bottom = pocket.bottom();
+        out.top    = pocket.top;
+        out.area   = pocket.area;
+        out.wider  = std::move(wider[k]);
+        // The painted face: the plane through its triangles.
+        Vec3d  normal = Vec3d::Zero(), middle = Vec3d::Zero();
+        double area   = 0.;
+        for (const SweepFace &face : patch.faces) {
+            const double size = (face.v[1] - face.v[0]).cross(face.v[2] - face.v[0]).norm();
+            normal += size * face.normal;
+            middle += size / 3. * (face.v[0] + face.v[1] + face.v[2]);
+            area += size;
+        }
+        out.point  = middle / area;
+        out.normal = normal.normalized();
+        // Not one plane: level then, from the layer it is on.
+        if (std::any_of(patch.faces.begin(), patch.faces.end(), [&out](const SweepFace &face) {
+                return std::any_of(face.v.begin(), face.v.end(), [&out](const Vec3d &v) { return std::abs(out.normal.dot(v - out.point)) > 0.02; });
+            })) {
+            out.normal    = Vec3d::UnitZ();
+            out.point.z() = m_object.get_layer(int(pocket.top))->print_z;
+        }
+        out.depth = pocket.held_back ? out.point.z() - m_object.get_layer(int(pocket.top))->print_z + pocket.depth.mm : depth_of_slot(m_config, patch.slot);
+        written->level.push_back(std::move(out));
+    }
     for (size_t k = 0; k < pockets.size(); ++k)
         floors.emplace_back(pockets[k].bottom() - 1, std::move(bottoms[k]));
+}
+
+void Cutter::write_layers()
+{
+    if (written == nullptr)
+        return;
+    written->layers.resize(m_num_layers);
+    for (size_t i = 0; i < m_num_layers; ++i) {
+        const Layer &layer = *m_object.get_layer(int(i));
+        written->layers[i] = { layer.print_z - layer.height, double(m_slice_z[i]), layer.print_z, outline_of(i), union_(cuts[i]) };
+    }
+    written->trafo = m_object.trafo_centered();
 }
 
 } // namespace
@@ -1774,8 +1835,10 @@ void PrintObject::make_painted_insets()
     const auto   cancel      = std::function<void()>([this]() { m_print->throw_if_canceled(); });
 
     Cutter cutter(*this, patches, cancel);
+    cutter.written = m_inset_pockets;
     cutter.cut_level_tops();
     cutter.cut_slopes();
+    cutter.write_layers();
     m_painted_inset_floors = std::move(cutter.floors);
 
     // The strokes with a pocket on a slope or side where resin wells are asked for. Those only close the ones in level tops.
@@ -1842,6 +1905,21 @@ void PrintObject::make_painted_insets()
     BOOST_LOG_TRIVIAL(info) << "Painted insets: made " << m_painted_insets.made << ", shallower " << m_painted_insets.shallower << ", trimmed "
                             << m_painted_insets.trimmed << ", narrow " << m_painted_insets.too_narrow << ", thin " << m_painted_insets.too_thin
                             << ", covered " << m_painted_insets.covered << ", underside " << m_painted_insets.underside;
+}
+
+PaintedInset::Pockets PrintObject::find_painted_inset_pockets()
+{
+    PaintedInset::Pockets out;
+    m_inset_pockets = &out;
+    try {
+        this->slice();
+    } catch (...) {
+        m_inset_pockets = nullptr;
+        throw;
+    }
+    m_inset_pockets = nullptr;
+    out.summary     = m_painted_insets;
+    return out;
 }
 
 // Raised after Print::check_painted_insets(), so a slice that stops with its error has no second line saying the same.

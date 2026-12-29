@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-28 20:21-0600\n"
+"POT-Creation-Date: 2026-12-29 00:39-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -16600,7 +16600,12 @@ msgid ""
 msgstr ""
 "%1% 的 Brim 鰭片是 EdgeSlicer 設定，已略去，因此 Bambu Studio 不會列印它們。"
 
-msgid "Painted insets are not part of this file."
+msgid ""
+"Painted insets are not part of this file. Make them permanent and export "
+"again to include them."
+msgstr ""
+
+msgid "Make permanent"
 msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
@@ -43016,6 +43021,69 @@ msgid ""
 "paint, or erase the paint in the Inset tool."
 msgstr ""
 
+#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
+msgid "color"
+msgstr ""
+
+msgid "support"
+msgstr ""
+
+msgid "seam"
+msgstr ""
+
+msgid "fuzzy skin"
+msgstr ""
+
+msgid "There is no painted inset to make permanent."
+msgstr ""
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr ""
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+
+msgid "Nothing of the part would be left."
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid ""
+"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgstr ""
+
+msgid ""
+"With spiral vase on, the print has no painted insets. The mesh gets them."
+msgstr ""
+
+#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#, boost-format
+msgid "Other painting on the sunk areas is removed: %1%."
+msgstr ""
+
+msgid ""
+"The pockets also go through other parts of this object, as in the print. "
+"Those are cut too."
+msgstr ""
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
+msgstr ""
+
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% sloped top"
@@ -52886,6 +52954,11 @@ msgstr ""
 msgid "Click a face to paint it up to its edges."
 msgstr ""
 
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers."
+msgstr ""
+
 msgid "Entering Inset"
 msgstr ""
 
@@ -53462,6 +53535,20 @@ msgid ""
 "The pieces could not be merged into one solid; they are kept as overlapping "
 "solids, which slicers merge."
 msgstr "各部分無法合併為單一實體；保留為重疊的實體，切片軟體會合併它們。"
+
+msgid "Making the insets permanent"
+msgstr ""
+
+msgid "The object was changed in the meantime. Nothing was made permanent."
+msgstr ""
+
+msgid ""
+"The painted insets become part of the mesh, also in exported files. Their "
+"depth can no longer be changed."
+msgstr ""
+
+msgid "Make insets permanent"
+msgstr ""
 
 msgid "An unexpected error occurred"
 msgstr "發生未預期的錯誤"

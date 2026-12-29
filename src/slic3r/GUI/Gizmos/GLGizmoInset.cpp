@@ -16,6 +16,7 @@
 #include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/Jobs/InsetPermanentJob.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
@@ -86,6 +87,7 @@ bool GLGizmoInset::on_init()
     m_desc["remove_inset_caption"] = shift + _L("Left mouse button");
     m_desc["remove_inset"]         = _L("Remove inset");
     m_desc["remove_all"]                = _L("Erase all painting");
+    m_desc["permanent"]                 = _L("Make permanent");
     m_desc["circle"]                    = _L("Circle");
     m_desc["sphere"]                    = _L("Sphere");
     m_desc["pointer"]                   = _L("Triangles");
@@ -859,6 +861,24 @@ void GLGizmoInset::on_render_input_window(float x, float y, float bottom_limit)
         update_model_object();
         m_parent.set_as_dirty();
     }
+
+    ImGui::SameLine();
+    const bool can_make = mo->is_inset_painted() && wxGetApp().plater()->get_ui_job_worker().is_idle();
+    m_imgui->disabled_begin(!can_make);
+    const bool make_clicked = m_imgui->button(m_desc.at("permanent"));
+    const bool make_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    m_imgui->disabled_end();
+    if (make_hovered)
+        m_imgui->tooltip(_L("Cut the painted insets into the mesh, so exported files and other programs have them too. Each is exactly as deep "
+                            "as set, not rounded to whole layers."),
+                         max_tooltip_width);
+    if (make_clicked && can_make)
+        // The tool closes when the mesh changes, so not in the middle of its panel.
+        wxGetApp().CallAfter([id = mo->id()]() {
+            InsetPermanentJob::Request request;
+            request.objects = { id };
+            make_insets_permanent(*wxGetApp().plater(), request);
+        });
 
     ImGui::PopStyleVar(2);
     GizmoImguiEnd();
