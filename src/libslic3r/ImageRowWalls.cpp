@@ -63,8 +63,10 @@ const ModelVolume *wall_owning_volume(const PrintObject &object, const PrintRegi
 // starting and ending at the seam - which is exactly what the split needs.
 bool collect_wall_paths(const ExtrusionEntity &entity, ExtrusionPaths &out)
 {
+    bool closed = false;
     if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(&entity)) {
-        out = loop->paths;
+        out    = loop->paths;
+        closed = true;
     } else if (const auto *mp = dynamic_cast<const ExtrusionMultiPath *>(&entity)) {
         out = mp->paths;
     } else if (const auto *path = dynamic_cast<const ExtrusionPath *>(&entity)) {
@@ -72,6 +74,8 @@ bool collect_wall_paths(const ExtrusionEntity &entity, ExtrusionPaths &out)
     } else {
         return false;
     }
+    // The wall is cut into pieces that are extruded one by one, and a piece of a curved overhang can be straight.
+    mark_fully_overhanging_curves(out, closed);
     return !out.empty();
 }
 
