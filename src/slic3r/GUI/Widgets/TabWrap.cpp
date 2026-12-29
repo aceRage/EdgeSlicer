@@ -2,6 +2,7 @@
 #include "Label.hpp"
 
 #include <wx/dc.h>
+#include <wx/dcbuffer.h>
 
 // DIP
 static constexpr int MARGIN_X      = 12; // the sidebar's content margin (SidebarProps::ContentMargin())
@@ -27,6 +28,19 @@ TabWrap::TabWrap(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSi
     for (auto type : {wxEVT_MOTION, wxEVT_ENTER_WINDOW, wxEVT_LEAVE_WINDOW, wxEVT_LEFT_DOWN, wxEVT_LEFT_DCLICK, wxEVT_LEFT_UP})
         Bind(type, &TabWrap::onMouse, this);
     Bind(wxEVT_KEY_DOWN, &TabWrap::onKey, this);
+    // Goes before StaticBox's own paint handler.
+    Bind(wxEVT_PAINT, [this](wxPaintEvent &) {
+#ifdef __WXMSW__
+        // The buffer starts unfilled, and square boxes (drawn without StaticBox's own bitmap) leave gaps.
+        wxBufferedPaintDC dc(this);
+        dc.SetBackground(wxBrush(GetBackgroundColour()));
+        dc.Clear();
+#else
+        wxPaintDC dc(this);
+#endif
+        render(dc);
+        drawTexts(dc);
+    });
     Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent &e) {
         m_focused = true;
         Refresh();
@@ -82,18 +96,17 @@ void TabWrap::updateMetrics()
     radius          = FromDIP(TAB_RADIUS);
     border_width    = std::max(1, FromDIP(1));
 
-    m_font       = Label::ThemedButtonFont(GetFont());
-    m_bold_font  = m_font.Bold();
+    m_font = Label::ThemedButtonFont(GetFont());
 #ifdef __WXMSW__
     // Scaled() takes the main display's DPI, and this window may be on another one.
-    m_count_font = m_bold_font;
-    m_count_font.SetPixelSize(wxSize(0, std::max(1, m_bold_font.GetPixelSize().y * 9 / 10)));
+    m_count_font = m_font;
+    m_count_font.SetPixelSize(wxSize(0, std::max(1, m_font.GetPixelSize().y * 9 / 10)));
 #else
-    m_count_font = m_bold_font.Scaled(0.9f);
+    m_count_font = m_font.Scaled(0.9f);
 #endif
     // A language with taller letters gets taller tabs.
     int height = 0;
-    GetTextExtent("Ag", nullptr, &height, nullptr, nullptr, &m_bold_font);
+    GetTextExtent("Ag", nullptr, &height, nullptr, nullptr, &m_font);
     m_tab_height = std::max(FromDIP(TAB_HEIGHT), height + 2 * border_width + FromDIP(4));
 }
 
@@ -103,8 +116,7 @@ void TabWrap::measure()
     m_name_widths.assign(count, 0);
     m_count_widths.assign(count, 0);
     for (unsigned i = 0; i < count; ++i) {
-        // In bold for every tab: selecting another one moves none to another row.
-        GetTextExtent(GetItemText(i), &m_name_widths[i], nullptr, nullptr, nullptr, &m_bold_font);
+        GetTextExtent(GetItemText(i), &m_name_widths[i], nullptr, nullptr, nullptr, &m_font);
         if (const int changes = GetItemChanges(i); changes > 0)
             GetTextExtent(wxString::Format("%d", changes), &m_count_widths[i], nullptr, nullptr, nullptr, &m_count_font);
     }
@@ -317,15 +329,22 @@ void TabWrap::doRender(wxDC &dc)
         const wxRect rc       = GetItemRect(i);
         const bool   selected = int(i) == GetSelection();
         const bool   hovered  = int(i) == m_hover;
-        const wxColour text   = selected || hovered ? shown("#262E30") : shown("#4A4A4A");
         box(rc, corner, selected ? selected_border : hovered ? shown("#ACACAC") : shown("#DBDBDB"),
             wxBrush(selected ? m_selected_background.colorForStates(0) : shown("#F8F8F8")));
         if (selected && m_focused && !m_by_mouse) {
             const int inset = 2 * border_width;
-            box(wxRect(rc).Deflate(inset), std::max(0., corner - inset), text, *wxTRANSPARENT_BRUSH);
+            box(wxRect(rc).Deflate(inset), std::max(0., corner - inset), shown("#262E30"), *wxTRANSPARENT_BRUSH);
         }
+    }
+}
 
-        dc.SetFont(selected ? m_bold_font : m_font);
+void TabWrap::drawTexts(wxDC &dc)
+{
+    for (unsigned i = 0; i < m_places.size(); ++i) {
+        const wxRect   rc   = GetItemRect(i);
+        const wxColour text = int(i) == GetSelection() || int(i) == m_hover ? shown("#262E30") : shown("#4A4A4A");
+
+        dc.SetFont(m_font);
         wxString name = GetItemText(i);
         int      width = 0, height = 0, descent = 0;
         dc.GetTextExtent(name, &width, &height, &descent);

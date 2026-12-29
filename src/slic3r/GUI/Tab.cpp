@@ -619,11 +619,6 @@ void Tab::create_preset_tab()
     // Delay processing of the following handler until the message queue is flushed.
     // This helps to process all the cursor key events on Windows in the tree control,
     // so that the cursor jumps to the last item.
-    // BBS: bold selection
-    m_tabctrl->Bind(wxEVT_TAB_SEL_CHANGING, [this](wxCommandEvent& event) {
-        const auto sel_item = m_tabctrl->GetSelection();
-        m_tabctrl->SetItemBold(sel_item, false);
-        });
     m_tabctrl->Bind(wxEVT_TAB_SEL_CHANGED, [this](wxCommandEvent& event) {
 #ifdef __linux__
         // Events queue is opposite On Linux. wxEVT_SET_FOCUS invokes after wxEVT_TAB_SEL_CHANGED,
@@ -11080,10 +11075,7 @@ void Tab::clear_pages()
 //BBS: GUI refactor: unselect current item
 void Tab::unselect_tree_item()
 {
-    // BBS: bold selection
-    const auto sel_item = m_tabctrl->GetSelection();
-    m_last_select_item = sel_item;
-    m_tabctrl->SetItemBold(sel_item, false);
+    m_last_select_item = m_tabctrl->GetSelection();
     m_tabctrl->Unselect();
     m_active_page = nullptr;
 }
@@ -11206,10 +11198,8 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
     //BBS: GUI refactor
     Page* page = nullptr;
     const auto sel_item = m_tabctrl->GetSelection();
-    // BBS: bold selection
     //OutputDebugStringA("tree_sel_change_delayed ");
     //OutputDebugStringA(m_title.c_str());
-    m_tabctrl->SetItemBold(sel_item, true);
     const auto selection = sel_item >= 0 ? m_tabctrl->GetItemText(sel_item) : "";
     //OutputDebugString(selection);
     //OutputDebugStringA("\n");
