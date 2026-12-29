@@ -95,6 +95,8 @@ public:
 
 	bool				m_is_modified_values{ false };
 	bool				m_is_nonsys_values{ true };
+	// Edge: how many of the page's settings are changed (Tab::changed_settings_count()), as its tab shows.
+	int					m_changed_count{ 0 };
 	// BBS
     bool            m_split_multi_line      = false;
     bool            m_option_label_at_right = false;
@@ -442,6 +444,7 @@ public:
 	void		decorate();
 	void		update_changed_ui();
 	void		get_sys_and_mod_flags(const std::string& opt_key, bool& sys_page, bool& modified_page);
+	int			changed_settings_count(const Page& page) const;
 	void		update_changed_tree_ui();
 	void		update_undo_buttons();
 
