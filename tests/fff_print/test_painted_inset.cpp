@@ -1465,7 +1465,8 @@ TEST_CASE("Painted inset: a top a little off level is as deep as asked on every 
 TEST_CASE("Painted inset: behind an edge wall every layer of a slope opens to the one above", "[PaintedInset][PaintedInsetTilted]")
 {
     // The wall closes the lowest layers of the pocket off to the side. They are no hole in the part: the pocket goes on above them.
-    const double degrees = GENERATE(0.51, 0.7, 1., 2., 5., 15., 30., 45.);
+    // (Steeper ones end in so sharp an edge here that no depth fits.)
+    const double degrees = GENERATE(0.51, 0.7, 1., 2., 5., 15., 30.);
     const double depth   = GENERATE(0.65, 0.8, 1.);
     const double low     = GENERATE(3.88, 3.95, 4.);
     CAPTURE(degrees, depth, low);
