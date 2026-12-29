@@ -16278,11 +16278,8 @@ void GCode::prepare_first_layer_test(const Print &print, const std::vector<const
     double previous = std::numeric_limits<double>::max();
     for (const PrintInstance *instance : ordering) {
         const auto it = m_first_layer_test.dz.find(instance->print_object);
-        if (it == m_first_layer_test.dz.end()) {
-            if (instance == ordering.front())
-                previous = limits.dz_max + 1.;
+        if (it == m_first_layer_test.dz.end())
             continue;
-        }
         if (instance == ordering.front())
             throw Slic3r::SlicingError(_(L("The number strips of the first layer test must print first.")) + " " + start_again);
         if (it->second > previous + EPSILON)
