@@ -310,11 +310,15 @@ void check_moves(const TestPrint &p, const Replay &r, const Plate &plate, double
     REQUIRE_FALSE(visited.empty());
     CHECK(visited.front() == first);
 
+    bool started = false; // the first line was printed
     bool upper = false; // the first strip's second layer was reached
     bool left  = true;  // since the last line of a place: nothing but up yet
     for (size_t i = 0; i < r.moves.size(); ++i) {
         const Move &move = r.moves[i];
-        if (move.to.z() < floor - 5e-4)
+        // Up to the first line the head may still be where the start G-code left it (a purge line, or a macro that
+        // names no height), as before any print. It never goes down below the floor, not even then.
+        started |= move.prints();
+        if (move.to.z() < floor - 5e-4 && (started || move.moves_z()))
             fail(move, "below the floor");
         if (i <= last_of_first)
             continue;
