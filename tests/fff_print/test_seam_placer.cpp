@@ -208,6 +208,44 @@ void place_seam_or_timeout(const SeamPlacer &placer, const Layer *layer, Extrusi
     overhang = job->overhang;
 }
 
+// A wall loop of an export: its role, height and the points it goes through.
+struct Wall
+{
+    ExtrusionRole      role;
+    float              z;
+    std::vector<Vec2d> points;
+};
+
+std::vector<Wall> exported_walls(const GCodeProcessorResult &result)
+{
+    std::vector<Wall> walls;
+    bool              after_travel = true;
+    Vec3f             previous     = Vec3f::Zero();
+    for (const GCodeProcessorResult::MoveVertex &move : result.moves) {
+        if (move.type == EMoveType::Travel)
+            after_travel = true;
+        else if (move.type == EMoveType::Extrude) {
+            const bool is_wall = move.extrusion_role == erPerimeter || move.extrusion_role == erExternalPerimeter;
+            if (is_wall && (after_travel || walls.empty() || walls.back().role != move.extrusion_role))
+                walls.push_back({move.extrusion_role, move.position.z(), {previous.head<2>().cast<double>()}});
+            if (is_wall)
+                walls.back().points.emplace_back(move.position.head<2>().cast<double>());
+            after_travel = false;
+        }
+        previous = move.position;
+    }
+    return walls;
+}
+
+// How far `to` starts ahead of `from`, counter-clockwise along round walls, in mm.
+double advance_of(const Wall &from, const Wall &to)
+{
+    const Vec2d center = BoundingBoxf(to.points).center();
+    const Vec2d a      = from.points.front() - center;
+    const Vec2d b      = to.points.front() - center;
+    return std::atan2(cross2(a, b), a.dot(b)) * b.norm();
+}
+
 } // namespace
 
 TEST_CASE("Staggered inner seam stays next to a seam on a hairpin corner", "[SeamPlacer][Regression]")
@@ -465,28 +503,7 @@ TEST_CASE("Exported inner walls start behind the outer wall printed after them, 
     GCodeProcessorResult result;
     Test::gcode(print, result);
 
-    // Every wall loop of the export: its role and the points it goes through.
-    struct Wall
-    {
-        ExtrusionRole      role;
-        std::vector<Vec2d> points;
-    };
-    std::vector<Wall> walls;
-    bool              after_travel = true;
-    Vec3f             previous     = Vec3f::Zero();
-    for (const GCodeProcessorResult::MoveVertex &move : result.moves) {
-        if (move.type == EMoveType::Travel)
-            after_travel = true;
-        else if (move.type == EMoveType::Extrude) {
-            const bool is_wall = move.extrusion_role == erPerimeter || move.extrusion_role == erExternalPerimeter;
-            if (is_wall && (after_travel || walls.empty() || walls.back().role != move.extrusion_role))
-                walls.push_back({move.extrusion_role, {previous.head<2>().cast<double>()}});
-            if (is_wall)
-                walls.back().points.emplace_back(move.position.head<2>().cast<double>());
-            after_travel = false;
-        }
-        previous = move.position;
-    }
+    const std::vector<Wall> walls = exported_walls(result);
 
     // The modifiers' walls are round: the inner wall right before its outer wall starts behind it, both counter-clockwise.
     size_t             round_pairs = 0;
@@ -501,9 +518,7 @@ TEST_CASE("Exported inner walls start behind the outer wall printed after them, 
         if (std::abs(size.x() - size.y()) > 0.5 || size.x() > 12.)
             continue;
         const Vec2d center = bbox.center();
-        const Vec2d from   = inner.points.front() - center;
-        const Vec2d to     = outer.points.front() - center;
-        const double advance = std::atan2(cross2(from, to), from.dot(to)) * to.norm();
+        const double advance = advance_of(inner, outer);
         CAPTURE(i, advance);
         CHECK(advance > 0.1);
         CHECK(advance < 3.);
@@ -515,4 +530,62 @@ TEST_CASE("Exported inner walls start behind the outer wall printed after them, 
     for (size_t i = 0; i < centers_x.size(); i += 2)
         left_first += centers_x[i] < centers_x[i + 1];
     CHECK((left_first == 0 || left_first == centers_x.size() / 2));
+}
+
+TEST_CASE("Exported inner walls start ahead of an outer wall printed at another time", "[SeamPlacer][StaggeredSeams]")
+{
+    // The outer wall has a filament of its own, or the inner wall waits for the infill. Neither is printed next to the other.
+    const bool own_filament = GENERATE(true, false);
+    CAPTURE(own_filament);
+    Model        model;
+    ModelObject *part = model.add_object();
+    part->add_volume(make_cylinder(10, 1));
+    part->add_instance();
+    part->ensure_on_bed();
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_extruders(2);
+    config.set_num_filaments(2);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75};
+    config.option<ConfigOptionStrings>("filament_colour")->values  = {"#FF0000", "#0000FF"};
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = {0.4, 0.4};
+    config.set_deserialize_strict({{"seam_position", "back"}, {"staggered_inner_seams", "1"}, {"wall_loops", "2"},
+                                   {"wall_sequence", "outer wall/inner wall"}, {"wall_generator", "classic"},
+                                   {"detect_overhang_wall", "0"}, {"skirt_loops", "0"}, {"brim_type", "no_brim"},
+                                   {"seam_slope_type", "none"}, {"seam_gap", "0"}, {"enable_prime_tower", "0"},
+                                   {"single_extruder_multi_material", "1"}});
+    if (own_filament) {
+        part->config.set("wall_filament", 1);
+        part->config.set("outer_wall_filament", 2);
+    }
+    Print print;
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+    const PrintObject &object = *print.objects().front();
+    size_t             held_back = 0;
+    if (!own_filament)
+        for (const Layer *layer : object.layers())
+            for (const LayerRegion *region : layer->regions())
+                for (ExtrusionEntity *island : region->perimeters.entities)
+                    for (ExtrusionEntity *wall : static_cast<ExtrusionEntityCollection *>(island)->entities)
+                        if (wall->is_loop() && wall->inset_idx == 1) {
+                            static_cast<ExtrusionLoop *>(wall)->print_after_infill = true;
+                            ++held_back;
+                        }
+    CHECK(held_back == (own_filament ? 0 : object.layer_count()));
+    GCodeProcessorResult result;
+    Test::gcode(print, result);
+
+    const std::vector<Wall> walls = exported_walls(result);
+    size_t                  pairs = 0;
+    for (const Wall &outer : walls)
+        for (const Wall &inner : walls)
+            if (outer.role == erExternalPerimeter && inner.role == erPerimeter && std::abs(outer.z - inner.z) < 0.01f) {
+                const double advance = advance_of(outer, inner);
+                CAPTURE(outer.z, advance);
+                CHECK(advance > 0.1);
+                CHECK(advance < 3.);
+                ++pairs;
+            }
+    CHECK(pairs == object.layer_count());
 }
