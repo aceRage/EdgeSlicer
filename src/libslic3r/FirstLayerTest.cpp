@@ -112,9 +112,9 @@ Pointfs first_layer_test_printable(const ConfigBase &printer)
 
 bool start_gcode_moves_z(const std::string &start_gcode)
 {
-    static const std::regex command(R"((?:^|\n)[ \t]*(?:G29\.1|SET_GCODE_OFFSET)[^\n;]*?[ \t]Z(?:_ADJUST)?=?[ \t]*\{?[ \t]*([+-]?[0-9]*\.?[0-9]+))");
+    static const std::regex command(R"((?:^|\n)[ \t]*(?:G29\.1|SET_GCODE_OFFSET)[^\n;]*?[ \t]Z(?:_ADJUST)?=?[ \t]*\{?[ \t]*[+-]?([0-9]*\.?[0-9]+))");
     for (std::sregex_iterator it(start_gcode.begin(), start_gcode.end(), command), end; it != end; ++it)
-        if (std::abs(string_to_double_decimal_point((*it)[1].str())) > tolerance)
+        if (string_to_double_decimal_point((*it)[1].str()) > tolerance)
             return true;
     return false;
 }
