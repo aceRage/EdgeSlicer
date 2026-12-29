@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 09:19-0600\n"
+"POT-Creation-Date: 2026-12-29 15:29-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -12053,6 +12053,9 @@ msgstr "Forma betöltése STL-ből..."
 msgid "Settings"
 msgstr "Beállítások"
 
+msgid "Value is out of range."
+msgstr "Az érték tartományon kívül esik."
+
 msgid "Texture"
 msgstr "Textúra"
 
@@ -12857,9 +12860,6 @@ msgstr "réteg"
 msgid "Empty string"
 msgstr "Üres karakterlánc"
 
-msgid "Value is out of range."
-msgstr "Az érték tartományon kívül esik."
-
 #, c-format
 msgid "%s can't be a percentage"
 msgstr "%s nem lehet százalék"
@@ -12962,14 +12962,81 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "Sebesség %1% mm-es vonalnál"
 
+msgid "create new preset failed."
+msgstr "Új beállítás létrehozása sikertelen."
+
+msgid "Save first layer result"
+msgstr "Első réteg eredményének mentése"
+
+msgid "Test"
+msgstr "Teszt"
+
+msgid "Best square"
+msgstr "Legjobb négyzet"
+
+msgid "Z offset"
+msgstr "Z ofszet"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr "Először a sort válaszd ki: a legalacsonyabbat, amelynek vonalai zártak, nincs köztük átlátszó rés, és a felület nem durva vagy felszántott. Ebben a sorban válaszd azt az anyagáramlást, amelynél a felület sík, gerincek és barázdák nélkül. Ha két négyzet egyformának tűnik, fejtsd le őket, és válaszd a magasabbat, kisebb anyagáramlásút, amely még jól tapadt."
+
+msgid "Stock preset, save as"
+msgstr "Gyári beállítás, mentés másként"
+
+msgid "Printer"
+msgstr "Nyomtató"
+
+msgid "Save the Z offset to"
+msgstr "Z ofszet mentése ide"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr "Filament: csak az ezzel a filamenttel készülő nyomtatások változnak. Nyomtató: a nyomtató minden nyomtatása változik."
+
+msgid "Bottom surface flow ratio"
+msgstr "Alsó felület anyagáramlása"
+
+msgid "Undo"
+msgstr "Visszavonás"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr "Még nincs menthető elsőréteg-teszt. Indíts egyet a Kalibrálás > Első réteg > Teszt indítása menüponttal, és előbb nyomtasd ki."
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% már nem létezik."
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%: %2%, nincs változás"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%: %2% (jelenleg %3%)"
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "Mentve ide: %1%"
+
+msgid "Your presets already print like this square."
+msgstr "A beállításaid már most is úgy nyomtatnak, mint ez a négyzet."
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "A(z) %1% mentése nem sikerült."
+
 msgid "Save max flowrate result"
 msgstr "Max. anyagáramlási eredmény mentése"
 
 msgid "High flow"
 msgstr "Nagy áramlás"
-
-msgid "Test"
-msgstr "Teszt"
 
 msgid "Save to filament"
 msgstr "Mentés a filamentbe"
@@ -13002,12 +13069,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "Biztonsági tartalék"
-
-msgid "Stock preset, save as"
-msgstr "Gyári beállítás, mentés másként"
-
-msgid "Undo"
-msgstr "Visszavonás"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -13066,13 +13127,6 @@ msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr ""
 "A(z) %1% beállításban már van sor a %2% mm-es rétegekhez: %3%. Lecseréled "
 "erre: %4%?"
-
-msgid "create new preset failed."
-msgstr "Új beállítás létrehozása sikertelen."
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "A(z) %1% mentése nem sikerült."
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13556,9 +13610,6 @@ msgstr "Színváltás"
 msgctxt "Noun"
 msgid "Print"
 msgstr "Nyomtatás"
-
-msgid "Printer"
-msgstr "Nyomtató"
 
 msgid "Total estimation"
 msgstr "Összesített becslés"
@@ -14273,6 +14324,21 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "A Mobil hub nem indult el. Kérjük, próbáld újra egy pillanat múlva."
+
+msgid "Start test"
+msgstr "Teszt indítása"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr "Különböző Z ofszetű és anyagáramlású négyzetek nyomtatása egy tálcára"
+
+msgid "Save result"
+msgstr "Eredmény mentése"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "A legjobb négyzet Z ofszetének és anyagáramlásának mentése"
+
+msgid "First layer"
+msgstr "Első réteg"
 
 msgid "Start a new window"
 msgstr "Új ablak nyitása"
@@ -17702,6 +17768,14 @@ msgstr ""
 "Nincs sebesség megadva a kalibráláshoz. Az alapértelmezett optimális "
 "sebesség használata "
 
+msgid "First layer test"
+msgstr "Elsőréteg-teszt"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr "A teszt nem illik az új projekt beállításaihoz. Indítsd el újra, hogy lásd, mi engedélyezett most."
+
 msgid "Import SLA archive"
 msgstr "SLA archívum importálása"
 
@@ -20970,6 +21044,12 @@ msgstr "Ezen beállítás törlése"
 msgid "Search in preset"
 msgstr "Keresés a beállításokban"
 
+#, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "%d módosított beállítás"
+msgstr[1] "%d módosított beállítás"
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -21451,14 +21531,17 @@ msgstr "Többi réteg sebessége"
 msgid "Overhang speed"
 msgstr "Sebesség túlnyúlásnál"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"Nyomtatási sebesség a különböző mértékű túlnyúlásoknál. A túlnyúlás mértéke "
-"a vonalszélesség százalékában van kifejezve. A 0 sebesség azt jelenti, hogy "
-"nem történik lassítás, és a fal nyomtatási sebessége kerül alkalmazásra."
 
 msgid "Set speed for external and internal bridges"
 msgstr "Sebesség beállítása a külső és belső áthidalásokhoz"
@@ -22599,12 +22682,6 @@ msgstr "Összes megjelenítése"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "A beállításnézet átváltása Haladóra: minden beállítás."
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] "%d módosított beállítás"
-msgstr[1] "%d módosított beállítás"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -24585,6 +24662,53 @@ msgstr "A szoknya le lett rövidítve a bal fúvóka elérési határánál."
 
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "A szoknya le lett rövidítve a jobb fúvóka elérési határánál."
+
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "Az elsőréteg-teszt nem nyomtatható kevert filamenttel."
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr "Az elsőréteg-teszt már nem aktív: minden négyzet azonos magasságban nyomtatódik. A Z ofszetek nyomtatásához indítsd újra a tesztet."
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr "Az elsőréteg-teszt nem nyomtatható tárgyanként. Állítsd a nyomtatás sorrendjét rétegenkéntire."
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "Az elsőréteg-teszt nem nyomtatható spirálváza módban."
+
+msgid "Start the first layer test again."
+msgstr "Indítsd újra az elsőréteg-tesztet."
+
+msgid "The first layer height changed."
+msgstr "Az első réteg magassága megváltozott."
+
+msgid "The first layer test cannot print on a raft."
+msgstr "Az elsőréteg-teszt nem nyomtatható tutajra."
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "Az elsőréteg-teszt egyik négyzete nem egy réteg magas."
+
+msgid "The first layer test must print with one filament."
+msgstr "Az elsőréteg-tesztet egyetlen filamenttel kell nyomtatni."
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "Az elsőréteg-teszt egyik négyzetének nincs Z ofszete."
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr "Az elsőréteg-teszt egyik négyzetének Z ofszete %1% mm. Ezekkel a beállításokkal %2% és %3% mm között lehet."
+
+msgid "The number strips of the first layer test must print first."
+msgstr "Az elsőréteg-teszt számcsíkjait kell először nyomtatni."
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr "Az elsőréteg-teszt sorait a legmagasabbtól a legalacsonyabbig kell nyomtatni."
 
 msgid "Honeycomb"
 msgstr "Méhsejt"
@@ -26863,9 +26987,6 @@ msgstr ""
 "anyagáramlásának, valamint – ha be van állítva – az objektum "
 "anyagáramlásának a szorzata."
 
-msgid "Bottom surface flow ratio"
-msgstr "Alsó felület anyagáramlása"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -27232,58 +27353,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"Engedélyezd ezt az opciót, hogy a nyomtatás lelassuljon azokon a "
-"területeken, ahol a falak felfelé kunkorodhattak. Például további lassítás "
-"lép életbe éles sarkokon lévő túlnyúlások nyomtatásakor, mint amilyen a "
-"Benchy hajótestének eleje, csökkentve a több rétegen át felhalmozódó "
-"kunkorodást.\n"
-"\n"
-"Általában javasolt bekapcsolva hagyni, hacsak a nyomtató hűtése nem elég "
-"erős, vagy a nyomtatási sebesség nem elég alacsony ahhoz, hogy a falak "
-"kunkorodása ne forduljon elő.\n"
-"Nagy külső falsebességgel nyomtatva ez a paraméter falhibákat okozhat a "
-"lassítás során, mivel a nyomtatási sebességek nagy szórása miatt az extruder "
-"nem tudja követni a kért anyagáramlás-változást.\n"
-"Ezeknek a hibáknak az oka legtöbbször a kissé pontatlan PA-hangolás, "
-"különösen ha nagy PA simítási idővel párosul.\n"
-"\n"
-"Javaslatok a beállítás bekapcsolásakor:\n"
-"1. Csökkentsd a nyomáselőtolás simítási idejét 0,015 - 0,02 értékre, hogy az "
-"extruder gyorsan reagáljon a sebességváltozásokra.\n"
-"2. Növeld a minimális nyomtatási sebességeket, hogy korlátozd a lassítás "
-"mértékét, és csökkentsd a gyors és lassú szakaszok közötti eltérést.\n"
-"3. Ha még mindig megjelennek a hibák, kapcsold be az extrudálási sebesség "
-"simítását (ERS) az anyagáramlás átmeneteinek további simításához.\n"
-"\n"
-"Megjegyzés: ha ez a beállítás be van kapcsolva, a túlnyúló falakat a "
-"rendszer túlnyúlásként kezeli, vagyis a túlnyúlási sebesség akkor is "
-"érvényes, ha a túlnyúló fal egy áthidalás része. Például amikor a falak "
-"teljesen (100%) túlnyúlnak, és alattuk nincs alátámasztó fal, a teljes "
-"(100%) túlnyúlási sebesség lesz alkalmazva."
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "mm/s vagy %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "Külső"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"A kívülről látható áthidaló extrudálások sebessége.\n"
-"\n"
-"Emellett, ha a Lassítás kunkorodó falaknál ki van kapcsolva, vagy a "
-"Klasszikus túlnyúlás mód be van kapcsolva, ez lesz a kevesebb mint 13% "
-"mértékben alátámasztott túlnyúló falak nyomtatási sebessége, akár áthidalás, "
-"akár túlnyúlás részei."
 
 msgid "Internal"
 msgstr "Belső"
@@ -27329,43 +27488,31 @@ msgstr ""
 "túlnyúlási lassítás kapcsolója, túlnyúlási sebességei és áthidalási "
 "sebessége érvényesek."
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"Azoknak a falaknak a sebessége, amelyek túlnyúlása a vonalszélesség 10% és "
-"25% közötti része. A 0 a falsebesség használatát jelenti."
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"Azoknak a falaknak a sebessége, amelyek túlnyúlása a vonalszélesség 25% és "
-"50% közötti része. A 0 a falsebesség használatát jelenti."
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Azoknak a falaknak a sebessége, amelyek túlnyúlása a vonalszélesség 50% és "
-"75% közötti része. A 0 a falsebesség használatát jelenti."
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Azoknak a falaknak a sebessége, amelyek túlnyúlása a vonalszélesség 75% és "
-"100% közötti része. A 0 a falsebesség használatát jelenti."
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"A 100% mértékben túlnyúló fal sebessége, amelynek 0 az átfedése az alatta "
-"lévő réteggel. A 0 azt jelenti, hogy ott az áthidalási sebesség érvényes (a "
-"Lassítás kunkorodó falaknál beállítással a 75%-100% tartomány sebessége)."
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -35746,9 +35893,6 @@ msgstr "Páros-páratlan"
 msgid "Close holes"
 msgstr "Hézagok lezárása"
 
-msgid "Z offset"
-msgstr "Z ofszet"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -40082,6 +40226,15 @@ msgid ""
 "one, which <datadir>/mcp/server.json then names. Implies --mcp."
 msgstr ""
 
+msgid "MCP instance name"
+msgstr ""
+
+msgid ""
+"For automated tests only, with --mcp: a name for this copy when several run "
+"on one data folder. Its server.json is then <datadir>/mcp/instance-<name>/"
+"server.json. Letters, digits, '-' and '_', at most 32."
+msgstr ""
+
 msgid "Private phone hub (agent test mode)"
 msgstr ""
 
@@ -41963,9 +42116,6 @@ msgstr "Wiki útmutató: volumetrikus sebesség kalibrálása"
 msgid "Already printed?"
 msgstr "Már kinyomtattad?"
 
-msgid "Save result"
-msgstr "Eredmény mentése"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -42403,6 +42553,102 @@ msgid ""
 msgstr ""
 "A kétsávos vasalási anyagáramlás teszt Y irányban nem fér el az asztalon. "
 "Használj mélyebb asztalú nyomtatót."
+
+msgid "Lowest"
+msgstr "Legkisebb"
+
+msgid "Highest"
+msgstr "Legnagyobb"
+
+msgid "Step size"
+msgstr "Lépésköz"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr "Minden értékhez egy sor négyzet. A kisebb érték közelebb nyomtat a tálcához."
+
+msgid "First layer flow"
+msgstr "Első réteg anyagáramlása"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr "Minden értékhez egy oszlop négyzet: ez az Alsó felület anyagáramlása. A négyzetet kitöltő vonalakat változtatja, a körülötte lévő falat nem."
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "Az anyagáramlás vissza lett állítva: ez a teszt %1% és %2% között működik."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr "Z ofszet beállítva: %1% mm. Lejjebb %2% anyagáramlásnál túl sok műanyag kerülne a résbe."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr "Z ofszet beállítva: %1% mm. A fúvókának legalább %2% mm-rel a tálca fölött kell maradnia, a saját Z ofszeteidet is beleszámítva."
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr "Z ofszet beállítva: %1% mm. A teszt legfeljebb %2% mm-rel megy a mostaninál lejjebb."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr "Z ofszet beállítva: %1% mm. A teszt legfeljebb az első réteg magasságának %2%%%-ával megy a mostaninál lejjebb."
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr "Z ofszet beállítva: %1% mm, ez a teszt legnagyobb értéke."
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr "A teszt nem lehetséges: a Z ofszeteiddel az első réteg már %1% mm-en nyomtatódik."
+
+msgid "Enter a number in every field."
+msgstr "Adj meg egy számot minden mezőben."
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr "A legkisebb érték nem lehet nagyobb a legnagyobbnál, és a lépésköz legalább 0.01 legyen."
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr "Mindkettőből legfeljebb %1% érték lehet. Használj nagyobb lépésközt vagy kisebb tartományt."
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "A négyzetek nem férnek el a tálcán. Használj kevesebb értéket."
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "Első réteg %1% mm, %2%%3% mm/s (a beállításaidból)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr "%1% négyzet, %2% x %3% mm, kb. %4% perc és %5% g (felfűtés és kezdő G-kód nélkül)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr "Az itt engedélyezett legkisebb Z ofszet: %1% mm. A 0 az, ahogyan a nyomtató most nyomtat."
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr "A nyomtatónak és a filamentnek együtt már %1% mm Z ofszete van. A teszt ehhez adódik hozzá."
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr "A nyomtató kezdő G-kódja egyes tálcákon szintén eltolja a Z-t. A teszt ehhez is hozzáadódik."
 
 msgid "Choose a slot for the selected color"
 msgstr "Válassz férőhelyet a kiválasztott színhez"
@@ -61545,6 +61791,130 @@ msgstr ""
 "Tudtad, hogy a vetemedésre hajlamos anyagok (például ABS) nyomtatásakor az "
 "asztal hőmérsékletének megfelelő növelése csökkentheti a vetemedés "
 "valószínűségét?"
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "Nyomtatási sebesség a különböző mértékű túlnyúlásoknál. A túlnyúlás "
+#~ "mértéke a vonalszélesség százalékában van kifejezve. A 0 sebesség azt "
+#~ "jelenti, hogy nem történik lassítás, és a fal nyomtatási sebessége kerül "
+#~ "alkalmazásra."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "Engedélyezd ezt az opciót, hogy a nyomtatás lelassuljon azokon a "
+#~ "területeken, ahol a falak felfelé kunkorodhattak. Például további "
+#~ "lassítás lép életbe éles sarkokon lévő túlnyúlások nyomtatásakor, mint "
+#~ "amilyen a Benchy hajótestének eleje, csökkentve a több rétegen át "
+#~ "felhalmozódó kunkorodást.\n"
+#~ "\n"
+#~ "Általában javasolt bekapcsolva hagyni, hacsak a nyomtató hűtése nem elég "
+#~ "erős, vagy a nyomtatási sebesség nem elég alacsony ahhoz, hogy a falak "
+#~ "kunkorodása ne forduljon elő.\n"
+#~ "Nagy külső falsebességgel nyomtatva ez a paraméter falhibákat okozhat a "
+#~ "lassítás során, mivel a nyomtatási sebességek nagy szórása miatt az "
+#~ "extruder nem tudja követni a kért anyagáramlás-változást.\n"
+#~ "Ezeknek a hibáknak az oka legtöbbször a kissé pontatlan PA-hangolás, "
+#~ "különösen ha nagy PA simítási idővel párosul.\n"
+#~ "\n"
+#~ "Javaslatok a beállítás bekapcsolásakor:\n"
+#~ "1. Csökkentsd a nyomáselőtolás simítási idejét 0,015 - 0,02 értékre, hogy "
+#~ "az extruder gyorsan reagáljon a sebességváltozásokra.\n"
+#~ "2. Növeld a minimális nyomtatási sebességeket, hogy korlátozd a lassítás "
+#~ "mértékét, és csökkentsd a gyors és lassú szakaszok közötti eltérést.\n"
+#~ "3. Ha még mindig megjelennek a hibák, kapcsold be az extrudálási sebesség "
+#~ "simítását (ERS) az anyagáramlás átmeneteinek további simításához.\n"
+#~ "\n"
+#~ "Megjegyzés: ha ez a beállítás be van kapcsolva, a túlnyúló falakat a "
+#~ "rendszer túlnyúlásként kezeli, vagyis a túlnyúlási sebesség akkor is "
+#~ "érvényes, ha a túlnyúló fal egy áthidalás része. Például amikor a falak "
+#~ "teljesen (100%) túlnyúlnak, és alattuk nincs alátámasztó fal, a teljes "
+#~ "(100%) túlnyúlási sebesség lesz alkalmazva."
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "A kívülről látható áthidaló extrudálások sebessége.\n"
+#~ "\n"
+#~ "Emellett, ha a Lassítás kunkorodó falaknál ki van kapcsolva, vagy a "
+#~ "Klasszikus túlnyúlás mód be van kapcsolva, ez lesz a kevesebb mint 13% "
+#~ "mértékben alátámasztott túlnyúló falak nyomtatási sebessége, akár "
+#~ "áthidalás, akár túlnyúlás részei."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Azoknak a falaknak a sebessége, amelyek túlnyúlása a vonalszélesség 10% "
+#~ "és 25% közötti része. A 0 a falsebesség használatát jelenti."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Azoknak a falaknak a sebessége, amelyek túlnyúlása a vonalszélesség 25% "
+#~ "és 50% közötti része. A 0 a falsebesség használatát jelenti."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Azoknak a falaknak a sebessége, amelyek túlnyúlása a vonalszélesség 50% "
+#~ "és 75% közötti része. A 0 a falsebesség használatát jelenti."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Azoknak a falaknak a sebessége, amelyek túlnyúlása a vonalszélesség 75% "
+#~ "és 100% közötti része. A 0 a falsebesség használatát jelenti."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "A 100% mértékben túlnyúló fal sebessége, amelynek 0 az átfedése az alatta "
+#~ "lévő réteggel. A 0 azt jelenti, hogy ott az áthidalási sebesség érvényes "
+#~ "(a Lassítás kunkorodó falaknál beállítással a 75%-100% tartomány "
+#~ "sebessége)."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr ""
