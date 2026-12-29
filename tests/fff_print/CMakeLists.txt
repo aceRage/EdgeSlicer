@@ -120,6 +120,7 @@ add_executable(${_TEST_NAME}_tests
 	test_feature_filament_parts.cpp
 	test_overlap_carving.cpp
 	test_perimeters.cpp
+	test_open_top_modifier.cpp
 	test_first_layer_infill_first.cpp
 	test_resin_wells.cpp
 	test_counterbore_bridging.cpp
