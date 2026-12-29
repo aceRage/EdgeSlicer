@@ -2294,7 +2294,7 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
             for (std::vector<Polygons> &by_layer : *raw)
                 for (size_t layer_idx = 0; layer_idx < by_layer.size(); ++layer_idx)
                     if (!by_layer[layer_idx].empty() && !sunk->cut(layer_idx).empty())
-                        by_layer[layer_idx] = intersection(by_layer[layer_idx], input_expolygons[layer_idx]);
+                        by_layer[layer_idx] = intersection(by_layer[layer_idx], to_polygons(input_expolygons[layer_idx]));
 
     std::vector<std::vector<ExPolygons>> triangles_by_color_bottom(num_facets_states);
     std::vector<std::vector<ExPolygons>> triangles_by_color_top(num_facets_states);

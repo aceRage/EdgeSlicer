@@ -397,7 +397,7 @@ std::unique_ptr<SunkColour> SunkColour::find(const PrintObject &object, const Po
                 }
                 for (const auto &[layer, some] : above) {
                     throw_on_cancel();
-                    if (Polygons on_floor = intersection(some, floors_by_layer[layer]); !on_floor.empty()) {
+                    if (Polygons on_floor = intersection(some, to_polygons(floors_by_layer[layer])); !on_floor.empty()) {
                         any |= colour.state > 0 && mm2_of(on_floor) > COLOUR_SPECK;
                         polygons_append(out->m_level_floors[colour.state][layer], std::move(on_floor));
                     }
