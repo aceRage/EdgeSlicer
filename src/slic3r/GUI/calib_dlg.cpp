@@ -2366,8 +2366,8 @@ void FirstLayer_Calibration_Dlg::update()
     else if (m_test.valid() && !layout.fits())
         error = _L("The squares do not fit on the plate. Use fewer values.");
     m_ok->Enable(error.empty());
-    if (error.empty())
-        error = m_snapped;
+    if (!m_snapped.empty())
+        error = m_snapped + (error.empty() ? wxString() : "\n" + error);
 
     wxString info;
     auto     line = [&info](const wxString& text) { info += (info.empty() ? wxString() : wxString("\n")) + text; };
@@ -2388,19 +2388,22 @@ void FirstLayer_Calibration_Dlg::update()
             line_width = 1.125 * now.nozzle_diameter;
         if (const auto* opt = filament.option<ConfigOptionFloats>("filament_density"); opt != nullptr && !opt->values.empty())
             density = opt->values.front();
-        const FirstLayerTestEstimate takes = first_layer_test_estimate(m_test, layout, line_width, fill_speed, density);
+        double acceleration = 500.;
+        if (const auto* opt = process.option<ConfigOptionFloats>("initial_layer_acceleration"); opt != nullptr && !opt->values.empty() && opt->values.front() > 0.)
+            acceleration = opt->values.front();
+        const FirstLayerTestEstimate takes = first_layer_test_estimate(m_test, layout, line_width, fill_speed, acceleration, density);
         line(format_wxstr(_L("%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and start G-code)"), m_test.rows() * m_test.columns(),
                           int(std::lround(layout.size.x())), int(std::lround(layout.size.y())), std::max(1, int(std::lround(takes.minutes))),
                           wxString::FromCDouble(takes.grams, 1)));
     }
-    if (!limits.impossible())
+    if (!limits.impossible() && !columns.empty())
         line(format_wxstr(_L("Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."), number(limits.lowest())));
     if (std::abs(now.z_sum()) > 1e-6)
         line(format_wxstr(_L("Your printer and filament already have a Z offset of %1% mm together. The test adds to it."), trimmed_number(now.z_sum(), 3)));
     if (const auto* opt = printer.option<ConfigOptionString>("machine_start_gcode"); opt != nullptr && start_gcode_moves_z(opt->value))
         line(_L("The printer's start G-code also shifts Z on some plates. The test adds to that too."));
 
-    const int wrap = FromDIP(500);
+    const int wrap = FromDIP(620);
     m_error->SetLabel(error);
     m_error->Wrap(wrap);
     m_error->Show(!error.empty());

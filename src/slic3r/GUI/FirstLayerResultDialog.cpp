@@ -118,7 +118,8 @@ FirstLayerResultDialog::FirstLayerResultDialog(wxWindow* parent)
         top->Add(row, 0, wxLEFT | wxRIGHT, side);
         const int indent = side + FromDIP(26);
         value.text       = new ::Label(this, Label::Body_13, wxEmptyString);
-        top->Add(value.text, 0, wxLEFT | wxTOP, indent);
+        top->AddSpacer(FromDIP(4));
+        top->Add(value.text, 0, wxLEFT, indent);
         top->AddSpacer(FromDIP(4));
         value.name_row = new wxBoxSizer(wxHORIZONTAL);
         value.name_row->Add(new ::Label(this, _L("Stock preset, save as")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap);
@@ -317,8 +318,12 @@ void FirstLayerResultDialog::show_value(Value& value, const Change& change)
             text = format_wxstr(_L("%1%: %2%, no change"), name, number(change.now));
         else {
             const wxString step = number(change.base) + from_u8(u8" \u2192 ") + number(change.next);
-            text = std::abs(change.now - change.base) > 1e-6 ? format_wxstr(_L("%1%: %2% (it is %3% now)"), name, step, number(change.now)) :
-                                                               name + ": " + step;
+            if (std::abs(change.next - change.base) < 1e-6)
+                text = name + ": " + number(change.now) + from_u8(u8" \u2192 ") + number(change.next); // back to what the test started from
+            else if (std::abs(change.now - change.base) > 1e-6)
+                text = format_wxstr(_L("%1%: %2% (it is %3% now)"), name, step, number(change.now));
+            else
+                text = name + ": " + step;
         }
     }
     value.text->SetLabel(text);
