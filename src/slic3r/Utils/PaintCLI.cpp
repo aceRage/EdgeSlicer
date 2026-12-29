@@ -113,9 +113,12 @@ const std::vector<std::pair<EnforcerBlockerType, std::string>> &fuzzy_states()
 
 const std::vector<std::pair<EnforcerBlockerType, std::string>> &inset_states()
 {
-    // One state per depth slot of a painted inset; only slot 1 is painted today.
+    // One state per depth slot of a painted inset.
     static const std::vector<std::pair<EnforcerBlockerType, std::string>> s = {
         {EnforcerBlockerType::INSET, "INSET"},
+        {EnforcerBlockerType(2), "INSET_2"},
+        {EnforcerBlockerType(3), "INSET_3"},
+        {EnforcerBlockerType(4), "INSET_4"},
     };
     return s;
 }

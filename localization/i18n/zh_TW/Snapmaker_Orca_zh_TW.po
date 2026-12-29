@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-28 19:33-0600\n"
+"POT-Creation-Date: 2026-12-28 20:21-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -33914,6 +33914,20 @@ msgid ""
 "use whole layers. In a side face, the ceiling may sag above about 2 mm."
 msgstr ""
 
+msgid "Inset depth 2"
+msgstr ""
+
+msgid "Inset depth 3"
+msgstr ""
+
+msgid "Inset depth 4"
+msgstr ""
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+
 msgid "Keep a wall at the edge"
 msgstr ""
 
@@ -52813,6 +52827,10 @@ msgstr ""
 msgid "Remove inset"
 msgstr ""
 
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr ""
+
 #. TRN Inset tool: tick box, shows the painted areas sunk into the part.
 msgid "Show result"
 msgstr ""
@@ -52839,6 +52857,20 @@ msgid ""
 "with water first.\n"
 "Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
 "Seal recesses."
+msgstr ""
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, boost-format
+msgid "Depth %1%"
+msgstr ""
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr ""
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
 msgstr ""
 
 msgid "Flat tops: rounded to whole layers."

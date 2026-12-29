@@ -21,6 +21,7 @@
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintDepth.hpp"
+#include "libslic3r/PaintedInset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -210,12 +211,14 @@ PaintTarget find_target(Plater& plater, const json& args, bool mutating)
     return target;
 }
 
-EnforcerBlockerType read_state(PaintKind kind, const json& args, const char* state_key, const char* extruder_key, bool for_paint)
+EnforcerBlockerType read_state(PaintKind kind, const json& args, const char* state_key, const char* extruder_key, const char* slot_key, bool for_paint)
 {
     const std::string state_name = arg_string(args, state_key);
     const bool        is_extruder = state_name == "extruder";
     if (args.contains(extruder_key) && !is_extruder)
         fail("invalid_argument", std::string(extruder_key) + " belongs only with state extruder");
+    if (args.contains(slot_key) && state_name != "inset")
+        fail("invalid_argument", std::string(slot_key) + " belongs only with state inset");
 
     if (state_name == "none")
         return EnforcerBlockerType::NONE;
@@ -226,8 +229,12 @@ EnforcerBlockerType read_state(PaintKind kind, const json& args, const char* sta
         return EnforcerBlockerType::BLOCKER;
     if (kind == PaintKind::FuzzySkin && state_name == "fuzzy_skin")
         return EnforcerBlockerType::FUZZY_SKIN;
-    if (kind == PaintKind::Inset && state_name == "inset")
-        return EnforcerBlockerType::INSET;
+    if (kind == PaintKind::Inset && state_name == "inset") {
+        const int slot = arg_int(args, slot_key, 1);
+        if (slot < 1 || slot > PaintedInset::MAX_SLOTS)
+            fail("invalid_argument", std::string(slot_key) + " is 1 to " + std::to_string(PaintedInset::MAX_SLOTS));
+        return EnforcerBlockerType(slot);
+    }
 
     if (kind != PaintKind::MultiMaterial || !is_extruder)
         fail("invalid_argument", "state does not belong to this painting kind");
@@ -254,8 +261,8 @@ json state_to_json(PaintKind kind, EnforcerBlockerType state)
         return "none";
     if (kind == PaintKind::FuzzySkin && state == EnforcerBlockerType::FUZZY_SKIN)
         return "fuzzy_skin";
-    if (kind == PaintKind::Inset && state == EnforcerBlockerType::INSET)
-        return "inset";
+    if (kind == PaintKind::Inset)
+        return {{"state", "inset"}, {"slot", int(state)}};
     if (kind == PaintKind::MultiMaterial) {
         json out{{"state", "extruder"}, {"extruder", int(state)}};
         return out;
@@ -492,7 +499,8 @@ std::optional<std::string> unused_select_arg(const json& args, const std::string
                           Pair{"z_max", "height_band"},
                           Pair{"max_angle", "normal_direction"},
                           Pair{"painted_state", "painted_with"},
-                          Pair{"painted_extruder", "painted_with"}}) {
+                          Pair{"painted_extruder", "painted_with"},
+                          Pair{"painted_slot", "painted_with"}}) {
         if (args.contains(p.arg) && select != p.sel)
             return std::string("Argument ") + p.arg + " belongs to select " + p.sel;
     }
@@ -507,7 +515,7 @@ void register_painting_tools(CommandCatalog& catalog)
         "paint_facets", L("Paint facets"), "Objects",
         "Paints model-part facets by rule (not a brush): kind supports|seam|multi_material|fuzzy_skin|inset; "
         "select all|height_band|normal_direction|painted_with. Edge `object` / optional `part` indexes. "
-        "state none|enforcer|blocker|fuzzy_skin|inset|extruder (+ extruder slot). One undo step, none when nothing "
+        "state none|enforcer|blocker|fuzzy_skin|inset (+ depth slot)|extruder (+ extruder slot). One undo step, none when nothing "
         "changes (reply changed false, undo_label null). At most 300000 facets per call (too_many_facets). "
         "Refused for paint-depth (bounded paint_depth_mode with MM paint, or starting multi_material under bounded depth); "
         "clear_painting is the way out.",
@@ -516,6 +524,9 @@ void register_painting_tools(CommandCatalog& catalog)
                        {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin", "inset"}, "Painting kind.")},
                        {"state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "inset", "extruder"}, "Paint state.")},
                        {"extruder", {{"type", "integer"}, {"minimum", 1}, {"description", "1-based filament slot for state extruder."}}},
+                       {"slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", PaintedInset::MAX_SLOTS},
+                                 {"description", "Depth slot for state inset, default 1. The depths are the object settings inset_depth, inset_depth_2, "
+                                                 "inset_depth_3 and inset_depth_4; 0 in the last three means as deep as inset_depth."}}},
                        {"select", enum_prop({"all", "height_band", "normal_direction", "painted_with"}, "Facet selection rule.")},
                        {"z_min", prop("number", "height_band lower Z (mm); object bottom when omitted.")},
                        {"z_max", prop("number", "height_band upper Z (mm); object top when omitted.")},
@@ -525,6 +536,7 @@ void register_painting_tools(CommandCatalog& catalog)
                        {"max_angle", prop("number", "normal_direction max angle degrees.")},
                        {"painted_state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "inset", "extruder"}, "painted_with current state.")},
                        {"painted_extruder", {{"type", "integer"}, {"minimum", 1}, {"description", "painted_with extruder when painted_state is extruder."}}},
+                       {"painted_slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", PaintedInset::MAX_SLOTS}, {"description", "painted_with depth slot when painted_state is inset; default 1."}}},
                        {"instance", {{"type", "integer"}, {"minimum", 0}, {"description", "Instance for world Z/normals; default 0."}}}},
                       {"object", "kind", "state", "select"}),
         [](const json& args, ToolContext& ctx) {
@@ -534,7 +546,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 PaintTarget      target = find_target(plater, args, true);
                 const PaintKind  kind   = paint_kind_of(arg_string(args, "kind"));
                 refuse_paint_depth(*target.object, kind, false);
-                const EnforcerBlockerType state = read_state(kind, args, "state", "extruder", true);
+                const EnforcerBlockerType state = read_state(kind, args, "state", "extruder", "slot", true);
                 const std::string         select = arg_string(args, "select");
                 if (auto err = unused_select_arg(args, select))
                     fail("invalid_argument", *err);
@@ -583,7 +595,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 } else if (select == "painted_with") {
                     if (!args.contains("painted_state"))
                         fail("invalid_argument", "painted_with needs painted_state");
-                    const EnforcerBlockerType painted = read_state(kind, args, "painted_state", "painted_extruder", false);
+                    const EnforcerBlockerType painted = read_state(kind, args, "painted_state", "painted_extruder", "painted_slot", false);
                     painter = [state, painted](TriangleSelector& selector, ModelVolume&, FacetsAnnotation& annotation) {
                         EnforcerBlockerStateMap map{};
                         for (size_t i = 0; i < map.size(); ++i)
@@ -630,7 +642,7 @@ void register_painting_tools(CommandCatalog& catalog)
     NativeCommand get = inspect_tool(
         "get_painting", L("Get painting"),
         "Lists painting states per model part for an object: area, triangle_count, z_min/z_max per state, for each "
-        "kind that has paint. Edge `object` / optional `part`.",
+        "kind that has paint, with the depth slot of inset paint. Edge `object` / optional `part`.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all model parts when omitted."}}},
                        {"instance", {{"type", "integer"}, {"minimum", 0}, {"description", "Instance for world heights; default 0."}}}},

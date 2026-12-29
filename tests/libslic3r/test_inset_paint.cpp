@@ -10,6 +10,7 @@
 #include <libslic3r/Geometry.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/PaintTransfer.hpp>
+#include <libslic3r/PaintedInset.hpp>
 #include <libslic3r/PaintedInsetSweep.hpp>
 #include <libslic3r/PartMeshReplace.hpp>
 #include <libslic3r/PresetBundle.hpp>
@@ -21,6 +22,8 @@
 #include <boost/filesystem/operations.hpp>
 
 #include <memory>
+#include <set>
+#include <string>
 #include <vector>
 
 using namespace Slic3r;
@@ -319,7 +322,9 @@ TEST_CASE("Inset paint: a project file keeps it, a Bambu one leaves it out", "[I
     ModelVolume &v = ip_cube(model);
     model.objects.front()->config.set_key_value("inset_depth", new ConfigOptionFloat(1.25));
     model.objects.front()->config.set_key_value("inset_edge_wall", new ConfigOptionBool(false));
-    // The states kept for more depths are stored as they are.
+    model.objects.front()->config.set_key_value("inset_depth_2", new ConfigOptionFloat(2.5));
+    model.objects.front()->config.set_key_value("inset_depth_4", new ConfigOptionFloat(0.35));
+    // More depths are more states of the same paint.
     TriangleSelector selector(v.mesh());
     selector.deserialize(v.inset_facets.get_data(), false);
     for (int state = 2; state <= 4; ++state)
@@ -336,7 +341,28 @@ TEST_CASE("Inset paint: a project file keeps it, a Bambu one leaves it out", "[I
         CHECK(object.volumes.front()->inset_facets.equals(v.inset_facets));
         CHECK(object.volumes.front()->fuzzy_skin_facets.equals(v.fuzzy_skin_facets));
         CHECK(object.config.opt_float("inset_depth") == 1.25);
+        CHECK(object.config.opt_float("inset_depth_2") == 2.5);
+        CHECK(object.config.opt_float("inset_depth_4") == 0.35);
+        CHECK_FALSE(object.config.has("inset_depth_3"));
+        // Every slot on its triangle still.
+        for (int state = 2; state <= 4; ++state) {
+            CAPTURE(state);
+            CHECK(object.volumes.front()->inset_facets.has_facets(*object.volumes.front(), EnforcerBlockerType(state)));
+            CHECK(object.volumes.front()->inset_facets.get_facets_strict(*object.volumes.front(), EnforcerBlockerType(state)).indices.size() == 1);
+        }
         CHECK(object.config.option("inset_edge_wall")->getBool() == false);
+    }
+    SECTION("a pasted object keeps its slots and depths")
+    {
+        const ModelObject *pasted = model.add_object(*model.objects.front());
+        CHECK(pasted->volumes.front()->inset_facets.equals(v.inset_facets));
+        CHECK(pasted->config.opt_float("inset_depth_2") == 2.5);
+        // Another slot on the same triangle is another painting.
+        TriangleSelector other(v.mesh());
+        other.deserialize(v.inset_facets.get_data(), false);
+        other.set_facet(0, EnforcerBlockerType(3));
+        pasted->volumes.front()->inset_facets.set(other);
+        CHECK_FALSE(pasted->volumes.front()->inset_facets.equals(v.inset_facets));
     }
     SECTION("two copies, one of them not painted")
     {
@@ -382,6 +408,43 @@ TEST_CASE("Inset paint: a project file keeps it, a Bambu one leaves it out", "[I
         CHECK_FALSE(back.is_inset_painted());
     }
     boost::filesystem::remove(path);
+}
+
+TEST_CASE("Inset paint: the depths of the slots", "[InsetPaint]")
+{
+    CHECK(PaintedInset::depth_key(1) == std::string("inset_depth"));
+    CHECK(PaintedInset::depth_key(2) == std::string("inset_depth_2"));
+    CHECK(PaintedInset::depth_key(4) == std::string("inset_depth_4"));
+    // A file or preset from before the slots has the first depth only, and that goes for all.
+    PrintObjectConfig config;
+    for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot)
+        CHECK_THAT(PaintedInset::depth_of_slot(config, slot), Catch::WithinAbs(0.6, 1e-9));
+    config.inset_depth.value   = 1.25;
+    config.inset_depth_3.value = 2.;
+    CHECK_THAT(PaintedInset::depth_of_slot(config, 1), Catch::WithinAbs(1.25, 1e-9));
+    CHECK_THAT(PaintedInset::depth_of_slot(config, 2), Catch::WithinAbs(1.25, 1e-9));
+    CHECK_THAT(PaintedInset::depth_of_slot(config, 3), Catch::WithinAbs(2., 1e-9));
+    CHECK_THAT(PaintedInset::depth_of_slot(config, 4), Catch::WithinAbs(1.25, 1e-9));
+    // The slots share the corners on their border: get_facets_strict() numbers them alike for every state.
+    Model            model;
+    ModelVolume     &v = ip_cube(model, false); // around the origin
+    TriangleSelector selector(v.mesh(), 0.2f);
+    selector.resample([](const Vec3f &p) {
+        TriangleSelector::SampledState s;
+        s.leaf_area = 0.5f;
+        s.state     = p.z() < 4.9999f ? EnforcerBlockerType::NONE : EnforcerBlockerType(p.x() + 0.3f * p.y() < 1.f ? 1 : 2);
+        return s;
+    }, 0.2f);
+    const indexed_triangle_set one = selector.get_facets_strict(EnforcerBlockerType(1)), two = selector.get_facets_strict(EnforcerBlockerType(2));
+    CHECK(one.vertices == two.vertices);
+    std::set<int> corners;
+    for (const auto &t : one.indices)
+        corners.insert({ t[0], t[1], t[2] });
+    int shared = 0;
+    for (const auto &t : two.indices)
+        for (int k = 0; k < 3; ++k)
+            shared += corners.count(t[k]) != 0 ? 1 : 0;
+    CHECK(shared > 20);
 }
 
 TEST_CASE("Inset paint: painted triangles pushed into the part", "[InsetPaint][PaintedInsetSweep]")

@@ -2012,7 +2012,8 @@ bool PrintObject::invalidate_state_by_config_options(
     // Painted insets are cut into the slices too, and keep a wall of two lines.
     const bool painted_insets = m_model_object->is_inset_painted();
     for (const t_config_option_key &opt_key : opt_keys) {
-        if (opt_key == "inset_depth" || opt_key == "inset_edge_wall") {
+        if (opt_key == "inset_depth" || opt_key == "inset_depth_2" || opt_key == "inset_depth_3" || opt_key == "inset_depth_4" ||
+            opt_key == "inset_edge_wall") {
             // Without paint they do nothing.
             if (painted_insets)
                 steps.emplace_back(posSlice);

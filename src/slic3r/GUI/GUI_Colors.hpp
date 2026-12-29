@@ -59,8 +59,14 @@ struct UIColors
     ColorRGB                 overhang;     // overhang highlight
     std::array<ColorRGBA, 2> measure_pair; // 1st and 2nd selection of measure and assembly
     std::array<ColorRGBA, 2> cut_pair;     // upper and lower part of cut
+    std::array<ColorRGBA, 4> inset_slots;  // the depths of the Inset tool; each clearly lighter or darker than the others, also in the shades below
     libvgcode::Palette       ranges;       // color scales of the sliced preview
 };
+
+// "Show result" of the Inset tool draws a pocket in the color of its depth, the floor darker and the walls darker still.
+constexpr float INSET_FLOOR_SHADE = 0.7f;
+constexpr float INSET_WALL_SHADE  = 0.45f;
+inline ColorRGBA shaded(const ColorRGBA &color, float shade) { return { shade * color.r(), shade * color.g(), shade * color.b(), color.a() }; }
 
 // The color set in use and its colors
 UIColorSet      ui_color_set();

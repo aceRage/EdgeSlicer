@@ -52,7 +52,7 @@ namespace PaintedInset {
 constexpr int    MIN_FLOOR_LAYERS = 3;
 // The painted outline is closed and opened by this much, against the zigzag of the brush.
 constexpr double SMOOTHING_MM = 0.1;
-// Paint states 1 to MAX_SLOTS are depth slots. Only slot 1 can be painted today.
+// Paint states 1 to MAX_SLOTS are depth slots: areas painted with different ones are sunk by different depths.
 constexpr int    MAX_SLOTS = 4;
 // Paint facing down more steeply than 45 degrees is on an underside.
 constexpr double UNDERSIDE_NORMAL_Z = -0.70710678;
@@ -60,7 +60,10 @@ constexpr double UNDERSIDE_NORMAL_Z = -0.70710678;
 // A connected painted area of one part (PaintedInset.cpp).
 struct Patch;
 
-// The depth of a slot, mm.
+// The setting with the depth of a slot: "inset_depth", "inset_depth_2" and so on.
+const char *depth_key(int slot);
+// The depth of a slot that has `own` in its setting, mm. The ones after the first can be 0, not set: they are as deep as the first.
+double depth_of_slot(double own, double first);
 double depth_of_slot(const PrintObjectConfig &config, int slot);
 
 struct Depth
