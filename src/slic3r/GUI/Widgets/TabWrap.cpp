@@ -82,18 +82,17 @@ void TabWrap::updateMetrics()
     radius          = FromDIP(TAB_RADIUS);
     border_width    = std::max(1, FromDIP(1));
 
-    m_font       = Label::ThemedButtonFont(GetFont());
-    m_bold_font  = m_font.Bold();
+    m_font = Label::ThemedButtonFont(GetFont());
 #ifdef __WXMSW__
     // Scaled() takes the main display's DPI, and this window may be on another one.
-    m_count_font = m_bold_font;
-    m_count_font.SetPixelSize(wxSize(0, std::max(1, m_bold_font.GetPixelSize().y * 9 / 10)));
+    m_count_font = m_font;
+    m_count_font.SetPixelSize(wxSize(0, std::max(1, m_font.GetPixelSize().y * 9 / 10)));
 #else
-    m_count_font = m_bold_font.Scaled(0.9f);
+    m_count_font = m_font.Scaled(0.9f);
 #endif
     // A language with taller letters gets taller tabs.
     int height = 0;
-    GetTextExtent("Ag", nullptr, &height, nullptr, nullptr, &m_bold_font);
+    GetTextExtent("Ag", nullptr, &height, nullptr, nullptr, &m_font);
     m_tab_height = std::max(FromDIP(TAB_HEIGHT), height + 2 * border_width + FromDIP(4));
 }
 
@@ -103,8 +102,7 @@ void TabWrap::measure()
     m_name_widths.assign(count, 0);
     m_count_widths.assign(count, 0);
     for (unsigned i = 0; i < count; ++i) {
-        // In bold for every tab: selecting another one moves none to another row.
-        GetTextExtent(GetItemText(i), &m_name_widths[i], nullptr, nullptr, nullptr, &m_bold_font);
+        GetTextExtent(GetItemText(i), &m_name_widths[i], nullptr, nullptr, nullptr, &m_font);
         if (const int changes = GetItemChanges(i); changes > 0)
             GetTextExtent(wxString::Format("%d", changes), &m_count_widths[i], nullptr, nullptr, nullptr, &m_count_font);
     }
@@ -325,7 +323,7 @@ void TabWrap::doRender(wxDC &dc)
             box(wxRect(rc).Deflate(inset), std::max(0., corner - inset), text, *wxTRANSPARENT_BRUSH);
         }
 
-        dc.SetFont(selected ? m_bold_font : m_font);
+        dc.SetFont(m_font);
         wxString name = GetItemText(i);
         int      width = 0, height = 0, descent = 0;
         dc.GetTextExtent(name, &width, &height, &descent);

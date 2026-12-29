@@ -53,7 +53,7 @@ public:
     int count_height()
     {
         int name = 0, count = 0;
-        GetTextExtent("8", nullptr, &name, nullptr, nullptr, &m_bold_font);
+        GetTextExtent("8", nullptr, &name, nullptr, nullptr, &m_font);
         GetTextExtent("8", nullptr, &count, nullptr, nullptr, &m_count_font);
         return count * 100 / std::max(name, 1);
     }
@@ -441,6 +441,26 @@ TEST_CASE("TabWrap: the MCP tools read the pages, the page shown and the numbers
     selector = Mcp::selector_choices(strip);
     REQUIRE(selector);
     CHECK(Mcp::selector_note(*selector) == "options: Cooling");
+}
+
+TEST_CASE("TabWrap: the plain strip of a settings window keeps every tab in the normal font and width", "[TabWrap]")
+{
+    Fixture f;
+    auto*   strip = new TabCtrl(f.panel, wxID_ANY, wxDefaultPosition, wxSize(600, 40), wxBORDER_NONE);
+    strip->SetFont(wxFont(11, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
+    for (const char* name : {"Filament", "Cooling", "Advanced"})
+        strip->AppendItem(name);
+    std::vector<int> widths;
+    for (wxWindow* button : strip->GetChildren())
+        widths.push_back(button->GetMinSize().x);
+    for (int item = 0; item < 3; ++item) {
+        strip->SelectItem(item);
+        size_t i = 0;
+        for (wxWindow* button : strip->GetChildren()) {
+            CHECK(button->GetFont().GetWeight() == wxFONTWEIGHT_NORMAL);
+            CHECK(button->GetMinSize().x == widths[i++]);
+        }
+    }
 }
 
 // Pictures for a person to look at: run it by name with EDGE_TAB_SHOTS set to a folder.

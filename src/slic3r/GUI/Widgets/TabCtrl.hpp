@@ -13,7 +13,6 @@ class TabCtrl : public StaticBox
     wxImageList* images = nullptr;
 
     int sel = -1;
-    wxFont bold;
 
 protected:
     wxBoxSizer * sizer = nullptr;
@@ -49,9 +48,6 @@ public:
 
     wxString GetItemText(unsigned int item) const;
     void     SetItemText(unsigned int item, wxString const &value);
-
-    bool     GetItemBold(unsigned int item) const;
-    void     SetItemBold(unsigned int item, bool bold);
 
     void*    GetItemData(unsigned int item) const;
     void     SetItemData(unsigned int item, void *clientData);
