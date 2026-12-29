@@ -77,14 +77,15 @@ TEST_CASE("A thin modifier without top shell layers keeps its top open", "[Fill]
     CAPTURE(shells, interface_shells);
 
     const OpenTopBox open(shells, interface_shells, 0);
-    CHECK(open.under_modifier(TOP_LAYER) == stInternal);
-    CHECK(open.under_modifier(TOP_LAYER - 1) == stInternal);
     if (interface_shells) {
-        // The part below the modifier ends there: with interface shells it gets a top of its own, as at any other border.
+        // Both sides of the border have a shell of their own, as at any other border: the bottom shell of the modifier fills all of
+        // its two layers, and the part below ends in a top.
+        CHECK(open.under_modifier(TOP_LAYER) == stInternalSolid);
+        CHECK(open.under_modifier(TOP_LAYER - 1) == stBottom);
         CHECK(open.under_modifier(TOP_LAYER - 2) == stTop);
         CHECK(solid(open.under_modifier(TOP_LAYER - 3)));
     } else
-        for (int layer = TOP_LAYER - 2; layer > TOP_LAYER - 8; --layer) {
+        for (int layer = TOP_LAYER; layer > TOP_LAYER - 8; --layer) {
             CAPTURE(layer);
             CHECK(open.under_modifier(layer) == stInternal);
         }
