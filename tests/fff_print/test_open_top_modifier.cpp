@@ -24,7 +24,8 @@ struct OpenTopBox
     Print print;
 
     // A box of 30 x 30 x 6 mm around the origin, layers 0 to 29. A modifier of 10 x 10 mm in the middle covers its two topmost layers.
-    OpenTopBox(const std::string &shells, bool interface_shells, int modifier_top_layers)
+    // With a step the box goes on beside the modifier: its top is not on the last layer, and the layers above it leave the modifier out.
+    OpenTopBox(const std::string &shells, bool interface_shells, int modifier_top_layers, bool step)
     {
         DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
         config.set_deserialize_strict({{"layer_height", 0.2},
@@ -41,6 +42,8 @@ struct OpenTopBox
                                        {"brim_type", "no_brim"}});
         ModelObject *object = model.add_object();
         object->add_volume(TriangleMesh(its_make_cube(30., 30., 6.)), ModelVolumeType::MODEL_PART, false)->set_offset(Vec3d(-15., -15., 0.));
+        if (step)
+            object->add_volume(TriangleMesh(its_make_cube(30., 5., 3.)), ModelVolumeType::MODEL_PART, false)->set_offset(Vec3d(-15., 10., 6.));
         ModelVolume *modifier = object->add_volume(TriangleMesh(its_make_cube(10., 10., 1.)), ModelVolumeType::PARAMETER_MODIFIER, false);
         modifier->set_offset(Vec3d(-5., -5., 5.6));
         modifier->config.set("top_shell_layers", modifier_top_layers);
@@ -48,7 +51,7 @@ struct OpenTopBox
         print.apply(model, config);
         print.set_status_silent();
         print.process();
-        REQUIRE(print.objects().front()->layer_count() == TOP_LAYER + 1);
+        REQUIRE(print.objects().front()->layer_count() == TOP_LAYER + (step ? 16 : 1));
         REQUIRE(print.objects().front()->num_printing_regions() == 2);
     }
 
@@ -74,9 +77,10 @@ TEST_CASE("A thin modifier without top shell layers keeps its top open", "[Fill]
 {
     const std::string shells           = GENERATE("none", "ensure_critical_only", "ensure_moderate", "ensure_all");
     const bool        interface_shells = GENERATE(false, true);
-    CAPTURE(shells, interface_shells);
+    const bool        step             = GENERATE(false, true);
+    CAPTURE(shells, interface_shells, step);
 
-    const OpenTopBox open(shells, interface_shells, 0);
+    const OpenTopBox open(shells, interface_shells, 0, step);
     if (interface_shells) {
         // Both sides of the border have a shell of their own, as at any other border: the bottom shell of the modifier fills all of
         // its two layers, and the part below ends in a top.
@@ -102,9 +106,10 @@ TEST_CASE("A thin modifier with top shell layers is closed below as before", "[F
 {
     const std::string shells           = GENERATE("none", "ensure_critical_only", "ensure_moderate", "ensure_all");
     const bool        interface_shells = GENERATE(false, true);
-    CAPTURE(shells, interface_shells);
+    const bool        step             = GENERATE(false, true);
+    CAPTURE(shells, interface_shells, step);
 
-    const OpenTopBox closed(shells, interface_shells, 1);
+    const OpenTopBox closed(shells, interface_shells, 1, step);
     CHECK(closed.under_modifier(TOP_LAYER) == stTop);
     // The shell of the part below, for the top of the modifier: only where the shells of all parts are planned as one.
     const bool together = shells == "ensure_all" && !interface_shells;
