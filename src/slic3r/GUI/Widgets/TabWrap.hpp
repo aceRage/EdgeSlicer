@@ -59,7 +59,11 @@ protected:
 
     void itemsChanged() override;
 
-    void doRender(wxDC &dc) override;
+    void doRender(wxDC &dc) override; // the boxes
+
+    // The names and numbers, on the plain DC: on the anti-aliased one the boxes are drawn on, Windows thickens
+    // the letters until a normal font looks bold.
+    void drawTexts(wxDC &dc);
 
     wxSize DoGetBestClientSize() const override;
 

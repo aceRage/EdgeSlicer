@@ -2,6 +2,7 @@
 #include "Label.hpp"
 
 #include <wx/dc.h>
+#include <wx/dcbuffer.h>
 
 // DIP
 static constexpr int MARGIN_X      = 12; // the sidebar's content margin (SidebarProps::ContentMargin())
@@ -27,6 +28,12 @@ TabWrap::TabWrap(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSi
     for (auto type : {wxEVT_MOTION, wxEVT_ENTER_WINDOW, wxEVT_LEAVE_WINDOW, wxEVT_LEFT_DOWN, wxEVT_LEFT_DCLICK, wxEVT_LEFT_UP})
         Bind(type, &TabWrap::onMouse, this);
     Bind(wxEVT_KEY_DOWN, &TabWrap::onKey, this);
+    // Goes before StaticBox's own paint handler.
+    Bind(wxEVT_PAINT, [this](wxPaintEvent &) {
+        wxBufferedPaintDC dc(this);
+        render(dc);
+        drawTexts(dc);
+    });
     Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent &e) {
         m_focused = true;
         Refresh();
@@ -315,13 +322,20 @@ void TabWrap::doRender(wxDC &dc)
         const wxRect rc       = GetItemRect(i);
         const bool   selected = int(i) == GetSelection();
         const bool   hovered  = int(i) == m_hover;
-        const wxColour text   = selected || hovered ? shown("#262E30") : shown("#4A4A4A");
         box(rc, corner, selected ? selected_border : hovered ? shown("#ACACAC") : shown("#DBDBDB"),
             wxBrush(selected ? m_selected_background.colorForStates(0) : shown("#F8F8F8")));
         if (selected && m_focused && !m_by_mouse) {
             const int inset = 2 * border_width;
-            box(wxRect(rc).Deflate(inset), std::max(0., corner - inset), text, *wxTRANSPARENT_BRUSH);
+            box(wxRect(rc).Deflate(inset), std::max(0., corner - inset), shown("#262E30"), *wxTRANSPARENT_BRUSH);
         }
+    }
+}
+
+void TabWrap::drawTexts(wxDC &dc)
+{
+    for (unsigned i = 0; i < m_places.size(); ++i) {
+        const wxRect   rc   = GetItemRect(i);
+        const wxColour text = int(i) == GetSelection() || int(i) == m_hover ? shown("#262E30") : shown("#4A4A4A");
 
         dc.SetFont(m_font);
         wxString name = GetItemText(i);

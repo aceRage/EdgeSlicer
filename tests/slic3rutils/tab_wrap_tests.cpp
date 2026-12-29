@@ -64,6 +64,7 @@ public:
         dc.SetBackground(wxBrush(StateColor::darkModeColorFor(*wxWHITE)));
         dc.Clear();
         doRender(dc);
+        drawTexts(dc);
         dc.SelectObject(wxNullBitmap);
         return bitmap.ConvertToImage();
     }
