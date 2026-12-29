@@ -1590,18 +1590,20 @@ TEST_CASE("Painted inset: a slope with the wall at its edge is as deep as asked"
     }
 }
 
-TEST_CASE("Painted inset: what the edge wall alone closes off is told", "[PaintedInset][PaintedInsetSlope]")
+TEST_CASE("Painted inset: a low strip along the foot of a slope is sunk behind its wall", "[PaintedInset][PaintedInsetSlope]")
 {
-    // A strip along the lower edge of a slope. A low one is nearly all wall.
-    const double up = GENERATE(1.5, 20.);
-    CAPTURE(up);
-    PiPair pair(pi_config(0.6, true), {pi_wedge(45.)}, [up](Model &m) {
-        pi_sample(*m.objects.front()->volumes.front(), [up](const Vec3d &q) { return q.z() > 4.01 && q.z() < std::min(11.99, 4. + up) && q.x() < 7.99 && q.y() > 0.01 && q.y() < 19.99; }, 0.1f, 0.5f);
+    // It is nearly all wall. What is left is closed off within each layer, and open to the air above.
+    PiPair pair(pi_config(0.6, true), {pi_wedge(45.)}, [](Model &m) {
+        pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &q) { return q.z() > 4.01 && q.z() < 5.5 && q.x() < 7.99 && q.y() > 0.01 && q.y() < 19.99; }, 0.1f, 0.5f);
     });
-    if (up < 2.)
-        CHECK_THAT(pair.notice(), Catch::Contains("1 cut only where the part is thick enough"));
-    else
-        CHECK(pair.notice().empty());
+    CHECK(pair.made() == 1);
+    CHECK(pair.notice().empty());
+    double mm3 = 0.;
+    for (int i = 0; i < pair.count(); ++i)
+        mm3 += 0.2 * pi_mm2(pair.cut(i));
+    const double rim = pi_two_lines(pair.plain.layer(10));
+    INFO(mm3);
+    CHECK_THAT(mm3, Catch::WithinRel(0.6 * (1.5 * std::sqrt(2.) - 2. * rim) * (20. - 2. * rim), 0.35));
 }
 
 TEST_CASE("Painted inset: a disc on a side is a pocket of its depth", "[PaintedInset][PaintedInsetSlope]")
