@@ -16212,7 +16212,7 @@ std::string GCode::apply_temp_retract_grid_object(const Print &print, const Prin
     return buf;
 }
 
-void GCode::prepare_first_layer_test(const Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament)
+void GCode::prepare_first_layer_test(Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament)
 {
     m_first_layer_test = FirstLayerTestPrint();
     auto square_of = [](const PrintObject &object) {
