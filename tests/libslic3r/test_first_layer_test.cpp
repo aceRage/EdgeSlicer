@@ -258,7 +258,7 @@ TEST_CASE("First layer test: labels, names and notches", "[FirstLayerTest]")
                 CHECK(outline.contour.is_counter_clockwise());
                 CHECK(outline.is_valid());
                 CHECK(notch_count(outline) == row + 1 + column + 1);
-                const TriangleMesh mesh = make_first_layer_test_square(test, layout, row, column);
+                TriangleMesh mesh = make_first_layer_test_square(test, layout, row, column);
                 CHECK(its_num_open_edges(mesh.its) == 0);
                 CHECK_THAT(mesh.volume(), WithinAbs(outline.area() * SCALING_FACTOR * SCALING_FACTOR * 0.3, 0.05));
                 CHECK_THAT(mesh.bounding_box().size().x(), WithinAbs(layout.square, 1e-3));
@@ -290,7 +290,7 @@ TEST_CASE("First layer test: the objects on the plate", "[FirstLayerTest]")
         CHECK(object->config.opt_int("wall_filament") == 2);
         if (first_layer_test_square_from_name(object->name).first >= 0) {
             CHECK_THAT(box.max.z(), WithinAbs(0.2, 1e-6));
-            CHECK(object->config.option<ConfigOptionEnum<InfillPattern>>("bottom_surface_pattern")->value == ipArchimedeanChords);
+            CHECK(object->config.option("bottom_surface_pattern")->getInt() == int(ipArchimedeanChords));
         } else
             CHECK_THAT(box.max.z(), WithinAbs(1., 1e-6));
         // Nothing closer than the gap.
