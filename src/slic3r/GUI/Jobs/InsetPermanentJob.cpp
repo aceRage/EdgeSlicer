@@ -7,6 +7,7 @@
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MsgDialog.hpp"
+#include "slic3r/GUI/NotificationManager.hpp"
 #include "slic3r/GUI/Plater.hpp"
 
 #include "libslic3r/PresetBundle.hpp"
@@ -106,10 +107,17 @@ InsetPermanentJob::Report InsetPermanentJob::apply()
         report.made += item.result.made;
         for (const std::string &difference : item.result.differences)
             report.differences.push_back(name + difference);
+        if (report.warning.empty() && !item.result.warning.empty())
+            report.warning = name + item.result.warning;
     }
     const std::string changed = _u8L("The object was changed in the meantime. Nothing was made permanent.");
     if (find().empty()) {
         report.error = changed;
+        return report;
+    }
+    // Projects are not switched while a job runs. If one is all the same, the question would stand over the wrong one.
+    if (!m_plater.is_active_project()) {
+        report.error = _u8L("Another project is open now. Nothing was made permanent.");
         return report;
     }
     if (!m_quiet) {
@@ -134,7 +142,7 @@ InsetPermanentJob::Report InsetPermanentJob::apply()
         for (size_t i = 0; i < m_items.size(); ++i)
             PaintedInset::apply_permanent(*m_plater.model().objects[where[i]], m_items[i].result);
     }
-    ObjectList *list = wxGetApp().obj_list();
+    ObjectList *list = m_plater.sidebar().obj_list();
     for (size_t index : where) {
         m_plater.changed_mesh(int(index));
         list->update_item_error_icon(int(index), -1);
@@ -142,6 +150,10 @@ InsetPermanentJob::Report InsetPermanentJob::apply()
         list->refresh_object_settings(int(index));
     }
     report.done = true;
+    if (!m_quiet && !report.warning.empty())
+        // Not a plater warning: one the user closed would never show again.
+        m_plater.get_notification_manager()->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                                                               report.warning + " " + _u8L("Undo brings the painted insets back."));
     return report;
 }
 

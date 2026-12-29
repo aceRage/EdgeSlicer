@@ -5308,6 +5308,7 @@ int CLI::run(int argc, char **argv)
     if (m_config.opt_bool("make_insets_permanent") && std::find(m_transforms.begin(), m_transforms.end(), "make_insets_permanent") != m_transforms.end()) {
         DynamicPrintConfig inset_config = m_print_config;
         inset_config.apply(m_extra_config, true);
+        size_t made_permanent = 0;
         for (Model &model : m_models)
             for (ModelObject *object : model.objects) {
                 if (!PaintedInset::can_make_permanent(*object))
@@ -5325,9 +5326,14 @@ int CLI::run(int argc, char **argv)
                 }
                 for (const std::string &difference : result.differences)
                     boost::nowide::cout << "make-insets-permanent: " << object->name << ": " << difference << std::endl;
+                if (!result.warning.empty())
+                    boost::nowide::cerr << "make-insets-permanent: " << object->name << ": " << result.warning << std::endl;
                 PaintedInset::apply_permanent(*object, result);
+                ++made_permanent;
                 BOOST_LOG_TRIVIAL(info) << "make_insets_permanent: " << object->name << ": " << result.made << " made";
             }
+        if (made_permanent == 0)
+            boost::nowide::cerr << "make-insets-permanent: no object has a painted inset." << std::endl;
     }
 
     bool is_seq_print_for_curr_plate = false;

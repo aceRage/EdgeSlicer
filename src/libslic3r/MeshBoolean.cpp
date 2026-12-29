@@ -617,7 +617,7 @@ void intersect(indexed_triangle_set &A, const indexed_triangle_set &B)
     _mesh_boolean_do(_cgal_intersection, A, B);
 }
 
-std::vector<std::pair<size_t, size_t>> self_intersections(const indexed_triangle_set &its)
+std::optional<std::vector<std::pair<size_t, size_t>>> self_intersections(const indexed_triangle_set &its)
 {
     _EpicMesh mesh;
     triangle_mesh_to_cgal(its.vertices, its.indices, mesh);
@@ -626,7 +626,7 @@ std::vector<std::pair<size_t, size_t>> self_intersections(const indexed_triangle
     std::vector<std::pair<size_t, size_t>> out;
     // A triangle that does not fit would shift the numbers of the others.
     if (mesh.number_of_faces() != its.indices.size())
-        return out;
+        return std::nullopt;
     CGALProc::self_intersections(mesh, std::back_inserter(found));
     out.reserve(found.size());
     for (const auto &[one, two] : found)

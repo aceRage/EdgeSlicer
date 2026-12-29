@@ -8,6 +8,7 @@
 // themselves are solids swept from the painted triangles: exact in depth, with no steps from the layers.
 
 #include "ObjectID.hpp"
+#include "Point.hpp"
 #include "TriangleMesh.hpp"
 
 #include <functional>
@@ -30,6 +31,8 @@ struct PermanentOptions
     std::function<void(int)> progress;
     // Throws to stop.
     std::function<void()>    throw_on_cancel;
+    // How often to look for places where a cut mesh touches itself, and part them.
+    int                      rounds{ 16 };
 };
 
 struct Permanent
@@ -41,6 +44,8 @@ struct Permanent
         TriangleMesh mesh;              // in the coordinates of the part, as `pocket`
         TriangleMesh pocket;
         double       removed{ 0. };     // mm3, as it stands on the plate
+        int          notches{ 0 };      // cut where the mesh touched itself
+        bool         touches{ false };  // it still does, or that could not be found out
     };
     // Why nothing can be done, for the user. Nothing else is set then.
     std::string              error;
@@ -48,6 +53,8 @@ struct Permanent
     int                      made{ 0 }; // insets
     // What will not be as in the print of the painted object, one sentence each. Only what applies to this object.
     std::vector<std::string> differences;
+    // One sentence to show after the cut, empty when there is nothing to tell: a mesh still touches itself.
+    std::string              warning;
 
     bool ok() const { return error.empty(); }
 };
@@ -57,8 +64,19 @@ bool can_make_permanent(const ModelObject &object);
 // `config` is the full print config the object would be sliced with. Leaves the object as it is.
 Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &config, const PermanentOptions &options = {});
 // Puts the meshes in, carries the other painting over, takes the inset paint of the parts that were made permanent, and the
-// inset settings of the object once no part needs them. `object` must be as it was, or a copy of it.
+// inset settings of the object once no part needs them. A cut part is no text, SVG or copy of a file any more: making it again from
+// those would lose the pockets. `object` must be as it was, or a copy of it.
 void apply_permanent(ModelObject &object, const Permanent &result);
+
+// The last step for each part, on its own for the tests: parts the places where a closed mesh touches itself, by notches of a few
+// hundredths of a mm. `to_mesh` turns mm on the plate into the coordinates of the mesh.
+struct Parted
+{
+    indexed_triangle_set its;
+    int                  notches{ 0 };
+    bool                 touches{ false }; // still, or it could not be checked
+};
+Parted part_contacts(const indexed_triangle_set &its, const Matrix3d &to_mesh, int rounds, const std::function<void()> &throw_on_cancel = {});
 
 } // namespace PaintedInset
 } // namespace Slic3r

@@ -37,6 +37,7 @@ public:
         std::string              error; // empty when the user said no
         int                      made{ 0 };
         std::vector<std::string> differences;
+        std::string              warning; // to show after the cut
     };
     using ReportFn = std::function<void(const Report &)>;
 

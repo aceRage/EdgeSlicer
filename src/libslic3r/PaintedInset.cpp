@@ -663,6 +663,7 @@ private:
         double                  volume{ 0. }; // mm3
         double                  asked{ 0. };  // before anything was kept back
         double                  kept{ 0. };   // of that, to leave the part thick enough
+        double                  shut{ 0. };   // and what the edge wall alone closes off
         bool                    split{ false }; // it would have cut something off
     };
     // How deep each slot goes, mm.
@@ -1128,7 +1129,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         return opening_ex(diff_ex(union_ex(guard), to_polygons(parts[size_t(k)])), scaled<float>(0.49 * slot));
     };
 
-    std::vector<double> kept(size_t(count), 0.), asked(size_t(count), 0.);
+    std::vector<double> kept(size_t(count), 0.), asked(size_t(count), 0.), shut(size_t(count), 0.);
     // The material between the pockets of two sides: nothing that is left over there may go with one of them.
     std::vector<Polygons> between;
     between.resize(size_t(count));
@@ -1317,11 +1318,12 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 const ExPolygons before = cut;
                 cut                     = still_open(std::move(cut), wanted, way_out);
                 // At the foot of a slope the edge wall alone can close off a piece. That is no sign of a thin part.
-                if (Polygons others = thick; cut.size() < before.size() && !(others.empty() && between[size_t(k)].empty())) {
+                if (cut.size() < before.size()) {
+                    Polygons others = thick;
                     polygons_append(others, between[size_t(k)]);
                     for (const ExPolygon &piece : before)
-                        if (intersection_ex(ExPolygons{ piece }, cut).empty() && !intersection_ex(offset_ex(piece, half), others).empty())
-                            kept[size_t(k)] += piece.area();
+                        if (intersection_ex(ExPolygons{ piece }, cut).empty())
+                            (others.empty() || intersection_ex(offset_ex(piece, half), others).empty() ? shut : kept)[size_t(k)] += piece.area();
                 }
             }
             if (cut.empty())
@@ -1431,6 +1433,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
             out.volume += volume[size_t(k)] * SCALING_FACTOR * SCALING_FACTOR;
             out.asked += asked[size_t(k)] * mm;
             out.kept += kept[size_t(k)] * mm;
+            out.shut += shut[size_t(k)] * mm;
             out.split |= split[size_t(k)] != 0;
         }
     return out;
@@ -1624,6 +1627,8 @@ void Cutter::cut_slopes()
             continue;
         }
         outcome.made = true;
+        // A little of it at the foot of a slope is how the wall looks there. More than that is missed.
+        outcome.trimmed |= best.shut > 0.1 * best.asked;
         if (written != nullptr) {
             SlopePocket pocket{ patch.volume, stroke, faces, tops, used };
             for (size_t k = 0; k < best.cuts.size(); ++k)

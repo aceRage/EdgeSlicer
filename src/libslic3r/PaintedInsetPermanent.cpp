@@ -948,45 +948,55 @@ void add_contacts(const indexed_triangle_set &its, size_t one, size_t two, doubl
         }
 }
 
-// The mesh of a cut part. `mm` is one millimetre in its coordinates. Where a pocket only just meets a face, or two pockets meet in a
-// corner of the paint, the boolean leaves triangles smaller than the numbers of a mesh are exact, and faces that touch along a line.
-// The first are left out; along the second goes a notch of a few hundredths of a mm.
-indexed_triangle_set clean_mesh(Manifold solid, double mm, bool notches, const Cancel &cancel)
+// The mesh of a cut part. Where a pocket only just meets a face, or two pockets meet in a corner of the paint, the boolean leaves
+// triangles smaller than the numbers of a mesh are exact, and faces that touch along a line. The first are left out; along the second
+// goes a notch of a few hundredths of a mm, none for `rounds` below zero.
+Parted clean_mesh(Manifold solid, const Matrix3d &to_mesh, int rounds, const Cancel &cancel)
 {
+    // A part can be stretched along one axis, and a notch must be as small there. How much, without the turn of the part.
+    const Eigen::JacobiSVD<Matrix3d> svd(to_mesh, Eigen::ComputeFullU | Eigen::ComputeFullV);
+    const Matrix3d stretch   = svd.matrixU() * svd.singularValues().asDiagonal() * svd.matrixU().transpose();
+    const double   tolerance = 0.001 * svd.singularValues()[2];
+    const double   speck     = 0.01 * svd.singularValues().prod();
     // At an angle to everything, so a notch makes no new faces that touch.
-    const Matrix3d       turn = (Eigen::AngleAxisd(0.61, Vec3d::UnitZ()) * Eigen::AngleAxisd(0.47, Vec3d::UnitX()) * Eigen::AngleAxisd(0.29, Vec3d::UnitY())).toRotationMatrix();
-    indexed_triangle_set first;
+    const Matrix3d turn = (Eigen::AngleAxisd(0.61, Vec3d::UnitZ()) * Eigen::AngleAxisd(0.47, Vec3d::UnitX()) * Eigen::AngleAxisd(0.29, Vec3d::UnitY())).toRotationMatrix();
+    Parted         first;
+    int            notches = 0;
     for (int round = 0;; ++round) {
         cancel();
-        const double         tolerance = 0.001 * mm;
-        indexed_triangle_set its       = its_of(checked(solid.Simplify(tolerance)));
+        indexed_triangle_set its = its_of(checked(solid.Simplify(tolerance)));
         // Simplify() keeps edges that are only a little longer than nothing.
         if (const Manifold tidy(mesh_of(welded(its, tolerance))); tidy.Status() == Manifold::Error::NoError && !tidy.IsEmpty())
             its = its_of(tidy);
-        if (!notches)
-            return its;
+        if (rounds < 0)
+            return { std::move(its), 0, false };
         cancel();
-        const std::vector<std::pair<size_t, size_t>> crossing = MeshBoolean::cgal::self_intersections(its);
-        if (crossing.empty())
-            return its;
-        BOOST_LOG_TRIVIAL(info) << "Painted insets, make permanent: " << crossing.size() << " pairs of triangles touch, round " << round;
+        const auto crossing = MeshBoolean::cgal::self_intersections(its);
+        if (crossing && crossing->empty())
+            return { std::move(its), notches, false };
         if (round == 0)
-            first = its;
+            first = { its, 0, true };
+        if (!crossing) {
+            BOOST_LOG_TRIVIAL(warning) << "Painted insets, make permanent: the mesh could not be checked, round " << round;
+            return first;
+        }
+        BOOST_LOG_TRIVIAL(info) << "Painted insets, make permanent: " << crossing->size() << " pairs of triangles touch, round " << round;
         // A notch can leave a few new contacts at its own edges, fewer each time.
-        if (round == 16 || crossing.size() > 50000) {
+        if (round >= rounds || crossing->size() > 50000) {
             BOOST_LOG_TRIVIAL(warning) << "Painted insets, make permanent: some triangles still touch";
             return first;
         }
-        const double          size = (0.01 + 0.003 * std::min(round, 8)) * mm;
+        const double          size = 0.01 + 0.003 * std::min(round, 8);
         std::vector<Manifold> cuts;
         std::vector<Vec3d>    contacts;
-        for (const auto &[one, two] : crossing) {
+        for (const auto &[one, two] : *crossing) {
+            cancel();
             contacts.clear();
             add_contacts(its, one, two, 3. * tolerance, contacts);
             std::vector<manifold::vec3> points;
             for (const Vec3d &p : contacts)
                 for (int corner = 0; corner < 8; ++corner)
-                    points.push_back(to_vec3(p + size * (turn * Vec3d(corner & 1 ? 1. : -1., corner & 2 ? 1. : -1., corner & 4 ? 1. : -1.))));
+                    points.push_back(to_vec3(p + size * (stretch * (turn * Vec3d(corner & 1 ? 1. : -1., corner & 2 ? 1. : -1., corner & 4 ? 1. : -1.)))));
             if (points.empty())
                 continue;
             if (Manifold cut = Manifold::Hull(points); cut.Status() == Manifold::Error::NoError && !cut.IsEmpty())
@@ -994,11 +1004,12 @@ indexed_triangle_set clean_mesh(Manifold solid, double mm, bool notches, const C
         }
         if (cuts.empty())
             return first;
+        notches += int(cuts.size());
         const Manifold whole(mesh_of(its));
         const Manifold left = whole - joined(std::move(cuts), cancel);
         if (whole.Status() != Manifold::Error::NoError || left.Status() != Manifold::Error::NoError || left.IsEmpty())
             return first;
-        solid = without_specks(left, 0.01 * mm * mm * mm);
+        solid = without_specks(left, speck);
     }
 }
 
@@ -1010,6 +1021,11 @@ Permanent failed(std::string why)
 }
 
 } // namespace
+
+Parted part_contacts(const indexed_triangle_set &its, const Matrix3d &to_mesh, int rounds, const std::function<void()> &throw_on_cancel)
+{
+    return clean_mesh(checked(Manifold(mesh_of(its))), to_mesh, rounds, throw_on_cancel ? throw_on_cancel : Cancel([]() {}));
+}
 
 bool can_make_permanent(const ModelObject &object) { return object.is_inset_painted(); }
 
@@ -1093,10 +1109,11 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             const std::optional<Manifold> part   = part_solid(volume.mesh().its, cancel);
             if (!part)
                 return failed(not_closed);
+            const auto     only_skin = [](const Manifold &some) { return 2. * some.Volume() < 3. * SKIN * some.SurfaceArea(); };
             const Manifold gone  = checked(*part ^ pocket);
             const double   taken = gone.Volume() * scale;
             // A part that is only touched has nothing thicker than the skin taken off it.
-            if (gone.IsEmpty() || (!chosen[v] && 2. * gone.Volume() < 3. * SKIN * std::cbrt(1. / scale) * gone.SurfaceArea())) {
+            if (gone.IsEmpty() || (!chosen[v] && only_skin(gone.Transform(to_mat(trafo))))) {
                 if (chosen[v])
                     out.parts.push_back({ v, true, volume.mesh(), {}, 0. });
                 continue;
@@ -1111,7 +1128,10 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             done_part.volume = v;
             done_part.made   = chosen[v] != 0;
             // A part that ran into itself before stays as it is there.
-            done_part.mesh   = TriangleMesh(clean_mesh(rest, std::cbrt(1. / scale), !MeshBoolean::cgal::does_self_intersect(volume.mesh()), cancel));
+            Parted cleaned    = clean_mesh(rest, trafo.linear().inverse(), MeshBoolean::cgal::does_self_intersect(volume.mesh()) ? -1 : std::max(0, options.rounds), cancel);
+            done_part.mesh    = TriangleMesh(std::move(cleaned.its));
+            done_part.notches = cleaned.notches;
+            done_part.touches = cleaned.touches;
             done_part.pocket = TriangleMesh(its_of(pocket));
             done_part.removed = taken;
             if (done_part.mesh.stats().open_edges > 0)
@@ -1146,6 +1166,14 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
         }
         if (others)
             out.differences.push_back(_u8L("The pockets also go through other parts of this object, as in the print. Those are cut too."));
+        if (std::any_of(out.parts.begin(), out.parts.end(), [&object](const Permanent::Part &part) {
+                const ModelVolume &volume = *object.volumes[part.volume];
+                return !part.pocket.empty() && (volume.text_configuration || volume.emboss_shape);
+            }))
+            out.differences.push_back(_u8L("The text or SVG of a cut part can no longer be edited."));
+        if (std::any_of(out.parts.begin(), out.parts.end(), [](const Permanent::Part &part) { return part.touches; }))
+            out.warning = _u8L("The cut mesh may touch itself in a few places, which other programs can report as an error.");
+        cancel();
         progress(100);
     } catch (const BooleanFailed &) {
         return failed(_u8L("The pockets could not be cut into this mesh. Repairing the mesh or a slightly different depth may help."));
@@ -1169,6 +1197,9 @@ void apply_permanent(ModelObject &object, const Permanent &result)
         if (!part.pocket.empty()) {
             const ModelVolume &was = *before.volumes[part.volume];
             replace_part_mesh(volume, TriangleMesh(part.mesh));
+            volume.text_configuration.reset();
+            volume.emboss_shape.reset();
+            volume.source = ModelVolume::Source();
             ModelVolume *pocket = before.add_volume(TriangleMesh(part.pocket), ModelVolumeType::MODEL_PART, false);
             pocket->set_transformation(volume.get_transformation());
             const int      filament = PaintTransfer::effective_filament(was);

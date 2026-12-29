@@ -684,7 +684,7 @@ void register_painting_tools(CommandCatalog& catalog)
         "make_inset_permanent", L("Make inset permanent"), "Objects",
         "Cuts the painted insets of an object (or of one `part`) into its mesh, as the Inset tool's Make permanent does, without asking. "
         "Slices the object once and waits for it. One undo step restores mesh, painting and settings. Reply: made, differences (what "
-        "will not be as in the print of the painted object), undo_label. Refused with the reason (cannot_make) when it cannot be done.",
+        "will not be as in the print of the painted object), warning (only when the cut mesh may touch itself), undo_label. Refused with the reason (cannot_make) when it cannot be done.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all painted parts when omitted."}}},
                        {"timeout_s", {{"type", "number"}, {"minimum", 1}, {"maximum", 600}, {"description", "Stop waiting after this long (default 120); it may still finish."}}}},
@@ -716,7 +716,10 @@ void register_painting_tools(CommandCatalog& catalog)
                     const InsetPermanentJob::Report& r = **report;
                     if (!r.done)
                         fail("cannot_make", r.error);
-                    return {{"object", arg_int(args, "object", -1)}, {"made", r.made}, {"differences", r.differences}, {"undo_label", topmost_undo_label(ui_plater())}};
+                    json out = {{"object", arg_int(args, "object", -1)}, {"made", r.made}, {"differences", r.differences}, {"undo_label", topmost_undo_label(ui_plater())}};
+                    if (!r.warning.empty())
+                        out["warning"] = r.warning;
+                    return out;
                 });
                 if (!done.is_null())
                     return ToolResult::ok(done);
