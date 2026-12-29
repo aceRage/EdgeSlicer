@@ -3015,6 +3015,9 @@ size_t PrintObject::spiral_vase_bottom_layers(const PrintRegionConfig &region_co
 
 void PrintObject::detect_surfaces_type()
 {
+    // Filled again below, by all the regions.
+    for (Layer *layer : m_layers)
+        layer->open_tops_made.clear();
     BOOST_LOG_TRIVIAL(info) << "Detecting solid surfaces..." << log_memory_info();
 
     // Interface shells: the intersecting parts are treated as self standing objects supporting each other.
@@ -3052,9 +3055,6 @@ void PrintObject::detect_surfaces_type()
     // Modifier support groups, PR 5: where a 0 mm modifier group's interface reaches the part, its
     // bottom is printed as at an object-wide 0 mm gap - a plain bottom, not a bridge. Empty otherwise.
     const std::vector<Polygons>  zero_gap_bottoms         = this->support_group_zero_gap_bottom_areas();
-
-    for (Layer *layer : m_layers)
-        layer->open_tops_made.clear();
 
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         // Ultra (over-support surfaces, Stage 5): per PART, i.e. per region. A part whose config
