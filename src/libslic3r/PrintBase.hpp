@@ -255,7 +255,10 @@ public:
         SlicingSkirtCutToReach,
         // Object filament overrides PR 6: the override values that were ignored or limited
         // (object_filament_override_notice_text()). Raised at the end of export_gcode; appended, own id.
-        SlicingObjectFilamentOverrides
+        SlicingObjectFilamentOverrides,
+        // First layer calibration: its squares are on the plate, but the test is no longer active, so their Z offsets are
+        // not applied. Raised during export_gcode; appended, own id.
+        SlicingFirstLayerTestInactive
     };
 
     typedef size_t TimeStamp;

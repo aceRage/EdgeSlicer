@@ -586,6 +586,8 @@ set(lisbslic3r_sources
     BambuExtruderMap.hpp
     AdaptiveFlowTable.cpp
     AdaptiveFlowTable.hpp
+    FirstLayerTest.cpp
+    FirstLayerTest.hpp
     MaxFlowTest.cpp
     MaxFlowTest.hpp
     BambuFlowSupport.cpp
