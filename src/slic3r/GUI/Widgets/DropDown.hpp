@@ -25,7 +25,6 @@ class DropDown : public PopupWindow
     // Optional, owned by the ComboBox: per-item action icons and disabled (header) flags.
     const std::vector<wxBitmap> *action_icons = nullptr;
     const std::vector<char> *     disabled     = nullptr;
-    const std::vector<wxColour> * text_colours = nullptr;
     bool                          need_sync  = false;
     int                           measured_parent_width = -1; // ORCA The list is as wide as its parent, see messureSize()
     int                         selection = -1;
@@ -113,12 +112,10 @@ public:
     bool HandlePrintableKey(wxKeyEvent &event);
     static bool IsPrintableKey(const wxKeyEvent &event);
 
-    void SetItemExtras(const std::vector<wxBitmap> *action_icons, const std::vector<char> *disabled,
-                       const std::vector<wxColour> *text_colours = nullptr)
+    void SetItemExtras(const std::vector<wxBitmap> *action_icons, const std::vector<char> *disabled)
     {
         this->action_icons = action_icons;
         this->disabled     = disabled;
-        this->text_colours = text_colours;
     }
     // Where the open list is scrolled to: how far the rows are moved up, in pixels (0 at the top), and which of the
     // rows it has now (all items, or the filter matches) lie in it, counted from 0. For the MCP tools.

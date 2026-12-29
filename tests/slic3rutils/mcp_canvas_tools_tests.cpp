@@ -264,6 +264,25 @@ TEST_CASE("the focus, Enter without leaving a field, and the Assembly View: in a
     CHECK(ctx.ui_calls == asked);
 }
 
+TEST_CASE("a press and a release sent apart: in agent test mode only", "[Mcp][McpReach][AgentTestMode]")
+{
+    const json slow{{"ref", "w1"}, {"button", "left_slow"}};
+    CHECK(validate_arguments(tool("widget_click").input_schema, slow).empty());
+    CHECK_FALSE(validate_arguments(tool("widget_click").input_schema, json{{"ref", "w1"}, {"button", "slow"}}).empty());
+    {
+        AgentTestMode::ScopedForTests off(false);
+        NoUi                          ctx;
+        CHECK(code_of("widget_click", slow, ctx) == "not_test_mode");
+        CHECK(ctx.ui_calls == 0);
+    }
+    AgentTestMode::ScopedForTests on;
+    NoUi                          ctx;
+    CHECK(code_of("widget_click", {{"ref", "w1"}, {"button", "left_slow"}, {"notches", 1}}, ctx) == "invalid_argument");
+    CHECK(code_of("widget_click", {{"ref", "n12.close"}, {"button", "left_slow"}}, ctx) == "invalid_argument");
+    CHECK(ctx.ui_calls == 0);
+    CHECK_THROWS_AS(code_of("widget_click", slow, ctx), std::logic_error); // goes on to the app, which a test has not
+}
+
 TEST_CASE("held modifiers: kept for the next command, forgotten with the pointer", "[Mcp][McpCanvas][McpKeys][AgentTestMode]")
 {
     const PointerGuard guard;

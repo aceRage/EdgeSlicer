@@ -43,7 +43,7 @@
 #include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
-#include "slic3r/GUI/Widgets/TabDropDown.hpp"
+#include "slic3r/GUI/Widgets/TabWrap.hpp"
 #include "slic3r/GUI/Widgets/TempInput.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 
@@ -232,8 +232,6 @@ wxTextEntry* text_entry(wxWindow* w)
 // typed into, `w` itself for the rest.
 wxWindow* focus_window(wxWindow* w)
 {
-    if (auto* pages = dynamic_cast<::TabDropDown*>(w); pages != nullptr && pages->IsDropDown())
-        return pages->GetComboBox();
     wxTextCtrl* inner = nullptr;
     if (auto* spin = dynamic_cast<::SpinInput*>(w))
         inner = spin->GetTextCtrl();
@@ -295,6 +293,10 @@ std::optional<SelectorChoices> selector_choices(wxWindow* w)
         for (unsigned int i = 0; i < tabs->GetCount(); ++i)
             out.options.push_back(into_u8(tabs->GetItemText(i)));
         out.selected = tabs->GetSelection();
+        // The strip of a settings window has the numbers too, but does not show them.
+        if (dynamic_cast<::TabWrap*>(w) != nullptr)
+            for (unsigned int i = 0; i < tabs->GetCount(); ++i)
+                out.changes.push_back(tabs->GetItemChanges(i));
     } else if (auto* book = dynamic_cast<wxBookCtrlBase*>(w); book != nullptr && has_page_titles(*book)) {
         for (size_t i = 0; i < book->GetPageCount(); ++i)
             out.options.push_back(into_u8(book->GetPageText(i)));
@@ -302,6 +304,17 @@ std::optional<SelectorChoices> selector_choices(wxWindow* w)
     } else
         return std::nullopt;
     return out;
+}
+
+std::string selector_note(const SelectorChoices& choices)
+{
+    std::string options, changed;
+    for (std::size_t i = 0; i < choices.options.size(); ++i) {
+        options += (i == 0 ? "" : " | ") + choices.options[i];
+        if (i < choices.changes.size() && choices.changes[i] > 0)
+            changed += (changed.empty() ? "" : " | ") + choices.options[i] + " " + std::to_string(choices.changes[i]);
+    }
+    return "options: " + options + (changed.empty() ? "" : "; changed settings: " + changed);
 }
 
 bool secret_by_name(const std::string& label, const std::string& option)
@@ -1350,7 +1363,7 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
                 node.note = "columns: " + joined(columns, " | ");
         } else if (kind == "selector") {
             if (const std::optional<SelectorChoices> choices = selector_choices(w)) {
-                node.note      = "options: " + joined(choices->options, " | ");
+                node.note      = selector_note(*choices);
                 node.selection = choices->selected;
             }
         } else if (kind == "combo" || kind == "choice" || kind == "list") {
@@ -1850,13 +1863,9 @@ std::function<void(wxWindow*)> click_action(wxWindow* w, const ModalTracker& mod
             fire(wxEVT_LEFT_DOWN);
             fire(wxEVT_LEFT_UP);
         };
-    // Our combo box, or a page list shown as one: a press opens its list or closes the open one. A row is picked
-    // by widget_set.
-    const auto* pages = dynamic_cast<::TabDropDown*>(w);
-    if (dynamic_cast<::ComboBox*>(w) != nullptr || (pages != nullptr && pages->IsDropDown()))
+    // Our combo box: a press opens its list or closes the open one. A row is picked by widget_set.
+    if (dynamic_cast<::ComboBox*>(w) != nullptr)
         return [](wxWindow* x) {
-            if (auto* list = dynamic_cast<::TabDropDown*>(x))
-                x = list->GetComboBox();
             wxMouseEvent event(wxEVT_LEFT_DOWN);
             event.SetEventObject(x);
             event.SetId(x->GetId());
@@ -2330,8 +2339,6 @@ json selected_rows(wxWindow* list)
 // the system handles itself: an event made here would do nothing there.
 std::pair<wxWindow*, std::string> key_target(wxWindow* w)
 {
-    if (auto* pages = dynamic_cast<::TabDropDown*>(w); pages != nullptr && pages->IsDropDown())
-        return {pages->GetComboBox(), "combo"};
     if (dynamic_cast<::ComboBox*>(w) != nullptr)
         return {w, "combo"};
     if (dynamic_cast<::TabCtrl*>(w) != nullptr)
@@ -2561,6 +2568,76 @@ json UiInspector::take_focus(const std::string& ref, const std::shared_ptr<SentI
     return reply;
 }
 
+namespace {
+
+// Counts a button's clicks beside its own handlers, which still get them.
+struct ClickCount : wxEvtHandler
+{
+    int  clicks = 0;
+    void on_click(wxCommandEvent& event)
+    {
+        ++clicks;
+        event.Skip();
+    }
+};
+
+} // namespace
+
+json UiInspector::press_then_release(const std::string& ref, const std::shared_ptr<SentInput>& sent)
+{
+    const UiTarget& t = input_target(ref);
+    wxWindow* const w = t.kind == UiTarget::Kind::Window && t.page < 0 ? usable_window(t) : nullptr;
+    if (dynamic_cast<::Button*>(w) == nullptr && dynamic_cast<::SideButton*>(w) == nullptr)
+        throw ToolFailure("Only a button of the app's own kind is pressed and released apart; button left clicks the others",
+                          {{"code", "unsupported"}});
+
+    const bool scrolled = bring_into_view(w);
+    json       reply{{"clicked", label_of(w)}, {"kind", kind_of(w)}};
+    if (scrolled)
+        reply["scrolled"] = true;
+    const wxWeakRef<wxWindow> weak(w);
+    const auto                send = [](wxWindow* x, wxEventType type) {
+        const wxSize size = x->GetSize();
+        wxMouseEvent event(type);
+        event.SetEventObject(x);
+        event.SetId(x->GetId());
+        event.m_x        = size.x / 2;
+        event.m_y        = size.y / 2;
+        event.m_leftDown = type == wxEVT_LEFT_DOWN;
+        x->GetEventHandler()->ProcessEvent(event);
+    };
+    wxGetApp().CallAfter([this, weak, send, sent] {
+        wxWindow* const still = weak.get();
+        if (m_modals.held() || !still_usable(still) || (m_modals.top() != nullptr && owning_window(still) != m_modals.top())) {
+            sent->result["stopped"] = "the button changed or a dialog opened before the press";
+            sent->done              = true;
+            return;
+        }
+        const std::uint64_t before = m_modals.opened();
+        sent->result["pressed"]    = true;
+        const auto count = std::make_shared<ClickCount>();
+        still->Bind(wxEVT_BUTTON, &ClickCount::on_click, count.get());
+        // The release is queued after the press, so what the press queued (show_error() opens its box so) comes first.
+        send(still, wxEVT_LEFT_DOWN);
+        wxGetApp().CallAfter([this, weak, send, sent, before, count] {
+            const Finished  finished{*sent};
+            wxWindow* const now = weak.get();
+            // A dialog or menu that came up meanwhile took the release, as it does from a real mouse.
+            const bool taken         = m_modals.opened() != before;
+            sent->result["released"] = now != nullptr && !taken;
+            if (now != nullptr && !taken)
+                send(now, wxEVT_LEFT_UP);
+            else if (now != nullptr && now->HasCapture())
+                now->ReleaseMouse();
+            // Asked for after the release: our Button also takes a press it lost to a dialog for a click.
+            sent->result["acted"] = count->clicks > 0;
+            if (wxWindow* left = weak.get())
+                left->Unbind(wxEVT_BUTTON, &ClickCount::on_click, count.get());
+        });
+    });
+    return reply;
+}
+
 // ---- set a value ------------------------------------------------------------------------------
 
 namespace {
@@ -2719,7 +2796,7 @@ json UiInspector::set_value(const std::string& ref, const json& value, const std
             if (auto* g = dynamic_cast<::RadioGroup*>(x))
                 g->SetSelection(index, false); // sends the group's own event; the focus stays where it is
             else if (auto* tabs = dynamic_cast<::TabCtrl*>(x); tabs != nullptr && index < int(tabs->GetCount()))
-                tabs->SelectItem(index); // a settings page, whether its strip shows tabs or a drop-down list
+                tabs->SelectItem(index); // a settings page
         };
     } else if (auto* spin_ours = dynamic_cast<::SpinInput*>(w)) {
         const std::optional<std::string> text = wanted_text(value);
