@@ -214,6 +214,9 @@ TEST_CASE("TabWrap: every changed setting of a page counts once", "[TabWrap]")
     // An object: its own values.
     CHECK(count_changes({"layer_height", "wall_loops", "seam_position", "brim_width"}, flags, system) == 2);
     CHECK(count_changes({"layer_height", "brim_width"}, flags, system) == 1);
+    // What only its plate sets is flagged on an object too, and is not its own.
+    const std::vector<std::string> own{"seam_position", "outer_wall_speed", "layer_height"};
+    CHECK(count_changes({"seam_position", "nozzle_diameter#0", "outer_wall_speed#0", "layer_height"}, flags, system, &own) == 2);
     // On two rows, or with a value per nozzle: one setting.
     CHECK(count_changes({"seam_position", "seam_position"}, flags, saved) == 1);
     CHECK(count_changes({"nozzle_diameter#0", "nozzle_diameter#1", "outer_wall_speed", "outer_wall_speed#0"}, flags, saved) == 2);

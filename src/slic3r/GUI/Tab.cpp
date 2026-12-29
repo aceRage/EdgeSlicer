@@ -2174,8 +2174,8 @@ void Tab::get_sys_and_mod_flags(const std::string& opt_key, bool& sys_page, bool
 }
 
 // Edge: how many settings of the page are changed, those that give its title the changed colour (update_changed_tree_ui()):
-// in a preset those that differ from the saved one, on an object, part, layer range or plate its own values. As for the
-// colour, a setting the view mode or a condition hides counts too, and one that is no option of the page's groups (a row
+// in a preset those that differ from the saved one, on an object, part, layer range or plate its own values (the colour's
+// flags hold what the plate sets for its objects too: not theirs, not counted). As for the colour, a setting the view mode or a condition hides counts too, and one that is no option of the page's groups (a row
 // with a widget of its own) does not.
 int Tab::changed_settings_count(const Page& page) const
 {
@@ -2190,7 +2190,7 @@ int Tab::changed_settings_count(const Page& page) const
             keys.push_back("compatible_prints");
         keys.push_back("compatible_printers");
     }
-    return TabWrapLayout::count_changes(keys, m_options_list, m_type < Preset::TYPE_COUNT ? osInitValue : osSystemValue);
+    return TabWrapLayout::count_changes(keys, m_options_list, m_type < Preset::TYPE_COUNT ? osInitValue : osSystemValue, own_settings());
 }
 
 void Tab::update_changed_tree_ui()

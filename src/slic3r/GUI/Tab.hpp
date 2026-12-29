@@ -445,6 +445,8 @@ public:
 	void		update_changed_ui();
 	void		get_sys_and_mod_flags(const std::string& opt_key, bool& sys_page, bool& modified_page);
 	int			changed_settings_count(const Page& page) const;
+	// The settings what the tab shows sets itself (an object, part, layer range, plate); null for a preset.
+	virtual const std::vector<std::string>* own_settings() const { return nullptr; }
 	void		update_changed_tree_ui();
 	void		update_undo_buttons();
 
@@ -775,6 +777,8 @@ public:
 	virtual void reset_model_config();
 
 	bool has_key(std::string const &key);
+
+	const std::vector<std::string>* own_settings() const override { return &m_all_keys; }
 
 protected:
 	virtual void    activate_selected_page(std::function<void()> throw_if_canceled);

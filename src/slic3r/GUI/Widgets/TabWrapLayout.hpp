@@ -102,13 +102,17 @@ inline int neighbour(const std::vector<Place>& places, int item, int dx, int dy)
 
 // How many settings of a page are changed: those of `keys` whose flags have none of the bits of `unchanged`. A key
 // with an index ("nozzle_diameter#1") belongs to its setting, and a setting counts once. Keys without flags are not
-// counted.
-inline int count_changes(const std::vector<std::string>& keys, const std::map<std::string, int>& flags, int unchanged)
+// counted; with `own`, neither are settings that are not in it.
+inline int count_changes(const std::vector<std::string>& keys, const std::map<std::string, int>& flags, int unchanged,
+                         const std::vector<std::string>* own = nullptr)
 {
     std::set<std::string> changed;
     for (const std::string& key : keys)
-        if (const auto it = flags.find(key); it != flags.end() && (it->second & unchanged) == 0)
-            changed.insert(key.substr(0, key.find('#')));
+        if (const auto it = flags.find(key); it != flags.end() && (it->second & unchanged) == 0) {
+            const std::string setting = key.substr(0, key.find('#'));
+            if (own == nullptr || std::find(own->begin(), own->end(), setting) != own->end())
+                changed.insert(setting);
+        }
     return int(changed.size());
 }
 
