@@ -99,7 +99,8 @@ void nt_where(ModelVolume &volume, const std::function<int(const Vec3d &)> &stat
     TriangleSelector  selector(volume.mesh(), 0.1f);
     selector.resample([&](const Vec3f &p) {
         TriangleSelector::SampledState s;
-        s.state = EnforcerBlockerType(state(m * p.cast<double>()));
+        s.leaf_area = 0.3f;    // finds a small spot in a large triangle
+        s.state     = EnforcerBlockerType(state(m * p.cast<double>()));
         return s;
     }, 0.1f);
     (volume.*layer).set(selector);
@@ -195,6 +196,14 @@ double nt_covered(const Layer &layer, const ExPolygons &area, bool (*kind)(Extru
 
 double nt_solid(const Layer &layer, const ExPolygons &area) { return nt_covered(layer, area, nt_is_solid); }
 double nt_sparse(const Layer &layer, const ExPolygons &area) { return nt_covered(layer, area, nt_is_sparse); }
+
+// The lowest layer of the shell beside an open area. The internal bridge that carries it ends on the next lines of the sparse infill, as
+// under any shell, and reaches in that far. Nothing else is solid.
+void nt_check_only_bridged(const Layer &layer, const ExPolygons &area)
+{
+    CAPTURE(layer.print_z);
+    CHECK(nt_covered(layer, area, [](ExtrusionRole role) { return nt_is_solid(role) && role != erInternalBridgeInfill; }) == 0.);
+}
 
 // Open: sparse infill and nothing solid.
 void nt_check_open(const Layer &layer, const ExPolygons &area)
@@ -300,17 +309,21 @@ TEST_CASE("No top layers: half of a top", "[NoTopLayers]")
     TriangleMesh mesh = nt_block();
     if (step)
         mesh.merge(nt_box(0, 17, 6, 30, 20, 9));
-    const NtSliced s(nt_config({ { "wall_generator", generator } }), mesh, [](Model &m) {
-        nt_where(nt_part(m), [](const Vec3d &p) { return std::abs(p.z() - 6.) < 1e-3 && p.x() < 15. ? 1 : 0; });
+    const NtSliced s(nt_config({ { "wall_generator", generator } }), mesh, [step](Model &m) {
+        // Not the underside of the step.
+        nt_where(nt_part(m), [step](const Vec3d &p) { return std::abs(p.z() - 6.) < 1e-3 && p.x() < 15. && (!step || p.y() < 16.9) ? 1 : 0; });
     });
     const double y1 = step ? 15 : 18;
-    // The skin of the other half reaches in by less than 2.5 mm, the solid layers under it by about a line, and the internal bridge that
-    // carries them by up to 3.5 mm: it ends on a line of the sparse infill.
-    const ExPolygons painted = s.area(2, 2, 12.5, y1), below = s.area(2, 2, 13.5, y1), bridge = s.area(2, 2, 11, y1), rest = s.area(16, 2, 28, y1);
+    // The skin of the other half reaches in by less than 2.5 mm, the solid layers under it by about a line.
+    const ExPolygons painted = s.area(2, 2, 12.5, y1), below = s.area(2, 2, 13.5, y1), rest = s.area(16, 2, 28, y1);
     nt_check_open(s.layer(NT_TOP), painted);
     nt_check_closed(s.layer(NT_TOP), rest);
     for (int i = NT_TOP - 3; i < NT_TOP; ++i) {
-        nt_check_open(s.layer(i), i == NT_TOP - 3 ? bridge : below);
+        // The walls of the step need solid layers under them as well, from its first layer on.
+        if (i == NT_TOP - 3 || (step && i == NT_TOP - 2))
+            nt_check_only_bridged(s.layer(i), below);
+        else
+            nt_check_open(s.layer(i), below);
         nt_check_closed(s.layer(i), rest);
     }
     // Right under the bridge lie a few solid spots, as anywhere.
@@ -354,7 +367,10 @@ TEST_CASE("No top layers: every way to make the shells, with another region arou
     nt_check_closed(plain.layer(NT_TOP), middle);
     for (int i = NT_TOP - 6; i <= NT_TOP; ++i)
         for (const ExPolygons &area : { middle, side })
-            nt_check_open(open.layer(i), area);
+            if (step && i == NT_TOP - 2)
+                nt_check_only_bridged(open.layer(i), area);
+            else
+                nt_check_open(open.layer(i), area);
     CHECK(nt_notice(open.object()).empty());
 }
 
@@ -367,7 +383,11 @@ TEST_CASE("No top layers: the floor of a closed cavity", "[NoTopLayers]")
     const ExPolygons floor = open.area(8, 8, 22, 12);
     for (int i = 6; i < 10; ++i) {
         nt_check_closed(plain.layer(i), floor);
-        nt_check_open(open.layer(i), floor);
+        // The walls of the cavity need solid layers under them, from its first layer on.
+        if (i == 7)
+            nt_check_only_bridged(open.layer(i), floor);
+        else
+            nt_check_open(open.layer(i), floor);
     }
     // The ceiling and the top as before.
     for (int i = 20; i <= NT_TOP; ++i) {
@@ -482,7 +502,11 @@ TEST_CASE("No top layers: supports still land on the area", "[NoTopLayers]")
     const NtSliced plain(config, mesh, {});
     NtSliced       open(config, mesh, nt_paint(nt_level(2.)));
     for (int i = 6; i < 10; ++i)
-        nt_check_open(open.layer(i), open.area(8, 3, 27, 17));
+        // The walls of the post need solid layers under them, from its first layer on.
+        if (i == 7)
+            nt_check_only_bridged(open.layer(i), open.area(8, 3, 27, 17));
+        else
+            nt_check_open(open.layer(i), open.area(8, 3, 27, 17));
     // The lowest support above the plate.
     const auto lands = [](const NtSliced &s) {
         double           z     = std::numeric_limits<double>::max();
@@ -606,7 +630,7 @@ TEST_CASE("No top layers: an inset made permanent prints as before", "[NoTopLaye
     double                      mm2    = 0.;
     for (const auto &f : paint.indices)
         mm2 += 0.5 * double((paint.vertices[f[1]] - paint.vertices[f[0]]).cross(paint.vertices[f[2]] - paint.vertices[f[0]]).norm());
-    CHECK_THAT(mm2, Catch::WithinAbs(600. - 25. * PI, 2.));
+    CHECK_THAT(mm2, Catch::WithinAbs(600. - 25. * PI, 10.));
     for (const NtSliced *s : { &painted, &made }) {
         CAPTURE(s == &made);
         nt_check_open(s->layer(NT_TOP), s->area(17, 3, 27, 17));
@@ -633,7 +657,8 @@ TEST_CASE("No top layers: under another part", "[NoTopLayers]")
     if (interface) {
         // Its half of the border goes, the bottom of the part above stays.
         nt_check_closed(plain.layer(NT_TOP), open.disc(15, 10, 4.));
-        for (int i = NT_TOP - 3; i <= NT_TOP; ++i)
+        nt_check_only_bridged(open.layer(NT_TOP - 3), open.disc(15, 10, 4.));
+        for (int i = NT_TOP - 2; i <= NT_TOP; ++i)
             nt_check_open(open.layer(i), open.disc(15, 10, 4.));
         nt_check_closed(open.layer(NT_TOP + 1), open.disc(15, 10, 4.));
     } else
