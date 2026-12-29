@@ -2160,9 +2160,9 @@ FirstLayer_Calibration_Dlg::FirstLayer_Calibration_Dlg(wxWindow* parent)
             sizer->Add(input, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap);
             return input;
         };
-        range.from = field(_L("from"));
-        range.to   = field(_L("to"));
-        range.step = field(_L("step"));
+        range.from = field(_L("Lowest"));
+        range.to   = field(_L("Highest"));
+        range.step = field(_L("Step size"));
         row(label, nullptr, sizer);
         return range;
     };
@@ -2360,7 +2360,7 @@ void FirstLayer_Calibration_Dlg::update()
     else if (!readable)
         error = _L("Enter a number in every field.");
     else if (z.to < z.from || flow.to < flow.from || (z.to > z.from && z.step < 0.01) || (flow.to > flow.from && flow.step < 0.01))
-        error = _L("\"From\" must be below \"to\", and the step at least 0.01.");
+        error = _L("The lowest value must not be above the highest, and the step size must be at least 0.01.");
     else if (rows.empty() || columns.empty())
         error = format_wxstr(_L("At most %1% values each. Use a larger step or a smaller range."), first_layer_test_max_count);
     else if (m_test.valid() && !layout.fits())
