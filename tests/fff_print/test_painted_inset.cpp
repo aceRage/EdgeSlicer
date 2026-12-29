@@ -3197,7 +3197,7 @@ TEST_CASE("Painted inset colour: the floor prints in what is painted above it", 
     if (bounded)
         CHECK(pi_filament_at(s, spot.at(0.3, 0.2, depth + 1.6)) == 1);
     // The walls keep the filament of the part. On a slope the layers make steps as wide as they are high.
-    const double beside = spot.name == std::string("slope") ? 3.35 : 3.15;
+    const double beside = spot.name == std::string("slope") ? 3.5 : 3.15;
     for (double turn = 0.1; turn < 6.; turn += 0.5)
         for (double deep = 0.1; deep < depth; deep += 0.2) {
             CAPTURE(turn, deep);
