@@ -4167,13 +4167,13 @@ struct PiOff
     Vec3d  worst_at{ Vec3d::Zero() };
 
     double worst() const { return std::max(out, in); }
-    // A line between two points of the object: half way up the slope, away from the painted face and from the floor.
-    void add(const PiRamp &ramp, const Vec3d &a, const Vec3d &b)
+    // A line between two points of the object: half way up the slope, `margin` away from the painted face and from the floor.
+    void add(const PiRamp &ramp, const Vec3d &a, const Vec3d &b, double margin = 0.19)
     {
         const int steps = std::max(1, int((b - a).norm() / 0.02));
         for (int k = 0; k <= steps; ++k) {
             const Vec3d p = a + (b - a) * (double(k) / steps), q = ramp.place(p);
-            if (q.y() < 5.5 || q.y() > 8.5 || q.z() < 0.19 || q.z() > ramp.depth - 0.19)
+            if (q.y() < 5.5 || q.y() > 8.5 || q.z() < margin || q.z() > ramp.depth - margin)
                 continue;
             const std::array<double, 2> by = ramp.beside(p);
             for (size_t side : { 0, 1 })
@@ -4194,12 +4194,19 @@ struct PiOff
     }
 };
 
-// The mesh, cut along the slope at several depths.
-PiOff pi_mesh_off(const PiRamp &ramp, const TriangleMesh &mesh, const Transform3d &to_object)
+// The mesh, cut along the slope at several depths; or right below the painted face and right above the floor, where teeth are seen.
+PiOff pi_mesh_off(const PiRamp &ramp, const TriangleMesh &mesh, const Transform3d &to_object, bool at_ends = false)
 {
-    PiOff out;
+    PiOff               out;
+    std::vector<double> depths;
+    if (at_ends)
+        for (double d : { 0.01, 0.03, 0.05, 0.1 })
+            depths.insert(depths.end(), { d, ramp.depth - d });
+    else
+        for (double deep = 0.2; deep < ramp.depth - 0.19; deep += 0.05)
+            depths.push_back(deep);
     for (const stl_triangle_vertex_indices &t : mesh.its.indices)
-        for (double deep = 0.2; deep < ramp.depth - 0.19; deep += 0.05) {
+        for (double deep : depths) {
             std::vector<Vec3d> cut;
             for (int k = 0; k < 3; ++k) {
                 const Vec3d  a = to_object * mesh.its.vertices[t[k]].cast<double>(), b = to_object * mesh.its.vertices[t[(k + 1) % 3]].cast<double>();
@@ -4208,7 +4215,7 @@ PiOff pi_mesh_off(const PiRamp &ramp, const TriangleMesh &mesh, const Transform3
                     cut.push_back(a + from / (from - until) * (b - a));
             }
             if (cut.size() == 2)
-                out.add(ramp, cut[0], cut[1]);
+                out.add(ramp, cut[0], cut[1], at_ends ? 0.005 : 0.19);
         }
     return out;
 }
@@ -4230,7 +4237,7 @@ PiOff pi_layers_off(const PiRamp &ramp, const PiSliced &s)
 struct PiStraight
 {
     std::string error, name;
-    PiOff       mesh, print, print_of_mesh;
+    PiOff       mesh, mesh_ends, print, print_of_mesh;
 
     PiStraight(PiRamp::Paint how, double degrees, double turn, double height, bool keep_wall)
     {
@@ -4250,10 +4257,11 @@ struct PiStraight
         if (!p.result.ok())
             return;
         mesh          = pi_mesh_off(ramp, p.result.parts.front().mesh, p.painted.model.objects.front()->volumes.front()->get_matrix());
+        mesh_ends     = pi_mesh_off(ramp, p.result.parts.front().mesh, p.painted.model.objects.front()->volumes.front()->get_matrix(), true);
         print         = pi_layers_off(ramp, p.painted);
         print_of_mesh = pi_layers_off(ramp, *p.made);
     }
-    std::string text() const { return name + ": " + error + "mesh " + mesh.text() + "; print " + print.text() + "; print of the mesh " + print_of_mesh.text(); }
+    std::string text() const { return name + ": " + error + "mesh " + mesh.text() + ", at face and floor " + mesh_ends.text() + "; print " + print.text() + "; print of the mesh " + print_of_mesh.text(); }
 };
 
 } // namespace
@@ -4276,10 +4284,14 @@ TEST_CASE("Painted inset: the sides of a pocket on a slope are straight", "[Pain
     CHECK(s.mesh.left > 0);
     CHECK(s.mesh.right > 0);
     CHECK(s.mesh.worst() < mesh_off);
+    const bool stepped = how == PiRamp::Diagonal || how == PiRamp::Brush;
+    CHECK(s.mesh_ends.left > 0);
+    CHECK(s.mesh_ends.right > 0);
+    CHECK(s.mesh_ends.worst() < (stepped ? 0.1 : mesh_off));
     CHECK(s.print.left > 0);
     CHECK(s.print.right > 0);
     // Where the paint itself has steps, a single corner of a layer can lie farther off.
-    const double print_off = how == PiRamp::Diagonal || how == PiRamp::Brush ? 0.1 : 0.02;
+    const double print_off = stepped ? 0.1 : 0.02;
     CHECK(s.print.worst() < print_off);
     CHECK(s.print_of_mesh.worst() < print_off);
 }
