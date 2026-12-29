@@ -1386,6 +1386,145 @@ TEST_CASE("Painted inset: a slope is sunk square to its surface", "[PaintedInset
     }
 }
 
+namespace {
+
+// A block of 60 x 20 mm whose top rises from `low` mm at its left end by `degrees`. The layers are sliced at 0.1, 0.3, 0.5 mm and so on.
+TriangleMesh pi_tilted(double degrees, double low = 4.)
+{
+    const double       high = low + 60. * std::tan(degrees * PI / 180.);
+    std::vector<Vec3f> points;
+    for (float y : {0.f, 20.f})
+        for (const Vec2d &p : {Vec2d(0, 0), Vec2d(60, 0), Vec2d(0, low), Vec2d(60, high)})
+            points.emplace_back(float(p.x()), y, float(p.y()));
+    return TriangleMesh(its_convex_hull(points));
+}
+
+// How many layers were taken out at a spot, given in the coordinates of the block, and whether the topmost one it had is among them.
+std::pair<int, bool> pi_depth_at(const PiPair &pair, double x, double y)
+{
+    const Point at    = Point::new_scale(x, y) - pair.plain.object().center_offset();
+    int         gone  = 0;
+    bool        first = true, open = false;
+    for (int i = pair.count(); i-- > 0;) {
+        ExPolygons plain = pi_outline(pair.plain.layer(i)), painted = pi_outline(pair.painted.layer(i));
+        if (!expolygons_contain(plain, at))
+            continue;
+        const bool cut = !expolygons_contain(painted, at);
+        gone += cut ? 1 : 0;
+        if (first)
+            open = cut;
+        first = false;
+    }
+    return { gone, open };
+}
+
+} // namespace
+
+TEST_CASE("Painted inset: a top a little off level is as deep as asked on every layer it crosses", "[PaintedInset][PaintedInsetTilted]")
+{
+    // Up to half a degree is level, and more is a slope. From 28.6 mm on, 0.2 degrees are a layer higher.
+    const double degrees = GENERATE(0.2, 0.49, 0.51, 1., 2.);
+    const bool   wall    = GENERATE(false, true);
+    const bool   whole   = GENERATE(true, false);
+    CAPTURE(degrees, wall, whole);
+    PiPair     pair(pi_config(0.6, wall), {pi_tilted(degrees)}, [whole](Model &m) {
+        ModelVolume &volume = *m.objects.front()->volumes.front();
+        if (whole)
+            pi_paint(volume, [](const Vec3d &, const Vec3d &n) { return n.z() > 0.99; });
+        else
+            pi_sample(volume, [](const Vec3d &q) { return q.z() > 3.9 && std::hypot(q.x() - 30., q.y() - 10.) < 8.; }, 0.1f, 0.3f);
+    });
+    CHECK(pair.made() == 1);
+    CHECK(pair.notice().empty());
+    double mm3 = 0.;
+    for (int i = 0; i < pair.count(); ++i) {
+        CHECK(pair.only_less(i));
+        mm3 += 0.2 * pi_mm2(pair.cut(i));
+    }
+    const double rim  = wall ? pi_two_lines(pair.plain.layer(10)) : 0.;
+    const double area = whole ? (60. - 2. * rim) * (20. - 2. * rim) : PI * 64.;
+    // On a slope the wall at the edge is a little narrower.
+    CHECK_THAT(mm3, Catch::WithinRel(0.6 * area, wall && degrees > 0.5 ? 0.04 : 0.02));
+    // Not one spot higher or lower than the rest, nor a ridge where the top drops by a layer.
+    std::string wrong;
+    int         odd = 0;
+    for (double x = whole ? 1.5 : 23.; x < (whole ? 59. : 37.5); x += 0.23) {
+        const auto [gone, open] = pi_depth_at(pair, x, 10.);
+        // Where a slope drops by a layer, a spot can be a layer deeper.
+        if (open && gone == 4 && degrees > 0.5 && ++odd <= 2)
+            continue;
+        if (!open || gone != 3)
+            wrong += " " + std::to_string(x) + ":" + std::to_string(gone);
+    }
+    CHECK(wrong == "");
+}
+
+TEST_CASE("Painted inset: a tilted top that barely reaches a layer more", "[PaintedInset][PaintedInsetTilted]")
+{
+    // 0.2 degrees: over the last or the first 0.1 to 0.6 mm the top is one layer higher or lower than everywhere else.
+    const bool   high  = GENERATE(true, false);
+    const double strip = GENERATE(0.1, 0.3, 0.6);
+    CAPTURE(high, strip);
+    const double slope = std::tan(0.2 * PI / 180.);
+    PiPair       pair(pi_config(0.6), {pi_tilted(0.2, high ? 4.1 - (60. - strip) * slope : 4.1 - strip * slope)},
+                      pi_paint_first([](const Vec3d &, const Vec3d &n) { return n.z() > 0.99; }));
+    CHECK(pair.made() == 1);
+    CHECK(pair.notice().empty());
+    // No fin stays there, and no pocket has a rim.
+    for (double x : { 0.05, 0.2, 0.5, 1., 30., 59., 59.5, 59.8, 59.95 }) {
+        CAPTURE(x);
+        const auto [gone, open] = pi_depth_at(pair, x, 10.);
+        CHECK(open);
+        CHECK(gone >= 2);
+        CHECK(gone <= 4);
+    }
+}
+
+TEST_CASE("Painted inset: what stands on a tilted top stays", "[PaintedInset][PaintedInsetTilted]")
+{
+    // A letter one layer high, right where the top gets a layer higher itself.
+    TriangleMesh mesh = pi_tilted(0.2);
+    mesh.merge(pi_box(20, 8, 3, 26, 12, 4.3));
+    PiPair pair(pi_config(0.6), {mesh}, pi_paint_first([](const Vec3d &c, const Vec3d &n) { return n.z() > 0.99 && c.z() < 4.25; }));
+    CHECK(pair.made() == 1);
+    CHECK(pi_depth_at(pair, 23., 10.).first == 0);
+    for (double x : { 10., 18., 28., 32., 50. }) {
+        CAPTURE(x);
+        CHECK(pi_depth_at(pair, x, 10.).first == 3);
+    }
+}
+
+TEST_CASE("Painted inset: a pocket in a tilted top is sealed on every layer", "[PaintedInset][PaintedInsetTilted][ResinWells]")
+{
+    const char *generator = GENERATE("classic", "arachne");
+    CAPTURE(generator);
+    auto config = pi_config(0.6);
+    config.set_deserialize_strict({{"top_shell_layers", 1}, {"wall_loops", 1}, {"wall_generator", generator}});
+    const auto disc = [](Model &m) {
+        pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &q) { return q.z() > 3.9 && std::hypot(q.x() - 30., q.y() - 10.) < 7.; }, 0.1f, 0.3f);
+    };
+    PiPair pair(config, {pi_tilted(0.2)}, disc);
+    config.set_deserialize_strict({{"resin_well_mode", "seal"}});
+    PiSliced s(config, {pi_tilted(0.2)}, disc);
+    s.process();
+    CHECK(s.object().painted_insets().made == 1);
+    CHECK(s.object().painted_insets().unsealed == 0);
+    CHECK(s.object().resin_wells().made == 1);
+    std::vector<int> wells, cut;
+    for (int i = 0; i < pair.count(); ++i)
+        if (const double area = pi_mm2(pair.cut(i)); area > 1.) {
+            CAPTURE(i);
+            cut.push_back(i);
+            if (s.layer(i).resin_wells.empty())
+                continue;
+            wells.push_back(i);
+            CHECK_THAT(pi_mm2(s.layer(i).resin_wells), Catch::WithinRel(area, 0.03));
+        }
+    CHECK(cut == std::vector<int>({17, 18, 19, 20}));
+    // The topmost layer is there on one side only: resin would run off over the lower one.
+    CHECK(wells == std::vector<int>({17, 18, 19}));
+}
+
 TEST_CASE("Painted inset: a slope with the wall at its edge is as deep as asked", "[PaintedInset][PaintedInsetSlope]")
 {
     // At its foot the wall closes off a bit of the pocket in one layer. The rest is not less deep for that.
