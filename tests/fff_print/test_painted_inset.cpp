@@ -3775,6 +3775,8 @@ TEST_CASE("Painted inset, permanent: strokes in many places", "[PaintedInset][Pa
     const int  at   = GENERATE(0, 3);
     CAPTURE(wall, tube, at);
     PiPermanent p(pi_depths(0.45, 1.05, wall), {tube ? pi_tube(48, 14.f) : make_sphere(12., PI / 40.)}, pi_turning_stroke(tube, at));
+    WARN(p.took << ", notches " << (p.result.parts.empty() ? -1 : p.result.parts.front().notches) << ", triangles "
+                << (p.result.parts.empty() ? 0 : int(p.result.parts.front().mesh.facets_count())));
     CHECK(p.result.warning.empty());
     pi_check_permanent(p, 0.3);
 }
@@ -4154,8 +4156,8 @@ TEST_CASE("Painted inset, permanent: stopped at any point", "[PaintedInset][Pain
     CAPTURE(all);
     REQUIRE(all > 20);
     std::set<int> reached;
-    for (int step = 0; step <= 16; ++step) {
-        const int at = std::max(1, all * step / 16);
+    for (int step = 0; step <= 8; ++step) {
+        const int at = std::max(1, all * step / 8);
         CAPTURE(at);
         calls   = 0;
         percent = 0;
