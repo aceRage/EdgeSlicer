@@ -1480,6 +1480,13 @@ TEST_CASE("Painted inset: behind an edge wall every layer of a slope opens to th
         before.push_back(pi_outline(pair.plain.layer(i)));
         after.push_back(pi_outline(pair.painted.layer(i)));
     }
+    // Below the lower end of the slope there is a whole wall to every side.
+    const double rim = pi_two_lines(pair.plain.layer(10));
+    for (int i = 0; i < pair.count(); ++i)
+        if (pair.plain.layer(i).slice_z < low) {
+            CAPTURE(i);
+            CHECK(pi_mm2(diff_ex(offset_ex(pair.cut(i), scaled<float>(rim - 0.05)), before[size_t(i)])) < 0.01);
+        }
     // No layer in between stays.
     std::string wrong;
     for (double x = 1.2; x < 58.; x += 0.7) {
@@ -1501,6 +1508,22 @@ TEST_CASE("Painted inset: behind an edge wall every layer of a slope opens to th
             wrong += " " + std::to_string(gone) + " layers at " + std::to_string(x);
     }
     CHECK(wrong == "");
+}
+
+TEST_CASE("Painted inset: the wall at the foot of a steep slope is never thin", "[PaintedInset][PaintedInsetSlope]")
+{
+    const double angle = GENERATE(30., 45., 60.);
+    const double depth = GENERATE(0.6, 1., 1.6);
+    CAPTURE(angle, depth);
+    // The foot is 4 mm up, on top of a straight side.
+    PiPair pair(pi_config(depth, true), {pi_wedge(angle)}, pi_paint_first([angle](const Vec3d &, const Vec3d &n) { return n.dot(pi_uphill(angle)) > 0.99; }));
+    CHECK(pair.made() == 1);
+    const double rim = pi_two_lines(pair.plain.layer(10));
+    for (int i = 0; i < pair.count(); ++i)
+        if (pair.plain.layer(i).slice_z < 4.) {
+            CAPTURE(i);
+            CHECK(pi_mm2(diff_ex(offset_ex(pair.cut(i), scaled<float>(rim - 0.05)), pi_outline(pair.plain.layer(i)))) < 0.01);
+        }
 }
 
 TEST_CASE("Painted inset: a tilted top that barely reaches a layer more", "[PaintedInset][PaintedInsetTilted]")
@@ -1590,26 +1613,18 @@ TEST_CASE("Painted inset: a slope with the wall at its edge is as deep as asked"
     }
 }
 
-TEST_CASE("Painted inset: a low strip along the foot of a slope is sunk behind its wall", "[PaintedInset][PaintedInsetSlope]")
+TEST_CASE("Painted inset: what the edge wall alone closes off is told", "[PaintedInset][PaintedInsetSlope]")
 {
-    // It is nearly all wall. What is left is closed off within each layer, and open to the air above.
-    PiPair pair(pi_config(0.6, true), {pi_wedge(45.)}, [](Model &m) {
-        pi_sample(*m.objects.front()->volumes.front(), [](const Vec3d &q) { return q.z() > 4.01 && q.z() < 5.5 && q.x() < 7.99 && q.y() > 0.01 && q.y() < 19.99; }, 0.1f, 0.5f);
+    // A strip along the lower edge of a slope. A low one is nearly all wall.
+    const double up = GENERATE(1.5, 20.);
+    CAPTURE(up);
+    PiPair pair(pi_config(0.6, true), {pi_wedge(45.)}, [up](Model &m) {
+        pi_sample(*m.objects.front()->volumes.front(), [up](const Vec3d &q) { return q.z() > 4.01 && q.z() < std::min(11.99, 4. + up) && q.x() < 7.99 && q.y() > 0.01 && q.y() < 19.99; }, 0.1f, 0.5f);
     });
-    CHECK(pair.made() == 1);
-    CHECK(pair.notice().empty());
-    double mm3 = 0.;
-    for (int i = 0; i < pair.count(); ++i)
-        mm3 += 0.2 * pi_mm2(pair.cut(i));
-    const double rim = pi_two_lines(pair.plain.layer(10));
-    std::string text = std::to_string(mm3) + ", rim " + std::to_string(rim);
-    for (int i = 0; i < pair.count(); ++i)
-        if (const ExPolygons cut = pair.cut(i); !cut.empty()) {
-            const BoundingBox c = get_extents(cut), o = get_extents(pi_outline(pair.plain.layer(i)));
-            text += "\n" + std::to_string(pair.plain.layer(i).slice_z) + ": " + std::to_string(pi_mm2(cut)) + " mm2, from " + std::to_string(unscale<double>(c.min.x() - o.min.x())) +
-                    " to " + std::to_string(unscale<double>(c.max.x() - o.min.x())) + ", " + std::to_string(cut.size());
-        }
-    WARN(text);
+    if (up < 2.)
+        CHECK_THAT(pair.notice(), Catch::Contains("1 cut only where the part is thick enough"));
+    else
+        CHECK(pair.notice().empty());
 }
 
 TEST_CASE("Painted inset: a disc on a side is a pocket of its depth", "[PaintedInset][PaintedInsetSlope]")
@@ -3942,7 +3957,9 @@ TEST_CASE("Painted inset, permanent: the colour goes down to the floor", "[Paint
             ExPolygons made = of(*p.made);
             for (ExPolygon &e : made)
                 e.translate(moved);
-            const ExPolygons differs = opening_ex(xor_ex(of(p.painted), made), scaled<float>(0.21));
+            // What can be seen of it. Deep inside, how far a colour goes behind the wall of a pocket hangs on tiny corners.
+            const ExPolygons outline = pi_outline(p.painted.layer(i));
+            const ExPolygons differs = opening_ex(intersection_ex(xor_ex(of(p.painted), made), diff_ex(outline, offset_ex(outline, -scaled<float>(0.5)))), scaled<float>(0.15));
             CHECK(pi_mm2(differs) < 0.3);
         }
 }
