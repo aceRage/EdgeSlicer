@@ -1473,6 +1473,13 @@ TEST_CASE("Painted inset: behind an edge wall every layer of a slope opens to th
         before.push_back(pi_outline(pair.plain.layer(i)));
         after.push_back(pi_outline(pair.painted.layer(i)));
     }
+    // Below the lower end of the slope there is a whole wall to every side.
+    const double rim = pi_two_lines(pair.plain.layer(10));
+    for (int i = 0; i < pair.count(); ++i)
+        if (pair.plain.layer(i).slice_z < low) {
+            CAPTURE(i);
+            CHECK(pi_mm2(diff_ex(offset_ex(pair.cut(i), scaled<float>(rim - 0.05)), before[size_t(i)])) < 0.01);
+        }
     // No layer in between stays.
     std::string wrong;
     for (double x = 1.2; x < 58.; x += 0.7) {
@@ -1494,6 +1501,22 @@ TEST_CASE("Painted inset: behind an edge wall every layer of a slope opens to th
             wrong += " " + std::to_string(gone) + " layers at " + std::to_string(x);
     }
     CHECK(wrong == "");
+}
+
+TEST_CASE("Painted inset: the wall at the foot of a steep slope is never thin", "[PaintedInset][PaintedInsetSlope]")
+{
+    const double angle = GENERATE(30., 45., 60.);
+    const double depth = GENERATE(0.6, 1., 1.6);
+    CAPTURE(angle, depth);
+    // The foot is 4 mm up, on top of a straight side.
+    PiPair pair(pi_config(depth, true), {pi_wedge(angle)}, pi_paint_first([angle](const Vec3d &, const Vec3d &n) { return n.dot(pi_uphill(angle)) > 0.99; }));
+    CHECK(pair.made() == 1);
+    const double rim = pi_two_lines(pair.plain.layer(10));
+    for (int i = 0; i < pair.count(); ++i)
+        if (pair.plain.layer(i).slice_z < 4.) {
+            CAPTURE(i);
+            CHECK(pi_mm2(diff_ex(offset_ex(pair.cut(i), scaled<float>(rim - 0.05)), pi_outline(pair.plain.layer(i)))) < 0.01);
+        }
 }
 
 TEST_CASE("Painted inset: a tilted top that barely reaches a layer more", "[PaintedInset][PaintedInsetTilted]")

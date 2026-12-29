@@ -1323,10 +1323,20 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                     // At the foot of a slope the edge wall alone can close off a piece. That is no sign of a thin part.
                     Polygons others = thick;
                     polygons_append(others, between[size_t(k)]);
+                    // The sides of the part next to them, which are not the painted face. They need a whole wall here.
+                    Polygons sides = to_polygons(outline);
+                    polygons_append(sides, in_front);
+                    sides = offset(opening(diff(Polygons{ around.polygon() }, sides), NOISE), float(wall));
                     for (const ExPolygon &piece : before)
                         if (intersection_ex(ExPolygons{ piece }, cut).empty()) {
-                            stage.shut.push_back(piece);
-                            stage.thin.push_back(!others.empty() && !intersection_ex(offset_ex(piece, half), others).empty());
+                            const bool thin = !others.empty() && !intersection_ex(offset_ex(piece, half), others).empty();
+                            ExPolygons left = wide(diff_ex(ExPolygons{ piece }, sides), {}, half);
+                            if (left.empty() && thin)
+                                kept[size_t(k)] += piece.area();
+                            for (ExPolygon &part : left) {
+                                stage.shut.push_back(std::move(part));
+                                stage.thin.push_back(thin);
+                            }
                         }
                 }
             }
