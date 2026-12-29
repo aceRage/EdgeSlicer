@@ -861,7 +861,7 @@ std::vector<FloorPaint> floor_paint(const Pockets &pockets, const std::function<
             paint->add(pocket.faces, [&pocket](const SweepFace &) { return pocket.depth; }, highest);
     for (const SlopePocket &pocket : pockets.slopes)
         if (FloorPaint *paint = of(pocket.volume))
-            paint->add(pocket.faces, [&pocket](const SweepFace &face) { return pocket.depths[size_t(face.slot)]; });
+            paint->add(pocket.faces, [&pocket](const SweepFace &face) { return pocket.depths[size_t(face.slot)]; }, 0., pocket.held_back, pocket.edge_wall);
     std::vector<FloorPaint> out;
     for (auto &entry : by_part) {
         cancel();

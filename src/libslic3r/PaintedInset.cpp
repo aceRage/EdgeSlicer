@@ -1785,6 +1785,11 @@ void Cutter::cut_slopes()
         choice.slopes[stroke] = { used, outcome };
         if (written != nullptr) {
             SlopePocket pocket{ patch.volume, stroke, faces, tops, used };
+            pocket.held_back = best.kept > 0.;
+            if (m_keep_wall)
+                for (size_t k = 0; k < best.cuts.size(); ++k)
+                    if (!best.cuts[k].empty())
+                        pocket.edge_wall = std::max(pocket.edge_wall, unscale<double>(edge_wall(best.first + k)));
             for (size_t k = 0; k < best.cuts.size(); ++k)
                 if (!best.cuts[k].empty())
                     pocket.cuts[best.first + k] = best.cuts[k];

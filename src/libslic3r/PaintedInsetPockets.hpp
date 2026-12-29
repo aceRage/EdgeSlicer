@@ -44,6 +44,9 @@ struct SlopePocket
     std::vector<SweepFace>          tops;  // level tops of the stroke that have gone down already
     std::array<double, MAX_SLOTS + 1> depths{}; // mm by slot, as asked or as far as it could go
     std::map<size_t, ExPolygons>    cuts;  // by layer
+    // Somewhere less deep than that, to leave the part thick enough.
+    bool                            held_back{ false };
+    double                          edge_wall{ 0. }; // mm, what is kept along the edges of the paint, if that is asked for
 };
 
 struct Pockets

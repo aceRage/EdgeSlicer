@@ -7,7 +7,9 @@
 //
 // PrintObject::slice_volumes() splits the layers by colour before the pockets are cut, so it asks here what they will be.
 
+#include "AABBTreeLines.hpp"
 #include "ExPolygon.hpp"
+#include "Line.hpp"
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "TriangleMesh.hpp"
@@ -39,8 +41,9 @@ public:
     FloorPaint(FloorPaint &&) noexcept;
     FloorPaint &operator=(FloorPaint &&) noexcept;
 
-    // The faces of one pocket and how deep each is, in mm, give or take `slack`.
-    void add(const std::vector<SweepFace> &faces, const std::function<double(const SweepFace &)> &depth_of, double slack = 0.);
+    // The faces of one pocket and how deep each is, in mm, give or take `slack`. `held_back`: less deep in places, to leave the part thick
+    // enough. `edge_wall`: mm, what the pocket keeps along the edges of the paint.
+    void add(const std::vector<SweepFace> &faces, const std::function<double(const SweepFace &)> &depth_of, double slack = 0., bool held_back = false, double edge_wall = 0.);
     // After the last of them. Whether there is colour paint on the faces.
     bool finish();
 
@@ -53,6 +56,9 @@ public:
     // The paint at a point of a floor. Nothing on a wall, or anywhere else. `outward`: the way a pocket solid faces there, which
     // tells floors from walls. Without it that is told by the distance to the painted surface.
     Spot at(const Vec3d &point, const Vec3d *outward = nullptr) const;
+    // The same at a point where the outline of a layer runs along a cut, for a floor that is held back: it can be at any depth. `facing`: the
+    // way the outline faces there, of length 1.
+    Spot at_held_back(const Vec3d &point, const Vec2d &facing) const;
 
     // The painted faces moved to their floors, by colour. Those of each depth of a triangle, so some are inside the part or in the air.
     std::map<size_t, indexed_triangle_set> floors() const;
@@ -60,6 +66,8 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> m;
+
+    Spot colour_on(const Vec3f &on) const;
 };
 
 // In the coordinates of the print object. Colours are the states of the colour paint, 0 for surface without any.
@@ -79,8 +87,9 @@ public:
     const indexed_triangle_set       &slope_floors(size_t colour) const;
 
     bool has_slopes() const { return !m_slopes.empty(); }
-    // The colour of the floor of a pocket in a slope at a point of the outline of a layer. 0 as well where that is no floor.
-    int  at(const Vec3d &point) const;
+    // The colour of the floor of a pocket in a slope at a point of the outline of a layer, which faces `facing` there. 0 as well where that is
+    // no floor.
+    int  at(const Vec3d &point, size_t layer, const Vec2d &facing) const;
 
     // Gives the layers their pockets back, which are still to be cut. By layer and colour, as segmentation_by_painting() returns them.
     void fill_pockets(std::vector<std::vector<ExPolygons>> &colours) const;
@@ -89,9 +98,16 @@ private:
     SunkColour() = default;
 
     std::vector<Polygons>                             m_cuts;
+    std::vector<double>                               m_foot; // mm, what the elephant foot compensation takes off, by layer
     std::map<size_t, std::map<size_t, Polygons>>      m_level_floors; // by colour
     std::map<size_t, indexed_triangle_set>            m_slope_floors;
-    std::vector<FloorPaint>                           m_slopes; // by part
+    struct Slopes
+    {
+        FloorPaint                                             paint;
+        // The outlines of the cuts, mm, in the layers where one of the pockets is held back.
+        std::map<size_t, AABBTreeLines::LinesDistancer<Linef>> held_back;
+    };
+    std::vector<Slopes>                               m_slopes; // by part
 };
 
 // Whether some triangle of a part has both inset and colour paint. A quick look, for objects where there is nothing to do.
