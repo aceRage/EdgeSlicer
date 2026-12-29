@@ -1172,6 +1172,63 @@ FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_
     return FlushMatrixLoad::Clean;
 }
 
+size_t fit_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments,
+                        const std::function<double(size_t from, size_t to)> &missing)
+{
+    const FlushMatrixLayout layout = flush_matrix_layout(values.size(), nozzle_nums);
+    const size_t            m      = layout.filaments;
+    if (m >= filaments)
+        return m;
+    std::vector<double> fitted;
+    fitted.reserve(layout.blocks * filaments * filaments);
+    for (size_t b = 0; b < layout.blocks; ++b)
+        for (size_t from = 0; from < filaments; ++from)
+            for (size_t to = 0; to < filaments; ++to)
+                fitted.push_back(from < m && to < m ? values[b * m * m + from * m + to] : from == to ? 0. : missing(from, to));
+    values = std::move(fitted);
+    return m;
+}
+
+FlushVolumesCompletion complete_flush_volumes(DynamicPrintConfig &config, const FlushVolumeByColour &by_colour)
+{
+    FlushVolumesCompletion result;
+    const auto *diameters = config.option<ConfigOptionFloats>("filament_diameter");
+    const auto *colours   = config.option<ConfigOptionStrings>("filament_colour");
+    const auto *nozzles   = config.option<ConfigOptionFloats>("nozzle_diameter");
+    // The filament count the prime tower takes (Print::_make_wipe_tower).
+    result.filaments = std::max(diameters == nullptr ? size_t(0) : diameters->values.size(), colours == nullptr ? size_t(0) : colours->values.size());
+
+    // A config without the table slices with the option's default.
+    const auto         *matrix = config.option<ConfigOptionFloats>("flush_volumes_matrix");
+    std::vector<double> values = matrix != nullptr ? matrix->values :
+        static_cast<const ConfigOptionFloats *>(print_config_def.get("flush_volumes_matrix")->default_value.get())->values;
+
+    // As PresetBundle::update_multi_material_filament_presets(): two volumes per filament, a missing filament's are the
+    // first one's.
+    std::vector<double> by_filament;
+    if (const auto *vector = config.option<ConfigOptionFloats>("flush_volumes_vector"); vector != nullptr)
+        by_filament = vector->values;
+    auto filament_volume = [&by_filament](size_t filament, size_t which) {
+        const size_t idx = 2 * filament + which;
+        return idx < by_filament.size() ? by_filament[idx] : by_filament.size() > 1 ? by_filament[which] : 140.;
+    };
+
+    // The first block counts each pair; a list with one block per nozzle asks for it once per block.
+    std::set<std::pair<size_t, size_t>> counted;
+    result.covered = fit_flush_matrix(values, nozzles == nullptr ? 1 : nozzles->values.size(), result.filaments, [&](size_t from, size_t to) {
+        const std::optional<double> volume = by_colour ? by_colour(from, to) : std::nullopt;
+        if (counted.emplace(from, to).second)
+            ++(volume ? result.by_colour : result.by_default);
+        return volume ? *volume : filament_volume(from, 0) + filament_volume(to, 1);
+    });
+    if (result.completed()) {
+        config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = std::move(values);
+        BOOST_LOG_TRIVIAL(warning) << "flush_volumes_matrix covers " << result.covered << " of " << result.filaments << " filaments; completed "
+                                   << result.by_colour << " pairs by colour and " << result.by_default << " with the default volume";
+    }
+    return result;
+}
+
 // Parse the per-extruder nozzle-stat encoding "VolumeType#count|VolumeType#count|..." into a map per extruder.
 std::vector<std::map<NozzleVolumeType, int>> get_extruder_nozzle_stats(const std::vector<std::string>& strs)
 {
