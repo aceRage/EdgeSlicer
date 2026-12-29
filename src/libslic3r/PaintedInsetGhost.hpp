@@ -34,7 +34,7 @@ public:
 
     // The corners in mm: first all of them where they are painted, then all of them where they end up.
     const std::vector<Vec3d>              &points() const { return m_points; }
-    // Triangles of points(). Paint on undersides stays where it is.
+    // Triangles of points(), counter-clockwise seen from the air: the walls face into the pocket. Paint on undersides stays where it is.
     const std::vector<std::array<int, 3>> &floor() const { return m_floor; }
     const std::vector<std::array<int, 3>> &walls() const { return m_walls; }
     const std::vector<std::array<int, 3>> &undersides() const { return m_undersides; }

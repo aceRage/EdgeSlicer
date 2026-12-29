@@ -271,16 +271,24 @@ void GLGizmoInset::render_ghost()
     shader->set_uniform("slope.actived", false);
     shader->set_uniform("show_wireframe", false);
 
-    glsafe(::glDisable(GL_CULL_FACE));
+    // Where the paint ends at an edge of the part, a wall lies in the face next to it. It shows from inside the pocket only, and there
+    // it is in front of that face.
+    glsafe(::glEnable(GL_CULL_FACE));
     const ColorRGBA paint = static_cast<const TriangleSelectorPatch *>(m_triangle_selectors.front().get())->state_color(size_t(EnforcerBlockerType::INSET));
     size_t          first = 0;
     // The walls are the darkest, so the edge of the pocket shows from straight above too. Undersides stay as painted.
-    for (const auto &[triangles, shade] : { std::make_pair(m_ghost.ghost.floor().size(), 0.7f), std::make_pair(m_ghost.ghost.walls().size(), 0.45f),
-                                            std::make_pair(m_ghost.ghost.undersides().size(), 1.f) }) {
+    const auto draw = [&](size_t triangles, float shade) {
         m_ghost.model.set_color(darker(paint, shade));
         m_ghost.model.render({ first, first + 3 * triangles });
         first += 3 * triangles;
-    }
+    };
+    draw(m_ghost.ghost.floor().size(), 0.7f);
+    glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+    glsafe(::glPolygonOffset(-1.f, -1.f));
+    draw(m_ghost.ghost.walls().size(), 0.45f);
+    glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
+    draw(m_ghost.ghost.undersides().size(), 1.f);
+    glsafe(::glDisable(GL_CULL_FACE));
     shader->stop_using();
 }
 

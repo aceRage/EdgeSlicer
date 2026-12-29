@@ -10,6 +10,7 @@
 #include "libslic3r/libslic3r.h"
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <vector>
@@ -142,6 +143,20 @@ TEST_CASE("Inset ghost: mm of the plate on turned, scaled and mirrored parts, an
                 CHECK_THAT(p.x(), Catch::WithinAbs(1.2, 1e-5));
         }
     CHECK_THAT(area(ghost, ghost.walls()), Catch::WithinAbs(0.8 * 2. * (20. + 10.) + 1.2 * 16., 1e-3));
+    // The floors face the air and the walls the pocket, mirrored or not: what faces away is not drawn.
+    const auto across = [&ghost](const std::array<int, 3> &t) {
+        return Vec3d((corner(ghost, t, 1) - corner(ghost, t, 0)).cross(corner(ghost, t, 2) - corner(ghost, t, 0)));
+    };
+    const auto middle = [&ghost](const std::array<int, 3> &t) { return Vec3d((corner(ghost, t, 0) + corner(ghost, t, 1) + corner(ghost, t, 2)) / 3.); };
+    CHECK(across(ghost.floor()[0]).z() > 0.);
+    CHECK(across(ghost.floor()[1]).z() > 0.);
+    CHECK(across(ghost.floor()[2]).x() < 0.);
+    const Vec3d centers[2] = { 0.5 * (middle(ghost.floor()[0]) + middle(ghost.floor()[1])), 0.5 * (middle(ghost.floor()[2]) + middle(ghost.floor()[3])) };
+    REQUIRE(ghost.walls().size() == 16);
+    for (const auto &wall : ghost.walls()) {
+        const Vec3d at = middle(wall);
+        CHECK(across(wall).dot(centers[at.x() < 50. ? 1 : 0] - at) > 0.);
+    }
 }
 
 TEST_CASE("Inset ghost: what the section plane cuts out of a pocket", "[InsetGhost]")
@@ -170,4 +185,29 @@ TEST_CASE("Inset ghost: nothing painted", "[InsetGhost]")
     ghost.set_depth(1., 1.);
     CHECK(ghost.points().empty());
     CHECK(ghost.section(Transform3d::Identity()).empty());
+}
+
+// How long the sketch takes on large paint: [InsetGhostSpeed], run by hand.
+TEST_CASE("Inset ghost: speed", "[.][InsetGhostSpeed]")
+{
+    const double steps = GENERATE(60., 150., 400.);
+    const TriangleMesh ball = make_sphere(20., PI / steps);
+    TriangleSelector   selector(ball);
+    for (size_t t = 0; t < ball.its.indices.size(); ++t)
+        selector.set_facet(int(t), EnforcerBlockerType::INSET);
+    auto       start = std::chrono::steady_clock::now();
+    const auto ms    = [&start]() {
+        const auto   now  = std::chrono::steady_clock::now();
+        const double took = std::chrono::duration<double, std::milli>(now - start).count();
+        start             = now;
+        return took;
+    };
+    Ghost ghost;
+    ghost.add(selector, ball.its, Transform3d::Identity());
+    const double made = ms();
+    ghost.set_depth(0.6, 0.6);
+    const double moved = ms();
+    CHECK_FALSE(ghost.section(Transform3d::Identity()).empty());
+    const double cut = ms();
+    WARN(ghost.floor().size() << " painted triangles: made in " << made << " ms, depth " << moved << " ms, section " << cut << " ms");
 }

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
+#include <utility>
 
 namespace Slic3r {
 namespace PaintedInset {
@@ -23,6 +24,7 @@ static constexpr double MAX_STRETCH = 2.5;
 void Ghost::add(const TriangleSelector &selector, const indexed_triangle_set &its, const Transform3d &trafo)
 {
     PaintedSurface         surface(its, trafo);
+    const bool             mirrored = trafo.matrix().block<3, 3>(0, 0).determinant() < 0.;
     std::vector<SweepFace> faces;
     std::vector<Facing>    facing;
     int                    first_id = 0;
@@ -37,6 +39,11 @@ void Ghost::add(const TriangleSelector &selector, const indexed_triangle_set &it
             for (int k = 0; k < 3; ++k) {
                 face.v[size_t(k)]  = trafo * painted.vertices[size_t(painted.indices[t][k])].cast<double>();
                 face.id[size_t(k)] = first_id + painted.indices[t][k];
+            }
+            if (mirrored) {
+                // Seen from outside the corners still go around counter-clockwise.
+                std::swap(face.v[1], face.v[2]);
+                std::swap(face.id[1], face.id[2]);
             }
             face.normal = from.normal;
             faces.push_back(face);
