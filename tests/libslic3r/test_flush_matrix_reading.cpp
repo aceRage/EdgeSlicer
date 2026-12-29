@@ -654,3 +654,144 @@ TEST_CASE("A flush matrix scrambled from a per-nozzle list is found damaged", "[
             CHECK(values[i * 3 + i] == 0.);
     }
 }
+
+// A table for fewer filaments than the project is made to fit them before slicing (fit_flush_matrix,
+// complete_flush_volumes), and one that is long enough is not touched.
+TEST_CASE("fit_flush_matrix keeps the values on their pairs and fills the missing ones", "[FlushMatrix][ShortFlushTable]")
+{
+    const auto missing = [](size_t from, size_t to) { return 500. + 10. * from + to; };
+
+    SECTION("a table with a row per filament, or more, stays as it is")
+    {
+        for (size_t nozzles : { size_t(1), size_t(2), size_t(4) })
+            for (size_t filaments = 1; filaments <= 4; ++filaments) {
+                std::vector<double>       values = numbered_blocks(4, 1);
+                const std::vector<double> before = values;
+                CHECK(fit_flush_matrix(values, nozzles, filaments, missing) == 4);
+                CHECK(values == before);
+            }
+        std::vector<double>       per_nozzle = numbered_blocks(3, 2);
+        const std::vector<double> before     = per_nozzle;
+        CHECK(fit_flush_matrix(per_nozzle, 2, 3, missing) == 3);
+        CHECK(fit_flush_matrix(per_nozzle, 2, 2, missing) == 3);
+        CHECK(per_nozzle == before);
+        // Not a square: read as floor(sqrt(10)) = 3 rows, enough for three filaments.
+        std::vector<double> odd(10, 7.);
+        CHECK(fit_flush_matrix(odd, 1, 3, missing) == 3);
+        CHECK(odd == std::vector<double>(10, 7.));
+    }
+    SECTION("one table for every nozzle")
+    {
+        for (size_t nozzles : { size_t(1), size_t(2), size_t(4) }) {
+            std::vector<double> values = { 0, 111, 222, 0 };
+            CHECK(fit_flush_matrix(values, nozzles, 3, missing) == 2);
+            CHECK(values == std::vector<double>{ 0, 111, 502, 222, 0, 512, 520, 521, 0 });
+        }
+        std::vector<double> one = { 0 };
+        CHECK(fit_flush_matrix(one, 1, 2, missing) == 1);
+        CHECK(one == std::vector<double>{ 0, 501, 510, 0 });
+        std::vector<double> none;
+        CHECK(fit_flush_matrix(none, 2, 2, missing) == 0);
+        CHECK(none == std::vector<double>{ 0, 501, 510, 0 });
+    }
+    SECTION("one table per nozzle")
+    {
+        std::vector<double> values = { 0, 111, 222, 0, 0, 133, 144, 0 };
+        CHECK(fit_flush_matrix(values, 2, 3, missing) == 2);
+        CHECK(values == std::vector<double>{ 0, 111, 502, 222, 0, 512, 520, 521, 0, 0, 133, 502, 144, 0, 512, 520, 521, 0 });
+        const FlushMatrixLayout layout = flush_matrix_layout(values.size(), 2);
+        CHECK(layout.per_nozzle());
+        CHECK(layout.filaments == 3);
+
+        std::vector<double> one_filament = { 0, 0 };
+        CHECK(fit_flush_matrix(one_filament, 2, 2, missing) == 1);
+        CHECK(one_filament == std::vector<double>{ 0, 501, 510, 0, 0, 501, 510, 0 });
+    }
+}
+
+TEST_CASE("complete_flush_volumes gives the missing pairs the GUI's volumes", "[FlushMatrix][ShortFlushTable]")
+{
+    DynamicPrintConfig config;
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats{ 0.4 });
+    config.set_key_value("filament_diameter", new ConfigOptionFloats{ 1.75, 1.75, 1.75 });
+    config.set_key_value("filament_colour", new ConfigOptionStrings{ "#FF0000", "#00FF00", "#0000FF" });
+    config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats{ 0, 111, 222, 0 });
+    const auto matrix = [&config]() { return config.option<ConfigOptionFloats>("flush_volumes_matrix")->values; };
+
+    SECTION("the default volume, 140 + 140")
+    {
+        const FlushVolumesCompletion result = complete_flush_volumes(config);
+        CHECK(result.completed());
+        CHECK(result.covered == 2);
+        CHECK(result.filaments == 3);
+        CHECK(result.by_default == 4);
+        CHECK(result.by_colour == 0);
+        CHECK(matrix() == std::vector<double>{ 0, 111, 280, 222, 0, 280, 280, 280, 0 });
+        CHECK_FALSE(complete_flush_volumes(config).completed()); // done once
+    }
+    SECTION("the project's own unload and load volumes; a missing filament's are the first one's")
+    {
+        config.set_key_value("flush_volumes_vector", new ConfigOptionFloats{ 10, 20, 30, 40 });
+        complete_flush_volumes(config);
+        CHECK(matrix() == std::vector<double>{ 0, 111, 10 + 20, 222, 0, 30 + 20, 10 + 20, 10 + 40, 0 });
+    }
+    SECTION("by colour where that is known")
+    {
+        const FlushVolumesCompletion result = complete_flush_volumes(config, [](size_t from, size_t to) -> std::optional<double> {
+            return to == 2 ? std::optional<double>(600. + from) : std::nullopt;
+        });
+        CHECK(result.by_colour == 2);
+        CHECK(result.by_default == 2);
+        CHECK(matrix() == std::vector<double>{ 0, 111, 600, 222, 0, 601, 280, 280, 0 });
+    }
+    SECTION("a table per nozzle counts each pair once")
+    {
+        config.set_key_value("nozzle_diameter", new ConfigOptionFloats{ 0.4, 0.4 });
+        config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats{ 0, 111, 222, 0, 0, 133, 144, 0 });
+        const FlushVolumesCompletion result = complete_flush_volumes(config);
+        CHECK(result.by_default == 4);
+        CHECK(matrix() == std::vector<double>{ 0, 111, 280, 222, 0, 280, 280, 280, 0, 0, 133, 280, 144, 0, 280, 280, 280, 0 });
+    }
+    SECTION("a table that is long enough, or none with up to four filaments, is not touched")
+    {
+        const std::vector<double> values = numbered_blocks(4, 1);
+        config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats(values));
+        CHECK_FALSE(complete_flush_volumes(config).completed());
+        CHECK(matrix() == values);
+        config.erase("flush_volumes_matrix");
+        CHECK_FALSE(complete_flush_volumes(config).completed());
+        CHECK_FALSE(config.has("flush_volumes_matrix"));
+    }
+    SECTION("no table with five filaments: the 4 x 4 default is completed")
+    {
+        config.erase("flush_volumes_matrix");
+        config.set_key_value("filament_diameter", new ConfigOptionFloats{ 1.75, 1.75, 1.75, 1.75, 1.75 });
+        const FlushVolumesCompletion result = complete_flush_volumes(config);
+        CHECK(result.covered == 4);
+        CHECK(result.by_default == 8);
+        for (size_t from = 0; from < 5; ++from)
+            for (size_t to = 0; to < 5; ++to)
+                CHECK(matrix()[from * 5 + to] == (from == to ? 0. : 280.));
+    }
+}
+
+TEST_CASE("The filament order solvers accept a filament in hand past the table", "[ToolOrdering][OOB][ShortFlushTable]")
+{
+    // A layer that prints only filament 1 after one that ended with filament 3, with a table for one filament.
+    const std::vector<std::vector<float>> one_row   = { { 0.f } };
+    const std::vector<unsigned int>       only_one  = { 0 };
+    CHECK(get_extruders_order(one_row, only_one, 2u) == only_one);
+    float cost = -1.f;
+    CHECK(get_extruders_order(one_row, only_one, {}, 2u, false, &cost) == only_one);
+    CHECK(cost == 0.f);
+
+    const std::vector<std::vector<float>> two_rows = { { 0.f, 10.f }, { 12.f, 0.f } };
+    const std::vector<unsigned int>       both     = { 1, 0 };
+    CHECK(get_extruders_order(two_rows, both, 2u) == both);
+    for (bool forecast : { false, true }) {
+        cost = -1.f;
+        CHECK(get_extruders_order(two_rows, both, both, 2u, forecast, &cost) == both);
+        CHECK(cost == 0.f);
+        CHECK(get_extruders_order(two_rows, both, both, 1u, forecast, &cost).size() == 2);
+    }
+}
