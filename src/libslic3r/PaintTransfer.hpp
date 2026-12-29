@@ -85,6 +85,9 @@ struct Options
     // > 0: the smallest edge (target mesh coords) a target facet is split down to along a border;
     // 0 keeps the default (0.005 mm).
     float edge_limit = 0.f;
+    // Halve long thin facets of the target across, see TriangleSelector::resample_facets(). For a mesh fresh out of a boolean, which is
+    // full of them.
+    bool  halve_long = false;
 };
 
 // The sources prepared once (search trees, painting loaded) for several targets, as when one

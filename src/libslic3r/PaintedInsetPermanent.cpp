@@ -840,6 +840,10 @@ std::vector<std::string> paint_lost(const ModelVolume &volume)
     return out;
 }
 
+// How finely the border of a painting is followed on a new mesh, in the coordinates of a part: 0.02 mm on the plate. The brushes paint
+// in steps of 0.05 mm; finer ones only make the slicer slow.
+float border_step(const Transform3d &trafo) { return float(0.02 / std::max(1e-6, trafo.linear().colwise().norm().maxCoeff())); }
+
 // The part, one closed solid. None if it is not closed.
 std::optional<Manifold> part_solid(const indexed_triangle_set &its, const Cancel &cancel)
 {
@@ -1210,9 +1214,14 @@ void apply_permanent(ModelObject &object, const Permanent &result)
             // The colours come from the airbrush then, which has put them back already.
             if (volume.airbrush_field)
                 layers &= ~unsigned(PaintTransfer::LAYER_COLOUR);
-            if (PaintTransfer::has_painting(was))
-                PaintTransfer::transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, true } }, volume,
-                                        volume.get_matrix(), filament, layers);
+            if (PaintTransfer::has_painting(was)) {
+                PaintTransfer::Transfer transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, true } });
+                PaintTransfer::Options  how;
+                how.edge_limit = border_step((object.instances.empty() ? Transform3d::Identity() : object.instances.front()->get_matrix()) * was.get_matrix());
+                how.halve_long = true;
+                transfer.set_options(how);
+                transfer.to(volume, volume.get_matrix(), filament, nullptr, layers);
+            }
         }
         if (part.made)
             volume.inset_facets.reset();
