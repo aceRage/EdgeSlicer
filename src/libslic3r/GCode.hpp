@@ -678,12 +678,16 @@ private:
     using ConstExtrusionEntitiesPtr = std::vector<const ExtrusionEntity*>;
     // Orca: pass the complete collection of region perimeters to the extrude loop to check whether the wipe before external loop
     // should be executed
-    std::string     extrude_entity(const ExtrusionEntity &entity, std::string description = "", double speed = -1.,
+    // wall_order: where a wall stands in the print order, for its staggered seam. Only extrude_perimeters() knows it; the
+    // others pass an empty one, which staggers without looking at the order.
+    std::string     extrude_entity(const ExtrusionEntity &entity, std::string description, double speed,
+                                   const SeamPlacer::WallOrder& wall_order,
                                    const ConstExtrusionEntitiesPtr& region_perimeters = {},
                                    const WipeInwardSupport* wipe_support = nullptr);
     // Orca: pass the complete collection of region perimeters to the extrude loop to check whether the wipe before external loop
     // should be executed, and which of them the loop is (loop_in_region), so that it is not taken for its own neighbour
-    std::string     extrude_loop(ExtrusionLoop loop, std::string description, double speed = -1.,
+    std::string     extrude_loop(ExtrusionLoop loop, std::string description, double speed,
+                                 const SeamPlacer::WallOrder& wall_order,
                                  const ConstExtrusionEntitiesPtr& region_perimeters = {},
                                  const Point* start_point = nullptr, const WipeInwardSupport* wipe_support = nullptr,
                                  const ExtrusionEntity* loop_in_region = nullptr);

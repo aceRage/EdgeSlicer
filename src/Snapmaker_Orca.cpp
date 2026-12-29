@@ -4045,7 +4045,11 @@ int CLI::run(int argc, char **argv)
     // the colours before it would pull dual-nozzle slices into that branch. Leaving the branch alone
     // keeps the 4x4 PrintConfig default; with another filament count prepare_flush_matrices reads
     // it as the G-code writer does, one 4x4 square whose first filaments x filaments entries every
-    // nozzle uses.
+    // nozzle uses. A matrix for fewer filaments than the project has is completed further down
+    // (complete_flush_volumes); the padded colours are not real ones, so it does not compute from them.
+    size_t known_filament_colors = 0;
+    if (const ConfigOptionStrings *filament_colors_option = m_print_config.option<ConfigOptionStrings>("filament_colour"))
+        known_filament_colors = filament_colors_option->values.size();
     if (filament_count > 0) {
         ConfigOptionStrings *filament_colors_option = m_print_config.option<ConfigOptionStrings>("filament_colour", true);
         std::vector<std::string> &filament_colors = filament_colors_option->values;
@@ -4310,6 +4314,15 @@ int CLI::run(int argc, char **argv)
         cli_mixed_num_physical = filament_count > 0 ? size_t(filament_count) : physical_colors.size();
         populate_cli_mixed_filament_manager(cli_mixed_filament_mgr, m_print_config, nullptr, physical_colors,
                                             cli_mixed_num_physical);
+
+        // The GUI makes the flushing volume table fit the filaments when it loads a project; here a table for fewer
+        // filaments is completed the same way, or the slice reads past its end at a filament change.
+        const FlushVolumesCompletion completion = complete_flush_volumes(
+            m_print_config, flush_volumes_by_colour(m_print_config, Slic3r::GUI::get_min_flush_volumes(m_print_config), known_filament_colors));
+        if (completion.completed())
+            boost::nowide::cout << "flushing volumes: the table covers " << completion.covered << " of " << completion.filaments
+                                << " filaments; completed " << completion.by_colour << " filament pairs by their colours and "
+                                << completion.by_default << " with the default volume" << std::endl;
 
         if (ConfigOptionFloats *flush_opt = m_print_config.option<ConfigOptionFloats>("flush_volumes_matrix")) {
             // One N x N matrix, or one per nozzle (Bambu Studio's 2 x N x N on an H2D / H2C): each block is

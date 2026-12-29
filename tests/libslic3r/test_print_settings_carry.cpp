@@ -983,3 +983,52 @@ TEST_CASE("A project with acceleration near overhangs keeps it when opened and o
     check_ramp(bundle->prints.get_edited_preset().config, value);
     check_ramp(bundle->full_config_secure(), value);
 }
+
+// Orca #18556: the stock presets hold a 100% overhang speed that was dropped on load until the setting was ported.
+TEST_CASE("Stock processes load their 100% overhang speed", "[Preset][Bundle][orca18556]")
+{
+    struct Stock { const char *vendor; const char *process; double value; };
+    std::map<std::string, std::unique_ptr<PresetBundle>> bundles;
+    for (const Stock &stock : { Stock{ "BBL", "0.20mm Standard @BBL X1C", 50. },        // a scalar
+                                Stock{ "BBL", "0.20mm Standard @BBL H2D", 10. },        // one value per nozzle and flow variant
+                                Stock{ "Anycubic", "0.20mm High Quality @Anycubic Kobra 4 0.4 nozzle", 10. },
+                                Stock{ "Creality", "0.20mm Standard @Creality K2 0.4 nozzle", 25. },
+                                Stock{ "Z-Bolt", "0.20mm Standard @Z-Bolt S800", 50. },
+                                Stock{ "Snapmaker", "0.20mm Standard @Snapmaker U1 (0.4 nozzle)", 50. },
+                                Stock{ "Creality", "0.08mm HueForge @Creality K2 0.4 nozzle", 0. } }) { // holds none
+        INFO(stock.process);
+        std::unique_ptr<PresetBundle> &bundle = bundles[stock.vendor];
+        if (!bundle)
+            bundle = vendor_bundle(stock.vendor);
+        const Preset *preset = bundle->prints.find_preset(stock.process, false);
+        REQUIRE(preset != nullptr);
+        const auto *speed = preset->config.option<ConfigOptionFloatsOrPercents>("overhang_totally_speed");
+        const auto *other = preset->config.option<ConfigOptionFloatsOrPercents>("overhang_4_4_speed");
+        REQUIRE(speed != nullptr);
+        REQUIRE(other != nullptr);
+        CHECK(speed->values.size() == other->values.size());
+        for (const FloatOrPercent &value : speed->values)
+            CHECK(value == FloatOrPercent{ stock.value, false });
+    }
+}
+
+TEST_CASE("A project saved without the 100% overhang speed takes its preset's", "[Preset][ProjectPreset][orca18556]")
+{
+    DynamicPrintConfig project;
+    {
+        auto bbl = vendor_bundle("BBL");
+        select_printer(*bbl, "Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C");
+        project = bbl->full_config_secure();
+    }
+    project.erase("overhang_totally_speed");
+    auto                       bundle    = vendor_bundle("BBL");
+    const t_config_option_keys file_keys = project.keys();
+    DynamicPrintConfig         config;
+    config.apply(FullPrintConfig::defaults());
+    config += std::move(project);
+    bundle->load_config_model("no_totally_speed.3mf", std::move(config), Semver(), &file_keys);
+    const Preset &edited = bundle->prints.get_edited_preset();
+    REQUIRE(edited.name == "0.20mm Standard @BBL X1C");
+    CHECK(edited.config.option<ConfigOptionFloatsOrPercents>("overhang_totally_speed")->values.front() == FloatOrPercent{ 50., false });
+    CHECK_FALSE(bundle->prints.current_is_dirty());
+}

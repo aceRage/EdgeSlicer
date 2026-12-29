@@ -8005,20 +8005,27 @@ static std::unique_ptr<ExtrusionEntityCollection> clip_extrusion_collection_for_
 
     ExtrusionEntityCollection flattened = source.flatten(false);
     for (const ExtrusionEntity* entity : flattened.entities) {
+        // The pieces are extruded one by one, so what makes an overhang a curve is looked at before it is cut.
         if (const auto* path = dynamic_cast<const ExtrusionPath*>(entity)) {
+            ExtrusionPaths marked{ *path };
+            mark_fully_overhanging_curves(marked, false);
             std::vector<ExtrusionPath> clipped_paths;
-            append_clipped_path(*path, include_masks, exclude_masks, flow_height_override, clipped_paths, flow_reference_height);
+            append_clipped_path(marked.front(), include_masks, exclude_masks, flow_height_override, clipped_paths, flow_reference_height);
             append_clipped_paths(std::move(clipped_paths), *out);
         } else if (const auto* multipath = dynamic_cast<const ExtrusionMultiPath*>(entity)) {
+            ExtrusionPaths marked = multipath->paths;
+            mark_fully_overhanging_curves(marked, false);
             std::vector<ExtrusionPath> clipped_paths;
-            for (const ExtrusionPath& path : multipath->paths)
+            for (const ExtrusionPath& path : marked)
                 append_clipped_path(path, include_masks, exclude_masks, flow_height_override, clipped_paths, flow_reference_height);
             append_clipped_paths(std::move(clipped_paths), *out);
         } else if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(entity)) {
-            ExtrusionLoop seam_loop = *loop;
+            ExtrusionLoop marked = *loop;
+            mark_fully_overhanging_curves(marked.paths, true);
+            ExtrusionLoop seam_loop = marked;
             Point         seam_anchor = loop->first_point();
             const bool    seam_ready =
-                seam_placer != nullptr && (*seam_placer)(*loop, seam_loop, seam_anchor);
+                seam_placer != nullptr && (*seam_placer)(marked, seam_loop, seam_anchor);
             std::vector<ExtrusionPath> clipped_paths;
             for (const ExtrusionPath& path : seam_loop.paths)
                 append_clipped_path(path, include_masks, exclude_masks, flow_height_override, clipped_paths, flow_reference_height);
@@ -8377,15 +8384,17 @@ static bool split_extrusion_collection_for_pointillism_paths(
             }
         };
 
-        if (const auto* path = dynamic_cast<const ExtrusionPath*>(entity)) {
-            split_one_path(*path);
-        } else if (const auto* multipath = dynamic_cast<const ExtrusionMultiPath*>(entity)) {
-            for (const ExtrusionPath& path : multipath->paths)
-                split_one_path(path);
-        } else if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(entity)) {
-            for (const ExtrusionPath& path : loop->paths)
-                split_one_path(path);
-        }
+        // The pieces are extruded one by one, so what makes an overhang a curve is looked at before it is cut.
+        ExtrusionPaths marked;
+        if (const auto* path = dynamic_cast<const ExtrusionPath*>(entity))
+            marked.push_back(*path);
+        else if (const auto* multipath = dynamic_cast<const ExtrusionMultiPath*>(entity))
+            marked = multipath->paths;
+        else if (const auto* loop = dynamic_cast<const ExtrusionLoop*>(entity))
+            marked = loop->paths;
+        mark_fully_overhanging_curves(marked, dynamic_cast<const ExtrusionLoop*>(entity) != nullptr);
+        for (const ExtrusionPath& path : marked)
+            split_one_path(path);
     }
 
     for (const std::unique_ptr<ExtrusionEntityCollection>& bucket : out_by_extruder) {
@@ -8814,9 +8823,9 @@ std::string GCode::generate_skirt(const Print&                     print,
             if (first_layer && i == loops.first) {
                 // set skirt start point location
                 const Point desired_start_point = Skirt::find_start_point(loop, skirt_start_angle);
-                gcode += this->extrude_loop(loop, "skirt", this->process_flow_value(m_config.support_speed), {}, &desired_start_point);
+                gcode += this->extrude_loop(loop, "skirt", this->process_flow_value(m_config.support_speed), SeamPlacer::WallOrder{}, {}, &desired_start_point);
             } else
-                gcode += this->extrude_loop(loop, "skirt", this->process_flow_value(m_config.support_speed));
+                gcode += this->extrude_loop(loop, "skirt", this->process_flow_value(m_config.support_speed), SeamPlacer::WallOrder{});
 
             // If we only want a single wall on non-first layers, break now
             if (!first_layer && print.m_config.single_loop_draft_shield) {
@@ -8954,7 +8963,7 @@ std::string GCode::generate_object_brim(const Print &print, const PrintObject &o
         m_avoid_crossing_perimeters.use_external_mp();
         for (const ExtrusionEntity* ee : brim.entities)
             if (ee != nullptr)
-                gcode += this->extrude_entity(*ee, "brim", this->process_flow_value(m_config.support_speed));
+                gcode += this->extrude_entity(*ee, "brim", this->process_flow_value(m_config.support_speed), SeamPlacer::WallOrder{});
         m_avoid_crossing_perimeters.use_external_mp(false);
         m_avoid_crossing_perimeters.disable_once();
         for (const ObjectInstanceID& instance : instances)
@@ -10020,7 +10029,8 @@ LayerResult GCode::process_layer(const Print& print,
 
                     const Point seam_reference = this->last_pos_defined() ? this->last_pos() : seam_loop.first_point();
                     float       seam_overhang  = std::numeric_limits<float>::lowest();
-                    m_seam_placer.place_seam(&layer, seam_loop, seam_reference, seam_overhang);
+                    // The loop is about to be cut into paths, so its place in the print order is not known here.
+                    m_seam_placer.place_seam(&layer, seam_loop, seam_reference, seam_overhang, SeamPlacer::WallOrder{});
                     seam_anchor = seam_loop.first_point();
                     return true;
                 };
@@ -11308,7 +11318,7 @@ LayerResult GCode::process_layer(const Print& print,
                 this->set_origin(0., 0.);
                 m_avoid_crossing_perimeters.use_external_mp();
                 for (const ExtrusionEntity* ee : brim.entities)
-                    gcode += this->extrude_entity(*ee, "brim", this->process_flow_value(m_config.support_speed));
+                    gcode += this->extrude_entity(*ee, "brim", this->process_flow_value(m_config.support_speed), SeamPlacer::WallOrder{});
                 m_avoid_crossing_perimeters.use_external_mp(false);
                 m_avoid_crossing_perimeters.disable_once();
             }
@@ -12865,11 +12875,15 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
 }
 
 std::string GCode::extrude_loop(
-    ExtrusionLoop loop, std::string description, double speed, const ConstExtrusionEntitiesPtr& region_perimeters, const Point* start_point,
-    const WipeInwardSupport* wipe_support, const ExtrusionEntity* loop_in_region)
+    ExtrusionLoop loop, std::string description, double speed, const SeamPlacer::WallOrder& wall_order,
+    const ConstExtrusionEntitiesPtr& region_perimeters, const Point* start_point, const WipeInwardSupport* wipe_support,
+    const ExtrusionEntity* loop_in_region)
 {
     // get a copy; don't modify the orientation of the original loop object otherwise
     // next copies (if any) would not detect the correct orientation
+
+    // Orca #18556: before the seam splits the loop, as it can cut an overhang into two straight halves.
+    mark_fully_overhanging_curves(loop.paths, true);
 
     bool is_hole = (loop.loop_role() & elrHole) == elrHole;
 
@@ -12887,7 +12901,7 @@ std::string GCode::extrude_loop(
     float seam_overhang = std::numeric_limits<float>::lowest();
     if (!m_config.spiral_mode && description == "perimeter") {
         assert(m_layer != nullptr);
-        m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang);
+        m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang, wall_order);
     } else
         loop.split_at(last_pos, false);
 
@@ -13250,6 +13264,7 @@ std::string GCode::extrude_multi_path(ExtrusionMultiPath multipath, std::string 
         m_multi_flow_segment_path_average_mm3_per_mm = weighted_sum_mm3_per_mm / total_multipath_length;
     // Orca: end of multipath average mm3_per_mm value calculation
 
+    mark_fully_overhanging_curves(multipath.paths, false);
     std::vector<const ExtrusionPath *> wall;
     for (const ExtrusionPath &path : multipath.paths)
         wall.push_back(&path);
@@ -13274,6 +13289,7 @@ std::string GCode::extrude_multi_path(ExtrusionMultiPath multipath, std::string 
 std::string GCode::extrude_entity(const ExtrusionEntity&            entity,
                                   std::string                       description,
                                   double                            speed,
+                                  const SeamPlacer::WallOrder&      wall_order,
                                   const ConstExtrusionEntitiesPtr&  region_perimeters,
                                   const WipeInwardSupport*          wipe_support)
 {
@@ -13282,7 +13298,7 @@ std::string GCode::extrude_entity(const ExtrusionEntity&            entity,
     else if (const ExtrusionMultiPath* multipath = dynamic_cast<const ExtrusionMultiPath*>(&entity))
         return this->extrude_multi_path(*multipath, description, speed);
     else if (const ExtrusionLoop* loop = dynamic_cast<const ExtrusionLoop*>(&entity))
-        return this->extrude_loop(*loop, description, speed, region_perimeters, nullptr, wipe_support, &entity);
+        return this->extrude_loop(*loop, description, speed, wall_order, region_perimeters, nullptr, wipe_support, &entity);
     else
         throw Slic3r::InvalidArgument("Invalid argument supplied to extrude()");
     return "";
@@ -13294,6 +13310,11 @@ std::string GCode::extrude_path(ExtrusionPath path, std::string description, dou
     m_multi_flow_segment_path_pa_set             = false;
     m_multi_flow_segment_path_average_mm3_per_mm = 0;
     //    description += ExtrusionEntity::role_to_string(path.role());
+    if (path.role() == erOverhangPerimeter) {
+        ExtrusionPaths marked{ path };
+        mark_fully_overhanging_curves(marked, false);
+        path.overhang_degree = marked.front().overhang_degree;
+    }
     const std::vector<OverhangRampPath> ramp = this->plan_overhang_ramp({ &path }, { speed }, false);
     std::string gcode = this->_extrude(path, description, speed, ramp.empty() ? nullptr : ramp.data());
     if (m_wipe.enable) {
@@ -13321,6 +13342,7 @@ std::string GCode::extrude_perimeters(const Print&                              
                                       bool                                                 is_infill_first,
                                       bool                                                 unsupported_loops_only)
 {
+    SeamPlacer::PlacedOuterWalls placed_outer_walls;
     std::string gcode;
     for (const ObjectByExtruder::Island::Region& region : by_region)
         if (!region.perimeters.empty()) {
@@ -13356,10 +13378,8 @@ std::string GCode::extrude_perimeters(const Print&                              
                 wipe_support->inner_lines_complete = true;
             }
 
-            auto extrude_one = [&](const ExtrusionEntity *ee) {
-                if (defer_unsupported && waits_for_infill(ee) != unsupported_loops_only)
-                    return;
-                gcode += this->extrude_entity(*ee, "perimeter", -1., region.perimeters,
+            auto extrude_one = [&](const ExtrusionEntity *ee, const SeamPlacer::WallOrder &wall_order) {
+                gcode += this->extrude_entity(*ee, "perimeter", -1., wall_order, region.perimeters,
                                              wipe_support ? &*wipe_support : nullptr);
                 if (wipe_support)
                     wipe_support->append(*ee);
@@ -13391,8 +13411,16 @@ std::string GCode::extrude_perimeters(const Print&                              
                 }
                 printed[best]    = 1;
                 const size_t end = best + 1 < group_starts.size() ? group_starts[best + 1] : region.perimeters.size();
+                // The walls of the group this pass prints, in their order.
+                ConstExtrusionEntitiesPtr run;
                 for (size_t i = group_starts[best]; i < end; ++i)
-                    extrude_one(region.perimeters[i]);
+                    if (!defer_unsupported || waits_for_infill(region.perimeters[i]) == unsupported_loops_only)
+                        run.push_back(region.perimeters[i]);
+                std::vector<SeamPlacer::WallOrder> wall_orders(run.size());
+                if (!run.empty() && !m_config.spiral_mode)
+                    wall_orders = m_seam_placer.wall_orders(m_layer, run, placed_outer_walls);
+                for (size_t i = 0; i < run.size(); ++i)
+                    extrude_one(run[i], wall_orders[i]);
             }
         }
     return gcode;
@@ -13441,14 +13469,14 @@ std::string GCode::extrude_infill(const Print& print, const std::vector<ObjectBy
                         if (!chained.no_sort)
                             chain_and_reorder_extrusion_entities(chained.entities, &m_last_pos);
                         for (ExtrusionEntity* ee : chained.entities) {
-                            gcode += this->extrude_entity(*ee, extrusion_name, waves ? wave_speed(*ee) : -1.);
+                            gcode += this->extrude_entity(*ee, extrusion_name, waves ? wave_speed(*ee) : -1., SeamPlacer::WallOrder{});
                             // Orca: a wipe would drag the nozzle back along a soft line that hangs in the air, after each line of a
                             // bridge printed in a fixed order.
                             if (ee->role() == erBridgeInfill && ! ee->can_reverse())
                                 m_wipe.reset_path();
                         }
                     } else
-                        gcode += this->extrude_entity(*fill, extrusion_name);
+                        gcode += this->extrude_entity(*fill, extrusion_name, -1., SeamPlacer::WallOrder{});
                 }
             }
         }
@@ -13521,7 +13549,7 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
             else if (multipath) {
                 gcode += this->extrude_multi_path(*multipath, label, speed_for_path(multipath->length(), role));
             } else if (loop) {
-                gcode += this->extrude_loop(*loop, label, speed_for_path(loop->length(), role));
+                gcode += this->extrude_loop(*loop, label, speed_for_path(loop->length(), role), SeamPlacer::WallOrder{});
             } else if (collection) {
                 gcode += extrude_support(*collection, support_extrusion_role);
             } else {
@@ -14240,6 +14268,64 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
         const auto &wall_speed = path.role() == erPerimeter ? m_config.inner_wall_speed : m_config.outer_wall_speed;
         cap_scarf_joint_speed(circle_wall ? m_circle_compensation_speed : this->process_flow_value(wall_speed));
     }
+    // Orca #12688 / BBS: with adaptive volumetric speed on, the cap is also limited by the fit of this
+    // path's layer height and line width. Off (every stock preset): the cached value, unchanged.
+    // Object filament overrides PR 2: the object's flow cap replaces the filament's (it may be higher or lower, D10);
+    // the adaptive fit still caps it.
+    const ObjectFilamentOverrideValues *obj_override = m_obj_filament_overrides.active_values();
+    const double filament_max_volumetric_speed = m_filament_flow.adaptive_max_volumetric_speed(
+        m_writer.extruder()->id(),
+        obj_override != nullptr && obj_override->max_volumetric_speed ?
+            *obj_override->max_volumetric_speed :
+            m_filament_flow.max_volumetric_speed_for(m_config, m_writer.extruder()->id()),
+        path.height, path.width);
+    // Edge: the printing filament's own speed limit in mm/s, 0 = none (the default). Applied last, wherever a speed is
+    // settled or raised below.
+    const double filament_max_print_speed = m_filament_flow.max_print_speed_for(m_config, m_writer.extruder()->id());
+    const auto   cap_print_speed          = [filament_max_print_speed](double mm_s) {
+        return filament_max_print_speed > 0. ? std::min(mm_s, filament_max_print_speed) : mm_s;
+    };
+    // The speed the overhang speeds in % refer to: the wall speed, limited by the flow, the filament's speed limit and
+    // the scarf seam.
+    const auto overhang_ref_speed = [&]() {
+        double ref_speed = this->process_flow_value(is_external_perimeter(path.role()) ? m_config.outer_wall_speed : m_config.inner_wall_speed);
+        if (ref_speed == 0)
+            ref_speed = filament_max_volumetric_speed / _mm3_per_mm;
+        if (filament_max_volumetric_speed > 0)
+            ref_speed = std::min(ref_speed, filament_max_volumetric_speed / _mm3_per_mm);
+        ref_speed = cap_print_speed(ref_speed);
+        if (sloped) {
+            // As above: a scarf_joint_speed of 0 is the wall's own speed, not a reference speed of 0.
+            const double scarf = m_config.scarf_joint_speed.get_abs_value(ref_speed);
+            if (scarf > 0.)
+                ref_speed = std::min(ref_speed, scarf);
+        }
+        return ref_speed;
+    };
+    // An overhang speed of the process in mm/s.
+    const auto overhang_speed_abs = [this](const ConfigOptionFloatsOrPercents &opt, double ref_speed) {
+        const FloatOrPercent fop = this->process_flow_value(opt);
+        return fop.percent ? fop.value * 0.01 * ref_speed : fop.value;
+    };
+    const bool overhang_speed_on = overhang_slowdown_enabled(overhang_override, this->process_flow_value(m_config.enable_overhang_speed));
+    const bool slowdown_curled   = this->process_flow_value(m_config.slowdown_for_curled_perimeters);
+    // Orca #18556, overhang_totally_speed: a fully overhanging wall that is not a straight line prints at this speed
+    // instead of the bridge speed, because nothing holds it up and it curls at bridge speed. A straight one is the edge
+    // of a bridge and keeps the bridge speed. 0 leaves both at the speed they get without this setting.
+    // Edge: with the filament's overhang override on, the process slowdown has to be on as well for the process's speed.
+    bool use_overhang_totally_speed = false;
+    if (speed == -1 && path.role() == erOverhangPerimeter && path.overhang_degree == FULLY_OVERHANGING_CURVE && overhang_speed_on &&
+        this->process_flow_value(m_config.enable_overhang_speed)) {
+        const double ref_speed     = overhang_ref_speed();
+        const double totally_speed = overhang_curve_speed(
+            overhang_override, overhang_speed_abs(m_config.overhang_totally_speed, ref_speed), ref_speed, slowdown_curled,
+            overhang_bucket_speed(overhang_override, 3, overhang_speed_abs(m_config.overhang_4_4_speed, ref_speed)));
+        if (totally_speed > 0.) {
+            speed                      = totally_speed;
+            speed_setting              = "overhang_totally_speed";
+            use_overhang_totally_speed = true;
+        }
+    }
     if (speed == -1) {
         if (circle_wall) {
             speed_setting = "circle_compensation_speed";
@@ -14328,26 +14414,9 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
     // bridge it is ~162 mm/s where the profile asks for 45, so a mistyped or misresolved setting
     // silently prints ~3.6x too fast. Report it here, with the setting name, for exactly the
     // reason the writer guard reports: the user must be told WHICH value was ignored.
-    // Orca #12688 / BBS: with adaptive volumetric speed on, the cap is also limited by the fit of this
-    // path's layer height and line width. Off (every stock preset): the cached value, unchanged.
-    // Object filament overrides PR 2: the object's flow cap replaces the filament's (it may be higher or lower, D10);
-    // the adaptive fit still caps it.
-    const ObjectFilamentOverrideValues *obj_override = m_obj_filament_overrides.active_values();
-    const double filament_max_volumetric_speed = m_filament_flow.adaptive_max_volumetric_speed(
-        m_writer.extruder()->id(),
-        obj_override != nullptr && obj_override->max_volumetric_speed ?
-            *obj_override->max_volumetric_speed :
-            m_filament_flow.max_volumetric_speed_for(m_config, m_writer.extruder()->id()),
-        path.height, path.width);
     const bool speed_was_invalid = !(speed >= 1e-6);
     if (speed_was_invalid)
         speed = filament_max_volumetric_speed / _mm3_per_mm;
-    // Edge: the printing filament's own speed limit in mm/s, 0 = none (the default). Applied last, wherever a speed is
-    // settled or raised below.
-    const double filament_max_print_speed = m_filament_flow.max_print_speed_for(m_config, m_writer.extruder()->id());
-    const auto   cap_print_speed          = [filament_max_print_speed](double mm_s) {
-        return filament_max_print_speed > 0. ? std::min(mm_s, filament_max_print_speed) : mm_s;
-    };
     const auto _layer = layer_id();
     if (this->first_layer_path(path) || this->object_layer_over_raft()) {
         // BBS: for solid infill of initial layer, speed can be higher as long as
@@ -14507,27 +14576,12 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
     //
     // Orca #14788: the overhang fan needs the overhang measured too, so walls and bridges are measured
     // when either the overhang slowdown or the overhang fan is on.
-    const bool overhang_speed_on       = overhang_slowdown_enabled(overhang_override, this->process_flow_value(m_config.enable_overhang_speed));
     const bool overhang_fan_on         = EXTRUDER_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers;
     const bool need_overhang_detection = overhang_speed_on || overhang_fan_on;
     if (need_overhang_detection && !this->first_layer_path(path) && !this->object_layer_over_raft() &&
         path.role() != erOverSupportPerimeter &&
         (is_bridge(path.role()) || is_perimeter(path.role()))) {
-        bool   is_external = is_external_perimeter(path.role());
-        double ref_speed   = is_external ? this->process_flow_value(m_config.outer_wall_speed) : this->process_flow_value(m_config.inner_wall_speed);
-        if (ref_speed == 0)
-            ref_speed = filament_max_volumetric_speed / _mm3_per_mm;
-
-        if (filament_max_volumetric_speed > 0) {
-            ref_speed = std::min(ref_speed, filament_max_volumetric_speed / _mm3_per_mm);
-        }
-        ref_speed = cap_print_speed(ref_speed);
-        if (sloped) {
-            // As above: a scarf_joint_speed of 0 is the wall's own speed, not a reference speed of 0.
-            const double scarf = m_config.scarf_joint_speed.get_abs_value(ref_speed);
-            if (scarf > 0.)
-                ref_speed = std::min(ref_speed, scarf);
-        }
+        const double ref_speed = overhang_ref_speed();
 
         ConfigOptionPercents overhang_overlap_levels({90, 75, 50, 25, 13, 0});
 
@@ -14538,16 +14592,11 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
             path.role() != erOverhangPerimeter)
             fan_overlap_threshold = overhang_fan_overlap_threshold(this->object_overhang_fan_threshold(EXTRUDER_CONFIG(overhang_fan_threshold)));
 
-        auto oh1_fop = this->process_flow_value(m_config.overhang_1_4_speed);
-        auto oh2_fop = this->process_flow_value(m_config.overhang_2_4_speed);
-        auto oh3_fop = this->process_flow_value(m_config.overhang_3_4_speed);
-        auto oh4_fop = this->process_flow_value(m_config.overhang_4_4_speed);
         // A filament override gives its buckets in mm/s (Bambu's type); 0 keeps the wall speed, as here.
-        double oh1_abs = overhang_bucket_speed(overhang_override, 0, oh1_fop.percent ? (oh1_fop.value * 0.01 * ref_speed) : oh1_fop.value);
-        double oh2_abs = overhang_bucket_speed(overhang_override, 1, oh2_fop.percent ? (oh2_fop.value * 0.01 * ref_speed) : oh2_fop.value);
-        double oh3_abs = overhang_bucket_speed(overhang_override, 2, oh3_fop.percent ? (oh3_fop.value * 0.01 * ref_speed) : oh3_fop.value);
-        double oh4_abs = overhang_bucket_speed(overhang_override, 3, oh4_fop.percent ? (oh4_fop.value * 0.01 * ref_speed) : oh4_fop.value);
-        const bool slowdown_curled = this->process_flow_value(m_config.slowdown_for_curled_perimeters);
+        double oh1_abs = overhang_bucket_speed(overhang_override, 0, overhang_speed_abs(m_config.overhang_1_4_speed, ref_speed));
+        double oh2_abs = overhang_bucket_speed(overhang_override, 1, overhang_speed_abs(m_config.overhang_2_4_speed, ref_speed));
+        double oh3_abs = overhang_bucket_speed(overhang_override, 2, overhang_speed_abs(m_config.overhang_3_4_speed, ref_speed));
+        double oh4_abs = overhang_bucket_speed(overhang_override, 3, overhang_speed_abs(m_config.overhang_4_4_speed, ref_speed));
 
         // Overhang Shadow: only the inner wall (erPerimeter) behind an overhang borrows that
         // overhang's slowdown and fan. Overhang perimeters and bridge infill stay on the stock
@@ -14582,8 +14631,8 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
                                                                               ref_speed, speed, slowdown_curled, fan_overlap_threshold,
                                                                               shadow_ratio, shadow_reach);
         // Orca #14788: with the slowdown off the points only carry the overhang fan transitions, printed at the
-        // path's own speed.
-        if (!overhang_speed_on)
+        // path's own speed. A fully overhanging wall at overhang_totally_speed keeps it along its whole length.
+        if (!overhang_speed_on || use_overhang_totally_speed)
             for (ProcessedPoint &point : new_points)
                 point.speed = speed;
         // Bambu caps the overhang speeds as well (they are path speeds there, set before GCode.cpp:7847).
@@ -16564,8 +16613,10 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
         // Orca: always calculate wipe volume and hence provide correct flush_length, so that MMU devices with cutter and purge bin (e.g.
         // ERCF_v2 with a filament cutter or Filametrix can take advantage of it)
         // Orca #15289: bounds-check flush_volumes_matrix — partial/legacy configs can be shorter than filament count.
-        size_t flush_idx = size_t(previous_extruder_id) * number_of_extruders + extruder_id;
-        wipe_volume      = flush_idx < flush_matrix.size() ? flush_matrix[flush_idx] : 0.f;
+        // The table's own rows and columns are checked, not the index: past the last column it reads another pair.
+        // Print::apply() completes a table that is too short (complete_flush_volumes), so this is only a guard.
+        const bool in_table = size_t(previous_extruder_id) < number_of_extruders && size_t(extruder_id) < number_of_extruders;
+        wipe_volume         = in_table ? flush_matrix[size_t(previous_extruder_id) * number_of_extruders + extruder_id] : 0.f;
         // A project with one matrix per nozzle (Bambu Studio's 2 x N x N on an H2D / H2C) flushes by the matrix of
         // the nozzle the new filament prints from, not by one floor(sqrt) square over both.
         if (flush_matrix_layout(flush_matrix.size(), m_config.nozzle_diameter.size()).per_nozzle())

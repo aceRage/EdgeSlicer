@@ -88,9 +88,8 @@ void TabCtrl::Rescale()
 bool TabCtrl::SetFont(wxFont const& font)
 {
     StaticBox::SetFont(font);
-    bold = font.Bold();
-    for (size_t i = 0; i < btns.size(); ++i)
-        btns[i]->SetFont(i == sel ? bold : font);
+    for (Button* btn : btns)
+        btn->SetFont(font);
     return true;
 }
 
@@ -175,19 +174,6 @@ void TabCtrl::SetItemText(unsigned int item, wxString const &value)
     if (item >= btns.size()) return;
     btns[item]->SetLabel(value);
     itemsChanged();
-}
-
-bool TabCtrl::GetItemBold(unsigned int item) const
-{
-    if (item >= btns.size()) return false;
-    return btns[item]->GetFont() == bold;
-}
-
-void TabCtrl::SetItemBold(unsigned int item, bool bold)
-{
-    if (item >= btns.size()) return;
-    btns[item]->SetFont(bold ? this->bold : GetFont());
-    btns[item]->Rescale();
 }
 
 void* TabCtrl::GetItemData(unsigned int item) const

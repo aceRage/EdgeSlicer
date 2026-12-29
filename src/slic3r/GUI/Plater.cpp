@@ -1778,8 +1778,8 @@ std::vector<int> get_min_flush_volumes(const DynamicPrintConfig& full_config)
     const ConfigOptionBools* long_retractions_when_cut_opt = full_config.option<ConfigOptionBools>("long_retractions_when_cut");
     bool machine_activated = false;
     if (long_retractions_when_cut_opt) {
-        machine_activated = long_retractions_when_cut_opt->values[0] == 1;
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get long_retractions_when_cut from config, value=%1%, activated=%2%")%long_retractions_when_cut_opt->values[0] %machine_activated;
+        machine_activated = !long_retractions_when_cut_opt->values.empty() && long_retractions_when_cut_opt->values[0] == 1;
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get long_retractions_when_cut from config, value=%1%, activated=%2%")%long_retractions_when_cut_opt->serialize() %machine_activated;
     }
 
     size_t filament_size = full_config.option<ConfigOptionFloats>("filament_diameter")->values.size();
@@ -1802,6 +1802,14 @@ std::vector<int> get_min_flush_volumes(const DynamicPrintConfig& full_config)
         filament_long_retractions_when_cut = filament_long_retractions_when_cut_opt->values;
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get filament_long_retractions_when_cut from config, size=%1%, values=%2%")%filament_long_retractions_when_cut.size() %filament_long_retractions_when_cut_opt->serialize();
     }
+
+    // The command line may pass lists shorter than the filaments (a filament preset without the key).
+    if (printer_retraction_distance_when_cut.empty())
+        printer_retraction_distance_when_cut.push_back(18.);
+    if (filament_retraction_distance_when_cut.size() < filament_size)
+        filament_retraction_distance_when_cut.resize(filament_size, 18.);
+    if (filament_long_retractions_when_cut.size() < filament_size)
+        filament_long_retractions_when_cut.resize(filament_size, 0);
 
     for (size_t idx = 0; idx < filament_size; ++idx) {
         int extra_flush_volume = nozzle_volume_val;
