@@ -107,9 +107,14 @@ TEST_CASE("A flushing volume table for fewer filaments than the plate prints is 
         const std::vector<std::string> changes = tool_changes(completed.gcode);
         CHECK(changes.size() > 5);
         CHECK(changes == tool_changes(full.gcode));
-        // No change goes out without a flush.
-        for (const std::string &change : changes)
-            CHECK(std::stod(change.substr(change.find('=') + 1)) > 0.);
+        // The first line loads the empty nozzle; no change after it goes out without a flush.
+        REQUIRE_FALSE(changes.empty());
+        const auto flush_length = [](const std::string &change) { return std::stod(change.substr(change.find('=') + 1)); };
+        CHECK(flush_length(changes.front()) == 0.);
+        for (size_t i = 1; i < changes.size(); ++i) {
+            CAPTURE(i, changes[i]);
+            CHECK(flush_length(changes[i]) > 0.);
+        }
     };
     const std::vector<double> gui_default = { 0, 280, 280, 280, 0, 280, 280, 280, 0 };
 
