@@ -207,7 +207,8 @@ void nt_check_open(const Layer &layer, const ExPolygons &area)
 void nt_check_closed(const Layer &layer, const ExPolygons &area)
 {
     CAPTURE(layer.print_z);
-    CHECK(nt_solid(layer, area) > 0.9 * nt_mm2(area));
+    // The lines of an internal bridge do not touch.
+    CHECK(nt_solid(layer, area) > 0.85 * nt_mm2(area));
 }
 
 // The extrusions of the two are the same.
@@ -303,15 +304,17 @@ TEST_CASE("No top layers: half of a top", "[NoTopLayers]")
         nt_where(nt_part(m), [](const Vec3d &p) { return std::abs(p.z() - 6.) < 1e-3 && p.x() < 15. ? 1 : 0; });
     });
     const double y1 = step ? 15 : 18;
-    // The skin of the other half reaches in by less than 2.5 mm, the solid layers under it by about a line.
-    const ExPolygons painted = s.area(2, 2, 12.5, y1), below = s.area(2, 2, 13.5, y1), rest = s.area(16, 2, 28, y1);
+    // The skin of the other half reaches in by less than 2.5 mm, the solid layers under it by about a line, and the internal bridge that
+    // carries them by up to 3.5 mm: it ends on a line of the sparse infill.
+    const ExPolygons painted = s.area(2, 2, 12.5, y1), below = s.area(2, 2, 13.5, y1), bridge = s.area(2, 2, 11, y1), rest = s.area(16, 2, 28, y1);
     nt_check_open(s.layer(NT_TOP), painted);
     nt_check_closed(s.layer(NT_TOP), rest);
     for (int i = NT_TOP - 3; i < NT_TOP; ++i) {
-        nt_check_open(s.layer(i), below);
+        nt_check_open(s.layer(i), i == NT_TOP - 3 ? bridge : below);
         nt_check_closed(s.layer(i), rest);
     }
-    nt_check_open(s.layer(NT_TOP - 4), s.area(2, 2, 28, y1));
+    // Right under the bridge lie a few solid spots, as anywhere.
+    nt_check_open(s.layer(NT_TOP - 5), s.area(2, 2, 28, y1));
     // Three walls beside the painted half, one beside the other.
     const ExPolygons strip_open = s.area(3, -1, 11, 2.5), strip_rest = s.area(19, -1, 27, 2.5);
     CHECK_THAT(nt_covered(s.layer(NT_TOP), strip_open, nt_is_wall), Catch::WithinRel(nt_covered(s.layer(15), strip_open, nt_is_wall), 0.03));
@@ -327,9 +330,15 @@ TEST_CASE("No top layers: every way to make the shells, with another region arou
     // A modifier through the whole height, or in the two topmost layers only. The part below a thin one ends inside of the block: with
     // interface shells it has a top of its own there, which is not painted.
     const bool        thin      = GENERATE(false, true);
+    // Or the painted top is not on the last layer.
+    const bool        step      = GENERATE(false, true);
     if (thin && interface)
         return;
-    CAPTURE(shells, interface, thin);
+    CAPTURE(shells, interface, thin, step);
+    TriangleMesh mesh = nt_block();
+    if (step)
+        mesh.merge(nt_box(0, 17, 6, 30, 20, 9));
+    const double y1 = step ? 15 : 17;
     const auto config = nt_config({ { "ensure_vertical_shell_thickness", shells }, { "interface_shells", interface ? "1" : "0" } });
     const auto with   = [thin](bool paint) {
         return [thin, paint](Model &m) {
@@ -339,9 +348,9 @@ TEST_CASE("No top layers: every way to make the shells, with another region arou
                 nt_faces(nt_part(m), nt_level(6.));
         };
     };
-    const NtSliced plain(config, nt_block(), with(false)), open(config, nt_block(), with(true));
+    const NtSliced plain(config, mesh, with(false)), open(config, mesh, with(true));
     REQUIRE(open.object().num_printing_regions() == 2);
-    const ExPolygons middle = open.area(12.5, 3, 17.5, 17), side = open.area(3, 3, 7.5, 17);
+    const ExPolygons middle = open.area(12.5, 3, 17.5, y1), side = open.area(3, 3, 7.5, y1);
     nt_check_closed(plain.layer(NT_TOP), middle);
     for (int i = NT_TOP - 6; i <= NT_TOP; ++i)
         for (const ExPolygons &area : { middle, side })
@@ -375,7 +384,11 @@ TEST_CASE("No top layers: areas that print solid all the same", "[NoTopLayers]")
     {
         const double   radius = GENERATE(1.5, 2.5);
         const NtSliced s(nt_config(), nt_block(), [radius](Model &m) { nt_where(nt_part(m), nt_disc(15, 10, 6, radius)); });
-        nt_check_closed(s.layer(NT_TOP), s.disc(15, 10, radius));
+        // Walls and solid infill.
+        const auto       closes = [](ExtrusionRole role) { return nt_is_wall(role) || nt_is_solid(role) || role == erGapFill; };
+        const ExPolygons spot   = s.disc(15, 10, radius);
+        CHECK(nt_covered(s.layer(NT_TOP), spot, closes) > 0.85 * nt_mm2(spot));
+        CHECK(nt_sparse(s.layer(NT_TOP), spot) == 0.);
         CHECK(nt_notice(s.object()) == "No top layers: 1 printed solid (1 too small).");
     }
     SECTION("large enough")

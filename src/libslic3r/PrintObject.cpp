@@ -3903,12 +3903,15 @@ void PrintObject::discover_vertical_shells()
                         int i = int(idx_layer) + 1;
                         int itop = int(idx_layer) + n_top_layers;
                         bool at_least_one_top_projected = false;
+                        Polygons open_tops;
 	                    for (; i < int(cache_top_botom_regions.size()) &&
 	                         (i < itop || m_layers[i]->print_z - print_z < region_config.top_shell_thickness - EPSILON);
 	                        ++ i) {
                             at_least_one_top_projected = true;
 	                        const DiscoverVerticalShellsCacheEntry &cache = cache_top_botom_regions[i];
-                            combine_holes(cache.holes);
+                            // What ends below this layer in an open top is not missing here: it needs no shell.
+                            polygons_append(open_tops, to_polygons(m_layers[i - 1]->open_tops_made));
+                            combine_holes(open_tops.empty() ? cache.holes : union_(cache.holes, open_tops));
                             combine_shells(cache.top_surfaces);
 	                    }
                         if (!at_least_one_top_projected && i < int(cache_top_botom_regions.size())) {

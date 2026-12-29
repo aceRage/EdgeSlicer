@@ -152,7 +152,7 @@ TEST_CASE("inspect_to_json lists the no top layers paint", "[InspectPaint][OpenT
 
     const json painted = GUI::Mcp::painted_states_json(volume, GUI::Mcp::PaintKind::OpenTop, volume.open_top_facets.get_data(), Transform3d::Identity());
     REQUIRE(painted.size() == 1);
-    CHECK(painted[0]["state"] == json{{"state", "open_top"}});
+    CHECK(painted[0]["state"] == "open_top");
 }
 
 TEST_CASE("inspect_to_json reports empty for a mesh with no paint", "[InspectPaint]")
