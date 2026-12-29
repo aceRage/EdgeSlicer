@@ -10,11 +10,13 @@
 #include "Plater.hpp"
 
 #include "Widgets/LabeledStaticBox.hpp"
+#include "Widgets/SizerWindows.hpp"
 
 #include <boost/algorithm/string.hpp>
 
 #include "I18N.hpp"
 
+#include <wx/statbmp.h>
 #include <wx/wupdlock.h>
 
 namespace Slic3r
@@ -303,35 +305,15 @@ void ObjectLayers::msw_rescale()
 
     m_grid_sizer->SetHGap(wxGetApp().em_unit());
 
-    // rescale edit-boxes
-    const int cells_cnt = m_grid_sizer->GetCols() * m_grid_sizer->GetEffectiveRowsCount();
-    for (int i = 0; i < cells_cnt; ++i) {
-        const wxSizerItem* item = m_grid_sizer->GetItem(i);
-        if (item->IsWindow()) {
-            LayerRangeEditor* editor = dynamic_cast<LayerRangeEditor*>(item->GetWindow());
-            if (editor != nullptr)
-                editor->msw_rescale();
-        }
-        else if (item->IsSizer()) // case when we have editor with buttons
-        {
-            wxSizerItem* e_item = item->GetSizer()->GetItem(size_t(0)); // editor
-            if (e_item->IsWindow()) {
-                LayerRangeEditor* editor = dynamic_cast<LayerRangeEditor*>(e_item->GetWindow());
-                if (editor != nullptr)
-                    editor->msw_rescale();
-            }
-
-            if (item->GetSizer()->GetItemCount() > 2) // if there are Add/Del buttons
-                for (size_t btn : {2, 3}) { // del_btn, add_btn
-                    wxSizerItem* b_item = item->GetSizer()->GetItem(btn);
-                    if (b_item->IsWindow()) {
-                        auto button = dynamic_cast<PlusMinusButton*>(b_item->GetWindow());
-                        if (button != nullptr)
-                            button->msw_rescale();
-                    }
-                }
-        }
-    }
+    // A row's buttons are in a sizer inside its last cell; that cell is an empty sizer when a single range is shown.
+    for_each_sizer_window(m_grid_sizer, [this](wxWindow* win) {
+        if (auto editor = dynamic_cast<LayerRangeEditor*>(win))
+            editor->msw_rescale();
+        else if (auto button = dynamic_cast<PlusMinusButton*>(win))
+            button->msw_rescale();
+        else if (auto icon = dynamic_cast<wxStaticBitmap*>(win))
+            icon->SetBitmap(m_bmp_layer.bmp());
+    });
     m_grid_sizer->Layout();
 }
 
@@ -339,40 +321,23 @@ void ObjectLayers::sys_color_changed()
 {
     m_bmp_delete.msw_rescale();
     m_bmp_add.msw_rescale();
-
-    // rescale edit-boxes
-    const int cells_cnt = m_grid_sizer->GetCols() * m_grid_sizer->GetEffectiveRowsCount();
-    for (int i = 0; i < cells_cnt; ++i) {
-        const wxSizerItem* item = m_grid_sizer->GetItem(i);
-        if (item->IsSizer()) {// case when we have editor with buttons
-            for (size_t btn : {2, 3}) { // del_btn, add_btn
-                wxSizerItem* b_item = item->GetSizer()->GetItem(btn);
-                if (b_item && b_item->IsWindow()) {
-                    auto button = dynamic_cast<PlusMinusButton*>(b_item->GetWindow());
-                    if (button != nullptr)
-                        button->msw_rescale();
-                }
-            }
-        }
-    }
+    m_bmp_layer.msw_rescale();
 
 #ifdef _WIN32
     m_og->sys_color_changed();
-    for (int i = 0; i < cells_cnt; ++i) {
-        const wxSizerItem* item = m_grid_sizer->GetItem(i);
-        if (item->IsWindow()) {
-            if (LayerRangeEditor* editor = dynamic_cast<LayerRangeEditor*>(item->GetWindow()))
-                wxGetApp().UpdateDarkUI(editor);
-        }
-        else if (item->IsSizer()) {// case when we have editor with buttons
-            if (wxSizerItem* e_item = item->GetSizer()->GetItem(size_t(0)); e_item->IsWindow()) {
-                if (LayerRangeEditor* editor = dynamic_cast<LayerRangeEditor*>(e_item->GetWindow()))
-                    wxGetApp().UpdateDarkUI(editor);
-            }
-        }
-    }
 #endif
 
+    // As in msw_rescale(), the last cell of a row can be an empty sizer.
+    for_each_sizer_window(m_grid_sizer, [this](wxWindow* win) {
+        if (auto button = dynamic_cast<PlusMinusButton*>(win))
+            button->msw_rescale(); // its icon and background
+        else if (auto icon = dynamic_cast<wxStaticBitmap*>(win))
+            icon->SetBitmap(m_bmp_layer.bmp());
+#ifdef _WIN32
+        else if (auto editor = dynamic_cast<LayerRangeEditor*>(win))
+            wxGetApp().UpdateDarkUI(editor);
+#endif
+    });
 }
 
 void ObjectLayers::reset_selection()

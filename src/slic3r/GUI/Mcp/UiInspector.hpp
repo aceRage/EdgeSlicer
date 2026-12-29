@@ -271,8 +271,11 @@ struct SelectorChoices
 {
     std::vector<std::string> options;
     int                      selected = -1;
+    std::vector<int>         changes; // the sidebar's settings pages: how many settings are changed on each
 };
 std::optional<SelectorChoices> selector_choices(wxWindow* w);
+// What widget_list says about it: its options and, of settings pages, how many settings are changed on those with any.
+std::string selector_note(const SelectorChoices& choices);
 
 // The rows of a control a person picks one of from a list: a combo box (wxComboBox, our ComboBox and the preset
 // lists), a choice, a list box. Nothing for any other window.
