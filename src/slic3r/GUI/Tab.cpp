@@ -4003,7 +4003,7 @@ void TabPrint::build()
                               // xgettext:no-c-format, no-boost-format
                               L("Wall speeds by how much of the line width overhangs the layer below. Each value is the speed reached at that overhang. "
                                 "In between, the speed changes gradually, starting from the normal wall speed at 10%. 0 means using the wall speed.\n\n"
-                                "Curved 100% is a separate speed for fully overhanging walls that are not one straight line. The whole wall prints at it, "
+                                "Curved is a separate speed for fully overhanging walls that are not one straight line. The whole wall prints at it, "
                                 "and 0 leaves these walls at the speed they get without it.") };
         line.label_path = "slow-down-for-overhang";
         line.append_option(optgroup->get_option("overhang_1_4_speed"));

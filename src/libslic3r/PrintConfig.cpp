@@ -2365,7 +2365,7 @@ void PrintConfigDef::init_fff_params()
                      "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is "
                      "applied even if the overhanging perimeter is part of a bridge. For example, when the perimeters are 100% overhanging"
                      ", with no wall supporting them from underneath, the 87% overhang speed will be applied. "
-                     "If the Curved 100% speed is set, a 100% overhanging perimeter that is not a straight line prints at that speed "
+                     "If the Curved overhang speed is set, a 100% overhanging perimeter that is not a straight line prints at that speed "
                      "instead, limited to the 87% overhang speed.");
     def->mode = comAdvanced;
     // OrcaSlicer #13870: off by default (owner accepted the default change, 2026-10-15).
@@ -2428,7 +2428,7 @@ void PrintConfigDef::init_fff_params()
                      "Above 87% the speed changes gradually to the speed of a wall with nothing below it: "
                      "the filament's 100% speed if the filament overrides the overhang speeds and has one set, "
                      "otherwise this 87% speed with Slow down for curled perimeters on, or the external bridge speed with it off. "
-                     "Curved 100% is a separate speed and not the end of this change.");
+                     "Curved is a separate speed and not the end of this change.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2436,8 +2436,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{0, false} });
 
     def = this->add("overhang_totally_speed", coFloatsOrPercents);
-    // xgettext:no-c-format, no-boost-format
-    def->label = L("Curved 100%");
+    def->label = L("Curved");
     def->category = L("Speed");
     def->full_label = L("Fully overhanging curved wall speed");
     // xgettext:no-c-format, no-boost-format
@@ -2464,7 +2463,7 @@ void PrintConfigDef::init_fff_params()
                      "In addition, if Slow down for curled perimeters is disabled or Classic overhang mode is enabled, "
                      "it will be the print speed of overhang walls that are supported by less than 13%, "
                      "whether they are part of a bridge or an overhang. A fully overhanging wall that is not "
-                     "straight prints at the Curved 100% speed instead, if that is set.");
+                     "straight prints at the Curved overhang speed instead, if that is set.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 1;
     def->mode = comAdvanced;
@@ -2590,7 +2589,7 @@ void PrintConfigDef::init_fff_params()
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Wall speed reached when the whole line width overhangs the layer below. "
                      "Between 87% and 100% the speed changes gradually from the 87% speed to this one.\n\n"
-                     "0 means using the process's Curved 100% speed for walls that are not one straight line, if that is set, and "
+                     "0 means using the process's Curved overhang speed for walls that are not one straight line, if that is set, and "
                      "otherwise the bridge speed (the 87% overhang speed with Slow down for curled perimeters).");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 0;
