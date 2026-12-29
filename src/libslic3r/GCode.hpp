@@ -1197,7 +1197,7 @@ private:
     } m_first_layer_test;
     // Reads the test from the print's calibration parameters. Throws a SlicingError when the plate, the process or an offset
     // is not what the test allows. Called when m_config.z_offset holds the filament's Z offset too.
-    void prepare_first_layer_test(const Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament);
+    void prepare_first_layer_test(Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament);
     // The object's visit on the test's first two layers.
     void first_layer_test_visit(const PrintObject &object, double print_z);
     // S3 review (a): the least clearance over the group top for the first travel after a tool change without a tower.
