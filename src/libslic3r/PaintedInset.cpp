@@ -1152,9 +1152,15 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 way_out = in_front;
                 polygons_append(way_out, before_it);
                 way_out             = offset(union_(way_out), 4.f * TOL);
-                const double before = sum_area(cut);
-                cut                 = still_open(std::move(cut), wanted, way_out);
-                kept[size_t(k)] += before - sum_area(cut);
+                const ExPolygons before = cut;
+                cut                     = still_open(std::move(cut), wanted, way_out);
+                // At the foot of a slope the edge wall alone can close off a piece. That is no sign of a thin part.
+                if (Polygons others = thick; cut.size() < before.size() && !(others.empty() && between[size_t(k)].empty())) {
+                    polygons_append(others, between[size_t(k)]);
+                    for (const ExPolygon &piece : before)
+                        if (intersection_ex(ExPolygons{ piece }, cut).empty() && !intersection_ex(offset_ex(piece, half), others).empty())
+                            kept[size_t(k)] += piece.area();
+                }
             }
             if (cut.empty())
                 continue;
