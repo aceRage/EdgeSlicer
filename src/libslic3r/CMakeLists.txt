@@ -1026,6 +1026,7 @@ slic3r_unity_build(libslic3r SKIP
     Showcase/ShowcaseHdr.cpp        # file-local hdr_* helpers and a TBB include; kept out of the unity batches
     Showcase/ShowcaseHdriLibrary.cpp # file-local hdri_stem; OpenSSL through ImageFill
     Layerling.cpp                   # file-local helpers (lower, trim, starts_with) with common names
+    PaintedInsetPermanent.cpp       # file-local UnionFind, NOISE and joined() also in PaintedInset.cpp
 )
 
 if (SLIC3R_STATIC)

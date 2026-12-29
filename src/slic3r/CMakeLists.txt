@@ -1569,6 +1569,7 @@ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r_gui SKIP
+    GUI/Jobs/InsetPermanentJob.cpp                # short file-local names (state_of); kept apart so the batches stay as they were
     GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
     GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
     GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names
