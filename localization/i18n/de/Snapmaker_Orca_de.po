@@ -23010,6 +23010,12 @@ msgstr ""
 "Die Einstellungsansicht auf „Erweitert“ umschalten: alle Einstellungen."
 
 #, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "%d Einstellung geändert"
+msgstr[1] "%d Einstellungen geändert"
+
+#, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d weitere EdgeSlicer-Einstellung auf dieser Seite"
