@@ -12604,7 +12604,9 @@ msgstr "%1%: %2% (현재 %3%)"
 msgid ""
 "Careful: %1% also changed since this test, from %2% to %3%. The two Z "
 "offsets add up."
-msgstr "주의: 이 테스트 이후 %1%의 값도 %2%에서 %3%(으)로 바뀌었습니다. 두 Z 옵셋은 서로 더해집니다."
+msgstr ""
+"주의: 이 테스트 이후 %1%의 값도 %2%에서 %3%(으)로 바뀌었습니다. 두 Z 옵셋은 "
+"서로 더해집니다."
 
 #, boost-format
 msgid "Saved to %1%"

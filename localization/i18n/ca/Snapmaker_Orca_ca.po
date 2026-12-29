@@ -13140,7 +13140,9 @@ msgstr "%1%: %2% (ara és %3%)"
 msgid ""
 "Careful: %1% also changed since this test, from %2% to %3%. The two Z "
 "offsets add up."
-msgstr "Atenció: %1% també ha canviat des d'aquesta prova, de %2% a %3%. Les dues separacions Z se sumen."
+msgstr ""
+"Atenció: %1% també ha canviat des d'aquesta prova, de %2% a %3%. Les dues "
+"separacions Z se sumen."
 
 #, boost-format
 msgid "Saved to %1%"

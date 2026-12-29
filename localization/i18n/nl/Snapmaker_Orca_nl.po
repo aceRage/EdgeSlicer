@@ -13141,7 +13141,9 @@ msgstr "%1%: %2% (nu is het %3%)"
 msgid ""
 "Careful: %1% also changed since this test, from %2% to %3%. The two Z "
 "offsets add up."
-msgstr "Let op: %1% is sinds deze test ook gewijzigd, van %2% naar %3%. De twee Z-hoogten worden bij elkaar opgeteld."
+msgstr ""
+"Let op: %1% is sinds deze test ook gewijzigd, van %2% naar %3%. De twee Z-"
+"hoogten worden bij elkaar opgeteld."
 
 #, boost-format
 msgid "Saved to %1%"

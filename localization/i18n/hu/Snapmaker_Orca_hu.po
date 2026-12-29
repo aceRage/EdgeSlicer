@@ -13034,7 +13034,9 @@ msgstr "%1%: %2% (jelenleg %3%)"
 msgid ""
 "Careful: %1% also changed since this test, from %2% to %3%. The two Z "
 "offsets add up."
-msgstr "Figyelem: a teszt óta ez is megváltozott: %1%, %2% helyett %3%. A két Z ofszet összeadódik."
+msgstr ""
+"Figyelem: a teszt óta ez is megváltozott: %1%, %2% helyett %3%. A két Z "
+"ofszet összeadódik."
 
 #, boost-format
 msgid "Saved to %1%"

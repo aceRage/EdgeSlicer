@@ -13031,7 +13031,9 @@ msgstr "%1%: %2% (dabar yra %3%)"
 msgid ""
 "Careful: %1% also changed since this test, from %2% to %3%. The two Z "
 "offsets add up."
-msgstr "Dėmesio: po šio bandymo pasikeitė ir %1%, iš %2% į %3%. Abu Z poslinkiai sumuojasi."
+msgstr ""
+"Dėmesio: po šio bandymo pasikeitė ir %1%, iš %2% į %3%. Abu Z poslinkiai "
+"sumuojasi."
 
 #, boost-format
 msgid "Saved to %1%"

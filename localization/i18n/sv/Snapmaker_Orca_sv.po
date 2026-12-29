@@ -12863,7 +12863,9 @@ msgstr "%1%: %2% (nu är det %3%)"
 msgid ""
 "Careful: %1% also changed since this test, from %2% to %3%. The two Z "
 "offsets add up."
-msgstr "Obs! %1% har också ändrats sedan detta test, från %2% till %3%. De två Z-förskjutningarna läggs ihop."
+msgstr ""
+"Obs! %1% har också ändrats sedan detta test, från %2% till %3%. De två Z-"
+"förskjutningarna läggs ihop."
 
 #, boost-format
 msgid "Saved to %1%"

@@ -12985,7 +12985,9 @@ msgstr "%1%: %2% (зараз %3%)"
 msgid ""
 "Careful: %1% also changed since this test, from %2% to %3%. The two Z "
 "offsets add up."
-msgstr "Увага: після цього тесту значення в %1% теж змінилося, з %2% на %3%. Обидва зміщення Z додаються."
+msgstr ""
+"Увага: після цього тесту значення в %1% теж змінилося, з %2% на %3%. Обидва "
+"зміщення Z додаються."
 
 #, boost-format
 msgid "Saved to %1%"
