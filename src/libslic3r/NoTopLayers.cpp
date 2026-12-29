@@ -111,7 +111,7 @@ void PrintObject::make_open_tops()
             continue;
         }
         // Pockets win: those of the insets take the painted face away, and a well needs its floor.
-        double all = 0., gone = 0.;
+        double all = 0., left = 0.;
         for (auto &[i, area] : top.tops) {
             m_print->throw_if_canceled();
             const Layer &layer = *m_layers[i];
@@ -121,18 +121,24 @@ void PrintObject::make_open_tops()
                 for (const auto &[floor_layer, floor] : m_painted_inset_floors)
                     if (floor_layer < i)
                         append(pockets, floor);
-                gone += open_area_mm2(open_part(missing, pockets));
+                if (const ExPolygons sunk = open_part(missing, pockets); !sunk.empty()) {
+                    // The pocket is a little smaller than the paint. The rim left around it is no area of its own.
+                    area = diff_ex(area, sunk);
+                    const ExPolygons strips = diff_ex(area, opening_ex(area, scaled<float>(0.5 * width)));
+                    area = diff_ex(area, open_part(strips, offset_ex(sunk, scaled<float>(width))));
+                }
             }
-            if (!layer.resin_well_floors.empty()) {
-                gone += open_area_mm2(open_part(area, layer.resin_well_floors));
+            if (!layer.resin_well_floors.empty())
                 area = diff_ex(area, layer.resin_well_floors);
-            }
-            append(masks[i], area);
+            left += open_area_mm2(area);
         }
-        if (gone > 0.5 * all)
+        if (left < 0.1 * all) {
             ++m_no_top_layers.in_pocket;
-        else
-            m_open_top_areas.push_back({ std::move(top.tops) });
+            continue;
+        }
+        for (const auto &[i, area] : top.tops)
+            append(masks[i], area);
+        m_open_top_areas.push_back({ std::move(top.tops) });
     }
     m_no_top_layers.not_level = int(strokes.size());
     for (auto &[i, mask] : masks)

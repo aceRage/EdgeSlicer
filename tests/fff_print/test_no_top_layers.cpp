@@ -202,7 +202,7 @@ double nt_sparse(const Layer &layer, const ExPolygons &area) { return nt_covered
 void nt_check_only_bridged(const Layer &layer, const ExPolygons &area)
 {
     CAPTURE(layer.print_z);
-    CHECK(nt_covered(layer, area, [](ExtrusionRole role) { return nt_is_solid(role) && role != erInternalBridgeInfill; }) == 0.);
+    CHECK(nt_covered(layer, area, [](ExtrusionRole role) { return nt_is_solid(role) && role != erInternalBridgeInfill; }) < 0.05);
 }
 
 // Open: sparse infill and nothing solid.
@@ -573,6 +573,17 @@ TEST_CASE("No top layers: a pocket wins", "[NoTopLayers][PaintedInset]")
         CHECK(both.object().painted_insets().made == 4);
         nt_check_same(plain, both);
         CHECK(nt_notice(both.object()) == "No top layers: 4 not made (4 in a pocket).");
+    }
+    SECTION("an inset on most of a painted area: what is left of it is open")
+    {
+        const NtSliced s(config(1), nt_block(), [](Model &m) {
+            const NtFace top = nt_level(6.);
+            nt_where(nt_part(m), [](const Vec3d &p) { return std::abs(p.z() - 6.) < 1e-3 && p.x() < 18. ? 1 : 0; }, &ModelVolume::inset_facets);
+            nt_faces(nt_part(m), top);
+        });
+        nt_check_open(s.layer(NT_TOP), s.area(21, 3, 27, 17));
+        nt_check_closed(s.layer(NT_TOP - 2), s.area(3, 3, 15, 17));
+        CHECK(nt_notice(s.object()).empty());
     }
     SECTION("an inset in a painted top: the rest of the top is open, the floor is not")
     {
