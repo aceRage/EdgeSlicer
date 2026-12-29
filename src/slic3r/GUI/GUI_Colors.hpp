@@ -59,6 +59,7 @@ struct UIColors
     ColorRGB                 overhang;     // overhang highlight
     std::array<ColorRGBA, 2> measure_pair; // 1st and 2nd selection of measure and assembly
     std::array<ColorRGBA, 2> cut_pair;     // upper and lower part of cut
+    std::array<ColorRGBA, 4> inset_slots;  // the depths of the Inset tool; each clearly lighter or darker than the others
     libvgcode::Palette       ranges;       // color scales of the sliced preview
 };
 

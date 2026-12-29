@@ -126,6 +126,8 @@ public:
     void set_ebt_colors(const std::vector<ColorRGBA> ebt_colors) { m_ebt_colors = ebt_colors; }
     // Brush slots 1 and 2 follow the color set; extra Edge states keep m_ebt_colors.
     void set_live_brush_colors(bool live) { m_live_brush_colors = live; }
+    // The states are the depth slots of the Inset tool, in the colors the color set has for them.
+    void set_live_inset_colors(bool live) { m_live_inset_colors = live; }
     ColorRGBA state_color(size_t idx) const;
     // Leaves the painted triangles out of render(), for a gizmo that draws something else in their place.
     void set_hide_painted(bool hide) { m_hide_painted = hide; }
@@ -185,6 +187,7 @@ protected:
 
     std::vector<ColorRGBA> m_ebt_colors;
     bool                   m_live_brush_colors { false };
+    bool                   m_live_inset_colors { false };
     bool                   m_hide_painted { false };
 
     bool                        m_filter_state = false;

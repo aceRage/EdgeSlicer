@@ -11620,6 +11620,21 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.6));
 
+    // More depths, for the other paint of the Inset tool. 0: not set, as Depth 1.
+    for (const auto &[key, label] : { std::pair<const char *, const char *>{ "inset_depth_2", L("Inset depth 2") },
+                                      std::pair<const char *, const char *>{ "inset_depth_3", L("Inset depth 3") },
+                                      std::pair<const char *, const char *>{ "inset_depth_4", L("Inset depth 4") } }) {
+        def = this->add(key, coFloat);
+        def->label = label;
+        def->category = L("Strength");
+        def->sidetext = L("mm");	// millimeters, CIS languages need translation
+        def->tooltip = L("One more depth for painted insets, for the areas painted with it. 0 uses Inset depth.");
+        def->min = 0;
+        def->max = 10;
+        def->mode = comAdvanced;
+        def->set_default_value(new ConfigOptionFloat(0.));
+    }
+
     def = this->add("inset_edge_wall", coBool);
     def->label = L("Keep a wall at the edge");
     def->category = L("Strength");

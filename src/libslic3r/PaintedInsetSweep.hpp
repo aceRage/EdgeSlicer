@@ -50,6 +50,8 @@ struct SweepFace
     std::array<int, 3>   id{ -1, -1, -1 };
     // Unit normal of the model's triangle it lies on: the painted ones can be too small for it.
     Vec3d                normal{ Vec3d::UnitZ() };
+    // The depth slot it is painted with.
+    int                  slot{ 1 };
 };
 
 // The unit normal at each corner of each face, averaged over the faces that meet there.
@@ -61,6 +63,7 @@ struct SweepEdge
     Vec3d a, b;
     Vec3d normal;  // of the triangle
     Vec3d outward; // in the plane of the triangle, away from it
+    int   slot;    // of the triangle
 };
 std::vector<SweepEdge> open_edges(const std::vector<SweepFace> &faces);
 

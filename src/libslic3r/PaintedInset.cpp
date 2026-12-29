@@ -99,11 +99,19 @@ namespace PaintedInset {
 
 std::string mm_text(double mm) { return float_to_string_decimal_point(std::round(mm * 100.) / 100.); }
 
+const char *depth_key(int slot)
+{
+    static constexpr const char *keys[MAX_SLOTS] = { "inset_depth", "inset_depth_2", "inset_depth_3", "inset_depth_4" };
+    return keys[std::clamp(slot, 1, MAX_SLOTS) - 1];
+}
+
+// The least depth of the first slot is the least of all.
+double depth_of_slot(double own, double first) { return own > 0. ? std::max(own, 0.05) : first; }
+
 double depth_of_slot(const PrintObjectConfig &config, int slot)
 {
-    // One depth per object for now: every slot has it.
-    (void) slot;
-    return config.inset_depth.value;
+    const double own = slot == 2 ? config.inset_depth_2.value : slot == 3 ? config.inset_depth_3.value : slot == 4 ? config.inset_depth_4.value : 0.;
+    return depth_of_slot(own, config.inset_depth.value);
 }
 
 Depth round_depth(double depth, double layer_height)
@@ -215,13 +223,15 @@ struct UnionFind
 
 } // namespace
 
-// One connected painted area of one part, all of it facing the same way.
+// One connected painted area of one part, all of it facing the same way and painted with one depth slot.
 struct Patch
 {
     int                    slot{ 1 };
     Facing                 facing{ Facing::Level };
-    // Patches whose paint touches: one stroke of the brush can go over an edge. Undersides stand alone.
+    // Patches whose paint touches, whatever their slots: one stroke of the brush can go over an edge. Undersides stand alone.
     int                    stroke{ 0 };
+    // Those of them that face the same way and touch.
+    int                    region{ 0 };
     double                 area{ 0. };  // mm2, on the surface
     // What a brush stroke spills over an edge, or an eraser leaves behind, is no request. On a level top it is sunk if it can be,
     // else it is ignored.
@@ -251,7 +261,7 @@ Polygons seen_from_above(const std::vector<SweepFace> &faces)
 std::vector<Patch> collect_patches(const PrintObject &object, const std::function<void()> &cancel)
 {
     std::vector<Patch> out;
-    int                first_id = 0; // of the corners of this volume and slot
+    int                first_id = 0; // of the corners of this volume
     for (const ModelVolume *volume : object.model_object()->volumes) {
         if (!volume->is_model_part() || !volume->is_inset_painted() || volume->mesh().empty())
             continue;
@@ -260,37 +270,65 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
         TriangleSelector            selector(volume->mesh());
         selector.deserialize(volume->inset_facets.get_data(), false);
         PaintedSurface              surface(its, trafo);
+        // The triangles of each slot. Their corners are numbered alike, so paint of two slots that touches shares them.
+        struct Painted
+        {
+            int                  slot;
+            indexed_triangle_set its;
+            std::vector<int>     source;
+        };
+        std::vector<Painted> slots;
         for (int slot = 1; slot <= MAX_SLOTS; ++slot) {
             cancel();
             if (!volume->inset_facets.has_facets(*volume, EnforcerBlockerType(slot)))
                 continue;
-            std::vector<int>           source;
-            const indexed_triangle_set painted = selector.get_facets_strict(EnforcerBlockerType(slot), &source);
-            if (painted.indices.empty())
-                continue;
-            const std::vector<stl_vertex> sliced = transform_mesh_vertices_for_slicing(painted, trafo);
-            // Patches: painted triangles that share a corner and face the same way. Strokes: the same, however they face.
-            const int  num_vertices = int(painted.vertices.size());
-            UnionFind  same_facing(size_t(num_vertices) * 3), touching(size_t(num_vertices) * 2);
-            const auto node        = [num_vertices](int vertex, Facing f) { return vertex + num_vertices * int(f); };
-            const auto stroke_node = [num_vertices](int vertex, Facing f) { return vertex + (f == Facing::Underside ? num_vertices : 0); };
-            for (size_t t = 0; t < painted.indices.size(); ++t) {
-                const Facing f = surface.face(source[t]).facing;
+            Painted some{ slot, {}, {} };
+            some.its = selector.get_facets_strict(EnforcerBlockerType(slot), &some.source);
+            if (!some.its.indices.empty())
+                slots.push_back(std::move(some));
+        }
+        if (slots.empty())
+            continue;
+        const std::vector<stl_vertex> sliced = transform_mesh_vertices_for_slicing(slots.front().its, trafo);
+        // Patches: painted triangles of a slot that share a corner and face the same way. Regions: the same, whatever the slot.
+        // Strokes: the same, however they face.
+        const int  num_vertices = int(slots.front().its.vertices.size());
+        UnionFind  same_facing(size_t(num_vertices) * 3), touching(size_t(num_vertices) * 2);
+        const auto node        = [num_vertices](int vertex, Facing f) { return vertex + num_vertices * int(f); };
+        const auto stroke_node = [num_vertices](int vertex, Facing f) { return vertex + (f == Facing::Underside ? num_vertices : 0); };
+        for (const Painted &some : slots)
+            for (size_t t = 0; t < some.its.indices.size(); ++t) {
+                const stl_triangle_vertex_indices &face = some.its.indices[t];
+                const Facing                       f    = surface.face(some.source[t]).facing;
                 for (int k = 1; k < 3; ++k) {
-                    same_facing.unite(node(painted.indices[t][0], f), node(painted.indices[t][k], f));
-                    touching.unite(stroke_node(painted.indices[t][0], f), stroke_node(painted.indices[t][k], f));
+                    same_facing.unite(node(face[0], f), node(face[k], f));
+                    touching.unite(stroke_node(face[0], f), stroke_node(face[k], f));
                 }
             }
+        for (const auto &[slot, painted, source] : slots) {
+            cancel();
+            // With one slot its patches are the regions.
+            std::unique_ptr<UnionFind> own;
+            if (slots.size() > 1) {
+                own = std::make_unique<UnionFind>(size_t(num_vertices) * 3);
+                for (size_t t = 0; t < painted.indices.size(); ++t)
+                    for (int k = 1; k < 3; ++k) {
+                        const Facing f = surface.face(source[t]).facing;
+                        own->unite(node(painted.indices[t][0], f), node(painted.indices[t][k], f));
+                    }
+            }
+            UnionFind            &patches = own ? *own : same_facing;
             std::map<int, size_t> patch_of;
             for (size_t t = 0; t < painted.indices.size(); ++t) {
                 const stl_triangle_vertex_indices &face = painted.indices[t];
                 const PaintedSurface::Face        &s    = surface.face(source[t]);
-                const auto [it, added]                  = patch_of.emplace(same_facing.find(node(face[0], s.facing)), out.size());
+                const auto [it, added]                  = patch_of.emplace(patches.find(node(face[0], s.facing)), out.size());
                 if (added) {
                     out.emplace_back();
                     out.back().slot   = slot;
                     out.back().facing = s.facing;
                     out.back().stroke = 2 * first_id + touching.find(stroke_node(face[0], s.facing));
+                    out.back().region = 3 * first_id + same_facing.find(node(face[0], s.facing));
                     out.back().volume = volume;
                 }
                 Patch    &patch = out[it->second];
@@ -303,12 +341,13 @@ std::vector<Patch> collect_patches(const PrintObject &object, const std::functio
                 if (s.facing == Facing::Underside || s.normal == Vec3d::Zero())
                     continue;
                 swept.normal = s.normal;
+                swept.slot   = slot;
                 patch.faces.push_back(swept);
                 if (s.facing == Facing::Level)
                     patch.heights.push_back((double(sliced[size_t(face[0])].z()) + double(sliced[size_t(face[1])].z()) + double(sliced[size_t(face[2])].z())) / 3.);
             }
-            first_id += num_vertices;
         }
+        first_id += num_vertices;
     }
     return out;
 }
@@ -484,8 +523,10 @@ private:
         double                  kept{ 0. };   // of that, to leave the part thick enough
         bool                    split{ false }; // it would have cut something off
     };
-    // `faces` go down by `depth`, `tops` are the level tops of the stroke that have.
-    Sweep sweep(const std::vector<SweepFace> &faces, const std::vector<SweepFace> &tops, int stroke, double depth);
+    // How deep each slot goes, mm.
+    using Depths = std::array<double, MAX_SLOTS + 1>;
+    // `faces` go down by the depth of their slot, `tops` are the level tops of the stroke that have.
+    Sweep sweep(const std::vector<SweepFace> &faces, const std::vector<SweepFace> &tops, int stroke, const Depths &depths);
 
     const PrintObject           &m_object;
     const PrintObjectConfig     &m_config;
@@ -709,9 +750,17 @@ std::vector<SweepFace> Cutter::visible(const std::vector<SweepFace> &faces, cons
     return out;
 }
 
-Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vector<SweepFace> &tops, int stroke, double depth)
+Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vector<SweepFace> &tops, int stroke, const Depths &depths)
 {
     Sweep out;
+    const auto depth_of = [&depths](const SweepFace &face) { return depths[size_t(face.slot)]; };
+    // The greatest and the least depth in the stroke: how far to look, and how thin a pocket can be.
+    double depth = 0., least = std::numeric_limits<double>::max();
+    for (const std::vector<SweepFace> *some : { &faces, &tops })
+        for (const SweepFace &face : *some) {
+            depth = std::max(depth, depth_of(face));
+            least = std::min(least, depth_of(face));
+        }
     double low = faces.front().v[0].z(), high = low, height = 0.;
     for (const SweepFace &face : faces)
         for (const Vec3d &v : face.v) {
@@ -752,7 +801,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     for (int i = first; i <= last; ++i)
         heights.push_back(i < 0 ? (i + 0.5) * height : i < int(m_num_layers) ? double(m_slice_z[size_t(i)]) : m_slice_z.back() + (i + 1 - int(m_num_layers)) * height);
     // The least depth is as thin as the noise of the outlines: slivers are told from it by less.
-    const float crumb = std::min(TOL, scaled<float>(0.2 * depth));
+    const float crumb = std::min(TOL, scaled<float>(0.2 * least));
     const auto is_layer = [this, first](int k) { return first + k >= 0 && first + k < int(m_num_layers); };
     // The outline of each layer around the stroke: the rest of a large part, and of a thousand other strokes, does not matter.
     BoundingBox around;
@@ -862,9 +911,9 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     };
     const auto add_swept = [&](size_t f, const AddSolid &add) {
         if (f < faces.size())
-            add(prism(all[f], -skin, depth));
+            add(prism(all[f], -skin, depth_of(all[f])));
         if (is_bent(f))
-            for (const ConvexSolid &solid : skewed_prism(all[f], normals[f], depth))
+            for (const ConvexSolid &solid : skewed_prism(all[f], normals[f], depth_of(all[f])))
                 add(solid);
     };
     std::vector<Polygons> swept = sections(all.size(), [&](size_t f, const AddSolid &add) {
@@ -880,7 +929,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 add(solid);
     }, heights, m_cancel);
     const std::vector<Polygons> guards  = sections(faces.size(), [&](size_t f, const AddSolid &add) {
-        if (const double to = depth + behind(faces[f]); !apart[f] && to > front)
+        if (const double to = depth_of(faces[f]) + behind(faces[f]); !apart[f] && to > front)
             add(prism(faces[f], front, to));
     }, heights, m_cancel);
     // Next to the edges of the painted area: where the face ends is told a little below the surface, the wall is as deep as the pocket.
@@ -889,9 +938,9 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     whole_collars.resize(size_t(count));
     if (m_keep_wall) {
         const std::vector<SweepEdge> edges = open_edges(faces);
-        const double                 to    = std::max(depth, front + 0.5);
-        collars       = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, front, to)); }, heights, m_cancel);
-        whole_collars = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, -line_mm, to + 0.05)); }, heights, m_cancel);
+        const auto                   to    = [&](const SweepEdge &edge) { return std::max(depths[size_t(edge.slot)], front + 0.5); };
+        collars       = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, front, to(edges[e]))); }, heights, m_cancel);
+        whole_collars = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, -line_mm, to(edges[e]) + 0.05)); }, heights, m_cancel);
     }
 
     // The part as the strokes before this one left it.
@@ -925,7 +974,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         // The air behind a side is told for it alone: the one behind the other side of a sharp edge lies right in front of it.
         const std::vector<Polygons> guard = sections(side.faces.size(), [&](size_t f, const AddSolid &add) {
             const SweepFace &face = faces[side.faces[f]];
-            if (const double to = depth + behind(face); to > front)
+            if (const double to = depth_of(face) + behind(face); to > front)
                 add(prism(face, front, to));
         }, heights, m_cancel);
         // Nor does the air right in front of a painted face around a blunt edge count: that face moves in as well.
@@ -943,7 +992,7 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         // What the pocket needs for itself, from the surface on, and the air in front: a pocket on the far side of a gap is no matter.
         const std::vector<Polygons> needs = sections(side.faces.size(), [&](size_t f, const AddSolid &add) {
             const SweepFace &face = faces[side.faces[f]];
-            add(prism(face, 0., depth + behind(face)));
+            add(prism(face, 0., depth_of(face) + behind(face)));
         }, heights, m_cancel);
         const std::vector<Polygons> ahead = sections(side.faces.size(), [&](size_t f, const AddSolid &add) {
             add(prism(faces[side.faces[f]], -wall_mm - 0.05, 0.));
@@ -1292,26 +1341,66 @@ void Cutter::cut_slopes()
             continue;
         }
 
-        const double asked = depth_of_slot(m_config, patch.slot);
+        // How deep each slot of the stroke goes, and whether it is on a slope of it.
+        Depths                          asked;
+        std::array<bool, MAX_SLOTS + 1> painted{};
+        for (int slot = 0; slot <= MAX_SLOTS; ++slot)
+            asked[size_t(slot)] = depth_of_slot(m_config, slot);
+        double deepest = 0.;
+        for (const SweepFace &face : faces) {
+            painted[size_t(face.slot)] = true;
+            deepest                    = std::max(deepest, asked[size_t(face.slot)]);
+        }
         Sweep        best  = this->sweep(faces, tops, stroke, asked);
         const auto   fits  = [](const Sweep &sweep) { return !sweep.split && sweep.kept <= 0.01 * sweep.asked; };
         if (!fits(best)) {
             // As deep as it can be everywhere, in steps of 0.05 mm.
             constexpr double STEP = 0.05;
-            int              good = 0, bad = int(std::ceil(asked / STEP - 1e-6));
             Sweep            shallow;
-            while (bad - good > 1) {
-                const int middle = (good + bad) / 2;
-                Sweep     trial  = this->sweep(faces, tops, stroke, middle * STEP);
-                if (trial.volume > 0. && fits(trial)) {
-                    good    = middle;
-                    shallow = std::move(trial);
-                } else
-                    bad = middle;
-            }
+            Depths           depths = asked;
+            // The greatest depth, in steps, at which `change` still leaves the part thick enough.
+            const auto deepest_fit = [&](int good, int bad, const std::function<void(Depths &, double)> &change) {
+                while (bad - good > 1) {
+                    const int middle = (good + bad) / 2;
+                    Depths    tried  = depths;
+                    change(tried, middle * STEP);
+                    Sweep trial = this->sweep(faces, tops, stroke, tried);
+                    if (trial.volume > 0. && fits(trial)) {
+                        good    = middle;
+                        shallow = std::move(trial);
+                    } else
+                        bad = middle;
+                }
+                return good * STEP;
+            };
+            const auto steps = [&](double mm) { return int(std::ceil(mm / STEP - 1e-6)); };
+            // First no slot deeper than all of them can be.
+            const double common = deepest_fit(0, steps(deepest), [&asked](Depths &tried, double mm) {
+                for (size_t slot = 0; slot < tried.size(); ++slot)
+                    tried[slot] = std::min(asked[slot], mm);
+            });
             if (shallow.volume > 0.) {
+                std::vector<size_t> held;
+                for (size_t slot = 0; slot < depths.size(); ++slot) {
+                    depths[slot] = std::min(asked[slot], common);
+                    if (painted[slot] && asked[slot] > common + EPSILON)
+                        held.push_back(slot);
+                }
+                // Then each one as deep as it can be beside the others: only one of them may be where the part is thin.
+                if (held.size() > 1)
+                    for (size_t slot : held) {
+                        Depths tried = depths;
+                        tried[slot]  = asked[slot];
+                        if (Sweep trial = this->sweep(faces, tops, stroke, tried); trial.volume > 0. && fits(trial)) {
+                            depths  = tried;
+                            shallow = std::move(trial);
+                        } else
+                            depths[slot] = deepest_fit(steps(common), steps(asked[slot]), [slot](Depths &some, double mm) { some[slot] = mm; });
+                    }
                 best = std::move(shallow);
-                outcome.add_shallow(good * STEP, good * STEP);
+                for (size_t slot : held)
+                    if (depths[slot] < asked[slot] - EPSILON)
+                        outcome.add_shallow(depths[slot], depths[slot]);
             } else
                 // Not possible everywhere at any depth: sunk where the part is thick enough.
                 outcome.trimmed = best.volume > 0.;
@@ -1362,6 +1451,30 @@ void Cutter::cut_level_tops()
         }
     }
 
+    // Where paint of two depths touches, smoothing each of them alone can make them overlap: the deeper one gets that strip.
+    std::map<std::pair<int, size_t>, std::vector<std::pair<size_t, ExPolygons>>> side_by_side; // by region and layer
+    {
+        std::map<int, std::set<int>> slots;
+        for (const Patch &patch : m_patches)
+            if (patch.facing == Facing::Level)
+                slots[patch.region].insert(patch.slot);
+        for (size_t p = 0; p < m_patches.size(); ++p)
+            if (m_patches[p].facing == Facing::Level && slots[m_patches[p].region].size() > 1)
+                for (const auto &[top, triangles] : tops[p])
+                    side_by_side[{ m_patches[p].region, top }].emplace_back(p, smoothed(triangles));
+    }
+    const auto deeper_beside = [&](size_t p, size_t top) {
+        Polygons   out;
+        const auto it = side_by_side.find({ m_patches[p].region, top });
+        if (it != side_by_side.end()) {
+            const double mine = depth_of_slot(m_config, m_patches[p].slot);
+            for (const auto &[other, area] : it->second)
+                if (const double theirs = depth_of_slot(m_config, m_patches[other].slot); theirs > mine || (theirs == mine && other < p))
+                    polygons_append(out, to_polygons(area));
+        }
+        return out;
+    };
+
     std::vector<Pocket> pockets;
     for (size_t p = 0; p < m_patches.size(); ++p) {
         const Patch &patch = m_patches[p];
@@ -1374,6 +1487,8 @@ void Cutter::cut_level_tops()
         for (const auto &[top, triangles] : tops[p]) {
             m_cancel();
             ExPolygons painted = smoothed(triangles);
+            if (const Polygons deeper = deeper_beside(p, top); !deeper.empty())
+                painted = diff_ex(painted, deeper);
             if (painted.empty()) {
                 // Hair-thin paint: too narrow, if it is in sight at all.
                 visible |= !intersection_ex(union_ex(triangles), exposed[top]).empty();
@@ -1550,8 +1665,12 @@ void PrintObject::find_inset_paint()
         width = std::max(width, double(this->printing_region(r).flow(*this, frExternalPerimeter, m_config.layer_height.value).width()));
     std::vector<Patch> patches = collect_patches(*this, [this]() { m_print->throw_if_canceled(); });
     m_inset_paint_counts       = false;
+    // A dab of one depth in an area of another is no speck.
+    std::map<int, double> areas;
+    for (const Patch &patch : patches)
+        areas[patch.region] += patch.area;
     for (Patch &patch : patches) {
-        patch.speck = patch.area <= 4. * width * width;
+        patch.speck = areas[patch.region] <= 4. * width * width;
         // A small dot can still be wide enough for a pocket.
         m_inset_paint_counts |= !patch.speck ||
             (patch.facing == Facing::Level && !offset_ex(smoothed(seen_from_above(patch.faces)), -0.5f * scaled<float>(width)).empty());
@@ -1599,14 +1718,15 @@ void PrintObject::make_painted_insets()
     // One stroke of the brush counts once, also where it goes over an edge.
     std::map<int, std::vector<Outcome>> strokes;
     // The strokes with a pocket on a slope or side of a part that asks for wells. Those only close the ones in level tops.
-    std::set<int>                       open_ones;
+    std::set<int>                       open_ones, undersides;
     for (size_t p = 0; p < patches.size(); ++p)
         if (patches[p].facing != Facing::Underside) {
             strokes[patches[p].stroke].push_back(cutter.outcomes[p]);
             if (patches[p].facing == Facing::Slope && !patches[p].speck && cutter.outcomes[p].made && asks_for_wells(patches[p].volume))
                 open_ones.insert(patches[p].stroke);
         } else if (!patches[p].speck)
-            ++m_painted_insets.underside;
+            undersides.insert(patches[p].stroke);
+    m_painted_insets.underside = int(undersides.size());
     for (const auto &[stroke, parts] : strokes) {
         const Outcome outcome = joined(parts);
         if (outcome.made) {

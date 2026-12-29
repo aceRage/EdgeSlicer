@@ -13,6 +13,7 @@
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GLShader.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/Plater.hpp"
@@ -39,7 +40,8 @@ static constexpr double GHOST_WHILE_PAINTING_MS = 30.;
 void GLGizmoInset::GhostView::clear()
 {
     parts.clear();
-    cut.reset();
+    for (GLModel &cut : cuts)
+        cut.reset();
     cut_known = false;
 }
 
@@ -89,7 +91,8 @@ bool GLGizmoInset::on_init()
     m_desc["tool_smart_fill"]           = _L("Smart fill");
     m_desc["smart_fill_angle_caption"]  = ctrl + _L("Mouse wheel");
     m_desc["smart_fill_angle"]          = _L("Smart fill angle");
-    m_desc["depth"]                     = _L("Depth");
+    // TRN Inset tool: adds a second, third or fourth depth to paint with.
+    m_desc["add_depth"]                 = _L("Add depth");
     // TRN Inset tool: tick box, shows the painted areas sunk into the part.
     m_desc["show_result"]               = _L("Show result");
     // TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
@@ -184,13 +187,86 @@ static const DynamicPrintConfig &config_with(const ModelObject &mo, const std::s
     return mo.config.has(key) ? mo.config.get() : wxGetApp().preset_bundle->prints.get_edited_preset().config;
 }
 
-void GLGizmoInset::store_depth(ModelObject &mo, bool undo_step)
+// Of the setting of a slot: 0 when it is not set.
+static double own_depth(const ModelObject &mo, int slot)
+{
+    const char *key = PaintedInset::depth_key(slot);
+    return config_with(mo, key).opt_float(key);
+}
+
+double GLGizmoInset::slot_depth(const ModelObject &mo, int slot) const { return PaintedInset::depth_of_slot(own_depth(mo, slot), own_depth(mo, 1)); }
+
+bool GLGizmoInset::slot_painted(int slot) const
+{
+    std::vector<size_t> revisions;
+    for (const auto &selector : m_triangle_selectors)
+        revisions.push_back(selector->paint_revision());
+    if (revisions != m_slot_painted_revisions) {
+        for (int s = 1; s <= PaintedInset::MAX_SLOTS; ++s)
+            m_slot_painted[size_t(s)] = std::any_of(m_triangle_selectors.begin(), m_triangle_selectors.end(), [s](const auto &selector) {
+                return static_cast<const TriangleSelector &>(*selector).has_facets(EnforcerBlockerType(s));
+            });
+        m_slot_painted_revisions = std::move(revisions);
+    }
+    return m_slot_painted[size_t(slot)];
+}
+
+bool GLGizmoInset::slot_in_use(const ModelObject &mo, int slot) const { return slot == 1 || own_depth(mo, slot) > 0. || slot_painted(slot); }
+
+bool GLGizmoInset::on_number_key_down(int number)
+{
+    const ModelObject *mo = m_c->selection_info()->model_object();
+    if (mo == nullptr || number < 1 || number > PaintedInset::MAX_SLOTS || !slot_in_use(*mo, number))
+        return false;
+    m_slot = number;
+    m_parent.set_as_dirty();
+    return true;
+}
+
+ColorRGBA GLGizmoInset::get_cursor_sphere_left_button_color() const
+{
+    ColorRGBA color = ui_colors().inset_slots[size_t(m_slot - 1)];
+    color.a(0.25f);
+    return color;
+}
+
+void GLGizmoInset::add_slot(ModelObject &mo)
+{
+    double deepest = 0.;
+    int    added   = 0;
+    for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot)
+        if (slot_in_use(mo, slot))
+            deepest = std::max(deepest, slot_depth(mo, slot));
+        else if (added == 0)
+            added = slot;
+    if (added == 0)
+        return;
+    const double depth = std::min(deepest + 0.6, double(print_config_def.get("inset_depth")->max));
+    set_object_option(mo, PaintedInset::depth_key(added), new ConfigOptionFloat(std::round(depth * 100.) / 100.), true);
+    m_slot = added;
+}
+
+void GLGizmoInset::remove_slot(ModelObject &mo, int slot)
+{
+    const std::string key = PaintedInset::depth_key(slot);
+    if (wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_float(key) > 0.)
+        // Set in the print profile: off for this object.
+        set_object_option(mo, key, new ConfigOptionFloat(0.), true);
+    else {
+        wxGetApp().plater()->take_snapshot(_u8L("Change inset"), UndoRedo::SnapshotType::GizmoAction);
+        mo.config.erase(key);
+        m_parent.post_event(SimpleEvent(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS));
+        m_parent.set_as_dirty();
+    }
+}
+
+void GLGizmoInset::store_depth(ModelObject &mo, int slot, bool undo_step)
 {
     const ConfigOptionDef *def   = print_config_def.get("inset_depth");
     // Two decimals, as the field shows.
     const double           depth = std::round(std::clamp(double(m_depth), double(def->min), double(def->max)) * 100.) / 100.;
-    if (std::abs(depth - config_with(mo, "inset_depth").opt_float("inset_depth")) > EPSILON)
-        set_object_option(mo, "inset_depth", new ConfigOptionFloat(depth), undo_step);
+    if (std::abs(depth - own_depth(mo, slot)) > EPSILON)
+        set_object_option(mo, PaintedInset::depth_key(slot), new ConfigOptionFloat(depth), undo_step);
 }
 
 double GLGizmoInset::level_depth(const ModelObject &mo, double depth) const
@@ -213,12 +289,16 @@ bool GLGizmoInset::update_ghost()
     std::vector<const ModelVolume *>         volumes;
     std::vector<PaintedInset::Ghost::Key>    keys;
     std::vector<PaintedInset::Ghost::Change> changes;
-    const double      depth    = config_with(*mo, "inset_depth").opt_float("inset_depth"), level = level_depth(*mo, depth);
+    PaintedInset::Ghost::SlotDepths depths;
+    for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot) {
+        const double depth       = slot_depth(*mo, slot);
+        depths[size_t(slot - 1)] = { level_depth(*mo, depth), depth };
+    }
     const Transform3d instance = mo->instances[m_parent.get_selection().get_instance_idx()]->get_transformation().get_matrix();
     for (const ModelVolume *mv : mo->volumes)
         if (mv->is_model_part() && volumes.size() < m_triangle_selectors.size()) {
             const size_t i = volumes.size();
-            keys.push_back({ m_triangle_selectors[i]->paint_revision(), instance * mv->get_matrix(), level, depth });
+            keys.push_back({ m_triangle_selectors[i]->paint_revision(), instance * mv->get_matrix(), depths });
             const GhostView::Part *part = i < m_ghost.parts.size() ? m_ghost.parts[i].get() : nullptr;
             changes.push_back(part != nullptr ? PaintedInset::Ghost::change(part->key, keys.back()) : PaintedInset::Ghost::Change::Paint);
             if (part != nullptr && changes.back() == PaintedInset::Ghost::Change::Paint && is_painting() && part->build_ms > GHOST_WHILE_PAINTING_MS)
@@ -240,7 +320,7 @@ bool GLGizmoInset::update_ghost()
                 part.ghost.clear();
                 part.ghost.add(*m_triangle_selectors[i], volumes[i]->mesh().its, keys[i].trafo);
             }
-            part.ghost.set_depth(level, depth);
+            part.ghost.set_depth(depths);
             part.key          = keys[i];
             m_ghost.cut_known = false;
             upload_ghost(part);
@@ -261,10 +341,20 @@ void GLGizmoInset::upload_ghost(GhostView::Part &part)
     GLModel::Geometry data;
     data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
     data.reserve_vertices(ghost.points().size());
-    data.reserve_indices(3 * (ghost.floor().size() + ghost.walls().size() + ghost.undersides().size()));
+    // As render_ghost() draws them.
+    std::vector<const PaintedInset::Ghost::Triangles *> all;
+    for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot)
+        for (const auto *triangles : { &ghost.floor(slot), &ghost.walls(slot), &ghost.undersides(slot) })
+            all.push_back(triangles);
+    for (const PaintedInset::Ghost::Steps &steps : ghost.steps())
+        all.push_back(&steps.triangles);
+    size_t count = 0;
+    for (const auto *triangles : all)
+        count += triangles->size();
+    data.reserve_indices(3 * count);
     for (const Vec3d &p : ghost.points())
         data.add_vertex(Vec3f(p.cast<float>()));
-    for (const auto *triangles : { &ghost.floor(), &ghost.walls(), &ghost.undersides() })
+    for (const auto *triangles : all)
         for (const std::array<int, 3> &t : *triangles)
             data.add_triangle(unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
     part.model.init_from(std::move(data));
@@ -295,23 +385,30 @@ void GLGizmoInset::render_ghost()
     // Where the paint ends at an edge of the part, a wall lies in the face next to it. It shows from inside the pocket only, and there
     // it is in front of that face.
     glsafe(::glEnable(GL_CULL_FACE));
-    const ColorRGBA paint = static_cast<const TriangleSelectorPatch *>(m_triangle_selectors.front().get())->state_color(size_t(EnforcerBlockerType::INSET));
     for (const std::unique_ptr<GhostView::Part> &part : m_ghost.parts) {
         if (part->ghost.empty())
             continue;
         size_t     first = 0;
         // The walls are the darkest, so the edge of the pocket shows from straight above too. Undersides stay as painted.
-        const auto draw  = [&](size_t triangles, float shade) {
-            part->model.set_color(darker(paint, shade));
-            part->model.render({ first, first + 3 * triangles });
-            first += 3 * triangles;
+        const auto draw  = [&](const PaintedInset::Ghost::Triangles &triangles, int slot, float shade) {
+            if (triangles.empty())
+                return;
+            part->model.set_color(darker(ui_colors().inset_slots[size_t(slot - 1)], shade));
+            part->model.render({ first, first + 3 * triangles.size() });
+            first += 3 * triangles.size();
         };
-        draw(part->ghost.floor().size(), 0.7f);
-        glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
-        glsafe(::glPolygonOffset(-1.f, -1.f));
-        draw(part->ghost.walls().size(), 0.45f);
-        glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
-        draw(part->ghost.undersides().size(), 1.f);
+        for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot) {
+            draw(part->ghost.floor(slot), slot, 0.7f);
+            glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+            glsafe(::glPolygonOffset(-1.f, -1.f));
+            draw(part->ghost.walls(slot), slot, 0.45f);
+            glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
+            draw(part->ghost.undersides(slot), slot, 1.f);
+        }
+        // The step from one depth to another belongs to the deeper pocket.
+        const auto depth = [&part](int slot) { return part->key.depths[size_t(slot - 1)].slope; };
+        for (const PaintedInset::Ghost::Steps &steps : part->ghost.steps())
+            draw(steps.triangles, depth(steps.slot) > depth(steps.other) ? steps.slot : steps.other, 0.45f);
     }
     glsafe(::glDisable(GL_CULL_FACE));
     shader->stop_using();
@@ -328,18 +425,23 @@ void GLGizmoInset::render_ghost_cut()
     if (!m_ghost.cut_known || m_ghost.cut_plane != plane->get_data()) {
         m_ghost.cut_known = true;
         m_ghost.cut_plane = plane->get_data();
-        m_ghost.cut.reset();
         // Turned so that the plane is level, at height 0.
         Transform3d to_plane = Transform3d::Identity();
         to_plane.rotate(Eigen::Quaterniond::FromTwoVectors(plane->get_normal(), Vec3d::UnitZ()));
         to_plane.pretranslate(Vec3d(0., 0., -plane->get_offset()));
         const Transform3d        from_plane = to_plane.inverse();
-        Polygons                 section;
-        for (const std::unique_ptr<GhostView::Part> &part : m_ghost.parts)
-            polygons_append(section, part->ghost.section(to_plane));
-        // A little above the cut face of the part, on the side the camera looks from.
-        const std::vector<Vec3d> triangles  = triangulate_expolygons_3d(union_ex(section), 0.02);
-        if (!triangles.empty()) {
+        Polygons                 others;
+        for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot) {
+            GLModel &cut = m_ghost.cuts[size_t(slot - 1)];
+            cut.reset();
+            Polygons section;
+            for (const std::unique_ptr<GhostView::Part> &part : m_ghost.parts)
+                polygons_append(section, part->ghost.section(to_plane, slot));
+            // A little above the cut face of the part, on the side the camera looks from.
+            const std::vector<Vec3d> triangles = triangulate_expolygons_3d(others.empty() ? union_ex(section) : diff_ex(section, others), 0.02);
+            if (triangles.empty())
+                continue;
+            polygons_append(others, section);
             GLModel::Geometry data;
             data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
             data.reserve_vertices(triangles.size());
@@ -348,10 +450,10 @@ void GLGizmoInset::render_ghost_cut()
                 data.add_vertex(Vec3f((from_plane * p).cast<float>()));
                 data.add_index(unsigned(data.indices_count()));
             }
-            m_ghost.cut.init_from(std::move(data));
+            cut.init_from(std::move(data));
         }
     }
-    if (!m_ghost.cut.is_initialized())
+    if (std::none_of(m_ghost.cuts.begin(), m_ghost.cuts.end(), [](const GLModel &cut) { return cut.is_initialized(); }))
         return;
 
     GLShaderProgram *shader = wxGetApp().get_shader("flat");
@@ -361,9 +463,12 @@ void GLGizmoInset::render_ghost_cut()
     const Camera &camera = wxGetApp().plater()->get_camera();
     shader->set_uniform("view_model_matrix", camera.get_view_matrix());
     shader->set_uniform("projection_matrix", camera.get_projection_matrix());
-    m_ghost.cut.set_color(darker(static_cast<const TriangleSelectorPatch *>(m_triangle_selectors.front().get())->state_color(size_t(EnforcerBlockerType::INSET)), 0.7f));
     glsafe(::glDisable(GL_CULL_FACE));
-    m_ghost.cut.render();
+    for (size_t i = 0; i < m_ghost.cuts.size(); ++i)
+        if (m_ghost.cuts[i].is_initialized()) {
+            m_ghost.cuts[i].set_color(darker(ui_colors().inset_slots[i], 0.7f));
+            m_ghost.cuts[i].render();
+        }
     shader->stop_using();
 }
 
@@ -408,35 +513,105 @@ void GLGizmoInset::render_seal(ModelObject &mo, float tooltip_width)
     wxGetApp().obj_list()->update_and_show_object_settings_item();
 }
 
-void GLGizmoInset::render_settings(ModelObject &mo, float input_left, float input_width, float tooltip_width)
+void GLGizmoInset::render_slot(ModelObject &mo, int slot, float input_left, float input_width, float tooltip_width)
 {
     const ConfigOptionDef *depth_def = print_config_def.get("inset_depth");
-    if (!m_depth_edited)
-        m_depth = float(config_with(mo, "inset_depth").opt_float("inset_depth"));
+    ImGui::PushID(slot);
 
+    // The number on its colour, as the filaments in the colour painting tool.
+    const ColorRGBA color    = ui_colors().inset_slots[size_t(slot - 1)];
+    const ImVec4    fill     = ImGuiWrapper::to_ImVec4(color);
+    const bool      dark     = 0.299f * color.r() + 0.587f * color.g() + 0.114f * color.b() < 0.51f;
+    const bool      selected = slot == m_slot;
+    ImGui::PushStyleColor(ImGuiCol_Button, fill);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fill);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, fill);
+    ImGui::PushStyleColor(ImGuiCol_Text, dark ? ImVec4(1.f, 1.f, 1.f, 1.f) : ImVec4(0.f, 0.f, 0.f, 1.f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.f);
+    const float  side    = ImGui::GetFrameHeight();
+    const bool   clicked = ImGui::Button(std::to_string(slot).c_str(), ImVec2(side, side));
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(4);
+    if (selected) {
+        // A ring around it, with a gap so that it shows on every colour.
+        const float  gap = 2.f * m_imgui->get_style_scaling();
+        const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x - gap, min.y - gap), ImVec2(max.x + gap, max.y + gap),
+                                            ImGui::GetColorU32(ImGuiWrapper::COL_ORCA), 3.f, 0, gap);
+    }
+    if (clicked && !selected) {
+        m_slot = slot;
+        m_parent.set_as_dirty();
+    }
+    if (ImGui::IsItemHovered())
+        m_imgui->tooltip(_L("Shortcut Key ") + std::to_string(slot), tooltip_width);
+
+    ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    m_imgui->text(m_desc.at("depth"));
+    // TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+    m_imgui->text(format_wxstr(_L("Depth %1%"), slot));
     if (ImGui::IsItemHovered())
         m_imgui->tooltip(_(depth_def->tooltip), tooltip_width);
+
     ImGui::SameLine(input_left);
     ImGui::PushItemWidth(input_width);
-    if (ImGui::BBLDragFloat("##inset_depth", &m_depth, 0.05f, float(depth_def->min), float(depth_def->max), "%.2f")) {
+    float depth = m_edited_slot == slot ? m_depth : float(slot_depth(mo, slot));
+    if (ImGui::BBLDragFloat("##inset_depth", &depth, 0.05f, float(depth_def->min), float(depth_def->max), "%.2f")) {
         // Stored at every change, so slicing never uses an old number; one undo step for all of them.
-        store_depth(mo, !m_depth_edited);
-        m_depth_edited = true;
+        m_depth = depth;
+        store_depth(mo, slot, m_edited_slot != slot);
+        m_edited_slot = slot;
     }
-    m_depth_edited = m_depth_edited && ImGui::IsItemActive();
+    if (ImGui::IsItemActivated())
+        m_slot = slot;
+    if (m_edited_slot == slot && !ImGui::IsItemActive())
+        m_edited_slot = 0;
     ImGui::PopItemWidth();
     if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
         m_imgui->tooltip(_(depth_def->tooltip), tooltip_width);
     ImGui::SameLine();
     m_imgui->text(_L("mm"));
 
+    if (slot > 1) {
+        ImGui::SameLine();
+        const bool painted = slot_painted(slot);
+        m_imgui->disabled_begin(painted);
+        const bool removed = m_imgui->button(_L("Remove"));
+        const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+        m_imgui->disabled_end();
+        if (hovered && painted)
+            m_imgui->tooltip(_L("This depth has paint. Erase that or paint over it with another depth first."), tooltip_width);
+        if (removed && !painted)
+            remove_slot(mo, slot);
+    }
+    ImGui::PopID();
+}
+
+void GLGizmoInset::render_settings(ModelObject &mo, float input_left, float input_width, float tooltip_width)
+{
+    const ConfigOptionDef *depth_def = print_config_def.get("inset_depth");
+    int                    count     = 0;
+    for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot)
+        if (slot_in_use(mo, slot)) {
+            render_slot(mo, slot, input_left, input_width, tooltip_width);
+            ++count;
+        }
+    // The selected one can be gone: removed, undone, or another object is selected.
+    if (!slot_in_use(mo, m_slot))
+        m_slot = 1;
+    if (count < PaintedInset::MAX_SLOTS) {
+        if (m_imgui->button(m_desc.at("add_depth")))
+            add_slot(mo);
+        if (ImGui::IsItemHovered())
+            m_imgui->tooltip(_L("Add another depth to paint with, for pockets with steps or of different depths. Up to 4."), tooltip_width);
+    }
+
     // Only when whole layers change the depth. They do on flat tops; slopes and sides get the depth as it is.
     if (!mo.layer_height_profile.empty() || !mo.layer_config_ranges.empty())
         m_imgui->text(_L("Flat tops: rounded to whole layers."));
     else {
-        const double              asked   = std::clamp(double(m_depth), double(depth_def->min), double(depth_def->max));
+        const double              asked   = std::clamp(slot_depth(mo, m_slot), double(depth_def->min), double(depth_def->max));
         const PaintedInset::Depth printed = PaintedInset::round_depth(asked, config_with(mo, "layer_height").opt_float("layer_height"));
         if (printed.layers > 0 && std::abs(printed.mm - asked) > 0.005)
             // TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
@@ -708,7 +883,7 @@ void GLGizmoInset::update_from_model_object(bool first_update)
     int volume_id = -1;
     std::vector<ColorRGBA> ebt_colors;
     ebt_colors.push_back(GLVolume::NEUTRAL_COLOR);
-    ebt_colors.insert(ebt_colors.end(), PaintedInset::MAX_SLOTS, TriangleSelectorGUI::enforcers_color);
+    ebt_colors.insert(ebt_colors.end(), ui_colors().inset_slots.begin(), ui_colors().inset_slots.end());
     for (const ModelVolume *mv : mo->volumes) {
         if (!mv->is_model_part())
             continue;
@@ -718,10 +893,9 @@ void GLGizmoInset::update_from_model_object(bool first_update)
         // This mesh does not account for the possible Z up SLA offset.
         const TriangleMesh* mesh = &mv->mesh();
         auto selector = std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors);
-        selector->set_live_brush_colors(true);
+        selector->set_live_inset_colors(true);
         m_triangle_selectors.emplace_back(std::move(selector));
         // Reset of TriangleSelector is done inside TriangleSelectorGUI's constructor, so we don't need it to perform it again in deserialize().
-        // The tool paints depth slot 1. The other slots of a file from a later version are shown and kept.
         m_triangle_selectors.back()->deserialize(mv->inset_facets.get_data(), false, EnforcerBlockerType(PaintedInset::MAX_SLOTS));
         m_triangle_selectors.back()->request_update_render_data();
     }

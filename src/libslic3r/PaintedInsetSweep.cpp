@@ -101,7 +101,7 @@ std::vector<SweepEdge> open_edges(const std::vector<SweepFace> &faces)
             // Mirrored parts turn the triangles over.
             if (outward.dot(face.v[(k + 2) % 3] - from) > 0.)
                 outward = -outward;
-            out.push_back({ from, to, face.normal, outward });
+            out.push_back({ from, to, face.normal, outward, face.slot });
         }
     return out;
 }

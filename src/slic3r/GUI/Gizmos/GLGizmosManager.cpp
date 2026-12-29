@@ -1240,6 +1240,13 @@ bool GLGizmosManager::on_key(wxKeyEvent& evt)
                 }
             }
         }
+        else if (m_current == Inset) {
+            if (keyCode >= WXK_NUMPAD0 && keyCode <= WXK_NUMPAD9)
+                keyCode = keyCode - WXK_NUMPAD0 + '0';
+            GLGizmoInset *inset = dynamic_cast<GLGizmoInset *>(get_current());
+            if (inset != nullptr && keyCode >= '1' && keyCode <= '9')
+                processed = inset->on_number_key_down(keyCode - '0');
+        }
         else if (m_current == FdmSupports) {
             GLGizmoFdmSupports* fdm_support = dynamic_cast<GLGizmoFdmSupports*>(get_current());
             if (fdm_support != nullptr && (keyCode == 'F' || keyCode == 'S' || keyCode == 'C' || keyCode == 'G')) {
