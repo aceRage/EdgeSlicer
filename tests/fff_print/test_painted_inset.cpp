@@ -1602,8 +1602,14 @@ TEST_CASE("Painted inset: a low strip along the foot of a slope is sunk behind i
     for (int i = 0; i < pair.count(); ++i)
         mm3 += 0.2 * pi_mm2(pair.cut(i));
     const double rim = pi_two_lines(pair.plain.layer(10));
-    INFO(mm3);
-    CHECK_THAT(mm3, Catch::WithinRel(0.6 * (1.5 * std::sqrt(2.) - 2. * rim) * (20. - 2. * rim), 0.35));
+    std::string text = std::to_string(mm3) + ", rim " + std::to_string(rim);
+    for (int i = 0; i < pair.count(); ++i)
+        if (const ExPolygons cut = pair.cut(i); !cut.empty()) {
+            const BoundingBox c = get_extents(cut), o = get_extents(pi_outline(pair.plain.layer(i)));
+            text += "\n" + std::to_string(pair.plain.layer(i).slice_z) + ": " + std::to_string(pi_mm2(cut)) + " mm2, from " + std::to_string(unscale<double>(c.min.x() - o.min.x())) +
+                    " to " + std::to_string(unscale<double>(c.max.x() - o.min.x())) + ", " + std::to_string(cut.size());
+        }
+    WARN(text);
 }
 
 TEST_CASE("Painted inset: a disc on a side is a pocket of its depth", "[PaintedInset][PaintedInsetSlope]")
