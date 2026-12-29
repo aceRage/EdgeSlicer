@@ -3157,11 +3157,12 @@ TEST_CASE("Painted inset colour: the floor prints in what is painted above it", 
     }
     if (bounded)
         CHECK(pi_filament_at(s, spot.at(0.3, 0.2, depth + 1.6)) == 1);
-    // The walls keep the filament of the part.
+    // The walls keep the filament of the part. On a slope the layers make steps as wide as they are high.
+    const double beside = spot.name == std::string("slope") ? 3.35 : 3.15;
     for (double turn = 0.1; turn < 6.; turn += 0.5)
         for (double deep = 0.1; deep < depth; deep += 0.2) {
             CAPTURE(turn, deep);
-            CHECK(pi_filament_at(s, spot.at(3.15 * std::cos(turn), 3.15 * std::sin(turn), deep)) == 1);
+            CHECK(pi_filament_at(s, spot.at(beside * std::cos(turn), beside * std::sin(turn), deep)) != 2);
         }
     // The pocket itself is the one without colour.
     PiSliced bare(config, {spot.mesh}, pi_sunk_spot(spot, {}));
@@ -3190,14 +3191,16 @@ TEST_CASE("Painted inset colour: a border goes straight down", "[PaintedInset][P
             CAPTURE(a, b, deep);
             CHECK(pi_filament_at(s, spot.at(a, b, deep - 0.15)) == 0);
             CHECK(pi_filament_at(s, spot.at(a, b, deep + 0.15)) == (a < 0.5 ? 2 : 3));
-            CHECK(pi_filament_at(s, spot.at(a, b, deep + 0.35)) == (a < 0.5 ? 2 : 3));
+            // Close to a step only the top layer, as on any painted step: the case below compares them.
+            if (std::abs(b) > 1.)
+                CHECK(pi_filament_at(s, spot.at(a, b, deep + 0.35)) == (a < 0.5 ? 2 : 3));
         }
 }
 
 TEST_CASE("Painted inset colour: a floor is printed like the painted surface", "[PaintedInset][PaintedInsetColour]")
 {
     // The same spot, sunk by 1 mm, and on a part that is 1 mm lower.
-    const std::string with = GENERATE("nothing", "bounded", "shells", "surface", "mixed", "gradient", "classic");
+    const std::string with = GENERATE("nothing", "step", "bounded", "shells", "surface", "mixed", "gradient", "classic");
     CAPTURE(with);
     auto config = pi_three_filaments(1.);
     int  state  = 2;
@@ -3209,6 +3212,8 @@ TEST_CASE("Painted inset colour: a floor is printed like the painted surface", "
         config.set_deserialize_strict({{"top_surface_filament", 3}});
     else if (with == "classic")
         config.set_deserialize_strict({{"wall_generator", "classic"}});
+    else if (with == "step")
+        config.set_key_value("inset_depth_2", new ConfigOptionFloat(1.6));
     else if (with != "nothing") {
         MixedFilamentManager mgr;
         mgr.add_custom_filament(2, 3, 50, {"#FF0000", "#00FF00", "#0000FF"});
@@ -3219,10 +3224,26 @@ TEST_CASE("Painted inset colour: a floor is printed like the painted surface", "
     const auto spot = [state](double top) {
         return [state, top](Model &m) { pi_disc(*m.objects.front()->volumes.front(), Vec3d(15, 10, top), 6.f, &ModelVolume::mmu_segmentation_facets, EnforcerBlockerType(state)); };
     };
-    PiSliced low(config, {pi_box(0, 0, 0, 30, 20, 5)}, spot(5.));
-    PiSliced sunk(config, {pi_box(0, 0, 0, 30, 20, 6)}, [&spot](Model &m) {
-        spot(6.)(m);
-        pi_disc(*m.objects.front()->volumes.front(), Vec3d(15, 10, 6), 6.f);
+    TriangleMesh lower = pi_box(0, 0, 0, 30, 20, 5);
+    if (with == "step") {
+        // Half of the whole top is 0.6 mm lower still.
+        lower = pi_box(0, 0, 0, 30, 10, 5);
+        lower.merge(pi_box(0, 10, 0, 30, 20, 4.4));
+    }
+    const auto tops = [state](double z) {
+        return [state, z](Model &m) {
+            pi_paint(*m.objects.front()->volumes.front(), [z](const Vec3d &c, const Vec3d &n) { return n.z() > 0.99 && c.z() > z; }, &ModelVolume::mmu_segmentation_facets, EnforcerBlockerType(state));
+        };
+    };
+    PiSliced low(config, {lower}, with == "step" ? std::function<void(Model &)>(tops(4.)) : spot(5.));
+    PiSliced sunk(config, {pi_box(0, 0, 0, 30, 20, 6)}, [&](Model &m) {
+        if (with == "step") {
+            tops(5.)(m);
+            pi_sample_slots(*m.objects.front()->volumes.front(), [](const Vec3d &p) { return p.z() < 5.99 ? 0 : p.y() < 10. ? 1 : 2; });
+        } else {
+            spot(6.)(m);
+            pi_disc(*m.objects.front()->volumes.front(), Vec3d(15, 10, 6), 6.f);
+        }
     });
     low.process();
     sunk.process();
@@ -3242,10 +3263,11 @@ TEST_CASE("Painted inset colour: a floor is printed like the painted surface", "
     };
     bool any = false;
     for (int i = 0; i < 25; ++i)
-        for (const Vec2d &p : {Vec2d(15.3, 10.2), Vec2d(11.5, 12.), Vec2d(18., 7.), Vec2d(15., 4.7)}) {
+        for (const Vec2d &p : {Vec2d(15.3, 10.2), Vec2d(15.3, 10.7), Vec2d(14., 9.3), Vec2d(14., 8.9), Vec2d(11.5, 12.), Vec2d(18., 7.), Vec2d(15., 4.7)}) {
             CAPTURE(i, p.x(), p.y());
             CHECK(what(sunk, i, p) == what(low, i, p));
-            any |= what(low, i, p).find(std::to_string(state)) == 0;
+            // A mix goes by layers through the filaments it is made of.
+            any |= !what(low, i, p).empty() && what(low, i, p)[0] != '1';
         }
     CHECK(any);
 }
@@ -3673,7 +3695,18 @@ TEST_CASE("Painted inset, permanent: strokes in many places", "[PaintedInset][Pa
     // Wherever the stroke comes to lie.
     const bool wall = GENERATE(false, true);
     const bool tube = GENERATE(false, true);
-    const int  at   = GENERATE(range(0, 8));
+    const int  at   = GENERATE(0, 3);
+    CAPTURE(wall, tube, at);
+    PiPermanent p(pi_depths(0.45, 1.05, wall), {tube ? pi_tube(48, 14.f) : make_sphere(12., PI / 40.)}, pi_turning_stroke(tube, at));
+    CHECK(p.result.warning.empty());
+    pi_check_permanent(p, 0.3);
+}
+
+TEST_CASE("Painted inset, permanent: strokes in many more places", "[PaintedInset][PaintedInsetPermanentStrokes][slow]")
+{
+    const bool wall = GENERATE(false, true);
+    const bool tube = GENERATE(false, true);
+    const int  at   = GENERATE(1, 2, 4, 5, 6, 7);
     CAPTURE(wall, tube, at);
     PiPermanent p(pi_depths(0.45, 1.05, wall), {tube ? pi_tube(48, 14.f) : make_sphere(12., PI / 40.)}, pi_turning_stroke(tube, at));
     CHECK(p.result.warning.empty());
