@@ -1386,6 +1386,27 @@ TEST_CASE("Painted inset: a slope is sunk square to its surface", "[PaintedInset
     }
 }
 
+TEST_CASE("Painted inset: a slope with the wall at its edge is as deep as asked", "[PaintedInset][PaintedInsetSlope]")
+{
+    // At its foot the wall closes off a bit of the pocket in one layer. The rest is not less deep for that.
+    const double degrees  = GENERATE(30., 45., 60.);
+    const double depth    = GENERATE(0.4, 0.8, 1.2);
+    const bool   with_top = GENERATE(false, true);
+    CAPTURE(degrees, depth, with_top);
+    PiPair s(pi_config(depth, true), {pi_wedge(degrees)}, pi_paint_first([degrees, with_top](const Vec3d &c, const Vec3d &n) {
+        return pi_facing(pi_uphill(degrees))(c, n) || (with_top && n.z() > 0.99);
+    }));
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    const double wall = pi_two_lines(s.plain.layer(20)), width = depth / std::sin(degrees * PI / 180.);
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i);
+        CHECK(s.only_less(i));
+        if (const double z = s.plain.layer(i).slice_z; z > 6. && z < 9.)
+            CHECK_THAT(pi_mm2(s.cut(i)), Catch::WithinAbs((20. - 2. * wall) * width, 20. * 0.03));
+    }
+}
+
 TEST_CASE("Painted inset: a disc on a side is a pocket of its depth", "[PaintedInset][PaintedInsetSlope]")
 {
     const bool   wall  = GENERATE(false, true);
