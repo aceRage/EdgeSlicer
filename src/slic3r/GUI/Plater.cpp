@@ -27842,7 +27842,7 @@ static void warn_painted_insets_left_out(Plater &plater, const std::set<const Mo
     // Not a plater warning: one the user closed would never show again.
     plater.get_notification_manager()->push_notification(
         NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
-        _u8L("Painted insets are not part of this file. Make them permanent and export again to include them."), _u8L("Make permanent"),
+        _u8L("Painted insets are not part of this file. Apply them and export again to include them."), _u8L("Apply Inset"),
         [&plater, request](wxEvtHandler *) {
             if (!plater.get_ui_job_worker().is_idle())
                 return false;

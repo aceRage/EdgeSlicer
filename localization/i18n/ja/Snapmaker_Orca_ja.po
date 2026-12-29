@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 00:39-0600\n"
+"POT-Creation-Date: 2026-12-29 09:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -17477,11 +17477,11 @@ msgstr ""
 "ません。"
 
 msgid ""
-"Painted insets are not part of this file. Make them permanent and export "
-"again to include them."
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
 msgstr ""
 
-msgid "Make permanent"
+msgid "Apply Inset"
 msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
@@ -20441,6 +20441,11 @@ msgstr "このプリセットを削除"
 msgid "Search in preset"
 msgstr "検索"
 
+#, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "変更された設定：%d件"
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -22015,11 +22020,6 @@ msgstr "すべて表示"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] "変更された設定：%d件"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -45961,7 +45961,7 @@ msgstr ""
 msgid "fuzzy skin"
 msgstr ""
 
-msgid "There is no painted inset to make permanent."
+msgid "There is no painted inset to apply."
 msgstr ""
 
 msgid ""
@@ -45986,24 +45986,35 @@ msgstr ""
 msgid "Nothing of the part would be left."
 msgstr ""
 
-#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#. TRN %1% is a count of painted insets.
 #, boost-format
-msgid ""
-"%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
+msgid "Insets less deep than set, because the part is too thin there: %1%."
 msgstr ""
 
-msgid ""
-"With spiral vase on, the print has no painted insets. The mesh gets them."
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr ""
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
 msgstr ""
 
 #. TRN %1% is a list of kinds of painting, e.g. "color, seam".
 #, boost-format
-msgid "Other painting on the sunk areas is removed: %1%."
+msgid "Other painting on the sunk areas was removed: %1%."
 msgstr ""
 
 msgid ""
-"The pockets also go through other parts of this object, as in the print. "
-"Those are cut too."
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr ""
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
 msgstr ""
 
 msgid ""
@@ -56570,7 +56581,8 @@ msgstr ""
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
-"have them too. Each is exactly as deep as set, not rounded to whole layers."
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
 msgstr ""
 
 msgid "Entering Inset"
@@ -57190,18 +57202,16 @@ msgstr ""
 "部品を1つのソリッドに結合できなかったため、重なったソリッドのまま保持します。"
 "スライサーはこれらを結合します。"
 
-msgid "Making the insets permanent"
+msgid "Applying the insets"
 msgstr ""
 
-msgid "The object was changed in the meantime. Nothing was made permanent."
+msgid "The object was changed in the meantime. Nothing was applied."
 msgstr ""
 
-msgid ""
-"The painted insets become part of the mesh, also in exported files. Their "
-"depth can no longer be changed."
+msgid "Another project is open now. Nothing was applied."
 msgstr ""
 
-msgid "Make insets permanent"
+msgid "Undo brings everything back."
 msgstr ""
 
 msgid "An unexpected error occurred"

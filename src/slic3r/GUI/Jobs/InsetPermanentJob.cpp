@@ -6,7 +6,6 @@
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
-#include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/GUI/NotificationManager.hpp"
 #include "slic3r/GUI/Plater.hpp"
 
@@ -63,7 +62,7 @@ InsetPermanentJob::InsetPermanentJob(Plater &plater, const Request &request, Rep
 
 void InsetPermanentJob::process(Ctl &ctl)
 {
-    const std::string text = _u8L("Making the insets permanent");
+    const std::string text = _u8L("Applying the insets");
     ctl.update_status(0, text);
     try {
         for (size_t i = 0; i < m_items.size(); ++i) {
@@ -110,35 +109,20 @@ InsetPermanentJob::Report InsetPermanentJob::apply()
         if (report.warning.empty() && !item.result.warning.empty())
             report.warning = name + item.result.warning;
     }
-    const std::string changed = _u8L("The object was changed in the meantime. Nothing was made permanent.");
-    if (find().empty()) {
-        report.error = changed;
+    const std::vector<size_t> where = find();
+    if (where.empty()) {
+        report.error = _u8L("The object was changed in the meantime. Nothing was applied.");
         return report;
     }
-    // Projects are not switched while a job runs. If one is all the same, the question would stand over the wrong one.
+    // Projects are not switched while a job runs. This makes sure of it.
     if (!m_plater.is_active_project()) {
-        report.error = _u8L("Another project is open now. Nothing was made permanent.");
+        report.error = _u8L("Another project is open now. Nothing was applied.");
         return report;
-    }
-    if (!m_quiet) {
-        wxString text = _L("The painted insets become part of the mesh, also in exported files. Their depth can no longer be changed.");
-        if (!report.differences.empty())
-            text += "\n";
-        for (const std::string &difference : report.differences)
-            text += "\n- " + from_u8(difference);
-        MessageDialog dialog(&m_plater, text, _L("Make permanent"), wxOK | wxCANCEL);
-        if (dialog.ShowModal() != wxID_OK)
-            return report;
     }
     // A painting tool works on the mesh that goes away.
     m_plater.get_view3D_canvas3D()->get_gizmos_manager().reset_all_states();
-    const std::vector<size_t> where = find();
-    if (where.empty()) {
-        report.error = changed;
-        return report;
-    }
     {
-        Plater::TakeSnapshot snapshot(&m_plater, _u8L("Make insets permanent"));
+        Plater::TakeSnapshot snapshot(&m_plater, _u8L("Apply Inset"));
         for (size_t i = 0; i < m_items.size(); ++i)
             PaintedInset::apply_permanent(*m_plater.model().objects[where[i]], m_items[i].result);
     }
@@ -150,10 +134,16 @@ InsetPermanentJob::Report InsetPermanentJob::apply()
         list->refresh_object_settings(int(index));
     }
     report.done = true;
-    if (!m_quiet && !report.warning.empty())
+    // Undo brings everything back, so nobody is asked before. Only what is lost, or did not come out as set, is said.
+    std::string notice;
+    for (const std::string &difference : report.differences)
+        notice += difference + "\n";
+    if (!report.warning.empty())
+        notice += report.warning + "\n";
+    if (!m_quiet && !notice.empty())
         // Not a plater warning: one the user closed would never show again.
         m_plater.get_notification_manager()->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
-                                                               report.warning + " " + _u8L("Undo brings the painted insets back."));
+                                                               notice + _u8L("Undo brings everything back."));
     return report;
 }
 

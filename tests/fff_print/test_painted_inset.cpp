@@ -3157,7 +3157,7 @@ TEST_CASE("Painted inset: which filament floors and walls print in", "[.][Painte
             }
 }
 
-// ---- Make permanent: the pockets cut into the mesh.
+// ---- Apply Inset: the pockets cut into the mesh.
 
 namespace {
 
@@ -3574,6 +3574,28 @@ TEST_CASE("Painted inset, permanent: two parts", "[PaintedInset][PaintedInsetPer
         CHECK(p.result.parts.size() == 1);
         CHECK(p.result.differences.empty());
     }
+}
+
+TEST_CASE("Painted inset, permanent: only what is lost or did not come out as set is told", "[PaintedInset][PaintedInsetPermanent]")
+{
+    const auto told = [](double depth, double thick, const std::function<bool(const Vec3d &)> &where) {
+        PiSliced   s(pi_config(depth), {pi_box(0, 0, 0, 30, 20, thick)}, [&](Model &m) {
+            pi_sample(*m.objects.front()->volumes.front(), [&](const Vec3d &p) { return p.z() > thick - 0.01 && where(p); });
+        });
+        const auto result = PaintedInset::make_permanent(*s.model.objects.front(), s.config);
+        CAPTURE(result.error);
+        CHECK(result.ok());
+        CHECK(result.warning.empty());
+        std::string out;
+        for (const std::string &one : result.differences)
+            out += one + "\n";
+        return out;
+    };
+    const auto middle = [](const Vec3d &p) { return p.x() > 8. && p.x() < 22. && p.y() > 6. && p.y() < 14.; };
+    CHECK(told(0.6, 3., middle).empty());
+    CHECK(told(2.8, 3., middle) == "Insets less deep than set, because the part is too thin there: 1.\n");
+    CHECK(told(0.6, 3., [&middle](const Vec3d &p) { return middle(p) || (p.x() > 3. && p.x() < 3.2 && p.y() > 6. && p.y() < 14.); }) ==
+          "Painted areas that got no inset and lost their paint: 1 (1 too narrow).\n");
 }
 
 TEST_CASE("Painted inset, permanent: the other painting stays", "[PaintedInset][PaintedInsetPermanent]")

@@ -80,7 +80,7 @@ manifold::mat3x4 to_mat(const Transform3d &t)
 const Manifold &checked(const Manifold &solid)
 {
     if (solid.Status() != Manifold::Error::NoError) {
-        BOOST_LOG_TRIVIAL(warning) << "Painted insets, make permanent: Manifold status " << int(solid.Status());
+        BOOST_LOG_TRIVIAL(warning) << "Painted insets, apply: Manifold status " << int(solid.Status());
         throw BooleanFailed();
     }
     return solid;
@@ -982,13 +982,13 @@ Parted clean_mesh(Manifold solid, const Matrix3d &to_mesh, int rounds, const Can
         if (round == 0)
             first = { its, 0, true };
         if (!crossing) {
-            BOOST_LOG_TRIVIAL(warning) << "Painted insets, make permanent: the mesh could not be checked, round " << round;
+            BOOST_LOG_TRIVIAL(warning) << "Painted insets, apply: the mesh could not be checked, round " << round;
             return first;
         }
-        BOOST_LOG_TRIVIAL(info) << "Painted insets, make permanent: " << crossing->size() << " pairs of triangles touch, round " << round;
+        BOOST_LOG_TRIVIAL(info) << "Painted insets, apply: " << crossing->size() << " pairs of triangles touch, round " << round;
         // A notch can leave a few new contacts at its own edges, fewer each time.
         if (round >= rounds || crossing->size() > 50000) {
-            BOOST_LOG_TRIVIAL(warning) << "Painted insets, make permanent: some triangles still touch";
+            BOOST_LOG_TRIVIAL(warning) << "Painted insets, apply: some triangles still touch";
             return first;
         }
         const double          size = 0.01 + 0.003 * std::min(round, 8);
@@ -1044,7 +1044,7 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
         chosen[v] = object.volumes[v]->is_model_part() && object.volumes[v]->is_inset_painted() &&
             (options.parts.empty() || std::find(options.parts.begin(), options.parts.end(), object.volumes[v]->id()) != options.parts.end());
     if (std::none_of(chosen.begin(), chosen.end(), [](char c) { return c != 0; }) || object.instances.empty())
-        return failed(_u8L("There is no painted inset to make permanent."));
+        return failed(_u8L("There is no painted inset to apply."));
     if (!copies_agree(object))
         return failed(_u8L("The copies of this object are scaled or tilted differently, so one mesh cannot hold the pockets of all of them. "
                            "Make them separate objects first."));
@@ -1149,13 +1149,18 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             return failed(_u8L("No painted inset can be made on this object. Change the depth or the paint."));
 
         out.made = pockets.summary.made;
-        if (std::all_of(object.volumes.begin(), object.volumes.end(), [&](const ModelVolume *volume) { return !volume->is_inset_painted() || is_chosen(volume); }))
+        // The counts are those of the whole object.
+        if (std::all_of(object.volumes.begin(), object.volumes.end(), [&](const ModelVolume *volume) { return !volume->is_inset_painted() || is_chosen(volume); })) {
+            if (const int held_back = pockets.summary.shallower + pockets.summary.trimmed; held_back > 0)
+                // TRN %1% is a count of painted insets.
+                out.differences.push_back(Slic3r::format(_u8L("Insets less deep than set, because the part is too thin there: %1%."), held_back));
             if (pockets.summary.left_out() > 0)
                 // TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
-                out.differences.push_back(Slic3r::format(_u8L("%1% painted areas get no pocket, as in the print (%2%), and lose their paint."),
+                out.differences.push_back(Slic3r::format(_u8L("Painted areas that got no inset and lost their paint: %1% (%2%)."),
                                                          pockets.summary.left_out(), pockets.summary.reasons()));
+        }
         if (config.has("spiral_mode") && config.opt_bool("spiral_mode"))
-            out.differences.push_back(_u8L("With spiral vase on, the print has no painted insets. The mesh gets them."));
+            out.differences.push_back(_u8L("With spiral vase on, a print has no painted insets. The mesh has them."));
         std::vector<std::string> lost;
         for (size_t v = 0; v < object.volumes.size(); ++v)
             if (chosen[v])
@@ -1167,10 +1172,10 @@ Permanent make_permanent(const ModelObject &object, const DynamicPrintConfig &co
             for (const std::string &kind : lost)
                 names += (names.empty() ? "" : ", ") + kind;
             // TRN %1% is a list of kinds of painting, e.g. "color, seam".
-            out.differences.push_back(Slic3r::format(_u8L("Other painting on the sunk areas is removed: %1%."), names));
+            out.differences.push_back(Slic3r::format(_u8L("Other painting on the sunk areas was removed: %1%."), names));
         }
         if (others)
-            out.differences.push_back(_u8L("The pockets also go through other parts of this object, as in the print. Those are cut too."));
+            out.differences.push_back(_u8L("The insets go through other parts of the object, as in the print. Those were cut too."));
         if (std::any_of(out.parts.begin(), out.parts.end(), [&object](const Permanent::Part &part) {
                 const ModelVolume &volume = *object.volumes[part.volume];
                 return !part.pocket.empty() && (volume.text_configuration || volume.emboss_shape);
