@@ -5,6 +5,7 @@
 #include "libslic3r/PaintedInset.hpp"
 #include "libslic3r/PaintedInsetGhost.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ResinWells.hpp"
 #include "libslic3r/Tesselate.hpp"
 
 #include "slic3r/GUI/3DScene.hpp"
@@ -24,7 +25,9 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
+#include <vector>
 
 namespace Slic3r::GUI {
 
@@ -33,11 +36,18 @@ static const char *SHOW_RESULT_KEY = "inset_show_result";
 // While a stroke is being painted the ghost follows it only if it is made this fast. Else the paint is shown until the stroke ends.
 static constexpr double GHOST_WHILE_PAINTING_MS = 30.;
 
+void GLGizmoInset::GhostView::clear()
+{
+    parts.clear();
+    cut.reset();
+    cut_known = false;
+}
+
 void GLGizmoInset::on_shutdown()
 {
     m_parent.use_slope(false);
     m_parent.toggle_model_objects_visibility(true);
-    m_ghost = GhostView();
+    m_ghost.clear();
 }
 
 std::string GLGizmoInset::on_get_name() const
@@ -195,58 +205,69 @@ bool GLGizmoInset::update_ghost()
 {
     const ModelObject *mo = m_c->selection_info()->model_object();
     if (!m_show_result || mo == nullptr || m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        m_ghost = GhostView();
+        m_ghost.clear();
         return false;
     }
 
-    std::vector<const ModelVolume *> parts;
-    std::vector<size_t>              revisions;
-    std::vector<Transform3d>         trafos;
-    const Transform3d                instance = mo->instances[m_parent.get_selection().get_instance_idx()]->get_transformation().get_matrix();
+    // Of each part, what the ghost has to be made from now.
+    std::vector<const ModelVolume *>         volumes;
+    std::vector<PaintedInset::Ghost::Key>    keys;
+    std::vector<PaintedInset::Ghost::Change> changes;
+    const double      depth    = config_with(*mo, "inset_depth").opt_float("inset_depth"), level = level_depth(*mo, depth);
+    const Transform3d instance = mo->instances[m_parent.get_selection().get_instance_idx()]->get_transformation().get_matrix();
     for (const ModelVolume *mv : mo->volumes)
-        if (mv->is_model_part() && parts.size() < m_triangle_selectors.size()) {
-            revisions.push_back(m_triangle_selectors[parts.size()]->paint_revision());
-            trafos.push_back(instance * mv->get_matrix());
-            parts.push_back(mv);
+        if (mv->is_model_part() && volumes.size() < m_triangle_selectors.size()) {
+            const size_t i = volumes.size();
+            keys.push_back({ m_triangle_selectors[i]->paint_revision(), instance * mv->get_matrix(), level, depth });
+            const GhostView::Part *part = i < m_ghost.parts.size() ? m_ghost.parts[i].get() : nullptr;
+            changes.push_back(part != nullptr ? PaintedInset::Ghost::change(part->key, keys.back()) : PaintedInset::Ghost::Change::Paint);
+            if (part != nullptr && changes.back() == PaintedInset::Ghost::Change::Paint && is_painting() && part->build_ms > GHOST_WHILE_PAINTING_MS)
+                return false;
+            volumes.push_back(mv);
         }
-    const bool same_place = trafos.size() == m_ghost.trafos.size() &&
-        std::equal(trafos.begin(), trafos.end(), m_ghost.trafos.begin(), [](const Transform3d &a, const Transform3d &b) { return a.matrix() == b.matrix(); });
-    const auto start = std::chrono::steady_clock::now();
-    const bool anew  = !same_place || revisions != m_ghost.revisions;
-    if (anew) {
-        if (is_painting() && m_ghost.build_ms > GHOST_WHILE_PAINTING_MS)
-            return false;
-        m_ghost.ghost.clear();
-        for (size_t i = 0; i < parts.size(); ++i)
-            m_ghost.ghost.add(*m_triangle_selectors[i], parts[i]->mesh().its, trafos[i]);
-        m_ghost.revisions = std::move(revisions);
-        m_ghost.trafos    = std::move(trafos);
-    }
-    const PaintedInset::Ghost &ghost = m_ghost.ghost;
 
-    const double                depth = config_with(*mo, "inset_depth").opt_float("inset_depth");
-    const std::array<double, 2> depths{ level_depth(*mo, depth), depth };
-    if (anew || depths != m_ghost.depths) {
-        m_ghost.depths = depths;
-        m_ghost.ghost.set_depth(depths[0], depths[1]);
-        m_ghost.cut_known = false;
-        m_ghost.model.reset();
-        if (!ghost.empty()) {
-            GLModel::Geometry data;
-            data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
-            data.reserve_vertices(ghost.points().size());
-            data.reserve_indices(3 * (ghost.floor().size() + ghost.walls().size() + ghost.undersides().size()));
-            for (const Vec3d &p : ghost.points())
-                data.add_vertex(Vec3f(p.cast<float>()));
-            for (const auto *triangles : { &ghost.floor(), &ghost.walls(), &ghost.undersides() })
-                for (const std::array<int, 3> &t : *triangles)
-                    data.add_triangle(unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
-            m_ghost.model.init_from(std::move(data));
+    m_ghost.cut_known &= m_ghost.parts.size() == volumes.size();
+    while (m_ghost.parts.size() < volumes.size())
+        m_ghost.parts.push_back(std::make_unique<GhostView::Part>());
+    m_ghost.parts.resize(volumes.size());
+    bool any = false;
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        GhostView::Part &part = *m_ghost.parts[i];
+        if (changes[i] != PaintedInset::Ghost::Change::None) {
+            const auto start = std::chrono::steady_clock::now();
+            const bool anew  = changes[i] == PaintedInset::Ghost::Change::Paint;
+            if (anew) {
+                part.ghost.clear();
+                part.ghost.add(*m_triangle_selectors[i], volumes[i]->mesh().its, keys[i].trafo);
+            }
+            part.ghost.set_depth(level, depth);
+            part.key          = keys[i];
+            m_ghost.cut_known = false;
+            upload_ghost(part);
+            if (anew)
+                part.build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         }
+        any |= !part.ghost.empty();
     }
-    if (anew)
-        m_ghost.build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    return !ghost.empty();
+    return any;
+}
+
+void GLGizmoInset::upload_ghost(GhostView::Part &part)
+{
+    part.model.reset();
+    const PaintedInset::Ghost &ghost = part.ghost;
+    if (ghost.empty())
+        return;
+    GLModel::Geometry data;
+    data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
+    data.reserve_vertices(ghost.points().size());
+    data.reserve_indices(3 * (ghost.floor().size() + ghost.walls().size() + ghost.undersides().size()));
+    for (const Vec3d &p : ghost.points())
+        data.add_vertex(Vec3f(p.cast<float>()));
+    for (const auto *triangles : { &ghost.floor(), &ghost.walls(), &ghost.undersides() })
+        for (const std::array<int, 3> &t : *triangles)
+            data.add_triangle(unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
+    part.model.init_from(std::move(data));
 }
 
 static ColorRGBA darker(const ColorRGBA &color, float by) { return { by * color.r(), by * color.g(), by * color.b(), color.a() }; }
@@ -275,19 +296,23 @@ void GLGizmoInset::render_ghost()
     // it is in front of that face.
     glsafe(::glEnable(GL_CULL_FACE));
     const ColorRGBA paint = static_cast<const TriangleSelectorPatch *>(m_triangle_selectors.front().get())->state_color(size_t(EnforcerBlockerType::INSET));
-    size_t          first = 0;
-    // The walls are the darkest, so the edge of the pocket shows from straight above too. Undersides stay as painted.
-    const auto draw = [&](size_t triangles, float shade) {
-        m_ghost.model.set_color(darker(paint, shade));
-        m_ghost.model.render({ first, first + 3 * triangles });
-        first += 3 * triangles;
-    };
-    draw(m_ghost.ghost.floor().size(), 0.7f);
-    glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
-    glsafe(::glPolygonOffset(-1.f, -1.f));
-    draw(m_ghost.ghost.walls().size(), 0.45f);
-    glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
-    draw(m_ghost.ghost.undersides().size(), 1.f);
+    for (const std::unique_ptr<GhostView::Part> &part : m_ghost.parts) {
+        if (part->ghost.empty())
+            continue;
+        size_t     first = 0;
+        // The walls are the darkest, so the edge of the pocket shows from straight above too. Undersides stay as painted.
+        const auto draw  = [&](size_t triangles, float shade) {
+            part->model.set_color(darker(paint, shade));
+            part->model.render({ first, first + 3 * triangles });
+            first += 3 * triangles;
+        };
+        draw(part->ghost.floor().size(), 0.7f);
+        glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+        glsafe(::glPolygonOffset(-1.f, -1.f));
+        draw(part->ghost.walls().size(), 0.45f);
+        glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
+        draw(part->ghost.undersides().size(), 1.f);
+    }
     glsafe(::glDisable(GL_CULL_FACE));
     shader->stop_using();
 }
@@ -309,8 +334,11 @@ void GLGizmoInset::render_ghost_cut()
         to_plane.rotate(Eigen::Quaterniond::FromTwoVectors(plane->get_normal(), Vec3d::UnitZ()));
         to_plane.pretranslate(Vec3d(0., 0., -plane->get_offset()));
         const Transform3d        from_plane = to_plane.inverse();
+        Polygons                 section;
+        for (const std::unique_ptr<GhostView::Part> &part : m_ghost.parts)
+            polygons_append(section, part->ghost.section(to_plane));
         // A little above the cut face of the part, on the side the camera looks from.
-        const std::vector<Vec3d> triangles  = triangulate_expolygons_3d(union_ex(m_ghost.ghost.section(to_plane)), 0.02);
+        const std::vector<Vec3d> triangles  = triangulate_expolygons_3d(union_ex(section), 0.02);
         if (!triangles.empty()) {
             GLModel::Geometry data;
             data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
@@ -341,30 +369,42 @@ void GLGizmoInset::render_ghost_cut()
 
 void GLGizmoInset::render_seal(ModelObject &mo, float tooltip_width)
 {
-    const std::string key         = "resin_well_mode";
-    const auto        mode_of     = [&key](const DynamicPrintConfig &config) { return config.opt_enum<ResinWellMode>(key); };
-    const ResinWellMode mode      = mode_of(config_with(mo, key));
-    // Turned on elsewhere, in the print profile or with another choice: every one of them seals.
-    const bool        elsewhere   = mode != ResinWellMode::Off && !(mo.config.has(key) && mode == ResinWellMode::Seal);
-    bool              sealed      = mode != ResinWellMode::Off;
-    m_imgui->disabled_begin(elsewhere);
-    const bool        changed     = m_imgui->bbl_checkbox(m_desc.at("seal"), sealed);
-    const bool        hovered     = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    const std::string key     = "resin_well_mode";
+    const auto        mode_of = [&key](const DynamicPrintConfig &config) { return config.opt_enum<ResinWellMode>(key); };
+    const auto        own     = [&](const ModelConfigObject &config) { return config.has(key) ? std::make_optional(mode_of(config.get())) : std::nullopt; };
+    const ResinWellMode process = mode_of(wxGetApp().preset_bundle->prints.get_edited_preset().config);
+    const std::optional<ResinWellMode>        object = own(mo.config);
+    std::vector<std::optional<ResinWellMode>> parts;
+    for (const ModelVolume *mv : mo.volumes)
+        if (mv->is_model_part() && mv->is_inset_painted())
+            parts.push_back(own(mv->config));
+    const ResinWells::SealBox box    = ResinWells::seal_box(process, object, parts);
+    const bool                locked = box.by_part || box.by_other;
+    bool                      sealed = box.ticked;
+    m_imgui->disabled_begin(locked);
+    const bool changed = m_imgui->bbl_checkbox(m_desc.at("seal"), sealed);
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
     m_imgui->disabled_end();
     if (hovered)
-        m_imgui->tooltip(elsewhere ? _L("Resin wells is already on for this object, and that seals pockets too. Change it in the print settings.") :
-                                     _L("Print the pocket walls and floor closed so the pocket can hold resin. Test with water first.\n"
-                                        "Only pockets in flat tops can be sealed. Sets Resin wells of the object to Seal recesses."),
+        m_imgui->tooltip(box.by_part  ? _L("A painted part has its own Resin wells setting. Change it in the settings of that part.") :
+                         box.by_other ? _L("Resin wells is already on for this object, and that seals pockets too. Change it in the print settings.") :
+                                        _L("Print the pocket walls and floor closed so the pocket can hold resin. Test with water first.\n"
+                                           "Only pockets in flat tops can be sealed. Sets Resin wells of the object to Seal recesses."),
                          tooltip_width);
-    if (!changed || elsewhere)
+    if (!changed || locked)
         return;
-    if (!sealed && mode_of(wxGetApp().preset_bundle->prints.get_edited_preset().config) == ResinWellMode::Off) {
-        wxGetApp().plater()->take_snapshot(_u8L("Change inset"), UndoRedo::SnapshotType::GizmoAction);
+    if (sealed)
+        m_seal_replaced[mo.id()] = object;
+    const auto replaced = m_seal_replaced.find(mo.id());
+    const std::optional<ResinWellMode> mode = ResinWells::seal_box_clicked(sealed, process, replaced == m_seal_replaced.end() ? std::nullopt : replaced->second);
+    wxGetApp().plater()->take_snapshot(_u8L("Change inset"), UndoRedo::SnapshotType::GizmoAction);
+    if (mode)
+        set_object_option(mo, key, new ConfigOptionEnum<ResinWellMode>(*mode), false);
+    else {
         mo.config.erase(key);
         m_parent.post_event(SimpleEvent(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS));
         m_parent.set_as_dirty();
-    } else
-        set_object_option(mo, key, new ConfigOptionEnum<ResinWellMode>(sealed ? ResinWellMode::Seal : ResinWellMode::Off), true);
+    }
     wxGetApp().obj_list()->update_and_show_object_settings_item();
 }
 

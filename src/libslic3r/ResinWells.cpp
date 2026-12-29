@@ -92,6 +92,31 @@ namespace ResinWells {
 
 static const float TOL = scaled<float>(0.5 * TOLERANCE_MM);
 
+SealBox seal_box(ResinWellMode process, const std::optional<ResinWellMode> &object, const std::vector<std::optional<ResinWellMode>> &painted_parts)
+{
+    SealBox             box;
+    const ResinWellMode mode = object.value_or(process);
+    box.by_part = std::any_of(painted_parts.begin(), painted_parts.end(), [](const auto &part) { return part.has_value(); });
+    if (box.by_part)
+        box.ticked = std::all_of(painted_parts.begin(), painted_parts.end(), [mode](const auto &part) { return part.value_or(mode) != ResinWellMode::Off; });
+    else {
+        // Every mode seals.
+        box.ticked   = mode != ResinWellMode::Off;
+        box.by_other = box.ticked && object != ResinWellMode::Seal;
+    }
+    return box;
+}
+
+std::optional<ResinWellMode> seal_box_clicked(bool on, ResinWellMode process, const std::optional<ResinWellMode> &replaced)
+{
+    if (on)
+        return ResinWellMode::Seal;
+    // An Off of its own stays, also where the process has it off for now.
+    if (process != ResinWellMode::Off || replaced == ResinWellMode::Off)
+        return ResinWellMode::Off;
+    return std::nullopt;
+}
+
 int wall_loops(const PrintRegionConfig &config)
 {
     const int own = config.resin_well_mode.value != ResinWellMode::Off ? config.resin_rim_wall_loops.value : 0;

@@ -42,6 +42,16 @@ public:
     // Sinks the paint: on level tops by `level`, elsewhere by `slope`. Only moves points(), the triangles stay.
     void set_depth(double level, double slope);
 
+    // What a ghost of one part was made from, to tell what has to be done again.
+    struct Key
+    {
+        size_t      paint{ 0 }; // the revision of the paint, 0 for none yet
+        Transform3d trafo{ Transform3d::Identity() };
+        double      level{ -1. }, slope{ -1. }; // the depths
+    };
+    enum class Change { None, Depth, Paint };
+    static Change change(const Key &was, const Key &now);
+
     // What a plane cuts out of the pockets. `to_plane` turns that plane into z = 0.
     Polygons section(const Transform3d &to_plane) const;
 

@@ -27,6 +27,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1251,8 +1252,9 @@ void pi_check_solid(const PiPair &s, double corner = 0.)
 
 TEST_CASE("Painted inset: outlines as simple as those of a model", "[PaintedInset][PaintedInsetOutline]")
 {
-    // A dot on a flat top, one on a gentle slope, half a round top with the paint running out at the edge, and a filled top.
-    const int  shape = GENERATE(0, 1, 2, 3);
+    // A dot on a flat top, one on a gentle slope, half a round top with the paint running out at the edge, and a filled top. Two
+    // pockets two lines apart, one with an island in it, and one in a side down to the layers with elephant foot compensation.
+    const int  shape = GENERATE(0, 1, 2, 3, 4, 5, 6);
     const bool wall  = GENERATE(false, true);
     CAPTURE(shape, wall);
     const TriangleMesh mesh = shape == 1 ? pi_wedge(15.) : shape == 2 ? pi_prism(pi_polygon(48, 10.), 3.) : pi_plate();
@@ -1275,16 +1277,31 @@ TEST_CASE("Painted inset: outlines as simple as those of a model", "[PaintedInse
             pi_sample(volume, [middle, up](const Vec3d &p) { return std::abs((p - middle).dot(up)) < 0.01 && (p - middle).norm() < 5.; }, 0.05f, 0.3f);
         } else if (shape == 2)
             pi_sample(volume, [](const Vec3d &p) { return p.z() > 2.99 && p.x() + 0.3 * std::sin(2. * p.y()) > 0.; }, 0.05f, 0.3f);
+        else if (shape == 4)
+            pi_sample(volume, [](const Vec3d &p) {
+                const double across = p.x() - 15. + 0.4 * (p.y() - 10.);
+                return p.z() > 2.99 && std::abs(p.y() - 10.) < 7. && std::abs(across) > 0.5 && std::abs(across) < 5.;
+            }, 0.05f, 0.3f);
+        else if (shape == 5)
+            pi_sample(volume, [](const Vec3d &p) {
+                const double r = std::hypot(p.x() - 15., p.y() - 10.);
+                return p.z() > 2.99 && r < 7. && r > 2.;
+            }, 0.05f, 0.3f);
+        else if (shape == 6)
+            pi_sample(volume, [](const Vec3d &p) { return p.y() < 0.01 && std::abs(p.x() - 15. + 0.5 * std::sin(3. * p.z())) < 5.; }, 0.05f, 0.3f);
         else
             pi_paint(volume, pi_top(3.));
     };
     // Without a resolution the slicer takes no points off, here neither.
     DynamicPrintConfig fine_config = pi_config(0.6, wall), config = pi_config(0.6, wall);
     fine_config.set_key_value("resolution", new ConfigOptionFloat(0.));
+    if (shape == 6)
+        for (DynamicPrintConfig *c : {&fine_config, &config})
+            c->set_deserialize_strict({{"elefant_foot_compensation", 0.15}, {"elefant_foot_compensation_layers", 2}});
     PiSliced fine(fine_config, {mesh}, paint), s(config, {mesh}, paint);
     fine.process();
     s.process();
-    CHECK(s.object().painted_insets().made == 1);
+    CHECK(s.object().painted_insets().made == (shape == 4 ? 2 : 1));
     CHECK(pi_notice(s.object()) == pi_notice(fine.object()));
     REQUIRE(s.count() == fine.count());
 
@@ -1324,12 +1341,21 @@ TEST_CASE("Painted inset: outlines as simple as those of a model", "[PaintedInse
     }
     CAPTURE(points, fine_points, shift);
     CHECK(shift < 0.0025 + 1e-4);
-    if (shape < 2)
+    if (shape == 6 && !wall)
+        // Nor does the outline without the elephant foot compensation keep what was in front of the pocket. (With the edge wall the
+        // first layers are not cut.)
+        for (int i = 0; i < 3; ++i) {
+            CAPTURE(i);
+            // The object is around the origin.
+            const Polygons mouth{ Polygon{ { scaled(-4.), scaled(-11.) }, { scaled(4.), scaled(-11.) }, { scaled(4.), scaled(-9.5) }, { scaled(-4.), scaled(-9.5) } } };
+            CHECK(pi_mm2(intersection_ex(s.layer(i).lslices, union_ex(mouth))) < 0.001);
+        }
+    if (shape < 2 || shape == 4 || shape == 5)
         CHECK(2 * points < fine_points);
     if (shape == 2)
         // Most of its corners are the model's own.
         CHECK(points < fine_points);
-    if (shape < 3)
+    if (shape != 3)
         WARN("outline: shape " << shape << ", " << points << " points, " << fine_points << " as painted, largest shift " << shift << " mm");
 }
 
@@ -1998,6 +2024,100 @@ TEST_CASE("Painted inset: pockets that seal for resin cannot close are told", "[
     CHECK(notice("off", true).empty());
     CHECK(notice("seal", true) == "Painted insets: 3 made, 2 not sealed for resin (on a slope or side).");
     CHECK(notice("seal", false) == "Painted insets: 3 made, 2 not sealed for resin (on a slope or side).");
+}
+
+TEST_CASE("Painted inset: pockets are sealed or not by the setting of their part", "[PaintedInset][PaintedInsetSlope]")
+{
+    using Mode = ResinWellMode;
+    // A pocket in a side of each of two parts, which stand apart.
+    const auto unsealed = [](Mode process, std::optional<Mode> object, std::optional<Mode> first, std::optional<Mode> second) {
+        auto config = pi_config(0.6);
+        config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(process));
+        PiSliced s(config, {pi_box(0, 0, 0, 12, 12, 6)}, [&](Model &m) {
+            ModelObject &o    = *m.objects.front();
+            ModelVolume &part = *o.add_volume(pi_box(20, 0, 0, 32, 12, 6));
+            if (object)
+                o.config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(*object));
+            const std::optional<Mode> own[2] = { first, second };
+            for (int i = 0; i < 2; ++i) {
+                pi_paint(*o.volumes[size_t(i)], [](const Vec3d &, const Vec3d &n) { return n.y() < -0.9; });
+                if (own[i])
+                    o.volumes[size_t(i)]->config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(*own[i]));
+            }
+            CHECK(part.is_inset_painted());
+            // A pocket in a top, which can be sealed: a plate that asks for wells and gets none does not slice.
+            ModelVolume &third = *o.add_volume(pi_box(40, 0, 0, 52, 12, 6));
+            pi_disc(third, Vec3d(46, 6, 6), 3.f);
+            third.config.set_key_value("resin_well_mode", new ConfigOptionEnum<Mode>(Mode::Seal));
+        });
+        s.process();
+        CHECK(s.object().painted_insets().made == 3);
+        return s.object().painted_insets().unsealed;
+    };
+    const Mode on = GENERATE(Mode::Seal, Mode::LowerHighest, Mode::LowerBackdrop, Mode::LowerAll, Mode::Border);
+    CAPTURE(int(on));
+    CHECK(unsealed(Mode::Off, {}, {}, {}) == 0);
+    CHECK(unsealed(on, {}, {}, {}) == 2);
+    CHECK(unsealed(on, Mode::Off, {}, {}) == 0);
+    CHECK(unsealed(Mode::Off, on, {}, {}) == 2);
+    // The object is off, one part is not; and the other way around.
+    CHECK(unsealed(Mode::Off, Mode::Off, on, {}) == 1);
+    CHECK(unsealed(Mode::Off, {}, {}, on) == 1);
+    CHECK(unsealed(Mode::Off, on, Mode::Off, {}) == 1);
+    CHECK(unsealed(on, {}, Mode::Off, Mode::Off) == 0);
+}
+
+TEST_CASE("Painted inset: the tick box Seal for resin", "[PaintedInset][ResinWells]")
+{
+    using Mode    = ResinWellMode;
+    using Own     = std::optional<Mode>;
+    const Own none;
+    // Process, object, painted parts; ticked, a part decides, something else decides.
+    struct Row
+    {
+        Mode             process;
+        Own              object;
+        std::vector<Own> parts;
+        bool             ticked, by_part, by_other;
+    };
+    const std::vector<Row> rows{
+        { Mode::Off, none, {}, false, false, false },
+        { Mode::Off, none, { none }, false, false, false },
+        { Mode::Off, Mode::Off, { none }, false, false, false },
+        { Mode::Off, Mode::Seal, { none, none }, true, false, false },
+        { Mode::Off, Mode::Border, { none }, true, false, true },
+        { Mode::Seal, none, { none }, true, false, true },
+        { Mode::LowerAll, none, { none }, true, false, true },
+        { Mode::LowerAll, Mode::Seal, { none }, true, false, false },
+        { Mode::Seal, Mode::Off, { none }, false, false, false },
+        { Mode::Off, Mode::Off, { Mode::Seal }, true, true, false },
+        { Mode::Off, Mode::Seal, { Mode::Off }, false, true, false },
+        { Mode::Off, Mode::Seal, { Mode::Off, none }, false, true, false },
+        { Mode::Off, Mode::Seal, { Mode::Border, none }, true, true, false },
+        { Mode::Off, none, { Mode::Seal, none }, false, true, false },
+        { Mode::Seal, none, { Mode::Seal, none }, true, true, false },
+    };
+    for (size_t i = 0; i < rows.size(); ++i) {
+        CAPTURE(i);
+        const ResinWells::SealBox box = ResinWells::seal_box(rows[i].process, rows[i].object, rows[i].parts);
+        CHECK(box.ticked == rows[i].ticked);
+        CHECK(box.by_part == rows[i].by_part);
+        CHECK(box.by_other == rows[i].by_other);
+    }
+    // Ticked and unticked again, the object has what it had, or an Off that keeps the process out.
+    for (Mode process : { Mode::Off, Mode::Seal, Mode::LowerAll })
+        for (const Own &object : { none, Own(Mode::Off) }) {
+            CAPTURE(int(process), object.has_value());
+            if (ResinWells::seal_box(process, object, {}).by_other)
+                continue;
+            const Own ticked = ResinWells::seal_box_clicked(true, process, object);
+            CHECK(ticked == Mode::Seal);
+            CHECK(ResinWells::seal_box(process, ticked, {}).ticked);
+            CHECK(ResinWells::seal_box_clicked(false, process, object) == object);
+        }
+    // Ticked in an earlier session: what it replaced is not known.
+    CHECK(ResinWells::seal_box_clicked(false, Mode::Off, none) == none);
+    CHECK(ResinWells::seal_box_clicked(false, Mode::Seal, none) == Mode::Off);
 }
 
 TEST_CASE("Painted inset: the sketch in the Inset tool matches the slices", "[PaintedInset][PaintedInsetSlope][InsetGhost]")

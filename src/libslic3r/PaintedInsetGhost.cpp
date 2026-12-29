@@ -29,6 +29,8 @@ void Ghost::add(const TriangleSelector &selector, const indexed_triangle_set &it
     std::vector<Facing>    facing;
     int                    first_id = 0;
     for (int slot = 1; slot <= MAX_SLOTS; ++slot) {
+        if (!selector.has_facets(EnforcerBlockerType(slot)))
+            continue;
         std::vector<int>           source;
         const indexed_triangle_set painted = selector.get_facets_strict(EnforcerBlockerType(slot), &source);
         for (size_t t = 0; t < painted.indices.size(); ++t) {
@@ -158,14 +160,33 @@ void Ghost::set_depth(double level, double slope)
     }
 }
 
+Ghost::Change Ghost::change(const Key &was, const Key &now)
+{
+    if (was.paint != now.paint || was.trafo.matrix() != now.trafo.matrix())
+        return Change::Paint;
+    return was.level != now.level || was.slope != now.slope ? Change::Depth : Change::None;
+}
+
 Polygons Ghost::section(const Transform3d &to_plane) const
 {
     const size_t       count = m_moves.size();
     std::vector<Vec3d> points(m_points.size());
     for (size_t i = 0; i < points.size(); ++i)
         points[i] = to_plane * m_points[i];
-    std::vector<Polygons> out = sections(m_faces.size(), [&](size_t f, const AddSolid &add) {
-        SweepFace            face = m_faces[f];
+    // Only the ones that reach the plane.
+    std::vector<size_t> across;
+    for (size_t f = 0; f < m_faces.size(); ++f) {
+        bool above = false, below = false;
+        for (int id : m_faces[f].id)
+            for (const Vec3d *p : { &points[size_t(id)], &points[size_t(id) + count] }) {
+                above |= p->z() >= 0.;
+                below |= p->z() <= 0.;
+            }
+        if (above && below)
+            across.push_back(f);
+    }
+    std::vector<Polygons> out = sections(across.size(), [&](size_t f, const AddSolid &add) {
+        SweepFace            face = m_faces[across[f]];
         std::array<Vec3d, 3> moves;
         for (size_t k = 0; k < 3; ++k) {
             face.v[k] = points[size_t(face.id[k])];

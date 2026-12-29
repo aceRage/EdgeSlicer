@@ -419,6 +419,9 @@ public:
     // Last: joins what goes out of a layer, with no more points than the slicer leaves on the outline of a part. Paint has a corner
     // every few hundredths of a mm. Before the slices of the layer are changed.
     void join_cuts(size_t i, double tolerance);
+    // What goes out of `whole`, the outline of layer i before the elephant foot compensation took up to `foot` mm off it: the cut,
+    // and the strip that would stay in front of a pocket that is open to the side. After join_cuts().
+    Polygons cut_with_foot(size_t i, const ExPolygons &whole, double foot);
 
     // What to take out of each layer. Whatever makes pockets adds to it.
     std::vector<Polygons>                      cuts;
@@ -1216,6 +1219,13 @@ void Cutter::join_cuts(size_t i, double tolerance)
     cuts[i]               = to_polygons(expolygons_simplify(diff_ex(offset_ex(cut, 2.f * TOL), rest), scaled<double>(tolerance)));
 }
 
+Polygons Cutter::cut_with_foot(size_t i, const ExPolygons &whole, double foot)
+{
+    Polygons out = to_polygons(intersection_ex(offset_ex(cuts[i], scaled<float>(foot) + 2.f * TOL), diff_ex(whole, outline_of(i))));
+    append(out, cuts[i]);
+    return out;
+}
+
 void Cutter::cut_slopes()
 {
     std::map<int, std::vector<size_t>> strokes;
@@ -1575,14 +1585,25 @@ void PrintObject::make_painted_insets()
     cutter.cut_slopes();
     m_painted_inset_floors = std::move(cutter.floors);
 
+    // Whether a part asks for resin wells, as make_resin_wells() looks at it: by the setting of its own region.
+    std::map<const ModelVolume *, bool> wells;
+    const auto                          asks_for_wells = [this, &wells](const ModelVolume *volume) {
+        const auto [it, added] = wells.try_emplace(volume, false);
+        if (added)
+            for (const PrintObjectRegions::LayerRangeRegions &range : m_shared_regions->layer_ranges)
+                for (const PrintObjectRegions::VolumeRegion &vr : range.volume_regions)
+                    it->second |= vr.model_volume == volume && vr.region != nullptr && vr.region->config().resin_well_mode.value != ResinWellMode::Off;
+        return it->second;
+    };
+
     // One stroke of the brush counts once, also where it goes over an edge.
     std::map<int, std::vector<Outcome>> strokes;
-    // The strokes with a pocket on a slope or side. The resin wells only close the ones in level tops.
+    // The strokes with a pocket on a slope or side of a part that asks for wells. Those only close the ones in level tops.
     std::set<int>                       open_ones;
     for (size_t p = 0; p < patches.size(); ++p)
         if (patches[p].facing != Facing::Underside) {
             strokes[patches[p].stroke].push_back(cutter.outcomes[p]);
-            if (patches[p].facing == Facing::Slope && !patches[p].speck && cutter.outcomes[p].made)
+            if (patches[p].facing == Facing::Slope && !patches[p].speck && cutter.outcomes[p].made && asks_for_wells(patches[p].volume))
                 open_ones.insert(patches[p].stroke);
         } else if (!patches[p].speck)
             ++m_painted_insets.underside;
@@ -1604,12 +1625,7 @@ void PrintObject::make_painted_insets()
             ++m_painted_insets.too_thin;
     }
 
-    // The mode of the object itself, as in make_resin_wells().
-    ResinWellMode wells = m_print->default_region_config().resin_well_mode.value;
-    if (const ConfigOption *opt = this->model_object()->config.option("resin_well_mode"))
-        wells = ResinWellMode(opt->getInt());
-    if (wells != ResinWellMode::Off)
-        m_painted_insets.unsealed = int(open_ones.size());
+    m_painted_insets.unsealed = int(open_ones.size());
 
     // Change the slices.
     std::vector<Polygons> &cuts        = cutter.cuts;
@@ -1623,12 +1639,12 @@ void PrintObject::make_painted_insets()
         // Compensated layers are left alone: their outline is not the one the pockets end at.
         cutter.join_cuts(i, i < compensated ? 0. : tolerance);
         Layer &layer = *m_layers[i];
-        for (size_t r = 0; r < num_regions; ++r)
-            ResinWells::change_slices(*layer.get_region(int(r)), cuts[i], {});
         if (i < compensated)
             // These lslices are the outlines before the elephant foot compensation.
-            layer.lslices = diff_ex(layer.lslices, cuts[i]);
-        else
+            layer.lslices = diff_ex(layer.lslices, cutter.cut_with_foot(i, layer.lslices, m_config.elefant_foot_compensation.value * (1. - double(i) / double(compensated))));
+        for (size_t r = 0; r < num_regions; ++r)
+            ResinWells::change_slices(*layer.get_region(int(r)), cuts[i], {});
+        if (i >= compensated)
             layer.make_slices();
     }
 

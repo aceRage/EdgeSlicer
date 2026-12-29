@@ -12,6 +12,7 @@
 #include "ExPolygon.hpp"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@ namespace Slic3r {
 
 class Flow;
 class PrintRegionConfig;
+enum class ResinWellMode;
 
 // What make_resin_wells() did to one object.
 struct ResinWellsSummary
@@ -48,6 +50,19 @@ struct ResinWellsSummary
 };
 
 namespace ResinWells {
+
+// The tick box "Seal for resin" of the Inset tool: on is Seal in the object's own setting.
+struct SealBox
+{
+    bool ticked{ false };
+    // Not for this box to change: a painted part has a setting of its own, or wells are on through the process or with another mode.
+    bool by_part{ false };
+    bool by_other{ false };
+};
+// From the setting of the process and those the object and each painted part have themselves.
+SealBox seal_box(ResinWellMode process, const std::optional<ResinWellMode> &object, const std::vector<std::optional<ResinWellMode>> &painted_parts);
+// The object's own setting after a click on the box, none to take it away. `replaced` is what ticking it replaced, as far as known.
+std::optional<ResinWellMode> seal_box_clicked(bool on, ResinWellMode process, const std::optional<ResinWellMode> &replaced);
 
 // Outline differences up to this wide are not steps, and gaps up to this wide between parts are closed.
 constexpr double TOLERANCE_MM = 0.05;

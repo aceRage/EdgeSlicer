@@ -9,6 +9,7 @@
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/libslic3r.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -178,6 +179,37 @@ TEST_CASE("Inset ghost: what the section plane cuts out of a pocket", "[InsetGho
     CHECK(ghost.section(beside).empty());
 }
 
+TEST_CASE("Inset ghost: what a change makes anew", "[InsetGhost]")
+{
+    using Change = Ghost::Change;
+    Ghost::Key key;
+    key.paint = 7;
+    key.trafo.translate(Vec3d(1., 2., 3.));
+    key.level = 0.4;
+    key.slope = 0.5;
+    CHECK(Ghost::change(Ghost::Key(), key) == Change::Paint);
+    CHECK(Ghost::change(key, key) == Change::None);
+    Ghost::Key now = key;
+    now.level      = 0.6;
+    CHECK(Ghost::change(key, now) == Change::Depth);
+    now       = key;
+    now.slope = 0.6;
+    CHECK(Ghost::change(key, now) == Change::Depth);
+    now.paint = 8;
+    CHECK(Ghost::change(key, now) == Change::Paint);
+    now = key;
+    now.trafo.translate(Vec3d(0., 0., 1e-3));
+    CHECK(Ghost::change(key, now) == Change::Paint);
+
+    // Paint and its removal are both a new revision, of the part they are on only.
+    const TriangleMesh mesh = make_cube(4, 4, 4);
+    TriangleSelector   one(mesh), other(mesh);
+    CHECK_FALSE(one.has_facets(EnforcerBlockerType::INSET));
+    Ghost none;
+    none.add(one, mesh.its, Transform3d::Identity());
+    CHECK(none.empty());
+}
+
 TEST_CASE("Inset ghost: nothing painted", "[InsetGhost]")
 {
     Ghost ghost = ghost_of(make_cube(10, 20, 5), Transform3d::Identity(), [](const Vec3d &) { return false; });
@@ -209,5 +241,14 @@ TEST_CASE("Inset ghost: speed", "[.][InsetGhostSpeed]")
     const double moved = ms();
     CHECK_FALSE(ghost.section(Transform3d::Identity()).empty());
     const double cut = ms();
-    WARN(ghost.floor().size() << " painted triangles: made in " << made << " ms, depth " << moved << " ms, section " << cut << " ms");
+    // The section slider, through the whole ball.
+    double slowest = 0.;
+    for (double z = -12.; z < 19.; z += 2.) {
+        Transform3d level = Transform3d::Identity();
+        level.pretranslate(Vec3d(0., 0., -z));
+        ms();
+        CHECK_FALSE(ghost.section(level).empty());
+        slowest = std::max(slowest, ms());
+    }
+    WARN(ghost.floor().size() << " painted triangles: made in " << made << " ms, depth " << moved << " ms, section " << cut << " ms, slowest " << slowest << " ms");
 }
