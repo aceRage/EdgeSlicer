@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 00:39-0600\n"
+"POT-Creation-Date: 2026-12-29 04:09-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18168,6 +18168,12 @@ msgstr ""
 msgid "Search in preset"
 msgstr ""
 
+#, possible-c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -19538,12 +19544,6 @@ msgstr ""
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr ""
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] ""
-msgstr[1] ""
 
 #, possible-c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -38709,10 +38709,7 @@ msgid ""
 "paint, or erase the paint in the Inset tool."
 msgstr ""
 
-#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-msgid "color"
-msgstr ""
-
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
 msgid "support"
 msgstr ""
 
@@ -38757,7 +38754,7 @@ msgid ""
 "With spiral vase on, the print has no painted insets. The mesh gets them."
 msgstr ""
 
-#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, possible-boost-format
 msgid "Other painting on the sunk areas is removed: %1%."
 msgstr ""
@@ -38765,6 +38762,14 @@ msgstr ""
 msgid ""
 "The pockets also go through other parts of this object, as in the print. "
 "Those are cut too."
+msgstr ""
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr ""
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
 msgstr ""
 
 msgid ""
@@ -48545,12 +48550,18 @@ msgstr ""
 msgid "The object was changed in the meantime. Nothing was made permanent."
 msgstr ""
 
+msgid "Another project is open now. Nothing was made permanent."
+msgstr ""
+
 msgid ""
 "The painted insets become part of the mesh, also in exported files. Their "
 "depth can no longer be changed."
 msgstr ""
 
 msgid "Make insets permanent"
+msgstr ""
+
+msgid "Undo brings the painted insets back."
 msgstr ""
 
 msgid "An unexpected error occurred"

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 00:39-0600\n"
+"POT-Creation-Date: 2026-12-29 04:09-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -7813,7 +7813,7 @@ msgid "Remove paint-on fuzzy skin"
 msgstr "Festett barázdált felület eltávolítása"
 
 msgid "Remove painted insets"
-msgstr ""
+msgstr "Festett süllyesztések eltávolítása"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Csatlakozó törlése a vágás részét képező objektumból"
@@ -15866,7 +15866,7 @@ msgid "Paint-on fuzzy skin"
 msgstr "Festett barázdált felület"
 
 msgid "Painted insets"
-msgstr ""
+msgstr "Festett süllyesztések"
 
 msgid "Color Pattern"
 msgstr "Színmintázat"
@@ -17918,9 +17918,11 @@ msgid ""
 "Painted insets are not part of this file. Make them permanent and export "
 "again to include them."
 msgstr ""
+"A festett süllyesztések nem részei ennek a fájlnak. Tedd őket véglegessé, és "
+"exportáld újra, hogy bekerüljenek."
 
 msgid "Make permanent"
-msgstr ""
+msgstr "Véglegesítés"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Nem sikerült a projekt exportálása Bambu Studio számára."
@@ -20984,6 +20986,12 @@ msgstr "Ezen beállítás törlése"
 msgid "Search in preset"
 msgstr "Keresés a beállításokban"
 
+#, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "%d módosított beállítás"
+msgstr[1] "%d módosított beállítás"
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -22613,12 +22621,6 @@ msgstr "Összes megjelenítése"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "A beállításnézet átváltása Haladóra: minden beállítás."
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] "%d módosított beállítás"
-msgstr[1] "%d módosított beállítás"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -37450,34 +37452,41 @@ msgstr ""
 "vagy hozzáadott fal ennyi vonal széles. A 0 a Falak számát használja."
 
 msgid "Inset depth"
-msgstr ""
+msgstr "Süllyesztés mélysége"
 
 msgid ""
 "How far the painted area is sunk, measured square to the surface. Flat tops "
 "use whole layers. In a side face, the ceiling may sag above about 2 mm."
 msgstr ""
+"Mennyire süllyed be a festett terület, a felületre merőlegesen mérve. A sík "
+"tetők egész rétegeket használnak. Oldallapon a mennyezet kb. 2 mm felett "
+"belóghat."
 
 msgid "Inset depth 2"
-msgstr ""
+msgstr "Süllyesztés mélysége 2"
 
 msgid "Inset depth 3"
-msgstr ""
+msgstr "Süllyesztés mélysége 3"
 
 msgid "Inset depth 4"
-msgstr ""
+msgstr "Süllyesztés mélysége 4"
 
 msgid ""
 "One more depth for painted insets, for the areas painted with it. 0 uses "
 "Inset depth."
 msgstr ""
+"Még egy mélység a festett süllyesztésekhez, az ezzel festett területekre. 0 "
+"esetén a Süllyesztés mélysége érvényes."
 
 msgid "Keep a wall at the edge"
-msgstr ""
+msgstr "Fal meghagyása a szélen"
 
 msgid ""
 "Leaves a wall along the outside and around holes, so a painted top becomes a "
 "pocket."
 msgstr ""
+"Falat hagy a külső szél mentén és a furatok körül, így a festett tetőből "
+"zseb lesz."
 
 msgid "Top shell thickness"
 msgstr "Felső héj vastagság"
@@ -47566,7 +47575,7 @@ msgstr ""
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
-msgstr ""
+msgstr "%1%, ahol a tárgy túl vékony"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
@@ -47577,40 +47586,40 @@ msgstr "%1% túl keskeny"
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% covered by another part"
-msgstr ""
+msgstr "%1% egy másik tárggyal takarva"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% on an underside"
-msgstr ""
+msgstr "%1% alsó oldalon"
 
 msgid "Spiral vase: painted insets are not made."
-msgstr ""
+msgstr "Spirál (váza): a festett süllyesztések nem készülnek el."
 
 #. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
 #, boost-format
 msgid "Painted insets: %1% made"
-msgstr ""
+msgstr "Festett süllyesztések: %1% elkészült"
 
 #. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
 #, boost-format
 msgid "%1% shallower (%2% mm)"
-msgstr ""
+msgstr "%1% sekélyebb (%2% mm)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
 msgid "%1% cut only where the part is thick enough"
-msgstr ""
+msgstr "%1% csak ott kivágva, ahol a tárgy elég vastag"
 
 #. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
 #, boost-format
 msgid "%1% not sealed for resin (on a slope or side)"
-msgstr ""
+msgstr "%1% nincs gyantához tömítve (lejtőn vagy oldalon)"
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts.
 #, boost-format
 msgid "%1% left out (%2%)"
-msgstr ""
+msgstr "%1% kihagyva (%2%)"
 
 msgid "Offset layers"
 msgstr "Eltolt rétegek"
@@ -47619,6 +47628,7 @@ msgstr "Eltolt rétegek"
 #, boost-format
 msgid "Off for this object because it has painted insets: %1%."
 msgstr ""
+"Kikapcsolva ennél az objektumnál, mert festett süllyesztései vannak: %1%."
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -47626,34 +47636,38 @@ msgid ""
 "No painted inset could be made on this plate (%1%). Change the depth or the "
 "paint, or erase the paint in the Inset tool."
 msgstr ""
+"Ezen a tálcán nem készíthető festett süllyesztés (%1%). Módosítsd a "
+"mélységet vagy a festést, vagy töröld a festést a Süllyesztés eszközben."
 
-#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-msgid "color"
-msgstr ""
-
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
 msgid "support"
-msgstr ""
+msgstr "támasz"
 
 msgid "seam"
-msgstr ""
+msgstr "varrat"
 
 msgid "fuzzy skin"
-msgstr ""
+msgstr "barázdált felület"
 
 msgid "There is no painted inset to make permanent."
-msgstr ""
+msgstr "Nincs véglegesíthető festett süllyesztés."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
 "cannot hold the pockets of all of them. Make them separate objects first."
 msgstr ""
+"Az objektum másolatai eltérően vannak méretezve vagy döntve, ezért egyetlen "
+"háló nem tartalmazhatja mindegyik zsebeit. Előbb tedd őket külön "
+"objektumokká."
 
 msgid "The mesh of this part is not a closed solid. Repair it first."
-msgstr ""
+msgstr "Ennek a tárgynak a hálója nem zárt test. Előbb javítsd meg."
 
 msgid ""
 "No painted inset can be made on this object. Change the depth or the paint."
 msgstr ""
+"Ezen az objektumon nem készíthető festett süllyesztés. Módosítsd a mélységet "
+"vagy a festést."
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -47661,34 +47675,54 @@ msgid ""
 "No painted inset can be made on this object (%1%). Change the depth or the "
 "paint."
 msgstr ""
+"Ezen az objektumon nem készíthető festett süllyesztés (%1%). Módosítsd a "
+"mélységet vagy a festést."
 
 msgid "Nothing of the part would be left."
-msgstr ""
+msgstr "A tárgyból semmi sem maradna."
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
 msgid ""
 "%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
 msgstr ""
+"%1% festett terület a nyomtatáshoz hasonlóan nem kap zsebet (%2%), és "
+"elveszti a festését."
 
 msgid ""
 "With spiral vase on, the print has no painted insets. The mesh gets them."
 msgstr ""
+"Bekapcsolt spirál (váza) mellett a nyomaton nincsenek festett süllyesztések. "
+"A háló megkapja őket."
 
-#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
 msgid "Other painting on the sunk areas is removed: %1%."
-msgstr ""
+msgstr "A süllyesztett területek többi festése törlődik: %1%."
 
 msgid ""
 "The pockets also go through other parts of this object, as in the print. "
 "Those are cut too."
 msgstr ""
+"A zsebek a nyomtatáshoz hasonlóan az objektum más tárgyain is áthaladnak. "
+"Azok is ki lesznek vágva."
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr "A kivágott tárgy szövege vagy SVG-je többé nem szerkeszthető."
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+"A kivágott háló néhány helyen önmagához érhet, amit más programok hibaként "
+"jelezhetnek."
 
 msgid ""
 "The pockets could not be cut into this mesh. Repairing the mesh or a "
 "slightly different depth may help."
 msgstr ""
+"A zsebeket nem sikerült kivágni ebből a hálóból. A háló javítása vagy egy "
+"kissé eltérő mélység segíthet."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -58387,41 +58421,45 @@ msgid "Paint-on fuzzy skin editing"
 msgstr "Festett barázdált felület szerkesztése"
 
 msgid "Inset"
-msgstr ""
+msgstr "Süllyesztés"
 
 msgid "Inset: paint an area to sink it into the part."
-msgstr ""
+msgstr "Süllyesztés: fess be egy területet, hogy besüllyedjen a tárgyba."
 
 msgid "Add inset"
-msgstr ""
+msgstr "Süllyesztés hozzáadása"
 
 msgid "Remove inset"
-msgstr ""
+msgstr "Süllyesztés eltávolítása"
 
 #. TRN Inset tool: adds a second, third or fourth depth to paint with.
 msgid "Add depth"
-msgstr ""
+msgstr "Mélység hozzáadása"
 
 #. TRN Inset tool: tick box, shows the painted areas sunk into the part.
 msgid "Show result"
-msgstr ""
+msgstr "Eredmény mutatása"
 
 #. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
 msgid "Seal for resin"
-msgstr ""
+msgstr "Tömítés gyantához"
 
 msgid "Change inset"
-msgstr ""
+msgstr "Süllyesztés módosítása"
 
 msgid ""
 "A painted part has its own Resin wells setting. Change it in the settings of "
 "that part."
 msgstr ""
+"Egy festett tárgynak saját Gyantamélyedések beállítása van. Ott módosítsd, a "
+"tárgy beállításaiban."
 
 msgid ""
 "Resin wells is already on for this object, and that seals pockets too. "
 "Change it in the print settings."
 msgstr ""
+"A Gyantamélyedések már be van kapcsolva ennél az objektumnál, és az a "
+"zsebeket is tömíti. A nyomtatási beállításokban módosítsd."
 
 msgid ""
 "Print the pocket walls and floor closed so the pocket can hold resin. Test "
@@ -58429,53 +58467,67 @@ msgid ""
 "Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
 "Seal recesses."
 msgstr ""
+"Zártan nyomtatja a zseb falait és alját, hogy megtartsa a gyantát. Előbb "
+"próbáld ki vízzel.\n"
+"Csak a sík tetőkben lévő zsebek tömíthetők. Az objektum Gyantamélyedések "
+"beállítását a Mélyedések tömítése értékre állítja."
 
 #. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
 #, boost-format
 msgid "Depth %1%"
-msgstr ""
+msgstr "%1%. mélység"
 
 msgid ""
 "This depth has paint. Erase that or paint over it with another depth first."
 msgstr ""
+"Ezzel a mélységgel van festés. Előbb töröld, vagy fesd át egy másik "
+"mélységgel."
 
 msgid ""
 "Add another depth to paint with, for pockets with steps or of different "
 "depths. Up to 4."
 msgstr ""
+"Még egy mélység a festéshez, lépcsős vagy különböző mélységű zsebekhez. "
+"Legfeljebb 4."
 
 msgid "Flat tops: rounded to whole layers."
-msgstr ""
+msgstr "Sík tetők: egész rétegekre kerekítve."
 
 #. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
 #, boost-format
 msgid "Flat tops: %1% mm deep (%2% layer)"
 msgid_plural "Flat tops: %1% mm deep (%2% layers)"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Sík tetők: %1% mm mély (%2% réteg)"
+msgstr[1] "Sík tetők: %1% mm mély (%2% réteg)"
 
 msgid ""
 "Show the painted areas sunk by the depth before slicing. This is a sketch: "
 "edge walls and pockets that come out shallower only show in the sliced "
 "preview."
 msgstr ""
+"A festett területeket már szeletelés előtt a mélységgel besüllyesztve "
+"mutatja. Ez csak vázlat: a szélen hagyott falak és a sekélyebb zsebek csak a "
+"szeletelt előnézetben látszanak."
 
 msgid "Click a face to paint it up to its edges."
-msgstr ""
+msgstr "Kattints egy lapra, hogy az éleiig befesd."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
 "have them too. Each is exactly as deep as set, not rounded to whole layers."
 msgstr ""
+"Belevágja a festett süllyesztéseket a hálóba, így az exportált fájlokban és "
+"más programokban is meglesznek. Mindegyik pontosan a beállított mélységű, "
+"nem egész rétegekre kerekítve."
 
 msgid "Entering Inset"
-msgstr ""
+msgstr "Belépés a Süllyesztés eszközbe"
 
 msgid "Leaving Inset"
-msgstr ""
+msgstr "Kilépés a Süllyesztés eszközből"
 
 msgid "Inset editing"
-msgstr ""
+msgstr "Süllyesztés szerkesztése"
 
 msgid "Entering Measure gizmo"
 msgstr "Belépés a mérés gizmóba"
@@ -59103,18 +59155,26 @@ msgstr ""
 "maradnak, amelyeket a szeletelők egyesítenek."
 
 msgid "Making the insets permanent"
-msgstr ""
+msgstr "A süllyesztések véglegesítése"
 
 msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr ""
+msgstr "Az objektum közben megváltozott. Semmi sem lett véglegesítve."
+
+msgid "Another project is open now. Nothing was made permanent."
+msgstr "Most egy másik projekt van megnyitva. Semmi sem lett véglegesítve."
 
 msgid ""
 "The painted insets become part of the mesh, also in exported files. Their "
 "depth can no longer be changed."
 msgstr ""
+"A festett süllyesztések a háló részévé válnak, az exportált fájlokban is. A "
+"mélységük ezután nem módosítható."
 
 msgid "Make insets permanent"
-msgstr ""
+msgstr "Süllyesztések véglegesítése"
+
+msgid "Undo brings the painted insets back."
+msgstr "A visszavonás visszahozza a festett süllyesztéseket."
 
 msgid "An unexpected error occurred"
 msgstr "Váratlan hiba történt"

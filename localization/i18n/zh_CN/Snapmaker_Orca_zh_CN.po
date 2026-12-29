@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 00:39-0600\n"
+"POT-Creation-Date: 2026-12-29 04:09-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -7159,7 +7159,7 @@ msgid "Remove paint-on fuzzy skin"
 msgstr "移除手绘绒毛表面"
 
 msgid "Remove painted insets"
-msgstr ""
+msgstr "移除绘制的下沉"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "删除的连接件属于切割对象的一部分"
@@ -14740,7 +14740,7 @@ msgid "Paint-on fuzzy skin"
 msgstr "手绘绒毛表面"
 
 msgid "Painted insets"
-msgstr ""
+msgstr "绘制的下沉"
 
 msgid "Color Pattern"
 msgstr "颜色图案"
@@ -16584,10 +16584,10 @@ msgstr ""
 msgid ""
 "Painted insets are not part of this file. Make them permanent and export "
 "again to include them."
-msgstr ""
+msgstr "绘制的下沉不包含在此文件中。请先将其设为永久，然后重新导出。"
 
 msgid "Make permanent"
-msgstr ""
+msgstr "设为永久"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "为Bambu Studio导出项目失败。"
@@ -19371,6 +19371,11 @@ msgstr "删除此预设"
 msgid "Search in preset"
 msgstr "在预设中搜索"
 
+#, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "已更改 %d 项设置"
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -20854,11 +20859,6 @@ msgstr "全部显示"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "将设置视图切换为“高级”：显示所有设置。"
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] "已更改 %d 项设置"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -33854,34 +33854,36 @@ msgstr ""
 "使用墙层数。"
 
 msgid "Inset depth"
-msgstr ""
+msgstr "下沉深度"
 
 msgid ""
 "How far the painted area is sunk, measured square to the surface. Flat tops "
 "use whole layers. In a side face, the ceiling may sag above about 2 mm."
 msgstr ""
+"绘制区域下沉的距离，垂直于表面测量。平顶按整层计算。在侧面上，深度超过约 2 "
+"mm 时顶部可能下垂。"
 
 msgid "Inset depth 2"
-msgstr ""
+msgstr "下沉深度 2"
 
 msgid "Inset depth 3"
-msgstr ""
+msgstr "下沉深度 3"
 
 msgid "Inset depth 4"
-msgstr ""
+msgstr "下沉深度 4"
 
 msgid ""
 "One more depth for painted insets, for the areas painted with it. 0 uses "
 "Inset depth."
-msgstr ""
+msgstr "绘制下沉的另一个深度，用于以它绘制的区域。为 0 时使用“下沉深度”。"
 
 msgid "Keep a wall at the edge"
-msgstr ""
+msgstr "边缘保留墙"
 
 msgid ""
 "Leaves a wall along the outside and around holes, so a painted top becomes a "
 "pocket."
-msgstr ""
+msgstr "沿外侧和孔的周围保留一道墙，使绘制的顶面成为凹槽。"
 
 msgid "Top shell thickness"
 msgstr "顶部壳体厚度"
@@ -42888,7 +42890,7 @@ msgstr ""
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
-msgstr ""
+msgstr "%1% 处零件太薄"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
@@ -42899,40 +42901,40 @@ msgstr "%1% 个太窄"
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% covered by another part"
-msgstr ""
+msgstr "%1% 处被其他零件覆盖"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% on an underside"
-msgstr ""
+msgstr "%1% 处在底面"
 
 msgid "Spiral vase: painted insets are not made."
-msgstr ""
+msgstr "旋转花瓶：不生成绘制的下沉。"
 
 #. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
 #, boost-format
 msgid "Painted insets: %1% made"
-msgstr ""
+msgstr "绘制的下沉：已生成 %1% 处"
 
 #. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
 #, boost-format
 msgid "%1% shallower (%2% mm)"
-msgstr ""
+msgstr "%1% 处较浅（%2% mm）"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
 msgid "%1% cut only where the part is thick enough"
-msgstr ""
+msgstr "%1% 处仅在零件足够厚的地方切割"
 
 #. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
 #, boost-format
 msgid "%1% not sealed for resin (on a slope or side)"
-msgstr ""
+msgstr "%1% 处未为树脂密封（在斜面或侧面上）"
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts.
 #, boost-format
 msgid "%1% left out (%2%)"
-msgstr ""
+msgstr "%1% 处被略过（%2%）"
 
 msgid "Offset layers"
 msgstr "错层"
@@ -42940,7 +42942,7 @@ msgstr "错层"
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
 msgid "Off for this object because it has painted insets: %1%."
-msgstr ""
+msgstr "此对象有绘制的下沉，因此已关闭：%1%。"
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -42948,69 +42950,77 @@ msgid ""
 "No painted inset could be made on this plate (%1%). Change the depth or the "
 "paint, or erase the paint in the Inset tool."
 msgstr ""
+"此盘无法生成绘制的下沉（%1%）。请更改深度或绘制，或在“下沉”工具中擦除绘制。"
 
-#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-msgid "color"
-msgstr ""
-
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
 msgid "support"
-msgstr ""
+msgstr "支撑"
 
 msgid "seam"
-msgstr ""
+msgstr "接缝"
 
 msgid "fuzzy skin"
-msgstr ""
+msgstr "绒毛表面"
 
 msgid "There is no painted inset to make permanent."
-msgstr ""
+msgstr "没有可设为永久的绘制下沉。"
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
 "cannot hold the pockets of all of them. Make them separate objects first."
 msgstr ""
+"此对象的副本缩放或倾斜不同，一个网格无法容纳所有副本的凹槽。请先将它们变为独"
+"立对象。"
 
 msgid "The mesh of this part is not a closed solid. Repair it first."
-msgstr ""
+msgstr "此零件的网格不是封闭实体。请先修复。"
 
 msgid ""
 "No painted inset can be made on this object. Change the depth or the paint."
-msgstr ""
+msgstr "此对象无法生成绘制的下沉。请更改深度或绘制。"
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
 msgid ""
 "No painted inset can be made on this object (%1%). Change the depth or the "
 "paint."
-msgstr ""
+msgstr "此对象无法生成绘制的下沉（%1%）。请更改深度或绘制。"
 
 msgid "Nothing of the part would be left."
-msgstr ""
+msgstr "零件将什么都不剩。"
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
 msgid ""
 "%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
-msgstr ""
+msgstr "%1% 个绘制区域与打印时一样没有凹槽（%2%），并会失去其绘制。"
 
 msgid ""
 "With spiral vase on, the print has no painted insets. The mesh gets them."
-msgstr ""
+msgstr "开启旋转花瓶时，打印件没有绘制的下沉。网格中会有。"
 
-#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
 msgid "Other painting on the sunk areas is removed: %1%."
-msgstr ""
+msgstr "下沉区域上的其他绘制会被移除：%1%。"
 
 msgid ""
 "The pockets also go through other parts of this object, as in the print. "
 "Those are cut too."
-msgstr ""
+msgstr "与打印时一样，凹槽也会穿过此对象的其他零件。它们也会被切割。"
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr "被切割零件的文字或 SVG 将无法再编辑。"
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr "切割后的网格可能在几处与自身接触，其他程序可能会将其报告为错误。"
 
 msgid ""
 "The pockets could not be cut into this mesh. Repairing the mesh or a "
 "slightly different depth may help."
-msgstr ""
+msgstr "无法在此网格中切出凹槽。修复网格或稍微改变深度可能有帮助。"
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -52762,41 +52772,41 @@ msgid "Paint-on fuzzy skin editing"
 msgstr "手绘绒毛表面编辑"
 
 msgid "Inset"
-msgstr ""
+msgstr "下沉"
 
 msgid "Inset: paint an area to sink it into the part."
-msgstr ""
+msgstr "下沉：绘制一个区域，使其沉入零件。"
 
 msgid "Add inset"
-msgstr ""
+msgstr "添加下沉"
 
 msgid "Remove inset"
-msgstr ""
+msgstr "移除下沉"
 
 #. TRN Inset tool: adds a second, third or fourth depth to paint with.
 msgid "Add depth"
-msgstr ""
+msgstr "添加深度"
 
 #. TRN Inset tool: tick box, shows the painted areas sunk into the part.
 msgid "Show result"
-msgstr ""
+msgstr "显示结果"
 
 #. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
 msgid "Seal for resin"
-msgstr ""
+msgstr "为树脂密封"
 
 msgid "Change inset"
-msgstr ""
+msgstr "更改下沉"
 
 msgid ""
 "A painted part has its own Resin wells setting. Change it in the settings of "
 "that part."
-msgstr ""
+msgstr "某个绘制的零件有自己的“树脂凹槽”设置。请在该零件的设置中更改。"
 
 msgid ""
 "Resin wells is already on for this object, and that seals pockets too. "
 "Change it in the print settings."
-msgstr ""
+msgstr "此对象已开启“树脂凹槽”，它也会密封凹槽。请在打印设置中更改。"
 
 msgid ""
 "Print the pocket walls and floor closed so the pocket can hold resin. Test "
@@ -52804,52 +52814,58 @@ msgid ""
 "Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
 "Seal recesses."
 msgstr ""
+"将凹槽的壁和底打印得密实，使其能盛放树脂。请先用水测试。\n"
+"只有平顶上的凹槽可以密封。会将对象的“树脂凹槽”设为“密封凹陷”。"
 
 #. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
 #, boost-format
 msgid "Depth %1%"
-msgstr ""
+msgstr "深度 %1%"
 
 msgid ""
 "This depth has paint. Erase that or paint over it with another depth first."
-msgstr ""
+msgstr "此深度已有绘制。请先擦除，或用其他深度重新绘制。"
 
 msgid ""
 "Add another depth to paint with, for pockets with steps or of different "
 "depths. Up to 4."
-msgstr ""
+msgstr "再添加一个用于绘制的深度，适用于带台阶或深度不同的凹槽。最多 4 个。"
 
 msgid "Flat tops: rounded to whole layers."
-msgstr ""
+msgstr "平顶：按整层取整。"
 
 #. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
 #, boost-format
 msgid "Flat tops: %1% mm deep (%2% layer)"
 msgid_plural "Flat tops: %1% mm deep (%2% layers)"
-msgstr[0] ""
+msgstr[0] "平顶：深 %1% mm（%2% 层）"
 
 msgid ""
 "Show the painted areas sunk by the depth before slicing. This is a sketch: "
 "edge walls and pockets that come out shallower only show in the sliced "
 "preview."
 msgstr ""
+"在切片前显示按深度下沉的绘制区域。这只是示意：边缘墙和较浅的凹槽只能在切片后"
+"的预览中看到。"
 
 msgid "Click a face to paint it up to its edges."
-msgstr ""
+msgstr "点击一个面，将其绘制到边缘。"
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
 "have them too. Each is exactly as deep as set, not rounded to whole layers."
 msgstr ""
+"将绘制的下沉切入网格，使导出的文件和其他程序中也有。每处的深度与设置完全一"
+"致，不按整层取整。"
 
 msgid "Entering Inset"
-msgstr ""
+msgstr "进入下沉"
 
 msgid "Leaving Inset"
-msgstr ""
+msgstr "退出下沉"
 
 msgid "Inset editing"
-msgstr ""
+msgstr "下沉编辑"
 
 msgid "Entering Measure gizmo"
 msgstr "进入测量工具"
@@ -53418,18 +53434,25 @@ msgid ""
 msgstr "这些部件无法合并为一个实体；它们保留为重叠实体，切片软件会将其合并。"
 
 msgid "Making the insets permanent"
-msgstr ""
+msgstr "正在将下沉设为永久"
 
 msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr ""
+msgstr "对象在此期间已更改。未将任何内容设为永久。"
+
+msgid "Another project is open now. Nothing was made permanent."
+msgstr "现在打开的是另一个项目。未将任何内容设为永久。"
 
 msgid ""
 "The painted insets become part of the mesh, also in exported files. Their "
 "depth can no longer be changed."
 msgstr ""
+"绘制的下沉将成为网格的一部分，导出的文件中也是如此。之后无法再更改其深度。"
 
 msgid "Make insets permanent"
-msgstr ""
+msgstr "将下沉设为永久"
+
+msgid "Undo brings the painted insets back."
+msgstr "撤销可恢复绘制的下沉。"
 
 msgid "An unexpected error occurred"
 msgstr "发生了意外错误"

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 00:39-0600\n"
+"POT-Creation-Date: 2026-12-29 04:09-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -7684,7 +7684,7 @@ msgid "Remove paint-on fuzzy skin"
 msgstr "Odebrat malovaný členitý povrch"
 
 msgid "Remove painted insets"
-msgstr ""
+msgstr "Odebrat malovaná zapuštění"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Odstranění spojky z objektu, který je částí řezu"
@@ -15688,7 +15688,7 @@ msgid "Paint-on fuzzy skin"
 msgstr "Malovaný členitý povrch"
 
 msgid "Painted insets"
-msgstr ""
+msgstr "Malovaná zapuštění"
 
 msgid "Color Pattern"
 msgstr "Barevný vzor"
@@ -17713,9 +17713,11 @@ msgid ""
 "Painted insets are not part of this file. Make them permanent and export "
 "again to include them."
 msgstr ""
+"Malovaná zapuštění nejsou součástí tohoto souboru. Převeďte je natrvalo a "
+"exportujte znovu, aby v něm byla."
 
 msgid "Make permanent"
-msgstr ""
+msgstr "Převést natrvalo"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Projekt se nepodařilo exportovat pro Bambu Studio."
@@ -20725,6 +20727,13 @@ msgstr "Smazat přednastavení"
 msgid "Search in preset"
 msgstr "Hledat v předvolbě"
 
+#, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "%d změněné nastavení"
+msgstr[1] "%d změněná nastavení"
+msgstr[2] "%d změněných nastavení"
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -22334,13 +22343,6 @@ msgstr "Zobrazit vše"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "Přepne zobrazení nastavení na Pokročilé: všechna nastavení."
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] "%d změněné nastavení"
-msgstr[1] "%d změněná nastavení"
-msgstr[2] "%d změněných nastavení"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -36784,34 +36786,41 @@ msgstr ""
 "použití hodnoty Počet perimetrů/stěn."
 
 msgid "Inset depth"
-msgstr ""
+msgstr "Hloubka zapuštění"
 
 msgid ""
 "How far the painted area is sunk, measured square to the surface. Flat tops "
 "use whole layers. In a side face, the ceiling may sag above about 2 mm."
 msgstr ""
+"Jak hluboko se namalovaná oblast zapustí, měřeno kolmo k povrchu. Rovné "
+"vršky používají celé vrstvy. V boční ploše se strop může nad asi 2 mm "
+"prověsit."
 
 msgid "Inset depth 2"
-msgstr ""
+msgstr "Hloubka zapuštění 2"
 
 msgid "Inset depth 3"
-msgstr ""
+msgstr "Hloubka zapuštění 3"
 
 msgid "Inset depth 4"
-msgstr ""
+msgstr "Hloubka zapuštění 4"
 
 msgid ""
 "One more depth for painted insets, for the areas painted with it. 0 uses "
 "Inset depth."
 msgstr ""
+"Další hloubka pro malovaná zapuštění, pro oblasti, které jsou jí namalovány. "
+"0 použije hodnotu Hloubka zapuštění."
 
 msgid "Keep a wall at the edge"
-msgstr ""
+msgstr "Ponechat stěnu na okraji"
 
 msgid ""
 "Leaves a wall along the outside and around holes, so a painted top becomes a "
 "pocket."
 msgstr ""
+"Ponechá stěnu podél vnějšku a kolem otvorů, takže z namalovaného vršku "
+"vznikne kapsa."
 
 msgid "Top shell thickness"
 msgstr "Tloušťka horní skořepiny"
@@ -46709,7 +46718,7 @@ msgstr ""
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
-msgstr ""
+msgstr "%1%, kde je díl příliš tenký"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
@@ -46720,40 +46729,40 @@ msgstr "příliš úzké: %1%"
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% covered by another part"
-msgstr ""
+msgstr "%1% zakryto jiným dílem"
 
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% on an underside"
-msgstr ""
+msgstr "%1% na spodní straně"
 
 msgid "Spiral vase: painted insets are not made."
-msgstr ""
+msgstr "Spirálová váza: malovaná zapuštění se nevytvářejí."
 
 #. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
 #, boost-format
 msgid "Painted insets: %1% made"
-msgstr ""
+msgstr "Malovaná zapuštění: vytvořeno %1%"
 
 #. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
 #, boost-format
 msgid "%1% shallower (%2% mm)"
-msgstr ""
+msgstr "%1% mělčích (%2% mm)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
 msgid "%1% cut only where the part is thick enough"
-msgstr ""
+msgstr "%1% vyříznuto jen tam, kde je díl dost silný"
 
 #. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
 #, boost-format
 msgid "%1% not sealed for resin (on a slope or side)"
-msgstr ""
+msgstr "%1% neutěsněno pro pryskyřici (na svahu nebo boku)"
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts.
 #, boost-format
 msgid "%1% left out (%2%)"
-msgstr ""
+msgstr "%1% vynecháno (%2%)"
 
 msgid "Offset layers"
 msgstr "Posunuté vrstvy"
@@ -46761,7 +46770,7 @@ msgstr "Posunuté vrstvy"
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
 msgid "Off for this object because it has painted insets: %1%."
-msgstr ""
+msgstr "Pro tento objekt vypnuto, protože má malovaná zapuštění: %1%."
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -46769,34 +46778,37 @@ msgid ""
 "No painted inset could be made on this plate (%1%). Change the depth or the "
 "paint, or erase the paint in the Inset tool."
 msgstr ""
+"Na této podložce nebylo možné vytvořit žádné malované zapuštění (%1%). "
+"Změňte hloubku nebo malování, nebo malování vymažte v nástroji Zapuštění."
 
-#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
-msgid "color"
-msgstr ""
-
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
 msgid "support"
-msgstr ""
+msgstr "podpěry"
 
 msgid "seam"
-msgstr ""
+msgstr "šev"
 
 msgid "fuzzy skin"
-msgstr ""
+msgstr "členitý povrch"
 
 msgid "There is no painted inset to make permanent."
-msgstr ""
+msgstr "Není tu žádné malované zapuštění, které by šlo převést natrvalo."
 
 msgid ""
 "The copies of this object are scaled or tilted differently, so one mesh "
 "cannot hold the pockets of all of them. Make them separate objects first."
 msgstr ""
+"Kopie tohoto objektu mají různé měřítko nebo náklon, takže jedna síť nemůže "
+"obsahovat kapsy všech. Nejprve z nich udělejte samostatné objekty."
 
 msgid "The mesh of this part is not a closed solid. Repair it first."
-msgstr ""
+msgstr "Síť tohoto dílu není uzavřené těleso. Nejprve ji opravte."
 
 msgid ""
 "No painted inset can be made on this object. Change the depth or the paint."
 msgstr ""
+"Na tomto objektu nelze vytvořit žádné malované zapuštění. Změňte hloubku "
+"nebo malování."
 
 #. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
 #, boost-format
@@ -46804,34 +46816,53 @@ msgid ""
 "No painted inset can be made on this object (%1%). Change the depth or the "
 "paint."
 msgstr ""
+"Na tomto objektu nelze vytvořit žádné malované zapuštění (%1%). Změňte "
+"hloubku nebo malování."
 
 msgid "Nothing of the part would be left."
-msgstr ""
+msgstr "Z dílu by nic nezbylo."
 
 #. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
 #, boost-format
 msgid ""
 "%1% painted areas get no pocket, as in the print (%2%), and lose their paint."
 msgstr ""
+"Namalované oblasti bez kapsy, stejně jako v tisku: %1% (%2%). Své malování "
+"ztratí."
 
 msgid ""
 "With spiral vase on, the print has no painted insets. The mesh gets them."
 msgstr ""
+"Se zapnutou spirálovou vázou nemá tisk malovaná zapuštění. Síť je dostane."
 
-#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
 #, boost-format
 msgid "Other painting on the sunk areas is removed: %1%."
-msgstr ""
+msgstr "Ostatní malování na zapuštěných oblastech se odstraní: %1%."
 
 msgid ""
 "The pockets also go through other parts of this object, as in the print. "
 "Those are cut too."
 msgstr ""
+"Kapsy procházejí i jinými díly tohoto objektu, stejně jako v tisku. Vyříznou "
+"se i do nich."
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr "Text nebo SVG vyříznutého dílu už nelze upravovat."
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+"Vyříznutá síť se možná na několika místech dotýká sama sebe, což mohou jiné "
+"programy hlásit jako chybu."
 
 msgid ""
 "The pockets could not be cut into this mesh. Repairing the mesh or a "
 "slightly different depth may help."
 msgstr ""
+"Kapsy se do této sítě nepodařilo vyříznout. Může pomoci oprava sítě nebo "
+"trochu jiná hloubka."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -57314,41 +57345,45 @@ msgid "Paint-on fuzzy skin editing"
 msgstr "Úprava malovaného členitého povrchu"
 
 msgid "Inset"
-msgstr ""
+msgstr "Zapuštění"
 
 msgid "Inset: paint an area to sink it into the part."
-msgstr ""
+msgstr "Zapuštění: namalujte oblast, která se má do dílu zapustit."
 
 msgid "Add inset"
-msgstr ""
+msgstr "Přidat zapuštění"
 
 msgid "Remove inset"
-msgstr ""
+msgstr "Odebrat zapuštění"
 
 #. TRN Inset tool: adds a second, third or fourth depth to paint with.
 msgid "Add depth"
-msgstr ""
+msgstr "Přidat hloubku"
 
 #. TRN Inset tool: tick box, shows the painted areas sunk into the part.
 msgid "Show result"
-msgstr ""
+msgstr "Ukázat výsledek"
 
 #. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
 msgid "Seal for resin"
-msgstr ""
+msgstr "Utěsnit pro pryskyřici"
 
 msgid "Change inset"
-msgstr ""
+msgstr "Změnit zapuštění"
 
 msgid ""
 "A painted part has its own Resin wells setting. Change it in the settings of "
 "that part."
 msgstr ""
+"Namalovaný díl má vlastní nastavení Jamky na pryskyřici. Změňte ho v "
+"nastavení tohoto dílu."
 
 msgid ""
 "Resin wells is already on for this object, and that seals pockets too. "
 "Change it in the print settings."
 msgstr ""
+"Jamky na pryskyřici jsou pro tento objekt už zapnuté a utěsňují i kapsy. "
+"Změňte to v nastavení tisku."
 
 msgid ""
 "Print the pocket walls and floor closed so the pocket can hold resin. Test "
@@ -57356,54 +57391,67 @@ msgid ""
 "Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
 "Seal recesses."
 msgstr ""
+"Vytiskne stěny i dno kapsy uzavřené, aby v ní pryskyřice držela. Nejprve "
+"vyzkoušejte s vodou.\n"
+"Utěsnit lze jen kapsy v rovných vršcích. Nastaví Jamky na pryskyřici objektu "
+"na Utěsnit prohlubně."
 
 #. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
 #, boost-format
 msgid "Depth %1%"
-msgstr ""
+msgstr "Hloubka %1%"
 
 msgid ""
 "This depth has paint. Erase that or paint over it with another depth first."
 msgstr ""
+"Touto hloubkou je něco namalováno. Nejprve to vymažte nebo přemalujte jinou "
+"hloubkou."
 
 msgid ""
 "Add another depth to paint with, for pockets with steps or of different "
 "depths. Up to 4."
 msgstr ""
+"Přidá další hloubku k malování, pro kapsy se stupni nebo s různými "
+"hloubkami. Nejvýše 4."
 
 msgid "Flat tops: rounded to whole layers."
-msgstr ""
+msgstr "Rovné vršky: zaokrouhleno na celé vrstvy."
 
 #. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
 #, boost-format
 msgid "Flat tops: %1% mm deep (%2% layer)"
 msgid_plural "Flat tops: %1% mm deep (%2% layers)"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Rovné vršky: hloubka %1% mm (%2% vrstva)"
+msgstr[1] "Rovné vršky: hloubka %1% mm (%2% vrstvy)"
+msgstr[2] "Rovné vršky: hloubka %1% mm (%2% vrstev)"
 
 msgid ""
 "Show the painted areas sunk by the depth before slicing. This is a sketch: "
 "edge walls and pockets that come out shallower only show in the sliced "
 "preview."
 msgstr ""
+"Ukáže namalované oblasti zapuštěné o hloubku ještě před slicováním. Je to "
+"náčrt: stěny na okraji a mělčí kapsy jsou vidět až v náhledu po slicování."
 
 msgid "Click a face to paint it up to its edges."
-msgstr ""
+msgstr "Kliknutím na plochu ji namalujete až k jejím hranám."
 
 msgid ""
 "Cut the painted insets into the mesh, so exported files and other programs "
 "have them too. Each is exactly as deep as set, not rounded to whole layers."
 msgstr ""
+"Vyřízne malovaná zapuštění do sítě, takže je mají i exportované soubory a "
+"jiné programy. Každé je přesně tak hluboké, jak je nastaveno, bez "
+"zaokrouhlení na celé vrstvy."
 
 msgid "Entering Inset"
-msgstr ""
+msgstr "Vstup do Zapuštění"
 
 msgid "Leaving Inset"
-msgstr ""
+msgstr "Opuštění Zapuštění"
 
 msgid "Inset editing"
-msgstr ""
+msgstr "Úprava zapuštění"
 
 msgid "Entering Measure gizmo"
 msgstr "Vstup do nástroje Měření"
@@ -58018,18 +58066,26 @@ msgstr ""
 "tělesa, která slicery sloučí."
 
 msgid "Making the insets permanent"
-msgstr ""
+msgstr "Zapuštění se převádějí natrvalo"
 
 msgid "The object was changed in the meantime. Nothing was made permanent."
-msgstr ""
+msgstr "Objekt se mezitím změnil. Nic nebylo převedeno natrvalo."
+
+msgid "Another project is open now. Nothing was made permanent."
+msgstr "Nyní je otevřený jiný projekt. Nic nebylo převedeno natrvalo."
 
 msgid ""
 "The painted insets become part of the mesh, also in exported files. Their "
 "depth can no longer be changed."
 msgstr ""
+"Malovaná zapuštění se stanou součástí sítě, i v exportovaných souborech. "
+"Jejich hloubku už nepůjde změnit."
 
 msgid "Make insets permanent"
-msgstr ""
+msgstr "Převést zapuštění natrvalo"
+
+msgid "Undo brings the painted insets back."
+msgstr "Zpět malovaná zapuštění vrátí."
 
 msgid "An unexpected error occurred"
 msgstr "Došlo k neočekávané chybě"
