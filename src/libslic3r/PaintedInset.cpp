@@ -949,6 +949,8 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     const double skin    = 0.05 + shifted;
     // Air closer to the face than this is the air in front of it.
     const double front   = 0.15 + shifted + std::max(0., m_config.elefant_foot_compensation.value);
+    // As close as the outline tells it on a face that is a little round.
+    constexpr double NEAR_FACE = 0.02;
     // Air thinner than this is an edge of the paint that is not exact, or a slot that prints shut. The look goes as much further.
     const double slot    = 0.3;
     // What must stay behind a pocket: three layers below it, two lines beside it.
@@ -1099,13 +1101,16 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
             add(prism(faces[f], front, to));
     }, heights, m_cancel);
     // Next to the edges of the painted area: where the face ends is told a little below the surface, the wall is as deep as the pocket.
-    std::vector<Polygons> collars, whole_collars;
+    // Under the end of a slope, in layers below the painted face itself, there is no air in front: there the wall counts from the surface on.
+    std::vector<Polygons> collars, whole_collars, near_collars;
     collars.resize(size_t(count));
     whole_collars.resize(size_t(count));
+    near_collars.resize(size_t(count));
     if (m_keep_wall) {
         const std::vector<SweepEdge> edges = open_edges(faces);
         const auto                   to    = [&](const SweepEdge &edge) { return std::max(depths[size_t(edge.slot)], front + 0.5); };
         collars       = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, front, to(edges[e]))); }, heights, m_cancel);
+        near_collars  = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, NEAR_FACE + shifted, to(edges[e]))); }, heights, m_cancel);
         whole_collars = sections(edges.size(), [&](size_t e, const AddSolid &add) { add(collar(edges[e], beyond, -line_mm, to(edges[e]) + 0.05)); }, heights, m_cancel);
     }
 
@@ -1293,6 +1298,15 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 polygons_append(own, n == 0 ? offset(other.own, float(wall)) : other.own);
                 polygons_append(walls, n == 0 ? offset(other.beside, float(wall)) : to_polygons(other.whole_beside));
             }
+            if (!near_collars[size_t(k)].empty()) {
+                const Polygons face    = outside[size_t(k)].empty() ? Polygons() : offset(intersection(in_front, outside[size_t(k)]), 4.f * TOL);
+                ExPolygons     covered = wanted;
+                if (!face.empty())
+                    covered.erase(std::remove_if(covered.begin(), covered.end(), [&face](const ExPolygon &piece) { return !intersection_ex(ExPolygons{ piece }, face).empty(); }), covered.end());
+                if (!covered.empty())
+                    if (const ExPolygons beside = opening_ex(diff_ex(union_ex(near_collars[size_t(k)]), to_polygons(parts[size_t(k)])), scaled<float>(0.1)); !beside.empty())
+                        polygons_append(walls, to_polygons(intersection_ex(offset_ex(beside, float(wall)), covered)));
+            }
             ExPolygons cut = walls.empty() ? wanted : diff_ex(wanted, walls);
             // The wall and the floor of the pocket in the top of this very stroke are an edge wall too: no reason to go less deep.
             if (!own.empty())
@@ -1330,20 +1344,10 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                     // At the foot of a slope the edge wall alone can close off a piece. That is no sign of a thin part.
                     Polygons others = thick;
                     polygons_append(others, between[size_t(k)]);
-                    // The sides of the part next to them, which are not the painted face. They need a whole wall here.
-                    Polygons sides = to_polygons(outline);
-                    polygons_append(sides, in_front);
-                    sides = offset(opening(diff(Polygons{ around.polygon() }, sides), NOISE), float(wall));
                     for (const ExPolygon &piece : before)
                         if (intersection_ex(ExPolygons{ piece }, cut).empty()) {
-                            const bool thin = !others.empty() && !intersection_ex(offset_ex(piece, half), others).empty();
-                            ExPolygons left = wide(diff_ex(ExPolygons{ piece }, sides), {}, half);
-                            if (left.empty())
-                                (thin ? kept : shut)[size_t(k)] += piece.area();
-                            for (ExPolygon &part : left) {
-                                stage.shut.push_back(std::move(part));
-                                stage.thin.push_back(thin);
-                            }
+                            stage.shut.push_back(piece);
+                            stage.thin.push_back(!others.empty() && !intersection_ex(offset_ex(piece, half), others).empty());
                         }
                 }
             }
