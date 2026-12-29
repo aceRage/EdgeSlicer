@@ -3385,6 +3385,7 @@ struct PiPermanent
     PiSliced                painted;
     PaintedInset::Permanent result;
     std::unique_ptr<PiSliced> made;
+    std::string               took;
 
     PiPermanent(const DynamicPrintConfig &config, const std::vector<TriangleMesh> &meshes, const std::function<void(Model &)> &prepare,
                 const std::function<std::vector<ObjectID>(const ModelObject &)> &which = {})
@@ -3393,16 +3394,25 @@ struct PiPermanent
         PaintedInset::PermanentOptions options;
         if (which)
             options.parts = which(object());
+        const auto now   = [] { return std::chrono::steady_clock::now(); };
+        const auto ms    = [](auto from, auto to) { return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count()) + " ms"; };
+        const auto start = now();
         result = PaintedInset::make_permanent(object(), painted.config, options);
+        const auto cut = now();
         if (!result.ok())
             return;
         made = std::make_unique<PiSliced>(config, meshes, [&](Model &m) {
             if (prepare)
                 prepare(m);
+            const auto before = now();
             PaintedInset::apply_permanent(*m.objects.front(), result);
+            took = ", put in " + ms(before, now());
         });
+        const auto first = now();
         painted.process();
+        const auto second = now();
         made->process();
+        took = "cut " + ms(start, cut) + took + ", sliced " + ms(first, second) + " and " + ms(second, now());
     }
     const ModelObject &object() const { return *painted.model.objects.front(); }
     const ModelVolume &volume(size_t i = 0) const { return *made->model.objects.front()->volumes[i]; }
@@ -3866,6 +3876,7 @@ TEST_CASE("Painted inset, permanent: the colour goes down to the floor", "[Paint
             m.objects.front()->instances.front()->set_rotation(Vec3d(0., 0., 0.4));
         }
     });
+    WARN(spot.name << ", " << depth << (placed ? ", placed: " : ": ") << p.took);
     pi_check_permanent(p);
     CHECK(p.result.differences.empty());
     REQUIRE(p.made->count() == p.painted.count());

@@ -871,6 +871,10 @@ std::vector<FloorPaint> floor_paint(const Pockets &pockets, const std::function<
     return out;
 }
 
+// How finely the border of a painting is followed on a new mesh, in the coordinates of a part: 0.02 mm on the plate. The brushes paint
+// in steps of 0.05 mm; finer ones only make the slicer slow.
+float border_step(const Transform3d &trafo) { return float(0.02 / std::max(1e-6, trafo.linear().colwise().norm().maxCoeff())); }
+
 // That paint on the solid of the pockets, in the coordinates of a part. `trafo`: from there to the plate.
 TriangleSelector::TriangleSplittingData paint_floors(const TriangleMesh &pocket, const Transform3d &trafo, const std::vector<FloorPaint> &floors)
 {
@@ -897,7 +901,7 @@ TriangleSelector::TriangleSplittingData paint_floors(const TriangleMesh &pocket,
                 break;
             }
         return out;
-    }, 0.005f);
+    }, border_step(trafo));
     return selector.serialize();
 }
 
@@ -1279,9 +1283,13 @@ void apply_permanent(ModelObject &object, const Permanent &result)
             // Without any there the colours come from the airbrush, which has put them back already.
             else if (volume.airbrush_field)
                 layers &= ~unsigned(PaintTransfer::LAYER_COLOUR);
-            if (PaintTransfer::has_painting(was) || PaintTransfer::has_painting(*pocket))
-                PaintTransfer::transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, false } }, volume,
-                                        volume.get_matrix(), filament, layers);
+            if (PaintTransfer::has_painting(was) || PaintTransfer::has_painting(*pocket)) {
+                PaintTransfer::Transfer transfer({ { &was, was.get_matrix(), filament, false }, { pocket, was.get_matrix(), filament, false } });
+                PaintTransfer::Options  how;
+                how.edge_limit = border_step((object.instances.empty() ? Transform3d::Identity() : object.instances.front()->get_matrix()) * was.get_matrix());
+                transfer.set_options(how);
+                transfer.to(volume, volume.get_matrix(), filament, nullptr, layers);
+            }
         }
         if (part.made)
             volume.inset_facets.reset();
