@@ -285,9 +285,9 @@ void FirstLayerResultDialog::select_test()
         const auto*   nozzles = printer != nullptr ? printer->config.option<ConfigOptionFloats>("nozzle_diameter") : nullptr;
         m_z_target->Show(nozzles != nullptr && nozzles->values.size() == 1);
     }
-    // Nothing is picked until the user has looked at the print.
-    m_z_box->SetSelection(-1);
-    m_flow_box->SetSelection(-1);
+    // Nothing is picked until the user has looked at the print. Clear() keeps the text shown.
+    m_z_box->SetLabel(wxEmptyString);
+    m_flow_box->SetLabel(wxEmptyString);
     square_changed();
 }
 
