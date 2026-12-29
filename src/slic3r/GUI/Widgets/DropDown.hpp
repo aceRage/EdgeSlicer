@@ -26,6 +26,7 @@ class DropDown : public PopupWindow
     const std::vector<wxBitmap> *action_icons = nullptr;
     const std::vector<char> *     disabled     = nullptr;
     bool                          need_sync  = false;
+    int                           measured_parent_width = -1; // ORCA The list is as wide as its parent, see messureSize()
     int                         selection = -1;
     int                         hover_item = -1;
 

@@ -8,6 +8,7 @@ add_executable(${_TEST_NAME}_tests
     mcp_setting_rules_tests.cpp
     message_dialog_style_tests.cpp
     mcp_reach_tools_tests.cpp
+    flush_volumes_by_colour_tests.cpp
     mcp_settings_pages_tests.cpp
     mcp_canvas_tools_tests.cpp
     mcp_preview_tools_tests.cpp

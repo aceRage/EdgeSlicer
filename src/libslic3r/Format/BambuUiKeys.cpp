@@ -551,7 +551,6 @@ const std::vector<const char *> &reviewed_missing()
         "machine_hotend_change_time",
         "modifier_ignore_infill",
         "overhang_threshold_participating_cooling",
-        "overhang_totally_speed",
         "override_filament_scarf_seam_setting",
         "periodic_modifier",
         "periodic_modifier_apply_layers",

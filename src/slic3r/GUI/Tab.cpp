@@ -619,11 +619,6 @@ void Tab::create_preset_tab()
     // Delay processing of the following handler until the message queue is flushed.
     // This helps to process all the cursor key events on Windows in the tree control,
     // so that the cursor jumps to the last item.
-    // BBS: bold selection
-    m_tabctrl->Bind(wxEVT_TAB_SEL_CHANGING, [this](wxCommandEvent& event) {
-        const auto sel_item = m_tabctrl->GetSelection();
-        m_tabctrl->SetItemBold(sel_item, false);
-        });
     m_tabctrl->Bind(wxEVT_TAB_SEL_CHANGED, [this](wxCommandEvent& event) {
 #ifdef __linux__
         // Events queue is opposite On Linux. wxEVT_SET_FOCUS invokes after wxEVT_TAB_SEL_CHANGED,
@@ -3999,12 +3994,18 @@ void TabPrint::build()
         optgroup->append_single_option_line("overhang_shadow_inner_wall");
         optgroup->append_single_option_line("overhang_shadow_speed_ratio");
         optgroup->append_single_option_line("overhang_shadow_distance");
-        Line line = { L("Overhang speed"), L("This is the speed for various overhang degrees. Overhang degrees are expressed as a percentage of line width. 0 speed means no slowing down for the overhang degree range and wall speed is used") };
+        Line line = { L("Overhang speed"),
+                              // xgettext:no-c-format, no-boost-format
+                              L("Wall speeds by how much of the line width overhangs the layer below. Each value is the speed reached at that overhang. "
+                                "In between, the speed changes gradually, starting from the normal wall speed at 10%. 0 means using the wall speed.\n\n"
+                                "Curved is a separate speed for fully overhanging walls that are not one straight line. The whole wall prints at it, "
+                                "and 0 leaves these walls at the speed they get without it.") };
         line.label_path = "slow-down-for-overhang";
         line.append_option(optgroup->get_option("overhang_1_4_speed"));
         line.append_option(optgroup->get_option("overhang_2_4_speed"));
         line.append_option(optgroup->get_option("overhang_3_4_speed"));
         line.append_option(optgroup->get_option("overhang_4_4_speed"));
+        line.append_option(optgroup->get_option("overhang_totally_speed"));
         optgroup->append_line(line);
         optgroup->append_separator();
         line = { L("Bridge"), L("Set speed for external and internal bridges") };
@@ -11074,10 +11075,7 @@ void Tab::clear_pages()
 //BBS: GUI refactor: unselect current item
 void Tab::unselect_tree_item()
 {
-    // BBS: bold selection
-    const auto sel_item = m_tabctrl->GetSelection();
-    m_last_select_item = sel_item;
-    m_tabctrl->SetItemBold(sel_item, false);
+    m_last_select_item = m_tabctrl->GetSelection();
     m_tabctrl->Unselect();
     m_active_page = nullptr;
 }
@@ -11200,10 +11198,8 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
     //BBS: GUI refactor
     Page* page = nullptr;
     const auto sel_item = m_tabctrl->GetSelection();
-    // BBS: bold selection
     //OutputDebugStringA("tree_sel_change_delayed ");
     //OutputDebugStringA(m_title.c_str());
-    m_tabctrl->SetItemBold(sel_item, true);
     const auto selection = sel_item >= 0 ? m_tabctrl->GetItemText(sel_item) : "";
     //OutputDebugString(selection);
     //OutputDebugStringA("\n");

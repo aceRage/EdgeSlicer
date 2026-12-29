@@ -744,7 +744,8 @@ Surfaces expand_merge_surfaces(
     SurfaceType surface_type,
     std::vector<ExpansionZone>& expansion_zones,
     const float closing_radius,
-    const ExPolygons* fill_boundaries,
+    const ExPolygons& fill_boundaries,
+    const bool drop_specks,
     const double bridge_angle = -1
 )
 {
@@ -767,15 +768,24 @@ Surfaces expand_merge_surfaces(
         append(expansions, std::move(zone_expansions));
     }
 
-    std::vector<ExPolygon> expanded = merge_expansions_into_expolygons(std::move(src), std::move(expansions));
+    std::vector<ExPolygon> expanded = merge_expansions_into_expolygons(ExPolygons(src), std::move(expansions));
     //NOTE: The current regularization of the shells can create small unasigned regions in the object (E.G. benchy)
     // without the following closing operation, those regions will stay unfilled and cause small holes in the expanded surface.
     // look for narrow_ensure_vertical_wall_thickness_region_radius filter.
-    // ORCA: the closing must not fuse the fills on both sides of a wall.
-    // Edge: no clip without fill boundaries (layers with several regions, see the caller).
-    expanded = closing_ex(expanded, closing_radius);
-    if (fill_boundaries != nullptr)
-        expanded = intersection_ex(expanded, *fill_boundaries);
+    // ORCA: the closing must not fuse the fills on both sides of a wall, nor reach into a neighbouring region.
+    // The classified surfaces themselves are never clipped: joining them back leaves no cracks at region boundaries.
+    expanded = union_ex(src, intersection_ex(closing_ex(expanded, closing_radius), fill_boundaries));
+    // Edge: along the walls the area outside of all the fills (see the caller) is cut into specks of rounding size.
+    // Drop a piece below 4 * closing_radius^2 of which less than half is a classified surface. The limit grows with the line
+    // width: about 0.022 / 0.080 / 0.304 mm2 at a 0.2 / 0.4 / 0.8 mm nozzle, less than one line width squared. The classified
+    // part of a dropped piece (under half of it) is then filled by nothing.
+    if (drop_specks) {
+        const double max_speck_area = 4. * double(closing_radius) * double(closing_radius);
+        expanded.erase(std::remove_if(expanded.begin(), expanded.end(), [&src, max_speck_area](const ExPolygon &piece) {
+            const double piece_area = piece.area();
+            return piece_area < max_speck_area && area(intersection_ex(ExPolygons{ piece }, src)) < 0.5 * piece_area;
+        }), expanded.end());
+    }
     // Trim the zones by the expanded expolygons. ORCA: all of them, the closing reaches into zones not expanded into.
     for (ExpansionZone& expansion_zone : expansion_zones)
         expansion_zone.expolygons = diff_ex(expansion_zone.expolygons, expanded);
@@ -789,7 +799,7 @@ Surfaces expand_merge_surfaces(
     return out;
 }
 
-void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered)
+void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered, const ExPolygons &unowned_area)
 {
     using namespace Slic3r::Algorithm;
 
@@ -825,10 +835,11 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
     static constexpr const size_t   max_nr_expansion_steps  = 5;
     // Radius (with added epsilon) to absorb empty regions emering from regularization of ensuring, viz  const float narrow_ensure_vertical_wall_thickness_region_radius = 0.5f * 0.65f * min_perimeter_infill_spacing;
     const float closing_radius = 0.55f * 0.65f * 1.05f * this->flow(frSolidInfill).scaled_spacing();
-    // Edge: the closing below is clipped to the fill area (ORCA #18307) only on layers with a single region.
-    // Where regions share walls (painted colours, airbrush) thin slivers between the colours are in no region's
-    // fill area; only the closing of a neighbouring surface covers them, and the clip left them as holes.
-    const ExPolygons *fill_boundaries = this->layer()->regions().size() == 1 ? &this->fill_expolygons : nullptr;
+    // Edge: where regions share walls (painted colours, airbrush), thin slivers between the colours are in no region's
+    // fill area. Only the closing of a neighbouring surface covers them, so it may reach into them as well.
+    const bool       reach_unowned_area = ! unowned_area.empty();
+    const ExPolygons fill_boundaries    = reach_unowned_area ?
+        union_ex(this->fill_expolygons, intersection_ex(offset_ex(this->fill_expolygons, closing_radius), unowned_area)) : this->fill_expolygons;
 
     // Expand the top / bottom / bridge surfaces into the shell thickness solid infills.
     double     layer_thickness;
@@ -878,7 +889,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
                     polygons_append(other_regions_anchors, intersection(other->slices.surfaces, lower_layer->lslices));
 
         bridges.surfaces = (custom_angle_deg > 0.0 && !relative_angle) ?
-            expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomBridge, expansion_zones, closing_radius, fill_boundaries, custom_angle_rad + align_offset_rad) :
+            expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomBridge, expansion_zones, closing_radius, fill_boundaries, reach_unowned_area, custom_angle_rad + align_offset_rad) :
             expand_bridges_detect_orientations(this->fill_surfaces.surfaces, expansion_zones, closing_radius, other_regions_anchors);
         if (custom_angle_deg > 0.0 && relative_angle) {
             for (Surface &bridge_surface : bridges.surfaces) {
@@ -915,14 +926,14 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
     expansion_zones.pop_back();
 
     expansion_zones.at(0).parameters = RegionExpansionParameters::build(expansion_bottom, expansion_step, max_nr_expansion_steps);
-    Surfaces bottoms = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottom, expansion_zones, closing_radius, fill_boundaries);
+    Surfaces bottoms = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottom, expansion_zones, closing_radius, fill_boundaries, reach_unowned_area);
 
     // Ultra (over-support surfaces): a bottom that lands on support expands like any other
     // bottom shell - same parameters, same order, just its own type so it keeps its own role.
-    Surfaces over_support = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomOverSupport, expansion_zones, closing_radius, fill_boundaries);
+    Surfaces over_support = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomOverSupport, expansion_zones, closing_radius, fill_boundaries, reach_unowned_area);
 
     expansion_zones.at(0).parameters = RegionExpansionParameters::build(expansion_top, expansion_step, max_nr_expansion_steps);
-    Surfaces tops = expand_merge_surfaces(this->fill_surfaces.surfaces, stTop, expansion_zones, closing_radius, fill_boundaries);
+    Surfaces tops = expand_merge_surfaces(this->fill_surfaces.surfaces, stTop, expansion_zones, closing_radius, fill_boundaries, reach_unowned_area);
 
     // turn too small internal regions into solid regions according to the user setting
     if (!this->layer()->object()->print()->config().spiral_mode && this->region().config().sparse_infill_density.value > 0) {
@@ -973,7 +984,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
 //#define EXTERNAL_SURFACES_OFFSET_PARAMETERS jtMiter, 1.5
 #define EXTERNAL_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 
-void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered)
+void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered, const ExPolygons &unowned_area)
 {
     const bool      has_infill = this->region().config().sparse_infill_density.value > 0.;
     //BBS
