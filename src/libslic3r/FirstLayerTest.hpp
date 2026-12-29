@@ -67,6 +67,13 @@ struct FirstLayerTestSetup
     double z_sum() const { return z_offset + filament_z_offset; }
 };
 
+// From the presets' configs. The first nozzle's diameter (the nozzles of one machine print the test alike).
+FirstLayerTestSetup first_layer_test_setup(const ConfigBase &printer, const ConfigBase &process, const ConfigBase &filament);
+// The part of the bed every nozzle of the printer reaches: which one prints a filament is decided at slicing.
+Pointfs             first_layer_test_printable(const ConfigBase &printer);
+// Whether a start G-code moves the printer's Z zero (G29.1 Z, SET_GCODE_OFFSET Z) by something else than 0. A text search.
+bool                start_gcode_moves_z(const std::string &start_gcode);
+
 // From, to and step, as typed.
 struct FirstLayerTestRange
 {
@@ -99,6 +106,13 @@ FirstLayerTestRange first_layer_test_default_z_offsets(const FirstLayerTestSetup
 FirstLayerTest plan_first_layer_test(const FirstLayerTestSetup &setup, const FirstLayerTestRange &z_offsets,
                                      const FirstLayerTestRange &flows, InfillPattern pattern, int filament);
 
+// What the dialog says it takes, without the heating and the printer's start G-code. Rough: the slicer has the real figures.
+struct FirstLayerTestEstimate
+{
+    double minutes = 0.;
+    double grams   = 0.;
+};
+
 // Where everything goes on the bed. The row of the highest squares is at the back, the lowest flow is on the left; the flow
 // strip lies behind the grid and the Z strip left of it.
 struct FirstLayerTestLayout
@@ -118,6 +132,9 @@ inline constexpr double first_layer_test_min_square = 12.; // mm
 
 // printable: the part of the bed the filament's nozzle reaches, in mm.
 FirstLayerTestLayout first_layer_test_layout(const FirstLayerTest &test, const Pointfs &printable);
+
+FirstLayerTestEstimate first_layer_test_estimate(const FirstLayerTest &test, const FirstLayerTestLayout &layout, double line_width,
+                                                 double fill_speed, double density);
 
 // "FL_r00_c00": the row counts from the highest offset, the column from the lowest flow.
 std::string         first_layer_test_square_name(int row, int column);

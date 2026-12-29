@@ -1,6 +1,8 @@
 #include "FirstLayerTest.hpp"
 
 #include "BoundingBox.hpp"
+#include "ClipperUtils.hpp"
+#include "LocalesUtils.hpp"
 #include "Model.hpp"
 #include "Polygon.hpp"
 #include "Tesselate.hpp"
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <regex>
 #include <sstream>
 
 namespace Slic3r {
@@ -60,6 +63,60 @@ FirstLayerTestLimits first_layer_test_limits(double layer_height, double z_sum, 
 double first_layer_test_safe_z(double layer_height, double z_sum, double highest_dz, double z_hop)
 {
     return layer_height + z_sum + std::max(0., highest_dz) + std::max(0.6, z_hop);
+}
+
+// ---- the presets ----------------------------------------------------------------------------------------------------------
+
+FirstLayerTestSetup first_layer_test_setup(const ConfigBase &printer, const ConfigBase &process, const ConfigBase &filament)
+{
+    FirstLayerTestSetup setup;
+    if (const auto *opt = process.option<ConfigOptionFloat>("initial_layer_print_height"))
+        setup.layer_height = opt->value;
+    if (const auto *opt = process.option<ConfigOptionFloat>("bottom_solid_infill_flow_ratio"))
+        setup.flow = opt->value;
+    if (const auto *opt = printer.option<ConfigOptionFloats>("nozzle_diameter"); opt != nullptr && !opt->values.empty())
+        setup.nozzle_diameter = opt->values.front();
+    if (const auto *opt = printer.option<ConfigOptionFloat>("z_offset"))
+        setup.z_offset = opt->value;
+    if (const auto *opt = filament.option<ConfigOptionFloats>("filament_z_offset"); opt != nullptr && !opt->values.empty())
+        setup.filament_z_offset = opt->values.front();
+    return setup;
+}
+
+Pointfs first_layer_test_printable(const ConfigBase &printer)
+{
+    const auto *bed = printer.option<ConfigOptionPoints>("printable_area");
+    if (bed == nullptr || bed->values.size() < 3)
+        return {};
+    const auto *nozzles = printer.option<ConfigOptionPointsGroups>("extruder_printable_area");
+    if (nozzles == nullptr || nozzles->values.empty())
+        return bed->values;
+    auto polygon = [](const Pointfs &points) {
+        Polygon out;
+        for (const Vec2d &p : points)
+            out.points.emplace_back(Point::new_scale(p.x(), p.y()));
+        out.make_counter_clockwise();
+        return out;
+    };
+    Polygons area { polygon(bed->values) };
+    for (const Vec2ds &points : nozzles->values)
+        if (points.size() >= 3)
+            area = intersection(area, Polygons { polygon(points) });
+    if (area.empty())
+        return {};
+    Pointfs out;
+    for (const Point &p : std::max_element(area.begin(), area.end(), [](const Polygon &a, const Polygon &b) { return a.area() < b.area(); })->points)
+        out.emplace_back(unscale(p));
+    return out;
+}
+
+bool start_gcode_moves_z(const std::string &start_gcode)
+{
+    static const std::regex command(R"((?:^|\n)[ \t]*(?:G29\.1|SET_GCODE_OFFSET)[^\n;]*?[ \t]Z(?:_ADJUST)?=?[ \t]*\{?[ \t]*([+-]?[0-9]*\.?[0-9]+))");
+    for (std::sregex_iterator it(start_gcode.begin(), start_gcode.end(), command), end; it != end; ++it)
+        if (std::abs(string_to_double_decimal_point((*it)[1].str())) > tolerance)
+            return true;
+    return false;
 }
 
 // ---- plan ---------------------------------------------------------------------------------------------------------------
@@ -262,6 +319,28 @@ FirstLayerTestLayout first_layer_test_layout(const FirstLayerTest &test, const P
         }
     }
     return layout;
+}
+
+FirstLayerTestEstimate first_layer_test_estimate(const FirstLayerTest &test, const FirstLayerTestLayout &layout, double line_width,
+                                                 double fill_speed, double density)
+{
+    FirstLayerTestEstimate out;
+    if (!test.valid() || !layout.fits() || !(line_width > 0.) || !(fill_speed > 0.))
+        return out;
+    const double count   = double(test.rows()) * double(test.columns());
+    const double area    = layout.square * layout.square;
+    const double strips  = (layout.size.x() - layout.strip_x) * layout.strip_y + (layout.size.y() - layout.strip_y) * layout.strip_x;
+    const double squares = count * area * test.layer_height;
+    // The strips are solid to about their middle, and the numbers cover a fifth of them.
+    const double volume  = squares + strips * (strip_base_height + 0.2 * label_height);
+    out.grams            = volume * density / 1000.;
+    // Lines of a square's length, each with a turn; the lifts and the travel to the next one; the strips at the same speed.
+    const double turn    = 0.05;
+    const double lines   = layout.square / line_width;
+    const double seconds = count * (area / line_width / fill_speed + lines * turn + 3.) +
+                           (volume - squares) / (line_width * test.layer_height) / fill_speed * 1.5;
+    out.minutes          = seconds / 60.;
+    return out;
 }
 
 std::string first_layer_test_square_name(int row, int column)

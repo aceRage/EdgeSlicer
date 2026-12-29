@@ -207,6 +207,32 @@ TEST_CASE("First layer test: the grid on the bed", "[FirstLayerTest]")
     CHECK_THAT(first_layer_test_layout(plan(setup(0.4, 0.8), { -0.04, 0.04, 0.02 }), bed(256., 256.)).square, WithinAbs(32., 1e-9));
 }
 
+TEST_CASE("First layer test: what it takes from the presets", "[FirstLayerTest]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "initial_layer_print_height", "0.25" }, { "bottom_solid_infill_flow_ratio", "0.97" }, { "z_offset", "-0.02" },
+                                    { "nozzle_diameter", "0.6" }, { "printable_area", "0x0,350x0,350x320,0x320" } });
+    config.option<ConfigOptionFloats>("filament_z_offset", true)->values = { 0.03 };
+    const FirstLayerTestSetup s = first_layer_test_setup(config, config, config);
+    CHECK_THAT(s.layer_height, WithinAbs(0.25, 1e-9));
+    CHECK_THAT(s.nozzle_diameter, WithinAbs(0.6, 1e-9));
+    CHECK_THAT(s.flow, WithinAbs(0.97, 1e-9));
+    CHECK_THAT(s.z_sum(), WithinAbs(0.01, 1e-9));
+
+    CHECK(get_extents(first_layer_test_printable(config)).size().x() == 350.);
+    // Two nozzles: what both reach.
+    config.option<ConfigOptionPointsGroups>("extruder_printable_area", true)->values = { bed(325., 320.), { { 25., 0. }, { 350., 0. }, { 350., 320. }, { 25., 320. } } };
+    const BoundingBoxf both = get_extents(first_layer_test_printable(config));
+    CHECK_THAT(both.min.x(), WithinAbs(25., 1e-5));
+    CHECK_THAT(both.max.x(), WithinAbs(325., 1e-5));
+
+    CHECK(start_gcode_moves_z("G28\nG29.1 Z{-0.04} ; for Textured PEI Plate\n"));
+    CHECK(start_gcode_moves_z("  SET_GCODE_OFFSET Z=0.05 MOVE=1"));
+    CHECK(start_gcode_moves_z("SET_GCODE_OFFSET X=0 Z_ADJUST=-.1"));
+    CHECK_FALSE(start_gcode_moves_z("G29.1 Z{+0.0} ; clear z-trim value first\nG1 Z5\n; G29.1 Z{-0.04}\nSET_GCODE_OFFSET Z=0"));
+    CHECK_FALSE(start_gcode_moves_z(""));
+}
+
 TEST_CASE("First layer test: labels, names and notches", "[FirstLayerTest]")
 {
     CHECK(first_layer_test_z_label(-0.04) == "-4");
