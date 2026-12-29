@@ -8,10 +8,12 @@
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_invoke.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <utility>
 
@@ -247,15 +249,27 @@ std::vector<Polygons> sections(size_t num_items, const std::function<void(size_t
             items[next[h]++] = i;
     tbb::parallel_for(tbb::blocked_range<size_t>(0, heights.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t h = range.begin(); h < range.end(); ++h) {
-            throw_on_cancel();
-            Polygons all;
-            for (uint32_t k = first[h]; k < first[h + 1]; ++k)
-                make(items[k], [&](const ConvexSolid &solid) {
-                    if (Polygon cut = solid.section(heights[h]); !cut.empty())
-                        all.push_back(std::move(cut));
-                });
-            // Joined at once: the pieces of fine paint take a hundred times the memory.
-            out[h] = union_(all);
+            // Joined at once: the pieces of fine paint take a hundred times the memory. A few hundred neighbours at a time: near the
+            // top of a ball tens of thousands of slivers cross each other in one layer.
+            constexpr uint32_t AT_ONCE = 512;
+            const std::function<Polygons(uint32_t, uint32_t)> joined = [&](uint32_t from, uint32_t to) {
+                Polygons all;
+                if (to - from <= AT_ONCE) {
+                    throw_on_cancel();
+                    for (uint32_t k = from; k < to; ++k)
+                        make(items[k], [&](const ConvexSolid &solid) {
+                            if (Polygon cut = solid.section(heights[h]); !cut.empty())
+                                all.push_back(std::move(cut));
+                        });
+                } else {
+                    const uint32_t middle = from + (to - from) / 2;
+                    Polygons       second;
+                    tbb::parallel_invoke([&]() { all = joined(from, middle); }, [&]() { second = joined(middle, to); });
+                    polygons_append(all, std::move(second));
+                }
+                return union_(all);
+            };
+            out[h] = joined(first[h], first[h + 1]);
         }
     });
     return out;

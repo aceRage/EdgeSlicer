@@ -173,12 +173,13 @@ double outline_shift(const PrintObjectConfig &config)
 // than 75 degrees. Pockets in them never meet. Around a blunter edge they do, and the edge moves in.
 constexpr double BACK_TO_BACK = -0.26;
 
-// Faces that look about the same way.
+// Faces that look about the same way, within 15 degrees up and around.
 int direction_key(const Vec3d &normal)
 {
     const int around = int(std::floor((std::atan2(normal.y(), normal.x()) / (2. * PI) + 1.) * 24. + 0.5)) % 24;
-    const int up     = normal.z() < -0.3 ? 0 : normal.z() < 0.3 ? 1 : normal.z() < 0.7 ? 2 : 3;
-    return 24 * up + around;
+    const int up     = int(std::floor(std::asin(std::clamp(normal.z(), -1., 1.)) * 12. / PI + 0.5));
+    // Level ones look the same way all around.
+    return 24 * (up + 6) + (std::abs(up) == 6 ? 0 : around);
 }
 
 // What is left of the pockets `whole` after something was taken off, without pieces that no longer reach the air in front of them:
@@ -778,8 +779,10 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
     {
         std::vector<size_t>   faces;
         Vec3d                 normal{ Vec3d::Zero() };
+        std::vector<Vec3d>    normals;         // those of its faces, to a degree
         BoundingBoxf3         box;
         std::vector<size_t>   against;         // earlier sides it could meet
+        std::vector<size_t>   beside;          // painted faces it meets at a blunt edge, and that look partly the other way
         bool                  under_a_top{ false }; // it could meet the pocket in a level top of its own stroke
         bool                  alone{ true };
         std::vector<Polygons> pocket;
@@ -796,17 +799,43 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
         }
         for (auto &[key, side] : by_key) {
             side.normal.normalize();
+            std::set<std::array<int, 3>> known;
+            for (size_t f : side.faces) {
+                const Vec3d &n = faces[f].normal;
+                if (known.insert({ int(std::lround(60. * n.x())), int(std::lround(60. * n.y())), int(std::lround(60. * n.z())) }).second)
+                    side.normals.push_back(n);
+            }
             sides.push_back(std::move(side));
         }
+        // Told by the faces: a gentle slope and a steep one can be in one side.
+        const auto back_to_back = [](const Side &a, const Side &b) {
+            const double about = a.normal.dot(b.normal);
+            // The faces of a side are within about 11 degrees of its normal, so most pairs are told by these two.
+            return about < BACK_TO_BACK || (about < BACK_TO_BACK + 0.45 && std::any_of(a.normals.begin(), a.normals.end(), [&b](const Vec3d &n) {
+                return std::any_of(b.normals.begin(), b.normals.end(), [&n](const Vec3d &m) { return n.dot(m) < BACK_TO_BACK; });
+            }));
+        };
+        const auto meets_beside = [&faces](Side &side, const Side &other) {
+            for (size_t f : other.faces)
+                if (faces[f].normal.dot(side.normal) < -0.03)
+                    side.beside.push_back(f);
+            side.alone &= side.beside.empty();
+        };
         for (size_t s = 0; s < sides.size(); ++s) {
-            sides[s].under_a_top = !m_keep_wall && sides[s].normal.z() < BACK_TO_BACK;
+            sides[s].under_a_top = !m_keep_wall && std::any_of(sides[s].normals.begin(), sides[s].normals.end(), [](const Vec3d &n) { return n.z() < BACK_TO_BACK; });
             BoundingBoxf3 reach = sides[s].box;
             reach.offset(depth + deepest);
-            for (size_t t = 0; t < s; ++t)
-                if (sides[s].normal.dot(sides[t].normal) < BACK_TO_BACK && reach.intersects(sides[t].box)) {
+            for (size_t t = 0; t < s; ++t) {
+                if (!reach.intersects(sides[t].box))
+                    continue;
+                if (back_to_back(sides[s], sides[t])) {
                     sides[s].against.push_back(t);
                     sides[s].alone = sides[t].alone = false;
+                } else {
+                    meets_beside(sides[s], sides[t]);
+                    meets_beside(sides[t], sides[s]);
                 }
+            }
             if (sides[s].under_a_top)
                 sides[s].alone = false;
         }
@@ -893,12 +922,17 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
             if (const double to = depth + behind(face); to > front)
                 add(prism(face, front, to));
         }, heights, m_cancel);
+        // Nor does the air right in front of a painted face around a blunt edge count: that face moves in as well.
+        const std::vector<Polygons> beside = sections(side.beside.size(), [&](size_t b, const AddSolid &add) {
+            const SweepFace &face = faces[side.beside[b]];
+            add(prism(face, -std::max(0., -face.normal.dot(side.normal)) * deepest - 0.1, 0.02));
+        }, heights, m_cancel);
         std::vector<ExPolygons> beyond_it;
         beyond_it.resize(size_t(count));
         tbb::parallel_for(tbb::blocked_range<int>(0, count, 1), [&](const tbb::blocked_range<int> &range) {
             for (int k = range.begin(); k < range.end(); ++k)
                 if (!guard[size_t(k)].empty())
-                    beyond_it[size_t(k)] = air_behind(guard[size_t(k)], k);
+                    beyond_it[size_t(k)] = air_behind(beside[size_t(k)].empty() ? guard[size_t(k)] : diff(guard[size_t(k)], beside[size_t(k)]), k);
         });
         // What the pocket needs for itself, from the surface on, and the air in front: a pocket on the far side of a gap is no matter.
         const std::vector<Polygons> needs = sections(side.faces.size(), [&](size_t f, const AddSolid &add) {
@@ -1122,6 +1156,39 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
             out.cuts[i - out.first] = std::move(cut);
         }
     });
+    // Nothing may stay hanging in the air because all it stood on went. The guards see to that; this is for what they miss.
+    const auto what_stays = [&](int k) {
+        const ExPolygons &cut = out.cuts[size_t(first + k) - out.first];
+        return cut.empty() ? parts[size_t(k)] : diff_ex(parts[size_t(k)], cut);
+    };
+    ExPolygons above;
+    int        above_k = -1;
+    for (int k = count - 1; k-- > 0;) {
+        if (!is_layer(k) || !is_layer(k + 1) || out.cuts[size_t(first + k) - out.first].empty())
+            continue;
+        m_cancel();
+        if (above_k != k + 1)
+            above = what_stays(k + 1);
+        ExPolygons      &cut   = out.cuts[size_t(first + k) - out.first];
+        ExPolygons       stays = what_stays(k);
+        const float      half  = 0.5f * float(line_width(size_t(first + k)));
+        ExPolygons       hanging;
+        for (const ExPolygon &piece : above)
+            if (intersection_ex(ExPolygons{ piece }, stays).empty() && !offset_ex(piece, -half).empty() &&
+                !intersection_ex(ExPolygons{ piece }, parts[size_t(k)]).empty())
+                hanging.push_back(piece);
+        if (!hanging.empty()) {
+            const double before = sum_area(cut);
+            cut                 = opened(diff_ex(cut, offset(hanging, 0.1f * half)), crumb);
+            const double less   = before - sum_area(cut);
+            kept[size_t(k)] += less;
+            volume[size_t(k)] = std::max(0., volume[size_t(k)] - less * m_object.get_layer(first + k)->height);
+            split[size_t(k)]  = 1;
+            stays             = what_stays(k);
+        }
+        above   = std::move(stays);
+        above_k = k;
+    }
     for (int k = 0; k < count; ++k)
         if (is_layer(k)) {
             const double mm = m_object.get_layer(first + k)->height * SCALING_FACTOR * SCALING_FACTOR;

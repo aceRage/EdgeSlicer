@@ -1936,6 +1936,78 @@ TEST_CASE("Painted inset: the sketch in the Inset tool matches the slices", "[Pa
     }
 }
 
+TEST_CASE("Painted inset: a gentle run-in and the sharp lip at its end", "[PaintedInset][PaintedInsetSlope][PaintedInsetEdges]")
+{
+    // A kicker ramp with an upright back, painted in one stroke. The run-in looks almost straight up, only the lip looks away from
+    // the back.
+    const bool   wall  = GENERATE(false, true);
+    const double run   = GENERATE(3., 12.);
+    const double lip   = GENERATE(30., 45.);
+    const double depth = GENERATE(0.6, 1.);
+    const double turn  = GENERATE(0., 37.);
+    CAPTURE(wall, run, lip, depth, turn);
+    const auto           rad = [](double degrees) { return degrees * PI / 180.; };
+    const double         x   = 60. + 8. * std::cos(rad(lip)), rise = 3. + 60. * std::tan(rad(run));
+    const double         top = rise + 8. * std::sin(rad(lip));
+    indexed_triangle_set its;
+    for (float y : {0.f, 20.f})
+        // The fan starts at the foot of the back, which sees all of the outline.
+        for (const Vec2d &p : {Vec2d(x, 0), Vec2d(x, top), Vec2d(60., rise), Vec2d(0, 3), Vec2d(0, 0)})
+            its.vertices.emplace_back(float(p.x()), y, float(p.y()));
+    for (int k = 1; k < 4; ++k) {
+        its.indices.emplace_back(0, k, k + 1);
+        its.indices.emplace_back(5, 5 + k + 1, 5 + k);
+    }
+    for (int k = 0; k < 5; ++k) {
+        const int next = (k + 1) % 5;
+        its.indices.emplace_back(next, k, 5 + k);
+        its.indices.emplace_back(next, 5 + k, 5 + next);
+    }
+    TriangleMesh mesh(its);
+    REQUIRE(mesh.volume() > 0.);
+    PiPair s(pi_config(depth, wall), {mesh}, pi_paint_first([](const Vec3d &, const Vec3d &n) { return std::abs(n.y()) < 0.01 && (n.z() > 0.5 || n.x() > 0.99); }),
+             [turn, rad](Model &m) { m.objects.front()->instances.front()->set_rotation(Vec3d(0., 0., rad(turn))); });
+    CHECK(s.made() == 1);
+    size_t top_layer = 0;
+    for (int i = 0; i < s.count(); ++i) {
+        const ExPolygons rest = pi_outline(s.painted.layer(i));
+        CAPTURE(i, pi_pieces(pi_outline(s.plain.layer(i))), pi_pieces(rest));
+        CHECK(s.only_less(i));
+        for (const ExPolygon &piece : rest) {
+            if (pi_mm2({ piece }) < 0.5)
+                continue;
+            top_layer = size_t(i);
+            // It stands on the layer below, with most of what it stood on before.
+            if (i > 0)
+                CHECK(pi_mm2(intersection_ex(ExPolygons{ piece }, pi_outline(s.painted.layer(i - 1)))) > 0.5 * pi_mm2({ piece }));
+        }
+    }
+    // Only the top of the lip goes down.
+    CHECK(s.painted.layer(int(top_layer)).slice_z > rise);
+}
+
+TEST_CASE("Painted inset: two painted sides move an edge in", "[PaintedInset][PaintedInsetSlope][PaintedInsetEdges]")
+{
+    // Two faces of a skewed box, on both sides of its sharp edge, and nothing near behind them.
+    const double degrees = GENERATE(75., 80., 85., 90.);
+    const double depth   = GENERATE(0.6, 2.);
+    const double turn    = GENERATE(0., 20.);
+    CAPTURE(degrees, depth, turn);
+    const double a = degrees * PI / 180.;
+    const Vec2d  along(20. * std::cos(a), 20. * std::sin(a));
+    const auto   turned = [turn](Model &m) { m.objects.front()->instances.front()->set_rotation(Vec3d(0., 0., turn * PI / 180.)); };
+    PiPair       s(pi_config(depth), {pi_prism({Vec2d(0, 0), Vec2d(20, 0), Vec2d(20. + along.x(), along.y()), along}, 6)},
+                   pi_paint_first([a](const Vec3d &, const Vec3d &n) { return n.y() < -0.99 || n.dot(Vec3d(-std::sin(a), std::cos(a), 0.)) > 0.99; }), turned);
+    CHECK(s.made() == 1);
+    CHECK(s.notice().empty());
+    const double side = 20. - depth / std::sin(a);
+    for (int i = 0; i < s.count(); ++i) {
+        CAPTURE(i, pi_pieces(pi_outline(s.painted.layer(i))));
+        CHECK(pi_outline(s.painted.layer(i)).size() == 1);
+        CHECK_THAT(pi_mm2(pi_outline(s.painted.layer(i))), Catch::WithinAbs(side * side * std::sin(a), 0.6));
+    }
+}
+
 // How long the step takes on paint as fine as the brush leaves it: [PaintedInsetSpeed], run by hand.
 TEST_CASE("Painted inset: speed on finely painted round faces", "[.][PaintedInsetSpeed]")
 {
@@ -1965,10 +2037,13 @@ TEST_CASE("Painted inset: speed on finely painted round faces", "[.][PaintedInse
 // For the memory it takes, run one at a time: [PaintedInsetLarge].
 TEST_CASE("Painted inset: a large painted area", "[.][PaintedInsetSpeed][PaintedInsetLarge]")
 {
-    const bool paint = GENERATE(false, true);
+    // None, half of the ball, all of it but the bottom.
+    const int paint = GENERATE(0, 1, 2);
     TriangleMesh ball = make_sphere(20., PI / 400.);
     PiSliced s(pi_config(0.6, true), {ball}, [paint](Model &m) {
-        if (paint)
+        if (paint == 2)
+            pi_paint(*m.objects.front()->volumes.front(), [](const Vec3d &, const Vec3d &n) { return n.z() > -0.9; });
+        else if (paint == 1)
             pi_paint(*m.objects.front()->volumes.front(), [](const Vec3d &c, const Vec3d &n) { return n.z() > -0.6 && n.z() < 0.9 && c.x() > 0.; });
     });
     const auto start = std::chrono::steady_clock::now();
