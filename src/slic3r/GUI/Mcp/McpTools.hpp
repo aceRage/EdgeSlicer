@@ -50,7 +50,7 @@ void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, pla
 // Edge: what the Preview shows (PreviewTools.cpp): layer_command, get_gcode_text.
 void register_preview_tools(CommandCatalog& catalog);
 void register_export_tools(CommandCatalog& catalog);  // Export (Y6): export_gcode → mcp/out only
-void register_painting_tools(CommandCatalog& catalog); // Painting (Y1): paint_facets, clear_painting, get_painting
+void register_painting_tools(CommandCatalog& catalog); // Painting (Y1): paint_facets, clear_painting, get_painting, apply_inset
 // The paint-depth rule of paint_facets / clear_painting (PaintingTools.cpp): why the call is refused, or "" when it
 // may go on. Under a bounded paint_depth_mode, painting an object that carries multi-material paint, or starting
 // multi-material paint, is refused; clearing never is (owner D3, 2026-12-18). For tests.

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-28 20:21-0600\n"
+"POT-Creation-Date: 2026-12-29 09:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -18106,7 +18106,12 @@ msgstr ""
 "Las aletas de borde de %1% son ajustes de EdgeSlicer y se han omitido, así "
 "que Bambu Studio no las imprimirá."
 
-msgid "Painted insets are not part of this file."
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+
+msgid "Apply Inset"
 msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
@@ -21202,6 +21207,12 @@ msgstr "Borra este perfil"
 msgid "Search in preset"
 msgstr "Buscar en el perfil"
 
+#, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "%d ajuste modificado"
+msgstr[1] "%d ajustes modificados"
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -22856,12 +22867,6 @@ msgstr "Mostrar todo"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "Cambiar la vista de ajustes a Avanzado: todos los ajustes."
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] "%d ajuste modificado"
-msgstr[1] "%d ajustes modificados"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -48334,6 +48339,80 @@ msgid ""
 "paint, or erase the paint in the Inset tool."
 msgstr ""
 
+#. TRN One of a list of kinds of painting: "The colour and seam painting on the sunk areas is removed."
+msgid "color"
+msgstr ""
+
+msgid "support"
+msgstr ""
+
+msgid "seam"
+msgstr ""
+
+msgid "fuzzy skin"
+msgstr ""
+
+msgid "There is no painted inset to apply."
+msgstr ""
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr ""
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+
+msgid "Nothing of the part would be left."
+msgstr ""
+
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr ""
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr ""
+
+#. TRN %1% is a list of kinds of painting, e.g. "color, seam".
+#, boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr ""
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr ""
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
+msgstr ""
+
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% sloped top"
@@ -59191,6 +59270,12 @@ msgstr ""
 msgid "Click a face to paint it up to its edges."
 msgstr ""
 
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+
 msgid "Entering Inset"
 msgstr ""
 
@@ -59838,6 +59923,18 @@ msgid ""
 msgstr ""
 "No se han podido unir las partes en un solo sólido; se conservan como "
 "sólidos solapados, que los laminadores unen."
+
+msgid "Applying the insets"
+msgstr ""
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr ""
+
+msgid "Another project is open now. Nothing was applied."
+msgstr ""
+
+msgid "Undo brings everything back."
+msgstr ""
 
 msgid "An unexpected error occurred"
 msgstr "Se ha producido un error inesperado"

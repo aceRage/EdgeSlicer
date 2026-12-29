@@ -744,6 +744,9 @@ public:
 
     // Called by make_perimeters()
     void slice();
+    // For PaintedInset::make_permanent(), on a print object that is used for nothing else: slices it and tells what the painted
+    // insets cut.
+    PaintedInset::Pockets find_painted_inset_pockets();
 
     // Ultra (support groups): a set of MODEL_PART volumes that resolve to the same support
     // configuration. Group 0 is always the default group - the object's own Support settings -
@@ -1153,6 +1156,8 @@ private:
     // From find_inset_paint(): whether the inset paint is more than specks, and the patches for make_painted_insets().
     bool                                    m_inset_paint_counts { true };
     std::shared_ptr<const std::vector<PaintedInset::Patch>> m_inset_patches;
+    // Only while find_painted_inset_pockets() runs.
+    PaintedInset::Pockets                  *m_inset_pockets { nullptr };
     // The floors of the painted insets, with the layer each is the top of. For make_resin_wells().
     std::vector<std::pair<size_t, ExPolygons>> m_painted_inset_floors;
     std::string                             m_curved_tops_guard_inputs;

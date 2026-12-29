@@ -15,6 +15,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/Jobs/InsetPermanentJob.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
@@ -30,12 +31,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -676,6 +679,56 @@ void register_painting_tools(CommandCatalog& catalog)
         });
     get.group = "Objects";
     catalog.add(get);
+
+    NativeCommand apply = change_tool(
+        "apply_inset", L("Apply Inset"), "Objects",
+        "Cuts the painted insets of an object (or of one `part`) into its mesh, as Apply Inset in the Inset tool does. "
+        "Slices the object once and waits for it. One undo step restores mesh, painting and settings. Reply: made, differences (what "
+        "was lost, held back or is not as in the print; empty when all went as it should), warning (only when the cut mesh may touch itself), undo_label. Refused with the reason (cannot_make) when it cannot be done.",
+        object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
+                       {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all painted parts when omitted."}}},
+                       {"timeout_s", {{"type", "number"}, {"minimum", 1}, {"maximum", 600}, {"description", "Stop waiting after this long (default 120); it may still finish."}}}},
+                      {"object"}),
+        [](const json& args, ToolContext& ctx) {
+            const auto timeout = std::chrono::milliseconds(int(arg_double(args, "timeout_s", 120) * 1000));
+            // Written and read on the UI thread only.
+            const auto report = std::make_shared<std::optional<InsetPermanentJob::Report>>();
+            ctx.run_ui([args, report] {
+                Plater& plater = ui_plater();
+                refuse_while_busy(plater);
+                PaintTarget                target = find_target(plater, args, false);
+                InsetPermanentJob::Request request;
+                request.objects = {target.object->id()};
+                request.quiet   = true;
+                if (args.contains("part"))
+                    request.parts = {size_t(arg_int(args, "part", 0))};
+                if (std::none_of(target.parts.begin(), target.parts.end(), [](const ModelVolume* part) { return part->is_inset_painted(); }))
+                    fail("not_painted", "There is no painted inset to apply");
+                if (!make_insets_permanent(plater, request, [report](const InsetPermanentJob::Report& done) { *report = done; }))
+                    fail("busy", "The app is busy with another task; try again");
+                return json(true);
+            });
+            const auto start = std::chrono::steady_clock::now();
+            for (;;) {
+                const json done = ctx.run_ui([args, report]() -> json {
+                    if (!report->has_value())
+                        return nullptr;
+                    const InsetPermanentJob::Report& r = **report;
+                    if (!r.done)
+                        fail("cannot_make", r.error);
+                    json out = {{"object", arg_int(args, "object", -1)}, {"made", r.made}, {"differences", r.differences}, {"undo_label", topmost_undo_label(ui_plater())}};
+                    if (!r.warning.empty())
+                        out["warning"] = r.warning;
+                    return out;
+                });
+                if (!done.is_null())
+                    return ToolResult::ok(done);
+                if (std::chrono::steady_clock::now() - start >= timeout || ctx.cancelled())
+                    return ToolResult::ok({{"satisfied", false}, {"note", "Still working; call app_wait {for:\"idle\"} then get_painting."}});
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            }
+        });
+    catalog.add(apply);
 }
 
 }}} // namespace Slic3r::GUI::Mcp
