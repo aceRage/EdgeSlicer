@@ -461,6 +461,9 @@ public:
     // What goes out of `whole`, the outline of layer i before the elephant foot compensation took up to `foot` mm off it: the cut,
     // and the strip that would stay in front of a pocket that is open to the side. After join_cuts().
     Polygons cut_with_foot(size_t i, const ExPolygons &whole, double foot);
+    // The strokes with a pocket on a slope or side in a region that asks for resin wells: that of the part, or of a modifier in it.
+    // Before the slices are changed.
+    std::set<int> slope_strokes_with_wells() const;
 
     // What to take out of each layer. Whatever makes pockets adds to it.
     std::vector<Polygons>                      cuts;
@@ -1233,6 +1236,8 @@ Cutter::Sweep Cutter::sweep(const std::vector<SweepFace> &faces, const std::vect
                 !intersection_ex(ExPolygons{ piece }, parts[size_t(k)]).empty())
                 hanging.push_back(piece);
         if (!hanging.empty()) {
+            BOOST_LOG_TRIVIAL(debug) << "Painted insets: the pocket in layer " << first + k << " would have left " << hanging.size()
+                                     << " pieces above it without support, held back";
             const double before = sum_area(cut);
             cut                 = opened(diff_ex(cut, offset(hanging, 0.1f * half)), crumb);
             const double less   = before - sum_area(cut);
@@ -1272,6 +1277,32 @@ Polygons Cutter::cut_with_foot(size_t i, const ExPolygons &whole, double foot)
 {
     Polygons out = to_polygons(intersection_ex(offset_ex(cuts[i], scaled<float>(foot) + 2.f * TOL), diff_ex(whole, outline_of(i))));
     append(out, cuts[i]);
+    return out;
+}
+
+std::set<int> Cutter::slope_strokes_with_wells() const
+{
+    std::set<int> out;
+    std::vector<size_t> regions;
+    for (size_t r = 0; r < m_object.num_printing_regions(); ++r)
+        if (m_object.printing_region(r).config().resin_well_mode.value != ResinWellMode::Off)
+            regions.push_back(r);
+    if (regions.empty())
+        return out;
+    for (const auto &[layer, pockets] : m_slope_cuts) {
+        if (std::all_of(pockets.begin(), pockets.end(), [&out](const Taken &pocket) { return out.count(pocket.stroke) > 0; }))
+            continue;
+        m_cancel();
+        for (size_t r : regions) {
+            const ExPolygons         slices = to_expolygons(m_object.get_layer(int(layer))->get_region(int(r))->slices.surfaces);
+            const ResinWells::Nearby nearby(slices);
+            for (const Taken &pocket : pockets)
+                if (out.count(pocket.stroke) == 0)
+                    // Not where the region only touches the pocket.
+                    if (const Polygons around = nearby.around(pocket.box); !around.empty() && !opening_ex(intersection_ex(pocket.area, around), TOL).empty())
+                        out.insert(pocket.stroke);
+        }
+    }
     return out;
 }
 
@@ -1386,17 +1417,22 @@ void Cutter::cut_slopes()
                     if (painted[slot] && asked[slot] > common + EPSILON)
                         held.push_back(slot);
                 }
-                // Then each one as deep as it can be beside the others: only one of them may be where the part is thin.
+                // Then each one as deep as it can be beside the others: only one of them may be where the part is thin. There one step
+                // more is too much already, which takes one try to tell and not a search.
+                const auto fits_at = [&](size_t slot, double mm) {
+                    Depths tried = depths;
+                    tried[slot]  = std::min(asked[slot], mm);
+                    Sweep trial  = this->sweep(faces, tops, stroke, tried);
+                    if (trial.volume <= 0. || !fits(trial))
+                        return false;
+                    depths  = tried;
+                    shallow = std::move(trial);
+                    return true;
+                };
                 if (held.size() > 1)
-                    for (size_t slot : held) {
-                        Depths tried = depths;
-                        tried[slot]  = asked[slot];
-                        if (Sweep trial = this->sweep(faces, tops, stroke, tried); trial.volume > 0. && fits(trial)) {
-                            depths  = tried;
-                            shallow = std::move(trial);
-                        } else
-                            depths[slot] = deepest_fit(steps(common), steps(asked[slot]), [slot](Depths &some, double mm) { some[slot] = mm; });
-                    }
+                    for (size_t slot : held)
+                        if (const int next = steps(common) + 1, all = steps(asked[slot]); fits_at(slot, next * STEP) && next < all && !fits_at(slot, asked[slot]))
+                            depths[slot] = deepest_fit(next, all, [slot](Depths &some, double mm) { some[slot] = mm; });
                 best = std::move(shallow);
                 for (size_t slot : held)
                     if (depths[slot] < asked[slot] - EPSILON)
@@ -1451,8 +1487,23 @@ void Cutter::cut_level_tops()
         }
     }
 
+    std::vector<std::map<size_t, ExPolygons>> smooth(m_patches.size());
+    for (size_t p = 0; p < m_patches.size(); ++p)
+        for (const auto &[top, triangles] : tops[p]) {
+            m_cancel();
+            smooth[p][top] = smoothed(triangles);
+        }
+
     // Where paint of two depths touches, smoothing each of them alone can make them overlap: the deeper one gets that strip.
-    std::map<std::pair<int, size_t>, std::vector<std::pair<size_t, ExPolygons>>> side_by_side; // by region and layer
+    // There can be thousands of dabs in one area, so each looks only at what is around it.
+    struct Painted
+    {
+        size_t             patch;
+        double             depth;
+        BoundingBox        box;
+        ResinWells::Nearby area;
+    };
+    std::map<std::pair<int, size_t>, std::vector<Painted>> side_by_side; // by region and layer
     {
         std::map<int, std::set<int>> slots;
         for (const Patch &patch : m_patches)
@@ -1460,17 +1511,20 @@ void Cutter::cut_level_tops()
                 slots[patch.region].insert(patch.slot);
         for (size_t p = 0; p < m_patches.size(); ++p)
             if (m_patches[p].facing == Facing::Level && slots[m_patches[p].region].size() > 1)
-                for (const auto &[top, triangles] : tops[p])
-                    side_by_side[{ m_patches[p].region, top }].emplace_back(p, smoothed(triangles));
+                for (const auto &[top, area] : smooth[p])
+                    if (!area.empty())
+                        side_by_side[{ m_patches[p].region, top }].push_back(
+                            { p, depth_of_slot(m_config, m_patches[p].slot), get_extents(area), ResinWells::Nearby(area) });
     }
     const auto deeper_beside = [&](size_t p, size_t top) {
         Polygons   out;
         const auto it = side_by_side.find({ m_patches[p].region, top });
         if (it != side_by_side.end()) {
-            const double mine = depth_of_slot(m_config, m_patches[p].slot);
-            for (const auto &[other, area] : it->second)
-                if (const double theirs = depth_of_slot(m_config, m_patches[other].slot); theirs > mine || (theirs == mine && other < p))
-                    polygons_append(out, to_polygons(area));
+            const double      mine = depth_of_slot(m_config, m_patches[p].slot);
+            const BoundingBox box  = get_extents(smooth[p][top]);
+            for (const Painted &other : it->second)
+                if ((other.depth > mine || (other.depth == mine && other.patch < p)) && other.box.overlap(box))
+                    polygons_append(out, other.area.around(box));
         }
         return out;
     };
@@ -1486,8 +1540,8 @@ void Cutter::cut_level_tops()
         Outcome     &outcome = outcomes[p];
         for (const auto &[top, triangles] : tops[p]) {
             m_cancel();
-            ExPolygons painted = smoothed(triangles);
-            if (const Polygons deeper = deeper_beside(p, top); !deeper.empty())
+            ExPolygons painted = smooth[p][top];
+            if (const Polygons deeper = painted.empty() ? Polygons() : deeper_beside(p, top); !deeper.empty())
                 painted = diff_ex(painted, deeper);
             if (painted.empty()) {
                 // Hair-thin paint: too narrow, if it is in sight at all.
@@ -1704,26 +1758,15 @@ void PrintObject::make_painted_insets()
     cutter.cut_slopes();
     m_painted_inset_floors = std::move(cutter.floors);
 
-    // Whether a part asks for resin wells, as make_resin_wells() looks at it: by the setting of its own region.
-    std::map<const ModelVolume *, bool> wells;
-    const auto                          asks_for_wells = [this, &wells](const ModelVolume *volume) {
-        const auto [it, added] = wells.try_emplace(volume, false);
-        if (added)
-            for (const PrintObjectRegions::LayerRangeRegions &range : m_shared_regions->layer_ranges)
-                for (const PrintObjectRegions::VolumeRegion &vr : range.volume_regions)
-                    it->second |= vr.model_volume == volume && vr.region != nullptr && vr.region->config().resin_well_mode.value != ResinWellMode::Off;
-        return it->second;
-    };
+    // The strokes with a pocket on a slope or side where resin wells are asked for. Those only close the ones in level tops.
+    const std::set<int> open_ones = cutter.slope_strokes_with_wells();
 
     // One stroke of the brush counts once, also where it goes over an edge.
     std::map<int, std::vector<Outcome>> strokes;
-    // The strokes with a pocket on a slope or side of a part that asks for wells. Those only close the ones in level tops.
-    std::set<int>                       open_ones, undersides;
+    std::set<int>                       undersides;
     for (size_t p = 0; p < patches.size(); ++p)
         if (patches[p].facing != Facing::Underside) {
             strokes[patches[p].stroke].push_back(cutter.outcomes[p]);
-            if (patches[p].facing == Facing::Slope && !patches[p].speck && cutter.outcomes[p].made && asks_for_wells(patches[p].volume))
-                open_ones.insert(patches[p].stroke);
         } else if (!patches[p].speck)
             undersides.insert(patches[p].stroke);
     m_painted_insets.underside = int(undersides.size());

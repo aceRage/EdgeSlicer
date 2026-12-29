@@ -380,8 +380,6 @@ void GLGizmoInset::upload_ghost(GhostView::Part &part)
     part.model.init_from(std::move(data));
 }
 
-static ColorRGBA darker(const ColorRGBA &color, float by) { return { by * color.r(), by * color.g(), by * color.b(), color.a() }; }
-
 void GLGizmoInset::render_ghost()
 {
     GLShaderProgram *shader = wxGetApp().get_shader("mm_gouraud");
@@ -413,19 +411,19 @@ void GLGizmoInset::render_ghost()
         const auto draw  = [&](const PaintedInset::Ghost::Triangles &triangles, int slot, float shade) {
             if (triangles.empty())
                 return;
-            part->model.set_color(darker(ui_colors().inset_slots[size_t(slot - 1)], shade));
+            part->model.set_color(shaded(ui_colors().inset_slots[size_t(slot - 1)], shade));
             part->model.render({ first, first + 3 * triangles.size() });
             first += 3 * triangles.size();
         };
         for (int slot = 1; slot <= PaintedInset::MAX_SLOTS; ++slot) {
-            draw(part->ghost.floor(slot), slot, 0.7f);
-            draw(part->ghost.walls(slot), slot, 0.45f);
+            draw(part->ghost.floor(slot), slot, INSET_FLOOR_SHADE);
+            draw(part->ghost.walls(slot), slot, INSET_WALL_SHADE);
             draw(part->ghost.undersides(slot), slot, 1.f);
         }
         // The step from one depth to another belongs to the deeper pocket.
         const auto depth = [&part](int slot) { return part->key.depths[size_t(slot - 1)].slope; };
         for (const PaintedInset::Ghost::Steps &steps : part->ghost.steps())
-            draw(steps.triangles, depth(steps.slot) > depth(steps.other) ? steps.slot : steps.other, 0.45f);
+            draw(steps.triangles, depth(steps.slot) > depth(steps.other) ? steps.slot : steps.other, INSET_WALL_SHADE);
     }
     glsafe(::glDisable(GL_CULL_FACE));
     shader->stop_using();
@@ -483,7 +481,7 @@ void GLGizmoInset::render_ghost_cut()
     glsafe(::glDisable(GL_CULL_FACE));
     for (size_t i = 0; i < m_ghost.cuts.size(); ++i)
         if (m_ghost.cuts[i].is_initialized()) {
-            m_ghost.cuts[i].set_color(darker(ui_colors().inset_slots[i], 0.7f));
+            m_ghost.cuts[i].set_color(shaded(ui_colors().inset_slots[i], INSET_FLOOR_SHADE));
             m_ghost.cuts[i].render();
         }
     shader->stop_using();

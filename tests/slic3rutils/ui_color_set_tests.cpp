@@ -310,6 +310,25 @@ TEST_CASE("The depths of the Inset tool are told apart by lightness and by every
                     if (eye == 0)
                         CHECK(std::abs(one[0] - two[0]) > 15.);
                 }
+            // "Show result" draws them darker: floor beside floor, wall beside wall, and the walls of a pocket around its floor.
+            const auto distance = [eye](const ColorRGBA& a, const ColorRGBA& b) {
+                const auto one = lab_seen(a, UIColorSet(eye)), two = lab_seen(b, UIColorSet(eye));
+                return std::hypot(one[0] - two[0], one[1] - two[1], one[2] - two[2]);
+            };
+            for (size_t a = 0; a < slots.size(); ++a) {
+                CAPTURE(names[set], names[eye], a);
+                CHECK(distance(shaded(slots[a], INSET_FLOOR_SHADE), shaded(slots[a], INSET_WALL_SHADE)) > 11.);
+                for (size_t b = 0; b < a; ++b) {
+                    CAPTURE(b);
+                    CHECK(distance(shaded(slots[a], INSET_FLOOR_SHADE), shaded(slots[b], INSET_FLOOR_SHADE)) > 15.);
+                    CHECK(distance(shaded(slots[a], INSET_WALL_SHADE), shaded(slots[b], INSET_WALL_SHADE)) > 11.);
+                    // The darkest one is where all of it could look black.
+                    if (a == 3) {
+                        CHECK(distance(shaded(slots[a], INSET_FLOOR_SHADE), shaded(slots[b], INSET_WALL_SHADE)) > 11.);
+                        CHECK(distance(shaded(slots[a], INSET_WALL_SHADE), shaded(slots[b], INSET_FLOOR_SHADE)) > 11.);
+                    }
+                }
+            }
         }
     }
 }

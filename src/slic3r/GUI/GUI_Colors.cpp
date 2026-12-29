@@ -89,7 +89,7 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
         ColorRGBA::MAGENTA()
     }};
     def.ranges       = libvgcode::DEFAULT_RANGES_COLORS;
-    def.inset_slots  = {{ def.enforcer, rgba("#F07A00"), rgba("#2A5FE0"), rgba("#5A0F5A") }};
+    def.inset_slots  = {{ def.enforcer, rgba("#F07A00"), rgba("#2A5FE0"), rgba("#683000") }};
 
     // DEUTAN: Green weakness
     /////////////////////////////////////////////////////////
@@ -144,7 +144,7 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     tritan.enforcer     = rgba("#009AE6");
     tritan.blocker      = rgba("#FF003F");
     tritan.overhang     = rgb("#AC00FF");
-    tritan.inset_slots  = {{ tritan.enforcer, rgba("#FFD23F"), rgba("#C2185B"), rgba("#4A1030") }};
+    tritan.inset_slots  = {{ tritan.enforcer, rgba("#FFD23F"), rgba("#C2185B"), rgba("#500008") }};
     tritan.ranges       = deutan.ranges;
 
     return sets;
