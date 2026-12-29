@@ -343,6 +343,7 @@ struct ResamplePlanner
     int                                                                      facet;
     float                                                                    edge_limit_sqr;
     bool                                                                     halve_long;
+    const std::function<bool(const Vec3f &, const Vec3f &, const Vec3f &)>   &border_in;
     std::vector<int16_t>                                                    &plan;
 
     using S = TriangleSelector::SampledState;
@@ -381,7 +382,9 @@ struct ResamplePlanner
         // between them. Samples that disagree mean a border runs through: that is followed down to
         // a small fraction of those pieces (2% of their size), not stopped at their size, which
         // left whole sub-triangles of one colour on the wrong side of a border.
-        if (! uniform && min_leaf > 0.f &&
+        if (states_agree && border_in)
+            uniform = longest_sqr <= std::max(edge_limit_sqr, 4e-4f * min_leaf) || ! border_in(a, b, c);
+        else if (! uniform && min_leaf > 0.f &&
             (states_agree ? area <= 0.5f * min_leaf : longest_sqr <= std::max(edge_limit_sqr, 4e-4f * min_leaf)))
             uniform = true;
         if (uniform || depth > 30 || longest_sqr <= edge_limit_sqr) {
@@ -401,8 +404,8 @@ struct ResamplePlanner
         plan.push_back(-1);
         if (depth < 6) {
             std::array<std::vector<int16_t>, 4> sub;
-            ResamplePlanner p0{ sampler_facet, facet, edge_limit_sqr, halve_long, sub[0] }, p1{ sampler_facet, facet, edge_limit_sqr, halve_long, sub[1] },
-                            p2{ sampler_facet, facet, edge_limit_sqr, halve_long, sub[2] }, p3{ sampler_facet, facet, edge_limit_sqr, halve_long, sub[3] };
+            ResamplePlanner p0{ sampler_facet, facet, edge_limit_sqr, halve_long, border_in, sub[0] }, p1{ sampler_facet, facet, edge_limit_sqr, halve_long, border_in, sub[1] },
+                            p2{ sampler_facet, facet, edge_limit_sqr, halve_long, border_in, sub[2] }, p3{ sampler_facet, facet, edge_limit_sqr, halve_long, border_in, sub[3] };
             tbb::parallel_invoke([&] { p0.run(a, mab, mca, sa, sab, sca, depth + 1); },
                                  [&] { p1.run(mab, b, mbc, sab, sb, sbc, depth + 1); },
                                  [&] { p2.run(mbc, c, mca, sbc, sc, sca, depth + 1); },
@@ -425,7 +428,8 @@ void TriangleSelector::resample(const std::function<SampledState(const Vec3f &)>
 }
 
 void TriangleSelector::resample_facets(const std::function<SampledState(const Vec3f &, int)> &sampler, float edge_limit,
-                                       const std::vector<bool> *skip, bool halve_long)
+                                       const std::vector<bool> *skip, bool halve_long,
+                                       const std::function<bool(const Vec3f &, const Vec3f &, const Vec3f &)> &border_in)
 {
     reset();
     set_edge_limit(edge_limit);
@@ -439,7 +443,7 @@ void TriangleSelector::resample_facets(const std::function<SampledState(const Ve
             }
             const std::array<int, 3> &vi = m_triangles[facet_idx].verts_idxs;
             const Vec3f a = m_vertices[vi[0]].v, b = m_vertices[vi[1]].v, c = m_vertices[vi[2]].v;
-            ResamplePlanner planner{ sampler, facet_idx, m_edge_limit_sqr, halve_long, plans[facet_idx] };
+            ResamplePlanner planner{ sampler, facet_idx, m_edge_limit_sqr, halve_long, border_in, plans[facet_idx] };
             planner.run(a, b, c, planner.sampler(a), planner.sampler(b), planner.sampler(c), 0);
         }
     });

@@ -3734,6 +3734,48 @@ TEST_CASE("Painted inset, permanent: a border next to the pocket stays as fine a
     CHECK(p.volume().seam_facets.get_data().bitstream.size() < 1000000);
 }
 
+TEST_CASE("Painted inset, permanent: the other painting keeps its corners", "[PaintedInset][PaintedInsetPermanent]")
+{
+    // Whole triangles are painted, small ones, as filling does it. The cut mesh has few and large ones.
+    const auto fine = [](const Vec3d &size) {
+        indexed_triangle_set its = its_make_cube(size.x(), size.y(), size.z());
+        for (int round = 0; round < 5; ++round) {
+            std::map<std::pair<int, int>, int> middles;
+            const auto                         middle = [&](int a, int b) {
+                const auto [it, added] = middles.try_emplace(std::minmax(a, b), int(its.vertices.size()));
+                if (added)
+                    its.vertices.push_back(0.5f * (its.vertices[size_t(a)] + its.vertices[size_t(b)]));
+                return it->second;
+            };
+            std::vector<stl_triangle_vertex_indices> split;
+            for (const stl_triangle_vertex_indices &f : its.indices) {
+                const int ab = middle(f[0], f[1]), bc = middle(f[1], f[2]), ca = middle(f[2], f[0]);
+                split.insert(split.end(), { { f[0], ab, ca }, { ab, f[1], bc }, { ca, bc, f[2] }, { ab, bc, ca } });
+            }
+            its.indices = std::move(split);
+        }
+        return TriangleMesh(std::move(its));
+    };
+    // The painted rectangle, beside the pocket at (10, 8).
+    const std::array<double, 4> box = GENERATE(std::array<double, 4>{ 18, 3, 30, 13 }, std::array<double, 4>{ 16, 2, 26, 7 }, std::array<double, 4>{ 6, 13, 27, 15 });
+    CAPTURE(box[0], box[1], box[2], box[3]);
+    PiPermanent p(pi_config(0.6), { fine(Vec3d(32, 16, 6)) }, [&](Model &m) {
+        ModelVolume &v = *m.objects.front()->volumes.front();
+        pi_disc(v, Vec3d(10, 8, 6), 3.f);
+        pi_paint(v, [&](const Vec3d &c, const Vec3d &n) { return n.z() > 0.99 && c.x() > box[0] && c.x() < box[2] && c.y() > box[1] && c.y() < box[3]; },
+                 &ModelVolume::seam_facets, EnforcerBlockerType::ENFORCER);
+    });
+    pi_check_permanent(p);
+    const auto area = [](const ModelVolume &v) {
+        const indexed_triangle_set its = v.seam_facets.get_facets(v, EnforcerBlockerType::ENFORCER);
+        double                     mm2 = 0.;
+        for (const stl_triangle_vertex_indices &t : its.indices)
+            mm2 += 0.5 * (its.vertices[size_t(t[1])] - its.vertices[size_t(t[0])]).cast<double>().cross((its.vertices[size_t(t[2])] - its.vertices[size_t(t[0])]).cast<double>()).norm();
+        return mm2;
+    };
+    CHECK_THAT(area(p.volume()), Catch::WithinAbs(area(*p.object().volumes.front()), 0.3));
+}
+
 TEST_CASE("Painted inset, permanent: a sealed pocket stays sealed", "[PaintedInset][PaintedInsetPermanent][ResinWells]")
 {
     const char *generator = GENERATE("classic", "arachne");
