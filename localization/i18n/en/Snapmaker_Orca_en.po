@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 15:29-0600\n"
+"POT-Creation-Date: 2026-12-29 15:45-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -11355,6 +11355,12 @@ msgstr ""
 
 #, boost-format
 msgid "%1%: %2% (it is %3% now)"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
 msgstr ""
 
 #, boost-format

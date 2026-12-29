@@ -59,7 +59,7 @@ private:
     const FirstLayerTestRecord* record() const;
     Preset::Type                z_type() const; // filament or printer
     const Preset*               target(Preset::Type type) const;
-    Change                      z_change() const;
+    Change                      z_change(Preset::Type type) const;
     Change                      flow_change() const;
     void                        select_test();
     void                        square_changed();

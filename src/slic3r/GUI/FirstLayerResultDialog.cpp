@@ -241,11 +241,10 @@ const Preset* FirstLayerResultDialog::target(Preset::Type type) const
     return own != nullptr && !stock(*own) && own->inherits() == name ? own : preset;
 }
 
-FirstLayerResultDialog::Change FirstLayerResultDialog::z_change() const
+FirstLayerResultDialog::Change FirstLayerResultDialog::z_change(Preset::Type type) const
 {
     Change                      change;
     const FirstLayerTestRecord* test = record();
-    const Preset::Type          type = z_type();
     const int                   row  = m_z_box->GetSelection();
     change.preset                    = target(type);
     if (test == nullptr || change.preset == nullptr)
@@ -296,7 +295,7 @@ void FirstLayerResultDialog::square_changed()
 {
     m_saved.clear();
     m_undo.clear();
-    m_z.box->SetValue(z_change().needed());
+    m_z.box->SetValue(z_change(z_type()).needed());
     m_flow.box->SetValue(flow_change().needed());
     update();
 }
@@ -324,6 +323,13 @@ void FirstLayerResultDialog::show_value(Value& value, const Change& change)
                 text = format_wxstr(_L("%1%: %2% (it is %3% now)"), name, step, number(change.now));
             else
                 text = name + ": " + step;
+            if (&value == &m_z) {
+                // The printer's and the filament's offsets add up, so a result saved to both would count twice.
+                const Change other = z_change(z_type() == Preset::TYPE_PRINTER ? Preset::TYPE_FILAMENT : Preset::TYPE_PRINTER);
+                if (other.preset != nullptr && std::abs(other.now - other.base) > 1e-6)
+                    text += "\n" + format_wxstr(_L("Careful: %1% also changed since this test, from %2% to %3%. The two Z offsets add up."),
+                                                from_u8(other.preset->name), number(other.base), number(other.now));
+            }
         }
     }
     value.text->SetLabel(text);
@@ -341,7 +347,7 @@ void FirstLayerResultDialog::show_value(Value& value, const Change& change)
 
 void FirstLayerResultDialog::update()
 {
-    const Change z = z_change(), flow = flow_change();
+    const Change z = z_change(z_type()), flow = flow_change();
     show_value(m_z, z);
     show_value(m_flow, flow);
     wxString note;
@@ -388,7 +394,7 @@ bool FirstLayerResultDialog::save_value(Value& value, const Change& change, Pres
 
 void FirstLayerResultDialog::save()
 {
-    const Change z = z_change();
+    const Change z = z_change(z_type());
     if (!m_save->IsEnabled())
         return;
     const bool with_flow = m_flow.box->GetValue();

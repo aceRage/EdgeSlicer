@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 15:29-0600\n"
+"POT-Creation-Date: 2026-12-29 15:45-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -11295,6 +11295,12 @@ msgstr ""
 
 #, possible-boost-format
 msgid "%1%: %2% (it is %3% now)"
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
 msgstr ""
 
 #, possible-boost-format
