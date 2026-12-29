@@ -35,9 +35,12 @@ namespace {
 // Format/BambuKeyAliases.cpp: the same table drives the import direction (handle_legacy), so a
 // Bambu project that round-trips through us keeps these settings.
 
-// Options whose "%" is relative to something our ConfigOptionDef does not name in ratio_over.
+// Options whose "%" is relative to something our ConfigOptionDef does not name in ratio_over, or names wrongly:
+// overhang_totally_speed names the outer wall speed (as Orca does), but a fully overhanging wall is sliced against the
+// inner wall speed (GCode::path_speed). The slicer also limits that speed by the flow of each wall, unknown here.
 const std::pair<const char *, const char *> EXTRA_RATIO_OVER[] = {
     { "seam_gap", "nozzle_diameter" },
+    { "overhang_totally_speed", "inner_wall_speed" },
 };
 
 // Lists Bambu reads differently when present-but-empty than when absent. Bambu Studio's CLI
@@ -184,6 +187,29 @@ Value read_value(const ConfigOption &opt)
     return v;
 }
 
+// The number our option `key` holds in slot `slot`; false when it is not above 0.
+bool positive_number(const std::string &key, const ConfigBase &cfg, const Context &ctx, size_t slot, double &number)
+{
+    // An override in the config being converted (a per-object outer_wall_speed) wins over the project.
+    std::vector<double> values;
+    if (const ConfigOption *opt = cfg.option(key)) {
+        for (const std::string &s : read_value(*opt).values) {
+            double d;
+            if (parse_number(s, d))
+                values.push_back(d);
+        }
+    }
+    if (values.empty()) {
+        auto it = ctx.numbers.find(key);
+        if (it != ctx.numbers.end())
+            values = it->second;
+    }
+    if (values.empty())
+        return false;
+    number = values[std::min(slot, values.size() - 1)];
+    return number > 0.;
+}
+
 // The numeric base a relative ("%") value of `our_key` is measured against, slot `slot`.
 bool ratio_base(const std::string &our_key, const ConfigBase &cfg, const Context &ctx, size_t slot, double &base)
 {
@@ -193,26 +219,7 @@ bool ratio_base(const std::string &our_key, const ConfigBase &cfg, const Context
     for (const auto &extra : EXTRA_RATIO_OVER)
         if (our_key == extra.first)
             over = extra.second;
-    if (over.empty())
-        return false;
-    // An override in the config being converted (a per-object outer_wall_speed) wins over the project.
-    std::vector<double> values;
-    if (const ConfigOption *opt = cfg.option(over)) {
-        for (const std::string &s : read_value(*opt).values) {
-            double d;
-            if (parse_number(s, d))
-                values.push_back(d);
-        }
-    }
-    if (values.empty()) {
-        auto it = ctx.numbers.find(over);
-        if (it != ctx.numbers.end())
-            values = it->second;
-    }
-    if (values.empty())
-        return false;
-    base = values[std::min(slot, values.size() - 1)];
-    return base > 0.;
+    return ! over.empty() && positive_number(over, cfg, ctx, slot, base);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -677,6 +684,17 @@ Config convert_impl(const ConfigBase &cfg, const Context &ctx, Scope scope, Repo
                     v.values[i] = std::to_string(part && ! part->values.empty() ? std::max(0, part->get_at(i)) : 1);
                     r.changed   = true;
                 }
+        }
+        if (bkey == "overhang_totally_speed") {
+            // EDGE: our 0 prints these walls at the bridge speed. Bambu has no such 0: it takes a speed of 0 as unset and
+            // prints at the filament's maximum flow (GCode.cpp:6634-6644), so write the bridge speed.
+            for (size_t i = 0; i < v.values.size(); ++i) {
+                double d, bridge;
+                if (parse_number(v.values[i], d) && d <= 0. && positive_number("bridge_speed", cfg, ctx, i, bridge)) {
+                    v.values[i] = format_number(bridge);
+                    r.changed   = true;
+                }
+            }
         }
         bool layout_changed = false;
         if (scope != Scope::Object || def->variant != VariantClass::Filament) {

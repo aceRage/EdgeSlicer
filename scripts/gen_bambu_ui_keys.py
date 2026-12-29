@@ -77,7 +77,7 @@ REVIEWED_MISSING = (
     'filament_velocity_adaptation_factor', 'first_x_layer_fan_speed', 'first_x_layer_optional_fan_speed',
     'first_x_layer_part_fan_speed', 'infill_rotate_step', 'machine_hotend_change_time',
     'modifier_ignore_infill', 'optional_cooling_fan_speed', 'optional_fan_full_speed_layer',
-    'overhang_threshold_participating_cooling', 'overhang_totally_speed',
+    'overhang_threshold_participating_cooling',
     'override_filament_scarf_seam_setting', 'periodic_modifier',
     'periodic_modifier_apply_layers', 'periodic_modifier_skip_layers', 'pre_start_fan_time',
     'seam_placement_away_from_overhangs', 'seam_slope_gap', 'smooth_coefficient',

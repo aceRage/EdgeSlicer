@@ -205,6 +205,11 @@ public:
     // solid infill does not go by the length of their moves (GCode::_needSAFC).
     bool narrow_area_fill { false };
 
+    // Orca #18556: FULLY_OVERHANGING_CURVE on a fully overhanging wall that is not a straight line and
+    // FULLY_OVERHANGING_LINE on one that is, set by mark_fully_overhanging_curves() when the G-code is written. 0 on
+    // every other path.
+    double overhang_degree { 0. };
+
     // ZAA (Z contouring): per-position Z deltas relative to this path's own base Z
     // (print_z + z_offset * height). Null unless the posContouring step contoured this path.
     // Shared and immutable, so seam splits, clip_end and reversals cannot desynchronise it -
@@ -229,6 +234,7 @@ public:
         this->z_offset = rhs.z_offset;
         this->extrusion_multiplier = rhs.extrusion_multiplier;
         this->narrow_area_fill = rhs.narrow_area_fill;
+        this->overhang_degree = rhs.overhang_degree;
         this->z_contour = rhs.z_contour;
     }
     ExtrusionPath(ExtrusionPath &&rhs)
@@ -244,6 +250,7 @@ public:
         this->z_offset = rhs.z_offset;
         this->extrusion_multiplier = rhs.extrusion_multiplier;
         this->narrow_area_fill = rhs.narrow_area_fill;
+        this->overhang_degree = rhs.overhang_degree;
         this->z_contour = rhs.z_contour;
     }
     ExtrusionPath(const Polyline &polyline, const ExtrusionPath &rhs)
@@ -259,6 +266,7 @@ public:
         this->z_offset = rhs.z_offset;
         this->extrusion_multiplier = rhs.extrusion_multiplier;
         this->narrow_area_fill = rhs.narrow_area_fill;
+        this->overhang_degree = rhs.overhang_degree;
         this->z_contour = rhs.z_contour;
     }
     ExtrusionPath(Polyline &&polyline, const ExtrusionPath &rhs)
@@ -274,6 +282,7 @@ public:
         this->z_offset = rhs.z_offset;
         this->extrusion_multiplier = rhs.extrusion_multiplier;
         this->narrow_area_fill = rhs.narrow_area_fill;
+        this->overhang_degree = rhs.overhang_degree;
         this->z_contour = rhs.z_contour;
     }
 
@@ -289,6 +298,7 @@ public:
         this->z_offset = rhs.z_offset;
         this->extrusion_multiplier = rhs.extrusion_multiplier;
         this->narrow_area_fill = rhs.narrow_area_fill;
+        this->overhang_degree = rhs.overhang_degree;
         this->z_contour = rhs.z_contour;
         return *this;
     }
@@ -304,6 +314,7 @@ public:
         this->z_offset = rhs.z_offset;
         this->extrusion_multiplier = rhs.extrusion_multiplier;
         this->narrow_area_fill = rhs.narrow_area_fill;
+        this->overhang_degree = rhs.overhang_degree;
         this->z_contour = rhs.z_contour;
         return *this;
     }
@@ -409,6 +420,20 @@ public:
 };
 
 typedef std::vector<ExtrusionPath> ExtrusionPaths;
+
+// Orca #18556: the mark in ExtrusionPath::overhang_degree for a fully overhanging wall that is not a straight line.
+// Nothing else sets overhang_degree, so any value other than its default of 0 works.
+constexpr double FULLY_OVERHANGING_CURVE = 5.;
+// Edge: the mark of one that was looked at and is a straight line. A piece cut from a wall keeps the answer the whole wall
+// got, so it is not looked at again.
+constexpr double FULLY_OVERHANGING_LINE = 4.;
+
+// Marks the fully overhanging walls that overhang_totally_speed applies to: an overhang that is not a straight line.
+// A straight one is the edge of a bridge, held at both ends like the bridge, so it keeps the bridge speed. Touching
+// overhang walls are one overhang, as the seam and the start of an Arachne loop cut an overhang in two, and either half
+// can be straight. A loop (`closed`) that overhangs all the way round is never straight. A mark that is there stays, so
+// a piece cut from a marked wall can be looked at again.
+void mark_fully_overhanging_curves(ExtrusionPaths &paths, bool closed);
 
 // Single continuous extrusion path, possibly with varying extrusion thickness, extrusion height or bridging / non bridging.
 class ExtrusionMultiPath : public ExtrusionEntity
