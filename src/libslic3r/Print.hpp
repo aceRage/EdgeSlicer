@@ -1687,12 +1687,21 @@ struct ObjectTowerPlan
     }
 };
 
+// A prime tower as the path conflict check sees it. instance: the copy it prints for, nullptr for the plate's tower.
+struct ConflictTower
+{
+    const FakeWipeTower *walls    = nullptr;
+    const PrintInstance *instance = nullptr;
+};
+
 struct ObjectWipeTower
 {
     const PrintInstance           *instance = nullptr;
     Vec2d                          pos { 0., 0. };
     std::unique_ptr<ToolOrdering>  tool_ordering;
     std::unique_ptr<WipeTowerData> data;
+    // Its walls, for the path conflict check.
+    FakeWipeTower                  walls {};
 };
 
 // The complete print tray with possibly multiple objects.
@@ -2108,6 +2117,8 @@ public:
     const PrintRegion&          get_print_region(size_t idx) const  { return *m_print_regions[idx]; }
     const ToolOrdering&         get_tool_ordering() const { return m_wipe_tower_data.tool_ordering; }
     const FakeWipeTower& get_fake_wipe_tower() const { return m_fake_wipe_tower; }
+    // The towers this print lays, for the path conflict check: the plate's, or one per object that has its own.
+    std::vector<ConflictTower> conflict_towers() const;
 
     //BBS: plate's origin related functions
     void set_plate_origin(Vec3d origin) { m_origin = origin; }
@@ -2287,7 +2298,7 @@ private:
     // - inst != nullptr: a tower for that printed copy alone (per-object prime towers). It plans from the copy's ordering
     //   in the by-object plan, keeps its tower-only layers in data.virtual_support_layers, and leaves the plate's fake
     //   tower and final purge alone. Nothing calls it this way yet.
-    void                _make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos);
+    void                _make_wipe_tower(WipeTowerData &data, FakeWipeTower &walls, const PrintInstance *inst, const Vec2d &pos);
     // Per-object prime towers: generate one tower per towered copy of the plan into m_object_wipe_towers (psWipeTower), and
     // raise the copies printed without a tower as a warning of the active step.
     void                make_object_wipe_towers();

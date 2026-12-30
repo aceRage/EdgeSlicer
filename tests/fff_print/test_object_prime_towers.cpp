@@ -5,6 +5,7 @@
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/ExtruderAreas.hpp"
+#include "libslic3r/GCode/ConflictChecker.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
@@ -2129,4 +2130,43 @@ TEST_CASE("Object towers: no tower where its skirt would leave the plate, and th
     CHECK(std::count_if(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
               return w.string.find("the skirt around the tower would leave the plate") != std::string::npos;
           }) == 2);
+}
+
+TEST_CASE("Object towers: the path conflict check knows them", "[ObjectTowers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC, &Voron }) {
+        DYNAMIC_SECTION(m->printer)
+        {
+            Print print;
+            Model model;
+            add_row(model, *m, { 2, 2 }, 110.);
+            process(print, model, machine_config(*m, true), *m);
+            const std::vector<ConflictTower> towers = print.conflict_towers();
+            REQUIRE(towers.size() == 2);
+            // Nothing to report on a plate that is right.
+            CHECK_FALSE(print.get_conflict_result().has_value());
+            const PrintObjectPtrs objects = print.objects_mutable();
+            CHECK_FALSE(ConflictChecker::find_inter_of_lines_in_diff_objs(objects, towers).has_value());
+
+            // The second tower on its own copy, on the other copy, and on the other tower.
+            const auto reported = [&](const Vec2d &pos) {
+                FakeWipeTower moved = *towers[1].walls;
+                moved.set_pos(pos.cast<float>());
+                return ConflictChecker::find_inter_of_lines_in_diff_objs(objects, { towers[0], { &moved, towers[1].instance } });
+            };
+            for (const ConflictTower &copy : towers) {
+                const Vec3d             centre   = copy.instance->model_instance->get_offset();
+                const ConflictResultOpt conflict = reported(Vec2d(centre.x() - 5., centre.y() - 5.));
+                REQUIRE(conflict.has_value());
+                CHECK(conflict->_objName1 == "WipeTower");
+                CHECK(conflict->_obj1 == nullptr);
+                CHECK(conflict->_obj2 == copy.instance);
+                CHECK(conflict->_objName2 == copy.instance->model_instance->get_object()->name);
+            }
+            const ConflictResultOpt conflict = reported(towers[0].walls->pos.cast<double>() + Vec2d(3., 3.));
+            REQUIRE(conflict.has_value());
+            CHECK(conflict->_objName1 == "WipeTower");
+            CHECK(conflict->_obj2 != nullptr);
+        }
+    }
 }

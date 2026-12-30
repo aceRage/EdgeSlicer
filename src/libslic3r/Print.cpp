@@ -8377,7 +8377,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         // Per-object prime towers (none, and no notice, unless prime_tower_per_object is on).
         this->make_object_wipe_towers();
         if (this->has_wipe_tower()) {
-            this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
+            this->_make_wipe_tower(m_wipe_tower_data, m_fake_wipe_tower, nullptr, this->plate_wipe_tower_position());
             // By object (one object), the filaments were grouped only now, after the plan above. Which filament prints
             // support, or takes a flush, that not every nozzle reaches follows the map, so plan again.
             if (m_config.print_sequence == PrintSequence::ByObject && ! m_tool_ordering_reach.empty())
@@ -8756,11 +8756,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     {
         using Clock                 = std::chrono::high_resolution_clock;
         auto            startTime   = Clock::now();
-        std::optional<const FakeWipeTower *> wipe_tower_opt = {};
-        // Orca: only a tower that is printed can collide with the objects.
-        if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.has_wipe_tower())
-            wipe_tower_opt = std::make_optional<const FakeWipeTower *>(&m_fake_wipe_tower);
-        auto            conflictRes = ConflictChecker::find_inter_of_lines_in_diff_objs(m_objects, wipe_tower_opt);
+        auto            conflictRes = ConflictChecker::find_inter_of_lines_in_diff_objs(m_objects, this->conflict_towers());
         auto            endTime     = Clock::now();
         volatile double seconds     = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count() / (double) 1000;
         BOOST_LOG_TRIVIAL(info) << "gcode path conflicts check takes " << seconds << " secs.";
@@ -9584,6 +9580,17 @@ std::string Print::object_towers_unsupported_reason() const
     return {};
 }
 
+std::vector<ConflictTower> Print::conflict_towers() const
+{
+    std::vector<ConflictTower> towers;
+    // Orca: only a tower that is printed can collide with the objects.
+    if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.has_wipe_tower())
+        towers.push_back({ &m_fake_wipe_tower, nullptr });
+    for (const std::unique_ptr<ObjectWipeTower> &tower : m_object_wipe_towers)
+        towers.push_back({ &tower->walls, tower->instance });
+    return towers;
+}
+
 const ObjectWipeTower *Print::object_wipe_tower(const PrintInstance *instance) const
 {
     for (const std::unique_ptr<ObjectWipeTower> &tower : m_object_wipe_towers)
@@ -10027,7 +10034,7 @@ void Print::make_object_wipe_towers()
             tower->tool_ordering    = std::make_unique<ToolOrdering>();
             tower->data.reset(new WipeTowerData(*tower->tool_ordering));
             try {
-                this->_make_wipe_tower(*tower->data, block.instance, placement->pos);
+                this->_make_wipe_tower(*tower->data, tower->walls, block.instance, placement->pos);
             } catch (const Slic3r::SlicingError &e) {
                 notices.push_back((boost::format(L("%1% prints without a prime tower: %2%")) % name % e.what()).str());
                 continue;
@@ -10407,7 +10414,7 @@ static bool plate_has_bed_slab(const Print &print)
     return false;
 }
 
-void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos)
+void Print::_make_wipe_tower(WipeTowerData &data, FakeWipeTower &walls, const PrintInstance *inst, const Vec2d &pos)
 {
     // The plate tower (inst == nullptr) keeps everything it did before this took its data and position as parameters;
     // a per-object tower works on its own copy's object and leaves the plate's state alone.
@@ -11001,16 +11008,15 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         data.used_filament         = wipe_tower.get_used_filament();
         data.number_of_toolchanges = wipe_tower.get_number_of_toolchanges();
         data.bed_outline           = wipe_tower.get_bed_outline();
-        if (plate_tower) {
-            const Vec3d origin                      = this->get_plate_origin();
-            m_fake_wipe_tower.set_fake_extrusion_data(wipe_tower.position(), data.width, wipe_tower.get_height(),
-                                                      wipe_tower.get_layer_height(), data.depth, data.brim_width,
-                                                      {scale_(origin.x()), scale_(origin.y())});
-            // The rib wall's real outline for the conflict checker, as Bambu Studio hands over its outer walls, or the
-            // rectangle tower's wall.
-            m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
-            m_fake_wipe_tower.conflict_wall = wipe_tower.get_plain_wall();
-        }
+        const Vec3d origin = this->get_plate_origin();
+        walls.set_fake_extrusion_data(wipe_tower.position(), data.width, wipe_tower.get_height(),
+                                      wipe_tower.get_layer_height(), data.depth, data.brim_width,
+                                      {scale_(origin.x()), scale_(origin.y())});
+        walls.rotation_angle = float(m_config.wipe_tower_rotation_angle.value);
+        // The rib wall's real outline for the conflict checker, as Bambu Studio hands over its outer walls, or the
+        // rectangle tower's wall.
+        walls.outer_wall    = wipe_tower.get_outer_wall();
+        walls.conflict_wall = wipe_tower.get_plain_wall();
     } else {
         // A copy's tower (per-object prime towers, PR 4) starts with the filament loaded when its block starts
         // (ByObjectBlock::loaded_extruder, as the Type 1 branch above): its block's ordering is not reordered for
@@ -11272,16 +11278,14 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             data.used_filament         = wipe_tower.get_used_filament();
             data.number_of_toolchanges = wipe_tower.get_number_of_toolchanges();
         }
-        if (plate_tower) {
-            const Vec3d origin                      = this->get_plate_origin();
-            m_fake_wipe_tower.set_fake_extrusion_data(wipe_tower.position(), wipe_tower.width(), wipe_tower.get_wipe_tower_height(),
-                                                      config().initial_layer_print_height, data.depth,
-                                                      data.z_and_depth_pairs, data.brim_width,
-                                                      config().wipe_tower_rotation_angle, cone_angle,
-                                                      {scale_(origin.x()), scale_(origin.y())});
-            m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
-            m_fake_wipe_tower.conflict_wall = wipe_tower.get_printed_wall();
-        }
+        const Vec3d origin = this->get_plate_origin();
+        walls.set_fake_extrusion_data(wipe_tower.position(), wipe_tower.width(), wipe_tower.get_wipe_tower_height(),
+                                      config().initial_layer_print_height, data.depth,
+                                      data.z_and_depth_pairs, data.brim_width,
+                                      config().wipe_tower_rotation_angle, cone_angle,
+                                      {scale_(origin.x()), scale_(origin.y())});
+        walls.outer_wall    = wipe_tower.get_outer_wall();
+        walls.conflict_wall = wipe_tower.get_printed_wall();
     }
 
     // The clamps and checks above work from estimates; re-test the exact generated footprint
