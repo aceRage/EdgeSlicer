@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 21:12-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -12844,14 +12844,98 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "%1% mm çizgisinde hız"
 
+msgid "create new preset failed."
+msgstr "yeni ön ayar oluşturma başarısız oldu."
+
+msgid "Save first layer result"
+msgstr "İlk katman sonucunu kaydet"
+
+msgid "Test"
+msgstr "Test"
+
+msgid "Best square"
+msgstr "En iyi kare"
+
+msgid "Z offset"
+msgstr "Z ofseti"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"Önce satırı seçin: çizgileri kapalı olan, arasından ışık görünen boşluk "
+"bulunmayan, yüzeyi pürüzlü veya sürülmüş gibi olmayan en alçak satır. O "
+"satırda yüzeyi düz olan, çıkıntı veya oluk bırakmayan akışı seçin. İki kare "
+"birbirine benziyorsa ikisini de sökün ve hâlâ iyi tutunan, daha yüksek ve "
+"daha düşük akışlı olanı alın."
+
+msgid "Stock preset, save as"
+msgstr "Hazır ön ayar, farklı kaydet"
+
+msgid "Printer"
+msgstr "Yazıcı"
+
+msgid "Save the Z offset to"
+msgstr "Z ofsetini şuraya kaydet"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+"Filament: yalnızca bu filamentle yapılan baskılar değişir. Yazıcı: bu "
+"yazıcıdaki tüm baskılar değişir."
+
+msgid "Bottom surface flow ratio"
+msgstr "Alt katı dolgu akış oranı"
+
+msgid "Undo"
+msgstr "Geri al"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"Henüz kaydedilecek bir ilk katman testi yok. Kalibrasyon > İlk katman > "
+"Testi başlat ile bir test başlatın ve önce yazdırın."
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% artık yok."
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%: %2%, değişiklik yok"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%: %2% (şu an %3%)"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+"Dikkat: %1% de bu testten sonra %2% değerinden %3% değerine değişti. İki Z "
+"ofseti toplanır."
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "%1% hedefine kaydedildi"
+
+msgid "Your presets already print like this square."
+msgstr "Ön ayarlarınız zaten bu kare gibi yazdırıyor."
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "%1% kaydedilemedi."
+
 msgid "Save max flowrate result"
 msgstr "Maksimum akış hızı sonucunu kaydet"
 
 msgid "High flow"
 msgstr "Yüksek akış"
-
-msgid "Test"
-msgstr "Test"
 
 msgid "Save to filament"
 msgstr "Filamente kaydet"
@@ -12883,12 +12967,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "Güvenlik payı"
-
-msgid "Stock preset, save as"
-msgstr "Hazır ön ayar, farklı kaydet"
-
-msgid "Undo"
-msgstr "Geri al"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -12945,13 +13023,6 @@ msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr ""
 "%1% için %2% mm katmanlarda zaten bir satır var: %3%. %4% ile değiştirilsin "
 "mi?"
-
-msgid "create new preset failed."
-msgstr "yeni ön ayar oluşturma başarısız oldu."
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "%1% kaydedilemedi."
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13437,9 +13508,6 @@ msgstr "Renk değişimi"
 msgctxt "Noun"
 msgid "Print"
 msgstr "Yazdır"
-
-msgid "Printer"
-msgstr "Yazıcı"
 
 msgid "Total estimation"
 msgstr "Toplam tahmin"
@@ -14150,6 +14218,21 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "Telefon Merkezi başlamadı. Lütfen birazdan yeniden deneyin."
+
+msgid "Start test"
+msgstr "Testi başlat"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr "Tek plakada farklı Z ofsetleri ve akışlarla kareler yazdır"
+
+msgid "Save result"
+msgstr "Sonucu kaydet"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "En iyi karenin Z ofsetini ve akışını kaydet"
+
+msgid "First layer"
+msgstr "İlk katman"
 
 msgid "Start a new window"
 msgstr "Yeni pencere"
@@ -17557,6 +17640,16 @@ msgstr "Kalibrasyon için ivme sağlanmadı. Varsayılan ivme değerini kullanı
 
 msgid "No speeds provided for calibration. Use default optimal speed "
 msgstr "Kalibrasyon için hız sağlanmadı. Varsayılan optimum hızı kullanın "
+
+msgid "First layer test"
+msgstr "İlk katman testi"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+"Test, yeni projenin ayarlarına uymuyor. Şu an nelere izin verildiğini görmek "
+"için testi yeniden başlatın."
 
 msgid "Import SLA archive"
 msgstr "SLA arşivini içe aktar"
@@ -21281,14 +21374,17 @@ msgstr "Diğer Katmanlar"
 msgid "Overhang speed"
 msgstr "Çıkıntı Hızı"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"Bu, çeşitli sarkma dereceleri için hızdır. Çıkıntı dereceleri çizgi "
-"genişliğinin yüzdesi olarak ifade edilir. 0 hız, sarkma derecesi aralığı "
-"için yavaşlamanın olmadığı anlamına gelir ve duvar hızı kullanılır"
 
 msgid "Set speed for external and internal bridges"
 msgstr "Harici ve dahili köprüler için hızı ayarlayın"
@@ -24379,6 +24475,60 @@ msgstr "Etek, sol nozulun erişim sınırında kısaltıldı."
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "Etek, sağ nozulun erişim sınırında kısaltıldı."
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "İlk katman testi karışık filamentle yazdırılamaz."
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"İlk katman testi artık etkin değil: tüm kareler aynı yükseklikte yazdırılır. "
+"Z ofsetlerini yazdırmak için testi yeniden başlatın."
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+"İlk katman testi nesneye göre yazdırılamaz. Yazdırma sırasını Katmana göre "
+"olarak ayarlayın."
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "İlk katman testi spiral vazo modunda yazdırılamaz."
+
+msgid "Start the first layer test again."
+msgstr "İlk katman testini yeniden başlatın."
+
+msgid "The first layer height changed."
+msgstr "İlk katman yüksekliği değişti."
+
+msgid "The first layer test cannot print on a raft."
+msgstr "İlk katman testi raft üzerine yazdırılamaz."
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "İlk katman testinin bir karesi tek katman yüksekliğinde değil."
+
+msgid "The first layer test must print with one filament."
+msgstr "İlk katman testi tek filamentle yazdırılmalıdır."
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "İlk katman testinin bir karesinin Z ofseti yok."
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"İlk katman testinin bir karesinin Z ofseti %1% mm. Bu ayarlarla %2% ile %3% "
+"mm arasında olabilir."
+
+msgid "The number strips of the first layer test must print first."
+msgstr "İlk katman testinin sayı şeritleri önce yazdırılmalıdır."
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr ""
+"İlk katman testinin satırları en yüksekten en alçağa doğru yazdırılmalıdır."
+
 msgid "Honeycomb"
 msgstr "Petek"
 
@@ -26619,9 +26769,6 @@ msgstr ""
 "Kullanılan gerçek üst yüzey akışı, bu değerin filament akış oranıyla ve "
 "ayarlandıysa nesnenin akış oranıyla çarpılmasıyla hesaplanır."
 
-msgid "Bottom surface flow ratio"
-msgstr "Alt katı dolgu akış oranı"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -26986,57 +27133,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"Duvarların yukarı doğru kıvrılmış olabileceği bölgelerde yazdırmayı "
-"yavaşlatmak için bu seçeneği etkinleştirin. Örneğin, Benchy gövdesinin ön "
-"kısmı gibi keskin köşelerdeki çıkıntılar yazdırılırken ek yavaşlama "
-"uygulanır; bu da birden çok katmanda birikerek artan kıvrılmayı azaltır.\n"
-"\n"
-"Yazıcınızın soğutması yeterince güçlü değilse veya baskı hızı duvar "
-"kıvrılması oluşmayacak kadar düşük değilse bu seçeneğin açık olması "
-"genellikle önerilir. \n"
-"Yüksek bir dış duvar hızıyla yazdırılıyorsa, baskı hızlarındaki olası büyük "
-"değişkenlik ekstruderin istenen akış değişimine yetişememesine yol "
-"açacağından bu parametre yavaşlama sırasında duvarda bozulmalara neden "
-"olabilir.\n"
-"Bu bozulmaların asıl nedeni büyük olasılıkla PA ayarının biraz kaymış "
-"olmasıdır, özellikle de yüksek bir PA yumuşatma süresiyle birleştiğinde.\n"
-"\n"
-"Bu seçeneği etkinleştirirken öneriler:\n"
-"1. Ekstruderin hız değişimlerine hızlı tepki vermesi için basınç avansı "
-"yumuşatma süresini 0,015 - 0,02 değerine düşürün.\n"
-"2. Yavaşlamanın büyüklüğünü sınırlamak ve hızlı ile yavaş bölümler "
-"arasındaki farkı azaltmak için minimum baskı hızlarını artırın.\n"
-"3. Bozulmalar hâlâ görünüyorsa, akış geçişlerini daha da yumuşatmak için "
-"Ekstrüzyon hızını yumuşatmayı (ERS) etkinleştirin.\n"
-"\n"
-"Not: Bu seçenek etkinleştirildiğinde çıkıntı duvarları çıkıntı gibi ele "
-"alınır; yani çıkıntı yapan duvar bir köprünün parçası olsa bile çıkıntı hızı "
-"uygulanır. Örneğin duvarlar %100 çıkıntı yapıyorsa ve altlarında onları "
-"destekleyen bir duvar yoksa %100 çıkıntı hızı uygulanır."
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "mm/s veya %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "Harici"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"Dışarıdan görülebilen köprü ekstrüzyonlarının hızı.\n"
-"\n"
-"Ayrıca, kıvrılmış çevreler için yavaşlama devre dışı bırakılırsa veya Klasik "
-"çıkıntı modu etkinleştirilirse, ister bir köprünün ister bir çıkıntının "
-"parçası olsun, %13’ten daha az desteklenen çıkıntılı duvarların yazdırma "
-"hızı olacaktır."
 
 msgid "Internal"
 msgstr "Dahili"
@@ -27080,43 +27266,31 @@ msgstr ""
 "Açıkken, işlemdekiler yerine bu filamentin çıkıntılarda yavaşlama anahtarı, "
 "çıkıntı hızları ve köprü hızı kullanılır."
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"Çıkıntısı çizgi genişliğinin %10 ile %25'i arasında olan duvarların hızı. 0, "
-"duvar hızının kullanılacağı anlamına gelir."
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"Çıkıntısı çizgi genişliğinin %25 ile %50'si arasında olan duvarların hızı. "
-"0, duvar hızının kullanılacağı anlamına gelir."
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Çıkıntısı çizgi genişliğinin %50 ile %75'i arasında olan duvarların hızı. 0, "
-"duvar hızının kullanılacağı anlamına gelir."
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Çıkıntısı çizgi genişliğinin %75 ile %100'ü arasında olan duvarların hızı. "
-"0, duvar hızının kullanılacağı anlamına gelir."
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"Alt katmanla 0 örtüşmesi olan %100 çıkıntılı duvarın hızı. 0, orada köprü "
-"hızının kullanılacağı anlamına gelir (Kıvrılmış dış duvarlarda hızı düşür "
-"ile %75-%100 hızı)."
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -35392,9 +35566,6 @@ msgstr "Tek çift"
 msgid "Close holes"
 msgstr "Delikleri kapat"
 
-msgid "Z offset"
-msgstr "Z ofseti"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -41600,9 +41771,6 @@ msgstr "Wiki Kılavuzu: Hacimsel Hız Kalibrasyonu"
 msgid "Already printed?"
 msgstr "Zaten yazdırdınız mı?"
 
-msgid "Save result"
-msgstr "Sonucu kaydet"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -42038,6 +42206,124 @@ msgid ""
 msgstr ""
 "İki bantlı ütüleme akış testi Y yönünde yatağa sığmıyor. Daha derin yataklı "
 "bir yazıcı kullanın."
+
+msgid "Lowest"
+msgstr "En düşük"
+
+msgid "Highest"
+msgstr "En yüksek"
+
+msgid "Step size"
+msgstr "Adım"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+"Her değer için bir satır kare. Düşük değer plakaya daha yakın yazdırır."
+
+msgid "First layer flow"
+msgstr "İlk katman akışı"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"Her değer için bir sütun kare: Alt katı dolgu akış oranı. Kareyi dolduran "
+"çizgileri değiştirir, çevresindeki duvarı değiştirmez."
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "Akış geri alındı: bu test %1% ile %2% arasındadır."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+"Z ofseti %1% mm olarak ayarlandı: daha düşüğü, %2% akışta boşluğa fazla "
+"plastik sıkıştırır."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Z ofseti %1% mm olarak ayarlandı: mevcut Z ofsetleriniz dahil nozul plakanın "
+"en az %2% mm üzerinde kalmalıdır."
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+"Z ofseti %1% mm olarak ayarlandı: test şimdikinden en fazla %2% mm aşağı "
+"iner."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+"Z ofseti %1% mm olarak ayarlandı: test şimdikinden en fazla ilk katman "
+"yüksekliğinin %%%2% kadarı aşağı iner."
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr ""
+"Z ofseti, bu testin yazdırdığı en yüksek değer olan %1% mm olarak ayarlandı."
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+"Test yapılamaz: Z ofsetlerinizle ilk katman zaten %1% mm'de yazdırılıyor."
+
+msgid "Enter a number in every field."
+msgstr "Her alana bir sayı girin."
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr "En düşük değer en yüksekten büyük olmamalı, adım en az 0.01 olmalıdır."
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr ""
+"Her biri için en fazla %1% değer. Daha büyük bir adım veya daha küçük bir "
+"aralık kullanın."
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "Kareler plakaya sığmıyor. Daha az değer kullanın."
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "İlk katman %1% mm, %2%%3% mm/s (ayarlarınızdan)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+"%1% kare, %2% x %3% mm, yaklaşık %4% dk ve %5% g (ısıtma ve başlangıç G kodu "
+"hariç)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+"Burada izin verilen en düşük Z ofseti: %1% mm. 0, yazıcının şu anki baskı "
+"yüksekliğidir."
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+"Yazıcı ve filamentinizin zaten toplam %1% mm Z ofseti var. Test buna eklenir."
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr ""
+"Yazıcının başlangıç G kodu da bazı plakalarda Z'yi kaydırır. Test buna da "
+"eklenir."
 
 msgid "Choose a slot for the selected color"
 msgstr "Seçili renk için bir yuva seçin"
@@ -61171,6 +61457,127 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "Bu, çeşitli sarkma dereceleri için hızdır. Çıkıntı dereceleri çizgi "
+#~ "genişliğinin yüzdesi olarak ifade edilir. 0 hız, sarkma derecesi aralığı "
+#~ "için yavaşlamanın olmadığı anlamına gelir ve duvar hızı kullanılır"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "Duvarların yukarı doğru kıvrılmış olabileceği bölgelerde yazdırmayı "
+#~ "yavaşlatmak için bu seçeneği etkinleştirin. Örneğin, Benchy gövdesinin ön "
+#~ "kısmı gibi keskin köşelerdeki çıkıntılar yazdırılırken ek yavaşlama "
+#~ "uygulanır; bu da birden çok katmanda birikerek artan kıvrılmayı azaltır.\n"
+#~ "\n"
+#~ "Yazıcınızın soğutması yeterince güçlü değilse veya baskı hızı duvar "
+#~ "kıvrılması oluşmayacak kadar düşük değilse bu seçeneğin açık olması "
+#~ "genellikle önerilir. \n"
+#~ "Yüksek bir dış duvar hızıyla yazdırılıyorsa, baskı hızlarındaki olası "
+#~ "büyük değişkenlik ekstruderin istenen akış değişimine yetişememesine yol "
+#~ "açacağından bu parametre yavaşlama sırasında duvarda bozulmalara neden "
+#~ "olabilir.\n"
+#~ "Bu bozulmaların asıl nedeni büyük olasılıkla PA ayarının biraz kaymış "
+#~ "olmasıdır, özellikle de yüksek bir PA yumuşatma süresiyle birleştiğinde.\n"
+#~ "\n"
+#~ "Bu seçeneği etkinleştirirken öneriler:\n"
+#~ "1. Ekstruderin hız değişimlerine hızlı tepki vermesi için basınç avansı "
+#~ "yumuşatma süresini 0,015 - 0,02 değerine düşürün.\n"
+#~ "2. Yavaşlamanın büyüklüğünü sınırlamak ve hızlı ile yavaş bölümler "
+#~ "arasındaki farkı azaltmak için minimum baskı hızlarını artırın.\n"
+#~ "3. Bozulmalar hâlâ görünüyorsa, akış geçişlerini daha da yumuşatmak için "
+#~ "Ekstrüzyon hızını yumuşatmayı (ERS) etkinleştirin.\n"
+#~ "\n"
+#~ "Not: Bu seçenek etkinleştirildiğinde çıkıntı duvarları çıkıntı gibi ele "
+#~ "alınır; yani çıkıntı yapan duvar bir köprünün parçası olsa bile çıkıntı "
+#~ "hızı uygulanır. Örneğin duvarlar %100 çıkıntı yapıyorsa ve altlarında "
+#~ "onları destekleyen bir duvar yoksa %100 çıkıntı hızı uygulanır."
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "Dışarıdan görülebilen köprü ekstrüzyonlarının hızı.\n"
+#~ "\n"
+#~ "Ayrıca, kıvrılmış çevreler için yavaşlama devre dışı bırakılırsa veya "
+#~ "Klasik çıkıntı modu etkinleştirilirse, ister bir köprünün ister bir "
+#~ "çıkıntının parçası olsun, %13’ten daha az desteklenen çıkıntılı "
+#~ "duvarların yazdırma hızı olacaktır."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Çıkıntısı çizgi genişliğinin %10 ile %25'i arasında olan duvarların hızı. "
+#~ "0, duvar hızının kullanılacağı anlamına gelir."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Çıkıntısı çizgi genişliğinin %25 ile %50'si arasında olan duvarların "
+#~ "hızı. 0, duvar hızının kullanılacağı anlamına gelir."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Çıkıntısı çizgi genişliğinin %50 ile %75'i arasında olan duvarların hızı. "
+#~ "0, duvar hızının kullanılacağı anlamına gelir."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Çıkıntısı çizgi genişliğinin %75 ile %100'ü arasında olan duvarların "
+#~ "hızı. 0, duvar hızının kullanılacağı anlamına gelir."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "Alt katmanla 0 örtüşmesi olan %100 çıkıntılı duvarın hızı. 0, orada köprü "
+#~ "hızının kullanılacağı anlamına gelir (Kıvrılmış dış duvarlarda hızı düşür "
+#~ "ile %75-%100 hızı)."
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

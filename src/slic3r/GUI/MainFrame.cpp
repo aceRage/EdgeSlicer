@@ -127,6 +127,7 @@
 #include <slic3r/GUI/CreatePresetsDialog.hpp>
 #include "sentry_wrapper/SentryWrapper.hpp"
 #include "GenericDownloadDialog.hpp"
+#include "FirstLayerResultDialog.hpp"
 
 #define UPDATE_BUSER    true
 #define UPDATE_BUAUTO   false
@@ -3896,6 +3897,17 @@ void MainFrame::open_mobile_hub()
     }).detach();
 }
 
+void MainFrame::append_first_layer_calib_menu(wxMenu* calib_menu)
+{
+    auto* menu = new wxMenu();
+    append_menu_item(menu, wxID_ANY, _L("Start test") + dots, _L("Print squares with different Z offsets and flows on one plate"),
+        [this](wxCommandEvent&) { FirstLayer_Calibration_Dlg(this).ShowModal(); }, "", nullptr,
+        [this]() { return m_plater->is_view3D_shown(); }, this);
+    append_menu_item(menu, wxID_ANY, _L("Save result") + dots, _L("Save the Z offset and flow of the best square"),
+        [this](wxCommandEvent&) { FirstLayerResultDialog::show(this); }, "", nullptr, []() { return true; }, this);
+    calib_menu->AppendSubMenu(menu, _L("First layer"));
+}
+
 void MainFrame::init_menubar_as_editor()
 {
 #ifdef __APPLE__
@@ -4631,6 +4643,8 @@ void MainFrame::init_menubar_as_editor()
         }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
+    append_first_layer_calib_menu(m_topbar->GetCalibMenu());
+
     // help
     append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Tutorial"), _L("Calibration help"),
         [this](wxCommandEvent&) {
@@ -4773,6 +4787,9 @@ void MainFrame::init_menubar_as_editor()
             dlg->Destroy();
         }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
+
+    append_first_layer_calib_menu(calib_menu);
+
     // help
     append_menu_item(calib_menu, wxID_ANY, _L("Tutorial"), _L("Calibration help"),
         [this](wxCommandEvent&) { Slic3r::GUI::launch_default_browser("https://github.com/SoftFever/OrcaSlicer/wiki/Calibration", wxBROWSER_NEW_WINDOW); }, "", nullptr,

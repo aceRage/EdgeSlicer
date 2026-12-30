@@ -170,6 +170,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Field.cpp
     GUI/FlowTableField.cpp
     GUI/FlowTableField.hpp
+    GUI/CalibPresetSave.cpp
+    GUI/CalibPresetSave.hpp
+    GUI/FirstLayerResultDialog.cpp
+    GUI/FirstLayerResultDialog.hpp
     GUI/MaxFlowResultDialog.cpp
     GUI/MaxFlowResultDialog.hpp
     GUI/Field.hpp
