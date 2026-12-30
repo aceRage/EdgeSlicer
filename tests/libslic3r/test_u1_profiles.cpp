@@ -542,12 +542,17 @@ TEST_CASE("The U1 plate list has its three plates plus Cool Plate and no Cool St
 
     CHECK(def->enum_values_u1 == std::vector<std::string>{ "Textured PEI Plate", "High Temp Plate", "Graphic Effect Plate", "Cool Plate" });
     REQUIRE(def->enum_labels_u1.size() == def->enum_values_u1.size());
+    CHECK(def->enum_labels_u1 == std::vector<std::string>{ "Textured PEI Plate", "Smooth PEI Plate", "Graphic Effect Plate", "Cool Plate" });
     for (const std::string &label : def->enum_labels_u1)
         CHECK(label != "Cool Steel Plate");
 
     const auto &ex = def->enum_values_ex;
     CHECK(std::find(ex.begin(), ex.end(), "Supertack Plate") != ex.end());
     CHECK(def->enum_values_ex.size() == def->enum_labels_ex.size());
+    REQUIRE(def->enum_labels_ex.size() >= 6);
+    CHECK(def->enum_labels_ex[0] == "Smooth Cool Plate");
+    CHECK(def->enum_labels_ex[2] == "Smooth PEI Plate");
+    CHECK(def->enum_labels_ex[5] == "Cool Steel Plate");
 }
 
 TEST_CASE("The U1 start G-code does not branch on the Cool Steel Plate", "[Preset][U1][BedType]")

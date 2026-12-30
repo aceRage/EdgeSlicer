@@ -148,6 +148,7 @@ add_executable(${_TEST_NAME}_tests
 	test_organic_foot_gap.cpp
 	test_organic_group_interface.cpp
 	test_ooze_prevention_bambu.cpp
+	test_lulzbot_mini1_end_gcode.cpp
 	test_support_overlap_check.cpp
 	test_support_interface.cpp
 	test_support_patterns.cpp
