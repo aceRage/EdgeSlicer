@@ -3996,6 +3996,9 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         if (Print::sequential_print_clearance_valid(*print, nullptr, nullptr, &rod_warning).string.empty() && !rod_warning.string.empty())
             print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, rod_warning.string,
                                            PrintStateBase::SlicingByObjectGantryReach);
+        // For the same reason: what the plate has at a height is left out when several copies are printed.
+        if (const std::string notice = print->by_object_custom_gcodes_notice(); !notice.empty())
+            print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, notice, PrintStateBase::SlicingByObjectCustomGcodes);
     }
     // EDGE: infill that makes the printer vibrate, on any printer (Bambu Studio warns on the H3C and P3C only).
     if (m_infill_vibration.found())
@@ -4725,7 +4728,6 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         if (initial_extruder_id == static_cast<unsigned int>(-1))
             // No object to print was found, cancel the G-code export.
             throw Slic3r::SlicingError(_(L("No object can be printed. Maybe too small")));
-        // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
         // Print::extruders() expands mixed virtual IDs (including manual_pattern tokens) to
         // physical components via MixedFilamentManager. Union every object's ToolOrdering as
         // well — the first-object ordering above is not enough: later objects get a fresh
@@ -4762,6 +4764,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // flush that the tower leaves out.
         if (has_wipe_tower && print.wipe_tower_data().flush_into_print)
             tool_ordering = print.tool_ordering();
+        // The pauses, custom G-code and filament changes at a height: the only copy keeps them, several do not
+        // (Print::by_object_custom_gcodes_notice() tells the user).
+        if (print.custom_gcodes_at_height_apply())
+            tool_ordering.assign_custom_gcodes(print);
     } else {
         // Find tool ordering for all the objects at once, and the initial extruder ID.
         // If the tool ordering has been pre-calculated by Print class for wipe tower already, reuse it.
@@ -9553,11 +9559,9 @@ LayerResult GCode::process_layer(const Print& print,
         }
     }
 
-    if (single_object_instance_idx == size_t(-1)) {
-        // Normal (non-sequential) print.
-        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.extruder()->id(), first_extruder_id,
-                                                             print.config());
-    }
+    // By object, several copies have none: custom_gcode is only assigned where Print::custom_gcodes_at_height_apply().
+    gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.extruder()->id(), first_extruder_id,
+                                                         print.config());
 
     // BBS: get next extruder according to flush and soluble
     auto get_next_extruder = [&](int current_extruder, const std::vector<unsigned int>& extruders) {

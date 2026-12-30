@@ -25414,6 +25414,13 @@ msgstr ""
 "ください。"
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"複数のオブジェクトまたはコピーをオブジェクト順で造形するため、高さを指定した一時停止、フィラメント交換、カスタム "
+"G-code は出力されません。使用するには積層順で造形してください。"
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""

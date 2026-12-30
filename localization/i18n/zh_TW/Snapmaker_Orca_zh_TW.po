@@ -24064,6 +24064,13 @@ msgstr ""
 "動物件，或關閉其 Brim 鰭片。"
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"多個物件或副本逐件列印時，在指定高度設定的暫停、更換線材和自訂 G-code "
+"不會輸出。如需使用，請改為逐層列印。"
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr "逐物件換料塔不支援局部 Z 遞色。物件列印時不使用換料塔。"

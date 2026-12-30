@@ -363,7 +363,8 @@ PlannedFilamentUse plan_filament_use(const Print &print, FilamentMapDecisionCach
         }
     sort_remove_duplicates(used);
     if (const CustomGCode::Info &gcodes = print.model().get_curr_plate_custom_gcodes();
-        used.size() == 1 && config.filament_diameter.size() > 1 && gcodes.mode == CustomGCode::MultiAsSingle)
+        used.size() == 1 && config.filament_diameter.size() > 1 && gcodes.mode == CustomGCode::MultiAsSingle &&
+        print.custom_gcodes_at_height_apply())
         for (const auto &[z, filament] : custom_tool_changes(gcodes, print.mixed_filament_manager().total_filaments(config.filament_diameter.size())))
             for (size_t i = 0; i < objects.size(); ++i)
                 objects[i].switch_filament(z - print.objects()[i]->slicing_parameters().object_print_z_min, filament);

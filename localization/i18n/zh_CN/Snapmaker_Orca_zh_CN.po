@@ -24010,6 +24010,13 @@ msgstr ""
 "象，或关闭其Brim鳍片。"
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"多个对象或副本逐件打印时，在指定高度设置的暂停、更换耗材丝和自定义 G-code "
+"不会输出。如需使用，请改为逐层打印。"
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr "逐对象擦拭塔不支持Local-Z抖色。对象打印时不带擦拭塔。"

@@ -7135,6 +7135,7 @@ int CLI::run(int argc, char **argv)
                                         if (status.message_type == PrintStateBase::SlicingPreciseSeamWarning || status.message_type == PrintStateBase::SlicingRackMixedDiameter || status.message_type == PrintStateBase::SlicingHeadCollision ||
                                             status.message_type == PrintStateBase::SlicingCurvedTopsHeadCheck ||
                                             status.message_type == PrintStateBase::SlicingByObjectGantryReach ||
+                                            status.message_type == PrintStateBase::SlicingByObjectCustomGcodes ||
                                             status.message_type == PrintStateBase::SlicingBrimCutToReach ||
                                             status.message_type == PrintStateBase::SlicingSkirtCutToReach ||
                                             status.message_type == PrintStateBase::SlicingInfillVibration) {

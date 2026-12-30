@@ -4199,6 +4199,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             return skirt_error;
         if (!rod_warning.string.empty())
             add_warning(rod_warning);
+        if (std::string notice = this->by_object_custom_gcodes_notice(); !notice.empty())
+            warn(std::move(notice), "print_sequence");
         // A single object printed by object can still build a tower: test it against the object (warning only).
         if (StringObjectException tower_warning = by_object_tower_clearance_warning(*this); !tower_warning.string.empty())
             add_warning(tower_warning);
@@ -9602,6 +9604,26 @@ size_t Print::printed_copies_count() const
     for (const PrintObject *object : m_objects)
         count += object->instances().size();
     return count;
+}
+
+bool Print::custom_gcodes_at_height_apply() const
+{
+    return m_config.print_sequence != PrintSequence::ByObject || this->printed_copies_count() == 1;
+}
+
+std::string Print::by_object_custom_gcodes_notice() const
+{
+    if (this->custom_gcodes_at_height_apply())
+        return {};
+    const CustomGCode::Info custom_gcodes = m_model.get_curr_plate_custom_gcodes();
+    // By layer, a filament change at a height only counts where the objects print with one filament.
+    const bool filament_changes = custom_gcodes.mode != CustomGCode::MultiExtruder && this->object_extruders().size() == 1;
+    if (std::none_of(custom_gcodes.gcodes.begin(), custom_gcodes.gcodes.end(), [filament_changes](const CustomGCode::Item &item) {
+            return item.type != CustomGCode::ToolChange || filament_changes;
+        }))
+        return {};
+    return L("Printing several objects or copies by object: the pauses, filament changes and custom G-code set at a height are "
+             "left out. Print by layer to use them.");
 }
 
 bool Print::object_towers_requested() const

@@ -127,6 +127,94 @@ DynamicPrintConfig two_filaments(const char *sequence)
     return config;
 }
 
+// ---- What is set at a height ----
+
+CustomGCode::Info pause_custom_and_filament_change()
+{
+    CustomGCode::Info info;
+    info.mode   = CustomGCode::MultiAsSingle;
+    info.gcodes = { { 2., CustomGCode::PausePrint, 1, "", "" }, { 3., CustomGCode::Custom, 1, "", "TEST_CUSTOM" }, { 4., CustomGCode::ToolChange, 2, "", "" } };
+    return info;
+}
+
+// Each pause, custom G-code and change to filament 2, with the height the print goes on at.
+using Events = std::vector<std::pair<std::string, double>>;
+
+Events events_at_height(const Sliced &sliced)
+{
+    Events                   events;
+    std::vector<std::string> waiting;
+    double                   z = 0.;
+    for (const std::string &line : sliced.lines) {
+        if (line == "TEST_PAUSE" || line == "TEST_CUSTOM")
+            waiting.push_back(line);
+        else if (selected_tool(line) == 1 && (waiting.empty() || waiting.back() != "T1"))
+            waiting.push_back("T1");
+        if (is_move(line))
+            word(line, 'Z', z);
+        if (prints(line)) {
+            for (std::string &event : waiting)
+                events.emplace_back(std::move(event), std::round(z * 100.) / 100.);
+            waiting.clear();
+        }
+    }
+    return events;
+}
+
+const std::string LEFT_OUT = "the pauses, filament changes and custom G-code set at a height are left out";
+
+size_t left_out_notices(const std::vector<std::string> &texts)
+{
+    return size_t(std::count_if(texts.begin(), texts.end(), [](const std::string &text) { return text.find(LEFT_OUT) != std::string::npos; }));
+}
+
+} // namespace
+
+TEST_CASE("The only copy printed by object keeps its pauses, custom G-code and filament changes", "[GCode][ByObjectGcode]")
+{
+    const bool tower = GENERATE(false, true);
+    CAPTURE(tower);
+    const Box    box{ 20., 6., { { 100., 100. } } };
+    const Events expected{ { "TEST_PAUSE", 2. }, { "TEST_CUSTOM", 3. }, { "T1", 4. } };
+    for (const char *sequence : { "by layer", "by object" }) {
+        CAPTURE(sequence);
+        DynamicPrintConfig config = two_filaments(sequence);
+        config.set_deserialize_strict({ { "machine_pause_gcode", "TEST_PAUSE" }, { "enable_prime_tower", tower }, { "wipe_tower_x", 20. }, { "wipe_tower_y", 20. } });
+        const Sliced sliced = slice_boxes(config, { box }, pause_custom_and_filament_change());
+        CHECK(sliced.refused == "");
+        CHECK(events_at_height(sliced) == expected);
+        CHECK(left_out_notices(sliced.warnings) == 0);
+        CHECK(left_out_notices(sliced.slicing_warnings) == 0);
+    }
+}
+
+TEST_CASE("Several copies printed by object: what is set at a height is left out, and the user is told", "[GCode][ByObjectGcode]")
+{
+    const bool one_object = GENERATE(true, false);
+    CAPTURE(one_object);
+    const std::vector<Box> boxes = one_object ? std::vector<Box>{ { 10., 6., { { 60., 100. }, { 140., 100. } } } } :
+                                                std::vector<Box>{ { 10., 6., { { 60., 100. } } }, { 10., 6., { { 140., 100. } } } };
+    DynamicPrintConfig config = two_filaments("by object");
+    config.set_deserialize_strict("machine_pause_gcode", "TEST_PAUSE");
+
+    const Sliced sliced = slice_boxes(config, boxes, pause_custom_and_filament_change());
+    CHECK(sliced.refused == "");
+    CHECK(events_at_height(sliced).empty());
+    CHECK(left_out_notices(sliced.warnings) == 1);
+    CHECK(left_out_notices(sliced.slicing_warnings) == 1);
+
+    // Nothing set at a height: nothing to tell.
+    const Sliced plain = slice_boxes(config, boxes);
+    CHECK(left_out_notices(plain.warnings) == 0);
+    CHECK(left_out_notices(plain.slicing_warnings) == 0);
+
+    // By layer they all come, once.
+    config.set_deserialize_strict("print_sequence", "by layer");
+    const Sliced by_layer = slice_boxes(config, boxes, pause_custom_and_filament_change());
+    CHECK(events_at_height(by_layer) == Events{ { "TEST_PAUSE", 2. }, { "TEST_CUSTOM", 3. }, { "T1", 4. } });
+    CHECK(left_out_notices(by_layer.warnings) == 0);
+}
+
 // ---- The skirt round the plate ----
 
 // The first object's filament order was made again from its last filament, though the start G-code had loaded its first.
