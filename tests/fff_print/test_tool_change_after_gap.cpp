@@ -237,7 +237,15 @@ TEST_CASE("A mushroom on tree support keeps its filament with four nozzle sizes"
     if (! default_w)
         cfg.set_deserialize_strict({
             { "line_width_nozzle_diameter", "0.2" },
-            { "line_width", "0.22" }, { "support_line_width", "0.22" }, { "inner_wall_line_width", "0.22" }, { "support_top_z_distance", "0.1" },
+            { "line_width", "0.22" },
+            { "initial_layer_line_width", "0.25" },
+            { "outer_wall_line_width", "0.22" },
+            { "inner_wall_line_width", "0.22" },
+            { "top_surface_line_width", "0.22" },
+            { "internal_solid_infill_line_width", "0.22" },
+            { "sparse_infill_line_width", "0.22" },
+            { "support_line_width", "0.22" },
+            { "support_top_z_distance", "0.1" },
         });
 
     TriangleMesh mushroom = make_cylinder(3., 6., 2. * PI / 64.);
