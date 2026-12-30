@@ -10,6 +10,8 @@
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 
+#include "libslic3r/PrinterSectionLayout.hpp"
+
 #include "Label.hpp"
 #include "StateColor.hpp"
 #include "../GUI_App.hpp"
@@ -18,21 +20,9 @@
 
 namespace Slic3r { namespace GUI {
 
-// ---- Sizes (DIP; tests/design_bambu29_mixed_nozzle_compare.md 4.2 / 4.4) ----------------------------------------------
+// ---- Sizes (DIP; tests/design_bambu29_mixed_nozzle_compare.md 4.2 / 4.4; the tiles': PrinterSectionLayout.hpp) --------------
 namespace {
-// Owner hand test 2026-11-04: twice the design's 26 DIP, with the icon, badge, text and dots scaled to match.
-constexpr int NS_TILE_MIN_W     = 52;
-constexpr int NS_TILE_GAP       = 3;
-constexpr int NS_TILE_PAD       = 5;
 constexpr int NS_TILE_RADIUS    = 6;
-constexpr int NS_ICON_H         = 40;
-constexpr int NS_DIVIDER_SPACE  = 7; // gap + 1 DIP line + gap
-constexpr int NS_LINE_GAP       = 3; // between the icon, the text lines and the dots
-constexpr int NS_BADGE_PAD      = 3;
-constexpr int NS_BADGE_RADIUS   = 4;
-constexpr int NS_DOT_D          = 7;
-constexpr int NS_DOT_GAP        = 3;
-constexpr int NS_MAX_DOTS       = 4;
 constexpr double NS_DIM_ALPHA   = 0.3;
 
 // Owner hand test 2026-11-04: about 20 % taller than the design's 24 DIP, text one step larger.
@@ -45,6 +35,42 @@ constexpr int NS_PILL_RADIUS    = 3;
 
 // 1.5 DIP accent border, at least one pixel.
 int strip_border_width(const wxWindow *w) { return std::max(1, int(std::lround(1.5 * w->FromDIP(100) / 100.))); }
+
+PrinterSection::TileSpacing tile_spacing(const wxWindow *w)
+{
+    using namespace PrinterSection;
+    TileSpacing s;
+    s.min_w        = w->FromDIP(TILE_MIN_W);
+    s.pad_x        = w->FromDIP(TILE_PAD_X);
+    s.pad_y        = w->FromDIP(TILE_PAD_Y);
+    s.icon_gap     = w->FromDIP(TILE_ICON_GAP);
+    s.line_overlap = w->FromDIP(TILE_LINE_OVERLAP);
+    s.flow_gap     = w->FromDIP(TILE_FLOW_GAP);
+    s.gap          = w->FromDIP(TILE_GAP);
+    s.divider_w    = w->FromDIP(DIVIDER_W);
+    return s;
+}
+
+// A tile's parts in the fonts of `dc`'s window.
+PrinterSection::TileParts tile_parts(wxDC &dc, const wxWindow *w, const wxSize &icon, const wxString &label, const wxString &size,
+                                     const wxString &flow, size_t dots)
+{
+    using namespace PrinterSection;
+    TileParts p;
+    p.icon_w = icon.x;
+    p.icon_h = icon.y;
+    dc.SetFont(NozzleStyle::tile_label_font());
+    p.label_w = dc.GetTextExtent(label).x;
+    p.label_h = dc.GetTextExtent("R1").y;
+    dc.SetFont(NozzleStyle::size_font());
+    p.size_w = dc.GetTextExtent(size).x;
+    p.size_h = dc.GetTextExtent("0.4").y;
+    dc.SetFont(NozzleStyle::flow_font());
+    p.flow_w = flow.empty() ? 0 : dc.GetTextExtent(flow).x;
+    p.flow_h = dc.GetTextExtent("Std").y;
+    p.dots_w = dots_width(dots, w->FromDIP(TILE_DOT_D), w->FromDIP(TILE_DOT_GAP));
+    return p;
+}
 
 wxFont strip_bold_font(wxFont f)
 {
@@ -94,7 +120,7 @@ NozzleTileRow::NozzleTileRow(wxWindow *parent) : wxWindow(parent, wxID_ANY, wxDe
 void NozzleTileRow::load_icons()
 {
     const bool dark = wxGetApp().dark_mode();
-    m_icon          = create_scaled_bitmap(dark ? "edge_nozzle_tile_dark" : "edge_nozzle_tile", this, NS_ICON_H);
+    m_icon          = create_scaled_bitmap(dark ? "edge_nozzle_tile_dark" : "edge_nozzle_tile", this, PrinterSection::TILE_ICON_H);
     wxImage img     = m_icon.ConvertToImage();
     if (!img.HasAlpha())
         img.InitAlpha();
@@ -106,24 +132,15 @@ void NozzleTileRow::load_icons()
 
 void NozzleTileRow::update_metrics()
 {
-    wxClientDC dc(this);
-    int        widest = 0;
-    dc.SetFont(NozzleStyle::tile_label_font());
-    widest = std::max(widest, dc.GetTextExtent("R10").x + FromDIP(2 * NS_BADGE_PAD));
+    wxClientDC                        dc(this);
+    const PrinterSection::TileSpacing spacing = tile_spacing(this);
+    const wxSize                      icon    = ScalableBitmap::GetBmpSize(m_icon);
+    // All tiles have the width the widest one needs (never clipped), and at least the usual one.
+    const PrinterSection::TileParts usual = tile_parts(dc, this, icon, "R10", "0.4", "Std", 0);
+    m_tile_w                              = PrinterSection::tile_width(usual, spacing);
+    m_tile_h                              = PrinterSection::tile_height(usual, spacing);
     for (const NozzleTileView &t : m_tiles)
-        widest = std::max(widest, dc.GetTextExtent(t.label).x + FromDIP(2 * NS_BADGE_PAD));
-    dc.SetFont(NozzleStyle::size_font());
-    const int size_h = dc.GetTextExtent("0.4").y;
-    for (const NozzleTileView &t : m_tiles)
-        widest = std::max(widest, dc.GetTextExtent(t.size).x);
-    dc.SetFont(NozzleStyle::flow_font());
-    const int flow_h = dc.GetTextExtent("Std").y;
-    for (const NozzleTileView &t : m_tiles)
-        widest = std::max(widest, dc.GetTextExtent(t.flow).x);
-    const int icon_h = ScalableBitmap::GetBmpSize(m_icon).y > 0 ? ScalableBitmap::GetBmpSize(m_icon).y : FromDIP(NS_ICON_H);
-    // Never narrower than 26 DIP; wider when a label needs it (never clipped).
-    m_tile_w = std::max(FromDIP(NS_TILE_MIN_W), widest + FromDIP(2 * NS_TILE_PAD));
-    m_tile_h = FromDIP(NS_TILE_PAD) + icon_h + FromDIP(NS_LINE_GAP) + size_h + flow_h + FromDIP(NS_LINE_GAP) + FromDIP(NS_DOT_D) + FromDIP(NS_TILE_PAD);
+        m_tile_w = std::max(m_tile_w, PrinterSection::tile_width(tile_parts(dc, this, icon, t.label, t.size, t.flow, t.dots.size()), spacing));
 }
 
 void NozzleTileRow::set_tiles(const std::vector<NozzleTileView> &tiles)
@@ -131,7 +148,8 @@ void NozzleTileRow::set_tiles(const std::vector<NozzleTileView> &tiles)
     m_tiles = tiles;
     m_hover = -1;
     update_metrics();
-    layout_tiles(GetClientSize().x);
+    // Hidden, the row keeps an old size: the section's width is the one it gets when it is shown.
+    layout_tiles(IsShown() ? GetClientSize().x : GetParent()->GetClientSize().x);
     Refresh();
 }
 
@@ -164,26 +182,18 @@ void NozzleTileRow::layout_tiles(int width)
     m_rects.clear();
     m_dividers.clear();
     m_divider_y.clear();
-    const int gap  = FromDIP(NS_TILE_GAP);
-    const int divw = FromDIP(NS_DIVIDER_SPACE);
-    int       x = 0, y = 0;
-    for (const NozzleTileView &t : m_tiles) {
-        int step = x > 0 ? (t.divider_before ? divw : gap) : 0;
-        // Wrap rather than clip: a narrow sidebar gets a second row.
-        if (x > 0 && width > 0 && x + step + m_tile_w > width) {
-            x = 0;
-            y += m_tile_h + gap;
-            step = 0;
+    std::vector<bool> dividers;
+    for (const NozzleTileView &t : m_tiles)
+        dividers.push_back(t.divider_before);
+    const PrinterSection::TileLayout layout = PrinterSection::layout_tiles(dividers, width, m_tile_w, m_tile_h, tile_spacing(this));
+    for (const PrinterSection::TilePlace &place : layout.tiles) {
+        if (place.divider_x >= 0) {
+            m_dividers.push_back(place.divider_x);
+            m_divider_y.push_back(place.y);
         }
-        if (t.divider_before && step == divw) {
-            m_dividers.push_back(x + divw / 2);
-            m_divider_y.push_back(y);
-        }
-        x += step;
-        m_rects.emplace_back(x, y, m_tile_w, m_tile_h);
-        x += m_tile_w;
+        m_rects.emplace_back(place.x, place.y, m_tile_w, m_tile_h);
     }
-    const int height = m_tiles.empty() ? 0 : y + m_tile_h + strip_border_width(this);
+    const int height = layout.height;
     if (height != m_height || GetMinSize().y != height) {
         m_height = height;
         SetMinSize(wxSize(m_tile_w, height));
@@ -283,48 +293,39 @@ void NozzleTileRow::paint_tile(wxDC &dc, int index, const wxRect &rect)
     dc.SetBrush(wxBrush(fill));
     dc.DrawRoundedRectangle(r, FromDIP(NS_TILE_RADIUS));
 
-    // The hotend icon, its label on a badge over the icon's top.
-    int          y      = rect.y + FromDIP(NS_TILE_PAD);
-    const wxBitmap &icon = t.usable ? m_icon : m_icon_faded;
-    const wxSize icon_sz = ScalableBitmap::GetBmpSize(icon);
+    // The hotend icon, beside it the label over the size.
+    using namespace PrinterSection;
+    const TileSpacing sp    = tile_spacing(this);
+    const wxBitmap   &icon  = t.usable ? m_icon : m_icon_faded;
+    const TileParts   parts = tile_parts(dc, this, ScalableBitmap::GetBmpSize(icon), t.label, t.size, t.flow, t.dots.size());
+    const int         upper = tile_upper_height(parts, sp);
+    const int         text_w = std::max(parts.label_w, parts.size_w);
+    int               x      = rect.x + (rect.width - parts.icon_w - sp.icon_gap - text_w) / 2;
+    int               y      = rect.y + sp.pad_y;
     if (icon.IsOk())
-        dc.DrawBitmap(icon, rect.x + (rect.width - icon_sz.x) / 2, y, true);
+        dc.DrawBitmap(icon, x, y + (upper - parts.icon_h) / 2, true);
+    x += parts.icon_w + sp.icon_gap;
+    const int text_y = y + (upper - (parts.label_h + parts.size_h - sp.line_overlap)) / 2;
     dc.SetFont(NozzleStyle::tile_label_font());
-    const wxSize lsz = dc.GetTextExtent(t.label);
-    const int    bw2 = lsz.x + FromDIP(2 * NS_BADGE_PAD);
-    const wxRect badge(rect.x + (rect.width - bw2) / 2, y + FromDIP(2), bw2, lsz.y);
-    dc.SetPen(*wxTRANSPARENT_PEN);
-    dc.SetBrush(wxBrush(col(NozzleStyle::tile_background())));
-    dc.DrawRoundedRectangle(badge, FromDIP(NS_BADGE_RADIUS));
     dc.SetTextForeground(col(NozzleStyle::text()));
-    dc.DrawText(t.label, badge.x + FromDIP(NS_BADGE_PAD), badge.y);
-    y += (icon_sz.y > 0 ? icon_sz.y : FromDIP(NS_ICON_H)) + FromDIP(NS_LINE_GAP);
-
-    // Size, then flow type.
+    dc.DrawText(t.label, x, text_y);
     dc.SetFont(NozzleStyle::size_font());
-    const wxSize ssz = dc.GetTextExtent(t.size);
-    dc.SetTextForeground(col(NozzleStyle::text()));
-    dc.DrawText(t.size, rect.x + (rect.width - ssz.x) / 2, y);
-    y += dc.GetTextExtent("0.4").y;
-    dc.SetFont(NozzleStyle::flow_font());
-    const wxSize fsz = dc.GetTextExtent(t.flow);
-    dc.SetTextForeground(col(NozzleStyle::secondary_text()));
-    dc.DrawText(t.flow, rect.x + (rect.width - fsz.x) / 2, y);
-    y += dc.GetTextExtent("Std").y + FromDIP(NS_LINE_GAP);
+    dc.DrawText(t.size, x, text_y + parts.label_h - sp.line_overlap);
+    y += upper;
 
-    // Up to four dots in the colours of the filaments printing here; a fourth "+" dot stands for more.
-    if (!t.dots.empty()) {
-        const int    d     = FromDIP(NS_DOT_D);
-        const int    g     = FromDIP(NS_DOT_GAP);
-        const size_t shown = std::min<size_t>(t.dots.size(), NS_MAX_DOTS);
-        const int    total = int(shown) * d + int(shown - 1) * g;
-        int          x     = rect.x + (rect.width - total) / 2;
-        for (size_t k = 0; k < shown; ++k, x += d + g) {
-            const bool more = k + 1 == NS_MAX_DOTS && t.dots.size() > NS_MAX_DOTS;
-            dc.SetPen(wxPen(col(NozzleStyle::divider()), 1));
-            dc.SetBrush(wxBrush(more ? col(NozzleStyle::secondary_text()) : col(t.dots[k])));
-            dc.DrawEllipse(x, y, d, d);
-        }
+    // The flow type, then up to four dots in the colours of the filaments printing here; a fourth "+" dot stands for more.
+    x = rect.x + (rect.width - parts.flow_w - (parts.dots_w > 0 ? sp.flow_gap + parts.dots_w : 0)) / 2;
+    dc.SetFont(NozzleStyle::flow_font());
+    dc.SetTextForeground(col(NozzleStyle::secondary_text()));
+    dc.DrawText(t.flow, x, y);
+    x += parts.flow_w + sp.flow_gap;
+    const int    d     = FromDIP(TILE_DOT_D);
+    const size_t shown = std::min<size_t>(t.dots.size(), size_t(TILE_MAX_DOTS));
+    for (size_t k = 0; k < shown; ++k, x += d + FromDIP(TILE_DOT_GAP)) {
+        const bool more = k + 1 == size_t(TILE_MAX_DOTS) && t.dots.size() > size_t(TILE_MAX_DOTS);
+        dc.SetPen(wxPen(col(NozzleStyle::divider()), 1));
+        dc.SetBrush(wxBrush(more ? col(NozzleStyle::secondary_text()) : col(t.dots[k])));
+        dc.DrawEllipse(x, y + (parts.flow_h - d + 1) / 2, d, d);
     }
 }
 
@@ -338,7 +339,7 @@ void NozzleTileRow::msw_rescale()
 {
     load_icons();
     update_metrics();
-    layout_tiles(GetClientSize().x);
+    layout_tiles(IsShown() ? GetClientSize().x : GetParent()->GetClientSize().x);
     Refresh();
 }
 
@@ -347,9 +348,14 @@ void NozzleTileRow::msw_rescale()
 NozzleStrip::NozzleStrip(wxWindow *parent) : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE)
 {
     SetBackgroundColour(parent->GetBackgroundColour());
-    auto *header = new wxBoxSizer(wxHORIZONTAL);
-    m_title      = new wxStaticText(this, wxID_ANY, _L("Nozzles"));
+    m_header  = new wxBoxSizer(wxHORIZONTAL);
+    m_chevron = new ScalableButton(this, wxID_ANY, "chevron_down", wxEmptyString, wxDefaultSize, wxDefaultPosition,
+                                   wxBU_EXACTFIT | wxNO_BORDER, false, 12);
+    m_title = new wxStaticText(this, wxID_ANY, _L("Nozzles"));
     m_title->SetFont(Label::Body_12);
+    // Takes the room between the title and the buttons and shortens itself there; empty while the section is open.
+    m_summary = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
+    m_summary->SetFont(Label::Body_12);
     m_sync = new ScalableButton(this, wxID_ANY, "nozzle_sync");
     m_sync->SetToolTip(_L("Read the nozzles from the connected printer (the Device page's state; nothing is sent)."));
     m_sync->SetCursor(wxCURSOR_HAND);
@@ -377,25 +383,131 @@ NozzleStrip::NozzleStrip(wxWindow *parent) : wxPanel(parent, wxID_ANY, wxDefault
         m_settings->SetFont(f);
         e.Skip();
     });
-    header->Add(m_title, 0, wxALIGN_CENTER_VERTICAL);
-    header->AddStretchSpacer(1);
-    header->Add(m_sync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-    header->Add(m_settings, 0, wxALIGN_CENTER_VERTICAL);
+    m_header->Add(m_chevron, 0, wxALIGN_CENTER_VERTICAL);
+    m_header->Add(m_title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+    m_header->Add(m_summary, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(6));
+    m_header->Add(m_sync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+    m_header->Add(m_settings, 0, wxALIGN_CENTER_VERTICAL);
+
+    // The whole line folds the section, but for its two buttons. On the press, as the section titles: a release left over from a
+    // dialog closing must not fold it.
+    auto toggle = [this](wxMouseEvent &evt) {
+        if (evt.GetEventObject() == this && evt.GetY() >= m_header->GetPosition().y + m_header->GetSize().y)
+            return;
+        if (on_toggle)
+            CallAfter([this]() {
+                if (on_toggle)
+                    on_toggle();
+            });
+    };
+    for (wxWindow *w : { static_cast<wxWindow *>(this), static_cast<wxWindow *>(m_chevron), static_cast<wxWindow *>(m_title), static_cast<wxWindow *>(m_summary) }) {
+        w->Bind(wxEVT_LEFT_DOWN, toggle);
+        w->Bind(wxEVT_LEFT_DCLICK, toggle);
+    }
+    for (wxWindow *w : { static_cast<wxWindow *>(m_chevron), static_cast<wxWindow *>(m_title), static_cast<wxWindow *>(m_summary) })
+        w->SetCursor(wxCURSOR_HAND);
+    // Space on the focused chevron.
+    m_chevron->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+        if (on_toggle)
+            on_toggle();
+    });
 
     m_row     = new NozzleTileRow(this);
     auto *top = new wxBoxSizer(wxVERTICAL);
-    top->Add(header, 0, wxEXPAND | wxBOTTOM, FromDIP(4));
-    top->Add(m_row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+    top->Add(m_header, 0, wxEXPAND);
+    top->Add(m_row, 0, wxEXPAND);
     SetSizer(top);
+    m_row->Hide();
+    apply_sizes();
+    update_summary();
     sys_color_changed();
+}
+
+void NozzleStrip::apply_sizes()
+{
+    m_header->SetMinSize(-1, FromDIP(PrinterSection::NOZZLE_HEADER_H));
+    m_summary->SetMinSize(wxSize(FromDIP(10), -1));
+}
+
+void NozzleStrip::set_controls(wxWindow *controls)
+{
+    m_controls = controls;
+    GetSizer()->Add(controls, 0, wxEXPAND);
+    update_body();
+}
+
+void NozzleStrip::use_tiles(bool tiles)
+{
+    m_tiles_active = tiles;
+    update_body();
+}
+
+void NozzleStrip::update_body()
+{
+    // A control about to be hidden does not keep the keyboard.
+    if (wxWindow *focus = wxWindow::FindFocus();
+        m_collapsed && focus != nullptr && (focus == m_row || m_row->IsDescendant(focus) || (m_controls != nullptr && m_controls->IsDescendant(focus))))
+        m_chevron->SetFocus();
+    m_row->Show(m_tiles_active && !m_collapsed);
+    if (m_controls != nullptr)
+        m_controls->Show(!m_tiles_active && !m_collapsed);
+    // Reading the nozzles and the Extruder Settings dialog belong to the tiles.
+    m_sync->Show(m_tiles_active && m_sync_wanted);
+    m_settings->Show(m_tiles_active);
+    InvalidateBestSize();
+    Layout();
 }
 
 void NozzleStrip::show_sync(bool show)
 {
-    if (m_sync->IsShown() != show) {
-        m_sync->Show(show);
+    m_sync_wanted = show;
+    if (m_sync->IsShown() != (show && m_tiles_active)) {
+        m_sync->Show(show && m_tiles_active);
         Layout();
     }
+}
+
+void NozzleStrip::set_title(const wxString &title)
+{
+    if (m_title->GetLabel() != title) {
+        m_title->SetLabel(title);
+        Layout();
+    }
+}
+
+void NozzleStrip::set_summary(const wxString &summary, const wxString &tooltip, bool warning)
+{
+    if (m_summary_text == summary && m_summary_tooltip == tooltip && m_summary_warning == warning)
+        return;
+    m_summary_text    = summary;
+    m_summary_tooltip = tooltip;
+    m_summary_warning = warning;
+    update_summary();
+}
+
+void NozzleStrip::update_summary()
+{
+    const wxString text = m_collapsed ? m_summary_text : wxString();
+    if (m_summary->GetLabel() != text)
+        m_summary->SetLabel(text);
+    m_summary->SetForegroundColour(m_summary_warning ? NozzleStyle::error() : NozzleStyle::secondary_text());
+    m_summary->Refresh();
+    wxString tip = _L("Click to collapse / expand");
+    if (m_collapsed && !m_summary_tooltip.empty())
+        tip = m_summary_tooltip + "\n" + tip;
+    for (wxWindow *w : { static_cast<wxWindow *>(m_chevron), static_cast<wxWindow *>(m_title), static_cast<wxWindow *>(m_summary) })
+        if (w->GetToolTipText() != tip)
+            w->SetToolTip(tip);
+}
+
+void NozzleStrip::set_collapsed(bool collapsed)
+{
+    if (m_collapsed == collapsed)
+        return;
+    m_collapsed = collapsed;
+    m_chevron->SetBitmap_(collapsed ? "chevron_right" : "chevron_down");
+    update_summary();
+    update_body();
 }
 
 void NozzleStrip::sys_color_changed()
@@ -403,14 +515,18 @@ void NozzleStrip::sys_color_changed()
     SetBackgroundColour(GetParent()->GetBackgroundColour());
     m_title->SetForegroundColour(NozzleStyle::text());
     m_settings->SetForegroundColour(NozzleStyle::accent());
+    m_chevron->msw_rescale();
     m_sync->msw_rescale();
     m_row->sys_color_changed();
+    update_summary();
     Refresh();
 }
 
 void NozzleStrip::msw_rescale()
 {
+    m_chevron->msw_rescale();
     m_sync->msw_rescale();
+    apply_sizes();
     m_row->msw_rescale();
     Layout();
 }
