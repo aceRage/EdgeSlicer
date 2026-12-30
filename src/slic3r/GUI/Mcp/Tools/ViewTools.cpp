@@ -474,8 +474,8 @@ void register_view_tools(CommandCatalog& catalog)
         "- `user_mode` switches Simple / Advanced / Developer (the Process tab's pages), as Preferences does. develop "
         "turns Preferences > Developer mode on (from Simple it also picks Advanced, where the Developer lines show); "
         "simple and advanced turn Developer mode off. It may be given alone and reads back simple, advanced or develop.\n"
-        "- On Prepare, `gizmo` opens a tool of the 3D view on the selection as its toolbar button does (supports, seam, color and "
-        "fuzzy_skin are the painting tools; `none` closes the open tool); refused where the button is grey. canvas_state reads its "
+        "- On Prepare, `gizmo` opens a tool of the 3D view on the selection as its toolbar button does (supports, seam, color, "
+        "fuzzy_skin, inset and no_top_layers are the painting tools; `none` closes the open tool); refused where the button is grey. canvas_state reads its "
         "handles, canvas_drag uses it, widget_list lists its panel. The Text, SVG and Paint Split tools have no name here.\n"
         "The reply reads the view back as app_state's `view` gives it: tab, user_mode, camera (type, zoom) and on the "
         "Preview view_type plus layers [first, last, count] with z [bottom, top] in mm. The 3D view draws a moment later: "
@@ -488,7 +488,8 @@ void register_view_tools(CommandCatalog& catalog)
                                     {"description", "With zoom: zoom toward this point of the 3D view, [x, y] as fractions of its width and height "
                                                     "from the top left ([0.5, 0.5] = the middle), as the wheel does with Zoom to mouse position."}}},
                        {"gizmo", enum_prop({"none", "move", "rotate", "scale", "lay_on_face", "cut", "mesh_boolean", "supports", "seam", "fuzzy_skin",
-                                            "color", "texture", "measure", "assembly", "simplify", "brim_ears", "sculpt", "edit", "split_to_fit"},
+                                            "color", "texture", "measure", "assembly", "simplify", "brim_ears", "sculpt", "edit", "split_to_fit", "inset",
+                                            "no_top_layers"},
                                            "Prepare only: the tool to open on the selection.")},
                        {"view_type", preview_view_type_enum_prop()},
                        {"user_mode", enum_prop({"simple", "advanced", "develop"}, "App user mode: Simple, Advanced or Developer (Process pages).")},

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 09:19-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6658,6 +6658,12 @@ msgstr ""
 msgid "Remove paint-on fuzzy skin"
 msgstr ""
 
+msgid "Remove painted insets"
+msgstr ""
+
+msgid "Remove No top layers paint"
+msgstr ""
+
 msgid "Delete connector from object which is a part of cut"
 msgstr ""
 
@@ -10476,6 +10482,9 @@ msgstr ""
 msgid "Settings"
 msgstr ""
 
+msgid "Value is out of range."
+msgstr ""
+
 msgid "Texture"
 msgstr ""
 
@@ -11141,9 +11150,6 @@ msgstr ""
 msgid "Empty string"
 msgstr ""
 
-msgid "Value is out of range."
-msgstr ""
-
 #, possible-c-format
 msgid "%s can't be a percentage"
 msgstr ""
@@ -11238,13 +11244,86 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr ""
 
+msgid "create new preset failed."
+msgstr ""
+
+msgid "Save first layer result"
+msgstr ""
+
+msgid "Test"
+msgstr ""
+
+msgid "Best square"
+msgstr ""
+
+msgid "Z offset"
+msgstr ""
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+
+msgid "Stock preset, save as"
+msgstr ""
+
+msgid "Printer"
+msgstr ""
+
+msgid "Save the Z offset to"
+msgstr ""
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+
+msgid "Bottom surface flow ratio"
+msgstr ""
+
+msgid "Undo"
+msgstr ""
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% is not there any more."
+msgstr ""
+
+#, possible-boost-format
+msgid "%1%: %2%, no change"
+msgstr ""
+
+#, possible-boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+
+#, possible-boost-format
+msgid "Saved to %1%"
+msgstr ""
+
+msgid "Your presets already print like this square."
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% could not be saved."
+msgstr ""
+
 msgid "Save max flowrate result"
 msgstr ""
 
 msgid "High flow"
-msgstr ""
-
-msgid "Test"
 msgstr ""
 
 msgid "Save to filament"
@@ -11271,12 +11350,6 @@ msgid ""
 msgstr ""
 
 msgid "Safety margin"
-msgstr ""
-
-msgid "Stock preset, save as"
-msgstr ""
-
-msgid "Undo"
 msgstr ""
 
 msgid ""
@@ -11323,13 +11396,6 @@ msgstr ""
 
 #, possible-boost-format
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
-msgstr ""
-
-msgid "create new preset failed."
-msgstr ""
-
-#, possible-boost-format
-msgid "%1% could not be saved."
 msgstr ""
 
 #, possible-boost-format
@@ -11797,9 +11863,6 @@ msgstr ""
 
 msgctxt "Noun"
 msgid "Print"
-msgstr ""
-
-msgid "Printer"
 msgstr ""
 
 msgid "Total estimation"
@@ -12462,6 +12525,21 @@ msgid ""
 msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
+msgstr ""
+
+msgid "Start test"
+msgstr ""
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr ""
+
+msgid "Save result"
+msgstr ""
+
+msgid "Save the Z offset and flow of the best square"
+msgstr ""
+
+msgid "First layer"
 msgstr ""
 
 msgid "Start a new window"
@@ -13933,6 +14011,12 @@ msgid "Cut connectors"
 msgstr ""
 
 msgid "Paint-on fuzzy skin"
+msgstr ""
+
+msgid "Painted insets"
+msgstr ""
+
+msgid "No top layers"
 msgstr ""
 
 msgid "Color Pattern"
@@ -15478,6 +15562,14 @@ msgstr ""
 msgid "No speeds provided for calibration. Use default optimal speed "
 msgstr ""
 
+msgid "First layer test"
+msgstr ""
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+
 msgid "Import SLA archive"
 msgstr ""
 
@@ -15643,6 +15735,17 @@ msgstr ""
 msgid ""
 "The brim fins of %1% are EdgeSlicer settings and were left out, so Bambu "
 "Studio will not print them."
+msgstr ""
+
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+
+msgid "Apply Inset"
+msgstr ""
+
+msgid "No top layers paint is not part of this file."
 msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
@@ -18154,6 +18257,12 @@ msgstr ""
 msgid "Search in preset"
 msgstr ""
 
+#, possible-c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -18539,10 +18648,16 @@ msgstr ""
 msgid "Overhang speed"
 msgstr ""
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
 
 msgid "Set speed for external and internal bridges"
@@ -21240,6 +21355,53 @@ msgstr ""
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr ""
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr ""
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr ""
+
+msgid "Start the first layer test again."
+msgstr ""
+
+msgid "The first layer height changed."
+msgstr ""
+
+msgid "The first layer test cannot print on a raft."
+msgstr ""
+
+msgid "A square of the first layer test is not one layer high."
+msgstr ""
+
+msgid "The first layer test must print with one filament."
+msgstr ""
+
+msgid "A square of the first layer test has no Z offset."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+
+msgid "The number strips of the first layer test must print first."
+msgstr ""
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr ""
+
 msgid "Honeycomb"
 msgstr ""
 
@@ -22878,9 +23040,6 @@ msgid ""
 "with the filament flow ratio, and if set, the object's flow ratio."
 msgstr ""
 
-msgid "Bottom surface flow ratio"
-msgstr ""
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -23148,23 +23307,95 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
 msgstr ""
 
 msgid "mm/s or %"
 msgstr ""
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr ""
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
 
 msgid "Internal"
@@ -23197,31 +23428,30 @@ msgid ""
 "bridge speed are used instead of the process ones."
 msgstr ""
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
 
 msgid ""
@@ -29290,9 +29520,6 @@ msgstr ""
 msgid "Close holes"
 msgstr ""
 
-msgid "Z offset"
-msgstr ""
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -30494,6 +30721,36 @@ msgstr ""
 msgid ""
 "Number of walls around a resin well, at least 2. The wall left or added at "
 "an outer edge is this many lines wide. Set to 0 to use Wall loops."
+msgstr ""
+
+msgid "Inset depth"
+msgstr ""
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
+msgstr ""
+
+msgid "Inset depth 2"
+msgstr ""
+
+msgid "Inset depth 3"
+msgstr ""
+
+msgid "Inset depth 4"
+msgstr ""
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+
+msgid "Keep a wall at the edge"
+msgstr ""
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
 msgstr ""
 
 msgid "Top shell thickness"
@@ -32563,6 +32820,15 @@ msgid ""
 "one, which <datadir>/mcp/server.json then names. Implies --mcp."
 msgstr ""
 
+msgid "MCP instance name"
+msgstr ""
+
+msgid ""
+"For automated tests only, with --mcp: a name for this copy when several run "
+"on one data folder. Its server.json is then <datadir>/mcp/instance-<name>/"
+"server.json. Letters, digits, '-' and '_', at most 32."
+msgstr ""
+
 msgid "Private phone hub (agent test mode)"
 msgstr ""
 
@@ -34089,9 +34355,6 @@ msgstr ""
 msgid "Already printed?"
 msgstr ""
 
-msgid "Save result"
-msgstr ""
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -34429,6 +34692,102 @@ msgstr ""
 msgid ""
 "The two-band ironing flow test does not fit on the bed in Y. Use a printer "
 "with a deeper bed."
+msgstr ""
+
+msgid "Lowest"
+msgstr ""
+
+msgid "Highest"
+msgstr ""
+
+msgid "Step size"
+msgstr ""
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+
+msgid "First layer flow"
+msgstr ""
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+
+#, possible-boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+
+#, possible-boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+
+#, possible-boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+
+msgid "Enter a number in every field."
+msgstr ""
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr ""
+
+#, possible-boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr ""
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr ""
+
+#, possible-boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+
+#, possible-boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
 msgstr ""
 
 msgid "Choose a slot for the selected color"
@@ -38586,9 +38945,186 @@ msgid ""
 "(Print on: Left or Right), then slice again."
 msgstr ""
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, possible-boost-format
+msgid "%1% not made (%2%)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, possible-boost-format
+msgid "%1% not a level top"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, possible-boost-format
+msgid "%1% in a pocket"
+msgstr ""
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, possible-boost-format
+msgid "%1% printed solid (%2%)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, possible-boost-format
+msgid "%1% too small"
+msgstr ""
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, possible-boost-format
+msgid "%1% in other solid layers"
+msgstr ""
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, possible-boost-format
+msgid "No top layers: %1%."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, possible-boost-format
+msgid "%1% where the part is too thin"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, possible-boost-format
 msgid "%1% too narrow"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, possible-boost-format
+msgid "%1% covered by another part"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, possible-boost-format
+msgid "%1% on an underside"
+msgstr ""
+
+msgid "Spiral vase: painted insets are not made."
+msgstr ""
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, possible-boost-format
+msgid "Painted insets: %1% made"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, possible-boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, possible-boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr ""
+
+#. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+#, possible-boost-format
+msgid "%1% not sealed for resin (on a slope or side)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, possible-boost-format
+msgid "%1% left out (%2%)"
+msgstr ""
+
+msgid "Offset layers"
+msgstr ""
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, possible-boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, possible-boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
+
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
+msgid "support"
+msgstr ""
+
+msgid "seam"
+msgstr ""
+
+msgid "fuzzy skin"
+msgstr ""
+
+msgid "no top layers"
+msgstr ""
+
+msgid "There is no painted inset to apply."
+msgstr ""
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr ""
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, possible-boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+
+msgid "Nothing of the part would be left."
+msgstr ""
+
+#. TRN %1% is a count of painted insets.
+#, possible-boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, possible-boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr ""
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr ""
+
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
+#, possible-boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr ""
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr ""
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
 msgstr ""
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
@@ -38634,9 +39170,6 @@ msgstr ""
 #. TRN %1% is a count of wells.
 #, possible-boost-format
 msgid "%1% with a model wall thinner than two lines."
-msgstr ""
-
-msgid "Offset layers"
 msgstr ""
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
@@ -47735,6 +48268,131 @@ msgstr ""
 msgid "Paint-on fuzzy skin editing"
 msgstr ""
 
+msgid "Inset"
+msgstr ""
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr ""
+
+msgid "Add inset"
+msgstr ""
+
+msgid "Remove inset"
+msgstr ""
+
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr ""
+
+#. TRN Inset tool: tick box, shows the painted areas sunk into the part.
+msgid "Show result"
+msgstr ""
+
+#. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
+msgid "Seal for resin"
+msgstr ""
+
+msgid "Change inset"
+msgstr ""
+
+msgid ""
+"A painted part has its own Resin wells setting. Change it in the settings of "
+"that part."
+msgstr ""
+
+msgid ""
+"Resin wells is already on for this object, and that seals pockets too. "
+"Change it in the print settings."
+msgstr ""
+
+msgid ""
+"Print the pocket walls and floor closed so the pocket can hold resin. Test "
+"with water first.\n"
+"Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
+"Seal recesses."
+msgstr ""
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, possible-boost-format
+msgid "Depth %1%"
+msgstr ""
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr ""
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
+msgstr ""
+
+msgid "Flat tops: rounded to whole layers."
+msgstr ""
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, possible-boost-format
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"Show the painted areas sunk by the depth before slicing. This is a sketch: "
+"edge walls and pockets that come out shallower only show in the sliced "
+"preview."
+msgstr ""
+
+msgid "Click a face to paint it up to its edges."
+msgstr ""
+
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+
+msgid "Entering Inset"
+msgstr ""
+
+msgid "Leaving Inset"
+msgstr ""
+
+msgid "Inset editing"
+msgstr ""
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr ""
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr ""
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+
+msgid "Erase No top layers paint"
+msgstr ""
+
+msgid "Paint No top layers"
+msgstr ""
+
+msgid "Entering No top layers"
+msgstr ""
+
+msgid "Leaving No top layers"
+msgstr ""
+
+msgid "No top layers editing"
+msgstr ""
+
 msgid "Entering Measure gizmo"
 msgstr ""
 
@@ -48268,6 +48926,18 @@ msgstr ""
 msgid ""
 "The pieces could not be merged into one solid; they are kept as overlapping "
 "solids, which slicers merge."
+msgstr ""
+
+msgid "Applying the insets"
+msgstr ""
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr ""
+
+msgid "Another project is open now. Nothing was applied."
+msgstr ""
+
+msgid "Undo brings everything back."
 msgstr ""
 
 msgid "An unexpected error occurred"

@@ -4,6 +4,8 @@
 #include "DailyTips.hpp"
 #include "NotificationManager.hpp"
 
+#include <optional>
+
 namespace Slic3r { namespace GUI {
 
 
@@ -52,6 +54,8 @@ public:
     void                set_hide_dailytips(bool hide) { m_hide_dailytips = hide; }
     void                on_change_color_mode(bool is_dark) override;
     std::vector<ShownButton> shown_buttons() const override;
+    // Edge (mcp gaps 22): the tip drawn under the progress, the "complete" or the "cancelled" line, for app_state.
+    std::optional<DailyTipsPanel::Shown> shown_tip() const;
 protected:
     void        init() override;
     void        render(GLCanvas3D& canvas, float initial_y, bool move_from_overlay, float overlay_width, float right_margin) override;

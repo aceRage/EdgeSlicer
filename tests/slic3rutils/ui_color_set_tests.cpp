@@ -7,13 +7,17 @@
 #include "libvgcode/include/ColorRange.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "slic3r/GUI/3DBed.hpp"
+#include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
@@ -262,4 +266,111 @@ TEST_CASE("Only the brush selectors repaint in the new color set", "[UiColorSet]
     CHECK(same_rgba(brushes.state_color(3), stored[3]));
     for (size_t i = 0; i < stored.size(); ++i)
         CHECK(same_rgba(filaments.state_color(i), stored[i]));
+}
+
+namespace {
+
+// What a color looks like to an eye without one kind of cones (Machado et al. 2009, full strength), as CIE L*a*b*.
+std::array<double, 3> lab_seen(const ColorRGBA& color, UIColorSet eye)
+{
+    static const double see[4][3][3] = {
+        { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } },
+        { { 0.367322, 0.860646, -0.227968 }, { 0.280085, 0.672501, 0.047413 }, { -0.011820, 0.042940, 0.968881 } },
+        { { 0.152286, 1.052583, -0.204868 }, { 0.114503, 0.786281, 0.099216 }, { -0.003882, -0.048116, 1.051998 } },
+        { { 1.255528, -0.076749, -0.178779 }, { -0.078411, 0.930809, 0.147602 }, { 0.004733, 0.691367, 0.303900 } } };
+    const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+    const double in[3] = { linear(color.r()), linear(color.g()), linear(color.b()) };
+    double       rgb[3];
+    for (int i = 0; i < 3; ++i)
+        rgb[i] = std::clamp(see[size_t(eye)][i][0] * in[0] + see[size_t(eye)][i][1] * in[1] + see[size_t(eye)][i][2] * in[2], 0., 1.);
+    const auto   f = [](double t) { return t > 0.008856 ? std::cbrt(t) : 7.787 * t + 16. / 116.; };
+    const double x = f((0.4124 * rgb[0] + 0.3576 * rgb[1] + 0.1805 * rgb[2]) / 0.9505), y = f(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]),
+                 z = f((0.0193 * rgb[0] + 0.1192 * rgb[1] + 0.9505 * rgb[2]) / 1.089);
+    return { 116. * y - 16., 500. * (x - y), 200. * (y - z) };
+}
+
+} // namespace
+
+TEST_CASE("The depths of the Inset tool are told apart by lightness and by every eye", "[UiColorSet][InsetPaint]")
+{
+    ColorSetGuard guard;
+    const std::array<const char*, 4> names{ "default", "deutan", "protan", "tritan" };
+    for (size_t set = 0; set < names.size(); ++set) {
+        set_ui_color_set(names[set]);
+        const auto& slots = ui_colors().inset_slots;
+        // The first depth is painted as all other tools paint.
+        CHECK(same_rgba(slots[0], ui_colors().enforcer));
+        for (size_t eye = 0; eye < names.size(); ++eye) {
+            // The set for one kind of eye is for that one and for full sight; the default one is for all.
+            if (set != 0 && eye != 0 && eye != set)
+                continue;
+            for (size_t a = 0; a < slots.size(); ++a)
+                for (size_t b = 0; b < a; ++b) {
+                    CAPTURE(names[set], names[eye], a, b);
+                    const auto one = lab_seen(slots[a], UIColorSet(eye)), two = lab_seen(slots[b], UIColorSet(eye));
+                    CHECK(std::hypot(one[0] - two[0], one[1] - two[1], one[2] - two[2]) > 20.);
+                    if (eye == 0)
+                        CHECK(std::abs(one[0] - two[0]) > 15.);
+                }
+            // "Show result" draws them darker: floor beside floor, wall beside wall, and the walls of a pocket around its floor.
+            const auto distance = [eye](const ColorRGBA& a, const ColorRGBA& b) {
+                const auto one = lab_seen(a, UIColorSet(eye)), two = lab_seen(b, UIColorSet(eye));
+                return std::hypot(one[0] - two[0], one[1] - two[1], one[2] - two[2]);
+            };
+            for (size_t a = 0; a < slots.size(); ++a) {
+                CAPTURE(names[set], names[eye], a);
+                CHECK(distance(shaded(slots[a], INSET_FLOOR_SHADE), shaded(slots[a], INSET_WALL_SHADE)) > 11.);
+                for (size_t b = 0; b < a; ++b) {
+                    CAPTURE(b);
+                    CHECK(distance(shaded(slots[a], INSET_FLOOR_SHADE), shaded(slots[b], INSET_FLOOR_SHADE)) > 15.);
+                    CHECK(distance(shaded(slots[a], INSET_WALL_SHADE), shaded(slots[b], INSET_WALL_SHADE)) > 11.);
+                    // The darkest one is where all of it could look black.
+                    if (a == 3) {
+                        CHECK(distance(shaded(slots[a], INSET_FLOOR_SHADE), shaded(slots[b], INSET_WALL_SHADE)) > 11.);
+                        CHECK(distance(shaded(slots[a], INSET_WALL_SHADE), shaded(slots[b], INSET_FLOOR_SHADE)) > 11.);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("The paint of the No top layers tool is told apart from the other paint by every eye", "[UiColorSet][NoTopLayers]")
+{
+    ColorSetGuard guard;
+    const std::array<const char*, 4> names{ "default", "deutan", "protan", "tritan" };
+    for (size_t set = 0; set < names.size(); ++set) {
+        set_ui_color_set(names[set]);
+        const UIColors& colors = ui_colors();
+        std::vector<ColorRGBA> others(colors.inset_slots.begin(), colors.inset_slots.end());
+        others.push_back(colors.enforcer);
+        others.push_back(colors.blocker);
+        others.push_back(GLVolume::NEUTRAL_COLOR); // the unpainted part
+        for (size_t eye = 0; eye < names.size(); ++eye) {
+            if (set != 0 && eye != 0 && eye != set)
+                continue;
+            const auto paint = lab_seen(colors.open_top, UIColorSet(eye));
+            for (size_t i = 0; i < others.size(); ++i) {
+                CAPTURE(names[set], names[eye], i);
+                const auto other = lab_seen(others[i], UIColorSet(eye));
+                CHECK(std::hypot(paint[0] - other[0], paint[1] - other[1], paint[2] - other[2]) > 20.);
+            }
+        }
+    }
+}
+
+TEST_CASE("The No top layers paint follows the color set", "[UiColorSet][NoTopLayers]")
+{
+    ColorSetGuard guard;
+    const TriangleMesh           mesh(its_make_cube(1., 1., 1.));
+    const std::vector<ColorRGBA> stored = { ColorRGBA(0.1f, 0.1f, 0.1f, 1.f), ColorRGBA(0.2f, 0.2f, 0.2f, 1.f) };
+    TriangleSelectorPatch        paint(mesh, stored);
+    CHECK(same_rgba(paint.state_color(1), stored[1]));
+    paint.set_live_open_top_color(true);
+    for (const char* name : { "default", "deutan", "protan", "tritan" }) {
+        set_ui_color_set(name);
+        CAPTURE(name);
+        CHECK(same_rgba(paint.state_color(1), ui_colors().open_top));
+        CHECK(same_rgba(paint.state_color(0), stored[0]));
+    }
 }

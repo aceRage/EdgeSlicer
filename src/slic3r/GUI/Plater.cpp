@@ -167,6 +167,7 @@
 #include "Widgets/NozzleStrip.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "libslic3r/MaxFlowTest.hpp"
+#include "CalibPresetSave.hpp"
 // Ultra: needed to stop the LAN camera around the modal send flow (see ultra_pause_device_camera).
 #include "Monitor.hpp"
 #include "MediaPlayCtrl.h"
@@ -193,6 +194,7 @@
 #include "GcodeSyncDialog.hpp"
 #include "Jobs/OrientJob.hpp"
 #include "Jobs/ArrangeJob.hpp"
+#include "Jobs/InsetPermanentJob.hpp"
 #include "Jobs/FillBedJob.hpp"
 #include "ScaleToVolumeDialog.hpp"
 #include "Jobs/RotoptimizeJob.hpp"
@@ -1777,8 +1779,8 @@ std::vector<int> get_min_flush_volumes(const DynamicPrintConfig& full_config)
     const ConfigOptionBools* long_retractions_when_cut_opt = full_config.option<ConfigOptionBools>("long_retractions_when_cut");
     bool machine_activated = false;
     if (long_retractions_when_cut_opt) {
-        machine_activated = long_retractions_when_cut_opt->values[0] == 1;
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get long_retractions_when_cut from config, value=%1%, activated=%2%")%long_retractions_when_cut_opt->values[0] %machine_activated;
+        machine_activated = !long_retractions_when_cut_opt->values.empty() && long_retractions_when_cut_opt->values[0] == 1;
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get long_retractions_when_cut from config, value=%1%, activated=%2%")%long_retractions_when_cut_opt->serialize() %machine_activated;
     }
 
     size_t filament_size = full_config.option<ConfigOptionFloats>("filament_diameter")->values.size();
@@ -1801,6 +1803,14 @@ std::vector<int> get_min_flush_volumes(const DynamicPrintConfig& full_config)
         filament_long_retractions_when_cut = filament_long_retractions_when_cut_opt->values;
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get filament_long_retractions_when_cut from config, size=%1%, values=%2%")%filament_long_retractions_when_cut.size() %filament_long_retractions_when_cut_opt->serialize();
     }
+
+    // The command line may pass lists shorter than the filaments (a filament preset without the key).
+    if (printer_retraction_distance_when_cut.empty())
+        printer_retraction_distance_when_cut.push_back(18.);
+    if (filament_retraction_distance_when_cut.size() < filament_size)
+        filament_retraction_distance_when_cut.resize(filament_size, 18.);
+    if (filament_long_retractions_when_cut.size() < filament_size)
+        filament_long_retractions_when_cut.resize(filament_size, 0);
 
     for (size_t idx = 0; idx < filament_size; ++idx) {
         int extra_flush_volume = nozzle_volume_val;
@@ -19159,6 +19169,8 @@ bool Plater::priv::replace_volume_with_stl(int object_idx, int volume_idx, const
     new_volume->seam_facets.assign(old_volume->seam_facets);
     new_volume->mmu_segmentation_facets.assign(old_volume->mmu_segmentation_facets);
     new_volume->fuzzy_skin_facets.assign(old_volume->fuzzy_skin_facets);
+    new_volume->inset_facets.assign(old_volume->inset_facets);
+    new_volume->open_top_facets.assign(old_volume->open_top_facets);
     std::swap(old_model_object->volumes[volume_idx], old_model_object->volumes.back());
     old_model_object->delete_volume(old_model_object->volumes.size() - 1);
     if (!sinking)
@@ -25205,6 +25217,57 @@ void Plater::calib_temp_retraction(const Calib_Params& params)
     p->background_process.fff_print()->set_calib_params(params);
 }
 
+void Plater::calib_first_layer(const FirstLayerTestRange& z_offsets, const FirstLayerTestRange& flows, InfillPattern pattern, int filament)
+{
+    if (new_project(false, false, _L("First layer test")) == wxID_CANCEL)
+        return;
+    wxGetApp().mainframe->select_tab(size_t(MainFrame::tp3DEditor));
+
+    PresetBundle&             bundle  = *wxGetApp().preset_bundle;
+    DynamicPrintConfig&       process = bundle.prints.get_edited_preset().config;
+    const DynamicPrintConfig& printer = bundle.printers.get_edited_preset().config;
+    const Preset&             slot    = calibration_filament(bundle, filament - 1);
+    // Starting the project may have dropped unsaved edits the dialog still saw.
+    const FirstLayerTestSetup  setup  = first_layer_test_setup(printer, process, slot.config);
+    const FirstLayerTest       test   = plan_first_layer_test(setup, z_offsets, flows, pattern, filament);
+    const FirstLayerTestLayout layout = first_layer_test_layout(test, first_layer_test_printable(printer));
+    if (!test.valid() || !layout.fits()) {
+        MessageDialog(this, _L("The test does not suit the settings of the new project. Start it again to see what is allowed now."), _L("First layer test"),
+                      wxICON_WARNING | wxOK).ShowModal();
+        return;
+    }
+
+    apply_first_layer_test_process(process);
+    make_first_layer_test(model(), test, layout);
+    PartPlate*          plate  = get_partplate_list().get_curr_plate();
+    const Vec3d         origin = plate != nullptr ? plate->get_origin() : Vec3d(Vec3d::Zero());
+    std::vector<size_t> object_idxs;
+    for (size_t i = 0; i < model().objects.size(); ++i) {
+        ModelInstance* instance = model().objects[i]->instances.front();
+        instance->set_offset(instance->get_offset() + origin);
+        sidebar().obj_list()->add_object_to_list(i, i + 1 == model().objects.size());
+        object_idxs.push_back(i);
+    }
+    changed_objects(object_idxs);
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+
+    p->background_process.fff_print()->set_calib_params(first_layer_test_calib_params(test));
+
+    // Remembered, so the result can be saved after the print (Calibration > First layer > Save result).
+    FirstLayerTestRecord record;
+    record.time            = std::int64_t(std::time(nullptr));
+    record.printer_preset  = bundle.printers.get_edited_preset().name;
+    record.process_preset  = bundle.prints.get_edited_preset().name;
+    record.filament_preset = slot.name;
+    record.setup           = setup;
+    record.z_offsets       = test.z_offsets;
+    record.flows           = test.flows;
+    record.pattern         = ConfigOptionEnum<InfillPattern>(test.pattern).serialize();
+    record.plate           = bundle.project_config.opt_serialize("curr_bed_type");
+    add_first_layer_test_record(first_layer_test_records_file(), record);
+}
+
 void Plater::calib_VFA(const Calib_Params& params)
 {
     const auto calib_vfa_name = wxString::Format(L"VFA test");
@@ -27828,6 +27891,40 @@ static void warn_live_brim_fins_dropped(NotificationManager *notifications, cons
         format(_u8L("The brim fins of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them."), list));
 }
 
+// Painted insets are made by the slicer, so no other program and no mesh has them (tests/design_painted_inset.md, section 6).
+static void warn_painted_insets_left_out(Plater &plater, const std::set<const ModelObject *> &exported)
+{
+    InsetPermanentJob::Request request;
+    for (const ModelObject *object : exported)
+        if (object->is_inset_painted())
+            request.objects.push_back(object->id());
+    if (request.objects.empty())
+        return;
+    // Not a plater warning: one the user closed would never show again.
+    plater.get_notification_manager()->push_notification(
+        NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+        _u8L("Painted insets are not part of this file. Apply them and export again to include them."), _u8L("Apply Inset"),
+        [&plater, request](wxEvtHandler *) {
+            if (!plater.get_ui_job_worker().is_idle())
+                return false;
+            // The user can have done something else since: only the objects that still have paint.
+            wxGetApp().CallAfter([&plater, request]() { make_insets_permanent(plater, request); });
+            return true;
+        });
+}
+
+// "No top layers" paint is EdgeSlicer's own as well. Bambu Studio prints those faces with a normal top.
+static void warn_open_tops_left_out(NotificationManager *notifications, const Model &model)
+{
+    if (!model.is_open_top_painted())
+        return;
+    // Not a plater warning: one the user closed would never show again.
+    notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                     _u8L("No top layers paint is not part of this file."));
+}
+
+static std::set<const ModelObject *> all_objects(const Model &model) { return { model.objects.begin(), model.objects.end() }; }
+
 void Plater::export_bambu_3mf()
 {
     wxString path = p->get_export_file(FT_3MF);
@@ -27848,6 +27945,8 @@ void Plater::export_bambu_3mf()
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
+    warn_painted_insets_left_out(*this, all_objects(p->model));
+    warn_open_tops_left_out(p->notification_manager.get(), p->model);
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -28023,6 +28122,8 @@ void Plater::export_and_open_in_bambu_studio()
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
+    warn_painted_insets_left_out(*this, all_objects(p->model));
+    warn_open_tops_left_out(p->notification_manager.get(), p->model);
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.
@@ -28309,11 +28410,13 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
     // A file that could not be written (a name the file system refuses, a full disk) used to be
     // reported as nothing at all; collect them and say so once.
     std::vector<std::string> failed_files;
+    std::set<const ModelObject *> exported;
     auto store = [&failed_files, draco, drc_bits](const std::string &file, TriangleMesh &mesh) {
         if (!(draco ? Slic3r::store_drc(file.c_str(), &mesh, drc_bits) : Slic3r::store_stl(file.c_str(), &mesh, true)))
             failed_files.push_back(file);
     };
-    auto report_failed = [this, &failed_files, draco]() {
+    auto report_failed = [this, &failed_files, &exported, draco]() {
+        warn_painted_insets_left_out(*this, exported);
         if (failed_files.empty())
             return;
         wxString files;
@@ -28327,6 +28430,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
         if (selection.is_single_full_object()) {
             const auto obj_idx = selection.get_object_idx();
             const ModelObject* model_object = p->model.objects[obj_idx];
+            exported.insert(model_object);
             if (selection.get_mode() == Selection::Instance)
                 mesh = mesh_to_export(*model_object, (model_object->instances.size() > 1) ? -1 : selection.get_instance_idx());
             else {
@@ -28341,6 +28445,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
             const std::set<std::pair<int, int>>& instances_idxs = p->get_selection().get_selected_object_instances();
             for (const std::pair<int, int>& i : instances_idxs) {
                 ModelObject* object = p->model.objects[i.first];
+                exported.insert(object);
                 mesh.merge(mesh_to_export(*object, i.second));
             }
         }
@@ -28348,6 +28453,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
             const std::set<std::pair<int, int>> &instances_idxs = p->get_selection().get_selected_object_instances();
             for (const std::pair<int, int> &i : instances_idxs) {
                 ModelObject *object = p->model.objects[i.first];
+                exported.insert(object);
                 auto mesh = mesh_to_export(*object, i.second);
                 mesh.translate(-object->origin_translation.cast<float>());
 
@@ -28359,10 +28465,12 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
     }
     else if (!multi_stls) {
         for (const ModelObject* o : p->model.objects) {
+            exported.insert(o);
             mesh.merge(mesh_to_export(*o, -1));
         }
     } else {
         for (const ModelObject* o : p->model.objects) {
+            exported.insert(o);
             auto mesh = mesh_to_export(*o, -1);
             mesh.translate(-o->origin_translation.cast<float>());
             store(stl_export_file_path(path_u8, o->name, extension), mesh);
@@ -28465,6 +28573,8 @@ void Plater::export_stl_part()
 
     if (!Slic3r::store_stl(into_u8(out_path).c_str(), &mesh, true))
         show_error(this, _L("The following STL files could not be written:") + "\n" + out_path);
+    else if (model_volume->is_inset_painted())
+        warn_painted_insets_left_out(*this, { model_object });
 }
 
 // "Export outline as DXF": the 2D shape an SVG or text part is embossed from, in the plane of the
@@ -28626,6 +28736,11 @@ void Plater::export_step(bool selection_only)
         summary += " " + (boost::format(_u8L("%1% part(s) have holes in their mesh and were written as surfaces, not solids.")) %
                           report.open_parts).str();
     p->notification_manager->push_exporting_finished_notification(path.string(), path.parent_path().string(), false);
+    std::set<const ModelObject *> exported;
+    for (const StepExportItem &item : items)
+        if (item.object != nullptr)
+            exported.insert(item.object);
+    warn_painted_insets_left_out(*this, exported);
     if (report.warnings.empty())
         p->notification_manager->push_notification(summary);
     else {
@@ -32044,11 +32159,13 @@ void Plater::clear_before_change_mesh(int obj_idx)
     // may be different and they would make no sense.
     bool paint_removed = false;
     for (ModelVolume* mv : mo->volumes) {
-        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty();
+        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty() || !mv->inset_facets.empty() || !mv->open_top_facets.empty();
         mv->supported_facets.reset();
         mv->seam_facets.reset();
         mv->mmu_segmentation_facets.reset();
         mv->fuzzy_skin_facets.reset();
+        mv->inset_facets.reset();
+        mv->open_top_facets.reset();
     }
     if (paint_removed) {
         // snapshot_time is captured by copy so the lambda knows where to undo/redo to.

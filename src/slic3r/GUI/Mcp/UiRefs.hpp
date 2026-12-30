@@ -21,6 +21,9 @@ std::string clean_imgui_label(const std::string& label);
 // "##cursor_radius" -> "cursor_radius", "Select##select_source_volume" -> "select_source_volume",
 // "N###extruder_color_N" -> "extruder_color_N", "Move" -> "".
 std::string imgui_label_name(const std::string& label);
+// A text a panel draws, as text: all its lines, without the icon glyphs and color markers; what may be a secret is
+// masked. `cut` says whether it was longer than a reply gives of one text and lost its end.
+std::string clean_imgui_text(const std::string& text, bool& cut);
 // An ImGui window as locators name it: the shown title of its top window, so a panel's child
 // windows ("Move##gizmo/##body_1A2B3C4D") count as the panel.
 std::string imgui_window_label(const std::string& window);

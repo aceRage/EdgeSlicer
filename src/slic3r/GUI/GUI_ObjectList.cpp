@@ -2926,6 +2926,22 @@ void ObjectList::del_info_item(const int obj_idx, InfoItemType type)
         break;
     }
 
+    case InfoItemType::Inset: {
+        cnv->get_gizmos_manager().reset_all_states();
+        Plater::TakeSnapshot snapshot(plater, _u8L("Remove painted insets"));
+        for (ModelVolume* mv : (*m_objects)[obj_idx]->volumes)
+            mv->inset_facets.reset();
+        break;
+    }
+
+    case InfoItemType::NoTopLayers: {
+        cnv->get_gizmos_manager().reset_all_states();
+        Plater::TakeSnapshot snapshot(plater, _u8L("Remove No top layers paint"));
+        for (ModelVolume* mv : (*m_objects)[obj_idx]->volumes)
+            mv->open_top_facets.reset();
+        break;
+    }
+
     // BBS: remove Sinking
     case InfoItemType::HeightPattern: return;   // handled by height_pattern_remove()
     case InfoItemType::Undef : assert(false); break;
@@ -4269,10 +4285,14 @@ void ObjectList::part_selection_changed()
                     //case InfoItemType::CustomSeam:
                     case InfoItemType::MmSegmentation:
                     case InfoItemType::FuzzySkin:
+                    case InfoItemType::Inset:
+                    case InfoItemType::NoTopLayers:
                     {
                         GLGizmosManager::EType gizmo_type = info_type == InfoItemType::CustomSupports ? GLGizmosManager::EType::FdmSupports :
                                                             /*info_type == InfoItemType::CustomSeam ? GLGizmosManager::EType::Seam :*/
                                                             info_type == InfoItemType::FuzzySkin        ? GLGizmosManager::EType::FuzzySkin :
+                                                            info_type == InfoItemType::Inset            ? GLGizmosManager::EType::Inset :
+                                                            info_type == InfoItemType::NoTopLayers      ? GLGizmosManager::EType::NoTopLayers :
                                                             GLGizmosManager::EType::MmSegmentation;
                         GLGizmosManager& gizmos_mgr = wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager();
                         if (gizmos_mgr.get_current_type() != gizmo_type)
@@ -4509,6 +4529,29 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
                 Select(item_obj);
         }
     }
+
+    // Painted insets and "No top layers" paint: a row for each, a click on it opens the tool.
+    const auto update_paint_row = [&](InfoItemType type, bool painted) {
+        const wxDataViewItem item        = m_objects_model->GetInfoItemByType(item_obj, type);
+        const bool           should_show = printer_technology() == ptFFF && painted;
+        if (!item.IsOk() && should_show) {
+            m_objects_model->AddInfoChild(item_obj, type);
+            Expand(item_obj);
+        } else if (item.IsOk() && !should_show) {
+            const bool selected = selections ? selections->Index(item) != wxNOT_FOUND : IsSelected(item);
+            if (!selections && selected)
+                Unselect(item);
+            m_objects_model->Delete(item);
+            if (selections && selected) {
+                selections->Remove(item);
+                if (selections->Index(item_obj) == wxNOT_FOUND)
+                    selections->Add(item_obj);
+            } else if (selected)
+                Select(item_obj);
+        }
+    };
+    update_paint_row(InfoItemType::Inset, model_object->is_inset_painted());
+    update_paint_row(InfoItemType::NoTopLayers, model_object->is_open_top_painted());
 
     {
         bool shows = m_objects_model->IsSupportPainted(item_obj);

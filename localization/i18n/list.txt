@@ -88,6 +88,8 @@ src/slic3r/GUI/ExtraRenderers.cpp
 src/slic3r/GUI/EditGCodeDialog.cpp
 src/slic3r/GUI/Field.cpp
 src/slic3r/GUI/FlowTableField.cpp
+src/slic3r/GUI/CalibPresetSave.cpp
+src/slic3r/GUI/FirstLayerResultDialog.cpp
 src/slic3r/GUI/MaxFlowResultDialog.cpp
 src/slic3r/GUI/FavoriteFilamentsUI.cpp
 src/slic3r/GUI/GCodeViewer.cpp
@@ -245,6 +247,9 @@ src/libslic3r/CurveModel.cpp
 src/libslic3r/CurvedTops.cpp
 src/libslic3r/FDMHollowing.cpp
 src/libslic3r/NozzleProcess.cpp
+src/libslic3r/NoTopLayers.cpp
+src/libslic3r/PaintedInset.cpp
+src/libslic3r/PaintedInsetPermanent.cpp
 src/libslic3r/ResinWells.cpp
 src/libslic3r/SupportSet.cpp
 src/libslic3r/TextureImportMeshRepair.cpp
@@ -391,6 +396,10 @@ src/slic3r/GUI/Gizmos/GLGizmoCut.hpp
 src/slic3r/GUI/Gizmos/GLGizmoEdit.cpp
 src/slic3r/GUI/Gizmos/GLGizmoFuzzySkin.cpp
 src/slic3r/GUI/Gizmos/GLGizmoFuzzySkin.hpp
+src/slic3r/GUI/Gizmos/GLGizmoInset.cpp
+src/slic3r/GUI/Gizmos/GLGizmoInset.hpp
+src/slic3r/GUI/Gizmos/GLGizmoNoTopLayers.cpp
+src/slic3r/GUI/Gizmos/GLGizmoNoTopLayers.hpp
 src/slic3r/GUI/Gizmos/GLGizmoMeasure.hpp
 src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentationAirbrush.cpp
 src/slic3r/GUI/Gizmos/GLGizmoPaintSplit.hpp
@@ -400,6 +409,7 @@ src/slic3r/GUI/Gizmos/GLGizmoTextureDisplacement.hpp
 src/slic3r/GUI/Jobs/BevelJob.cpp
 src/slic3r/GUI/Jobs/EmbossJob.cpp
 src/slic3r/GUI/Jobs/FinBakeJob.cpp
+src/slic3r/GUI/Jobs/InsetPermanentJob.cpp
 src/slic3r/GUI/Jobs/PlaterWorker.hpp
 src/slic3r/GUI/Jobs/QuadRemeshJob.cpp
 src/slic3r/GUI/Jobs/RotoptimizeJob.hpp

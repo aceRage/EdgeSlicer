@@ -23,6 +23,7 @@
 #include "LocalZOrderOptimizer.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "MultiMaterialSegmentation.hpp"
+#include "PaintedInsetColour.hpp"
 #include "Airbrush/AirbrushBake.hpp"
 #include "Print.hpp"
 #include "SVG.hpp"
@@ -69,7 +70,8 @@ static coordf_t compute_slice_z(PrintObject *print_object, size_t i_layer, coord
         }
     }
 
-    if (!zaa_active || i_layer == 0)
+    // Painted insets turn Z contouring off for the object (PrintObject::need_z_contouring()), so the plane stays mid-layer too.
+    if (!zaa_active || i_layer == 0 || print_object->has_painted_insets())
         return 0.5 * (lo + hi);
 
     coordf_t slice_z = lo + z_offset;
@@ -199,9 +201,7 @@ static std::vector<VolumeSlices> slice_volumes_inner(
     params_base.closing_radius = print_object_config.slice_closing_radius.value;
     params_base.extra_offset   = 0;
     params_base.trafo          = object_trafo;
-    //BBS: 0.0025mm is safe enough to simplify the data to speed slicing up for high-resolution model.
-    //Also has on influence on arc fitting which has default resolution 0.0125mm.
-    params_base.resolution = print_config.resolution <= 0.001 ? 0.0f : 0.0025;
+    params_base.resolution     = MeshSlicingParamsEx::resolution_of_parts(print_config.resolution);
     switch (print_object_config.slicing_mode.value) {
     case SlicingMode::Regular:    params_base.mode = MeshSlicingParams::SlicingMode::Regular; break;
     case SlicingMode::EvenOdd:    params_base.mode = MeshSlicingParams::SlicingMode::EvenOdd; break;
@@ -900,6 +900,8 @@ void PrintObject::slice()
     m_print->throw_if_canceled();
     m_typed_slices = false;
     this->clear_layers();
+    // Before the layers: painted insets keep the slicing planes at mid-layer (compute_slice_z()).
+    this->find_inset_paint();
     {
         std::vector<coordf_t> object_layers = generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value);
         // precise_z_height brings the top of the last layer to the object's height by sharing the difference out
@@ -991,8 +993,14 @@ void PrintObject::slice()
     // Detect and process holes that should be converted to polyholes
     this->_transform_hole_to_polyholes();
 
+    // Painted insets: pockets in the outlines, which the resin wells then see as recesses of the model.
+    this->make_painted_insets();
+
     // Resin wells: the last change to the outlines.
     this->make_resin_wells();
+
+    // "No top layers" paint: masks only, the outlines stay.
+    this->make_open_tops();
 
     // BBS: the actual first layer slices stored in layers are re-sorted by volume group and will be used to generate brim
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);
@@ -6114,7 +6122,11 @@ void PrintObject::slice_volumes()
         }
 
         BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - MMU segmentation";
-        std::vector<std::vector<ExPolygons>> mm_segmentation = multi_material_segmentation_by_painting(*this, [print]() { print->throw_if_canceled(); });
+        // Painted insets: the floors of the pockets are painted like the surface above them.
+        const std::unique_ptr<PaintedInset::SunkColour> sunk = this->find_sunk_colour();
+        std::vector<std::vector<ExPolygons>> mm_segmentation = multi_material_segmentation_by_painting(*this, [print]() { print->throw_if_canceled(); }, sunk.get());
+        if (sunk != nullptr)
+            sunk->fill_pockets(mm_segmentation);
         apply_mixed_surface_indentation(*this, mm_segmentation);
         apply_mixed_component_surface_offsets(*this, mm_segmentation);
         std::vector<std::vector<ExPolygons>> local_z_segmentation =

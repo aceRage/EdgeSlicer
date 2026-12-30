@@ -180,6 +180,14 @@ TEST_CASE("an address in a text loses its login, query and fragment", "[Mcp][Pla
     CHECK(hide_address_secrets("ends ://") == "ends ://");
 }
 
+TEST_CASE("a daily tip is given without its bold marks, and a folded one without its text", "[Mcp][PlateProblems]")
+{
+    const json tip = tip_json("\x02Head\x03\nUse \x02Lay\x03 on \xC3\xA9", 3, 40, false);
+    CHECK(tip == json{{"text", "Head\nUse Lay on \xC3\xA9"}, {"page", 3}, {"pages", 40}});
+    CHECK(tip_json(std::string(kMaxProblemText + 1, 'x'), 1, 1, false)["cut"] == true);
+    CHECK(tip_json("not shown", 3, 40, true) == json{{"collapsed", true}});
+}
+
 TEST_CASE("only a notification button's ref is read as one", "[Mcp][PlateProblems]")
 {
     const std::optional<NotificationRef> ref = parse_notification_ref("n12.link");

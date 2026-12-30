@@ -65,6 +65,8 @@ enum class InfoItemType
     FuzzySkin,
     //Sinking
     CutConnectors,
+    Inset,          // painted insets
+    NoTopLayers,    // "No top layers" paint
     HeightPattern,  // one row per HeightColourPattern; the pattern id lives on the node
 };
 

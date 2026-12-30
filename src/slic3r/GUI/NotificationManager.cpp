@@ -2000,12 +2000,20 @@ void NotificationManager::push_slicing_warning_notification(const std::string& t
 	Ops::ProblemTarget target;
 	if (obj) {
 		target.objects.push_back(obj->id().id);
-		callback = [id = obj->id()](wxEvtHandler*) {
+		callback = [id = obj->id(), tool = GLGizmosManager::tool_for_slicing_warning(warning_msg_id)](wxEvtHandler*) {
 			auto& objects = wxGetApp().model().objects;
 			auto iter = std::find_if(objects.begin(), objects.end(), [id](auto o) { return o->id() == id; });
 			if (iter != objects.end()) {
 				wxGetApp().mainframe->select_tab(MainFrame::tp3DEditor);
 				wxGetApp().obj_list()->select_items({ {*iter, nullptr} });
+				if (tool != GLGizmosManager::Undefined)
+					// Once the 3D view has the selection and this canvas has drawn its frame.
+					wxGetApp().CallAfter([tool]() {
+						GLGizmosManager& gizmos = wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager();
+						// Opening the tool that is open would close it.
+						if (gizmos.get_current_type() != tool)
+							gizmos.open_gizmo(tool);
+					});
 			}
 			return false;
 		};
@@ -3143,6 +3151,9 @@ std::vector<NotificationManager::ShownNotification> NotificationManager::shown_n
 		one.plate_key = n.plate_key();
 		one.buttons   = n.shown_buttons();
 		one.collapsed = !one.buttons.empty() && one.buttons.front().id == "more";
+		if (const auto* progress = dynamic_cast<const SlicingProgressNotification*>(&n); progress != nullptr)
+			if (std::optional<DailyTipsPanel::Shown> tip = progress->shown_tip())
+				one.tip = ShownNotification::Tip{std::move(tip->text), tip->page, tip->pages, tip->collapsed};
 		out.push_back(std::move(one));
 	}
 	return out;

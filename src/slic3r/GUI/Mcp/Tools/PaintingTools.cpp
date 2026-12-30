@@ -1,4 +1,4 @@
-// Rule-based facet painting (supports / seam / multi_material / fuzzy_skin).
+// Rule-based facet painting (supports / seam / multi_material / fuzzy_skin / inset / open_top).
 // Edge (mcp gaps PR-07 / Prusa Y1): paint_facets, clear_painting, get_painting.
 // Selectors: all, height_band, normal_direction, painted_with. Edge object/part indexes.
 // Paint-depth policy (Lance): refuse objects that already carry MM paint while
@@ -15,12 +15,14 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/Jobs/InsetPermanentJob.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintDepth.hpp"
+#include "libslic3r/PaintedInset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -29,12 +31,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -66,6 +70,8 @@ const char* paint_kind_name(PaintKind kind)
     case PaintKind::Seam: return "seam";
     case PaintKind::MultiMaterial: return "multi_material";
     case PaintKind::FuzzySkin: return "fuzzy_skin";
+    case PaintKind::Inset: return "inset";
+    case PaintKind::OpenTop: return "open_top";
     }
     return "supports";
 }
@@ -104,7 +110,11 @@ PaintKind paint_kind_of(const std::string& name)
         return PaintKind::MultiMaterial;
     if (name == "fuzzy_skin")
         return PaintKind::FuzzySkin;
-    fail("invalid_argument", "kind is supports, seam, multi_material or fuzzy_skin");
+    if (name == "inset")
+        return PaintKind::Inset;
+    if (name == "open_top")
+        return PaintKind::OpenTop;
+    fail("invalid_argument", "kind is supports, seam, multi_material, fuzzy_skin, inset or open_top");
 }
 
 FacetsAnnotation& annotation_of(ModelVolume& volume, PaintKind kind)
@@ -114,6 +124,8 @@ FacetsAnnotation& annotation_of(ModelVolume& volume, PaintKind kind)
     case PaintKind::Seam: return volume.seam_facets;
     case PaintKind::MultiMaterial: return volume.mmu_segmentation_facets;
     case PaintKind::FuzzySkin: return volume.fuzzy_skin_facets;
+    case PaintKind::Inset: return volume.inset_facets;
+    case PaintKind::OpenTop: return volume.open_top_facets;
     }
     return volume.supported_facets;
 }
@@ -206,12 +218,14 @@ PaintTarget find_target(Plater& plater, const json& args, bool mutating)
     return target;
 }
 
-EnforcerBlockerType read_state(PaintKind kind, const json& args, const char* state_key, const char* extruder_key, bool for_paint)
+EnforcerBlockerType read_state(PaintKind kind, const json& args, const char* state_key, const char* extruder_key, const char* slot_key, bool for_paint)
 {
     const std::string state_name = arg_string(args, state_key);
     const bool        is_extruder = state_name == "extruder";
     if (args.contains(extruder_key) && !is_extruder)
         fail("invalid_argument", std::string(extruder_key) + " belongs only with state extruder");
+    if (args.contains(slot_key) && state_name != "inset")
+        fail("invalid_argument", std::string(slot_key) + " belongs only with state inset");
 
     if (state_name == "none")
         return EnforcerBlockerType::NONE;
@@ -222,6 +236,14 @@ EnforcerBlockerType read_state(PaintKind kind, const json& args, const char* sta
         return EnforcerBlockerType::BLOCKER;
     if (kind == PaintKind::FuzzySkin && state_name == "fuzzy_skin")
         return EnforcerBlockerType::FUZZY_SKIN;
+    if (kind == PaintKind::Inset && state_name == "inset") {
+        const int slot = arg_int(args, slot_key, 1);
+        if (slot < 1 || slot > PaintedInset::MAX_SLOTS)
+            fail("invalid_argument", std::string(slot_key) + " is 1 to " + std::to_string(PaintedInset::MAX_SLOTS));
+        return EnforcerBlockerType(slot);
+    }
+    if (kind == PaintKind::OpenTop && state_name == "open_top")
+        return EnforcerBlockerType::OPEN_TOP;
 
     if (kind != PaintKind::MultiMaterial || !is_extruder)
         fail("invalid_argument", "state does not belong to this painting kind");
@@ -248,6 +270,10 @@ json state_to_json(PaintKind kind, EnforcerBlockerType state)
         return "none";
     if (kind == PaintKind::FuzzySkin && state == EnforcerBlockerType::FUZZY_SKIN)
         return "fuzzy_skin";
+    if (kind == PaintKind::Inset)
+        return {{"state", "inset"}, {"slot", int(state)}};
+    if (kind == PaintKind::OpenTop && state == EnforcerBlockerType::OPEN_TOP)
+        return "open_top";
     if (kind == PaintKind::MultiMaterial) {
         json out{{"state", "extruder"}, {"extruder", int(state)}};
         return out;
@@ -484,7 +510,8 @@ std::optional<std::string> unused_select_arg(const json& args, const std::string
                           Pair{"z_max", "height_band"},
                           Pair{"max_angle", "normal_direction"},
                           Pair{"painted_state", "painted_with"},
-                          Pair{"painted_extruder", "painted_with"}}) {
+                          Pair{"painted_extruder", "painted_with"},
+                          Pair{"painted_slot", "painted_with"}}) {
         if (args.contains(p.arg) && select != p.sel)
             return std::string("Argument ") + p.arg + " belongs to select " + p.sel;
     }
@@ -497,17 +524,21 @@ void register_painting_tools(CommandCatalog& catalog)
 {
     NativeCommand paint = change_tool(
         "paint_facets", L("Paint facets"), "Objects",
-        "Paints model-part facets by rule (not a brush): kind supports|seam|multi_material|fuzzy_skin; "
+        "Paints model-part facets by rule (not a brush): kind supports|seam|multi_material|fuzzy_skin|inset|open_top; "
         "select all|height_band|normal_direction|painted_with. Edge `object` / optional `part` indexes. "
-        "state none|enforcer|blocker|fuzzy_skin|extruder (+ extruder slot). One undo step, none when nothing "
+        "state none|enforcer|blocker|fuzzy_skin|inset (+ depth slot)|open_top|extruder (+ extruder slot). "
+        "open_top: level tops there print without top shell layers. One undo step, none when nothing "
         "changes (reply changed false, undo_label null). At most 300000 facets per call (too_many_facets). "
         "Refused for paint-depth (bounded paint_depth_mode with MM paint, or starting multi_material under bounded depth); "
         "clear_painting is the way out.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all model parts when omitted."}}},
-                       {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin"}, "Painting kind.")},
-                       {"state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "extruder"}, "Paint state.")},
+                       {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin", "inset", "open_top"}, "Painting kind.")},
+                       {"state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "inset", "open_top", "extruder"}, "Paint state.")},
                        {"extruder", {{"type", "integer"}, {"minimum", 1}, {"description", "1-based filament slot for state extruder."}}},
+                       {"slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", PaintedInset::MAX_SLOTS},
+                                 {"description", "Depth slot for state inset, default 1. The depths are the object settings inset_depth, inset_depth_2, "
+                                                 "inset_depth_3 and inset_depth_4; 0 in the last three means as deep as inset_depth."}}},
                        {"select", enum_prop({"all", "height_band", "normal_direction", "painted_with"}, "Facet selection rule.")},
                        {"z_min", prop("number", "height_band lower Z (mm); object bottom when omitted.")},
                        {"z_max", prop("number", "height_band upper Z (mm); object top when omitted.")},
@@ -515,8 +546,9 @@ void register_painting_tools(CommandCatalog& catalog)
                        {"direction", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -1e6}, {"maximum", 1e6}}}, {"minItems", 3}, {"maxItems", 3},
                                       {"description", "normal_direction world vector; default [0,0,-1]."}}},
                        {"max_angle", prop("number", "normal_direction max angle degrees.")},
-                       {"painted_state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "extruder"}, "painted_with current state.")},
+                       {"painted_state", enum_prop({"none", "enforcer", "blocker", "fuzzy_skin", "inset", "open_top", "extruder"}, "painted_with current state.")},
                        {"painted_extruder", {{"type", "integer"}, {"minimum", 1}, {"description", "painted_with extruder when painted_state is extruder."}}},
+                       {"painted_slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", PaintedInset::MAX_SLOTS}, {"description", "painted_with depth slot when painted_state is inset; default 1."}}},
                        {"instance", {{"type", "integer"}, {"minimum", 0}, {"description", "Instance for world Z/normals; default 0."}}}},
                       {"object", "kind", "state", "select"}),
         [](const json& args, ToolContext& ctx) {
@@ -526,7 +558,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 PaintTarget      target = find_target(plater, args, true);
                 const PaintKind  kind   = paint_kind_of(arg_string(args, "kind"));
                 refuse_paint_depth(*target.object, kind, false);
-                const EnforcerBlockerType state = read_state(kind, args, "state", "extruder", true);
+                const EnforcerBlockerType state = read_state(kind, args, "state", "extruder", "slot", true);
                 const std::string         select = arg_string(args, "select");
                 if (auto err = unused_select_arg(args, select))
                     fail("invalid_argument", *err);
@@ -575,7 +607,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 } else if (select == "painted_with") {
                     if (!args.contains("painted_state"))
                         fail("invalid_argument", "painted_with needs painted_state");
-                    const EnforcerBlockerType painted = read_state(kind, args, "painted_state", "painted_extruder", false);
+                    const EnforcerBlockerType painted = read_state(kind, args, "painted_state", "painted_extruder", "painted_slot", false);
                     painter = [state, painted](TriangleSelector& selector, ModelVolume&, FacetsAnnotation& annotation) {
                         EnforcerBlockerStateMap map{};
                         for (size_t i = 0; i < map.size(); ++i)
@@ -602,7 +634,7 @@ void register_painting_tools(CommandCatalog& catalog)
         "paint_depth refusal. At most 300000 facets per call.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all model parts when omitted."}}},
-                       {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin"}, "Painting kind to clear.")}},
+                       {"kind", enum_prop({"supports", "seam", "multi_material", "fuzzy_skin", "inset", "open_top"}, "Painting kind to clear.")}},
                       {"object", "kind"}),
         [](const json& args, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([args] {
@@ -622,7 +654,7 @@ void register_painting_tools(CommandCatalog& catalog)
     NativeCommand get = inspect_tool(
         "get_painting", L("Get painting"),
         "Lists painting states per model part for an object: area, triangle_count, z_min/z_max per state, for each "
-        "kind that has paint. Edge `object` / optional `part`.",
+        "kind that has paint, with the depth slot of inset paint. Edge `object` / optional `part`.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all model parts when omitted."}}},
                        {"instance", {{"type", "integer"}, {"minimum", 0}, {"description", "Instance for world heights; default 0."}}}},
@@ -634,7 +666,7 @@ void register_painting_tools(CommandCatalog& catalog)
                 json        volumes = json::array();
                 for (ModelVolume* part : target.parts) {
                     json painting = json::object();
-                    for (PaintKind kind : {PaintKind::Supports, PaintKind::Seam, PaintKind::MultiMaterial, PaintKind::FuzzySkin}) {
+                    for (PaintKind kind : kPaintKinds) {
                         const FacetsAnnotation& annotation = annotation_of(*part, kind);
                         if (annotation.empty())
                             continue;
@@ -656,6 +688,56 @@ void register_painting_tools(CommandCatalog& catalog)
         });
     get.group = "Objects";
     catalog.add(get);
+
+    NativeCommand apply = change_tool(
+        "apply_inset", L("Apply Inset"), "Objects",
+        "Cuts the painted insets of an object (or of one `part`) into its mesh, as Apply Inset in the Inset tool does. "
+        "Slices the object once and waits for it. One undo step restores mesh, painting and settings. Reply: made, differences (what "
+        "was lost, held back or is not as in the print; empty when all went as it should), warning (only when the cut mesh may touch itself), undo_label. Refused with the reason (cannot_make) when it cannot be done.",
+        object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index."}}},
+                       {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "Part index; all painted parts when omitted."}}},
+                       {"timeout_s", {{"type", "number"}, {"minimum", 1}, {"maximum", 600}, {"description", "Stop waiting after this long (default 120); it may still finish."}}}},
+                      {"object"}),
+        [](const json& args, ToolContext& ctx) {
+            const auto timeout = std::chrono::milliseconds(int(arg_double(args, "timeout_s", 120) * 1000));
+            // Written and read on the UI thread only.
+            const auto report = std::make_shared<std::optional<InsetPermanentJob::Report>>();
+            ctx.run_ui([args, report] {
+                Plater& plater = ui_plater();
+                refuse_while_busy(plater);
+                PaintTarget                target = find_target(plater, args, false);
+                InsetPermanentJob::Request request;
+                request.objects = {target.object->id()};
+                request.quiet   = true;
+                if (args.contains("part"))
+                    request.parts = {size_t(arg_int(args, "part", 0))};
+                if (std::none_of(target.parts.begin(), target.parts.end(), [](const ModelVolume* part) { return part->is_inset_painted(); }))
+                    fail("not_painted", "There is no painted inset to apply");
+                if (!make_insets_permanent(plater, request, [report](const InsetPermanentJob::Report& done) { *report = done; }))
+                    fail("busy", "The app is busy with another task; try again");
+                return json(true);
+            });
+            const auto start = std::chrono::steady_clock::now();
+            for (;;) {
+                const json done = ctx.run_ui([args, report]() -> json {
+                    if (!report->has_value())
+                        return nullptr;
+                    const InsetPermanentJob::Report& r = **report;
+                    if (!r.done)
+                        fail("cannot_make", r.error);
+                    json out = {{"object", arg_int(args, "object", -1)}, {"made", r.made}, {"differences", r.differences}, {"undo_label", topmost_undo_label(ui_plater())}};
+                    if (!r.warning.empty())
+                        out["warning"] = r.warning;
+                    return out;
+                });
+                if (!done.is_null())
+                    return ToolResult::ok(done);
+                if (std::chrono::steady_clock::now() - start >= timeout || ctx.cancelled())
+                    return ToolResult::ok({{"satisfied", false}, {"note", "Still working; call app_wait {for:\"idle\"} then get_painting."}});
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            }
+        });
+    catalog.add(apply);
 }
 
 }}} // namespace Slic3r::GUI::Mcp

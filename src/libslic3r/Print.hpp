@@ -27,6 +27,8 @@
 #include "BrimSkirtReach.hpp"
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
+#include "NoTopLayers.hpp"
+#include "PaintedInset.hpp"
 #include "ResinWells.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "PrintMode.hpp"
@@ -743,6 +745,9 @@ public:
 
     // Called by make_perimeters()
     void slice();
+    // For PaintedInset::make_permanent(), on a print object that is used for nothing else: slices it and tells what the painted
+    // insets cut.
+    PaintedInset::Pockets find_painted_inset_pockets();
 
     // Ultra (support groups): a set of MODEL_PART volumes that resolve to the same support
     // configuration. Group 0 is always the default group - the object's own Support settings -
@@ -985,6 +990,12 @@ public:
     const ThinFeatureSummary &thin_feature_summary() const { return m_thin_feature_summary; }
     // Resin wells: what the last slicing step made.
     const ResinWellsSummary  &resin_wells() const { return m_resin_wells; }
+    // Painted insets: what the last slicing step made, and whether the paint asks for any (true for any paint until that step
+    // has looked for specks).
+    const PaintedInsetSummary &painted_insets() const { return m_painted_insets; }
+    // "No top layers" paint: what became of it, complete once the supports are made.
+    const NoTopLayersSummary  &no_top_layers() const { return m_no_top_layers; }
+    bool                       has_painted_insets() const;
     void               set_curved_tops_clipped(bool clipped);
     const std::string &curved_tops_guard_inputs_used() const { return m_curved_tops_guard_inputs; }
     void               set_curved_tops_guard_inputs_used(std::string inputs);
@@ -1084,12 +1095,24 @@ private:
     void build_over_support_below();
     void clear_over_support_below();
 
+    // Painted insets (PaintedInset.cpp). make: cuts the painted pockets into the layer outlines, before the resin wells. warn: the
+    // object's one line about them, in posEstimateCurledExtrusions.
+    void find_inset_paint();
+    void make_painted_insets();
+    // Between the two, before the layers are split by colour: what is painted on the floors the insets will have, if anything. Decides how
+    // deep they go.
+    std::unique_ptr<PaintedInset::SunkColour> find_sunk_colour();
+    void warn_painted_insets();
     // Resin wells (ResinWells.cpp). make: the end of the slicing step, cuts pockets into the layer outlines or adds a wall to
     // them and notes the wells on the layers. warn: the object's one line about them, in posEstimateCurledExtrusions. solidify: the
     // floors, at the end of shell discovery.
     void make_resin_wells();
     void warn_resin_wells();
     void solidify_resin_well_floors();
+    // "No top layers" paint (NoTopLayers.cpp). make: the masks of the layers, at the end of the slicing step. warn: the object's one line
+    // about it, in posDetectOverhangsForLift.
+    void make_open_tops();
+    void warn_no_top_layers();
 
     // Has any support (not counting the raft).
     void detect_surfaces_type();
@@ -1139,6 +1162,19 @@ private:
     // EdgeSlicer, thin feature notice: written by make_perimeters() after its parallel loop.
     ThinFeatureSummary                      m_thin_feature_summary;
     ResinWellsSummary                       m_resin_wells;
+    PaintedInsetSummary                     m_painted_insets;
+    // From find_inset_paint(): whether the inset paint is more than specks, and the patches for make_painted_insets().
+    bool                                    m_inset_paint_counts { true };
+    std::shared_ptr<const std::vector<PaintedInset::Patch>> m_inset_patches;
+    // From find_sunk_colour() for make_painted_insets(), none without colour paint.
+    std::shared_ptr<const PaintedInset::DepthChoice>        m_inset_depths;
+    // Only while find_painted_inset_pockets() runs.
+    PaintedInset::Pockets                  *m_inset_pockets { nullptr };
+    // The floors of the painted insets, with the layer each is the top of. For make_resin_wells().
+    std::vector<std::pair<size_t, ExPolygons>> m_painted_inset_floors;
+    NoTopLayersSummary                      m_no_top_layers;
+    // The level areas behind Layer::open_tops, one by one.
+    std::vector<NoTopLayers::Area>          m_open_top_areas;
     std::string                             m_curved_tops_guard_inputs;
     // BBS
     std::shared_ptr<TreeSupportData>        m_tree_support_preview_cache;
@@ -1908,6 +1944,7 @@ public:
     const PrintRegionConfig& default_region_config() const { return m_default_region_config; }
     // Throws when resin wells are asked for and no object of the plate got one.
     void                     check_resin_wells() const;
+    void                     check_painted_insets() const;
     const MixedFilamentManager& mixed_filament_manager() const { return m_mixed_filament_mgr; }
     MixedFilamentManager&       mixed_filament_manager()       { return m_mixed_filament_mgr; }
     ConstPrintObjectPtrsAdaptor objects() const { return ConstPrintObjectPtrsAdaptor(&m_objects); }

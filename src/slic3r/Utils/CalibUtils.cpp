@@ -130,6 +130,8 @@ std::string get_calib_mode_name(CalibMode cali_mode, int stage)
         return "ironing_flow_calib_mode";
     case CalibMode::Calib_Temp_Retract_Grid:
         return calib_temp_retract_grid_mode_name;
+    case CalibMode::Calib_First_Layer:
+        return calib_first_layer_mode_name;
     default:
         // F9: reachable from send_to_print; callers map an empty name to "unknown_calib_mode".
         return "";
@@ -276,6 +278,8 @@ CalibMode CalibUtils::get_calib_mode_by_name(const std::string name, int& cali_s
         return CalibMode::Calib_Ironing_Flow;
     else if (name == calib_temp_retract_grid_mode_name)
         return CalibMode::Calib_Temp_Retract_Grid;
+    else if (name == calib_first_layer_mode_name)
+        return CalibMode::Calib_First_Layer;
     return CalibMode::Calib_None;
 }
 

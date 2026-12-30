@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,6 +50,21 @@ std::string reply_text(const std::string& text, std::size_t limit, bool* cut)
     }
     if (cut != nullptr)
         *cut = too_long;
+    return out;
+}
+
+json tip_json(const std::string& text, std::size_t page, std::size_t pages, bool collapsed)
+{
+    if (collapsed)
+        return {{"collapsed", true}};
+    // The marks are control characters (imconfig.h).
+    std::string plain;
+    std::copy_if(text.begin(), text.end(), std::back_inserter(plain),
+                 [](char c) { return static_cast<unsigned char>(c) >= 0x20 || c == '\n' || c == '\t'; });
+    bool cut = false;
+    json out{{"text", reply_text(plain, kMaxProblemText, &cut)}, {"page", page}, {"pages", pages}};
+    if (cut)
+        out["cut"] = true;
     return out;
 }
 

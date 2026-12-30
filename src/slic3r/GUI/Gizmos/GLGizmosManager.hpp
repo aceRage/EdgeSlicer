@@ -105,6 +105,12 @@ public:
         // Paint Split (GLGizmoPaintSplit): split off a painted or picked region. Appended after
         // SplitToFit so the EType values before it are unchanged; its button sits after Split to Fit's.
         PaintSplit,
+        // Inset (GLGizmoInset): paint areas to sink into the part. Appended after PaintSplit so the EType
+        // values before it are unchanged; its button sits after Fuzzy skin's.
+        Inset,
+        // No top layers (GLGizmoNoTopLayers): paint tops that print without a shell. Appended after Inset so the
+        // EType values before it are unchanged; its button sits after Inset's.
+        NoTopLayers,
         //SlaSupports,
         // BBS
         //FaceRecognition,
@@ -289,6 +295,9 @@ public:
     void refresh_on_off_state();
     void reset_all_states();
     bool open_gizmo(EType type);
+    // The tool a warning of the slicer is about (PrintStateBase::SlicingNotificationType), Undefined for most: its
+    // notification opens it on the object.
+    static EType tool_for_slicing_warning(int message_id);
     bool check_gizmos_closed_except(EType) const;
 
     void set_hover_id(int id);

@@ -119,7 +119,9 @@ public:
     // wall filament's circle compensation coefficients and flag the ones below its diameter limit.
     // manual_offset is scaled.
     void    auto_circle_compensation(SurfaceCollection &slices, const PrintConfig &print_config, float manual_offset = 0.f);
-    void    process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered);
+    // Edge: unowned_area is the part of the layer that is in no region's fill area and under no wall, see
+    // PrintObject::process_external_surfaces(). Empty in an object of a single region.
+    void    process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered, const ExPolygons &unowned_area);
     double  infill_area_threshold() const;
     // Trim surfaces by trimming polygons. Used by the elephant foot compensation at the 1st layer.
     void    trim_surfaces(const Polygons &trimming_polygons);
@@ -260,6 +262,11 @@ public:
     ExPolygons              resin_well_floors;
     // The floors of the wells above, down to the top shell thickness: solid whatever the fill settings say (posPrepareInfill).
     ExPolygons              resin_well_solid;
+    // "No top layers" paint (NoTopLayers.hpp), empty without it. The painted areas this layer is the top of, written by
+    // PrintObject::make_open_tops() in the slicing step, and what of them was a top surface and no longer is (posPrepareInfill).
+    ExPolygons              open_tops;
+    ExPolygons              open_tops_made;
+    ExPolygons              without_open_tops(const ExPolygons &top, float line_width, float noise);
     // Whether a wall runs along a resin well, so it must end where it starts.
     bool                    borders_resin_well(const ExtrusionEntity &entity) const;
     void                    make_perimeters();

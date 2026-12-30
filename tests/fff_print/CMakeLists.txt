@@ -10,6 +10,7 @@ add_executable(${_TEST_NAME}_tests
 	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
 	test_overhang_ramp.cpp
+	test_overhang_totally_speed.cpp
 	test_fill.cpp
 	test_lightning_regions.cpp
 	test_octree_regions.cpp
@@ -21,6 +22,7 @@ add_executable(${_TEST_NAME}_tests
 	test_cooling.cpp
 	test_filament_max_print_speed.cpp
 	test_adaptive_flow_table_gcode.cpp
+	test_first_layer_test_gcode.cpp
 	test_max_flow_test_gcode.cpp
 	test_layer_time_smoothing_custom_gcode.cpp
 	test_bambu_cooling.cpp
@@ -120,8 +122,11 @@ add_executable(${_TEST_NAME}_tests
 	test_feature_filament_parts.cpp
 	test_overlap_carving.cpp
 	test_perimeters.cpp
+	test_open_top_modifier.cpp
 	test_first_layer_infill_first.cpp
 	test_resin_wells.cpp
+	test_no_top_layers.cpp
+	test_painted_inset.cpp
 	test_counterbore_bridging.cpp
 	test_extra_perimeters.cpp
 	test_seam_position.cpp
@@ -185,6 +190,7 @@ add_executable(${_TEST_NAME}_tests
 	test_adaptive_pa.cpp
 	test_tool_ordering.cpp
 	test_semm_flush_order.cpp
+	test_short_flush_table.cpp
 	test_adaptive_pressure_advance.cpp
 	test_cooling_filter_gcode.cpp
 	test_tool_part_fans.cpp

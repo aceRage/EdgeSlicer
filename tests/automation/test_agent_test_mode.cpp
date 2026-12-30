@@ -310,9 +310,9 @@ TEST_CASE("Edge: no call site opens a popup menu or reads a picker's files past 
     CHECK(wrapped >= 5); // the scan read the files
 }
 
-// Edge: what the settings search and the sandbox preference do differently in a test copy hangs on the mode, so a normal
-// start keeps the search closing by itself and the checkbox taking the user's click.
-TEST_CASE("Edge: the settings search and the sandbox preference change in agent test mode only", "[AgentTestMode][Edge]")
+// Edge: what the two searches and the sandbox preference do differently in a test copy hangs on the mode, so a normal
+// start keeps a search closing by itself and the checkbox taking the user's click.
+TEST_CASE("Edge: the two searches and the sandbox preference change in agent test mode only", "[AgentTestMode][Edge]")
 {
     const auto text = [](const char* file) {
         boost::nowide::ifstream in((boost::filesystem::path(EDGE_SOURCE_DIR) / "src" / "slic3r" / "GUI" / file).string().c_str());
@@ -332,9 +332,14 @@ TEST_CASE("Edge: the settings search and the sandbox preference change in agent 
         return n;
     };
     const std::string search = text("Search.cpp");
-    CHECK(count(search, "if(AgentTestMode::enabled()&&search_line->IsShownOnScreen())return;") == 1);
-    CHECK(count(search, "if(AgentTestMode::enabled())Bind(wxEVT_CLOSE_WINDOW,") == 1);
-    CHECK(count(search, "wxEVT_CLOSE_WINDOW") == 1);
+    // Once in the settings search (SearchDialog), once in the object list's (SearchObjectDialog).
+    const std::size_t second = search.find("SearchObjectDialog::SearchObjectDialog(");
+    REQUIRE(second != std::string::npos);
+    for (const std::string& part : {search.substr(0, second), search.substr(second)}) {
+        CHECK(count(part, "if(AgentTestMode::enabled()&&search_line->IsShownOnScreen())return;") == 1);
+        CHECK(count(part, "if(AgentTestMode::enabled())Bind(wxEVT_CLOSE_WINDOW,") == 1);
+        CHECK(count(part, "wxEVT_CLOSE_WINDOW") == 1);
+    }
     CHECK(count(text("Preferences.cpp"), "[](boolwant,bool){returnwant&&!AgentTestMode::refuse(") == 1);
 }
 
