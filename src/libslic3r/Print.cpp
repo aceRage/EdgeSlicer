@@ -3330,6 +3330,49 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
     return {};
 }
 
+// Printing by object, a combined skirt goes round the whole plate and is built with the first copies. The head then goes down
+// to the bed inside it for the next one: only a skirt lower than the nozzle tip is long stays clear of the head. The layers the
+// last copy prints are laid as by layer, so they don't count. Needs the print order of sequential_print_clearance_valid().
+static StringObjectException by_object_combined_skirt_error(const Print &print)
+{
+    const PrintConfig &config = print.config();
+    if (config.skirt_loops.value <= 0 || config.skirt_type.value != stCombined || !(print.has_skirt() || print.has_infinite_skirt()) ||
+        print.printed_copies_count() < 2)
+        return {};
+
+    int last = 0;
+    for (const PrintObject *object : print.objects())
+        for (const PrintInstance &instance : object->instances())
+            last = std::max(last, instance.model_instance->arrange_order);
+
+    double top = 0.;
+    for (const PrintObject *object : print.objects()) {
+        if (std::all_of(object->instances().begin(), object->instances().end(),
+                        [last](const PrintInstance &instance) { return instance.model_instance->arrange_order == last; }))
+            continue;
+        double skirt_top = unscale<double>(object->print_z_max());
+        if (!print.has_infinite_skirt()) {
+            // Not sliced yet: the thickest layers the object can have, raft included.
+            const SlicingParameters &params = object->slicing_parameters();
+            double layer_height = object->model_object()->has_custom_layering() ? params.max_layer_height : params.layer_height;
+            if (params.raft_layers() > 0)
+                layer_height = std::max({ layer_height, params.base_raft_layer_height, params.interface_raft_layer_height, params.contact_raft_layer_height });
+            skirt_top = std::min(skirt_top, params.first_print_layer_height + (config.skirt_height.value - 1) * layer_height);
+        }
+        top = std::max(top, skirt_top);
+    }
+    if (top < config.nozzle_height.value)
+        return {};
+
+    // TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+    // "By layer" are the names of settings and of their values.
+    return { (boost::format(L("Printing by object, the head would hit the skirt or draft shield around the plate: it is %1% mm tall when the next "
+                              "object starts, and only %2% mm fit under the head. Set Skirt type to Per object, lower the skirt or turn "
+                              "off the draft shield, or print by layer.")) %
+              Slic3r::float_to_string_decimal_point(top, 2) % Slic3r::float_to_string_decimal_point(config.nozzle_height.value, 2)).str(),
+             nullptr, "skirt_type" };
+}
+
 // Review #1056 S1: print by object runs sequential_print_clearance_valid() instead of the by-layer check, which has
 // no tower test, yet a single object printed "by object" still builds a tower when it changes filament. The same
 // tower / object test as by layer (the brimmed outline grown by the side scrape's reach), and the same warning.
@@ -4152,6 +4195,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             ret.type = STRING_EXCEPT_OBJECT_COLLISION_IN_SEQ_PRINT;
             return ret;
         }
+        if (StringObjectException skirt_error = by_object_combined_skirt_error(*this); !skirt_error.string.empty())
+            return skirt_error;
         if (!rod_warning.string.empty())
             add_warning(rod_warning);
         // A single object printed by object can still build a tower: test it against the object (warning only).
@@ -11684,16 +11729,26 @@ std::tuple<float, float> Print::object_skirt_offset(double margin_height) const
     if (config().skirt_loops == 0 || config().skirt_type != stPerObject || m_objects.empty())
         return std::make_tuple(0, 0);
     
-    float max_nozzle_diameter = *std::max_element(m_config.nozzle_diameter.values.begin(), m_config.nozzle_diameter.values.end());
     float max_layer_height    = *std::max_element(config().max_layer_height.values.begin(), config().max_layer_height.values.end());
-    float line_width = m_config.initial_layer_line_width.get_abs_value(max_nozzle_diameter);
     float object_skirt_witdh  = skirt_flow().width() + (config().skirt_loops - 1) * skirt_flow().spacing();
     float object_skirt_offset = 0;
+
+    // From the outline of the object to the outer edge of its brim.
+    auto widest_brim = [this]() {
+        double widest = 0.;
+        for (const PrintObject *object : m_objects)
+            if (object->has_brim())
+                if (const Polygon outline = object->model_object()->convex_hull_2d(object->trafo()); outline.points.size() >= 3)
+                    if (const double brim_width = estimated_brim_width(*object, outline); brim_width > 0.)
+                        widest = std::max(widest, brim_width + object->config().brim_object_gap.value);
+        return float(widest);
+    };
 
     if (is_all_objects_are_short())
         object_skirt_offset = config().skirt_distance + object_skirt_witdh;
     else if (config().draft_shield == dsEnabled || config().skirt_height * max_layer_height > config().nozzle_height - margin_height)
-        object_skirt_offset = config().skirt_distance + line_width;
+        // The head has to pass beside the whole width of a skirt this tall, which stands outside the object's brim.
+        object_skirt_offset = widest_brim() + config().skirt_distance + (config().single_loop_draft_shield ? skirt_flow().width() : object_skirt_witdh);
     else if (config().skirt_distance + object_skirt_witdh > sequential_clearance_radius(config()) / 2)
         object_skirt_offset = (config().skirt_distance + object_skirt_witdh - sequential_clearance_radius(config()) / 2);
     else

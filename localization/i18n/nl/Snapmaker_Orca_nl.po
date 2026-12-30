@@ -25192,6 +25192,20 @@ msgstr ""
 " bevindt zich te dicht bij het uitsluitingsgebied en er zullen botsingen "
 "worden veroorzaakt.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Bij printen op basis van object zou de kop tegen de skirt of het tochtscherm "
+"rond de plaat botsen: die is %1% mm hoog wanneer het volgende object begint, "
+"en onder de kop past maar %2% mm. Zet Skirt-type op Per object, maak de "
+"skirt lager of schakel het tochtscherm uit, of print op basis van laag."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "

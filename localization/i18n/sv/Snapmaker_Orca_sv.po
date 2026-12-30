@@ -24658,6 +24658,20 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " är för nära uteslutningsområdet, och kollisioner kommer att orsakas.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Vid utskrift per objekt skulle huvudet köra in i skirten eller dragskyddet "
+"runt plattan: det är %1% mm högt när nästa objekt börjar och bara %2% mm får "
+"plats under huvudet. Ställ in Skirt-typ på Per objekt, gör skirten lägre "
+"eller stäng av dragskyddet, eller skriv ut per lager."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
