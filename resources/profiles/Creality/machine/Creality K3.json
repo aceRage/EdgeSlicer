@@ -228,6 +228,7 @@
     ],
     "thumbnails_format": "PNG",
     "time_cost": "0",
+    "tool_change_temprature_wait": "0",
     "type": "machine",
     "use_firmware_retraction": "0",
     "use_relative_e_distances": "1",

@@ -15,6 +15,7 @@
     "brim_type": "auto_brim",
     "brim_width": "5",
     "default_jerk": "12",
+    "delta_temperature": "-20",
     "detect_narrow_internal_solid_infill": "1",
     "detect_overhang_wall": "1",
     "detect_thin_wall": "0",
