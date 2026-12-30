@@ -3269,6 +3269,7 @@ const char* NotificationManager::type_name(NotificationType type)
 	case NotificationType::MixedSublayerBambuImport:         return "mixed_sublayer_import";
 	case NotificationType::FlushVolumesRepaired:             return "flush_volumes_repaired";
 	case NotificationType::RemovedSettingIgnored:            return "removed_setting_ignored";
+	case NotificationType::PatternReplaced:                  return "pattern_replaced";
 	default:                                                 return "other";
 	}
 }
