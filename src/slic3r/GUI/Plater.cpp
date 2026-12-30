@@ -11431,9 +11431,6 @@ void Sidebar::sync_ams_list()
         return;
     }
     std::string ams_filament_ids = wxGetApp().app_config->get("ams_filament_ids", p->ams_list_device);
-    std::vector<std::string> list2;
-    if (!ams_filament_ids.empty())
-        boost::algorithm::split(list2, ams_filament_ids, boost::algorithm::is_any_of(","));
     struct SyncAmsDialog : MessageDialog {
         SyncAmsDialog(wxWindow * parent, bool first): MessageDialog(parent,
             first
@@ -11452,16 +11449,7 @@ void Sidebar::sync_ams_list()
     } dlg(this, ams_filament_ids.empty());
     auto res = dlg.ShowModal();
     if (res == wxID_CANCEL) return;
-    list2.resize(list.size());
-    auto iter = list.begin();
-    for (int i = 0; i < list.size(); ++i, ++iter) {
-        auto & ams = iter->second;
-        auto filament_id = ams.opt_string("filament_id", 0u);
-        // The ids of the last sync can be the ones 2.x read from a slot it had set itself.
-        ams.set_key_value("filament_changed", new ConfigOptionBool{res == wxID_YES ||
-            wxGetApp().preset_bundle->bambu_filament_id(list2[i]) != filament_id});
-        list2[i] = filament_id;
-    }
+    wxGetApp().preset_bundle->mark_ams_changes(ams_filament_ids, res == wxID_YES);
 
     // BBS:Record consumables information before synchronization
     std::vector<string> color_before_sync;
@@ -11474,7 +11462,8 @@ void Sidebar::sync_ams_list()
     }
 
     unsigned int unknowns = 0;
-    auto n = wxGetApp().preset_bundle->sync_ams_list(unknowns);
+    std::vector<PresetBundle::AmsStandIn> stand_ins;
+    auto n = wxGetApp().preset_bundle->sync_ams_list(unknowns, &stand_ins);
     if (n == 0) {
         MessageDialog dlg(this,
             _L("There are no compatible filaments, and sync is not performed."),
@@ -11482,12 +11471,19 @@ void Sidebar::sync_ams_list()
         dlg.ShowModal();
         return;
     }
-    ams_filament_ids = boost::algorithm::join(list2, ",");
     if (obj == nullptr || !obj->is_pretend())
-        wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, ams_filament_ids);
+        wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, wxGetApp().preset_bundle->ams_sync_record());
     if (unknowns > 0) {
-        MessageDialog dlg(this,
-            _L("There are some unknown filaments mapped to generic preset. Please update EdgeSlicer or restart EdgeSlicer to check if there is an update to system presets."),
+        wxString text = _L("There are some unknown filaments mapped to generic preset. Please update EdgeSlicer or restart EdgeSlicer to check if there is an update to system presets.");
+        wxString wrong_material;
+        text += "\n";
+        for (const PresetBundle::AmsStandIn &s : stand_ins) {
+            const wxString line = "\n" + from_u8(s.slot) + " (" + (s.filament_type.empty() ? wxString("?") : from_u8(s.filament_type)) + "): " + from_u8(s.preset);
+            (s.same_material ? text : wrong_material) += line;
+        }
+        if (!wrong_material.empty())
+            text += "\n\n" + _L("No preset of their material was found for these slots. Choose the right filament for them before you slice:") + wrong_material;
+        MessageDialog dlg(this, text,
             _L("Sync filaments with AMS"), wxOK);
         dlg.ShowModal();
     }
