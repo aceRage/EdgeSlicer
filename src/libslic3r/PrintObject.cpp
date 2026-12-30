@@ -8080,13 +8080,6 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
     // reaches above the region's own material from the bed up: a part shorter than the slab would grow to the slab
     // height (a part thinner than the nozzle's minimum keeps its as-sliced first layer, and the warning). A region whose
     // nozzle prints every layer as sliced (band size 1) has no slab.
-    // Named by make_perimeters(): this region prints ground on the bed thinner than its nozzle lays well.
-    auto note_thin_first_layer = [&](size_t region_id) {
-        const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
-        if (std::none_of(m_bed_slab_thin_first_layers.begin(), m_bed_slab_thin_first_layers.end(),
-                         [filament](const std::pair<unsigned int, double> &v) { return v.first == filament; }))
-            m_bed_slab_thin_first_layers.emplace_back(filament, region_nozzles[region_id]);
-    };
     auto region_first_slab_top = [&](size_t region_id, size_t band_size) -> size_t {
         const double nozzle = region_nozzles[region_id];
         // A region that prints with another nozzle size as well gets none, as Print::validate() says (thin_shared_region).
@@ -8097,6 +8090,13 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
             ++ bed_run;
         return bed_run > 1 ? adaptive_first_slab_top(std::vector<double>(layer_heights.begin(), layer_heights.begin() + bed_run),
                                                      nozzle, adaptive_layer_height_range(nozzle)) : 0;
+    };
+    // Named by make_perimeters(): this region prints ground on the bed thinner than its nozzle lays well.
+    auto note_thin_first_layer = [&](size_t region_id) {
+        const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
+        if (std::none_of(m_bed_slab_thin_first_layers.begin(), m_bed_slab_thin_first_layers.end(),
+                         [filament](const std::pair<unsigned int, double> &v) { return v.first == filament; }))
+            m_bed_slab_thin_first_layers.emplace_back(filament, region_nozzles[region_id]);
     };
     // Review S4: one nozzle keeps one ladder. Once any region of a nozzle prints a bed slab, every region of that nozzle
     // (a shorter part on the bed, a part that starts above the bed) and its support (SupportMergePlan.cpp, which takes
@@ -8500,8 +8500,9 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
                 if (height > relaxed_ceiling(region_id) + EPSILON)
                     continue;
                 // Review N6: the bed slab was sized against what the nozzle can extrude, not the ladder window.
-                // On the bed there is nothing lower to join: a face that ends there prints as thin as it is.
-                if (! (first_band && bottom_idx == 0) && height < (first_band ? adaptive_layer_height_range(event.nozzle).min_height : event.range.min_height) - EPSILON) {
+                // A face of the bed slab that ends lower has nothing to join: it prints as thin as it is.
+                const bool low_bed_face = first_band && bottom_idx == 0 && slab.top_idx < live.top_idx;
+                if (! low_bed_face && height < (first_band ? adaptive_layer_height_range(event.nozzle).min_height : event.range.min_height) - EPSILON) {
                     thin_bottom_idx = bottom_idx;
                     break;
                 }
