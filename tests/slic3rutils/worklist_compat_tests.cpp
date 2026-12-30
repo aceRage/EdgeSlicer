@@ -560,7 +560,7 @@ TEST_CASE("work list compat: a pool whose printer is known only through the acco
         CHECK(pool.block == Block::NoPrinterOfModel);
         CHECK(pool.printer.empty());
         CHECK(pool.candidates.empty()); // "connect" is never a target
-        CHECK(pool.text == "Workshop U1 is connected only through the Snapmaker account. The Work List needs its address on your network.");
+        CHECK(pool.text == "Workshop U1 cannot be reached through the Snapmaker cloud right now. Check that it is on, or enter its address on your network.");
         CHECK(pool.needs_address);
         CHECK(pool_json(pool)["needs_address"] == true);
     }

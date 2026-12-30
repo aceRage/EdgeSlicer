@@ -97,7 +97,7 @@ bool can_transition(State from, State to)
     case State::Blocked:
     case State::Ready:
         return is_waiting(to) || to == State::Sending || to == State::Cancelled || to == State::HandedOff;
-    case State::Sending: return to == State::Printing || to == State::Failed || to == State::Unknown;
+    case State::Sending: return to == State::Printing || to == State::Failed || to == State::Unknown || to == State::Queued;
     case State::Printing: return to == State::Done || to == State::Failed || to == State::Cancelled;
     case State::Failed:
     case State::Cancelled: return to == State::Queued;
@@ -136,6 +136,7 @@ static const std::pair<Block, const char*> BLOCK_NAMES[] = {
     { Block::Cooldown, "cooldown" },
     { Block::NozzleNotChecked, "nozzle_not_checked" },
     { Block::NotSelected, "not_selected" },
+    { Block::CloudRoute, "cloud_route" },
 };
 
 const char* block_name(Block b)
@@ -198,6 +199,7 @@ Printer printer_from_row(const json& row, Time now)
     // Watched: the row says so (PR 2 puts it on every row). A row that does not say is not watched.
     p.watched   = bool_of(row, "watched", false);
     p.status_at = int_of(row, "status_at", 0);
+    p.cloud_route = p.kind == "snapmaker" && str_of(row, "route") == "cloud";
     if (p.kind == "bambu") {
         // Only the printer's own push is a fact; the cloud list is a status word and nothing more.
         if (str_of(row, "status_source") != "report") p.watched = false;
@@ -253,6 +255,44 @@ Printer printer_from_row(const json& row, Time now)
     return p;
 }
 
+static bool id_chars(const std::string& s, size_t from, const char* extra);
+
+void apply_cloud_routes(json& rows)
+{
+    if (!rows.is_array()) return;
+    auto stale = [](const json& r) { return r.contains("stale") && !(r["stale"].is_boolean() && !r["stale"].get<bool>()); };
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const json connect = rows[i];
+        if (str_of(connect, "id") != "connect" || str_of(connect, "via") != "cloud" || !connect.contains("cloud") || !connect["cloud"].is_object())
+            continue;
+        const std::string id = str_of(connect, "lan_id");
+        if (id.compare(0, 3, "sm:") != 0 || !valid_target_id(id) || str_of(connect["cloud"], "serial") != id.substr(3)) continue;
+        size_t card = rows.size();
+        for (size_t k = 0; k < rows.size(); ++k)
+            if (str_of(rows[k], "id") == id) card = k;
+        if (card < rows.size() && bool_of(rows[card], "online", false) && !stale(rows[card])) continue; // the LAN wins
+        json row = connect;
+        // The name the person knows the printer by is on its own card, when it has one.
+        if (card < rows.size())
+            for (const char* k : { "name", "alias" })
+                if (!str_of(rows[card], k).empty()) row[k] = rows[card][k];
+        for (const auto& kv : connect["cloud"].items())
+            if (kv.key() != "serial") row[kv.key()] = kv.value();
+        row.erase("cloud");
+        row["id"]     = id;
+        row["kind"]   = "snapmaker";
+        row["route"]  = "cloud";
+        row["online"] = true;
+        if (card < rows.size()) {
+            rows[card] = row;
+            rows.erase(rows.begin() + (json::difference_type) i);
+        } else {
+            rows[i] = row;
+        }
+        return; // the hub has one connect row
+    }
+}
+
 static bool id_chars(const std::string& s, size_t from, const char* extra)
 {
     if (s.size() <= from) return false;
@@ -284,7 +324,7 @@ Capability capability(const Printer& p)
         c.can_send   = p.bambu_lan_route; // without a LAN route: Export / Hand off only (D11)
         c.can_auto   = p.bambu_lan_route;
     } else if (p.kind == "snapmaker") {
-        c = { true, true, true };
+        c = { true, true, !p.cloud_route }; // PR 12: through the Snapmaker cloud by hand only
     } else if (p.kind == "printhost") {
         const std::string& t = p.host_type;
         if (t == "moonraker" || t == "klipper" || t == "moonraker_mqtt" || t == "elegoolink") {
@@ -343,6 +383,9 @@ std::string manual_only_reason(const Printer& p)
         const std::string why = bambu_manual_reason(p);
         return why.empty() ? std::string("This Bambu Lab printer starts only by hand.") : why;
     }
+    if (p.cloud_route)
+        return "This printer is reached through the Snapmaker cloud right now. The Work List starts it by itself only over your own network; "
+               "start its jobs by hand.";
     return "This printer type starts only by hand in this version (Snapmaker U1, Moonraker / Klipper printers and Bambu Lab printers "
            "in LAN-only mode can start by themselves).";
 }
@@ -518,6 +561,7 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     if (autostart) {
         if (ctx.paused) return Decision::no(Block::WorkListPaused);
         if (!job.auto_start) return Decision::no(Block::ManualStart);
+        if (p.cloud_route) return Decision::no(Block::CloudRoute);
         if (!cap.can_auto || !auto_rollout(p)) return Decision::no(Block::ManualOnly);
         if (!rule.auto_start) return Decision::no(Block::AutoStartOff);
     }
@@ -675,6 +719,11 @@ bool apply(Job& j, Event e, const EventArgs& a)
         j.finished_at = a.now;
         return true;
     case Event::SendLost: return j.state == State::Sending && go_to(j, State::Unknown);
+    case Event::SendReturned:
+        if (j.state != State::Sending || !go_to(j, State::Queued)) return false;
+        j.attempt      = Attempt();
+        j.block_reason = Block::None;
+        return true;
     case Event::PrinterFinished:
     case Event::PrinterFailed:
     case Event::PrinterCancelled: {

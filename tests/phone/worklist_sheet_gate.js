@@ -63,7 +63,9 @@ const PRINTERS = [
 ];
 const NOZZLE_TEXT = 'U1 Lab has a 0.6 mm nozzle; the file needs 0.4 mm.';
 const FIL_NOTE = 'Filament not checked: U1 Lab does not report its loaded filament.';
-const ACCT_TEXT = 'Workshop U1 is connected only through the Snapmaker account. The Work List needs its address on your network.';
+const CLOUD_TEXT = "Workshop U1 is reached through the Snapmaker cloud. The file is stored on Snapmaker's servers under the account signed in on the Device tab.";
+const BACK_TEXT = 'Not started: the Device tab is no longer connected to Workshop U1 through the Snapmaker cloud.';
+const ACCT_TEXT = 'Workshop U1 cannot be reached through the Snapmaker cloud right now. Check that it is on, or enter its address on your network.';
 const job = (id, state, printer, extra) => Object.assign({ id, title: 'Job ' + id, state, target: { printer },
     sliced_for: { printer_model: 'Snapmaker U1', nozzles: [0.4] }, start: 'manual' }, extra || {});
 const LIST = { rev: 7, paused: true, jobs: [
@@ -82,6 +84,7 @@ const LIST = { rev: 7, paused: true, jobs: [
             { id: 'sm:U1-GATE2', name: 'U1 Two', eligible: true, reason: '', text: '', compat: { state: 'ok' } }] } }),
     Object.assign(job('j-acct', 'queued', null), { target: { model: 'Snapmaker U1' }, compat: { pool: true, state: 'none', printer: '',
         block: 'no_printer_of_model', text: ACCT_TEXT, needs_address: true, candidates: [] } }),
+    Object.assign(job('j-back', 'queued', 'sm:U1-GATE'), { attempt: { error: BACK_TEXT } }),
     Object.assign(job('j-none', 'queued', null), { target: { model: 'Snapmaker J1' }, compat: { pool: true, state: 'none', printer: '',
         block: 'no_printer_of_model', text: 'No Snapmaker J1 is set up on this PC.', needs_address: false, candidates: [] } }),
     job('j-auto', 'blocked', 'sm:U1-GATE2', { start: 'auto', not_before: 1800000000,
@@ -107,7 +110,8 @@ const SHIM = `(function(){
                               { id: 't1', label: 'Toolhead 2', type: 'PLA', wire: '1', ready: true }],
                     filaments: [{ index: 0, type: 'PLA<img src=x onerror="window.__xss=1">', colour: '#ff0000', target: head,
                                  problems: bad ? ['toolhead 1 has a 0.4 mm nozzle'] : [] }],
-                    warnings: window.__sheetMode === 'cannot' ? ['Toolhead 2 is empty.'] : [] } });
+                    route: window.__sheetMode === 'cloud' ? 'cloud' : undefined,
+                    warnings: window.__sheetMode === 'cannot' ? ['Toolhead 2 is empty.'] : window.__sheetMode === 'cloud' ? [${JSON.stringify(CLOUD_TEXT)}] : [] } });
             }, 20);
         }
     } };
@@ -217,6 +221,7 @@ async function main() {
         check('the sheet\'s Start sends worklist_start for that job', msg.id === 'j-u1', st);
         check('... with plate_clear true and the list\'s rev', msg.plate_clear === true && typeof msg.rev === 'number', st);
         check('... with the changed mapping as the wire (0:1)', msg.mapping === '0:1', st);
+        check('... and no route: this sheet was the LAN\'s', !('route' in msg), st);
         check('... and never dry_run or force', !('dry_run' in msg) && !('force' in msg), st);
         check('... no printer field for a job that has its own printer', !('printer' in msg), st);
         check('the sheet closes', !(await js(`document.getElementById('start').open`)));
@@ -232,6 +237,23 @@ async function main() {
         check('... and says why', (await js(`document.getElementById('start-msg').textContent`)).indexOf('Toolhead 2 is empty') >= 0);
         await js(`document.getElementById('start-cancel').click(), 1`);
         check('Cancel closes it', !(await js(`document.getElementById('start').open`)));
+
+        // ---- PR 12: a U1 reached through the Snapmaker cloud ----
+        await js(`window.__sheetMode = 'cloud', 1`);
+        n = (await js('window.__sent')).length;
+        await click('j-u1', 'Start');
+        await sleep(300);
+        check('a cloud sheet says where the file goes', (await js(`document.getElementById('start').textContent`)).indexOf(CLOUD_TEXT) >= 0);
+        if (process.env.SHOT_DIR) {
+            const r = await S('Page.captureScreenshot', { format: 'png' });
+            fs.writeFileSync(path.join(process.env.SHOT_DIR, 'worklist_cloud_sheet.png'), Buffer.from(r.result.data, 'base64'));
+        }
+        await js(`document.getElementById('start-plate').click(), document.getElementById('start-go').click(), 1`);
+        await sleep(200);
+        const cst = (await sentSince(n)).find(m => m.indexOf('worklist_start:') === 0);
+        check('... and its Start says so to the hub', !!cst && JSON.parse(cst.slice(15)).route === 'cloud', cst);
+        check('a job that came back says why', (await js(`document.querySelector('[data-job="j-back"]').textContent`)).indexOf(BACK_TEXT) >= 0);
+        await js(`window.__sheetMode = 'ok', 1`);
 
         // ---- PR 11: toolheads chosen when the job was queued, and picking another one ----
         await js(`window.__sheetMode = 'misfit', 1`);

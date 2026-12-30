@@ -724,6 +724,36 @@ static SnapmakerLan::Status status_for_send(const SnapmakerLan::Device& d)
     return st;
 }
 
+// Work List PR 12: the printer `serial` through the Device tab's Snapmaker cloud session, when that session
+// is this printer's now. Fills the name, what it says and its toolheads; `d` / `st` stand in for the LAN card's.
+static std::pair<int, std::string> prepare_cloud(const std::string& serial, Prepared& p, SnapmakerLan::Device& d, SnapmakerLan::Status& st)
+{
+    if (d.name.empty()) d.name = SnapmakerCloudRoute::name_of(serial);
+    const std::string name = d.name;
+    std::shared_ptr<SnapmakerCloudRoute::Session> session = SnapmakerCloudRoute::live_session();
+    if (!session || session->serial() != serial)
+        return { PREPARE_ROUTE_GONE, name + " cannot be reached: it does not answer on your network, and the Device tab is not connected to it "
+                                            "through the Snapmaker cloud. Select it there, or enter its address." };
+    const SnapmakerCloudRoute::State state = SnapmakerCloudRoute::read_state(*session, serial, 10000);
+    if (!state.answered)
+        return { 409, name + " did not answer through the Snapmaker cloud, so what it is doing is not known" };
+    // Without its toolheads there is nothing to map to, and an unmapped start would print from whatever the
+    // last job set.
+    if (state.heads.empty())
+        return { 409, name + " did not report its toolheads through the Snapmaker cloud, so no filament can be put on one" };
+    if (state.heads.size() > (size_t) SnapmakerLan::TOOLHEAD_COUNT)
+        return { 409, name + " reports more than its own four toolheads; through the Snapmaker cloud the Work List cannot use those" };
+    if (state.st.state.empty())
+        p.cloud_note = name + " did not say what it is doing, so the Work List cannot start it now.";
+    d.id            = serial;
+    st              = state.st;
+    p.cloud         = true;
+    p.cloud_serial  = serial;
+    p.cloud_session = session;
+    p.toolheads     = state.heads;
+    return { 200, "" };
+}
+
 // The first used filament whose toolhead has a nozzle it was not sliced for, as the refusal of a print; ""
 // when they all fit. force does not cover it: the print would come out wrong.
 static std::string nozzle_refusal(const Prepared& p)
@@ -1581,6 +1611,14 @@ static json send_sheet_of(const Request& req_in, const std::string& mode, const 
         }
         SliceV1::check_toolheads(sheet, req_in.force);
         unload = { { "supported", p->unload_supported }, { "value", p->unload_at_end } };
+        if (p->cloud) {
+            sheet.warnings.push_back(p->printer_name + " is reached through the Snapmaker cloud. The file is stored on Snapmaker's servers "
+                                                       "under the account signed in on the Device tab.");
+            if (!p->cloud_note.empty()) {
+                sheet.problems[-1] = { p->cloud_note };
+                sheet.can_send     = false;
+            }
+        }
     } else if (p->canvas_guard && mode == "print") {
         // An Elegoo Centauri Carbon with a CANVAS: what canvas_guard_start() would read and decide.
         const PrintHostDevices::Status st =
@@ -1667,6 +1705,7 @@ static json send_sheet_of(const Request& req_in, const std::string& mode, const 
     out["source"]        = "live"; // read from the printer (or its own status cache) for this preview
     out["needs_live"]    = false;
     out["ams_age_s"]     = nullptr;
+    if (p->cloud) out["route"] = "cloud";
     return out;
 }
 
@@ -1802,14 +1841,22 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
 
     if (kind == "snapmaker") {
         SnapmakerLan::Device d;
-        if (!SnapmakerLan::find(printer.substr(3), d))
+        const bool           card = SnapmakerLan::find(printer.substr(3), d);
+        if (!card && !req.allow_cloud)
             return { 404, "no such printer: " + printer };
         if (!same_printer) {
             const std::string why = GcodeArchive::reprint_target_refusal(recorded, recorded_kd, record_model, printer, kind,
                                                                          d.model, GcodeArchive::model_names());
             if (!why.empty()) return { 409, why };
         }
-        const SnapmakerLan::Status st = status_for_send(d);
+        SnapmakerLan::Status st;
+        if (card) st = status_for_send(d);
+        // Work List PR 12: the LAN card wins while it answers; else the Device tab's cloud session, when it is
+        // this printer's.
+        if (req.allow_cloud && (!st.online || st.login_required)) {
+            const auto rc = prepare_cloud(printer.substr(3), *p, d, st);
+            if (rc.first != 200) return rc;
+        }
         if (!st.online)
             return { 409, d.name + " is not answering on the network" };
         if (st.login_required)
@@ -1819,7 +1866,7 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
         p->kind         = "snapmaker";
         p->printer_name = d.name.empty() ? d.ip : d.name;
         p->lan          = d;
-        p->toolheads    = SnapmakerLan::toolheads(d);
+        if (!p->cloud) p->toolheads = SnapmakerLan::toolheads(d);
         if (!boost::iends_with(name, ".gcode")) name += ".gcode";
         // Where the printer keeps it, when the send said (the PC's pre-print page names the path
         // it started): the file a reprint looks for first.
@@ -1833,7 +1880,7 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
         // Still on the printer, the same size as the archived bytes: start it in place. An upload
         // made "to start later" is exactly this - the phone starts the file the printer already
         // has. Anything else (gone, a different size, the printer cannot say) uploads again.
-        p->reuse_remote       = same_printer && SnapmakerLan::file_on_printer(d, name, rec.size);
+        p->reuse_remote       = !p->cloud && same_printer && SnapmakerLan::file_on_printer(d, name, rec.size);
         p->file_filaments     = file_filaments_of_record(j);
         const WorkListPage::FileMeta meta = WorkListPage::read_file_meta(rec.path);
         // A record made before it named the tools of moved filaments: the archived G-code still tells them.
@@ -1850,6 +1897,12 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
                     return { 409, "the job does not say which filament prints on the file's tool " + std::to_string(t + 1) +
                                       "; add the plate or file to the Work List again" };
         }
+        // multiACE plates (T5 and up) are the LAN's: nothing over the cloud says what feeds those tools.
+        if (p->cloud)
+            for (const SnapmakerLan::FileFilament& f : p->file_filaments)
+                if (f.used && f.gcode_tool() >= SnapmakerLan::TOOLHEAD_COUNT)
+                    return { 409, "this file prints with tool T" + std::to_string(f.gcode_tool() + 1) +
+                                      "; through the Snapmaker cloud the Work List sends only files for the U1's own four toolheads" };
         SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, meta);
         // A reprint unloads if the print it replays did. A record written before this existed has
         // no such key and reprints the way it always has.
@@ -2088,6 +2141,7 @@ std::pair<int, std::string> preview_payload(const Request& req_in, const GcodeAr
     req.dry_run = true;
     req.preview = true;
     req.force   = true; // an empty toolhead is a problem on the sheet, not a refusal
+    req.allow_cloud = true; // the sheet says so, and the start repeats it (PR 12)
     std::shared_ptr<Prepared> p;
     const auto                rc = prepare_archived(req, payload, p);
     if (rc.first != 200) return rc;
@@ -2639,6 +2693,43 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
     sink.done(true, "", result);
 }
 
+// The same printer through the Device tab's Snapmaker cloud session (Work List PR 12): a person's Start only.
+static void run_snapmaker_cloud(std::shared_ptr<Prepared> p, Sink& sink, json& result)
+{
+    std::shared_ptr<SnapmakerCloudRoute::Storage> storage;
+    auto stored = std::make_shared<std::shared_ptr<SnapmakerCloudRoute::Storage>>();
+    if (on_main([stored]() { *stored = SnapmakerCloudRoute::live_storage(); })) storage = *stored;
+    if (!storage || !p->cloud_session || p->mode != "print") {
+        sink.done(false, !storage ? "nobody is signed in to the Snapmaker account on the Device tab, so nothing was sent" : "the Snapmaker cloud route only starts prints",
+                  result);
+        return;
+    }
+    SnapmakerCloudRoute::Job job;
+    job.serial         = p->cloud_serial;
+    job.printer_name   = p->printer_name;
+    job.path           = p->upload.source_path.string();
+    job.filename       = p->lan_filename;
+    job.mapping_script = result.value("mapping_script", std::string());
+    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: sending a Work List job through the Snapmaker cloud session";
+    const SnapmakerCloudRoute::Outcome out = SnapmakerCloudRoute::run_print(
+        job, *p->cloud_session, *storage, [&sink](int pct, const std::string& text) { sink.progress(pct, text); },
+        [&]() { archive_sent(p, job.path, result); });
+    // Only once the start went out: a job that comes back to Waiting is sent again.
+    if (out.ok || out.start_in_doubt) deduct_spoolman(p, result);
+    if (!out.filename.empty()) result["filename"] = out.filename; // the job is followed by the printer's own name for it
+    if (!out.printer_state.empty()) result["printer_state"] = out.printer_state;
+    result["file_on_printer"] = out.on_printer;
+    if (out.start_in_doubt) result["start_in_doubt"] = true;
+    if (out.returned) result["returned"] = true;
+    if (out.ok) {
+        result["uploaded"] = true;
+        if (!p->history_uid.empty())
+            PlateHistoryRecorder::upgrade(p->plate, p->history_uid, PlateHistory::Action::SentAndStarted);
+    }
+    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: Snapmaker cloud send " << (out.ok ? "started" : out.returned ? "went back to Waiting" : out.start_in_doubt ? "is in doubt" : "failed");
+    sink.done(out.ok, out.error, result);
+}
+
 // A Snapmaker on the LAN: upload with print=false, then - for a print - the toolhead mapping and
 // the start, each a plain HTTP call. Nothing here needs the PC to be connected to the printer.
 static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
@@ -2647,7 +2738,8 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
     result["kind"]     = "snapmaker";
     result["mode"]     = p->mode;
     result["printer"]  = { { "id", p->printer_id }, { "name", p->printer_name } };
-    result["url"]      = SnapmakerLan::base_url(p->lan);
+    if (p->cloud) result["route"] = "cloud";
+    else result["url"] = SnapmakerLan::base_url(p->lan);
     result["source"]   = p->from_record ? source_tag(*p) : p->upload.source_path.string();
     result["filename"] = p->lan_filename;
     if (p->from_record) result["record"] = p->record_id;
@@ -2676,6 +2768,10 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         result["dry_run"] = true;
         sink.progress(99, "dry run: nothing was sent");
         sink.done(true, "", result);
+        return;
+    }
+    if (p->cloud) {
+        run_snapmaker_cloud(p, sink, result);
         return;
     }
     std::string error;
@@ -2780,7 +2876,7 @@ LifecyclePlan lifecycle_plan(const Prepared& p)
         plan.finished = static_cast<int>(LifecycleEvent::UploadFinished);
         if (p.kind == "snapmaker") {
             plan.name   = leaf(p.lan_filename);
-            plan.source = "phone_hub:snapmaker_lan";
+            plan.source = p.cloud ? "phone_hub:snapmaker_cloud" : "phone_hub:snapmaker_lan";
         } else {
             plan.name   = leaf(p.upload.upload_path.string());
             plan.source = "phone_hub:print_host";

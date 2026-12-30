@@ -258,7 +258,8 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
         stagger: 'Waiting a moment after the last start.',
         cooldown: 'Waiting a minute after the last print finished.',
         nozzle_not_checked: 'Nozzle not checked: the file does not say which nozzle it was sliced for.',
-        not_selected: 'Waiting: select this printer on an EdgeSlicer window’s Device tab so the Work List can send to it by itself.'
+        not_selected: 'Waiting: select this printer on an EdgeSlicer window’s Device tab so the Work List can send to it by itself.',
+        cloud_route: 'Waiting: this printer is reached through the Snapmaker cloud right now. Start the job by hand.'
     };
     // What the hub says when a Start is refused, beyond the block reasons (PR 5).
     var START_CODES = {
@@ -697,6 +698,7 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
         if (!j || !s || !$('start-plate').checked) return;
         var msg = { id: j.id, rev: rev(), plate_clear: true };
         if (!(j.target && j.target.printer)) msg.printer = $('start-printer').value;
+        if (s.route === 'cloud') msg.route = 'cloud'; // the sheet said so: the hub starts no cloud send without it
         var wire = sheetWire(s);
         if (wire) { if (s.trays) msg.ams_mapping = wire; else if (s.mapping_kind !== 'none') msg.mapping = wire; }
         $('start').close(); starting = null; sheet = null;
@@ -728,6 +730,8 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
         if ((j.state === 'sending' || j.state === 'printing') && a.printer && !(j.target && j.target.printer))
             into.appendChild(el('div', 'jline', 'On ' + printerName(a.printer)));
         if ((j.state === 'failed' || j.state === 'unknown' || j.state === 'cancelled') && a.error) into.appendChild(el('div', 'jerr', a.error));
+        // PR 12: a send that went back to Waiting because the way to the printer was gone.
+        if ((j.state === 'queued' || j.state === 'blocked' || j.state === 'ready') && a.error) into.appendChild(el('div', 'jerr', a.error));
         if (j.state === 'unknown') into.appendChild(el('div', 'jerr', 'Check the printer: if it printed, press \u201cIt printed\u201d; if not, \u201cQueue again\u201d.'));
         if (j.dry_run) into.appendChild(el('div', j.dry_run.ok ? 'jok' : 'jerr', j.dry_run.ok ? 'Dry run: the send was prepared, nothing was sent.' : 'Dry run failed: ' + (j.dry_run.error || '')));
     }

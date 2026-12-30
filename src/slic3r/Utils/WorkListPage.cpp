@@ -264,6 +264,8 @@ Message parse_message(const std::string& raw)
                 if (!wire_ok(j[k])) return m;
                 body[k] = j[k];
             }
+        // PR 12: the sheet said that this send goes through the Snapmaker cloud.
+        if (j.contains("route") && j["route"] == "cloud") body["route"] = "cloud";
         m.kind    = Message::Kind::Start;
         m.id      = j["id"].get<std::string>();
         m.rev     = j["rev"].get<long long>();
@@ -621,7 +623,7 @@ json page_rows(const json& rows, long long now)
         out.push_back({ { "id", id }, { "name", name }, { "model", model }, { "kind", p.kind }, { "online", p.online }, { "state", state },
                         { "plate_offered", !stale && WorkList::can_confirm_plate(p) },
                         { "can_send", WorkList::capability(p).can_send }, { "can_auto", WorkList::auto_rollout(p) },
-                        { "auto_why", WorkList::manual_only_reason(p) } });
+                        { "auto_why", WorkList::manual_only_reason(p) }, { "route", p.cloud_route ? "cloud" : "" } });
     }
     return out;
 }
