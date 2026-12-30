@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6374,6 +6374,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13799,6 +13803,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Igazítás az Y-tengelyhez"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"A hosszú objektumokat úgy forgatja el, hogy a hosszú oldaluk az Y tengely "
+"mentén legyen, ha így elférnek. Amíg nem állítod be magad, csak a mozgó "
+"asztalú (i3) nyomtatókon, rétegenkénti nyomtatásnál van bekapcsolva, és "
+"akkor is csak ott forgat el egy objektumot, ahol az így jobban elhelyezhető."
+
 msgid "X-Ray"
 msgstr "Röntgen"
 
@@ -18377,6 +18391,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Módosítva: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "A szeletelő még dolgozik. Próbáld újra, ha befejezte."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"A(z) %1%. tálca megváltozott a szeletelés óta. Szeleteld újra, majd nyomtasd "
+"ki vagy exportáld."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"A következő tálcák megváltoztak a szeletelés óta: %1%. Szeleteld újra őket, "
+"majd nyomtasd ki vagy exportáld."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20893,6 +20928,13 @@ msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "A nyomtató lekérdezése, hogyan rendeli a filamenteket a fúvókáihoz..."
 
 msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Egy szeletelés előtt kiválasztott AMS-hely már nem megfelelő, ezért a helyek "
+"újra lettek rendelve. Ellenőrizd őket."
+
+msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
 "scattered surface."
 msgstr ""
@@ -22063,14 +22105,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Hűvös tálca"
 
+msgid "Smooth Cool Plate"
+msgstr "Sima hűvös tálca"
+
 msgid "Textured Cool Plate"
 msgstr "Texturált hűvös tálca"
 
 msgid "Engineering Plate"
 msgstr "Műszaki tálca"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Sima PEI tálca / magas hőmérsékletű tálca"
+msgid "Smooth PEI Plate"
+msgstr "Sima PEI tálca"
+
+msgid "Smooth High Temp Plate"
+msgstr "Sima magas hőmérsékletű tálca"
 
 msgid "Textured PEI Plate"
 msgstr "Texturált PEI tálca"
@@ -22283,9 +22331,6 @@ msgstr "Nem használt"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Kiegészítő tárgyhűtő ventilátor (jobb)"
-
-msgid "Smooth PEI Plate"
-msgstr "Sima PEI tálca"
 
 #, c-format
 msgid "Tool %d"
@@ -25091,6 +25136,21 @@ msgstr ""
 " túl közel van a tiltott területhez, a nyomtatás során előfordulhatnak "
 "ütközések.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Objektumonkénti nyomtatáskor a fej nekiütközne a tálcát körülvevő szoknyának "
+"vagy huzatvédőnek: a következő objektum kezdetekor %1% mm magas, a fej alatt "
+"pedig csak %2% mm fér el. Állítsa a Szoknya típusa beállítást Objektumonként "
+"értékre, csökkentse a szoknya magasságát vagy kapcsolja ki a huzatvédőt, "
+"vagy nyomtasson rétegenként."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26112,6 +26172,14 @@ msgstr ""
 "peremlamelláit."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Több objektum vagy másolat nyomtatása objektumonként: az adott magasságban "
+"beállított szünetek, filamentcserék és egyedi G-kódok kimaradnak. A "
+"használatukhoz nyomtasson rétegenként."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26167,6 +26235,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% törlőtorony nélkül nyomtatódik: a torony körüli szoknya lelógna a "
+"tálcáról. Vigye az objektumot távolabb a szélétől, vagy kapcsolja ki a "
+"szoknyát."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26193,6 +26270,14 @@ msgid ""
 msgstr ""
 "%1% törlőtorony nélkül nyomtatódik: a torony nagyobb lett a tervezettnél, és "
 "túl közel lenne más objektumokhoz."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% törlőtorony nélkül nyomtatódik: a helyén támaszok vagy tutaj áll. Húzza "
+"a tornyot távolabb az objektumtól."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -26553,12 +26638,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Nyomtató által támogatott asztaltípusok"
-
-msgid "Smooth Cool Plate"
-msgstr "Sima hűvös tálca"
-
-msgid "Smooth High Temp Plate"
-msgstr "Sima magas hőmérsékletű tálca"
 
 msgid "Default bed type"
 msgstr "Alapértelmezett asztaltípus"
@@ -40082,10 +40161,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Ha engedélyezve van, az elrendezés minden hosszú objektumot úgy forgat el, "
+"hogy a hosszú oldala az Y tengely mentén legyen, ha így elfér. Ha nincs "
+"megadva, az i3 nyomtatók rétegenkénti nyomtatásnál csak akkor forgatnak el "
+"egy objektumot, ha az így jobban elhelyezhető, egyébként semmi sem fordul "
+"el, ahogy a grafikus felületen. Az --allow-rotations mellett nincs hatása."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -45064,6 +45149,11 @@ msgstr "Az ElegooLink kapcsolat megfelelően működik."
 msgid "Could not connect to ElegooLink"
 msgstr "Nem sikerült csatlakozni az ElegooLinkhez"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nem sikerült kiszámítani a feltöltendő fájl ellenőrzőösszegét."
 
@@ -47606,6 +47696,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"az ívelt felső felülete olyan közel van a tárgyasztalhoz, hogy az első réteg "
+"fölé (Z %1% mm) egyetlen ívelt réteg sem fér el."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47695,21 +47793,6 @@ msgstr "egy ívelt mozgás elérné a Z %1% mm-t, az első réteg alatt (Z %2% m
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"az ívelt felső felülete olyan közel van a tárgyasztalhoz, hogy az első réteg "
-"fölé (Z %1% mm) egyetlen ívelt réteg sem fér el."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Részben ívelt: az ívelt felület túl közel ér le a tárgyasztalhoz az ívelt "
-"rétegekhez, amelyeknek az első réteg felett kell maradniuk."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -47735,6 +47818,13 @@ msgstr ""
 "Részben ívelt: Z %1% mm alatt az objektum ívelt felület melletti részei ott "
 "állnak, ahol a nyomtatófej elhaladna, ezért az ívelt rétegek felettük "
 "kezdődnek."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Részben ívelt: az ívelt felület túl közel ér le a tárgyasztalhoz az ívelt "
+"rétegekhez, amelyeknek az első réteg felett kell maradniuk."
 
 #, boost-format
 msgid ""
@@ -61283,6 +61373,11 @@ msgstr ""
 "az objektumnak nincs beégethető külső fala - először szeleteld le a tálcát"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr ""
+"A(z) %1% fúvóka nem tudja kinyomtatni a(z) %2%. filamentet (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": nem mm-ben megadott fúvókaátmérő"
 
@@ -61364,11 +61459,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "A(z) %1%. filament ezen való nyomtatásra van beállítva: %2%, de abban a "
 "tartóban %3% fúvókák vannak."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr ""
-"A(z) %1% fúvóka nem tudja kinyomtatni a(z) %2%. filamentet (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62298,6 +62388,28 @@ msgstr ""
 #~ "elrendezések, ahol ez ütközne egy már kinyomtatott objektummal, "
 #~ "elutasításra kerülnek. Sima timelapse mellett nincs hatása, mert ahhoz "
 #~ "minden rétegen torony kell."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "egy ívelt mozgás érvénytelen magasságot kapna (a fejlesztői "
+#~ "felülbírálások ezen nem változtathatnak)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "egy ívelt mozgás elérné a Z %1% mm-t, az első réteg alatt (Z %2% mm) (a "
+#~ "fejlesztői felülbírálások ezen nem változtathatnak)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% tömören nyomtatva (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Sima PEI tálca / magas hőmérsékletű tálca"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

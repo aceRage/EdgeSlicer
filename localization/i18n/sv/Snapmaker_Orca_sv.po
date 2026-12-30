@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6278,6 +6278,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13623,6 +13627,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Justera mot Y-axeln"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Vrider långa objekt så att långsidan ligger längs Y-axeln, om de får plats "
+"så. Tills du själv ställer in detta är det bara på för skrivare med rörlig "
+"byggplatta (i3) som skriver ut per lager, och vrider då ett objekt bara där "
+"det ger en bättre placering."
+
 msgid "X-Ray"
 msgstr "Röntgen"
 
@@ -18175,6 +18189,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Ändrat: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Beredningen pågår fortfarande. Försök igen när den är klar."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Platta %1% har ändrats sedan den bereddes. Bered den igen och skriv sedan ut "
+"eller exportera den."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Plattorna %1% har ändrats sedan de bereddes. Bered dem igen och skriv sedan "
+"ut eller exportera dem."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20659,6 +20694,13 @@ msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Frågar skrivaren hur den mappar filamenten till sina nozzlar..."
 
 msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Ett AMS-fack som valdes före beredningen passar inte längre, så facken har "
+"tilldelats på nytt. Kontrollera dem."
+
+msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
 "scattered surface."
 msgstr ""
@@ -21821,14 +21863,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Kall platta"
 
+msgid "Smooth Cool Plate"
+msgstr "Slät kall platta"
+
 msgid "Textured Cool Plate"
 msgstr "Texturerad kall platta"
 
 msgid "Engineering Plate"
 msgstr "Teknisk platta"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Slät PEI platta / Högtemperaturs platta"
+msgid "Smooth PEI Plate"
+msgstr "Slät PEI-platta"
+
+msgid "Smooth High Temp Plate"
+msgstr "Slät högtemperaturplatta"
 
 msgid "Textured PEI Plate"
 msgstr "Texturerad PEI-platta"
@@ -22038,9 +22086,6 @@ msgstr "Används inte"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Extra detaljkylfläkt (höger)"
-
-msgid "Smooth PEI Plate"
-msgstr "Slät PEI-platta"
 
 #, c-format
 msgid "Tool %d"
@@ -24817,6 +24862,20 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " är för nära uteslutningsområdet, och kollisioner kommer att orsakas.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Vid utskrift per objekt skulle huvudet köra in i skirten eller dragskyddet "
+"runt plattan: det är %1% mm högt när nästa objekt börjar och bara %2% mm får "
+"plats under huvudet. Ställ in Skirt-typ på Per objekt, gör skirten lägre "
+"eller stäng av dragskyddet, eller skriv ut per lager."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25815,6 +25874,14 @@ msgstr ""
 "brim-fenor: flytta objektet, eller stäng av dess brim-fenor."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Flera objekt eller kopior skrivs ut per objekt: pauser, filamentbyten och "
+"anpassad G-kod som har angetts på en viss höjd utelämnas. Skriv ut per lager "
+"för att använda dem."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25867,6 +25934,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% skrivs ut utan prime torn: skirten runt tornet skulle hamna utanför "
+"plattan. Flytta objektet längre från kanten eller stäng av skirten."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25892,6 +25967,14 @@ msgid ""
 msgstr ""
 "%1% skrivs ut utan prime torn: tornet blev större än planerat och skulle "
 "hamna för nära andra objekt."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% skrivs ut utan prime torn: stöd eller en raft står på dess plats. Dra "
+"tornet längre bort från objektet."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -26244,12 +26327,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Byggplattans typ stöds av skrivaren"
-
-msgid "Smooth Cool Plate"
-msgstr "Slät kall platta"
-
-msgid "Smooth High Temp Plate"
-msgstr "Slät högtemperaturplatta"
 
 msgid "Default bed type"
 msgstr "Standardtyp för byggplatta"
@@ -39604,10 +39681,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Om aktiverat vrider arrangeringen varje långt objekt så att långsidan ligger "
+"längs Y-axeln, om det får plats så. Om det inte anges vrider i3-skrivare som "
+"skriver ut per lager ett objekt bara där det ger en bättre placering, och "
+"annars vrids ingenting, precis som i det grafiska gränssnittet. Har ingen "
+"effekt tillsammans med --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -44521,6 +44604,11 @@ msgstr "Anslutningen till ElegooLink fungerar korrekt."
 msgid "Could not connect to ElegooLink"
 msgstr "Det gick inte att ansluta till ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Det gick inte att beräkna kontrollsumman för uppladdningsfilen."
 
@@ -47017,6 +47105,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"dess krökta toppyta ligger så nära byggplattan att inget krökt lager får "
+"plats ovanför första lagret (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47103,21 +47199,6 @@ msgstr "en krökt rörelse skulle nå Z %1% mm, under första lagret (Z %2% mm).
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"dess krökta toppyta ligger så nära byggplattan att inget krökt lager får "
-"plats ovanför första lagret (Z %1% mm)."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Delvis krökt: den krökta ytan går ner för nära byggplattan för krökta lager, "
-"som måste ligga ovanför första lagret."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -47142,6 +47223,13 @@ msgid ""
 msgstr ""
 "Delvis krökt: under Z %1% mm står delar av objektet intill den krökta ytan "
 "där skrivhuvudet skulle passera, så de krökta lagren börjar ovanför dem."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Delvis krökt: den krökta ytan går ner för nära byggplattan för krökta lager, "
+"som måste ligga ovanför första lagret."
 
 #, boost-format
 msgid ""
@@ -60517,6 +60605,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "objektet har ingen yttervägg att baka in - bered plattan först"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Nozzeln %1% kan inte skriva ut filament %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": inte en nozzeldiameter i mm"
 
@@ -60597,10 +60689,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% är inställt på att skrivas ut på %2%, men det stället har "
 "nozzlar på %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Nozzeln %1% kan inte skriva ut filament %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -61507,6 +61595,28 @@ msgstr ""
 #~ "måste sträcka sig ned till det. Placeringar där detta skulle kollidera "
 #~ "med ett redan utskrivet objekt avvisas. Har ingen effekt med jämn "
 #~ "timelapse, som kräver ett torn på varje lager."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "en krökt rörelse skulle få en ogiltig höjd (åsidosättningar för "
+#~ "utvecklare kan inte ändra detta)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "en krökt rörelse skulle nå Z %1% mm, under första lagret (Z %2% mm) "
+#~ "(åsidosättningar för utvecklare kan inte ändra detta)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% solitt utskrivna (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Slät PEI platta / Högtemperaturs platta"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

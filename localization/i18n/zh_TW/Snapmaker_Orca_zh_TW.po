@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -5862,6 +5862,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -12789,6 +12793,15 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "與 Y 軸對齊"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"如果長條形物件轉向後放得下，則旋轉它，使其長邊沿 Y 軸方向。在您自行設定之前，"
+"僅對熱床移動式（i3）印表機的逐層列印啟用，並且只有在能擺放得更好時才旋轉物"
+"件。"
+
 msgid "X-Ray"
 msgstr "X 光"
 
@@ -17009,6 +17022,23 @@ msgstr "切片後的列印板與目前設定已不相符，列印或匯出前必
 msgid "Changed: %1%."
 msgstr "已變更：%1%。"
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "切片仍在進行中，請在完成後再試一次。"
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr "列印板 %1% 在切片後有變更。請重新切片，再列印或匯出。"
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr "列印板 %1% 在切片後有變更。請將它們重新切片，再列印或匯出。"
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -19314,6 +19344,11 @@ msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "正在詢問列印設備如何將線材對應到噴嘴..."
 
 msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr "切片前選擇的 AMS 槽位已不適用，因此已重新配對槽位。請檢查。"
+
+msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
 "scattered surface."
 msgstr "小心使用！紋理 PEI 板 上的流量校正可能會因表面光線散射而失敗。"
@@ -20379,14 +20414,20 @@ msgstr "安裝此列印板時的熱床溫度。值為 0 表示該線材不支援
 msgid "Cool Plate"
 msgstr "低溫列印板"
 
+msgid "Smooth Cool Plate"
+msgstr "低溫平滑列印板"
+
 msgid "Textured Cool Plate"
 msgstr "低溫紋理列印板"
 
 msgid "Engineering Plate"
 msgstr "工程列印板"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "平滑 PEI 列印板 / 高溫列印板"
+msgid "Smooth PEI Plate"
+msgstr "光滑 PEI 板"
+
+msgid "Smooth High Temp Plate"
+msgstr "高溫平滑列印板"
 
 msgid "Textured PEI Plate"
 msgstr "紋理 PEI 列印板"
@@ -20584,9 +20625,6 @@ msgstr "未使用"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "輔助冷卻風扇（右）"
-
-msgid "Smooth PEI Plate"
-msgstr "光滑 PEI 板"
 
 #, c-format
 msgid "Tool %d"
@@ -23167,6 +23205,19 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " 離淨空區域太近，會發生碰撞。\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"逐件列印時，列印頭會撞上圍繞列印板的 Skirt 或防風罩：開始列印下一個物件時其高"
+"度為 %1% mm，而列印頭下方只能通過 %2% mm。請將「Skirt 類型」設為「逐件」，降"
+"低 Skirt 高度或關閉防風罩，或者改為逐層列印。"
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -24050,6 +24101,13 @@ msgstr ""
 "動物件，或關閉其 Brim 鰭片。"
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"多個物件或副本逐件列印時，在指定高度設定的暫停、更換線材和自訂 G-code 不會輸"
+"出。如需使用，請改為逐層列印。"
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr "逐物件換料塔不支援局部 Z 遞色。物件列印時不使用換料塔。"
@@ -24093,6 +24151,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% 列印時不使用換料塔：環繞塔的 Skirt 會超出列印板。請將物件移離邊緣，或關"
+"閉 Skirt。"
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -24115,6 +24181,13 @@ msgid ""
 "%1% prints without a prime tower: the tower came out larger than planned and "
 "would be too close to other objects."
 msgstr "%1% 列印時不使用換料塔：塔比預計的大，會太靠近其他物件。"
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% 列印時不使用換料塔：該位置有支撐或筏層。請將塔拖到離物件更遠的位置。"
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -24429,12 +24502,6 @@ msgstr "首層的熱床溫度。值為 0 表示該線材不支援在此列印板
 
 msgid "Bed types supported by the printer."
 msgstr "列印設備所支援的列印板類型"
-
-msgid "Smooth Cool Plate"
-msgstr "低溫平滑列印板"
-
-msgid "Smooth High Temp Plate"
-msgstr "高溫平滑列印板"
 
 msgid "Default bed type"
 msgstr "預設列印板類型"
@@ -36267,10 +36334,14 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"啟用後，自動擺放會旋轉每個長條形物件，使其長邊沿 Y 軸方向（前提是這樣放得"
+"下）。未指定時，i3 印表機逐層列印時只有在能擺放得更好的情況下才旋轉物件，其他"
+"情況下不旋轉任何物件，與圖形介面一致。與 --allow-rotations 同時使用時無效。"
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "在排列物件時避開擠出校正區域"
@@ -40783,6 +40854,11 @@ msgstr "與 ElegooLink 的連線運作正常。"
 msgid "Could not connect to ElegooLink"
 msgstr "無法連線至 ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "無法計算上傳檔案的核對和。"
 
@@ -43010,6 +43086,12 @@ msgstr "它沒有彎曲（至少升高一層）且夠大的頂面。"
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr "其曲面頂面離列印床太近，首層（Z %1% mm）上方放不下任何曲面層。"
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -43090,17 +43172,6 @@ msgstr "某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）。"
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr "其曲面頂面離列印床太近，首層（Z %1% mm）上方放不下任何曲面層。"
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr "部分曲面：曲面向下延伸得離列印床太近，而曲面層必須保持在首層上方。"
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -43123,6 +43194,11 @@ msgid ""
 msgstr ""
 "部分曲面：在 Z %1% mm 以下，曲面旁的物件部分位於列印頭會經過之處，因此曲面層"
 "從它們上方開始。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr "部分曲面：曲面向下延伸得離列印床太近，而曲面層必須保持在首層上方。"
 
 #, boost-format
 msgid ""
@@ -55520,6 +55596,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "物件沒有可烘焙的外牆 - 請先切片列印板"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1%噴嘴無法列印線材 %2%（%3% mm %4%）。"
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "「%1%」：不是以 mm 表示的噴嘴直徑"
 
@@ -55585,10 +55665,6 @@ msgstr "線材 %1% 要求 %2% mm 噴嘴架噴嘴，但擠出機 %3% 的噴嘴架
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "線材 %1% 設定在 %2% 上列印，但該噴嘴架有 %3% 個噴嘴。"
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1%噴嘴無法列印線材 %2%（%3% mm %4%）。"
 
 #, boost-format
 msgid ""
@@ -56446,6 +56522,26 @@ msgstr ""
 #~ "啟用後，換料塔不會在沒有換工具的層上列印。在有換工具的層上，擠出機會向下移"
 #~ "動列印換料塔，因此塔會低於模型，工具頭必須向下伸到該處。會因此與已列印物件"
 #~ "碰撞的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。"
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr "某個曲面移動會得到無效高度（開發者覆蓋無法改變這一點）。"
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）（開發者覆蓋無法改變這一"
+#~ "點）。"
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% 處列印為實心（%2%）"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "平滑 PEI 列印板 / 高溫列印板"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

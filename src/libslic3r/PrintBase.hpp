@@ -264,7 +264,10 @@ public:
         SlicingFirstLayerTestInactive,
         // "No top layers" paint (NoTopLayers.hpp): painted areas that print solid all the same, and supports that stand on open ones, one
         // line per object. Raised in posDetectOverhangsForLift, the last step of an object: it needs the infill and the supports. Own id.
-        SlicingNoTopLayers
+        SlicingNoTopLayers,
+        // Print by object with several copies: the pauses, filament changes and custom G-code at a height are left out.
+        // The same text as the validation warning, raised again during export_gcode. Appended, own id.
+        SlicingByObjectCustomGcodes
     };
 
     typedef size_t TimeStamp;

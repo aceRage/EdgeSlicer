@@ -5119,6 +5119,18 @@ int PartPlateList::select_plate(int index)
 	return 0;
 }
 
+// What Print::apply() reads of the current plate: the list's index, the model's (custom G-code) and the bed's place.
+void PartPlateList::set_current_plate_only(int index)
+{
+	m_current_plate = index;
+	if (m_model)
+		m_model->curr_plate_index = index;
+	if (m_intialized && m_plater) {
+		Vec2d pos = compute_shape_position(index, m_plate_cols);
+		m_plater->set_bed_position(pos);
+	}
+}
+
 void PartPlateList::set_hover_id(int id)
 {
 	int index = id / PartPlate::GRABBER_COUNT;

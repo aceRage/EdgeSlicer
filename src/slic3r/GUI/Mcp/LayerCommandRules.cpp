@@ -14,7 +14,7 @@ LayerCommandRefusal check_filament(const LayerCommand& command, const LayerMenu&
         return refuse("one_filament", "The slider offers Change Filament only with two or more filaments in the list");
     if (!menu.can_change_filament)
         return refuse(menu.by_object ? "by_object" : "several_filaments",
-                      menu.by_object ? "Change Filament is grey while the plate prints object by object" :
+                      menu.by_object ? "Change Filament is grey while the plate prints several objects one by one" :
                                        "Change Filament is grey: the plate prints with more than one filament already");
     if (command.filament < 1)
         return refuse("invalid_argument", "filament_change needs `filament`, 1-based");
@@ -77,7 +77,7 @@ LayerCommandRefusal check_layer_command(const LayerCommand& command, const Layer
         if (command.type == Type::ToolChange)
             return check_filament(command, menu);
         if (menu.by_object)
-            return refuse("by_object", "The slider adds nothing while the plate prints object by object");
+            return refuse("by_object", "The slider adds nothing while the plate prints several objects one by one");
         if (command.type == Type::Template && !menu.has_template)
             return refuse("no_template", "The printer has no template custom G-code (template_custom_gcode)");
         return command.type == Type::Custom ? check_gcode(command) : LayerCommandRefusal{};

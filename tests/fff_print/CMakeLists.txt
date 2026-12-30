@@ -6,6 +6,7 @@ add_executable(${_TEST_NAME}_tests
 	test_extrusion_entity.cpp
 	test_extrusion_processor.cpp
 	test_height_slowdown.cpp
+	test_sliced_plate_check.cpp
 	test_infill_retraction_mode.cpp
 	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
@@ -58,6 +59,8 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode_file_header.cpp
 	test_tower_labels_and_order.cpp
 	test_tool_change_skip_block.cpp
+	test_tool_change_after_gap.cpp
+	test_cold_tool_extrusion.cpp
 	test_toolchange_restart_extra.cpp
 	test_small_print_options.cpp
 	test_locked_zag_width_validation.cpp
@@ -102,6 +105,7 @@ add_executable(${_TEST_NAME}_tests
 	test_skirt_brim.cpp
 	test_brim_skirt_reach.cpp
 	test_brim_filament.cpp
+	test_by_object_gcode.cpp
 	test_object_filament_overrides.cpp
 	test_object_filament_overrides_skip.cpp
 	test_painted_vase.cpp

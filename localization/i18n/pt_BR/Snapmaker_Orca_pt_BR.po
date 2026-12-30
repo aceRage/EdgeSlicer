@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -6382,6 +6382,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "Tempo de execução WebView2"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13822,6 +13826,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Alinhar com o eixo Y"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Gira objetos longos para que o lado longo fique ao longo do eixo Y, se "
+"couberem assim. Enquanto você não definir isso, fica ativado apenas em "
+"impressoras de mesa móvel (i3) que imprimem por camada, e então só gira um "
+"objeto quando isso melhora o encaixe."
+
 msgid "X-Ray"
 msgstr "Raio-X"
 
@@ -18426,6 +18440,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Alterado: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "O fatiador ainda está trabalhando. Tente novamente quando terminar."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"A placa %1% mudou desde que foi fatiada. Fatie-a novamente e depois imprima "
+"ou exporte."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"As placas %1% mudaram desde que foram fatiadas. Fatie-as novamente e depois "
+"imprima ou exporte."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20947,6 +20982,13 @@ msgstr ""
 "Perguntando à impressora como ela mapeia os filamentos para os bicos dela…"
 
 msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Um slot AMS escolhido antes do fatiamento não serve mais, por isso os slots "
+"foram atribuídos novamente. Verifique-os."
+
+msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
 "scattered surface."
 msgstr ""
@@ -22127,14 +22169,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Placa Fria"
 
+msgid "Smooth Cool Plate"
+msgstr "Placa Fria Lisa"
+
 msgid "Textured Cool Plate"
 msgstr "Placa Fria Texturizada"
 
 msgid "Engineering Plate"
 msgstr "Placa de Engenharia"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Placa PEI Lisa / Placa de Alta Temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI Lisa"
+
+msgid "Smooth High Temp Plate"
+msgstr "Placa de Alta Temp. Lisa"
 
 msgid "Textured PEI Plate"
 msgstr "Placa PEI Texturizada"
@@ -22350,9 +22398,6 @@ msgstr "Não usado"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilador auxiliar de resfriamento de peças (direito)"
-
-msgid "Smooth PEI Plate"
-msgstr "Placa PEI Lisa"
 
 #, c-format
 msgid "Tool %d"
@@ -25164,6 +25209,20 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " está muito perto da área de exclusão, e ocorrerão colisões.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Ao imprimir por objeto, a cabeça bateria na saia ou no escudo de ar em volta "
+"da placa: ele tem %1% mm de altura quando o próximo objeto começa, e só "
+"cabem %2% mm sob a cabeça. Defina Tipo de saia como Por objeto, abaixe a "
+"saia ou desative o escudo de ar, ou imprima por camada."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26196,6 +26255,14 @@ msgstr ""
 "dele."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Vários objetos ou cópias são impressos por objeto: as pausas, as trocas de "
+"filamento e o G-code personalizado definidos em uma altura são omitidos. "
+"Imprima por camada para usá-los."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26251,6 +26318,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% é impresso sem torre de preparo: a saia ao redor da torre sairia da "
+"placa. Afaste o objeto da borda ou desative a saia."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26276,6 +26351,14 @@ msgid ""
 msgstr ""
 "%1% é impresso sem torre de preparo: a torre ficou maior que o planejado e "
 "ficaria perto demais de outros objetos."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% é impresso sem torre de preparo: há suportes ou uma jangada no lugar "
+"dela. Arraste a torre para mais longe do objeto."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -26635,12 +26718,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipos de placa suportadas pela impressora."
-
-msgid "Smooth Cool Plate"
-msgstr "Placa Fria Lisa"
-
-msgid "Smooth High Temp Plate"
-msgstr "Placa de Alta Temp. Lisa"
 
 msgid "Default bed type"
 msgstr "Tipo de placa padrão"
@@ -40323,10 +40400,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Se ativado, a organização gira cada objeto longo para que o lado longo fique "
+"ao longo do eixo Y, se couber assim. Quando não informado, impressoras i3 "
+"que imprimem por camada só giram um objeto quando isso melhora o encaixe, e "
+"nos demais casos nada é girado, como na interface gráfica. Não tem efeito "
+"com --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Evitar a região de calibração de extrusão ao arranjar"
@@ -45362,6 +45445,11 @@ msgstr "A conexão com o ElegooLink está funcionando corretamente."
 msgid "Could not connect to ElegooLink"
 msgstr "Não foi possível conectar ao ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Falha ao calcular o checksum do arquivo de envio."
 
@@ -47896,6 +47984,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"sua superfície superior curva fica tão perto da mesa de impressão que "
+"nenhuma camada curva cabe acima da primeira camada (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47988,21 +48084,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"sua superfície superior curva fica tão perto da mesa de impressão que "
-"nenhuma camada curva cabe acima da primeira camada (Z %1% mm)."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Parcialmente curvo: a superfície curva desce perto demais da mesa de "
-"impressão para camadas curvas, que devem ficar acima da primeira camada."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -48029,6 +48110,13 @@ msgstr ""
 "Parcialmente curvo: abaixo de Z %1% mm, partes do objeto ao lado da "
 "superfície curva estão onde o cabeçote de impressão passaria, portanto as "
 "camadas curvas começam acima delas."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Parcialmente curvo: a superfície curva desce perto demais da mesa de "
+"impressão para camadas curvas, que devem ficar acima da primeira camada."
 
 #, boost-format
 msgid ""
@@ -61594,6 +61682,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "o objeto não tem parede externa para assar - fatie a placa primeiro"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "O bico %1% não pode imprimir o filamento %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": não é um diâmetro de bico em mm"
 
@@ -61673,10 +61765,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "O filamento %1% está definido para imprimir em %2%, mas esse rack tem %3% "
 "bicos."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "O bico %1% não pode imprimir o filamento %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62610,6 +62698,28 @@ msgstr ""
 #~ "Disposições em que isso colidiria com um objeto já impresso são "
 #~ "rejeitadas. Não tem efeito com o timelapse suave, que precisa de uma "
 #~ "torre em todas as camadas."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "um movimento curvo teria uma altura inválida (substituições de "
+#~ "desenvolvedor não podem mudar isso)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "um movimento curvo alcançaria Z %1% mm, abaixo da primeira camada (Z %2% "
+#~ "mm) (substituições de desenvolvedor não podem mudar isso)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% em sólido (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Placa PEI Lisa / Placa de Alta Temperatura"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

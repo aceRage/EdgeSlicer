@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6434,6 +6434,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13906,6 +13910,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Uitlijnen op Y-as"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Draait lange objecten zo dat hun lange zijde langs de Y-as ligt, als ze zo "
+"passen. Zolang u dit niet zelf instelt, staat het alleen aan voor printers "
+"met een bewegend bed (i3) die per laag printen, en draait het een object "
+"alleen waar dat beter past."
+
 msgid "X-Ray"
 msgstr "Röntgenweergave"
 
@@ -18547,6 +18561,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Gewijzigd: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "De slicer is nog bezig. Probeer het opnieuw als deze klaar is."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Plaat %1% is gewijzigd sinds het slicen. Slice de plaat opnieuw en print of "
+"exporteer deze daarna."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Platen %1% zijn gewijzigd sinds het slicen. Slice ze opnieuw en print of "
+"exporteer ze daarna."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -21102,6 +21137,13 @@ msgstr ""
 "De printer vragen hoe deze de filamenten aan zijn mondstukken toewijst..."
 
 msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Een AMS-slot dat vóór het slicen is gekozen past niet meer, daarom zijn de "
+"slots opnieuw toegewezen. Controleer ze."
+
+msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
 "scattered surface."
 msgstr ""
@@ -22285,14 +22327,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool (koud) printbed"
 
+msgid "Smooth Cool Plate"
+msgstr "Glad Cool (koud) printbed"
+
 msgid "Textured Cool Plate"
 msgstr "Getextureerd Cool (koud) printbed"
 
 msgid "Engineering Plate"
 msgstr "Engineering plate (technisch printbed)"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Gladde PEI-plaat / Hoge temperatuurplaat"
+msgid "Smooth PEI Plate"
+msgstr "Gladde PEI-plaat"
+
+msgid "Smooth High Temp Plate"
+msgstr "Glad hogetemperatuurprintbed"
 
 msgid "Textured PEI Plate"
 msgstr "Getextureerde PEI-plaat"
@@ -22506,9 +22554,6 @@ msgstr "Niet gebruikt"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Extra koelventilator voor onderdelen (rechts)"
-
-msgid "Smooth PEI Plate"
-msgstr "Gladde PEI-plaat"
 
 #, c-format
 msgid "Tool %d"
@@ -25356,6 +25401,20 @@ msgstr ""
 " bevindt zich te dicht bij het uitsluitingsgebied en er zullen botsingen "
 "worden veroorzaakt.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Bij printen op basis van object zou de kop tegen de skirt of het tochtscherm "
+"rond de plaat botsen: die is %1% mm hoog wanneer het volgende object begint, "
+"en onder de kop past maar %2% mm. Zet Skirt-type op Per object, maak de "
+"skirt lager of schakel het tochtscherm uit, of print op basis van laag."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26378,6 +26437,14 @@ msgstr ""
 "ervan uit."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Meerdere objecten of kopieën worden op basis van object geprint: de pauzes, "
+"filamentwissels en aangepaste G-code die op een hoogte zijn ingesteld, "
+"worden weggelaten. Print op basis van laag om ze te gebruiken."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26433,6 +26500,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% wordt zonder prime toren geprint: de skirt rond de toren zou buiten de "
+"printplaat vallen. Verplaats het object verder van de rand of schakel de "
+"skirt uit."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26461,6 +26537,14 @@ msgid ""
 msgstr ""
 "%1% wordt zonder prime toren geprint: de toren werd groter dan gepland en "
 "zou te dicht bij andere objecten staan."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% wordt zonder prime toren geprint: op die plek staan supports of een vlot "
+"(raft). Sleep de toren verder van het object af."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -26821,12 +26905,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Printbedden ondersteund door de printer"
-
-msgid "Smooth Cool Plate"
-msgstr "Glad Cool (koud) printbed"
-
-msgid "Smooth High Temp Plate"
-msgstr "Glad hogetemperatuurprintbed"
 
 msgid "Default bed type"
 msgstr "Standaard printbedtype"
@@ -40536,10 +40614,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Indien ingeschakeld draait het rangschikken elk lang object zo dat de lange "
+"zijde langs de Y-as ligt, als het zo past. Indien niet opgegeven draaien i3-"
+"printers die per laag printen een object alleen waar dat beter past, en "
+"wordt er verder niets gedraaid, net als in de grafische interface. Heeft "
+"geen effect met --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -45548,6 +45632,11 @@ msgstr "De verbinding met ElegooLink werkt correct."
 msgid "Could not connect to ElegooLink"
 msgstr "Kan geen verbinding maken met ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Berekenen van de controlesom van het uploadbestand is mislukt."
 
@@ -48114,6 +48203,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"het gebogen bovenoppervlak zo dicht bij het printbed ligt dat er geen "
+"gebogen laag boven de eerste laag (Z %1% mm) past."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48204,21 +48301,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"het gebogen bovenoppervlak zo dicht bij het printbed ligt dat er geen "
-"gebogen laag boven de eerste laag (Z %1% mm) past."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Gedeeltelijk gebogen: het gebogen oppervlak komt te dicht bij het printbed "
-"voor gebogen lagen, die boven de eerste laag moeten blijven."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -48244,6 +48326,13 @@ msgstr ""
 "Gedeeltelijk gebogen: onder Z %1% mm staan delen van het object naast het "
 "gebogen oppervlak waar de printkop langs zou komen, dus de gebogen lagen "
 "beginnen daarboven."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Gedeeltelijk gebogen: het gebogen oppervlak komt te dicht bij het printbed "
+"voor gebogen lagen, die boven de eerste laag moeten blijven."
 
 #, boost-format
 msgid ""
@@ -61895,6 +61984,10 @@ msgstr ""
 "het object heeft geen buitenste wand om te bakken - slice eerst de plaat"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Het mondstuk %1% kan filament %2% niet printen (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": geen mondstukdiameter in mm"
 
@@ -61975,10 +62068,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% is ingesteld om op %2% te printen, maar dat rek heeft %3% "
 "mondstukken."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Het mondstuk %1% kan filament %2% niet printen (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62904,6 +62993,28 @@ msgstr ""
 #~ "uitkomt en de printkop ernaartoe omlaag moet reiken. Opstellingen waarbij "
 #~ "dat zou botsen met een al geprint object, worden afgewezen. Heeft geen "
 #~ "effect bij vloeiende timelapse, die op elke laag een toren nodig heeft."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "een gebogen beweging een ongeldige hoogte zou krijgen (overschrijvingen "
+#~ "voor ontwikkelaars kunnen dit niet veranderen)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "een gebogen beweging Z %1% mm zou bereiken, onder de eerste laag (Z %2% "
+#~ "mm) (overschrijvingen voor ontwikkelaars kunnen dit niet veranderen)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% dicht geprint (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Gladde PEI-plaat / Hoge temperatuurplaat"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

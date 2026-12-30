@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -6331,6 +6331,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Çalışma Zamanı"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13676,6 +13680,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Y eksenine hizala"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Uzun nesneleri, bu şekilde sığıyorlarsa, uzun kenarları Y ekseni boyunca "
+"olacak şekilde döndürür. Siz ayarlayana kadar yalnızca tablası hareketli "
+"(i3) yazıcılarda katmana göre yazdırırken açıktır ve bir nesneyi yalnızca "
+"daha iyi yerleştiği durumda döndürür."
+
 msgid "X-Ray"
 msgstr "Röntgen"
 
@@ -18216,6 +18230,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Değişen: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Dilimleyici hâlâ çalışıyor. Bitince tekrar deneyin."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Plaka %1% dilimlendikten sonra değişti. Yeniden dilimleyin, sonra yazdırın "
+"veya dışa aktarın."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"%1% numaralı plakalar dilimlendikten sonra değişti. Yeniden dilimleyin, "
+"sonra yazdırın veya dışa aktarın."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20705,6 +20740,13 @@ msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Yazıcıya filamentleri nozullarına nasıl eşlediği soruluyor..."
 
 msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Dilimlemeden önce seçilen bir AMS yuvası artık uymuyor, bu yüzden yuvalar "
+"yeniden eşleştirildi. Lütfen kontrol edin."
+
+msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
 "scattered surface."
 msgstr ""
@@ -21861,14 +21903,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Soğuk plaka"
 
+msgid "Smooth Cool Plate"
+msgstr "Pürüzsüz soğuk plaka"
+
 msgid "Textured Cool Plate"
 msgstr "Dokulu soğuk plaka"
 
 msgid "Engineering Plate"
 msgstr "Mühendislik plakası"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
+msgid "Smooth PEI Plate"
+msgstr "Pürüzsüz PEI Plaka"
+
+msgid "Smooth High Temp Plate"
+msgstr "Pürüzsüz yüksek sıcaklık plakası"
 
 msgid "Textured PEI Plate"
 msgstr "Dokulu PEI plaka"
@@ -22078,9 +22126,6 @@ msgstr "Kullanılmıyor"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Yardımcı parça soğutma fanı (sağ)"
-
-msgid "Smooth PEI Plate"
-msgstr "Pürüzsüz PEI Plaka"
 
 #, c-format
 msgid "Tool %d"
@@ -24855,6 +24900,20 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " dışlama alanına çok yakın ve çarpışmalara neden olacak.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Nesneye göre yazdırırken kafa, plakanın çevresindeki eteğe veya rüzgarlığa "
+"çarpar: sonraki nesne başladığında yüksekliği %1% mm olur, kafanın altına "
+"ise yalnızca %2% mm sığar. Etek tipi ayarını Nesneye göre yapın, eteği "
+"alçaltın veya rüzgarlığı kapatın ya da katmana göre yazdırın."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25868,6 +25927,14 @@ msgstr ""
 "kapatın."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Birden fazla nesne veya kopya nesneye göre yazdırılıyor: belirli bir "
+"yükseklikte ayarlanan duraklatmalar, filament değişiklikleri ve özel G kodu "
+"atlanır. Bunları kullanmak için katmana göre yazdırın."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25922,6 +25989,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% prime kulesi olmadan basılır: kulenin etrafındaki etek plakadan taşardı. "
+"Nesneyi kenardan uzaklaştırın veya eteği kapatın."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25947,6 +26022,14 @@ msgid ""
 msgstr ""
 "%1% prime kulesi olmadan basılıyor: kule planlanandan büyük çıktı ve diğer "
 "nesnelere fazla yakın olurdu."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% prime kulesi olmadan basılır: yerinde destekler veya bir raft var. "
+"Kuleyi nesneden daha uzağa sürükleyin."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -26305,12 +26388,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Yazıcının desteklediği yatak türleri."
-
-msgid "Smooth Cool Plate"
-msgstr "Pürüzsüz soğuk plaka"
-
-msgid "Smooth High Temp Plate"
-msgstr "Pürüzsüz yüksek sıcaklık plakası"
 
 msgid "Default bed type"
 msgstr "Varsayılan yatak türü"
@@ -39664,10 +39741,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Etkinleştirilirse, yerleştirme her uzun nesneyi, bu şekilde sığıyorsa, uzun "
+"kenarı Y ekseni boyunca olacak şekilde döndürür. Belirtilmezse, katmana göre "
+"yazdıran i3 yazıcılar bir nesneyi yalnızca daha iyi yerleştiği durumda "
+"döndürür; diğer durumlarda grafik arayüzde olduğu gibi hiçbir şey "
+"döndürülmez. --allow-rotations ile birlikte etkisi yoktur."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Düzenleme yaparken ekstrüzyon kalibrasyon bölgesinden kaçının"
@@ -44623,6 +44706,11 @@ msgstr "ElegooLink bağlantısı düzgün çalışıyor."
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLink'e bağlanılamadı"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Yükleme dosyasının sağlama toplamı hesaplanamadı."
 
@@ -47104,6 +47192,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"kavisli üst yüzeyi baskı tablasına o kadar yakın ki ilk katmanın (Z %1% mm) "
+"üzerine hiçbir kavisli katman sığmıyor."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47191,21 +47287,6 @@ msgstr "eğri bir hareket ilk katmanın (Z %2% mm) altına, Z %1% mm'ye ulaşır
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"kavisli üst yüzeyi baskı tablasına o kadar yakın ki ilk katmanın (Z %1% mm) "
-"üzerine hiçbir kavisli katman sığmıyor."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Kısmen kavisli: eğri yüzey, ilk katmanın üzerinde kalması gereken kavisli "
-"katmanlar için baskı tablasına fazla yaklaşıyor."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -47232,6 +47313,13 @@ msgstr ""
 "Kısmen kavisli: Z %1% mm altında, nesnenin eğri yüzeyin yanındaki kısımları "
 "baskı kafasının geçeceği yerde duruyor, bu yüzden kavisli katmanlar onların "
 "üzerinden başlıyor."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Kısmen kavisli: eğri yüzey, ilk katmanın üzerinde kalması gereken kavisli "
+"katmanlar için baskı tablasına fazla yaklaşıyor."
 
 #, boost-format
 msgid ""
@@ -60589,6 +60677,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "nesnede pişirilecek dış duvar yok - önce plakayı dilimleyin"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1% nozul %2% filamentini basamaz (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": mm cinsinden bir nozul çapı değil"
 
@@ -60668,10 +60760,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "%1% filamenti %2% üzerinde basılacak şekilde ayarlanmış, ancak o rafta %3% "
 "nozul var."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1% nozul %2% filamentini basamaz (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -61586,6 +61674,28 @@ msgstr ""
 #~ "kafasının ona kadar inmesi gerekir. Bunun daha önce yazdırılmış bir "
 #~ "nesneyle çarpışmaya yol açacağı yerleşimler reddedilir. Her katmanda kule "
 #~ "gerektiren pürüzsüz timelapse ile birlikte etkisi yoktur."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "eğri bir hareket geçersiz bir yükseklik alırdı (geliştirici geçersiz "
+#~ "kılmaları bunu değiştiremez)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "eğri bir hareket ilk katmanın (Z %2% mm) altına, Z %1% mm'ye ulaşırdı "
+#~ "(geliştirici geçersiz kılmaları bunu değiştiremez)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% katı yazdırıldı (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "
