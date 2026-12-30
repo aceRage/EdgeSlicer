@@ -45,6 +45,7 @@ inline const std::map<std::string, std::string> &cfs_capable_models()
         {"F012", "K2 Pro"},
         {"F021", "K2"},
         {"F022", "SPARKX i7"},
+        {"F039", "K3"},
         {"K1", "K1"},
         {"K1 SE", "K1 SE"},
         {"K1C", "K1C"},
@@ -55,8 +56,8 @@ inline const std::map<std::string, std::string> &cfs_capable_models()
 
 inline bool model_supports_multi_color(const std::string &model) { return cfs_capable_models().count(model) > 0; }
 
-// K3 /info code. Kept out of cfs_capable_models(): that table is also the
-// discovery preset list, and this change does not ship K3 profiles.
+// K3 names used by is_k3(). The /info code F039 is also in cfs_capable_models():
+// a K3 takes a CFS Nano (MF049) or a CFS on a Hub.
 inline const std::map<std::string, std::string> &k3_models()
 {
     static const std::map<std::string, std::string> models = {
@@ -85,10 +86,7 @@ inline std::string model_display_name(const std::string &model)
 {
     auto &      names = cfs_capable_models();
     const auto  it    = names.find(model);
-    if (it != names.end())
-        return it->second;
-    const auto k3 = k3_models().find(model);
-    return k3 != k3_models().end() ? k3->second : std::string{};
+    return it != names.end() ? it->second : std::string{};
 }
 
 // Preset printer_model values are "Creality K1C", while /info uses "K1C".

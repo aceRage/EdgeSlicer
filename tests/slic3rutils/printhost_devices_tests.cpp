@@ -2115,8 +2115,10 @@ TEST_CASE("CrealityPrint: F039 is the K3 and keeps K1 K2 roots", "[CrealityPrint
     CHECK_FALSE(is_k3("F008"));
     CHECK_FALSE(is_k3("K1C"));
     CHECK(is_known_model("F039"));
+    CHECK(model_supports_multi_color("F039"));
     CHECK(model_reports_filaments("F039"));
     CHECK(model_display_name("F039") == "K3");
+    CHECK(cfs_capable_models().count("F039") == 1);
     CHECK(resolve_model("F039", "Creality K2 Plus") == "F039");
     CHECK(resolve_model("", "Creality K3") == "F039");
     CHECK(omit_upload_path("F039"));
