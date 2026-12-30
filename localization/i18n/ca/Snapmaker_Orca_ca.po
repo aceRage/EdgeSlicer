@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:12-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -7883,6 +7883,9 @@ msgstr "Eliminar la pell difusa pintada"
 
 msgid "Remove painted insets"
 msgstr "Eliminar els enfonsaments pintats"
+
+msgid "Remove No top layers paint"
+msgstr "Eliminar la pintura Sense capes superiors"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Suprimir el connector de l'objecte que forma part del tall"
@@ -16091,6 +16094,9 @@ msgstr "Pell difusa pintada"
 msgid "Painted insets"
 msgstr "Enfonsaments pintats"
 
+msgid "No top layers"
+msgstr "Sense capes superiors"
+
 msgid "Color Pattern"
 msgstr "Patró de colors"
 
@@ -18159,6 +18165,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Aplicar l'enfonsament"
+
+msgid "No top layers paint is not part of this file."
+msgstr "La pintura Sense capes superiors no forma part d'aquest fitxer."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "No s'ha pogut exportar el projecte per a Bambu Studio."
@@ -48422,6 +48431,52 @@ msgstr ""
 "Definiu el mapa de filaments com a manual: trieu el broquet al menú del "
 "filament (Imprimir al: Esquerre o Dret) i torneu a laminar."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Gerro en Espiral: la pintura Sense capes superiors no s'utilitza."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% sense fer (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% que no és una cara superior horitzontal"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% en una cavitat"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% en sòlid (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% massa petites"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% en altres capes sòlides"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Sense capes superiors: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Hi ha suports sobre zones sense capes superiors (%1%). Bloqueu-hi els "
+"suports o compteu amb una base rugosa."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -48497,6 +48552,9 @@ msgstr "costura"
 
 msgid "fuzzy skin"
 msgstr "pell difusa"
+
+msgid "no top layers"
+msgstr "sense capes superiors"
 
 msgid "There is no painted inset to apply."
 msgstr "No hi ha cap enfonsament pintat per aplicar."
@@ -59464,6 +59522,44 @@ msgstr "Sortint d'Enfonsament"
 
 msgid "Inset editing"
 msgstr "Edició de l'enfonsament"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Sense capes superiors: pinteu una cara superior que quedarà coberta. "
+"S'imprimeix oberta, com a farciment, sense pell superior."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Només les cares superiors horitzontals s'imprimeixen obertes."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "La pintura en pendents, costats i cares inferiors s'ignora."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"La pintura en pendents, costats i cares inferiors s'ignora.\n"
+"Les taques de fins a uns 6 mm d'amplada encara s'imprimeixen sòlides, perquè "
+"el farciment sòlid del voltant hi arriba."
+
+msgid "Erase No top layers paint"
+msgstr "Esborrar la pintura Sense capes superiors"
+
+msgid "Paint No top layers"
+msgstr "Pintar Sense capes superiors"
+
+msgid "Entering No top layers"
+msgstr "Entrant a Sense capes superiors"
+
+msgid "Leaving No top layers"
+msgstr "Sortint de Sense capes superiors"
+
+msgid "No top layers editing"
+msgstr "Edició de Sense capes superiors"
 
 msgid "Entering Measure gizmo"
 msgstr "Entrant a l'eina de mesura"

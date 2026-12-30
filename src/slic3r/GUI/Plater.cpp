@@ -19173,6 +19173,7 @@ bool Plater::priv::replace_volume_with_stl(int object_idx, int volume_idx, const
     new_volume->mmu_segmentation_facets.assign(old_volume->mmu_segmentation_facets);
     new_volume->fuzzy_skin_facets.assign(old_volume->fuzzy_skin_facets);
     new_volume->inset_facets.assign(old_volume->inset_facets);
+    new_volume->open_top_facets.assign(old_volume->open_top_facets);
     std::swap(old_model_object->volumes[volume_idx], old_model_object->volumes.back());
     old_model_object->delete_volume(old_model_object->volumes.size() - 1);
     if (!sinking)
@@ -27915,6 +27916,16 @@ static void warn_painted_insets_left_out(Plater &plater, const std::set<const Mo
         });
 }
 
+// "No top layers" paint is EdgeSlicer's own as well. Bambu Studio prints those faces with a normal top.
+static void warn_open_tops_left_out(NotificationManager *notifications, const Model &model)
+{
+    if (!model.is_open_top_painted())
+        return;
+    // Not a plater warning: one the user closed would never show again.
+    notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                     _u8L("No top layers paint is not part of this file."));
+}
+
 static std::set<const ModelObject *> all_objects(const Model &model) { return { model.objects.begin(), model.objects.end() }; }
 
 void Plater::export_bambu_3mf()
@@ -27938,6 +27949,7 @@ void Plater::export_bambu_3mf()
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
     warn_painted_insets_left_out(*this, all_objects(p->model));
+    warn_open_tops_left_out(p->notification_manager.get(), p->model);
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -28114,6 +28126,7 @@ void Plater::export_and_open_in_bambu_studio()
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
     warn_painted_insets_left_out(*this, all_objects(p->model));
+    warn_open_tops_left_out(p->notification_manager.get(), p->model);
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.
@@ -32149,12 +32162,13 @@ void Plater::clear_before_change_mesh(int obj_idx)
     // may be different and they would make no sense.
     bool paint_removed = false;
     for (ModelVolume* mv : mo->volumes) {
-        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty() || !mv->inset_facets.empty();
+        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty() || !mv->inset_facets.empty() || !mv->open_top_facets.empty();
         mv->supported_facets.reset();
         mv->seam_facets.reset();
         mv->mmu_segmentation_facets.reset();
         mv->fuzzy_skin_facets.reset();
         mv->inset_facets.reset();
+        mv->open_top_facets.reset();
     }
     if (paint_removed) {
         // snapshot_time is captured by copy so the lambda knows where to undo/redo to.

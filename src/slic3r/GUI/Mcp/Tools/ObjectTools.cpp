@@ -165,7 +165,7 @@ json objects_json(Plater& plater)
             plate = plates.find_instance(int(i), 0);
         const BoundingBoxf3 box = object->bounding_box_exact();
         json size = box.defined ? json{box.size().x(), box.size().y(), box.size().z()} : json(nullptr);
-        bool supports = false, seam = false, mm = false, fuzzy = false, inset = false;
+        bool supports = false, seam = false, mm = false, fuzzy = false, inset = false, open_top = false;
         for (const ModelVolume* volume : object->volumes) {
             if (volume == nullptr || !volume->is_model_part())
                 continue;
@@ -174,6 +174,7 @@ json objects_json(Plater& plater)
             mm       = mm || volume->is_mm_painted();
             fuzzy    = fuzzy || volume->is_fuzzy_skin_painted();
             inset    = inset || volume->is_inset_painted();
+            open_top = open_top || volume->is_open_top_painted();
         }
         list.push_back({{"index", i},
                         {"name", object->name},
@@ -188,7 +189,8 @@ json objects_json(Plater& plater)
                           {"seam", seam},
                           {"multi_material", mm},
                           {"fuzzy_skin", fuzzy},
-                          {"inset", inset}}},
+                          {"inset", inset},
+                          {"open_top", open_top}}},
                         {"row", row_json(int(i))}});
     }
     return list;
@@ -262,7 +264,7 @@ void register_object_tools(CommandCatalog& catalog)
         "object_list", L("List objects"),
         "The project's objects in the order of the object list: index (what object_select takes), name, instances, "
         "parts, printable, plate (the plate its first instance stands on, -1 for none), size_mm [x, y, z], selected, "
-        "and painting {supports, seam, multi_material, fuzzy_skin} booleans (any model part painted). `row` is the "
+        "and painting {supports, seam, multi_material, fuzzy_skin, inset, open_top} booleans (any model part painted). `row` is the "
         "object list row as drawn (null without one): `name_icons` beside the name (warning, cut, filament_overrides "
         "for the spool badge; another badge by its icon name), `icons` of the other columns (settings, printable / "
         "unprintable, support_painting, color_painting, sinking, auto_drop_off) and `icon_tooltip`, the text a hover "
