@@ -948,6 +948,23 @@ bool printer_ready(const std::string& printer)
     return obj->is_connected() && obj->get_sdcard_state() != MachineObject::SdcardState::NO_SDCARD;
 }
 
+// Whether the plate's slice can be sent as it is (GUI thread). The project is applied to the plate first, since a phone can
+// ask for a plate nobody looked at after a setting or a model was changed; the plate the PC shows does not change.
+static std::pair<int, std::string> plate_sendable(const Request& req)
+{
+    Plater* plater = wxGetApp().plater();
+    if (!plater) return { 503, "no plater" };
+    PartPlateList& plates = plater->get_partplate_list();
+    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
+    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
+    const SlicedPlate::Check check = plater->recheck_sliced_plates(req.plate);
+    if (!check.ready()) return { 409, SlicedPlate::remote_refusal(check) };
+    PartPlate* plate = plates.get_plate(req.plate);
+    if (plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
+        return { 409, "the slice of this plate cannot be printed; slice it again first" };
+    return { 200, "" };
+}
+
 std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared>& out)
 {
     Plater* plater = wxGetApp().plater();
@@ -955,16 +972,18 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
     if (req.mode != "upload" && req.mode != "print") return { 400, "mode must be upload or print" };
     if (req.mode == "print" && !req.confirm) return { 400, "starting a print needs confirm=1" };
     if (req.printer.empty()) return { 400, "printer is required" };
+    std::pair<int, std::string> sendable = plate_sendable(req);
+    if (sendable.first != 200) return sendable;
     PartPlateList& plates = plater->get_partplate_list();
-    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
-    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
-    PartPlate* plate = plates.get_plate(req.plate);
-    if (!plate->is_slice_result_valid() || plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
-        return { 409, "this plate is not sliced, or its result is not printable" };
+    PartPlate*     plate  = plates.get_plate(req.plate);
     // The export helpers and the file name work on the current plate, exactly as the dialogs do.
     // A preview leaves the PC's shown plate alone: it reads the plate's own slice result and
     // G-code, and names the file with export_name_for(); nothing is uploaded from it.
-    if (!req.preview && plates.get_curr_plate_index() != req.plate) plater->select_plate(req.plate, false);
+    if (!req.preview && plates.get_curr_plate_index() != req.plate) {
+        plater->select_plate(req.plate, false);
+        sendable = plate_sendable(req);
+        if (sendable.first != 200) return sendable;
+    }
 
     auto p        = std::make_shared<Prepared>();
     p->mode       = req.mode;
@@ -1327,20 +1346,6 @@ static const char* slot_policy_name(PrintHostDevices::SlotSendPolicy p)
     return "";
 }
 
-// The checks prepare() makes on the plate before anything else (GUI thread).
-static std::pair<int, std::string> plate_sendable(const Request& req)
-{
-    Plater* plater = wxGetApp().plater();
-    if (!plater) return { 503, "no plater" };
-    PartPlateList& plates = plater->get_partplate_list();
-    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
-    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
-    PartPlate* plate = plates.get_plate(req.plate);
-    if (!plate->is_slice_result_valid() || plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
-        return { 409, "this plate is not sliced, or its result is not printable" };
-    return { 200, "" };
-}
-
 static std::vector<SliceV1::SheetFilament> sheet_filaments(const std::vector<SnapmakerLan::FileFilament>& fils)
 {
     std::vector<SliceV1::SheetFilament> out;
@@ -1441,7 +1446,11 @@ static std::pair<int, std::string> preview_plate_bambu(const Request& req, const
             Plater*        plater = wxGetApp().plater();
             PartPlateList& plates = plater->get_partplate_list();
             if (req.live) {
-                if (plates.get_curr_plate_index() != req.plate) plater->select_plate(req.plate, false);
+                if (plates.get_curr_plate_index() != req.plate) {
+                    plater->select_plate(req.plate, false);
+                    *rc = plate_sendable(req);
+                    if (rc->first != 200) return;
+                }
                 if (plater->send_gcode(req.plate, nullptr) < 0) { *rc = { 500, "Abnormal print file data. Please slice again" }; return; }
                 PrintPrepareData jd;
                 plater->get_print_job_data(&jd);

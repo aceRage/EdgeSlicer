@@ -217,6 +217,10 @@ struct Confirmation
     static Confirmation deserialize(const std::string &s); // empty on error
 };
 
+// Whether a tray confirmed before slicing is still the one to print a filament from: the send dialog can stand on another
+// printer, and a tray can hold another spool by now. Colours may differ, as when the tray was confirmed.
+bool confirmed_tray_fits(const Confirmation &stored, const std::string &dev_id, const std::string &filament_type, const std::string &tray_type);
+
 // Fingerprint of what the plate prints with: used filament indices + colour + type.
 std::string filaments_fingerprint(const std::vector<ProjectFilament> &used);
 
