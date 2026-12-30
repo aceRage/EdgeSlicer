@@ -2031,8 +2031,14 @@ TEST_CASE("Object towers: a tower stands clear of its object's supports and raft
                     cfg.set_deserialize_strict(key, value);
                 Print print;
                 Model model;
-                add_table(model, "table0", m->bed_center - Vec2d(58., 58.));
-                add_table(model, "table1", m->bed_center + Vec2d(58., 58.));
+                for (const double at : { -58., 58. }) {
+                    const std::string object = "object" + std::to_string(int(at));
+                    // The raft goes round what stands on the bed: a block, not the table's narrow foot.
+                    if (cfg.opt_int("raft_layers") > 0)
+                        add_two_colour_top(model, object, 0., m->bed_center + Vec2d(at, at));
+                    else
+                        add_table(model, object, m->bed_center + Vec2d(at, at));
+                }
                 process(print, model, cfg, *m);
                 REQUIRE(print.object_wipe_towers().size() == 2);
                 const std::string gcode = Test::gcode(print);
