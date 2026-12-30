@@ -1739,6 +1739,94 @@ TEST_CASE("A painted cube round-trips mmu, seam, support and fuzzy paint", "[3mf
     REQUIRE(src_vol.fuzzy_skin_facets.equals(dst_vol.fuzzy_skin_facets));
 }
 
+// Stores a project with one part made of `its`, every second triangle painted.
+static void store_painted_mesh(const std::string &path, const indexed_triangle_set &its)
+{
+    prepare_3mf_temp_dir();
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "part";
+    ModelVolume *volume = object->add_volume(TriangleMesh(its));
+    object->add_instance();
+    REQUIRE(volume->mesh().its.vertices.size() == its.vertices.size());
+
+    TriangleSelector filaments(volume->mesh()), supports(volume->mesh());
+    for (int i = 0; i < int(its.indices.size()); i += 2) {
+        filaments.set_facet(i, i % 4 == 0 ? EnforcerBlockerType::Extruder2 : EnforcerBlockerType::Extruder3);
+        supports.set_facet(i, i % 4 == 0 ? EnforcerBlockerType::BLOCKER : EnforcerBlockerType::ENFORCER);
+    }
+    REQUIRE(volume->mmu_segmentation_facets.set(filaments));
+    REQUIRE(volume->supported_facets.set(supports));
+
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    PlateData          plate;
+    plate.plate_index = 0;
+    StoreParams sp;
+    sp.path     = path.c_str();
+    sp.model    = &model;
+    sp.config   = &cfg;
+    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+}
+
+TEST_CASE("Equal corners of another program's mesh are joined and the paint stays on its triangles", "[3mf][MMUPaint]")
+{
+    const std::string path    = make_temp_3mf_path("unshared_corners.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+
+    indexed_triangle_set cube = make_cube(10., 10., 10.).its;
+    REQUIRE(cube.vertices.size() == 8);
+    indexed_triangle_set stored;
+    size_t               joined_vertices = 8;
+    SECTION("three corners for every triangle")
+    {
+        for (const auto &face : cube.indices) {
+            const int first = int(stored.vertices.size());
+            for (int i = 0; i < 3; ++i)
+                stored.vertices.emplace_back(cube.vertices[face(i)]);
+            stored.indices.emplace_back(first, first + 1, first + 2);
+        }
+    }
+    SECTION("two whole cubes that touch keep their own corners")
+    {
+        stored = cube;
+        for (const stl_vertex &v : cube.vertices)
+            stored.vertices.emplace_back(v + stl_vertex(10.f, 0.f, 0.f));
+        for (const auto &face : cube.indices)
+            stored.indices.emplace_back(face(0) + 8, face(1) + 8, face(2) + 8);
+        joined_vertices = 16;
+    }
+    store_painted_mesh(path, stored);
+
+    // Our own file is the control, it is loaded as it was saved.
+    Model own;
+    REQUIRE(load_project(path, own));
+    const ModelVolume &own_volume = *own.objects.front()->volumes.front();
+    REQUIRE(own_volume.mesh().its.vertices.size() == stored.vertices.size());
+    REQUIRE_FALSE(own_volume.mmu_segmentation_facets.empty());
+    REQUIRE_FALSE(own_volume.supported_facets.empty());
+
+    // The same file by another program.
+    REQUIRE(replace_in_3mf_entry(path, "3dmodel.model", "<metadata name=\"Application\">", "<metadata name=\"Designer\">"));
+    Model foreign;
+    REQUIRE(load_project(path, foreign));
+    REQUIRE(foreign.objects.size() == 1);
+    const ModelVolume          &volume   = *foreign.objects.front()->volumes.front();
+    const indexed_triangle_set &its      = volume.mesh().its;
+    const indexed_triangle_set &expected = own_volume.mesh().its;
+    CHECK(its.vertices.size() == joined_vertices);
+    CHECK(volume.mesh().stats().open_edges == 0);
+    REQUIRE(its.indices.size() == expected.indices.size());
+    for (size_t i = 0; i < its.indices.size(); ++i) {
+        CAPTURE(i);
+        for (int corner = 0; corner < 3; ++corner)
+            CHECK(its.vertices[its.indices[i](corner)] == expected.vertices[expected.indices[i](corner)]);
+        CHECK(volume.mmu_segmentation_facets.get_triangle_as_string(int(i)) == own_volume.mmu_segmentation_facets.get_triangle_as_string(int(i)));
+        CHECK(volume.supported_facets.get_triangle_as_string(int(i)) == own_volume.supported_facets.get_triangle_as_string(int(i)));
+    }
+}
+
 TEST_CASE("Paint states 20, 200 and 255 round-trip through a 3MF byte-identically", "[3mf][MMUPaint][TriangleSelector]")
 {
     const std::string path = make_temp_3mf_path("high_state_paint.3mf");

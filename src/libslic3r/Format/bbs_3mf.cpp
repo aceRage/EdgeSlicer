@@ -812,6 +812,25 @@ bool bbs_is_valid_object_type(const std::string& type)
 namespace Slic3r {
 // A missing attribute uses the documented default. A present but malformed numeric
 // attribute must reach validation as invalid, never quietly turn into that default.
+// Some programs store every triangle with three corners of its own, as an STL file does. Nothing then tells the triangles
+// that they are neighbors. Join the corners at equal places, which keeps the number and the order of the triangles, thus their
+// paint and colors stay valid. A mesh without open edges is left alone: its corners at equal places are those of touching bodies.
+static void bbs_join_equal_corners(TriangleMesh& mesh, const RepairedMeshErrors& repaired_errors)
+{
+    if (mesh.stats().open_edges == 0)
+        return;
+    indexed_triangle_set its = mesh.its;
+    if (std::any_of(its.vertices.begin(), its.vertices.end(), [](const stl_vertex& v) { return !v.allFinite(); }) ||
+        its_merge_vertices(its) == 0)
+        return;
+    TriangleMesh joined(std::move(its), repaired_errors);
+    if (joined.stats().open_edges < mesh.stats().open_edges) {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": %1% vertices joined to %2%, open edges %3% before, %4% after")
+            % mesh.its.vertices.size() % joined.its.vertices.size() % mesh.stats().open_edges % joined.stats().open_edges;
+        mesh = std::move(joined);
+    }
+}
+
 static TacJointParams bbs_read_tac_joint(const pt::ptree& tree)
 {
     return tac_joint_from_attributes([&tree](const std::string& name) -> std::optional<double> {
@@ -6590,6 +6609,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
 
                 TriangleMesh triangle_mesh(std::move(its), volume_data->mesh_stats);
+                // Files of ours are loaded as they were saved.
+                if (!m_is_bbl_3mf)
+                    bbs_join_equal_corners(triangle_mesh, volume_data->mesh_stats);
 
                 // BBS: no need to multiply the instance matrix into the volume
                 //if (!m_is_bbl_3mf) {
