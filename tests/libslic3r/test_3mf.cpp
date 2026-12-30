@@ -34,6 +34,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <set>
 #include <thread>
 
 #ifndef _WIN32
@@ -3792,4 +3793,345 @@ TEST_CASE("Per-triangle p1 past filament 17 paints with continuation nibbles on 
     for (int i = 0; i < 80; ++i)
         painted += !paint.get_triangle_as_string(i).empty();
     CHECK(painted == 19);
+}
+
+// ---------------------------------------------------------------------------------------------
+// A 3MF of another program (no Application line of ours or Bambu Studio's): every further build item of an object
+// becomes an object of its own. Those copies were made before the settings and colors were read and kept the geometry only.
+
+// Makes the 3MF at `path` one of another program.
+static bool remove_application_line(const std::string &path)
+{
+    return rewrite_3mf_entries(path, [](std::string &name, std::string &data) {
+        if (!boost::algorithm::ends_with(name, "3dmodel.model"))
+            return false;
+        const size_t beg = data.find("<metadata name=\"Application\">");
+        if (beg == std::string::npos)
+            return false;
+        const std::string end_tag = "</metadata>";
+        const size_t      end     = data.find(end_tag, beg);
+        if (end == std::string::npos)
+            return false;
+        data.erase(beg, end + end_tag.size() - beg);
+        return true;
+    });
+}
+
+// What an object carries besides its placement on the bed.
+struct LoadedObject
+{
+    std::string                                                       name;
+    std::string                                                       settings;
+    std::string                                                       parts;
+    std::string                                                       ranges;
+    size_t                                                            brim_points{0};
+    std::vector<double>                                               layer_heights;
+    bool                                                              auto_drop{true};
+    bool                                                              is_cut{false};
+    size_t                                                            cut_check_sum{0};
+    size_t                                                            cut_connectors{0};
+    bool operator==(const LoadedObject &r) const
+    {
+        return name == r.name && settings == r.settings && parts == r.parts && ranges == r.ranges && brim_points == r.brim_points &&
+               layer_heights == r.layer_heights && auto_drop == r.auto_drop && is_cut == r.is_cut && cut_check_sum == r.cut_check_sum &&
+               cut_connectors == r.cut_connectors;
+    }
+};
+
+static std::string settings_text(const ModelConfig &config)
+{
+    std::string out;
+    for (const std::string &key : config.keys())
+        if (key != "extruder" || config.opt_int(key) != 0) // Model::add_object() gives a copy extruder 0, that is none
+            out += key + "=" + config.opt_serialize(key) + ";";
+    return out;
+}
+
+static LoadedObject describe(const ModelObject &object)
+{
+    LoadedObject out;
+    out.name     = object.name;
+    out.settings = settings_text(object.config);
+    for (const ModelVolume *v : object.volumes) {
+        out.parts += v->name + "|" + ModelVolume::type_to_string(v->type()) + "|" + settings_text(v->config) + "|facets " +
+                     std::to_string(v->mesh().its.indices.size()) + "|connector " + std::to_string(int(v->cut_info.connector_type)) + "|";
+        for (const FacetsAnnotation *paint : { &v->supported_facets, &v->seam_facets, &v->mmu_segmentation_facets, &v->fuzzy_skin_facets })
+            for (int i = 0; i < int(v->mesh().its.indices.size()); ++i)
+                if (const std::string s = paint->get_triangle_as_string(i); !s.empty())
+                    out.parts += std::to_string(i) + ":" + s + " ";
+        const Vec3d offset = v->get_offset();
+        out.parts += "|" + std::to_string(offset.x()) + "," + std::to_string(offset.y()) + "," + std::to_string(offset.z()) + "\n";
+    }
+    for (const auto &range : object.layer_config_ranges)
+        out.ranges += std::to_string(range.first.first) + "-" + std::to_string(range.first.second) + " " + settings_text(range.second) + "\n";
+    out.brim_points    = object.brim_points.size();
+    out.layer_heights  = object.layer_height_profile.get();
+    out.auto_drop      = object.auto_drop;
+    out.is_cut         = object.is_cut();
+    out.cut_check_sum  = object.cut_id.check_sum();
+    out.cut_connectors = object.cut_id.connectors_cnt();
+    return out;
+}
+
+// One object on the bed three times, with everything a copy could lose.
+static void store_object_with_three_instances(const std::string &path)
+{
+    prepare_3mf_temp_dir();
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "bracket";
+    object->config.set_key_value("extruder", new ConfigOptionInt(2));
+    object->config.set_key_value("wall_loops", new ConfigOptionInt(5));
+    ModelVolume *body = object->add_volume(make_cube(20., 20., 4.));
+    body->name        = "body";
+    ModelVolume *half = object->add_volume(make_cube(10., 20., 4.));
+    half->name        = "half";
+    half->set_offset(Vec3d(25., 0., 0.));
+    half->config.set_key_value("extruder", new ConfigOptionInt(3));
+    ModelVolume *hole = object->add_volume(make_cube(8., 8., 4.), ModelVolumeType::NEGATIVE_VOLUME);
+    hole->name        = "hole";
+    hole->set_offset(Vec3d(6., 6., 0.));
+    ModelVolume *dense = object->add_volume(make_cube(5., 5., 4.), ModelVolumeType::PARAMETER_MODIFIER);
+    dense->name        = "dense";
+    dense->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(80.));
+    ModelVolume *enforcer = object->add_volume(make_cube(3., 3., 4.), ModelVolumeType::SUPPORT_ENFORCER);
+    enforcer->name        = "enforcer";
+
+    const std::vector<std::pair<FacetsAnnotation *, EnforcerBlockerType>> paints{
+        { &body->mmu_segmentation_facets, EnforcerBlockerType::Extruder3 },
+        { &body->supported_facets, EnforcerBlockerType::ENFORCER },
+        { &body->seam_facets, EnforcerBlockerType::BLOCKER },
+        { &body->fuzzy_skin_facets, EnforcerBlockerType::FUZZY_SKIN },
+    };
+    for (size_t i = 0; i < paints.size(); ++i) {
+        TriangleSelector selector(body->mesh());
+        selector.set_facet(int(i) * 2, paints[i].second);
+        REQUIRE(paints[i].first->set(selector));
+    }
+
+    DynamicPrintConfig range;
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.12));
+    range.set_key_value("sparse_infill_density", new ConfigOptionPercent(50.));
+    object->layer_config_ranges[{ 0., 2. }].assign_config(range);
+    object->brim_points.emplace_back(Vec3f(1.f, 2.f, 0.f), 3.f);
+    object->layer_height_profile.set({ 0., 0.2, 2., 0.1, 4., 0.2 });
+    object->cut_id = CutObjectBase(ObjectID(7), 2, 1);
+    half->cut_info = ModelVolume::CutInfo(CutConnectorType::Dowel, 0.1f, 0.2f, true);
+
+    for (int i = 0; i < 3; ++i) {
+        ModelInstance *instance = object->add_instance();
+        instance->set_offset(Vec3d(50. + 60. * i, 100., 3.));
+        instance->set_rotation(Vec3d(0., 0., 0.3 * i));
+        instance->printable = i != 1;
+    }
+
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    PlateData          plate;
+    plate.plate_index = 0;
+    StoreParams sp;
+    sp.path     = path.c_str();
+    sp.model    = &model;
+    sp.config   = &cfg;
+    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+}
+
+TEST_CASE("Every copy of an object in another program's 3MF keeps the object's settings, parts and paint", "[3mf][Regression]")
+{
+    const std::string path    = make_temp_3mf_path("foreign_copies.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_object_with_three_instances(path);
+
+    // Our own file is the control: the three copies stay instances of one object.
+    Model own;
+    REQUIRE(load_project(path, own));
+    REQUIRE(own.objects.size() == 1);
+    REQUIRE(own.objects.front()->instances.size() == 3);
+    const LoadedObject expected = describe(*own.objects.front());
+    // The control carries what the copies are checked for.
+    CHECK(expected.name == "bracket");
+    CHECK(expected.settings.find("extruder=2;") != std::string::npos);
+    CHECK(expected.settings.find("wall_loops=5;") != std::string::npos);
+    CHECK(expected.ranges.find("layer_height=0.12;") != std::string::npos);
+    CHECK(expected.brim_points == 1);
+    CHECK(expected.layer_heights.size() == 6);
+    CHECK(expected.is_cut);
+    REQUIRE(own.objects.front()->volumes.size() == 5);
+    CHECK(own.objects.front()->volumes[2]->type() == ModelVolumeType::NEGATIVE_VOLUME);
+    CHECK(own.objects.front()->volumes[3]->type() == ModelVolumeType::PARAMETER_MODIFIER);
+    CHECK(own.objects.front()->volumes[4]->type() == ModelVolumeType::SUPPORT_ENFORCER);
+    CHECK(own.objects.front()->volumes[0]->mmu_segmentation_facets.get_triangle_as_string(0) == "0C");
+    CHECK_FALSE(own.objects.front()->volumes[0]->supported_facets.empty());
+    CHECK_FALSE(own.objects.front()->volumes[0]->seam_facets.empty());
+    CHECK_FALSE(own.objects.front()->volumes[0]->fuzzy_skin_facets.empty());
+
+    REQUIRE(remove_application_line(path));
+    for (const bool keep_floating : { false, true }) {
+        DYNAMIC_SECTION((keep_floating ? "floating objects keep their Z" : "auto drop on")) {
+            Model foreign;
+            REQUIRE(load_project_auto_drop(path, foreign, keep_floating));
+            REQUIRE(foreign.objects.size() == 3);
+            std::set<size_t> ids;
+            size_t           id_count = 0;
+            for (size_t i = 0; i < foreign.objects.size(); ++i) {
+                CAPTURE(i);
+                const ModelObject *object = foreign.objects[i];
+                REQUIRE(object->instances.size() == 1);
+                LoadedObject got = describe(*object);
+                // The object floats 3 mm up, so every copy of it keeps its height when that is asked for.
+                CHECK(got.auto_drop == !keep_floating);
+                got.auto_drop = expected.auto_drop;
+                CHECK(got.name == expected.name);
+                CHECK(got.settings == expected.settings);
+                CHECK(got.parts == expected.parts);
+                CHECK(got.ranges == expected.ranges);
+                CHECK(got == expected);
+
+                // The first object keeps the first place, the further ones come last place first.
+                const ModelInstance *place = own.objects.front()->instances[i == 0 ? 0 : foreign.objects.size() - i];
+                CHECK(object->instances.front()->get_matrix().isApprox(place->get_matrix(), 1e-6));
+                CHECK(object->instances.front()->printable == place->printable);
+                CHECK(object->instances.front()->get_object() == object);
+
+                ids.insert(object->id().id);
+                ids.insert(object->instances.front()->id().id);
+                ids.insert(object->config.id().id);
+                id_count += 3;
+                for (const ModelVolume *v : object->volumes) {
+                    CHECK(v->get_object() == object);
+                    ids.insert(v->id().id);
+                    ids.insert(v->mmu_segmentation_facets.id().id);
+                    id_count += 2;
+                }
+            }
+            CHECK(ids.size() == id_count);
+        }
+    }
+}
+
+// Writes a 3MF as another program would: only the standard's own parts, no settings.
+static void write_plain_3mf(const std::string &path, const std::string &resources, const std::string &items)
+{
+    const std::string model =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" "
+        "xmlns:m=\"http://schemas.microsoft.com/3dmanufacturing/material/2015/02\"><resources>" + resources + "</resources><build>" + items +
+        "</build></model>";
+    const std::string types =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+        "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+        "<Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>";
+    const std::string rels =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+        "<Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>";
+    Zipper out(path);
+    out.add_entry("[Content_Types].xml", types.data(), types.size());
+    out.add_entry("_rels/.rels", rels.data(), rels.size());
+    out.add_entry("3D/3dmodel.model", model.data(), model.size());
+    out.finalize();
+}
+
+// A box from `min` to `max` as a <mesh>; the triangle `colored` gets p1 = `p1`.
+static std::string box_mesh_xml(const Vec3d &min, const Vec3d &max, int colored = -1, int p1 = 0)
+{
+    std::string out = "<mesh><vertices>";
+    for (int i = 0; i < 8; ++i) {
+        const bool far_x = i % 4 == 1 || i % 4 == 2, far_y = i % 4 >= 2, far_z = i >= 4;
+        out += "<vertex x=\"" + std::to_string(far_x ? max.x() : min.x()) + "\" y=\"" + std::to_string(far_y ? max.y() : min.y()) +
+               "\" z=\"" + std::to_string(far_z ? max.z() : min.z()) + "\"/>";
+    }
+    out += "</vertices><triangles>";
+    const int faces[12][3] = { { 0, 2, 1 }, { 0, 3, 2 }, { 4, 5, 6 }, { 4, 6, 7 }, { 0, 1, 5 }, { 0, 5, 4 },
+                               { 1, 2, 6 }, { 1, 6, 5 }, { 2, 3, 7 }, { 2, 7, 6 }, { 3, 0, 4 }, { 3, 4, 7 } };
+    for (int i = 0; i < 12; ++i)
+        out += "<triangle v1=\"" + std::to_string(faces[i][0]) + "\" v2=\"" + std::to_string(faces[i][1]) + "\" v3=\"" +
+               std::to_string(faces[i][2]) + "\"" + (i == colored ? " pid=\"50\" p1=\"" + std::to_string(p1) + "\"" : std::string()) + "/>";
+    return out + "</triangles></mesh>";
+}
+
+static std::string item_xml(int object_id, double x, double y)
+{
+    return "<item objectid=\"" + std::to_string(object_id) + "\" transform=\"1 0 0 0 1 0 0 0 1 " + std::to_string(x) + " " + std::to_string(y) + " 0\"/>";
+}
+
+TEST_CASE("Every copy of an object in a plain 3MF keeps the standard's colors", "[3mf][Regression]")
+{
+    const std::string path    = make_temp_3mf_path("foreign_colors.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    prepare_3mf_temp_dir();
+    const Vec3d min(0., 0., 0.), max(20., 20., 4.);
+    write_plain_3mf(path,
+        "<m:colorgroup id=\"50\"><m:color color=\"#FFFFFF\"/><m:color color=\"#202020\"/></m:colorgroup>"
+        "<object id=\"1\" type=\"model\" pid=\"50\" pindex=\"0\" name=\"white\">" + box_mesh_xml(min, max) + "</object>"
+        "<object id=\"2\" type=\"model\" pid=\"50\" pindex=\"1\" name=\"black\">" + box_mesh_xml(min, max) + "</object>"
+        "<object id=\"3\" type=\"model\" pid=\"50\" pindex=\"1\" name=\"spot\">" + box_mesh_xml(min, max, 2, 0) + "</object>",
+        item_xml(1, 0., 0.) + item_xml(2, 30., 0.) + item_xml(2, 60., 0.) + item_xml(3, 0., 30.) + item_xml(3, 30., 30.) + item_xml(3, 60., 30.));
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 6);
+    std::map<std::string, int> count;
+    for (const ModelObject *object : model.objects) {
+        CAPTURE(object->name);
+        ++count[object->name];
+        REQUIRE(object->instances.size() == 1);
+        REQUIRE(object->volumes.size() == 1);
+        // White is the first color, so filament 1; black is filament 2.
+        CHECK(object->config.extruder() == (object->name == "white" ? 1 : 2));
+        // The one white triangle of "spot" is painted filament 1.
+        const FacetsAnnotation &paint = object->volumes.front()->mmu_segmentation_facets;
+        for (int i = 0; i < 12; ++i)
+            CHECK(paint.get_triangle_as_string(i) == (object->name == "spot" && i == 2 ? "4" : ""));
+    }
+    CHECK(count["white"] == 1);
+    CHECK(count["black"] == 2);
+    CHECK(count["spot"] == 3);
+}
+
+TEST_CASE("Copies of an assembly in a plain 3MF stay where the file puts them", "[3mf][Regression]")
+{
+    // The assembly uses one off-center mesh twice, and that mesh is on the bed once by itself too.
+    const std::string path    = make_temp_3mf_path("foreign_assembly.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    prepare_3mf_temp_dir();
+    write_plain_3mf(path,
+        "<object id=\"1\" type=\"model\">" + box_mesh_xml(Vec3d(10., 0., 0.), Vec3d(12., 4., 1.)) + "</object>"
+        "<object id=\"2\" type=\"model\"><components><component objectid=\"1\"/>"
+        "<component objectid=\"1\" transform=\"0 1 0 -1 0 0 0 0 1 20 0 0\"/></components></object>",
+        item_xml(2, 0., 0.) + item_xml(2, 0., 50.) + item_xml(1, 0., 100.) + item_xml(2, 0., 150.) + item_xml(1, 0., 200.));
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 5);
+    std::vector<double> alone, assembled;
+    for (const ModelObject *object : model.objects) {
+        REQUIRE(object->instances.size() == 1);
+        const BoundingBoxf3 box = object->instance_bounding_box(0);
+        const double        y   = box.min.y();
+        CAPTURE(object->volumes.size(), y);
+        if (object->volumes.size() == 1) {
+            alone.push_back(y);
+            CHECK(box.min.x() == Approx(10.).margin(1e-5));
+            CHECK(box.max.x() == Approx(12.).margin(1e-5));
+            CHECK(box.max.y() == Approx(y + 4.).margin(1e-5));
+        } else {
+            REQUIRE(object->volumes.size() == 2);
+            assembled.push_back(y);
+            // The second use is turned by 90 degrees: x 10..12, y 0..4 becomes x 16..20, y 10..12.
+            CHECK(box.min.x() == Approx(10.).margin(1e-5));
+            CHECK(box.max.x() == Approx(20.).margin(1e-5));
+            CHECK(box.max.y() == Approx(y + 12.).margin(1e-5));
+        }
+        CHECK(box.min.z() == Approx(0.).margin(1e-5));
+        CHECK(box.max.z() == Approx(1.).margin(1e-5));
+    }
+    std::sort(alone.begin(), alone.end());
+    std::sort(assembled.begin(), assembled.end());
+    REQUIRE(alone.size() == 2);
+    REQUIRE(assembled.size() == 3);
+    for (size_t i = 0; i < alone.size(); ++i)
+        CHECK(alone[i] == Approx(i == 0 ? 100. : 200.).margin(1e-5));
+    for (size_t i = 0; i < assembled.size(); ++i)
+        CHECK(assembled[i] == Approx(i == 0 ? 0. : i == 1 ? 50. : 150.).margin(1e-5));
 }
