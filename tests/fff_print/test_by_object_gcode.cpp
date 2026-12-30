@@ -432,8 +432,8 @@ TEST_CASE("By object the start G-code is told of every filament the plate prints
         CHECK(count(sliced, "TEST_USED true true false VITRIFICATION 45") == 1);
         CHECK(count(sliced, "M104 S0 T1") == 1);
         CHECK(count(sliced, "M104 S0 T0") == 0);
-        // The change to the next object is to its first layer.
-        CHECK(count(sliced, "TEST_CHANGE 230") == 1);
+        // The first tool, then the change to the next object: that is to its first layer too.
+        CHECK(count(sliced, "TEST_CHANGE 230") == 2);
         CHECK(count(sliced, "TEST_CHANGE 200") == 0);
     }
     SECTION("one hotend for both filaments: it is not switched off") {
@@ -441,16 +441,16 @@ TEST_CASE("By object the start G-code is told of every filament the plate prints
         const Sliced sliced = slice_boxes(config, boxes);
         CHECK(count(sliced, "TEST_USED true true false VITRIFICATION 45") == 1);
         CHECK(count(sliced, "M104 S0") == 0);
-        CHECK(count(sliced, "TEST_CHANGE 230") == 1);
+        CHECK(count(sliced, "TEST_CHANGE 230") == 2);
         CHECK(count(sliced, "TEST_CHANGE 200") == 0);
         // Nor is it sent to the later layers' temperature for the next object's first layer.
-        bool changed = false;
+        int changes = 0;
         for (const std::string &line : sliced.lines) {
-            changed = changed || line.rfind("TEST_CHANGE", 0) == 0;
-            if (changed && line.find("LAYER_CHANGE") != std::string::npos)
+            changes += line.rfind("TEST_CHANGE", 0) == 0;
+            if (changes == 2 && line.find("LAYER_CHANGE") != std::string::npos)
                 break;
             double temperature = 0.;
-            if (changed && line.rfind("M104 ", 0) == 0 && word(line, 'S', temperature))
+            if (changes == 2 && line.rfind("M104 ", 0) == 0 && word(line, 'S', temperature))
                 CHECK(temperature == 230.);
         }
     }
