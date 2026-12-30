@@ -143,17 +143,17 @@ bool rack_nozzle_groups(const ConfigBase &config, size_t extruder, std::vector<s
 std::vector<MultiNozzleUtils::NozzleInfo> grouping_nozzle_list(const ConfigBase &config, const std::vector<MultiNozzleUtils::NozzleGroupInfo> &nozzle_groups);
 // Makes a filament -> nozzle map (0-based nozzle ids into `nozzle_list`) honour the rack sizes: a used filament on a
 // nozzle of another diameter than nozzle_diameter_for_filament() moves to a nozzle of its extruder with that
-// diameter (the same volume type when there is one). A filament pinned to a size (filament_rack_pin) moves to a nozzle
-// of that size no other used filament is on, when there is one (rule S, owner 2026-11-22: two filaments pinned to the
+// diameter (one its thickness fits, see nozzle_type_fits_filament, then the same volume type when there is one).
+// A filament pinned to a size (filament_rack_pin) moves to a nozzle of that size no other used filament is on, when there is one (rule S, owner 2026-11-22: two filaments pinned to the
 // 0.6 shared one 0.6 and flushed into each other while a second 0.6 stood unused); only when every nozzle of that size
 // is taken does it share the first. A size-pinned filament the grouping put on a nozzle of its size stays there, unless a
 // lower-numbered size-pinned filament stays on it too and a free one exists. Slot pins keep their slot. Returns the number
 // of filaments moved.
 int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<MultiNozzleUtils::NozzleInfo> &nozzle_list,
                               const std::vector<unsigned int> &used_filaments, std::vector<int> &filament_nozzle_map);
-// Per layer, whether every filament prints on a nozzle of the diameter it was sliced for. Empty when it does,
-// else a message naming the first filament, layer and diameters that do not match. With `full_config` (the print's full
-// config) also what grouped_extruder_mismatch() finds (NozzleProcess.hpp).
+// Per layer, whether every filament prints on a nozzle of the diameter it was sliced for and of a type its thickness fits
+// (nozzle_type_fits_filament). Empty when it does, else a message naming the first filament, layer and diameters that
+// do not match. With `full_config` (the print's full config) also what grouped_extruder_mismatch() finds (NozzleProcess.hpp).
 std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group,
                                         const ConfigBase *full_config = nullptr);
 // Whether the grouping puts the plate's filaments on two or more different nozzle diameters of ONE extruder's rack, on a
@@ -213,9 +213,17 @@ bool tied_to_rack_nozzle(const ConfigBase &config, unsigned int filament, size_t
 // Configuration errors of the rack keys (an extruder's nozzle_diameter missing from its rack, a pin no rack nozzle
 // has, a slot pin past the end of the rack), or empty.
 std::string validate_rack_nozzle_diameters(const PrintConfig &config, const std::vector<unsigned int> &used_filaments);
-// Bambu Studio 2.9.1: on a printer with the TPU285 path (H3C), a used 2.85 mm filament needs a TPU285 nozzle on its
-// extruder and a 1.75 mm one a nozzle that is not TPU285. "The <type> nozzle can not print <filament>." or empty.
-// Part of validate_rack_nozzle_diameters.
+// Whether the printer can carry a TPU285 nozzle (2.85 mm filament): its variant lists offer the type (H3C, P3C), or its rack
+// holds one.
+bool printer_has_tpu285_path(const ConfigBase &config);
+// Whether a nozzle of `type` takes the thickness of 1-based `filament_id`: on a printer with the TPU285 path a 2.85 mm filament
+// prints only on a TPU285 nozzle and a 1.75 mm one never does. Always true on any other printer.
+bool nozzle_type_fits_filament(const ConfigBase &config, NozzleVolumeType type, unsigned int filament_id);
+// Whether `rack` holds a nozzle of `diameter` that takes the thickness of 1-based `filament_id`.
+bool rack_size_fits_filament(const ConfigBase &config, const std::vector<RackNozzle> &rack, double diameter, unsigned int filament_id);
+// Bambu Studio 2.9.1: on a printer with the TPU285 path, every used filament needs a nozzle its thickness fits among those it
+// can print on: the rack slot it is set to, else its extruder's nozzles of the size it is sliced for.
+// "The <type> nozzle can not print <filament>." or empty. Part of validate_rack_nozzle_diameters.
 std::string validate_tpu285_nozzles(const PrintConfig &config, const std::vector<unsigned int> &used_filaments);
 
 // ---- P9: rack slots as tools (H2C) -------------------------------------------------------------------------------

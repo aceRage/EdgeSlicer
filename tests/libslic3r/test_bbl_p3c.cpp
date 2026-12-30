@@ -5,6 +5,8 @@
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/GCode/PreCoolingInjector.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/NozzleRackMemory.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -15,6 +17,7 @@
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
 #include <map>
 #include <regex>
 #include <sstream>
@@ -195,6 +198,111 @@ TEST_CASE("P3C TPU 2.85 mm presets keep the Direct Drive TPU285 path", "[BblP3C]
 
     const Preset *tpu = b.filaments.find_preset("Bambu TPU 75A(2.85mm) @BBL P3C", false);
     REQUIRE(tpu != nullptr);
+}
+
+// What Print::validate says about a cube on the P3C / H3C in `filament`, with the project's rack text and slot pin.
+static std::string rack_nozzle_error(const char *model_name, const char *filament, const char *rack, int slot)
+{
+    const std::string  m   = model_name;
+    DynamicPrintConfig cfg = selected_config(("Bambu Lab " + m + " 0.4 nozzle").c_str(), ("0.20mm Standard @BBL " + m).c_str(), filament);
+    cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { rack };
+    cfg.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values        = { slot };
+    Print        print;
+    Model        plate;
+    ModelObject *object = plate.add_object();
+    object->add_volume(Test::mesh(Test::TestMesh::cube_20x20x20));
+    object->add_instance();
+    object->center_around_origin();
+    object->instances.front()->set_offset(Vec3d(120., 120., 0.));
+    object->ensure_on_bed();
+    print.is_BBL_printer() = true;
+    print.apply(plate, cfg);
+    return print.validate().string;
+}
+
+// The P3C can carry a TPU285 nozzle (its variant list offers the type) but ships with seven plain 0.4 nozzles, so a 2.85 mm
+// filament was sliced for a 1.75 mm nozzle without a word.
+TEST_CASE("P3C: a filament is refused when its nozzle does not take its thickness", "[BblP3C][TPU285][NozzleRackSlots]")
+{
+    const char *tpu285  = "Bambu TPU 75A(2.85mm) @BBL P3C";
+    const char *pla     = "Bambu PLA Basic @BBL P3C";
+    const char *shipped = "";
+    const char *kit     = "0.4,0.4,0.4,0.4,0.4,0.4,0.4:tpu285";
+    const std::string no_285 = "The Standard nozzle can not print filament 1 (2.85 mm TPU).";
+    const std::string no_175 = "The TPU285 nozzle can not print filament 1 (1.75 mm PLA).";
+
+    SECTION("shipped rack")
+    {
+        CHECK(rack_nozzle_error("P3C", tpu285, shipped, 0) == no_285);
+        CHECK(rack_nozzle_error("P3C", pla, shipped, 0).empty());
+    }
+    SECTION("a rack with the TPU285 nozzle in slot 7")
+    {
+        CHECK(rack_nozzle_error("P3C", tpu285, kit, 0).empty());
+        CHECK(rack_nozzle_error("P3C", pla, kit, 0).empty());
+    }
+    SECTION("a slot set by hand: only its nozzle counts")
+    {
+        CHECK(rack_nozzle_error("P3C", tpu285, kit, 7).empty());
+        CHECK(rack_nozzle_error("P3C", tpu285, kit, 1) == no_285);
+        CHECK(rack_nozzle_error("P3C", pla, kit, 1).empty());
+        CHECK(rack_nozzle_error("P3C", pla, kit, 7) == no_175);
+    }
+    SECTION("a nozzle size set by hand: only nozzles of that size count")
+    {
+        const auto error = [](const char *filament, double size) {
+            DynamicPrintConfig cfg = selected_config("Bambu Lab P3C 0.4 nozzle", "0.20mm Standard @BBL P3C", filament);
+            cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { "0.4,0.4,0.6,0.6:tpu285,0.8:tpu285" };
+            cfg.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true)->values  = { size };
+            PrintConfig config;
+            config.apply(cfg, true);
+            return validate_rack_nozzle_diameters(config, { 0 });
+        };
+        CHECK(error(tpu285, 0.6).empty());
+        CHECK(error(tpu285, 0.) == no_285); // sliced for the 0.4 nozzles
+        CHECK(error(pla, 0.6).empty());
+        CHECK(error(pla, 0.8) == no_175);
+    }
+    SECTION("H3C, whose shipped rack has the TPU285 nozzle in slot 8")
+    {
+        CHECK(rack_nozzle_error("H3C", "Bambu TPU 75A(2.85mm) @BBL H3C", shipped, 0).empty());
+        CHECK(rack_nozzle_error("H3C", "Bambu TPU 75A(2.85mm) @BBL H3C", shipped, 8).empty());
+        CHECK(rack_nozzle_error("H3C", "Bambu TPU 75A(2.85mm) @BBL H3C", shipped, 1) == no_285);
+        CHECK(rack_nozzle_error("H3C", "Bambu PLA Basic @BBL H3C", shipped, 0).empty());
+        CHECK(rack_nozzle_error("H3C", "Bambu PLA Basic @BBL H3C", shipped, 1).empty());
+        CHECK(rack_nozzle_error("H3C", "Bambu PLA Basic @BBL H3C", shipped, 8) == no_175);
+    }
+    SECTION("the Extruder Settings list offers the P3C a TPU285 nozzle, so the refusal can be put right")
+    {
+        selected_config("Bambu Lab P3C 0.4 nozzle", "0.20mm Standard @BBL P3C", pla);
+        const std::vector<NozzleVolumeType> types = nozzle_rack_types(p3c_bundle().nozzle_rack_limits(), 0);
+        CHECK(std::find(types.begin(), types.end(), nvtTPU285) != types.end());
+    }
+}
+
+// A size held only by nozzles of another type than the filament's present one: the first of that size was taken, also a TPU285
+// one for a 1.75 mm filament.
+TEST_CASE("P3C: the move to a rack nozzle of the wanted size keeps off nozzles of the other thickness", "[BblP3C][TPU285][NozzleRackSlots]")
+{
+    DynamicPrintConfig cfg = selected_config("Bambu Lab P3C 0.4 nozzle", "0.20mm Standard @BBL P3C", "Bambu PLA Basic @BBL P3C", 2);
+    cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { "0.4:high_flow,0.4:tpu285,0.6:tpu285,0.6,0.4" };
+    cfg.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true)->values  = { 0.6, 0. };
+    PrintConfig config;
+    config.apply(cfg, true);
+    const std::vector<MultiNozzleUtils::NozzleInfo> list = grouping_nozzle_list(cfg, {});
+    REQUIRE(list.size() == 5);
+
+    std::vector<int> map = { 0, 3 }; // filament 1 on the 0.4 High Flow wants a 0.6, filament 2 on the plain 0.6 wants a 0.4
+    CHECK(pin_rack_nozzle_diameters(config, list, { 0, 1 }, map) == 2);
+    CHECK(map == std::vector<int>{ 3, 4 });
+    const auto right = MultiNozzleUtils::LayeredNozzleGroupResult::create(map, list, { 0, 1 });
+    REQUIRE(right);
+    CHECK(check_rack_nozzle_diameters(config, *right).empty());
+
+    // The same sizes with filament 1 on the TPU285 nozzle: caught after the grouping as well.
+    const auto wrong = MultiNozzleUtils::LayeredNozzleGroupResult::create({ 2, 4 }, list, { 0, 1 });
+    REQUIRE(wrong);
+    CHECK(check_rack_nozzle_diameters(config, *wrong) == "The TPU285 nozzle can not print filament 1 (1.75 mm PLA).");
 }
 
 // The P3C presets inherit the H3C scoped bases plus P3C-scoped copies of Bambu 2.9.2 bases
