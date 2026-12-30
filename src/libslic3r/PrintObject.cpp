@@ -605,6 +605,8 @@ void PrintObject::prepare_infill()
             layer->restore_untyped_slices_no_extra_perimeters();
             m_print->throw_if_canceled();
         }
+        // The walls were made with the bed slabs' footprints handed over; the raw slices know nothing of that.
+        this->apply_bed_slab_claims();
         // Orca #17382: the walls and the fill regions were generated with the anchors.
         anchor_bridges_in_neighbours(m_layers, [this]() { m_print->throw_if_canceled(); });
     }
@@ -7892,6 +7894,7 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         m_bed_slab_thin_first_layers.clear();
         m_bed_slab_covered_filaments.clear();
         m_thin_shared_layers.clear();
+        m_bed_slab_claims.clear();
         m_plate_bed_slab_nozzles_used = this->print()->plate_bed_slab_nozzles();
     }
 
@@ -7986,8 +7989,9 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         return region_ceilings[region_id] > EPSILON ? std::min(nozzle, region_ceilings[region_id]) : nozzle;
     };
 
-    // A colour transition changes ownership inside a band, not the nozzle's Z ladder. The normalization
-    // pass has already aligned painted ownership to each band's anchor contour.
+    // A colour transition changes ownership inside a band, not the nozzle's Z ladder. Bambu Studio aligns painted ownership
+    // to each band's anchor contour before planning; Edge does not. What changes owner inside a bed slab is dealt with where
+    // the first band is planned (`beside_bed`) and where it takes its footprint (apply_bed_slab_claims()).
     const std::vector<uint8_t> band_tops;
 
     BOOST_LOG_TRIVIAL(debug) << "[adaptive_merge] layers=" << layer_count << " min_nozzle=" << min_nozzle
@@ -8002,6 +8006,8 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         AdaptiveLayerBand        band;
         size_t                    source_bottom_idx;
         bool                      merged;
+        // A band that holds only what joins the region beside its bed slab, above the first layer.
+        bool                      beside_bed { false };
     };
     std::vector<MergeEvent> events;
     auto span_height = [&layer_heights](size_t bottom_idx, size_t top_idx) {
@@ -8270,6 +8276,27 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
             layer_idx = run_top + 1;
         }
 
+        // The bed slab keeps the layer-0 contour, but it takes the ladder's steps up to its top. What joins the region
+        // beside that contour within those steps (paint that begins just above the bed) stands on the layers another
+        // nozzle prints there, so it gets bands of its own; no other band reaches down to it.
+        if (first_slab_top > 0) {
+            Polygons above;
+            for (size_t layer_idx = 1; layer_idx <= first_slab_top; ++ layer_idx)
+                polygons_append(above, to_polygons(m_layers[layer_idx]->get_region(region_id)->raw_slices));
+            ExPolygons beside = adaptive_printable_core(
+                diff_ex(union_ex(above), m_layers.front()->get_region(region_id)->raw_slices), nozzle);
+            if (! beside.empty()) {
+                std::vector<std::pair<size_t, size_t>> beside_bands;
+                if (split_adaptive_layer_span(layer_heights, 1, first_slab_top, band_size, range, beside_bands))
+                    for (const std::pair<size_t, size_t> &own : beside_bands)
+                        events.push_back({ region_id, nozzle, range, { own.first, own.second, span_height(own.first, own.second) },
+                                           own.first, true, true });
+                else
+                    pending_orphans.push_back({ region_id, range, relaxed_ceiling(region_id), 1, first_slab_top, "no-band",
+                                                std::move(beside) });
+            }
+        }
+
         std::string span;
         for (const AdaptiveLayerBand &band : live_bands) {
             span += "[" + std::to_string(band.bottom_idx) + "," + std::to_string(band.top_idx) + "]";
@@ -8305,12 +8332,6 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         polygons_append(combined, to_polygons(area));
         occupied[layer_idx] = union_ex(combined);
     };
-    struct FirstBandClaim {
-        size_t     region_id;
-        size_t     top_idx;
-        ExPolygons area;
-    };
-    std::vector<FirstBandClaim> first_band_claims;
     // Resolved slabs, kept in planning order until the orphan resolution below can no longer change them.
     struct PlannedPatch {
         size_t             region_id;
@@ -8385,7 +8406,8 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         // what this nozzle could really lay a bead into is worth a ceiling of its own.
         //
         // The first band is excluded. Its anchor is the object base by design, and pulling side-wall
-        // material up into it is exactly what that choice exists to prevent.
+        // material up into it is exactly what that choice exists to prevent. Only a part of that base whose
+        // top face lies inside the band (the thin end of a wedge) gets a lower top, as long as the nozzle can lay it.
         struct Slab {
             size_t     top_idx;
             ExPolygons area;
@@ -8407,6 +8429,17 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
                 ends_inside = diff_ex(ends_inside, here);
                 slabs.push_back({ layer_idx, std::move(here) });
             }
+        } else {
+            ExPolygons ends_inside = adaptive_printable_core(diff_ex(anchor, m_layers[live.top_idx]->lslices), event.nozzle);
+            for (size_t layer_idx = live.top_idx; layer_idx-- > 1 && ! ends_inside.empty() &&
+                 span_height(0, layer_idx) >= adaptive_layer_height_range(event.nozzle).min_height - EPSILON;) {
+                ExPolygons here = adaptive_printable_core(intersection_ex(ends_inside, m_layers[layer_idx]->lslices), event.nozzle);
+                if (here.empty())
+                    continue;
+                ends_inside        = diff_ex(ends_inside, here);
+                slabs.front().area = diff_ex(slabs.front().area, here);
+                slabs.push_back({ layer_idx, std::move(here) });
+            }
         }
 
         std::vector<AdaptiveMergePatch> patches;
@@ -8420,6 +8453,9 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         for (const Slab &slab : slabs) {
             ExPolygons area = occupied[slab.top_idx].empty() ?
                 slab.area : diff_ex(slab.area, occupied[slab.top_idx]);
+            // Beside a bed slab a sloped wall leaves a rim too narrow for a bead: underfill, as inside the ladder.
+            if (event.beside_bed)
+                area = adaptive_printable_core(std::move(area), event.nozzle);
 
             // Partition the XY footprint by the highest occupied step underneath it. Every piece keeps this
             // slab's group top, but starts immediately above its own local obstruction. This avoids both
@@ -8701,7 +8737,7 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         // but only for patches whose source band and resolved floor are both truly anchored at layer 0.
         if (planned_patch.store_bottom_idx == 0 && planned_patch.patch.bottom_idx == 0 &&
             ! planned_patch.patch.area().empty())
-            first_band_claims.push_back(
+            m_bed_slab_claims.push_back(
                 { planned_patch.region_id, planned_patch.patch.top_idx, planned_patch.patch.area() });
 
         // Marker copies reach down to the band's planned floor as well as to the absorbed one: every step
@@ -8715,15 +8751,26 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         }
     }
 
+    this->apply_bed_slab_claims();
+}
+
+void PrintObject::apply_bed_slab_claims()
+{
     // The layer-0 snapshot owns its XY footprint through its group top against fixed-grid regions. Merged
     // regions were already partitioned through patch.area(); trimming their source slices here would corrupt
     // the layer-0 contour from which their own first-band walls are generated.
-    for (const FirstBandClaim &claim : first_band_claims)
-        for (size_t layer_idx = 0; layer_idx <= claim.top_idx; ++ layer_idx)
+    // What the slab takes from another region becomes the slab's own on that layer: its walls and fill are made from its
+    // region's slices on the group top, so ground another colour owns by then would be printed by neither.
+    const size_t region_count = this->num_printing_regions();
+    for (const BedSlabClaim &claim : m_bed_slab_claims)
+        for (size_t layer_idx = 0; layer_idx <= claim.top_idx; ++ layer_idx) {
+            Polygons taken;
             for (size_t region_id = 0; region_id < region_count; ++ region_id) {
                 if (region_id == claim.region_id)
                     continue;
                 LayerRegion *region = m_layers[layer_idx]->get_region(region_id);
+                if (layer_idx > 0 && ! region->slices.empty())
+                    polygons_append(taken, intersection(to_expolygons(region->slices.surfaces), claim.area));
                 if (! region->adaptive_merge_patches.empty())
                     continue;
                 Surfaces kept;
@@ -8745,6 +8792,12 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
                         m_bed_slab_covered_filaments.emplace_back(filament);
                 }
             }
+            if (std::abs(::Slic3r::area(taken)) > sqr(scaled<double>(0.1))) {
+                LayerRegion *owner = m_layers[layer_idx]->get_region(claim.region_id);
+                polygons_append(taken, to_polygons(owner->slices.surfaces));
+                owner->slices.set(union_safety_offset_ex(taken), stInternal);
+            }
+        }
 }
 
 void AdaptiveMergePlanAccess::compute(PrintObject &object)

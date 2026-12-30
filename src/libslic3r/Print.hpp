@@ -1067,6 +1067,12 @@ private:
     // can lay well because the finer nozzle holds the slabs down (filaments 1-based).
     struct ThinSharedLayers { unsigned int filament; double nozzle; unsigned int finer_filament; double finer_nozzle; };
     std::vector<ThinSharedLayers>                m_thin_shared_layers;
+    // The footprints of the bed slabs, kept from the bed up to layer `top_idx`. apply_bed_slab_claims() gives each to its
+    // region's slices on those layers and takes it from the others': after planning, and again whenever the slices are
+    // restored from the raw ones for the fills alone.
+    struct BedSlabClaim { size_t region_id; size_t top_idx; ExPolygons area; };
+    std::vector<BedSlabClaim>                    m_bed_slab_claims;
+    void apply_bed_slab_claims();
     // The fill half of the merge: lifts each merge span's fill onto its group top at the merged height and drops
     // the swallowed steps' fill. Runs at the end of prepare_infill(), before combine_infill().
     void combine_adaptive_infill();

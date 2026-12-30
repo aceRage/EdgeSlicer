@@ -7,6 +7,7 @@
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/AdaptiveLayerMerge.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Layer.hpp"
@@ -14,6 +15,7 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "test_data.hpp"
 
 #include <algorithm>
@@ -516,6 +518,133 @@ TEST_CASE("Adaptive layer merge: the ladder window widens only a clamp that hold
     CHECK(bands.back().top_idx == 49);
     for (size_t i = 1; i < bands.size(); ++i)
         CHECK(bands[i].bottom_idx == bands[i - 1].top_idx + 1);
+}
+
+static void collect_paths(const ExtrusionEntity &entity, std::vector<const ExtrusionPath *> &out)
+{
+    if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(&entity)) {
+        for (const ExtrusionEntity *child : collection->entities)
+            collect_paths(*child, out);
+    } else if (const auto *path = dynamic_cast<const ExtrusionPath *>(&entity)) {
+        out.push_back(path);
+    } else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath *>(&entity)) {
+        for (const ExtrusionPath &p : multi->paths)
+            out.push_back(&p);
+    } else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(&entity)) {
+        for (const ExtrusionPath &p : loop->paths)
+            out.push_back(&p);
+    }
+}
+
+// The largest share of a sliced layer's area that nothing is extruded into, over the layers below `below_z`. An extrusion
+// fills every layer its height spans. The outermost 0.5 mm and gaps no 0.4 mm bead fits into are left out.
+static double bare_share(const PrintObject &object, double below_z)
+{
+    double worst = 0.;
+    for (const Layer *layer : object.layers()) {
+        if (layer->print_z > below_z + EPSILON)
+            break;
+        const double mid = layer->print_z - 0.5 * layer->height;
+        Polygons     covered;
+        for (const Layer *printed : object.layers())
+            if (printed->print_z > mid && printed->print_z < mid + 0.9) {
+                std::vector<const ExtrusionPath *> paths;
+                for (const LayerRegion *layerm : printed->regions())
+                    for (const ExtrusionEntityCollection *entities : { &layerm->perimeters, &layerm->fills, &layerm->thin_fills })
+                        collect_paths(*entities, paths);
+                for (const ExtrusionPath *path : paths)
+                    if (printed->print_z - path->height < mid)
+                        path->polygons_covered_by_width(covered, float(SCALED_EPSILON));
+            }
+        const ExPolygons inside = offset_ex(layer->lslices, -float(scale_(0.5)));
+        const ExPolygons bare   = opening_ex(diff_ex(inside, union_ex(covered)), float(scale_(0.2)));
+        worst = std::max(worst, area(bare) / std::max(1., area(layer->lslices)));
+    }
+    return worst;
+}
+
+// A 40 x 20 mm wedge, `low` to `high` tall, printed with filament `base` and its sloped top painted with `paint`.
+static ModelObject *add_painted_ramp(Model &model, float low, float high, int base, int paint)
+{
+    indexed_triangle_set its;
+    its.vertices = { { 0.f, 0.f, 0.f }, { 40.f, 0.f, 0.f }, { 40.f, 20.f, 0.f }, { 0.f, 20.f, 0.f },
+                     { 0.f, 0.f, low }, { 40.f, 0.f, high }, { 40.f, 20.f, high }, { 0.f, 20.f, low } };
+    its.indices  = { { 0, 2, 1 }, { 0, 3, 2 }, { 4, 5, 6 }, { 4, 6, 7 }, { 0, 1, 5 }, { 0, 5, 4 },
+                     { 1, 2, 6 }, { 1, 6, 5 }, { 2, 3, 7 }, { 2, 7, 6 }, { 3, 0, 4 }, { 3, 4, 7 } };
+    ModelObject *object = model.add_object();
+    object->name        = "ramp";
+    ModelVolume *volume = object->add_volume(TriangleMesh(its));
+    volume->config.set("extruder", base);
+    TriangleSelector selector(volume->mesh());
+    const indexed_triangle_set &mesh = volume->mesh().its;
+    for (int f = 0; f < int(mesh.indices.size()); ++f) {
+        const Vec3f a = mesh.vertices[mesh.indices[f][0]], b = mesh.vertices[mesh.indices[f][1]], c = mesh.vertices[mesh.indices[f][2]];
+        if ((b - a).cross(c - a).normalized().z() > 0.5f)
+            selector.set_facet(f, EnforcerBlockerType(paint));
+    }
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    return object;
+}
+
+TEST_CASE("Adaptive layer merge live: paint that begins just above the bed leaves no ground bare", "[AdaptiveLayerMergeLive]")
+{
+    // 0.1 layers, too thin for the 0.8: it prints a bed slab of 0.4. The sloped top is painted, so within that slab each
+    // layer hands more of the ground from one nozzle to the other. A third to two thirds of it was laid by neither.
+    DynamicPrintConfig config = two_nozzles("0.4,0.8", "0.1", "0.08,0.16", "0.28,0.56");
+    config.set_deserialize_strict({ { "sparse_infill_density", "100%" } });
+    for (const auto &[base, paint] : std::vector<std::pair<int, int>>{ { 1, 2 }, { 2, 1 } })
+        for (const float high : { 3.f, 1.5f }) {
+            CAPTURE(base, paint, high);
+            Model model;
+            add_painted_ramp(model, 0.05f, high, base, paint);
+            Print print;
+            print.apply(model, config);
+            print.validate();
+            print.set_status_silent();
+            print.process();
+            const PrintObject *ramp = object_named(print, "ramp");
+            REQUIRE(ramp != nullptr);
+            // The 0.8 lies on the bed as a slab.
+            CHECK(std::any_of(ramp->layers().begin(), ramp->layers().end(), [](const Layer *layer) {
+                const AdaptiveMergePatch *patch = group_top_patch(*layer);
+                return patch != nullptr && patch->bottom_idx == 0; }));
+            CHECK(bare_share(*ramp, 0.4) < 0.05);
+            // No slab passes the 0.8's reach, and the 0.4 lays the sliced layers.
+            for (const Layer *layer : ramp->layers())
+                if (const AdaptiveMergePatch *patch = group_top_patch(*layer); patch != nullptr)
+                    CHECK(patch->merged_height <= 0.8 + EPSILON);
+
+            // New fills alone (the walls stay) start from the raw slices again: the ground stays covered.
+            config.set_deserialize_strict({ { "bottom_shell_layers", "5" } });
+            print.apply(model, config);
+            print.process();
+            CHECK(bare_share(*object_named(print, "ramp"), 0.4) < 0.05);
+            config.set_deserialize_strict({ { "bottom_shell_layers", "3" } });
+        }
+}
+
+TEST_CASE("Adaptive layer merge live: a 0.4 part that starts inside the 0.8's bed slab stands on ground", "[AdaptiveLayerMergeLive]")
+{
+    // As the paint, with a part of its own: 10 x 10 mm, from 0.1 mm above the bed, inside a 20 x 20 mm body of the 0.8.
+    DynamicPrintConfig config = two_nozzles("0.4,0.8", "0.1", "0.08,0.16", "0.28,0.56");
+    config.set_deserialize_strict({ { "sparse_infill_density", "100%" } });
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "body";
+    object->add_volume(TriangleMesh(its_make_cube(20., 20., 3.)))->config.set("extruder", 2);
+    TriangleMesh inner(its_make_cube(10., 10., 2.9));
+    inner.translate(5.f, 5.f, 0.1f);
+    object->add_volume(inner)->config.set("extruder", 1);
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    Print print;
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    CHECK(bare_share(*object_named(print, "body"), 0.4) < 0.03);
 }
 
 // A 12 mm part on filament 2 whose `feature` prints with filament 1, `height` tall, beside a cube of filament 1. The
