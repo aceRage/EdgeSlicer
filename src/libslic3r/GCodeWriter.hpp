@@ -77,6 +77,9 @@ public:
     // Extruder::set_shared_retraction(). Unset: all filaments of a SEMM printer share one, others have one each.
     // Set after set_extruders().
     void                 set_filament_paths(std::function<size_t(unsigned int)> path_of_filament);
+    // What each filament's tool may reach, by 0-based filament (scaled, bed coordinates), on a printer whose filaments keep
+    // their own tool; instead of extruder_printable_area through the filament map. An empty polygon or none: as without.
+    void                 set_filament_printable_areas(std::vector<Polygon> areas) { m_filament_printable_areas = std::move(areas); }
     bool                 retraction_per_path() const { return bool(m_path_of_filament); }
     // Only with set_filament_paths(): how far the path that `extruder_id` goes to is retracted.
     double               retracted_in_path_of(unsigned int extruder_id) const { return Extruder::shared_retracted(m_path_of_filament(extruder_id)); }
@@ -364,6 +367,8 @@ public:
     // non-rectangular beds such as delta/circular printers.
     Polygon              m_bed_printable_area;
     std::vector<Polygon> m_extruder_printable_areas;
+    // Per filament, instead of the areas above: set_filament_printable_areas().
+    std::vector<Polygon> m_filament_printable_areas;
 
     std::string m_gcode_label_objects_start;
     std::string m_gcode_label_objects_end;

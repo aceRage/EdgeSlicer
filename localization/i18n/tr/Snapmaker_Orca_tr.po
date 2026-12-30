@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 17:56-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -24509,6 +24509,10 @@ msgid " and %1% more"
 msgstr " ve %1% tane daha"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% kenarı (brim), takımının erişim sınırında kısaltıldı."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% kenarı (brim), her nozulun erişim sınırında kısaltıldı."
 
@@ -24519,6 +24523,14 @@ msgstr "%1% kenarı (brim), sol nozulun erişim sınırında kısaltıldı."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% kenarı (brim), sağ nozulun erişim sınırında kısaltıldı."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Etek, Kopyala ve Ayna modlarının boş bıraktığı alanın sınırında kısaltıldı."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Etek, takımının erişim sınırında kısaltıldı."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Etek, her nozulun erişim sınırında kısaltıldı."
@@ -24629,13 +24641,12 @@ msgstr "nozul %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"%1% numaralı filament %2% nozula atanmış, ancak %3% öğesinin bir kısmı bu "
-"nozulun erişebileceği alanın dışında (%4%): en fazla %5$.1f mm, X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f konumunda."
+"%1% numaralı filamentin takımı yalnızca %2% alanına erişebilir, ancak "
+"baskının bir bölümü (%3%) bunun dışında: en çok %4$.1f mm, X:%5$.1f, Y:"
+"%6$.1f, Z:%7$.1f konumunda."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24643,6 +24654,25 @@ msgid ""
 msgstr ""
 "Nesneleri plakanın ortasına doğru taşıyın, etek tipini Nesneye göre olarak "
 "ayarlayın veya eteği kapatın."
+
+msgid "Move the object into that area."
+msgstr "Nesneyi o alana taşıyın."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Nesneyi o alana taşıyın veya takımı oraya erişen bir filamentle yazdırın."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"%1% numaralı filament %2% nozula atanmış, ancak %3% öğesinin bir kısmı bu "
+"nozulun erişebileceği alanın dışında (%4%): en fazla %5$.1f mm, X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f konumunda."
 
 #, boost-format
 msgid ""
@@ -24861,6 +24891,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Prime kulesi, %1% numaralı filamentin takımının erişebileceği alanın dışında "
+"(X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Prime kulesini plakanın ortasına doğru "
+"taşıyın."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24938,6 +24978,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "bu filamentle yazdırılan her şey veya prime kulesi"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"%1%, %2% numaralı filamentin takımının erişebileceği alanın dışında (%3%)."
 
 #, boost-format
 msgid ""
