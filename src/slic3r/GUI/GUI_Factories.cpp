@@ -2,6 +2,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ToolSlots.hpp"
+#include "libslic3r/NozzleStripModel.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 // cut_target_label() - how "Copy cut to..." names an object in its submenu.
@@ -2819,10 +2820,15 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
                 append_menu_check_item(rack_menu, wxID_ANY, _L("The extruder's nozzle size"), "",
                     [filament](wxCommandEvent &) { plater()->sidebar().set_filament_rack_pin(size_t(filament), 0.); }, rack_menu,
                     []() { return true; }, [pinned]() { return !(pinned() > 0.); }, m_parent);
-                for (double d : choices)
+                const auto   racks    = extruder_rack_nozzles(full);
+                const size_t extruder = nozzle_for_filament(full, unsigned(filament + 1));
+                for (double d : choices) {
+                    // Greyed when no nozzle of the size takes the filament's thickness (2.85 mm: only a TPU285 nozzle).
+                    const bool fits = extruder >= racks.size() || rack_size_fits_filament(full, racks[extruder], d, unsigned(filament + 1));
                     append_menu_check_item(rack_menu, wxID_ANY, from_u8(format_nozzle_diameter_word(d)) + " mm", "",
                         [filament, d](wxCommandEvent &) { plater()->sidebar().set_filament_rack_pin(size_t(filament), d); }, rack_menu,
-                        []() { return true; }, [pinned, d]() { return same_nozzle_diameter(pinned(), d); }, m_parent);
+                        [fits]() { return fits; }, [pinned, d]() { return same_nozzle_diameter(pinned(), d); }, m_parent);
+                }
                 append_submenu(menu, rack_menu, wxID_ANY, _L("Rack nozzle size"),
                                _L("Experimental. The size of the rack nozzle this filament prints with. It slices with that size, "
                                   "and the slicer puts it on a rack nozzle of that size on every layer."),
@@ -2866,11 +2872,15 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
                     [filament](wxCommandEvent &) { plater()->sidebar().set_filament_rack_slot(size_t(filament), 0); }, slot_menu,
                     []() { return true; }, [pinned]() { return pinned() <= 0; }, m_parent);
                 for (size_t k = 1; k <= slots && extruder < racks.size() && k <= racks[extruder].size(); ++k) {
-                    const wxString label = from_u8(rack_slot_name(full, extruder, int(k))) + " (" +
-                                           from_u8(format_nozzle_diameter_word(racks[extruder][k - 1].diameter)) + " mm)";
+                    const RackNozzle &nozzle = racks[extruder][k - 1];
+                    const wxString    label  = from_u8(rack_slot_name(full, extruder, int(k))) + " (" +
+                                           from_u8(format_nozzle_diameter_word(nozzle.diameter)) + " mm " +
+                                           from_u8(nozzle_flow_short(nozzle.volume_type)) + ")";
+                    // Greyed when the nozzle does not take the filament's thickness (2.85 mm: only a TPU285 nozzle).
+                    const bool fits = nozzle_type_fits_filament(full, nozzle.volume_type, unsigned(filament + 1));
                     append_menu_check_item(slot_menu, wxID_ANY, label, "",
                         [filament, k](wxCommandEvent &) { plater()->sidebar().set_filament_rack_slot(size_t(filament), int(k)); }, slot_menu,
-                        []() { return true; }, [pinned, k]() { return pinned() == int(k); }, m_parent);
+                        [fits]() { return fits; }, [pinned, k]() { return pinned() == int(k); }, m_parent);
                 }
                 append_submenu(menu, slot_menu, wxID_ANY, _L("Rack slot"),
                                _L("Experimental. The rack slot this filament prints with: that slot's nozzle size and process (Process tab), "

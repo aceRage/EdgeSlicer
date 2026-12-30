@@ -1542,6 +1542,12 @@ WipeTower2::WipeTower2(const PrintConfig&                     config,
                  plate_origin, wiping_matrix, initial_tool)
 {}
 
+void WipeTower2::set_object_tower(const PrintConfig &config)
+{
+    m_sparse_layers_skipped  = wipe_tower_sparse_layers_skipped(config, true);
+    m_sparse_layers_combined = wipe_tower_sparse_layers_combined(config, true);
+}
+
 WipeTower2::WipeTower2(const PrintConfig&                     config,
                        const PrintRegionConfig&               default_region_config,
                        const Vec2d                           &wipe_tower_pos,

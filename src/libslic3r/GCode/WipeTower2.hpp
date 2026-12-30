@@ -176,6 +176,9 @@ public:
 	}
 	bool time_tower() const { return m_time_tower; }
 
+	// A tower of "Prime tower per object": see wipe_tower_sparse_layers_skipped(). Call before generate().
+	void set_object_tower(const PrintConfig &config);
+
 	// Edge: Type 2 material-category bands (wipe_tower_material_blocks, design
 	// tests/design_type2_tower_material_blocks.md). The constructor reads it from the config; every tower (the plate's
 	// and each copy's own) then decides from its own plan. Call before generate().
