@@ -49,6 +49,7 @@ private:
 	void init_timer();
 
 	int									m_print_plate_idx;
+	SlicedPlate::Check					m_outdated_slice; // kept until the dialog opens again
     int									m_current_filament_id;
     int                                 m_print_error_code = 0;
     int									timeout_count = 0;
