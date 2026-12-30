@@ -836,11 +836,11 @@ Status status_from_canvas(const CanvasQueryResult& r)
     return st;
 }
 
-Status status_from_cfs(const std::string& boxs_info_json)
+Status status_from_cfs(const std::string& boxs_info_json, bool skip_external)
 {
     Status st;
     st.probed = true;
-    const CrealityPrintModel::CfsParseResult parsed = CrealityPrintModel::parse_cfs_response(boxs_info_json);
+    const CrealityPrintModel::CfsParseResult parsed = CrealityPrintModel::parse_cfs_response(boxs_info_json, skip_external);
     if (!parsed.ok) {
         st.note  = no_filament_note("crealityprint");
         st.error = parsed.error;
@@ -884,6 +884,73 @@ Status status_from_cfs(const std::string& boxs_info_json)
     return st;
 }
 
+Status status_from_k3(const std::string& boxs_info_json, const std::string& nozzle_state_json, const std::string& nozzle_list_json)
+{
+    Status st;
+    st.probed = true;
+    st.online = true;
+    st.k3     = true;
+
+    CrealityPrintModel::K3NozzleParseResult nozzles = CrealityPrintModel::parse_k3_nozzle_state(nozzle_state_json);
+    CrealityPrintModel::apply_k3_nozzle_diameters(nozzles, nozzle_list_json);
+
+    const CrealityPrintModel::CfsParseResult cfs = CrealityPrintModel::parse_cfs_response(boxs_info_json, true);
+    if (cfs.ok && cfs.box_count > 0) {
+        st    = status_from_cfs(boxs_info_json, true);
+        st.k3 = true;
+        CrealityPrintModel::apply_k3_nozzle_filaments(nozzles, cfs);
+        st.nozzle_note = CrealityPrintModel::k3_nozzle_status_text(nozzles);
+        if (!st.nozzle_note.empty()) {
+            if (!st.note.empty())
+                st.note += " ";
+            st.note += st.nozzle_note;
+        }
+        return st;
+    }
+
+    st.k3_holders = true;
+    const CrealityPrintModel::CfsParseResult holders = CrealityPrintModel::parse_k3_holder_response(boxs_info_json);
+    CrealityPrintModel::CfsParseResult shown = holders;
+    if (!shown.ok && nozzles.ok) {
+        shown.ok = true;
+        for (const CrealityPrintModel::K3Nozzle& z : nozzles.nozzles) {
+            CrealityPrintModel::CfsSlot s;
+            s.slot_id       = std::max(0, z.id - 1);
+            s.filament_type = z.filament_type;
+            s.color_hex     = z.color_hex;
+            s.loaded        = z.loaded || z.state != 0;
+            s.variant       = "K3";
+            shown.slots.push_back(std::move(s));
+        }
+    }
+    int idx = 0;
+    for (const CrealityPrintModel::CfsSlot& c : shown.slots) {
+        Slot s;
+        s.index        = idx;
+        s.name         = "Nozzle " + std::to_string(idx + 1) + " (T" + std::to_string(idx) + ")";
+        s.type         = c.filament_type;
+        s.sub_type     = c.brand_name;
+        s.vendor       = c.vendor;
+        s.color        = c.color_hex;
+        s.loaded       = c.loaded;
+        s.cfs_box      = -1; // read-only: start does not send a holder remap
+        s.cfs_material = -1;
+        if (s.loaded && (!s.type.empty() || !s.color.empty()))
+            st.slots_have_filaments = true;
+        st.slots.push_back(std::move(s));
+        ++idx;
+    }
+    if (!st.slots.empty())
+        st.slots_have_filaments = true; // show the four holders even when empty
+    CrealityPrintModel::apply_k3_nozzle_filaments(nozzles, shown.ok ? shown : holders);
+    st.nozzle_note = CrealityPrintModel::k3_nozzle_status_text(nozzles);
+    st.note        = L("K3 holders are shown as the printer reports them. Mapping is set when slicing: "
+                       "T0-T3 go to nozzles 1-4. The send does not remap those holders.");
+    if (!st.nozzle_note.empty())
+        st.note += " " + st.nozzle_note;
+    return st;
+}
+
 int cfs_auto_match(const std::string& type, const std::string& colour, const std::vector<Slot>& slots, bool cfs_order)
 {
     std::vector<CrealityPrintModel::CfsSlot> cfs;
@@ -921,11 +988,19 @@ static Status probe_creality(const Device& d, int timeout_s)
     st.online               = true;
     const std::string model = CrealityPrintModel::resolve_model(CrealityPrintModel::parse_model_from_info(body),
                                                                 d.printer_model);
-    if (!CrealityPrintModel::model_supports_multi_color(model) && !CrealityPrintModel::looks_like_k1_family(model)) {
+    if (!CrealityPrintModel::model_reports_filaments(model) && !CrealityPrintModel::looks_like_k1_family(model)) {
         st.note = no_filament_note("crealityprint");
         return st;
     }
     const std::string boxs = CrealityPrint::query_boxes_info(host, wait);
+    if (CrealityPrintModel::is_k3(model)) {
+        const std::string nozzles = CrealityPrint::query_ws_get(host, wait, "nozzleState", "nozzleState");
+        const std::string list    = CrealityPrint::query_ws_get(host, wait, "nozzleList", "nozzleList");
+        Status parsed             = status_from_k3(boxs, nozzles, list);
+        parsed.probed             = true;
+        parsed.online             = true;
+        return parsed;
+    }
     if (boxs.empty()) {
         st.note = no_filament_note("crealityprint");
         return st;

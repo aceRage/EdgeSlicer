@@ -78,6 +78,13 @@ public:
     // session, when set, is the connection the caller can cancel() from another thread.
     static std::string query_boxes_info(const std::string& host, int timeout_s, CrealityWsClient *session = nullptr);
     std::string        query_boxes_info(int timeout_s = 10) const;
+    // Port-9999 `get` of one params key. Empty on timeout. expected_key is the reply field.
+    static std::string query_ws_get(const std::string &host, int timeout_s, const std::string &param_key,
+                                    const std::string &expected_key, const std::string &port = "9999");
+    // CrealityPrint LAN file list (`reqGcodeFile`). Empty when the printer does not answer.
+    static std::string query_gcode_file_list(const std::string &host, int timeout_s, const std::string &port = "9999");
+    // Moonraker /printer/info on port 7125. Empty when Moonraker does not answer.
+    static std::string query_moonraker_info(const std::string &host, int timeout_s);
 
 protected:
     virtual void set_auth(Http& http) const;

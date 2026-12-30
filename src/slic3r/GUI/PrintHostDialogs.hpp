@@ -148,7 +148,10 @@ protected:
     // Happy Hare / AFC: the tiles show the gates or lanes and what is in them, nothing more. The
     // probe reads them, but no gate or lane mapping is sent at start (the printer's own tool-to-gate
     // map decides), so no picker is offered.
-    virtual bool third_party_map_read_only() const { return m_device_status.happy_hare || m_device_status.afc; }
+    virtual bool third_party_map_read_only() const
+    {
+        return m_device_status.happy_hare || m_device_status.afc || m_device_status.k3_holders;
+    }
     void rebuild_third_party_map_rows();
     // The picked QIDI printer said it is printing or paused: Upload only, no start.
     bool print_blocked() const;

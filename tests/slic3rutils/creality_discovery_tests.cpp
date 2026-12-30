@@ -335,6 +335,7 @@ TEST_CASE("model codes map to printer models exactly, and unknown codes to nothi
     CHECK(CrealityHostDiscovery::printer_model_for("F012") == "Creality K2 Pro");
     CHECK(CrealityHostDiscovery::printer_model_for("F021") == "Creality K2");
     CHECK(CrealityHostDiscovery::printer_model_for("F022") == "Creality SPARKX i7");
+    CHECK(CrealityHostDiscovery::printer_model_for("F039") == "Creality K3");
     CHECK(CrealityHostDiscovery::printer_model_for("K1C") == "Creality K1C");
     CHECK(CrealityHostDiscovery::printer_model_for("K1_CFS-C") == "Creality K1_CFS-C");
     CHECK(CrealityHostDiscovery::printer_model_for("").empty());

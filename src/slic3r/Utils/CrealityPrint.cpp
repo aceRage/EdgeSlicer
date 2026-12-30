@@ -568,11 +568,74 @@ std::string CrealityPrint::query_boxes_info(const std::string &host, int timeout
 
 std::string CrealityPrint::query_boxes_info(int timeout_s) const { return query_boxes_info(m_host, timeout_s); }
 
+std::string CrealityPrint::query_ws_get(const std::string &host, int timeout_s, const std::string &param_key,
+                                        const std::string &expected_key, const std::string &port)
+{
+    const int        budget_ms = std::max(1, timeout_s) * 1000;
+    CrealityWsClient ws(budget_ms, budget_ms);
+    std::string      err;
+    if (!ws.open(host, port, err)) {
+        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: " << param_key << " open failed: " << err;
+        return {};
+    }
+    const json query = {{"method", "get"}, {"params", {{param_key, 1}}}};
+    if (!ws.write(to_string(query), err)) {
+        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: " << param_key << " write failed: " << err;
+        return {};
+    }
+    std::string result;
+    if (!ws.read_until(expected_key, result, err)) {
+        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: " << param_key << " read failed: " << err;
+        return {};
+    }
+    ws.close();
+    return result;
+}
+
+std::string CrealityPrint::query_gcode_file_list(const std::string &host, int timeout_s, const std::string &port)
+{
+    std::string body = query_ws_get(host, timeout_s, "reqGcodeFile", "retGcodeFileInfo", port);
+    if (body.empty())
+        body = query_ws_get(host, timeout_s, "reqGcodeList", "retGcodeFileInfo", port);
+    return body;
+}
+
+std::string CrealityPrint::query_moonraker_info(const std::string &host, int timeout_s)
+{
+    std::string bare = CrealityPrintModel::ws_host(host);
+    if (bare.empty())
+        return {};
+    const int   wait = std::max(1, timeout_s);
+    std::string url  = "http://" + bare + ":7125/printer/info";
+    std::string body;
+    auto        http = Http::get(std::move(url));
+    http.tls_policy(Http::TlsPolicy::PrintHost)
+        .timeout_connect(wait)
+        .timeout_max(wait)
+        .size_limit(512 * 1024)
+        .on_complete([&](std::string reply, unsigned) { body = std::move(reply); })
+        .perform_sync();
+    return body;
+}
+
 bool CrealityPrint::start_print(wxString &msg, const std::string &filename, const std::map<std::string, std::string> &extended_info) const
 {
     try {
-        const std::string              gcode_path = CrealityPrintModel::gcode_path(effective_model(), filename);
-        const std::vector<std::string> commands   = CrealityPrintModel::start_print_commands(gcode_path, extended_info);
+        std::string gcode_path = CrealityPrintModel::gcode_path(effective_model(), filename);
+        // K3: CrealityPrint takes the directory from the printer's file list, not a
+        // fixed root. Ask WS 9999, then Moonraker, then the community SDCARD fallback
+        // already in gcode_path(). K1/K2 keep their fixed roots.
+        if (CrealityPrintModel::is_k3(effective_model())) {
+            std::string dir = CrealityPrintModel::gcode_dir_from_file_list(query_gcode_file_list(m_host, 5));
+            if (dir.empty())
+                dir = CrealityPrintModel::gcode_dir_from_moonraker_info(query_moonraker_info(m_host, 3));
+            if (!dir.empty()) {
+                const std::string queried = CrealityPrintModel::gcode_path_in_dir(dir, filename);
+                if (!queried.empty())
+                    gcode_path = queried;
+            }
+        }
+        const std::vector<std::string> commands = CrealityPrintModel::start_print_commands(gcode_path, extended_info);
 
         std::string      err;
         CrealityWsClient ws(5000);

@@ -126,6 +126,11 @@ struct Status
     bool              cfs { false };
     int               cfs_box_count { 0 };
     std::string       cfs_variant; // "CFS", "CFS-C", ... when the printer named one
+    // Creality K3 / F039. k3_holders: no CFS, the four spool holders are shown read-only.
+    // nozzle_note: the four nozzles as the printer reported them.
+    bool              k3 { false };
+    bool              k3_holders { false };
+    std::string       nozzle_note;
 };
 
 // A slot's tile label as the send dialog's map shows it ("1A", "1B"... for a CANVAS or QIDI Box:
@@ -366,7 +371,11 @@ std::string print_host_slot_colour(const std::string& raw);
 Status status_from_canvas(const CanvasQueryResult& result);
 
 // The half of the Creality probe that has no network in it: a boxsInfo body as slots.
-Status status_from_cfs(const std::string& boxs_info_json);
+Status status_from_cfs(const std::string& boxs_info_json, bool skip_external = false);
+// K3 boxsInfo plus optional nozzleState / nozzleList JSON. CFS Nano or Hub maps
+// like a K2 CFS, without the external rack. No CFS: four holders, read-only.
+Status status_from_k3(const std::string& boxs_info_json, const std::string& nozzle_state_json = {},
+                      const std::string& nozzle_list_json = {});
 
 // Material-first auto-match (research X3 / #610), with Creality's CFS-over-external ranking
 // when `cfs_order` is true: CFS type+colour > CFS type > ext type+colour > ext type.

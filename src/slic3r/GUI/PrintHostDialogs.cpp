@@ -726,13 +726,24 @@ void PrintHostSendDialog::apply_device_status()
             if (!text.IsEmpty())
                 text += "  ";
             const std::string variant = m_device_status.cfs_variant.empty() ? std::string("CFS") : m_device_status.cfs_variant;
-            text += format_wxstr(_L("%1%: each filament is fed from the slot picked below. \"As sliced\" leaves the printer on the external spool."),
-                                 from_u8(variant));
+            if (m_device_status.k3)
+                text += format_wxstr(_L("%1%: each filament is fed from the slot picked below."), from_u8(variant));
+            else
+                text += format_wxstr(_L("%1%: each filament is fed from the slot picked below. \"As sliced\" leaves the printer on the external spool."),
+                                     from_u8(variant));
+            if (!m_device_status.nozzle_note.empty()) {
+                text += "  ";
+                text += from_u8(m_device_status.nozzle_note);
+            }
         } else if (m_device_status.qidi_box && m_device_status.slots_have_filaments) {
             if (!text.IsEmpty())
                 text += "  ";
             text += _L("QIDI Box: each filament is fed from the slot picked below. A print is only started "
                        "once every filament has a slot.");
+        } else if (m_device_status.k3_holders && !m_device_status.note.empty()) {
+            if (!text.IsEmpty())
+                text += "  ";
+            text += from_u8(m_device_status.note);
         } else if ((m_device_status.happy_hare || m_device_status.afc) && m_device_status.slots_have_filaments) {
             if (!text.IsEmpty())
                 text += "  ";

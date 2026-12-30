@@ -5,6 +5,7 @@
 #include "libslic3r/AsciiCtype.hpp"
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <string>
 #include <unordered_set>
@@ -54,11 +55,40 @@ inline const std::map<std::string, std::string> &cfs_capable_models()
 
 inline bool model_supports_multi_color(const std::string &model) { return cfs_capable_models().count(model) > 0; }
 
+// K3 /info code. Kept out of cfs_capable_models(): that table is also the
+// discovery preset list, and this change does not ship K3 profiles.
+inline const std::map<std::string, std::string> &k3_models()
+{
+    static const std::map<std::string, std::string> models = {
+        {"F039", "K3"},
+    };
+    return models;
+}
+
+inline bool is_k3(const std::string &model)
+{
+    if (k3_models().count(model) > 0)
+        return true;
+    const std::string prefix = "Creality ";
+    std::string       n      = model;
+    if (n.size() > prefix.size() && n.compare(0, prefix.size(), prefix) == 0)
+        n = n.substr(prefix.size());
+    if (k3_models().count(n) > 0)
+        return true;
+    for (const auto &kv : k3_models())
+        if (kv.second == n || kv.second == model)
+            return true;
+    return false;
+}
+
 inline std::string model_display_name(const std::string &model)
 {
     auto &      names = cfs_capable_models();
     const auto  it    = names.find(model);
-    return it != names.end() ? it->second : std::string{};
+    if (it != names.end())
+        return it->second;
+    const auto k3 = k3_models().find(model);
+    return k3 != k3_models().end() ? k3->second : std::string{};
 }
 
 // Preset printer_model values are "Creality K1C", while /info uses "K1C".
@@ -70,7 +100,16 @@ inline std::string strip_vendor_prefix(const std::string &model)
     return model;
 }
 
-inline bool is_known_model(const std::string &model) { return is_k1_family(model) || model_supports_multi_color(model); }
+inline bool is_known_model(const std::string &model)
+{
+    return is_k1_family(model) || model_supports_multi_color(model) || k3_models().count(model) > 0;
+}
+
+// Send-dialog probe: K1/K2 CFS boxes, and the K3's CFS Nano / Hub plus its four nozzles.
+inline bool model_reports_filaments(const std::string &model)
+{
+    return model_supports_multi_color(model) || is_k1_family(model) || is_k3(model);
+}
 
 // /info codes and preset names ("Creality K1", "K1 Max", "K1C_CFS-C").
 inline bool looks_like_k1_family(const std::string &model)
@@ -95,6 +134,9 @@ inline std::string resolve_model(const std::string &info_model, const std::strin
     for (const auto &kv : cfs_capable_models())
         if (kv.second == n || kv.second == preset_model)
             return kv.first;
+    for (const auto &kv : k3_models())
+        if (kv.second == n || kv.second == preset_model)
+            return kv.first;
     if (!n.empty())
         return n;
     return info_model;
@@ -111,7 +153,7 @@ inline bool preset_model_may_have_cfs(const std::string &printer_model)
 {
     const std::string prefix = "Creality ";
     if (printer_model.compare(0, prefix.size(), prefix) != 0)
-        return model_supports_multi_color(printer_model);
+        return model_supports_multi_color(printer_model) || is_k3(printer_model);
     const std::string n = strip_vendor_prefix(printer_model);
     if (n.empty() || n == printer_model)
         return false;
@@ -120,7 +162,7 @@ inline bool preset_model_may_have_cfs(const std::string &printer_model)
     // First word, without a "_CFS-C" style suffix: "K1C_CFS-C" -> "K1C", "K2 Plus" -> "K2".
     std::string family = n.substr(0, n.find(' '));
     family             = family.substr(0, family.find('_'));
-    static const std::unordered_set<std::string> families = {"K1", "K1C", "K1SE", "K2", "SPARKX"};
+    static const std::unordered_set<std::string> families = {"K1", "K1C", "K1SE", "K2", "K3", "SPARKX"};
     return families.count(family) > 0;
 }
 
@@ -133,13 +175,125 @@ inline std::string gcode_root_for(const std::string &info_model, const std::stri
     return gcode_root(resolve_model(info_model, preset_model));
 }
 
+// Community K3 capture (printlog-bridge issue 87): Moonraker stores gcodes here.
+// CrealityPrint itself does not hard-code this; start_print asks the printer first
+// and uses this only when that query returns no directory. Unverified on hardware.
+inline const char *k3_fallback_gcode_dir() { return "/mnt/SDCARD/cxsw/printer_data/gcodes"; }
+
 inline std::string gcode_path(const std::string &model, const std::string &filename)
 {
+    if (is_k3(model))
+        return std::string(k3_fallback_gcode_dir()) + "/" + filename;
     return gcode_root(model) + "/printer_data/gcodes/" + filename;
 }
 
+// CrealityPrint LAN start: retGcodeFileInfo2[0].path rewritten to gcodes/<filename>,
+// else retGcodeFileInfo.fileInfo's directory plus the filename. Empty when the
+// printer listed no usable path.
+inline std::string gcode_dir_from_file_list(const std::string &response)
+{
+    if (response.empty() || response.size() > 1024 * 1024)
+        return {};
+    nlohmann::json resp;
+    try {
+        resp = nlohmann::json::parse(response);
+    } catch (...) {
+        return {};
+    }
+    auto dir_of = [](std::string path) -> std::string {
+        for (char &c : path)
+            if (c == '\\')
+                c = '/';
+        const auto pos = path.find("gcodes/");
+        if (pos != std::string::npos)
+            return path.substr(0, pos + 6); // keep ".../gcodes"
+        const auto slash = path.find_last_of('/');
+        if (slash == std::string::npos || slash == 0)
+            return {};
+        return path.substr(0, slash);
+    };
+    auto str_field = [](const nlohmann::json &j, const char *key) -> std::string {
+        if (!j.is_object() || !j.contains(key) || !j[key].is_string())
+            return {};
+        return j[key].get<std::string>();
+    };
+    try {
+        const nlohmann::json *root = &resp;
+        if (resp.is_object() && resp.contains("result") && resp["result"].is_object())
+            root = &resp["result"];
+        if (root->contains("retGcodeFileInfo2") && (*root)["retGcodeFileInfo2"].is_array() &&
+            !(*root)["retGcodeFileInfo2"].empty() && (*root)["retGcodeFileInfo2"][0].is_object()) {
+            const std::string path = str_field((*root)["retGcodeFileInfo2"][0], "path");
+            const std::string dir  = dir_of(path);
+            if (!dir.empty())
+                return dir;
+        }
+        if (root->contains("retGcodeFileInfo") && (*root)["retGcodeFileInfo"].is_object()) {
+            std::string info = str_field((*root)["retGcodeFileInfo"], "fileInfo");
+            if (!info.empty()) {
+                const auto colon = info.find(':');
+                if (colon != std::string::npos)
+                    info = info.substr(0, colon);
+                const std::string dir = dir_of(info);
+                if (!dir.empty())
+                    return dir;
+                if (!info.empty() && info[0] == '/')
+                    return info;
+            }
+        }
+    } catch (...) {}
+    return {};
+}
+
+inline std::string gcode_path_in_dir(const std::string &dir, const std::string &filename)
+{
+    if (dir.empty() || filename.empty())
+        return {};
+    if (dir.back() == '/')
+        return dir + filename;
+    return dir + "/" + filename;
+}
+
+// Moonraker /printer/info: any string value that names a gcodes directory.
+inline std::string gcode_dir_from_moonraker_info(const std::string &body)
+{
+    if (body.empty() || body.size() > 1024 * 1024)
+        return {};
+    nlohmann::json resp;
+    try {
+        resp = nlohmann::json::parse(body);
+    } catch (...) {
+        return {};
+    }
+    std::string found;
+    auto        consider = [&](const std::string &raw) {
+        if (!found.empty() || raw.find("gcodes") == std::string::npos)
+            return;
+        std::string path = raw;
+        for (char &c : path)
+            if (c == '\\')
+                c = '/';
+        const auto pos = path.find("gcodes");
+        if (pos == std::string::npos)
+            return;
+        found = path.substr(0, pos + 6);
+    };
+    try {
+        const nlohmann::json *obj = &resp;
+        if (resp.is_object() && resp.contains("result") && resp["result"].is_object())
+            obj = &resp["result"];
+        if (!obj->is_object())
+            return {};
+        for (auto it = obj->begin(); it != obj->end(); ++it)
+            if (it.value().is_string())
+                consider(it.value().get<std::string>());
+    } catch (...) {}
+    return found;
+}
+
 // Upstream omits the multipart "path" field on CFS-capable models (CrealityPrint.cpp:158).
-inline bool omit_upload_path(const std::string &model) { return model_supports_multi_color(model); }
+// K3 upload is the same /upload/<file> path CrealityPrint uses.
+inline bool omit_upload_path(const std::string &model) { return model_supports_multi_color(model) || is_k3(model); }
 
 // Strip scheme and port so the port-9999 WebSocket can resolve the host. This fork's
 // Http::url_host is the equivalent of upstream Http::get_host_from_url for that job.
@@ -386,7 +540,7 @@ inline std::string json_str(const nlohmann::json &j, const char *key)
 // Schema (K2 Combo F021): { boxsInfo: { materialBoxs: [ { id, state, type, model?,
 //   materials: [ { id, state, vendor, type, name, color } ] } ] } }
 // type 0 = CFS, type 1 = external spool holder. Empty CFS slots stay in the list.
-inline CfsParseResult parse_cfs_response(const std::string &response)
+inline CfsParseResult parse_cfs_response(const std::string &response, bool skip_external = false)
 {
     CfsParseResult out;
     if (response.empty()) {
@@ -446,9 +600,13 @@ inline CfsParseResult parse_cfs_response(const std::string &response)
             variant = json_str(box, "cfsType");
         if (variant.empty())
             variant = json_str(box, "typeName");
+        if (variant.empty())
+            variant = json_str(box, "materialBoxName");
         variant = cfs_variant_name(variant);
 
         if (box_type == 1) {
+            if (skip_external)
+                continue;
             CfsSlot s;
             s.box_id   = box_id;
             s.slot_id  = 0;
@@ -513,6 +671,248 @@ inline CfsParseResult parse_cfs_response(const std::string &response)
                 out.slots.push_back(std::move(by_id[i]));
             }
         }
+    }
+    out.ok = true;
+    return out;
+}
+
+// One K3 nozzle as the send dialog shows it. id is 1..4 on the wire.
+struct K3Nozzle
+{
+    int         id          = 0;
+    int         state       = 0;
+    int         temperature = 0;
+    int         target_temp = 0;
+    int         box_id      = -1;
+    int         slot_id     = -1;
+    double      diameter    = 0.0;
+    std::string filament_type;
+    std::string color_hex;
+    bool        loaded      = false;
+};
+
+struct K3NozzleParseResult
+{
+    std::vector<K3Nozzle> nozzles;
+    std::string           error;
+    bool                  ok = false;
+};
+
+inline const nlohmann::json *json_object_field(const nlohmann::json &resp, const char *key)
+{
+    if (!resp.is_object())
+        return nullptr;
+    if (resp.contains(key) && resp[key].is_object())
+        return &resp[key];
+    if (resp.contains("result") && resp["result"].is_object() && resp["result"].contains(key) && resp["result"][key].is_object())
+        return &resp["result"][key];
+    if (resp.contains("data") && resp["data"].is_object() && resp["data"].contains(key) && resp["data"][key].is_object())
+        return &resp["data"][key];
+    return nullptr;
+}
+
+// nozzleState from port 9999. Capture schema:
+// { nozzleState: { selected, nozzles: [ { id, state, temperature, targetTemp,
+//   filamentSource: { boxId, slotId } } ] } }
+inline K3NozzleParseResult parse_k3_nozzle_state(const std::string &response)
+{
+    K3NozzleParseResult out;
+    if (response.empty() || response.size() > 1024 * 1024) {
+        out.error = "empty response";
+        return out;
+    }
+    nlohmann::json resp;
+    try {
+        resp = nlohmann::json::parse(response);
+    } catch (...) {
+        out.error = "JSON parse error";
+        return out;
+    }
+    const nlohmann::json *state = json_object_field(resp, "nozzleState");
+    if (state == nullptr || !state->contains("nozzles") || !(*state)["nozzles"].is_array()) {
+        out.error = "invalid schema (missing nozzleState.nozzles)";
+        return out;
+    }
+    for (const auto &n : (*state)["nozzles"]) {
+        if (!n.is_object() || out.nozzles.size() >= 8)
+            continue;
+        K3Nozzle z;
+        z.id          = json_int(n, "id", 0, 0, 16);
+        z.state       = json_int(n, "state", 0, 0, 16);
+        z.temperature = json_int(n, "temperature", 0, -50, 500);
+        z.target_temp = json_int(n, "targetTemp", 0, -50, 500);
+        if (n.contains("filamentSource") && n["filamentSource"].is_object()) {
+            z.box_id  = json_int(n["filamentSource"], "boxId", -1, -1, 64);
+            z.slot_id = json_int(n["filamentSource"], "slotId", -1, -1, 16);
+        }
+        if (z.id > 0)
+            out.nozzles.push_back(std::move(z));
+    }
+    out.ok = !out.nozzles.empty();
+    if (!out.ok)
+        out.error = "no nozzles";
+    return out;
+}
+
+inline void apply_k3_nozzle_diameters(K3NozzleParseResult &nozzles, const std::string &nozzle_list_json)
+{
+    if (!nozzles.ok || nozzle_list_json.empty())
+        return;
+    nlohmann::json resp;
+    try {
+        resp = nlohmann::json::parse(nozzle_list_json);
+    } catch (...) {
+        return;
+    }
+    const nlohmann::json *list = json_object_field(resp, "nozzleList");
+    if (list == nullptr || !list->contains("nozzles") || !(*list)["nozzles"].is_array())
+        return;
+    for (const auto &n : (*list)["nozzles"]) {
+        if (!n.is_object())
+            continue;
+        const int id = json_int(n, "id", 0, 0, 16);
+        if (id <= 0 || !n.contains("diameter") || !n["diameter"].is_number())
+            continue;
+        const double d = n["diameter"].get<double>();
+        if (!std::isfinite(d) || d < 0.0 || d > 2.0)
+            continue;
+        for (K3Nozzle &z : nozzles.nozzles)
+            if (z.id == id)
+                z.diameter = d;
+    }
+}
+
+// Fill each nozzle's filament from the CFS / holder slot its filamentSource names.
+inline void apply_k3_nozzle_filaments(K3NozzleParseResult &nozzles, const CfsParseResult &boxes)
+{
+    if (!nozzles.ok || !boxes.ok)
+        return;
+    for (K3Nozzle &z : nozzles.nozzles) {
+        for (const CfsSlot &s : boxes.slots) {
+            if (s.box_id == z.box_id && s.slot_id == z.slot_id) {
+                z.filament_type = s.filament_type;
+                z.color_hex     = s.color_hex;
+                z.loaded        = s.loaded;
+                break;
+            }
+        }
+    }
+}
+
+inline std::string k3_nozzle_status_text(const K3NozzleParseResult &nozzles)
+{
+    if (!nozzles.ok)
+        return {};
+    std::string out = "K3 nozzles:";
+    for (const K3Nozzle &z : nozzles.nozzles) {
+        out += " Nozzle " + std::to_string(z.id);
+        if (z.diameter > 0.0) {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), " %.1f", z.diameter);
+            out += buf;
+        }
+        out += z.loaded ? " loaded" : " empty";
+        if (!z.filament_type.empty())
+            out += " " + z.filament_type;
+        if (!z.color_hex.empty())
+            out += " " + z.color_hex;
+        out += " " + std::to_string(z.temperature) + "C";
+        out += ";";
+    }
+    return out;
+}
+
+// K3 with no CFS: four spool holders. Type 1 is the direct rack CrealityPrint
+// hides as an "external" entry on F039; without a CFS those holders are the feed.
+// Accepts one box of four materials or four boxes of one material. Never CFS.
+inline CfsParseResult parse_k3_holder_response(const std::string &response)
+{
+    CfsParseResult out;
+    const CfsParseResult cfs = parse_cfs_response(response, true);
+    if (cfs.ok && cfs.box_count > 0) {
+        out.error = "CFS present";
+        return out;
+    }
+    if (response.empty() || response.size() > 1024 * 1024) {
+        out.error = "empty response";
+        return out;
+    }
+    nlohmann::json resp;
+    try {
+        resp = nlohmann::json::parse(response);
+    } catch (...) {
+        out.error = "JSON parse error";
+        return out;
+    }
+    nlohmann::json boxes = nlohmann::json::array();
+    try {
+        if (resp.contains("boxsInfo") && resp["boxsInfo"].is_object() && resp["boxsInfo"].contains("materialBoxs") &&
+            resp["boxsInfo"]["materialBoxs"].is_array())
+            boxes = resp["boxsInfo"]["materialBoxs"];
+        else if (resp.contains("result") && resp["result"].is_object() && resp["result"].contains("boxsInfo") &&
+                 resp["result"]["boxsInfo"].is_object() && resp["result"]["boxsInfo"].contains("materialBoxs") &&
+                 resp["result"]["boxsInfo"]["materialBoxs"].is_array())
+            boxes = resp["result"]["boxsInfo"]["materialBoxs"];
+        else {
+            out.error = "invalid schema (missing boxsInfo.materialBoxs)";
+            return out;
+        }
+    } catch (...) {
+        out.error = "invalid schema";
+        return out;
+    }
+
+    auto push_holder = [&](const nlohmann::json *mat, int box_id) {
+        if (out.slots.size() >= 4)
+            return;
+        CfsSlot h;
+        h.box_id   = box_id;
+        h.slot_id  = static_cast<int>(out.slots.size());
+        h.external = false;
+        h.variant  = "K3";
+        if (mat && mat->is_object()) {
+            h.vendor        = json_str(*mat, "vendor");
+            h.filament_type = json_str(*mat, "type");
+            h.brand_name    = json_str(*mat, "name");
+            h.color_hex     = colour_hex(json_str(*mat, "color"));
+            const int st    = json_int(*mat, "state", 0, 0, 16);
+            h.loaded        = st != 0 && !(h.vendor.empty() && h.filament_type.empty());
+            const int sid   = json_int(*mat, "id", h.slot_id, 0, 3);
+            h.slot_id       = sid;
+        }
+        out.slots.push_back(std::move(h));
+    };
+
+    int seen = 0;
+    for (const auto &box : boxes) {
+        if (!box.is_object() || seen >= 8)
+            continue;
+        ++seen;
+        if (json_int(box, "state", 0, 0, 16) != 1)
+            continue;
+        const int box_type = json_int(box, "type", 0, 0, 16);
+        if (box_type == 0)
+            continue;
+        const int box_id = json_int(box, "id", 0, 0, 64);
+        if (box.contains("materials") && box["materials"].is_array() && !box["materials"].empty()) {
+            for (const auto &mat : box["materials"]) {
+                if (!mat.is_object())
+                    continue;
+                push_holder(&mat, box_id);
+                if (out.slots.size() >= 4)
+                    break;
+            }
+        } else {
+            push_holder(nullptr, box_id);
+        }
+        if (out.slots.size() >= 4)
+            break;
+    }
+    while (out.slots.size() < 4) {
+        CfsSlot empty;
+        empty.slot_id = static_cast<int>(out.slots.size());
+        empty.variant = "K3";
+        out.slots.push_back(std::move(empty));
     }
     out.ok = true;
     return out;
