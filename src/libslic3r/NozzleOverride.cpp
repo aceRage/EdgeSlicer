@@ -430,6 +430,45 @@ std::vector<NozzleSizeMismatch> rack_nozzle_size_mismatches(const std::vector<do
     return out;
 }
 
+SendNozzleCheck check_send_nozzles(const std::vector<double> &sliced, const std::vector<std::vector<double>> &available,
+                                   const std::vector<size_t> &used_extruders, bool rack_printer, const std::vector<std::string> &slot_problems)
+{
+    SendNozzleCheck out;
+    if (used_extruders.empty())
+        return out; // the comparisons below read "none" as "every extruder"
+    if (rack_printer) {
+        out.sizes = rack_nozzle_size_mismatches(sliced, available, used_extruders);
+        out.slots = slot_problems;
+    } else {
+        std::vector<double> mounted;
+        for (const std::vector<double> &sizes : available)
+            mounted.push_back(sizes.empty() ? 0. : sizes.front());
+        out.sizes = nozzle_size_mismatches(sliced, mounted, used_extruders);
+    }
+    if (!out.sizes.empty() || !out.slots.empty())
+        out.level = rack_printer && available.size() > 1 ? SendNozzleCheck::Level::Refuse : SendNozzleCheck::Level::Warn;
+    return out;
+}
+
+std::string send_nozzle_sentence(const SendNozzleCheck &check, const std::string &printer_name, bool two_extruders)
+{
+    std::string out;
+    auto        add = [&out](std::string text) {
+        while (!text.empty() && (text.back() == '.' || text.back() == ' '))
+            text.pop_back();
+        out += (out.empty() ? "" : "; ") + text;
+    };
+    for (const NozzleSizeMismatch &m : check.sizes)
+        add("this job was sliced for a " + format_nozzle_diameter_word(m.sliced) + " mm nozzle" +
+            (two_extruders ? std::string(m.tool == 0 ? " on the left extruder" : " on the right extruder") : std::string()) + ", and " + printer_name +
+            (check.level == SendNozzleCheck::Level::Refuse ? std::string(" has no nozzle of that size") :
+                                                             " has " + format_nozzle_diameter_word(m.reported) + " mm") +
+            (two_extruders ? " there" : ""));
+    for (const std::string &slot : check.slots)
+        add(slot);
+    return out;
+}
+
 std::vector<std::vector<RackNozzle>> reported_rack_nozzles(const DualNozzleSync::PrinterState &state, size_t extruders)
 {
     // Per logical extruder: (order key, nozzle); the mounted nozzle sorts first, rack positions after it in their order.

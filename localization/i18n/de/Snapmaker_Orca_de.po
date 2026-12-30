@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -12165,6 +12165,12 @@ msgstr "Druckauftrag vorbereiten"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Fehlerhafte Daten in der Druckdatei. Bitte slicen Sie erneut"
 
+msgid "The job is not sent to these printers:"
+msgstr "Der Auftrag wird nicht an diese Drucker gesendet:"
+
+msgid "Do you want to continue?"
+msgstr "Möchten Sie fortfahren?"
+
 msgid "There is no device available to send printing."
 msgstr "Es ist kein Gerät verfügbar, um den Druck zu senden."
 
@@ -18676,9 +18682,6 @@ msgstr "Gekrümmte Oberseiten bei einem ungeprüften Druckkopf"
 msgid "I understand the risk, continue"
 msgstr "Ich verstehe das Risiko, fortfahren"
 
-msgid "Do you want to continue?"
-msgstr "Möchten Sie fortfahren?"
-
 msgid "Confirm slicing"
 msgstr "Slicen bestätigen"
 
@@ -21222,34 +21225,6 @@ msgstr ""
 "Es gibt einige unbekannte Filamente in den AMS-Zuordnungen. Bitte prüfen "
 "Sie, ob es sich um die erforderlichen Filamente handelt. Wenn diese in "
 "Ordnung sind, klicken Sie auf \"Bestätigen\", um den Druck zu starten."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Dieser Auftrag wurde für Düsengrößen geslict, die der Drucker an diesem "
-"Extruder nicht hat: %s. Ändern Sie die Düsengrößen in der Seitenleiste "
-"„Vorbereiten“ (oder synchronisieren Sie sie vom Drucker) und slicen Sie "
-"erneut."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "Düse im Preset: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "Düse gemerkt: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Ihr Düsendurchmesser in der gesliceten Datei stimmt nicht mit der gemerkten "
-"Düse überein. Wenn Sie Ihre Düse kürzlich gewechselt haben, gehen Sie zu "
-"Gerät > Drucker-Teile, um die Einstellungen zu ändern."
 
 #, c-format
 msgid ""
@@ -44855,6 +44830,10 @@ msgstr "Großer Verkehr"
 msgid "nozzle in preset: %s %s"
 msgstr "Düse im Profil: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "Düse gemerkt: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50950,6 +50929,30 @@ msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr ""
 "Der Extruder „%s“ hat keine nutzbare Düse mit dem Durchmesser dieses "
 "Projekts."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Dieser Auftrag wurde für Düsengrößen geslict, die der Drucker an diesem "
+"Extruder nicht hat: %s. Ändern Sie die Düsengrößen in der Seitenleiste "
+"„Vorbereiten“ (oder synchronisieren Sie sie vom Drucker) und slicen Sie "
+"erneut."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Ihr Düsendurchmesser in der gesliceten Datei stimmt nicht mit der gemerkten "
+"Düse überein. Wenn Sie Ihre Düse kürzlich gewechselt haben, gehen Sie zu "
+"Gerät > Drucker-Teile, um die Einstellungen zu ändern."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "Düse im Preset: %.1f %s"
 
 #, boost-format
 msgid ""

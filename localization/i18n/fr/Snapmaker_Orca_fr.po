@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -12142,6 +12142,12 @@ msgstr ""
 "Données de fichier d'impression anormales. Veuillez découper le fichier à "
 "nouveau"
 
+msgid "The job is not sent to these printers:"
+msgstr "La tâche n’est pas envoyée à ces imprimantes :"
+
+msgid "Do you want to continue?"
+msgstr "Voulez-vous continuer?"
+
 msgid "There is no device available to send printing."
 msgstr "Il n’y a pas de périphérique disponible pour envoyer l’impression."
 
@@ -18640,9 +18646,6 @@ msgstr "Couches supérieures courbes sur une tête d’impression non vérifiée
 msgid "I understand the risk, continue"
 msgstr "Je comprends le risque, continuer"
 
-msgid "Do you want to continue?"
-msgstr "Voulez-vous continuer?"
-
 msgid "Confirm slicing"
 msgstr "Confirmer la découpe"
 
@@ -21210,33 +21213,6 @@ msgstr ""
 "Il y a quelques filaments inconnus dans les association avec l'AMS. Veuillez "
 "vérifier s'il s'agit des filaments nécessaires. S'ils sont corrects, cliquez "
 "sur \"Confirmer\" pour lancer l'impression."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Ce travail a été découpé pour des tailles de buse que l’imprimante n’a pas "
-"sur cet extrudeur : %s. Modifiez les tailles de buse dans la barre latérale "
-"de Préparer (ou synchronisez-les depuis l’imprimante) et découpez à nouveau."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "buse dans le préréglage : %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "buse mémorisée : %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Le diamètre de votre buse dans le fichier découpé ne correspond pas à la "
-"buse mémorisée. Si vous avez changé de buse récemment, veuillez aller dans "
-"Appareil > Pièces de l’imprimante pour modifier les paramètres."
 
 #, c-format
 msgid ""
@@ -45049,6 +45025,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "buse dans le préréglage : %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "buse mémorisée : %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -51172,6 +51152,29 @@ msgstr "Filament %d : l’emplacement %s n’est plus chargé."
 #, c-format
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr "L’extrudeur %s n’a aucune buse utilisable au diamètre de ce projet."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Ce travail a été découpé pour des tailles de buse que l’imprimante n’a pas "
+"sur cet extrudeur : %s. Modifiez les tailles de buse dans la barre latérale "
+"de Préparer (ou synchronisez-les depuis l’imprimante) et découpez à nouveau."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Le diamètre de votre buse dans le fichier découpé ne correspond pas à la "
+"buse mémorisée. Si vous avez changé de buse récemment, veuillez aller dans "
+"Appareil > Pièces de l’imprimante pour modifier les paramètres."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "buse dans le préréglage : %.1f %s"
 
 #, boost-format
 msgid ""

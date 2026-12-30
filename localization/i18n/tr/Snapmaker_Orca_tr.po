@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -11856,6 +11856,12 @@ msgstr "Yazdırma için hazırlanıyor"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Anormal yazdırma dosyası verileri. Lütfen tekrar dilimleyin"
 
+msgid "The job is not sent to these printers:"
+msgstr "İş bu yazıcılara gönderilmez:"
+
+msgid "Do you want to continue?"
+msgstr "Devam etmek istiyor musun?"
+
 msgid "There is no device available to send printing."
 msgstr "Baskı göndermek için kullanılabilir bir cihaz yok."
 
@@ -18184,9 +18190,6 @@ msgstr "Doğrulanmamış bir baskı kafasında kavisli üst katmanlar"
 msgid "I understand the risk, continue"
 msgstr "Riski anlıyorum, devam et"
 
-msgid "Do you want to continue?"
-msgstr "Devam etmek istiyor musun?"
-
 msgid "Confirm slicing"
 msgstr "Dilimlemeyi onayla"
 
@@ -20669,33 +20672,6 @@ msgstr ""
 "AMS eşlemelerinde bazı bilinmeyen filamentler var. Lütfen bunların gerekli "
 "filamentler olup olmadığını kontrol edin. Sorun yoksa, yazdırmayı başlatmak "
 "için \"Onayla\"ya basın."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
-"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
-"yazıcıdan senkronize edin) ve yeniden dilimleyin."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "ön ayardaki nozul: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "hafızaya alınan nozul: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
-"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
-"lütfen Cihaz > Yazıcı Parçaları’na gidin."
 
 #, c-format
 msgid ""
@@ -43562,6 +43538,10 @@ msgstr "Yoğun trafik"
 msgid "nozzle in preset: %s %s"
 msgstr "önceden ayarlanmış nozul: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "hafızaya alınan nozul: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49443,6 +49423,29 @@ msgstr "Filament %d: %s yuvası artık yüklü değil."
 #, c-format
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
+"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
+"yazıcıdan senkronize edin) ve yeniden dilimleyin."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
+"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
+"lütfen Cihaz > Yazıcı Parçaları’na gidin."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "ön ayardaki nozul: %.1f %s"
 
 #, boost-format
 msgid ""

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -11800,6 +11800,12 @@ msgstr "Příprava tiskové úlohy"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Abnormální data tiskového souboru. Prosím znovu slicovat"
 
+msgid "The job is not sent to these printers:"
+msgstr "Úloha se neodešle na tyto tiskárny:"
+
+msgid "Do you want to continue?"
+msgstr "Chcete pokračovat?"
+
 msgid "There is no device available to send printing."
 msgstr "Není k dispozici žádné zařízení pro odeslání tisku."
 
@@ -18132,9 +18138,6 @@ msgstr "Zakřivené horní vrstvy na neověřené tiskové hlavě"
 msgid "I understand the risk, continue"
 msgstr "Rozumím riziku, pokračovat"
 
-msgid "Do you want to continue?"
-msgstr "Chcete pokračovat?"
-
 msgid "Confirm slicing"
 msgstr "Potvrdit slicování"
 
@@ -20607,32 +20610,6 @@ msgstr ""
 "V mapování AMS jsou nějaké neznámé filamenty. Zkontrolujte prosím, zda jsou "
 "to požadované filamenty. Pokud jsou v pořádku, stiskněte \"Potvrdit\" pro "
 "zahájení tisku."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Tato úloha byla slicována pro velikosti trysek, které tiskárna na daném "
-"extruderu nemá: %s. Změňte velikosti trysek v postranním panelu karty "
-"Připravit (nebo je synchronizujte z tiskárny) a slicujte znovu."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "tryska v předvolbě: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "zapamatovaná tryska: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Průměr trysky ve slicovaném souboru neodpovídá zapamatované trysce. Pokud "
-"jste trysku nedávno vyměnili, změňte nastavení v Zařízení > Části tiskárny."
 
 #, c-format
 msgid ""
@@ -43208,6 +43185,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "tryska v předvolbě: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "zapamatovaná tryska: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49094,6 +49075,28 @@ msgstr "Filament %d: ve slotu %s už není nic zavedeno."
 #, c-format
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr "Extruder %s nemá žádnou použitelnou trysku s průměrem tohoto projektu."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Tato úloha byla slicována pro velikosti trysek, které tiskárna na daném "
+"extruderu nemá: %s. Změňte velikosti trysek v postranním panelu karty "
+"Připravit (nebo je synchronizujte z tiskárny) a slicujte znovu."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Průměr trysky ve slicovaném souboru neodpovídá zapamatované trysce. Pokud "
+"jste trysku nedávno vyměnili, změňte nastavení v Zařízení > Části tiskárny."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "tryska v předvolbě: %.1f %s"
 
 #, boost-format
 msgid ""

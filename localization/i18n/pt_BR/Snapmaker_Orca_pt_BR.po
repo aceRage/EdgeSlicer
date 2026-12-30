@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -11973,6 +11973,12 @@ msgstr "Preparando trabalho de impressão"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Dados de arquivo de impressão anormais. Por favor, fatie novamente"
 
+msgid "The job is not sent to these printers:"
+msgstr "O trabalho não é enviado para estas impressoras:"
+
+msgid "Do you want to continue?"
+msgstr "Você deseja continuar?"
+
 msgid "There is no device available to send printing."
 msgstr "Não há nenhum dispositivo disponível para enviar impressão."
 
@@ -18391,9 +18397,6 @@ msgstr "Camadas superiores curvas em um cabeçote não verificado"
 msgid "I understand the risk, continue"
 msgstr "Entendo o risco, continuar"
 
-msgid "Do you want to continue?"
-msgstr "Você deseja continuar?"
-
 msgid "Confirm slicing"
 msgstr "Confirmar fatiamento"
 
@@ -20906,33 +20909,6 @@ msgstr ""
 "Há alguns filamentos desconhecidos nos mapeamentos AMS. Por favor, verifique "
 "se eles são os filamentos necessários. Se estiverem corretos, pressione "
 "\"Confirmar\" para iniciar a impressão."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Este trabalho foi fatiado para tamanhos de bico que a impressora não tem "
-"nessa extrusora: %s. Mude os tamanhos de bico na barra lateral de Preparar "
-"(ou sincronize-os da impressora) e fatie novamente."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "bico na predefinição: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "bico memorizado: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Seu diâmetro de bico no arquivo fatiado não é consistente com o bico "
-"memorizado. Se você mudou seu bico recentemente, vá para Dispositivo > "
-"Partes da impressora para alterar as configurações."
 
 #, c-format
 msgid ""
@@ -44292,6 +44268,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "bico na predefinição: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "bico memorizado: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50296,6 +50276,29 @@ msgstr "Filamento %d: o slot %s não está mais carregado."
 #, c-format
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr "A extrusora %s não tem bico utilizável com o diâmetro deste projeto."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Este trabalho foi fatiado para tamanhos de bico que a impressora não tem "
+"nessa extrusora: %s. Mude os tamanhos de bico na barra lateral de Preparar "
+"(ou sincronize-os da impressora) e fatie novamente."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Seu diâmetro de bico no arquivo fatiado não é consistente com o bico "
+"memorizado. Se você mudou seu bico recentemente, vá para Dispositivo > "
+"Partes da impressora para alterar as configurações."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "bico na predefinição: %.1f %s"
 
 #, boost-format
 msgid ""

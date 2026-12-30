@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -11979,6 +11979,12 @@ msgstr "Подготовка задания на печать"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Неправильные данные файла печати. Пожалуйста, нарежьте ещё раз."
 
+msgid "The job is not sent to these printers:"
+msgstr "Задание не отправляется на эти принтеры:"
+
+msgid "Do you want to continue?"
+msgstr "Хотите продолжить?"
+
 msgid "There is no device available to send printing."
 msgstr "Отсутствует устройство для отправки на печать."
 
@@ -18387,9 +18393,6 @@ msgstr "Изогнутые верхние слои на непроверенно
 msgid "I understand the risk, continue"
 msgstr "Я понимаю риск, продолжить"
 
-msgid "Do you want to continue?"
-msgstr "Хотите продолжить?"
-
 msgid "Confirm slicing"
 msgstr "Подтверждение нарезки"
 
@@ -20919,33 +20922,6 @@ msgstr ""
 "В АСПП установлены неизвестные пластиковые нити. Убедитесь, что стоят именно "
 "те, что вам нужны. Если всё в порядке, нажмите «Подтвердить», чтобы начать "
 "печать."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Это задание нарезано для размеров сопел, которых у принтера нет на этом "
-"экструдере: %s. Измените размеры сопел на боковой панели «Подготовки» (или "
-"синхронизируйте их с принтером) и нарежьте заново."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "сопло в профиле: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "сопло сохранённое: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Диаметр сопла в нарезанном файле не соответствует сохранённому. Если вы "
-"недавно меняли сопло, перейдите на вкладку Принтер > Части принтера, чтобы "
-"изменить настройки."
 
 #, c-format
 msgid ""
@@ -44244,6 +44220,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "сопло в профиле: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "сопло сохранённое: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50237,6 +50217,29 @@ msgstr "Пруток %d: слот %s больше не загружен."
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr ""
 "У экструдера %s нет подходящего сопла того диаметра, что задан в проекте."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Это задание нарезано для размеров сопел, которых у принтера нет на этом "
+"экструдере: %s. Измените размеры сопел на боковой панели «Подготовки» (или "
+"синхронизируйте их с принтером) и нарежьте заново."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Диаметр сопла в нарезанном файле не соответствует сохранённому. Если вы "
+"недавно меняли сопло, перейдите на вкладку Принтер > Части принтера, чтобы "
+"изменить настройки."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "сопло в профиле: %.1f %s"
 
 #, boost-format
 msgid ""

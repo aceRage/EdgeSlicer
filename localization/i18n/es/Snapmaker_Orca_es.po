@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -12078,6 +12078,12 @@ msgstr "Preparando el trabajo de impresión"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Datos anormales del archivo de impresión. Por favor, lamine de nuevo"
 
+msgid "The job is not sent to these printers:"
+msgstr "El trabajo no se envía a estas impresoras:"
+
+msgid "Do you want to continue?"
+msgstr "¿Quieres continuar?"
+
 msgid "There is no device available to send printing."
 msgstr "No hay ningún dispositivo disponible para enviar impresiones."
 
@@ -18535,9 +18541,6 @@ msgstr "Capas superiores curvas en un cabezal de impresión no verificado"
 msgid "I understand the risk, continue"
 msgstr "Entiendo el riesgo, continuar"
 
-msgid "Do you want to continue?"
-msgstr "¿Quieres continuar?"
-
 msgid "Confirm slicing"
 msgstr "Confirmar laminado"
 
@@ -21075,33 +21078,6 @@ msgstr ""
 "Hay algunos filamentos desconocidos en los mapeados AMS. Por favor, "
 "compruebe si son los filamentos requeridos. Si lo son, presione \"Confirmar"
 "\" para empezar a imprimir."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Este trabajo se laminó para tamaños de boquilla que la impresora no tiene en "
-"ese extrusor: %s. Cambie los tamaños de boquilla en la barra lateral de "
-"Preparar (o sincronícelos desde la impresora) y vuelva a laminar."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "boquilla en el perfil: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "boquilla memorizada: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"El diámetro de la boquilla en el archivo laminado no coincide con la "
-"boquilla guardada. Si ha cambiado la boquilla últimamente, vaya a "
-"Dispositivo > Piezas de la impresora para cambiar la configuración."
 
 #, c-format
 msgid ""
@@ -44667,6 +44643,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "Boquilla en perfil: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "boquilla memorizada: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50737,6 +50717,29 @@ msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr ""
 "El extrusor %s no tiene ninguna boquilla utilizable del diámetro de este "
 "proyecto."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Este trabajo se laminó para tamaños de boquilla que la impresora no tiene en "
+"ese extrusor: %s. Cambie los tamaños de boquilla en la barra lateral de "
+"Preparar (o sincronícelos desde la impresora) y vuelva a laminar."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"El diámetro de la boquilla en el archivo laminado no coincide con la "
+"boquilla guardada. Si ha cambiado la boquilla últimamente, vaya a "
+"Dispositivo > Piezas de la impresora para cambiar la configuración."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "boquilla en el perfil: %.1f %s"
 
 #, boost-format
 msgid ""

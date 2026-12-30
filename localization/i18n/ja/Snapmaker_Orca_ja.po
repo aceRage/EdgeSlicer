@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -11670,6 +11670,12 @@ msgstr "造形タスクを準備"
 msgid "Abnormal print file data. Please slice again"
 msgstr "ファイルに異常があります、もう一度スライスしてください"
 
+msgid "The job is not sent to these printers:"
+msgstr "次のプリンターにはジョブを送信しません："
+
+msgid "Do you want to continue?"
+msgstr "続行しますか？"
+
 msgid "There is no device available to send printing."
 msgstr "造形を送信できるデバイスがありません。"
 
@@ -17900,9 +17906,6 @@ msgstr "未確認のプリントヘッドでの曲面トップ"
 msgid "I understand the risk, continue"
 msgstr "リスクを理解して続行"
 
-msgid "Do you want to continue?"
-msgstr "続行しますか？"
-
 msgid "Confirm slicing"
 msgstr "スライスの確認"
 
@@ -20324,32 +20327,6 @@ msgid ""
 msgstr ""
 "不明なフィラメントがあります、造形に必要かどうかご確認ください。引き続き造形"
 "する場合は、「確認」を押してください。"
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"このタスクは、プリンターのそのエクストルーダーにないノズルサイズでスライスさ"
-"れています: %s。準備のサイドバーでノズルサイズを変更（またはプリンターから同"
-"期）して、もう一度スライスしてください。"
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "プリセットのノズル: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "記憶されたノズル: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"スライスファイルのノズル直径が、記憶されたノズルと一致しません。最近ノズルを"
-"交換した場合は、デバイス > プリンターパーツ で設定を変更してください。"
 
 #, c-format
 msgid ""
@@ -42471,6 +42448,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "プリセットのノズル: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "記憶されたノズル: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -48269,6 +48250,28 @@ msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr ""
 "%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありませ"
 "ん。"
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"このタスクは、プリンターのそのエクストルーダーにないノズルサイズでスライスさ"
+"れています: %s。準備のサイドバーでノズルサイズを変更（またはプリンターから同"
+"期）して、もう一度スライスしてください。"
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"スライスファイルのノズル直径が、記憶されたノズルと一致しません。最近ノズルを"
+"交換した場合は、デバイス > プリンターパーツ で設定を変更してください。"
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "プリセットのノズル: %.1f %s"
 
 #, boost-format
 msgid ""

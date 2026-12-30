@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -12057,6 +12057,12 @@ msgstr "Print opdracht voorbereiden"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Abnormale printbestand. Slice opnieuw"
 
+msgid "The job is not sent to these printers:"
+msgstr "De taak wordt niet naar deze printers verzonden:"
+
+msgid "Do you want to continue?"
+msgstr "Wilt u doorgaan?"
+
 msgid "There is no device available to send printing."
 msgstr "Er is geen apparaat beschikbaar om de print naartoe te sturen."
 
@@ -18511,9 +18517,6 @@ msgstr "Gebogen bovenkanten met een niet-geverifieerde printkop"
 msgid "I understand the risk, continue"
 msgstr "Ik begrijp het risico, doorgaan"
 
-msgid "Do you want to continue?"
-msgstr "Wilt u doorgaan?"
-
 msgid "Confirm slicing"
 msgstr "Slicen bevestigen"
 
@@ -21065,33 +21068,6 @@ msgstr ""
 "Er zijn enkele onbekende filamenten in de AMS mappings. Controleer of het de "
 "vereiste filamenten zijn. Als ze in orde zijn, klikt u op \"Bevestigen\" om "
 "het afdrukken te starten."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Deze opdracht is gesliced voor mondstukmaten die de printer niet op die "
-"extruder heeft: %s. Wijzig de mondstukmaten in de zijbalk van Voorbereiden "
-"(of synchroniseer ze vanaf de printer) en slice opnieuw."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "mondstuk in voorinstelling: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "mondstuk onthouden: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"De dieameter van het mondstuk in het bestand komt niet overeen met het "
-"opgeslagen mondstuk. Als u uw mondstuk onlangs hebt gewijzigd, ga dan naar "
-"Apparaat > Printeronderdelen om de instellingen te wijzigen."
 
 #, c-format
 msgid ""
@@ -44487,6 +44463,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "mondstuk in voorinstelling: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "mondstuk onthouden: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50527,6 +50507,29 @@ msgstr "Filament %d: slot %s is niet meer geladen."
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr ""
 "De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit project."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Deze opdracht is gesliced voor mondstukmaten die de printer niet op die "
+"extruder heeft: %s. Wijzig de mondstukmaten in de zijbalk van Voorbereiden "
+"(of synchroniseer ze vanaf de printer) en slice opnieuw."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"De dieameter van het mondstuk in het bestand komt niet overeen met het "
+"opgeslagen mondstuk. Als u uw mondstuk onlangs hebt gewijzigd, ga dan naar "
+"Apparaat > Printeronderdelen om de instellingen te wijzigen."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "mondstuk in voorinstelling: %.1f %s"
 
 #, boost-format
 msgid ""

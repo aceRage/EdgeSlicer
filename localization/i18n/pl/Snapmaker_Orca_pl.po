@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -11961,6 +11961,12 @@ msgstr "Przygotowywanie zadania do druku"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Nieprawidłowe dane pliku druku. Proszę ponownie przetnij"
 
+msgid "The job is not sent to these printers:"
+msgstr "Zadanie nie zostanie wysłane do tych drukarek:"
+
+msgid "Do you want to continue?"
+msgstr "Czy kontynuować?"
+
 msgid "There is no device available to send printing."
 msgstr "Brak dostępnego urządzenia lub nie zostało wybrane."
 
@@ -18337,9 +18343,6 @@ msgstr "Zakrzywione górne warstwy na niezweryfikowanej głowicy"
 msgid "I understand the risk, continue"
 msgstr "Rozumiem ryzyko, kontynuuj"
 
-msgid "Do you want to continue?"
-msgstr "Czy kontynuować?"
-
 msgid "Confirm slicing"
 msgstr "Potwierdź cięcie"
 
@@ -20837,33 +20840,6 @@ msgstr ""
 "W mapowaniu AMS znajdują się nieznane filamenty. Proszę sprawdzić, czy są to "
 "wymagane filamenty. Jeśli wszystko jest w porządku, naciśnij „Potwierdź”, "
 "aby rozpocząć drukowanie."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"To zadanie pocięto dla rozmiarów dysz, których drukarka nie ma w tym "
-"ekstruderze: %s. Zmień rozmiary dysz na pasku bocznym w „Przygotowanie” (lub "
-"zsynchronizuj je z drukarki) i potnij ponownie."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "dysza w profilu: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "zapamiętana dysza: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Średnica dyszy w przetworzonym pliku nie jest zgodna z średnicą dyszy w "
-"ustawieniach. Jeśli ostatnio zmieniłeś dyszę, przejdź do opcji Urządzenie > "
-"Typ dyszy, aby zmienić to ustawienie."
 
 #, c-format
 msgid ""
@@ -44046,6 +44022,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "dysza w profilu: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "zapamiętana dysza: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50024,6 +50004,29 @@ msgstr "Filament %d: slot %s nie jest już załadowany."
 #, c-format
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr "Ekstruder (%s) nie ma użytecznej dyszy o średnicy z tego projektu."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"To zadanie pocięto dla rozmiarów dysz, których drukarka nie ma w tym "
+"ekstruderze: %s. Zmień rozmiary dysz na pasku bocznym w „Przygotowanie” (lub "
+"zsynchronizuj je z drukarki) i potnij ponownie."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Średnica dyszy w przetworzonym pliku nie jest zgodna z średnicą dyszy w "
+"ustawieniach. Jeśli ostatnio zmieniłeś dyszę, przejdź do opcji Urządzenie > "
+"Typ dyszy, aby zmienić to ustawienie."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "dysza w profilu: %.1f %s"
 
 #, boost-format
 msgid ""

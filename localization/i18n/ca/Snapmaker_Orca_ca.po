@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -12053,6 +12053,12 @@ msgstr "Preparant el treball d'impressió"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Dades anormals del fitxer d'impressió. Si us plau, torneu a laminar"
 
+msgid "The job is not sent to these printers:"
+msgstr "El treball no s'envia a aquestes impressores:"
+
+msgid "Do you want to continue?"
+msgstr "Voleu continuar?"
+
 msgid "There is no device available to send printing."
 msgstr "No hi ha cap dispositiu disponible per enviar la impressió."
 
@@ -18485,9 +18491,6 @@ msgstr "Capes superiors corbes en un capçal d'impressió no verificat"
 msgid "I understand the risk, continue"
 msgstr "Entenc el risc, continuar"
 
-msgid "Do you want to continue?"
-msgstr "Voleu continuar?"
-
 msgid "Confirm slicing"
 msgstr "Confirmeu el laminat"
 
@@ -21026,33 +21029,6 @@ msgstr ""
 "Hi ha alguns filaments desconeguts en els mapejats AMS. Comproveu si són els "
 "filaments requerits. Si estan bé, premeu \"Confirmar\" per començar a "
 "imprimir."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Aquest treball s'ha laminat per a mides de broquet que la impressora no té "
-"en aquell extrusor: %s. Canvieu les mides de broquet a la barra lateral de "
-"Preparació (o sincronitzeu-les des de la impressora) i torneu a laminar."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "broquet al perfil: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "broquet memoritzat: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"El diàmetre del broquet del perfil no és coherent amb el diàmetre del "
-"broquet memoritzat. Si heu canviat el broquet darrerament, aneu a Dispositiu "
-"> Parts de la impressora per canviar la configuració."
 
 #, c-format
 msgid ""
@@ -44544,6 +44520,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "broquet del perfil: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "broquet memoritzat: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50574,6 +50554,29 @@ msgstr "Filament %d: la ranura %s ja no està carregada."
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr ""
 "L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest projecte."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Aquest treball s'ha laminat per a mides de broquet que la impressora no té "
+"en aquell extrusor: %s. Canvieu les mides de broquet a la barra lateral de "
+"Preparació (o sincronitzeu-les des de la impressora) i torneu a laminar."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"El diàmetre del broquet del perfil no és coherent amb el diàmetre del "
+"broquet memoritzat. Si heu canviat el broquet darrerament, aneu a Dispositiu "
+"> Parts de la impressora per canviar la configuració."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "broquet al perfil: %.1f %s"
 
 #, boost-format
 msgid ""

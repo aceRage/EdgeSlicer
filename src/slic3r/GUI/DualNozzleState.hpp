@@ -5,6 +5,7 @@
 // synced printer state in the project config.
 
 #include "libslic3r/BambuDualNozzleSync.hpp"
+#include "libslic3r/NozzleOverride.hpp" // SendNozzleCheck
 
 #include <wx/event.h>
 #include <wx/timer.h>
@@ -41,6 +42,15 @@ DualNozzleSync::PrinterState printer_state(MachineObject *obj);
 DualNozzleSync::PrinterState nozzle_report_state(MachineObject *obj);
 // The nozzles obj reports, appended to s (no app needed; the part of nozzle_report_state() tests can run headless).
 void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj);
+
+// Per logical extruder (of `extruders`) the nozzle sizes obj reports, the mounted one first, on a printer with a nozzle rack
+// the rack's too; empty where it reported none. `physical_extruder_map`: the job's. No app needed.
+std::vector<std::vector<double>> reported_nozzle_sizes(const MachineObject *obj, const std::vector<int> &physical_extruder_map, size_t extruders);
+// The nozzle sizes the sliced plate prints with against those (check_send_nozzles()), rack slots included: what the send
+// dialog, "send to several printers" and a phone or hub send of a plate all ask. The plate need not be the current one.
+SendNozzleCheck check_send_nozzles(const MachineObject *obj, PartPlate *plate);
+// The finding in the words of the send dialogs, translated; empty when the level is Ok. `rack_printer`: obj has a nozzle rack.
+std::vector<wxString> send_nozzle_texts(const SendNozzleCheck &check, bool rack_printer);
 
 // Filaments printed on the plate, with the project's colours and filament types.
 std::vector<DualNozzleSync::ProjectFilament> plate_filaments(PartPlate *plate);

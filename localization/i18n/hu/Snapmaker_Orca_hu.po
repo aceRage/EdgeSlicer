@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -11967,6 +11967,12 @@ msgstr "Nyomtatási feladat előkészítése"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Rendellenes nyomtatási fájladatok. Kérjük, szeleteld újra"
 
+msgid "The job is not sent to these printers:"
+msgstr "A feladat nem kerül elküldésre ezekre a nyomtatókra:"
+
+msgid "Do you want to continue?"
+msgstr "Szeretnéd folytatni?"
+
 msgid "There is no device available to send printing."
 msgstr "Nincs elérhető eszköz a nyomtatás elküldéséhez."
 
@@ -18342,9 +18348,6 @@ msgstr "Ívelt tetőrétegek nem ellenőrzött nyomtatófejen"
 msgid "I understand the risk, continue"
 msgstr "Megértettem a kockázatot, folytatás"
 
-msgid "Do you want to continue?"
-msgstr "Szeretnéd folytatni?"
-
 msgid "Confirm slicing"
 msgstr "Szeletelés megerősítése"
 
@@ -20854,33 +20857,6 @@ msgstr ""
 "Van néhány ismeretlen filament az AMS kiosztásban. Győződj meg róla, hogy "
 "ezek a szükséges filamentek. Ha igen, kattints a „Megerősítés” gombra a "
 "nyomtatás megkezdéséhez."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Ezt a feladatot olyan fúvókaméretekhez szeletelték, amelyek a nyomtató adott "
-"extruderén nincsenek meg: %s. Módosítsd a fúvókaméreteket az Előkészítés "
-"oldalsávban (vagy szinkronizáld őket a nyomtatóról), majd szeletelj újra."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "fúvóka a beállításban: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "eltárolt fúvóka: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"A szeletelt fájlban lévő fúvókaátmérő nem egyezik a megjegyzett fúvókával. "
-"Ha nemrég cserélted a fúvókát, lépj a Nyomtató > Printer Parts menüpontba a "
-"beállítások módosításához."
 
 #, c-format
 msgid ""
@@ -44004,6 +43980,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "fúvóka a beállításban: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "eltárolt fúvóka: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50007,6 +49987,29 @@ msgstr "%d. filament: a(z) %s férőhely már nincs befűzve."
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr ""
 "A(z) %s extruderen nincs a projekt átmérőjének megfelelő használható fúvóka."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Ezt a feladatot olyan fúvókaméretekhez szeletelték, amelyek a nyomtató adott "
+"extruderén nincsenek meg: %s. Módosítsd a fúvókaméreteket az Előkészítés "
+"oldalsávban (vagy szinkronizáld őket a nyomtatóról), majd szeletelj újra."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"A szeletelt fájlban lévő fúvókaátmérő nem egyezik a megjegyzett fúvókával. "
+"Ha nemrég cserélted a fúvókát, lépj a Nyomtató > Printer Parts menüpontba a "
+"beállítások módosításához."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "fúvóka a beállításban: %.1f %s"
 
 #, boost-format
 msgid ""

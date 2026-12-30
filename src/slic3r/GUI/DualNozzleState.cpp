@@ -1,5 +1,6 @@
 #include "DualNozzleState.hpp"
 
+#include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "PartPlate.hpp"
 #include "DeviceManager.hpp"
@@ -10,6 +11,7 @@
 #include "libslic3r/LocalesUtils.hpp"
 #include "MainFrame.hpp"
 #include "NotificationManager.hpp"
+#include "NozzleInfo.hpp"
 #include "Plater.hpp"
 #include "RemoteAccess.hpp"
 #include "libslic3r/BambuExtruderMap.hpp"
@@ -18,6 +20,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/ToolSlots.hpp"
 
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
@@ -176,6 +179,95 @@ DualNozzleSync::PrinterState printer_state(MachineObject *obj)
 
     add_reported_nozzles(s, obj);
     return s;
+}
+
+std::vector<std::vector<double>> reported_nozzle_sizes(const MachineObject *obj, const std::vector<int> &physical_extruder_map, size_t extruders)
+{
+    std::vector<std::vector<double>> out(extruders);
+    if (obj == nullptr || extruders == 0)
+        return out;
+    DualNozzleSync::PrinterState state;
+    state.physical_extruder_map = physical_extruder_map;
+    add_reported_nozzles(state, obj);
+    out = reported_available_nozzle_sizes(state, extruders);
+    const std::vector<Extder> &extders = obj->m_extder_data.extders;
+    if (obj->has_nozzle_rack() || extders.empty() || extders.front().current_nozzle_type == ntUndefine)
+        return out;
+    // Without a rack: the nozzle each extruder has now. Orca #12814: on a two-extruder printer each its own, not always the first.
+    for (size_t e = 0; e < extruders; ++e) {
+        const Extder *used = &extders.front();
+        if (extders.size() > 1 && extruders > 1) {
+            const int physical = BambuExtruderMap::logical_to_physical(physical_extruder_map, int(e));
+            for (const Extder &x : extders)
+                if (x.id == physical)
+                    used = &x;
+        }
+        if (NozzleInfo::diameter_known(used->current_nozzle_diameter))
+            out[e] = { double(used->current_nozzle_diameter) };
+    }
+    return out;
+}
+
+SendNozzleCheck check_send_nozzles(const MachineObject *obj, PartPlate *plate)
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (obj == nullptr || plate == nullptr || bundle == nullptr)
+        return {};
+    // The sizes the job was sliced for are the project's, not the printer preset's.
+    std::vector<double>    sliced = bundle->effective_nozzle_diameters();
+    const std::vector<int> used   = plate->get_used_extruders();
+    // What the plate's G-code was made with (ToolOrdering writes the grouping into the plate's Print); the project's map is only
+    // the fallback, for a slice that came with the project.
+    std::vector<int> map;
+    if (sliced.size() == 2) {
+        if (const Print *print = plate->fff_print())
+            map = print->config().filament_map.values;
+        if (map.size() < bundle->filament_presets.size())
+            map = project_filament_map();
+    }
+    const auto                     sizes = reported_nozzle_sizes(obj, preset_physical_extruder_map(), sliced.size());
+    const bool                     rack  = obj->has_nozzle_rack();
+    const std::vector<size_t>      tools = extruders_of_used_filaments(used, map, sliced.size());
+    std::vector<std::string>       slot_problems;
+    if (rack) {
+        DynamicPrintConfig full = bundle->full_config_for_filament_map(map);
+        if (!map.empty()) // read as it was sliced, also with one or two filaments
+            full.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+        std::vector<unsigned int> filaments;
+        for (int f : used)
+            if (f >= 1)
+                filaments.push_back(unsigned(f - 1));
+        const std::vector<RackSlotUse> uses = rack_slots_in_use(full, filaments);
+        if (!uses.empty()) {
+            slot_problems = rack_slot_send_problems(full, uses, sizes);
+            if (sliced.size() == 1)
+                sliced.clear(); // one extruder (H3C): the slots say which size each filament prints with
+        }
+    }
+    const SendNozzleCheck check = Slic3r::check_send_nozzles(sliced, sizes, tools, rack, slot_problems);
+    if (check.level != SendNozzleCheck::Level::Ok)
+        BOOST_LOG_TRIVIAL(warning) << "send: nozzle sizes " << (check.level == SendNozzleCheck::Level::Refuse ? "refused" : "differ") << ": "
+                                   << describe_nozzle_size_mismatches(check.sizes) << (check.slots.empty() ? "" : ", rack slots");
+    return check;
+}
+
+std::vector<wxString> send_nozzle_texts(const SendNozzleCheck &check, bool rack_printer)
+{
+    std::vector<wxString> out;
+    if (!check.sizes.empty() && rack_printer) {
+        out.push_back(wxString::Format(_L("This job was sliced for nozzle sizes the printer does not have on that extruder: %s. "
+                                          "Change the nozzle sizes in the Prepare sidebar (or sync them from the printer) and slice again."),
+                                       from_u8(describe_nozzle_size_mismatches(check.sizes))));
+    } else if (!check.sizes.empty()) {
+        wxString text = _L("Your nozzle diameter in sliced file is not consistent with memorized nozzle. If you changed your nozzle lately, please go to Device > Printer Parts to change settings.");
+        for (const NozzleSizeMismatch &m : check.sizes)
+            text += "\n    " + wxString::Format(_L("nozzle in preset: %.1f %s"), m.sliced, "") + "\n    " +
+                    wxString::Format(_L("nozzle memorized: %.1f %s"), m.reported, "");
+        out.push_back(text + "\n");
+    }
+    for (const std::string &slot : check.slots)
+        out.push_back(from_u8(slot));
+    return out;
 }
 
 DualNozzleSync::PrinterState nozzle_report_state(MachineObject *obj)

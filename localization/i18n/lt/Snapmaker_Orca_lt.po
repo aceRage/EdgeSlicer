@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -11952,6 +11952,12 @@ msgid "Abnormal print file data. Please slice again"
 msgstr ""
 "Nenormalūs spausdinimo failo duomenys. Atlikite sluoksniavimą dar kartą"
 
+msgid "The job is not sent to these printers:"
+msgstr "Užduotis nesiunčiama į šiuos spausdintuvus:"
+
+msgid "Do you want to continue?"
+msgstr "Ar norite tęsti?"
+
 msgid "There is no device available to send printing."
 msgstr "Nėra įrenginio, kuriam būtų galima siųsti spausdinti."
 
@@ -18318,9 +18324,6 @@ msgstr "Išlenkti viršūs su nepatikrinta spausdinimo galvute"
 msgid "I understand the risk, continue"
 msgstr "Suprantu riziką, tęsti"
 
-msgid "Do you want to continue?"
-msgstr "Ar norite tęsti?"
-
 msgid "Confirm slicing"
 msgstr "Patvirtinkite sluoksniavimą"
 
@@ -20829,34 +20832,6 @@ msgstr ""
 "AMS sistemoje yra nežinomų gijų. Prašome patikrinti, ar tai yra reikalingos "
 "gijos. Jei viskas tvarkoje, spausdinimą galite pradėti paspaudę "
 "„Patvirtinti“."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Ši užduotis susluoksniuota purkštukų dydžiams, kurių spausdintuvas tame "
-"ekstruderyje neturi: %s. Pakeiskite purkštukų dydžius šoninėje juostoje "
-"rodinyje „Paruošimas“ (arba sinchronizuokite juos iš spausdintuvo) ir "
-"susluoksniuokite iš naujo."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "purkštukas profilyje: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "įsimintas purkštukas: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Purkštuko skersmuo susluoksniuotame faile neatitinka išsaugoto purkštuko "
-"skersmens. Jei pastaruoju metu pakeitėte purkštuką, eikite į Įrenginys > "
-"Spausdintuvo dalys ir pakeiskite nustatymus."
 
 #, c-format
 msgid ""
@@ -43930,6 +43905,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "purkštukas parametre: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "įsimintas purkštukas: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49923,6 +49902,30 @@ msgstr "Gija %d: lizdas %s nebėra įkeltas."
 #, c-format
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Ši užduotis susluoksniuota purkštukų dydžiams, kurių spausdintuvas tame "
+"ekstruderyje neturi: %s. Pakeiskite purkštukų dydžius šoninėje juostoje "
+"rodinyje „Paruošimas“ (arba sinchronizuokite juos iš spausdintuvo) ir "
+"susluoksniuokite iš naujo."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Purkštuko skersmuo susluoksniuotame faile neatitinka išsaugoto purkštuko "
+"skersmens. Jei pastaruoju metu pakeitėte purkštuką, eikite į Įrenginys > "
+"Spausdintuvo dalys ir pakeiskite nustatymus."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "purkštukas profilyje: %.1f %s"
 
 #, boost-format
 msgid ""

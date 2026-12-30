@@ -14,7 +14,6 @@
 #include "libslic3r/BambuExtruderMap.hpp"
 #include "libslic3r/BambuNozzleMappingRequest.hpp"
 #include "DualNozzleState.hpp"
-#include "NozzleInfo.hpp"
 #include "BambuSendMapping.hpp"
 #include "BambuSendDiagnosis.hpp"
 #include <chrono>
@@ -2070,65 +2069,6 @@ bool SelectMachineDialog::is_blocking_printing(MachineObject* obj_)
 }
 
 
-/**************************************************************//*
- * @param tag_nozzle_type -- return the mismatch nozzle type
- * @param tag_nozzle_diameter -- return the target nozzle_diameter but mismatch
- * @return is same or not
-/*************************************************************/
-bool SelectMachineDialog::is_same_nozzle_diameters(float &tag_nozzle_diameter, float &printer_nozzle_diameter) const
-{
-    DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
-    if (!dev) return false;
-
-    MachineObject* obj_ = dev->get_selected_machine();
-    if (obj_ == nullptr) return false;
-
-    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    auto opt_nozzle_diameters = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (!opt_nozzle_diameters)
-    {
-        return false;
-    }
-    // Per-nozzle process P7: compare the sizes the job was sliced for (the project's), not the printer preset's.
-    ConfigOptionFloats effective_diameters(preset_bundle->effective_nozzle_diameters());
-    opt_nozzle_diameters = &effective_diameters;
-
-    const std::vector<Extder>& extders = obj_->m_extder_data.extders;
-    if (extders.empty())
-        return true; // nothing reported: unknown, assume it matches (Orca #12814)
-
-    try
-    {
-        for (const size_t used_extruder : extruders_of_used_filaments(wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders(),
-                                                                     sliced_filament_map(), opt_nozzle_diameters->size())) {
-            const int extruder = int(used_extruder);
-            tag_nozzle_diameter = float(opt_nozzle_diameters->get_at(extruder));
-            // Orca #12814 (upstream compares the used nozzle, not always the first): on a
-            // two-extruder printer each used extruder is checked against its own nozzle.
-            const Extder* used = &extders.front();
-            if (extders.size() > 1 && opt_nozzle_diameters->size() > 1) {
-                const int physical = BambuExtruderMap::logical_to_physical(printer_physical_extruder_map(), extruder);
-                for (const Extder& e : extders)
-                    if (e.id == physical)
-                        used = &e;
-            }
-            printer_nozzle_diameter = used->current_nozzle_diameter;
-            // Orca #12814: assume matching if the printer has not reported its diameter.
-            if (!NozzleInfo::diameter_known(printer_nozzle_diameter))
-                continue;
-            if (tag_nozzle_diameter != printer_nozzle_diameter) {
-                return false;
-            }
-        }
-    }
-    catch (const std::exception&)
-    {
-        return false;
-    }
-
-    return true;
-}
-
 bool SelectMachineDialog::is_same_nozzle_type(const Extder& extruder, std::string& filament_type) const
 {
     // Orca #12814: assume matching if the nozzle type is unknown (the caller already skips the
@@ -2394,60 +2334,17 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     // the printer actually reported a usable nozzle type.
     if (obj_->m_extder_data.extders[0].current_nozzle_type != ntUndefine && (m_print_type == PrintFromType::FROM_NORMAL))
     {
-        float nozzle_diameter = 0;
-        float printer_nozzle_diameter = 0;
-        // Per-nozzle process P7: a printer with a nozzle rack (H2C) swaps nozzles itself, so the mounted nozzle being
-        // another size is no mismatch - a size the printer has on none of the extruder's nozzles is, and refuses the
-        // send, as a slice for a size its rack lacks is refused (P4).
-        const bool rack_printer = obj_->has_nozzle_rack();
-        if (rack_printer) {
-            const std::vector<double> sliced = wxGetApp().preset_bundle->effective_nozzle_diameters();
-            const std::vector<size_t> used   = extruders_of_used_filaments(
-                wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders(), sliced_filament_map(), sliced.size());
-            const auto missing = rack_nozzle_size_mismatches(sliced, reported_available_nozzle_sizes(DualNozzle::printer_state(obj_), sliced.size()), used);
-            if (!missing.empty()) {
-                has_slice_warnings = true;
-                is_printing_block  = true;
-                confirm_text.push_back(ConfirmBeforeSendInfo(
-                    wxString::Format(_L("This job was sliced for nozzle sizes the printer does not have on that extruder: %s. "
-                                        "Change the nozzle sizes in the Prepare sidebar (or sync them from the printer) and slice again."),
-                                     from_u8(describe_nozzle_size_mismatches(missing))),
-                    ConfirmBeforeSendInfo::InfoLevel::Warning));
-            }
-            // Per-nozzle process P9: the rack slots the job prints with, named, against the nozzles the printer reports (read from
-            // the device state the Device page holds; nothing is requested). A slot whose size the rack lacks, or more pinned slots
-            // of a size than the rack has nozzles of it, refuses the send.
-            const DynamicPrintConfig  full = wxGetApp().preset_bundle->full_config();
-            std::vector<unsigned int> used_filaments;
-            for (int f : wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders())
-                if (f >= 1)
-                    used_filaments.push_back(unsigned(f - 1));
-            const std::vector<RackSlotUse> uses = rack_slots_in_use(full, used_filaments);
-            if (!uses.empty()) {
-                const std::vector<std::string> problems =
-                    rack_slot_send_problems(full, uses, reported_available_nozzle_sizes(DualNozzle::printer_state(obj_), sliced.size()));
-                for (const std::string &problem : problems) {
-                    BOOST_LOG_TRIVIAL(warning) << "per-nozzle process P9: send refused: " << problem;
-                    has_slice_warnings = true;
-                    is_printing_block  = true;
-                    confirm_text.push_back(ConfirmBeforeSendInfo(from_u8(problem), ConfirmBeforeSendInfo::InfoLevel::Warning));
-                }
-            }
-        }
-        if (!rack_printer && !is_same_nozzle_diameters(nozzle_diameter, printer_nozzle_diameter))
-        {
+        // Per-nozzle process P7 / P9: a printer with a nozzle rack (H2C) swaps nozzles itself, so the mounted nozzle being another
+        // size is no mismatch - a size or slot the printer has no nozzle for is, and refuses the send. Elsewhere another size
+        // only warns (nozzle overrides, non-standard nozzles). The phone and hub sends ask the same function.
+        const SendNozzleCheck nozzles = DualNozzle::check_send_nozzles(obj_, wxGetApp().plater()->get_partplate_list().get_curr_plate());
+        if (nozzles.level != SendNozzleCheck::Level::Ok)
             has_slice_warnings = true;
-            // is_printing_block  = true;  # Removed to allow nozzle overrides (to support non-standard nozzles)
+        if (nozzles.level == SendNozzleCheck::Level::Refuse)
+            is_printing_block = true;
+        for (const wxString& text : DualNozzle::send_nozzle_texts(nozzles, obj_->has_nozzle_rack()))
+            confirm_text.push_back(ConfirmBeforeSendInfo(text, ConfirmBeforeSendInfo::InfoLevel::Warning));
 
-            wxString nozzle_in_preset = wxString::Format(_L("nozzle in preset: %.1f %s"),nozzle_diameter, "");
-            wxString nozzle_in_printer = wxString::Format(_L("nozzle memorized: %.1f %s"), printer_nozzle_diameter, "");
-
-            confirm_text.push_back(ConfirmBeforeSendInfo(_L("Your nozzle diameter in sliced file is not consistent with memorized nozzle. If you changed your nozzle lately, please go to Device > Printer Parts to change settings.") 
-                + "\n    " + nozzle_in_preset 
-                + "\n    " + nozzle_in_printer
-                + "\n",  ConfirmBeforeSendInfo::InfoLevel::Warning));
-        }
-        
         std::string filament_type;
         if (!is_same_nozzle_type(obj_->m_extder_data.extders[0], filament_type))
         {

@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 12:41-0600\n"
+"POT-Creation-Date: 2026-12-30 13:47-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -11051,6 +11051,12 @@ msgstr "正在準備列印作業"
 msgid "Abnormal print file data. Please slice again"
 msgstr "列印檔案資料異常，請重新切片"
 
+msgid "The job is not sent to these printers:"
+msgstr "該工作不會傳送至以下印表機："
+
+msgid "Do you want to continue?"
+msgstr "是否繼續？"
+
 msgid "There is no device available to send printing."
 msgstr "沒有可用的機臺可以傳送列印。"
 
@@ -16979,9 +16985,6 @@ msgstr "未經驗證的列印頭上的曲面頂層"
 msgid "I understand the risk, continue"
 msgstr "我了解風險，繼續"
 
-msgid "Do you want to continue?"
-msgstr "是否繼續？"
-
 msgid "Confirm slicing"
 msgstr "確認切片"
 
@@ -19281,31 +19284,6 @@ msgid ""
 msgstr ""
 "AMS 設定中存在一些未知的線材。請檢查是否符合所需的線材。如果符合，按『確定』"
 "以開始列印作業。"
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"此作業切片所用的噴嘴尺寸是該擠出機上列印設備沒有的：%s。請在「準備」側邊欄變"
-"更噴嘴尺寸（或從列印設備同步）後重新切片。"
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "預設中的噴嘴：%.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "記錄的噴嘴：%.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"切片檔案中的噴嘴直徑與記憶中的噴嘴不一致。如果您最近更換了噴嘴，請前往「設備 "
-"> 列印機部件」更新設定。"
 
 #, c-format
 msgid ""
@@ -39834,6 +39812,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "預設中的噴嘴：%s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "記錄的噴嘴：%.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -45156,6 +45138,27 @@ msgstr "線材 %d：槽位 %s 已無線材。"
 #, c-format
 msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
+
+#, c-format
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"此作業切片所用的噴嘴尺寸是該擠出機上列印設備沒有的：%s。請在「準備」側邊欄變"
+"更噴嘴尺寸（或從列印設備同步）後重新切片。"
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"切片檔案中的噴嘴直徑與記憶中的噴嘴不一致。如果您最近更換了噴嘴，請前往「設備 "
+"> 列印機部件」更新設定。"
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "預設中的噴嘴：%.1f %s"
 
 #, boost-format
 msgid ""
