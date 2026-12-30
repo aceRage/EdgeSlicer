@@ -238,6 +238,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoFlatten.hpp
     GUI/Gizmos/GLGizmoFuzzySkin.cpp
     GUI/Gizmos/GLGizmoFuzzySkin.hpp
+    GUI/Gizmos/GLGizmoInset.cpp
+    GUI/Gizmos/GLGizmoInset.hpp
     #GUI/Gizmos/GLGizmoHollow.cpp
     #GUI/Gizmos/GLGizmoHollow.hpp
     GUI/Gizmos/GLGizmoMeasure.cpp
@@ -413,6 +415,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/BusyCursorJob.hpp
     GUI/Jobs/SliceBakeJob.cpp
     GUI/Jobs/SliceBakeJob.hpp
+    GUI/Jobs/InsetPermanentJob.cpp
+    GUI/Jobs/InsetPermanentJob.hpp
     GUI/Jobs/StabilizerBakeJob.cpp
     GUI/Jobs/StabilizerBakeJob.hpp
     GUI/Jobs/FinBakeJob.cpp
@@ -638,6 +642,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/AutomationRuntime.cpp
     GUI/Mcp/AutomationRuntime.hpp
     GUI/Mcp/AutomationRuntimePtr.hpp
+    GUI/Mcp/LayerShape.cpp
+    GUI/Mcp/LayerShape.hpp
     GUI/Mcp/McpEndpoint.cpp
     GUI/Mcp/McpEndpoint.hpp
     GUI/Mcp/McpTools.hpp
@@ -1567,6 +1573,8 @@ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r_gui SKIP
+    GUI/Jobs/InsetPermanentJob.cpp                # short file-local names (state_of); kept apart so the batches stay as they were
+    GUI/Mcp/LayerShape.cpp                        # short file-local names (rounded, inside, box_json, ...)
     GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
     GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
     GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names

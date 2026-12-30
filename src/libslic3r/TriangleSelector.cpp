@@ -335,13 +335,15 @@ EnforcerBlockerType TriangleSelector::leaf_state_at(int facet_idx, const Vec3f &
 }
 
 // Plan of one facet, computed without touching the selector so every facet can run in parallel.
-// -1 = split (four children follow), otherwise the state of a leaf.
+// -1 = split (four children follow), -2 to -4 = halved from corner 0 to 2 (two follow), otherwise the state of a leaf.
 namespace {
 struct ResamplePlanner
 {
     const std::function<TriangleSelector::SampledState(const Vec3f &, int)> &sampler_facet;
     int                                                                      facet;
     float                                                                    edge_limit_sqr;
+    bool                                                                     halve_long;
+    const std::function<bool(const Vec3f &, const Vec3f &, const Vec3f &)>   &border_in;
     std::vector<int16_t>                                                    &plan;
 
     using S = TriangleSelector::SampledState;
@@ -353,7 +355,10 @@ struct ResamplePlanner
         const Vec3f mab = (a + b) * 0.5f, mbc = (b + c) * 0.5f, mca = (c + a) * 0.5f;
         const S     centre = sampler((a + b + c) / 3.f);
         const S     sab = sampler(mab), sbc = sampler(mbc), sca = sampler(mca);
-        const float area = 0.5f * (b - a).cross(c - a).norm();
+        const float longest_sqr = std::max({ (b - a).squaredNorm(), (c - b).squaredNorm(), (a - c).squaredNorm() });
+        const float true_area   = 0.5f * (b - a).cross(c - a).norm();
+        // The samples in a long thin triangle are as far apart as in a large one.
+        const float area        = halve_long ? std::max(true_area, 0.43f * longest_sqr) : true_area;
 
         bool    uniform      = true;
         bool    states_agree = true;
@@ -373,23 +378,34 @@ struct ResamplePlanner
             if (s->leaf_area > 0.f && (min_leaf <= 0.f || s->leaf_area < min_leaf))
                 min_leaf = s->leaf_area;
         }
-        const float longest_sqr = std::max({ (b - a).squaredNorm(), (c - b).squaredNorm(), (a - c).squaredNorm() });
         // Smaller than the pieces of painting it sits on: the samples agree, so nothing can hide
         // between them. Samples that disagree mean a border runs through: that is followed down to
         // a small fraction of those pieces (2% of their size), not stopped at their size, which
         // left whole sub-triangles of one colour on the wrong side of a border.
-        if (! uniform && min_leaf > 0.f &&
+        if (states_agree && border_in)
+            uniform = longest_sqr <= std::max(edge_limit_sqr, 4e-4f * min_leaf) || ! border_in(a, b, c);
+        else if (! uniform && min_leaf > 0.f &&
             (states_agree ? area <= 0.5f * min_leaf : longest_sqr <= std::max(edge_limit_sqr, 4e-4f * min_leaf)))
             uniform = true;
         if (uniform || depth > 30 || longest_sqr <= edge_limit_sqr) {
             plan.push_back(int16_t(centre.state));
             return;
         }
+        if (halve_long && true_area < 0.125f * longest_sqr) {
+            const std::array<const Vec3f *, 3> v{ &a, &b, &c }, m{ &mbc, &mca, &mab }; // m: across from the corner
+            const std::array<const S *, 3>     sv{ &sa, &sb, &sc }, sm{ &sbc, &sca, &sab };
+            const int i = (c - b).squaredNorm() == longest_sqr ? 0 : (a - c).squaredNorm() == longest_sqr ? 1 : 2, j = (i + 1) % 3, k = (i + 2) % 3;
+            // The children as perform_split() makes them.
+            plan.push_back(int16_t(-2 - i));
+            run(*v[i], *v[j], *m[i], *sv[i], *sv[j], *sm[i], depth + 1);
+            run(*m[i], *v[k], *v[i], *sm[i], *sv[k], *sv[i], depth + 1);
+            return;
+        }
         plan.push_back(-1);
         if (depth < 6) {
             std::array<std::vector<int16_t>, 4> sub;
-            ResamplePlanner p0{ sampler_facet, facet, edge_limit_sqr, sub[0] }, p1{ sampler_facet, facet, edge_limit_sqr, sub[1] },
-                            p2{ sampler_facet, facet, edge_limit_sqr, sub[2] }, p3{ sampler_facet, facet, edge_limit_sqr, sub[3] };
+            ResamplePlanner p0{ sampler_facet, facet, edge_limit_sqr, halve_long, border_in, sub[0] }, p1{ sampler_facet, facet, edge_limit_sqr, halve_long, border_in, sub[1] },
+                            p2{ sampler_facet, facet, edge_limit_sqr, halve_long, border_in, sub[2] }, p3{ sampler_facet, facet, edge_limit_sqr, halve_long, border_in, sub[3] };
             tbb::parallel_invoke([&] { p0.run(a, mab, mca, sa, sab, sca, depth + 1); },
                                  [&] { p1.run(mab, b, mbc, sab, sb, sbc, depth + 1); },
                                  [&] { p2.run(mbc, c, mca, sbc, sc, sca, depth + 1); },
@@ -412,7 +428,8 @@ void TriangleSelector::resample(const std::function<SampledState(const Vec3f &)>
 }
 
 void TriangleSelector::resample_facets(const std::function<SampledState(const Vec3f &, int)> &sampler, float edge_limit,
-                                       const std::vector<bool> *skip)
+                                       const std::vector<bool> *skip, bool halve_long,
+                                       const std::function<bool(const Vec3f &, const Vec3f &, const Vec3f &)> &border_in)
 {
     reset();
     set_edge_limit(edge_limit);
@@ -426,7 +443,7 @@ void TriangleSelector::resample_facets(const std::function<SampledState(const Ve
             }
             const std::array<int, 3> &vi = m_triangles[facet_idx].verts_idxs;
             const Vec3f a = m_vertices[vi[0]].v, b = m_vertices[vi[1]].v, c = m_vertices[vi[2]].v;
-            ResamplePlanner planner{ sampler, facet_idx, m_edge_limit_sqr, plans[facet_idx] };
+            ResamplePlanner planner{ sampler, facet_idx, m_edge_limit_sqr, halve_long, border_in, plans[facet_idx] };
             planner.run(a, b, c, planner.sampler(a), planner.sampler(b), planner.sampler(c), 0);
         }
     });
@@ -449,9 +466,12 @@ void TriangleSelector::apply_resample_plan(int facet_idx, const Vec3i32 &neighbo
         return;
     }
     const EnforcerBlockerType state = m_triangles[facet_idx].get_state();
-    m_triangles[facet_idx].set_division(3, 0);
+    if (node == -1)
+        m_triangles[facet_idx].set_division(3, 0);
+    else
+        m_triangles[facet_idx].set_division(1, -2 - node);
     perform_split(facet_idx, neighbors, state);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < (node == -1 ? 4 : 2); ++i) {
         const Triangle &tr    = m_triangles[facet_idx];
         const int       child = tr.children[i];
         apply_resample_plan(child, this->child_neighbors(tr, neighbors, i), plan, pos);

@@ -78,13 +78,15 @@ std::string mask_link_paths(std::string text)
 }
 
 // "Access code: 12345678", "token=abc": the word, then ':' or '=', then a value.
-std::string mask_named_values(std::string text)
+std::string mask_named_values(std::string text, bool pins = true)
 {
     static const std::array<const char*, 14> words{"access code", "access_code", "accesscode", "password", "passcode", "passphrase", "api key",
                                                    "api_key",     "apikey",      "token",      "secret",   "serial number", "serial", "pin"};
     std::string low = lower(text);
     for (const char* word : words) {
         const std::string w(word);
+        if (!pins && w == "pin")
+            continue;
         for (std::size_t at = low.find(w); at != std::string::npos; at = low.find(w, at + w.size())) {
             if (at > 0 && is_alnum(low[at - 1]))
                 continue; // "spin: 3" is no PIN
@@ -274,6 +276,11 @@ std::string mask_page_text(const std::string& text, const std::string& page_secr
     if (page_secret.size() >= 8)
         replace_all(out, page_secret, kMasked);
     return mask_key_runs(mask_named_values(mask_link_paths(mask_addresses(out))));
+}
+
+std::string mask_panel_text(const std::string& text)
+{
+    return mask_key_runs(mask_named_values(mask_link_paths(mask_addresses(text)), false));
 }
 
 json mask_page_json(json value, const std::string& page_secret)

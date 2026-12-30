@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 09:19-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -7881,6 +7881,9 @@ msgstr ""
 msgid "Remove paint-on fuzzy skin"
 msgstr "Geschilderde vage buitenkant verwijderen"
 
+msgid "Remove painted insets"
+msgstr "Geschilderde verzinkingen verwijderen"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "Verwijder verbinding van object dat deel is van een knipbewerking"
 
@@ -12148,6 +12151,9 @@ msgstr "Vorm laden vanuit het stl. bestand..."
 msgid "Settings"
 msgstr "Instellingen"
 
+msgid "Value is out of range."
+msgstr "Waarde is buiten het bereik."
+
 msgid "Texture"
 msgstr "Textuur"
 
@@ -12963,9 +12969,6 @@ msgstr "Lagen"
 
 msgid "Empty string"
 msgstr "Lege tekenreeks"
-
-msgid "Value is out of range."
-msgstr "Waarde is buiten het bereik."
 
 #, c-format
 msgid "%s can't be a percentage"
@@ -16005,6 +16008,9 @@ msgstr "Snijverbindingen"
 msgid "Paint-on fuzzy skin"
 msgstr "Vage buitenkant schilderen"
 
+msgid "Painted insets"
+msgstr "Geschilderde verzinkingen"
+
 msgid "Color Pattern"
 msgstr "Kleurpatroon"
 
@@ -18075,6 +18081,16 @@ msgid ""
 msgstr ""
 "De randvinnen van %1% zijn EdgeSlicer-instellingen en zijn weggelaten, dus "
 "Bambu Studio print ze niet."
+
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+"Geschilderde verzinkingen zitten niet in dit bestand. Pas ze toe en "
+"exporteer opnieuw om ze op te nemen."
+
+msgid "Apply Inset"
+msgstr "Verzinking toepassen"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Kan het project niet voor Bambu Studio exporteren."
@@ -21183,6 +21199,12 @@ msgstr "Verwijder deze voorinstelling"
 msgid "Search in preset"
 msgstr "Zoeken in voorinstelling"
 
+#, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "%d instelling gewijzigd"
+msgstr[1] "%d instellingen gewijzigd"
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -22832,12 +22854,6 @@ msgstr "Alles tonen"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "De instellingenweergave op Geavanceerd zetten: elke instelling."
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] "%d instelling gewijzigd"
-msgstr[1] "%d instellingen gewijzigd"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -37862,6 +37878,43 @@ msgstr ""
 "overblijft of wordt toegevoegd, is zoveel lijnen breed. Stel in op 0 om "
 "'Wanden' te gebruiken."
 
+msgid "Inset depth"
+msgstr "Diepte van de verzinking"
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
+msgstr ""
+"Hoe ver het geschilderde gebied verzonken wordt, haaks op het oppervlak "
+"gemeten. Vlakke bovenkanten gebruiken hele lagen. In een zijvlak kan het "
+"plafond boven ongeveer 2 mm doorzakken."
+
+msgid "Inset depth 2"
+msgstr "Diepte van de verzinking 2"
+
+msgid "Inset depth 3"
+msgstr "Diepte van de verzinking 3"
+
+msgid "Inset depth 4"
+msgstr "Diepte van de verzinking 4"
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+"Nog een diepte voor geschilderde verzinkingen, voor de gebieden die ermee "
+"geschilderd zijn. 0 gebruikt 'Diepte van de verzinking'."
+
+msgid "Keep a wall at the edge"
+msgstr "Wand aan de rand laten staan"
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+"Laat aan de buitenkant en rond gaten een wand staan, zodat een geschilderde "
+"bovenkant een holte wordt."
+
 msgid "Top shell thickness"
 msgstr "Dikte bovenkant"
 
@@ -40530,6 +40583,15 @@ msgstr ""
 msgid ""
 "The loopback port of the MCP endpoint; 0 or left out lets the system pick "
 "one, which <datadir>/mcp/server.json then names. Implies --mcp."
+msgstr ""
+
+msgid "MCP instance name"
+msgstr ""
+
+msgid ""
+"For automated tests only, with --mcp: a name for this copy when several run "
+"on one data folder. Its server.json is then <datadir>/mcp/instance-<name>/"
+"server.json. Letters, digits, '-' and '_', at most 32."
 msgstr ""
 
 msgid "Private phone hub (agent test mode)"
@@ -48018,10 +48080,165 @@ msgstr ""
 "Zet de filamenttoewijzing op handmatig: kies het mondstuk in het menu van "
 "het filament (Printen op: links of rechts) en slice daarna opnieuw."
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr "%1% waar het onderdeel te dun is"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "%1% te smal"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr "%1% bedekt door een ander onderdeel"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr "%1% op een onderkant"
+
+msgid "Spiral vase: painted insets are not made."
+msgstr "Spiraalvaas: geschilderde verzinkingen worden niet gemaakt."
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr "Geschilderde verzinkingen: %1% gemaakt"
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr "%1% ondieper (%2% mm)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr "%1% alleen uitgesneden waar het onderdeel dik genoeg is"
+
+#. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+#, boost-format
+msgid "%1% not sealed for resin (on a slope or side)"
+msgstr "%1% niet afgedicht voor hars (op een helling of zijkant)"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr "%1% weggelaten (%2%)"
+
+msgid "Offset layers"
+msgstr "Verspringende lagen"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr ""
+"Uitgeschakeld voor dit voorwerp omdat het geschilderde verzinkingen heeft: "
+"%1%."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
+"Op deze plaat kon geen geschilderde verzinking worden gemaakt (%1%). Wijzig "
+"de diepte of de verf, of wis de verf in het gereedschap 'Verzinking'."
+
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
+msgid "support"
+msgstr "ondersteuning"
+
+msgid "seam"
+msgstr "naad"
+
+msgid "fuzzy skin"
+msgstr "vage buitenkant"
+
+msgid "There is no painted inset to apply."
+msgstr "Er is geen geschilderde verzinking om toe te passen."
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+"De kopieën van dit voorwerp zijn verschillend geschaald of gekanteld, dus "
+"één mesh kan niet de holtes van allemaal bevatten. Maak er eerst aparte "
+"voorwerpen van."
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr ""
+"De mesh van dit onderdeel is geen gesloten lichaam. Repareer deze eerst."
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+"Op dit voorwerp kan geen geschilderde verzinking worden gemaakt. Wijzig de "
+"diepte of de verf."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+"Op dit voorwerp kan geen geschilderde verzinking worden gemaakt (%1%). "
+"Wijzig de diepte of de verf."
+
+msgid "Nothing of the part would be left."
+msgstr "Er zou niets van het onderdeel overblijven."
+
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Verzinkingen die minder diep zijn dan ingesteld, omdat het onderdeel daar te "
+"dun is: %1%."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr ""
+"Geschilderde gebieden die geen verzinking kregen en hun verf kwijt zijn: %1% "
+"(%2%)."
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr ""
+"Met spiraalvaas aan heeft een print geen geschilderde verzinkingen. De mesh "
+"heeft ze wel."
+
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
+#, boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Andere verf op de verzonken gebieden is verwijderd: %1%."
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+"De verzinkingen gaan ook door andere onderdelen van het voorwerp, net als in "
+"de print. Die zijn ook uitgesneden."
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr ""
+"De tekst of SVG van een uitgesneden onderdeel kan niet meer worden bewerkt."
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+"De uitgesneden mesh raakt zichzelf mogelijk op een paar plaatsen, wat andere "
+"programma's als fout kunnen melden."
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
+msgstr ""
+"De holtes konden niet in deze mesh worden gesneden. De mesh repareren of een "
+"iets andere diepte kan helpen."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -48069,9 +48286,6 @@ msgstr "%1% minder diep dan ingesteld, om een dichte bodem te behouden."
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "%1% met een modelwand dunner dan twee lijnen."
-
-msgid "Offset layers"
-msgstr "Verspringende lagen"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -58797,6 +59011,118 @@ msgstr "Vage buitenkant schilderen verlaten"
 msgid "Paint-on fuzzy skin editing"
 msgstr "Geschilderde vage buitenkant bewerken"
 
+msgid "Inset"
+msgstr "Verzinking"
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr ""
+"Verzinking: schilder een gebied om het in het onderdeel te laten zakken."
+
+msgid "Add inset"
+msgstr "Verzinking toevoegen"
+
+msgid "Remove inset"
+msgstr "Verzinking verwijderen"
+
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr "Diepte toevoegen"
+
+#. TRN Inset tool: tick box, shows the painted areas sunk into the part.
+msgid "Show result"
+msgstr "Resultaat tonen"
+
+#. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
+msgid "Seal for resin"
+msgstr "Afdichten voor hars"
+
+msgid "Change inset"
+msgstr "Verzinking wijzigen"
+
+msgid ""
+"A painted part has its own Resin wells setting. Change it in the settings of "
+"that part."
+msgstr ""
+"Een geschilderd onderdeel heeft een eigen instelling 'Harsputjes'. Wijzig "
+"die in de instellingen van dat onderdeel."
+
+msgid ""
+"Resin wells is already on for this object, and that seals pockets too. "
+"Change it in the print settings."
+msgstr ""
+"'Harsputjes' staat al aan voor dit voorwerp, en dat dicht ook holtes af. "
+"Wijzig het in de printinstellingen."
+
+msgid ""
+"Print the pocket walls and floor closed so the pocket can hold resin. Test "
+"with water first.\n"
+"Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
+"Seal recesses."
+msgstr ""
+"Print de wanden en de bodem van de holte dicht, zodat die hars kan bevatten. "
+"Test eerst met water.\n"
+"Alleen holtes in vlakke bovenkanten kunnen worden afgedicht. Zet "
+"'Harsputjes' van het voorwerp op 'Uitsparingen afdichten'."
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, boost-format
+msgid "Depth %1%"
+msgstr "Diepte %1%"
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr ""
+"Met deze diepte is geschilderd. Wis dat of schilder er eerst een andere "
+"diepte overheen."
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
+msgstr ""
+"Voeg nog een diepte toe om mee te schilderen, voor holtes met treden of met "
+"verschillende dieptes. Maximaal 4."
+
+msgid "Flat tops: rounded to whole layers."
+msgstr "Vlakke bovenkanten: afgerond op hele lagen."
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
+msgstr[0] "Vlakke bovenkanten: %1% mm diep (%2% laag)"
+msgstr[1] "Vlakke bovenkanten: %1% mm diep (%2% lagen)"
+
+msgid ""
+"Show the painted areas sunk by the depth before slicing. This is a sketch: "
+"edge walls and pockets that come out shallower only show in the sliced "
+"preview."
+msgstr ""
+"Toont de geschilderde gebieden voor het slicen al verzonken met de diepte. "
+"Dit is een schets: randwanden en holtes die ondieper uitvallen zijn alleen "
+"in het geslicete voorbeeld te zien."
+
+msgid "Click a face to paint it up to its edges."
+msgstr "Klik op een vlak om het tot aan de randen te schilderen."
+
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+"Snijdt de geschilderde verzinkingen in de mesh, zodat geëxporteerde "
+"bestanden en andere programma's ze ook hebben. Elke is precies zo diep als "
+"ingesteld, niet afgerond op hele lagen. Daarna kan de diepte niet meer "
+"worden gewijzigd, behalve door ongedaan te maken."
+
+msgid "Entering Inset"
+msgstr "Verzinking starten"
+
+msgid "Leaving Inset"
+msgstr "Verzinking verlaten"
+
+msgid "Inset editing"
+msgstr "Verzinking bewerken"
+
 msgid "Entering Measure gizmo"
 msgstr "Meetgizmo starten"
 
@@ -59430,6 +59756,18 @@ msgid ""
 msgstr ""
 "De stukken konden niet tot één lichaam worden samengevoegd; ze worden "
 "bewaard als overlappende lichamen, die slicers samenvoegen."
+
+msgid "Applying the insets"
+msgstr "Verzinkingen worden toegepast"
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Het voorwerp is intussen gewijzigd. Er is niets toegepast."
+
+msgid "Another project is open now. Nothing was applied."
+msgstr "Er is nu een ander project open. Er is niets toegepast."
+
+msgid "Undo brings everything back."
+msgstr "Ongedaan maken brengt alles terug."
 
 msgid "An unexpected error occurred"
 msgstr "Er is een onverwachte fout opgetreden"
@@ -62145,6 +62483,75 @@ msgstr ""
 "Wist u dat bij het printen van materialen die gevoelig zijn voor "
 "kromtrekken, zoals ABS, een passende verhoging van de printbedtemperatuur de "
 "kans op kromtrekken kan verkleinen?"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Geschilderde verzinkingen zitten niet in dit bestand. Maak ze permanent "
+#~ "en exporteer opnieuw om ze op te nemen."
+
+#~ msgid "Make permanent"
+#~ msgstr "Permanent maken"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Er is geen geschilderde verzinking om permanent te maken."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% geschilderde gebieden krijgen geen holte, net als in de print (%2%), "
+#~ "en verliezen hun verf."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Met spiraalvaas aan heeft de print geen geschilderde verzinkingen. De "
+#~ "mesh krijgt ze wel."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Andere verf op de verzonken gebieden wordt verwijderd: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "De holtes gaan ook door andere onderdelen van dit voorwerp, net als in de "
+#~ "print. Die worden ook uitgesneden."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Snijdt de geschilderde verzinkingen in de mesh, zodat geëxporteerde "
+#~ "bestanden en andere programma's ze ook hebben. Elke is precies zo diep "
+#~ "als ingesteld, niet afgerond op hele lagen."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Verzinkingen worden permanent gemaakt"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Het voorwerp is intussen gewijzigd. Er is niets permanent gemaakt."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Er is nu een ander project open. Er is niets permanent gemaakt."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "De geschilderde verzinkingen worden deel van de mesh, ook in "
+#~ "geëxporteerde bestanden. Hun diepte kan niet meer worden gewijzigd."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Verzinkingen permanent maken"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Ongedaan maken brengt de geschilderde verzinkingen terug."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Constante laagtijd is uit bij printen per object."

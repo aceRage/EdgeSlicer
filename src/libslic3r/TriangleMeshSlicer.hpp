@@ -45,6 +45,11 @@ struct MeshSlicingParamsEx : public MeshSlicingParams
     // Resolution for contour simplification, unscaled.
     // 0 = don't simplify.
     double        resolution { 0 };
+
+    // The resolution the parts of a print are sliced with, by its "resolution" setting.
+    // BBS: 0.0025mm is safe enough to simplify the data to speed slicing up for high-resolution model.
+    // Also has on influence on arc fitting which has default resolution 0.0125mm.
+    static double resolution_of_parts(double print_resolution) { return print_resolution <= 0.001 ? 0. : 0.0025; }
 };
 
 // All the following slicing functions shall produce consistent results with the same mesh, same transformation matrix and slicing parameters.

@@ -642,6 +642,18 @@ set(lisbslic3r_sources
     PrimeTowerDefaults.hpp
     FineDetail.cpp
     FineDetail.hpp
+    PaintedInset.cpp
+    PaintedInset.hpp
+    PaintedInsetColour.cpp
+    PaintedInsetColour.hpp
+    PaintedInsetGhost.cpp
+    PaintedInsetGhost.hpp
+    PaintedInsetPermanent.cpp
+    PaintedInsetPermanent.hpp
+    PaintedInsetPockets.hpp
+    PaintedInsetSweep.cpp
+    PaintedInsetSweep.hpp
+    LayerCuts.hpp
     ResinWells.cpp
     ResinWells.hpp
     ThinFeatures.cpp
@@ -1018,6 +1030,8 @@ slic3r_unity_build(libslic3r SKIP
     Showcase/ShowcaseHdr.cpp        # file-local hdr_* helpers and a TBB include; kept out of the unity batches
     Showcase/ShowcaseHdriLibrary.cpp # file-local hdri_stem; OpenSSL through ImageFill
     Layerling.cpp                   # file-local helpers (lower, trim, starts_with) with common names
+    PaintedInsetColour.cpp          # file-local helpers with common names, as in the other PaintedInset files
+    PaintedInsetPermanent.cpp       # file-local UnionFind, NOISE and joined() also in PaintedInset.cpp
 )
 
 if (SLIC3R_STATIC)

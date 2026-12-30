@@ -12,6 +12,7 @@ add_executable(${_TEST_NAME}_tests
     mcp_settings_pages_tests.cpp
     mcp_canvas_tools_tests.cpp
     mcp_preview_tools_tests.cpp
+    mcp_layer_shape_tests.cpp
     mcp_problem_tools_tests.cpp
     mcp_held_tests.cpp
     mcp_web_tools_tests.cpp

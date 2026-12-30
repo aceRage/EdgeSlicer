@@ -9,9 +9,14 @@
 // get_gcode_text reads the app's own G-code file of a plate (or of the .gcode opened in the viewer), never a path the
 // caller names, and leaves lines out that can hold a secret (GcodeText.hpp). It is gated like get_gcode_layers: a
 // read, with no test-mode check of its own.
+//
+// get_layer_shape (mcp gaps 23) reads the layers the plate's Print still holds after its slice: outline, surfaces and lines
+// (LayerShape.hpp). In agent test mode only. The background thread writes those layers while it slices, so they are read
+// on the UI thread, which starts every slice, and only while none runs or is about to.
 
 #include "slic3r/GUI/Mcp/GcodeText.hpp"
 #include "slic3r/GUI/Mcp/LayerCommandRules.hpp"
+#include "slic3r/GUI/Mcp/LayerShape.hpp"
 #include "slic3r/GUI/Mcp/McpPaths.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
@@ -30,9 +35,12 @@
 
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/CustomGCode.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
 
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/fstream.hpp>
@@ -42,8 +50,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <optional>
+#include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
@@ -123,6 +134,55 @@ std::vector<std::string> preset_secrets()
         collect(preset.config);
     collect(bundle->printers.get_edited_preset().config);
     return out;
+}
+
+// One copy of a model object in the Print of a plate.
+struct SlicedCopy
+{
+    const PrintObject*   object = nullptr;
+    const PrintInstance* copy   = nullptr;
+};
+
+// The Print keeps its own model, whose objects and instances have the ids of the project's. Copies that differ in
+// rotation or scale are PrintObjects of their own.
+SlicedCopy sliced_copy(const Print& print, const ModelObject& object, const ModelInstance& instance)
+{
+    for (const PrintObject* sliced : print.objects())
+        if (sliced->model_object()->id() == object.id())
+            for (const PrintInstance& copy : sliced->instances())
+                if (copy.model_instance != nullptr && copy.model_instance->id() == instance.id())
+                    return {sliced, &copy};
+    return {};
+}
+
+// The Print of a plate whose layers can be read, or a refusal. UI thread.
+const Print& sliced_print(Plater& plater, int index)
+{
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: app_wait, then call again");
+    if (plater.is_slicing_any())
+        fail("slicing", "The app is about to check the plate after a change: call again in a second");
+    PartPlate* plate = plater.get_partplate_list().get_plate(index);
+    if (!plate->is_slice_result_valid()) {
+        const GCodeProcessorResult* old = plate->get_slice_result();
+        if (old != nullptr && (!old->moves.empty() || old->moves_released))
+            fail("outdated", "Plate " + std::to_string(index) + " changed since it was sliced: call plate_slice again");
+        fail("not_sliced", "Plate " + std::to_string(index) + " is not sliced, or changed since: call plate_slice first");
+    }
+    // The app checks only the current plate after a change: another one still counts as sliced, with its old shape.
+    const Ops::PlateProblems& noted = plate->problems();
+    if (index != plater.get_partplate_list().get_curr_plate_index() && noted.checked() && noted.revision() != plater.content_revision())
+        fail("outdated", "The project changed since plate " + std::to_string(index) + " was last checked, so its slice may be old: plate_select it, then call again");
+    const Print* print  = plate->fff_print();
+    bool         layers = false;
+    if (print != nullptr && !print->slice_data_released() && print->is_step_done(psGCodeExport))
+        for (const PrintObject* object : print->objects())
+            layers = layers || object->layer_count() != 0;
+    if (!layers)
+        fail("layers_unavailable", "The app has the G-code of plate " + std::to_string(index) +
+                                       " but not its layers: Low RAM mode freed them, the project was opened with it, or something changed "
+                                       "after the slice (plate_slice makes new ones then). get_gcode_text reads the G-code");
+    return *print;
 }
 
 } // namespace
@@ -337,6 +397,123 @@ void register_preview_tools(CommandCatalog& catalog)
         });
     text.group = "Plates";
     catalog.add(text);
+
+    NativeCommand shape = inspect_tool(
+        "get_layer_shape", L("Get layer shape"),
+        "Reads the geometry of one layer of a sliced object as numbers: how big, where, and what is at a place. In agent test mode "
+        "only (not_test_mode). Name the layer by `layer`, 1-based among the object's own layers, or by `z`, a height above the bed in mm (a "
+        "layer reaches up to and with its top). An object's layers are the slider's only on a plate without a raft, supports or other objects "
+        "of another layer height: use `z` there. All lengths are mm, areas mm2, and positions are on the plate, as in its G-code (which "
+        "has a nozzle's extruder_offset taken off).\n"
+        "The reply always has `outline`: area, box, island_count, hole_count and `islands`, each with area, box and its holes. `what` adds:\n"
+        "- surfaces: the fill areas inside the walls by type (top, bottom, bottom_bridge, internal_solid, internal_bridge, sparse, ...): count, area, box.\n"
+        "- lines: what is extruded by role, named as in the G-code (Outer wall, Top surface, Sparse infill, Support, ...): count, length, width [least, "
+        "most], box. Supports printed at the same height count too; skirt, brim and prime tower do not.\n"
+        "`only` keeps some surface types and roles. `points: true` adds the coordinates of what `what` names (without `what`: of the outline), `max_points` in all "
+        "(default 500, up to 5000); `truncated` says that some are missing, the last list may then end early, and `point_count` is how many there are.\n"
+        "`at` asks about places [[x, y], ...]: `place` (island, hole of an island, outside), `edge_distance` to the outline, `surface` (null "
+        "where the walls run and outside), `object_above` / `object_below` (whether the next layer and the one before cover it; null on the first layer), and "
+        "`nearest_line`: role, distance to its middle, width, height, and `covers` when the place lies within it.\n"
+        "The outline is the sliced shape after XY compensation, but on the first layers before elephant foot compensation. Lines are as planned: the "
+        "G-code still cuts the seam gap and joins points, so lengths differ a little. Refused: slicing, not_sliced (or changed since), outdated (the "
+        "project changed since that plate was last checked), layers_unavailable (only the G-code is there), gcode_viewer, no_such_plate, no_such_object, no_such_instance, not_on_plate, no_such_layer.",
+        object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}},
+                       {"instance", {{"type", "integer"}, {"minimum", 0}, {"description", "Which copy of it, from 0 (default 0)."}}},
+                       {"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list; default the current plate."}}},
+                       {"layer", {{"type", "integer"}, {"minimum", 1}, {"description", "Layer of the object, 1-based. Give this or `z`."}}},
+                       {"z", {{"type", "number"}, {"minimum", 0}, {"description", "Height above the bed in mm."}}},
+                       {"what", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"outline", "surfaces", "lines"}}}}, {"description", "What to give besides the outline's numbers."}}},
+                       {"only", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", layer_shape_names()}}}, {"description", "Only these surface types and line roles."}}},
+                       {"points", prop("boolean", "Add coordinates (default false).")},
+                       {"max_points", {{"type", "integer"}, {"minimum", 1}, {"maximum", int(kLayerShapeMaxPoints)}, {"description", "The most coordinates returned (default 500)."}}},
+                       {"at",
+                        {{"type", "array"},
+                         {"items", {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "number"}}}}},
+                         {"description", "Places [x, y] in mm on the plate, at most " + std::to_string(kLayerShapeMaxAt) + "."}}}},
+                      {"object"}),
+        [](const json& args, ToolContext& ctx) {
+            if (!AgentTestMode::enabled())
+                fail("not_test_mode", "get_layer_shape works in agent test mode only");
+            if (args.contains("layer") == args.contains("z"))
+                fail("invalid_argument", "Give either layer or z");
+            LayerShapeQuery query;
+            std::set<std::string> what;
+            if (args.contains("what"))
+                what = args["what"].get<std::set<std::string>>();
+            query.surfaces   = what.count("surfaces") != 0;
+            query.lines      = what.count("lines") != 0;
+            query.outline    = what.empty() || what.count("outline") != 0;
+            query.points     = arg_bool(args, "points", false);
+            query.max_points = std::size_t(std::clamp(arg_int(args, "max_points", int(kLayerShapeDefaultPoints)), 1, int(kLayerShapeMaxPoints)));
+            if (args.contains("only"))
+                query.only = args["only"].get<std::set<std::string>>();
+            if (args.contains("at")) {
+                if (args["at"].size() > kLayerShapeMaxAt)
+                    fail("invalid_argument", "at takes at most " + std::to_string(kLayerShapeMaxAt) + " places");
+                for (const json& place : args["at"]) {
+                    if (place.size() != 2)
+                        fail("invalid_argument", "A place in at is [x, y]");
+                    const Vec2d mm(place[0].get<double>(), place[1].get<double>());
+                    if (!(mm.cwiseAbs().maxCoeff() <= kLayerShapeMaxCoordinate))
+                        fail("invalid_argument", "A place in at is out of range");
+                    query.at.push_back(mm);
+                }
+            }
+            const int                   object_index   = arg_int(args, "object", 0);
+            const int                   instance_index = arg_int(args, "instance", 0);
+            const int                   layer_number   = arg_int(args, "layer", 0); // 0: by z
+            const double                z              = arg_double(args, "z", 0.);
+            const std::optional<int>    plate_arg      = args.contains("plate") ? std::optional<int>(arg_int(args, "plate", 0)) : std::nullopt;
+            return ToolResult::ok(ctx.run_ui([query, object_index, instance_index, layer_number, z, plate_arg]() -> json {
+                Plater& plater = ui_plater();
+                refuse_in_gcode_viewer();
+                PartPlateList& plates = plater.get_partplate_list();
+                const int      index  = plate_arg ? *plate_arg : plates.get_curr_plate_index();
+                if (index < 0 || index >= plates.get_plate_count())
+                    fail("no_such_plate", "No plate " + std::to_string(index) + ": the project has " + std::to_string(plates.get_plate_count()));
+                const ModelObjectPtrs& objects = plater.model().objects;
+                if (object_index >= int(objects.size()))
+                    fail("no_such_object", "No object " + std::to_string(object_index) + ": the project has " + std::to_string(objects.size()));
+                const ModelObject& object = *objects[std::size_t(object_index)];
+                if (instance_index >= int(object.instances.size()))
+                    fail("no_such_instance", "Object " + std::to_string(object_index) + " has " + std::to_string(object.instances.size()) + " instances");
+                const Print&     print  = sliced_print(plater, index);
+                const SlicedCopy sliced = sliced_copy(print, object, *object.instances[std::size_t(instance_index)]);
+                if (sliced.object == nullptr) {
+                    const int stands_on = plates.find_instance(object_index, instance_index);
+                    fail("not_on_plate", "The slice of plate " + std::to_string(index) + " does not have it: it " +
+                                             (stands_on < 0 ? "is on no plate" : stands_on != index ? "is on plate " + std::to_string(stands_on) : "is not printed"));
+                }
+                std::vector<std::pair<double, double>> bounds;
+                for (const Layer* layer : sliced.object->layers())
+                    bounds.emplace_back(layer->bottom_z(), layer->print_z);
+                const std::optional<std::size_t> at = layer_number == 0                ? layer_at_height(bounds, z) :
+                                                      layer_number <= int(bounds.size()) ? std::optional<std::size_t>(layer_number - 1) :
+                                                                                           std::nullopt;
+                if (!at)
+                    throw ToolFailure("The object has no such layer",
+                                      {{"code", "no_such_layer"},
+                                       {"layer_count", bounds.size()},
+                                       {"z_range", bounds.empty() ? json(nullptr) : json::array({bounds.front().first, bounds.back().second})}});
+                const Layer&                     layer = *sliced.object->get_layer(int(*at));
+                std::vector<const SupportLayer*> supports;
+                for (const SupportLayer* support : sliced.object->support_layers())
+                    if (std::abs(support->print_z - layer.print_z) <= EPSILON)
+                        supports.push_back(support);
+                json out = layer_shape_json(layer_geometry(layer, supports, sliced.copy->shift_without_plate_offset()), query);
+                out["plate"]       = index;
+                out["object"]      = object_index;
+                out["name"]        = object.name;
+                out["instance"]    = instance_index;
+                out["layer"]       = *at + 1;
+                out["layer_count"] = bounds.size();
+                out["z"]           = layer.print_z;
+                out["height"]      = layer.height;
+                return out;
+            }));
+        });
+    shape.group = "Plates";
+    catalog.add(shape);
 }
 
 }}} // namespace Slic3r::GUI::Mcp

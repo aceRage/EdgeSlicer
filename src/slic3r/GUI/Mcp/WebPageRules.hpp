@@ -54,6 +54,8 @@ std::string page_script(const nlohmann::json& request);
 // stands, everything after the host of an address, the token of a /r/<token>/ path, the value after "access code:",
 // "token=" and their like, and runs that look like a key, a token or a serial number.
 std::string mask_page_text(const std::string& text, const std::string& page_secret);
+// The same for a text of one of the app's own panels, where "Pin: ..." speaks of a connector, not of a PIN.
+std::string mask_panel_text(const std::string& text);
 // Every string of `value`, at any depth, through mask_page_text().
 nlohmann::json mask_page_json(nlohmann::json value, const std::string& page_secret);
 

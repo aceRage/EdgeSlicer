@@ -1472,6 +1472,7 @@ CutPaintCarry carry_cut_painting_to_uncut(const std::vector<const ModelObject*>&
         remap(sp, sp.seam, uncut.seam_facets);
         remap(sp, sp.mmu, uncut.mmu_segmentation_facets);
         remap(sp, sp.fuzzy, uncut.fuzzy_skin_facets);
+        remap(sp, sp.inset, uncut.inset_facets);
     }
     out.carried = true;
     return out;

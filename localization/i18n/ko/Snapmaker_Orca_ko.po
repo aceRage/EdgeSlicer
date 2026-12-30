@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 09:19-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -7522,6 +7522,9 @@ msgstr "객체별 설정 모드로 전환하여 선택한 객체의 프로세스
 msgid "Remove paint-on fuzzy skin"
 msgstr "칠한 퍼지 스킨 제거"
 
+msgid "Remove painted insets"
+msgstr "칠한 음각 제거"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "잘라내기의 일부인 객체에서 커넥터 삭제"
 
@@ -11660,6 +11663,9 @@ msgstr "STL에서 모양 불러오기..."
 msgid "Settings"
 msgstr "설정"
 
+msgid "Value is out of range."
+msgstr "값이 범위를 벗어났습니다."
+
 msgid "Texture"
 msgstr "텍스처"
 
@@ -12430,9 +12436,6 @@ msgstr "레이어"
 
 msgid "Empty string"
 msgstr "빈 문자열"
-
-msgid "Value is out of range."
-msgstr "값이 범위를 벗어났습니다."
 
 #, c-format
 msgid "%s can't be a percentage"
@@ -15368,6 +15371,9 @@ msgstr "잘라내기 커넥터"
 msgid "Paint-on fuzzy skin"
 msgstr "퍼지 스킨 칠하기"
 
+msgid "Painted insets"
+msgstr "칠한 음각"
+
 msgid "Color Pattern"
 msgstr "색상 패턴"
 
@@ -17338,6 +17344,16 @@ msgid ""
 msgstr ""
 "%1%의 브림 날개는 EdgeSlicer 설정이어서 제외했으므로 Bambu Studio에서는 출력"
 "되지 않습니다."
+
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+"칠한 음각은 이 파일에 포함되지 않습니다. 포함하려면 적용한 뒤 다시 내보내세"
+"요."
+
+msgid "Apply Inset"
+msgstr "음각 적용"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Bambu Studio용 프로젝트를 내보내지 못했습니다."
@@ -20263,6 +20279,11 @@ msgstr "이 사전 설정 삭제"
 msgid "Search in preset"
 msgstr "사전 설정에서 찾기"
 
+#, c-format
+msgid "%d setting changed"
+msgid_plural "%d settings changed"
+msgstr[0] "변경된 설정 %d개"
+
 msgid ""
 "Standard and High flow settings of this nozzle differ. Choose which values "
 "to keep for both flow modes. This will overwrite the other mode."
@@ -21827,11 +21848,6 @@ msgstr "모두 표시"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "설정 보기를 '고급'(모든 설정)으로 전환합니다."
-
-#, c-format
-msgid "%d setting changed"
-msgid_plural "%d settings changed"
-msgstr[0] "변경된 설정 %d개"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -35829,6 +35845,41 @@ msgstr ""
 "레진 홈을 둘러싼 벽 수로, 최소 2개입니다. 바깥 가장자리에 남기거나 추가하는 "
 "벽의 너비는 선 이 개수만큼입니다. 0으로 설정하면 '벽 루프'를 사용합니다."
 
+msgid "Inset depth"
+msgstr "음각 깊이"
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
+msgstr ""
+"칠한 영역을 얼마나 깊이 넣을지 정합니다. 표면에 수직으로 잽니다. 평평한 상단"
+"은 레이어 단위로 처리합니다. 측면에서는 약 2 mm를 넘으면 천장이 처질 수 있습"
+"니다."
+
+msgid "Inset depth 2"
+msgstr "음각 깊이 2"
+
+msgid "Inset depth 3"
+msgstr "음각 깊이 3"
+
+msgid "Inset depth 4"
+msgstr "음각 깊이 4"
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+"칠한 음각에 쓰는 추가 깊이입니다. 이 깊이로 칠한 영역에 적용됩니다. 0이면 음"
+"각 깊이를 사용합니다."
+
+msgid "Keep a wall at the edge"
+msgstr "가장자리에 벽 남기기"
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr "바깥쪽과 구멍 둘레에 벽을 남겨, 칠한 상단이 포켓이 되게 합니다."
+
 msgid "Top shell thickness"
 msgstr "상단 쉘 두께"
 
@@ -38346,6 +38397,15 @@ msgstr ""
 msgid ""
 "The loopback port of the MCP endpoint; 0 or left out lets the system pick "
 "one, which <datadir>/mcp/server.json then names. Implies --mcp."
+msgstr ""
+
+msgid "MCP instance name"
+msgstr ""
+
+msgid ""
+"For automated tests only, with --mcp: a name for this copy when several run "
+"on one data folder. Its server.json is then <datadir>/mcp/instance-<name>/"
+"server.json. Letters, digits, '-' and '_', at most 32."
 msgstr ""
 
 msgid "Private phone hub (agent test mode)"
@@ -45408,10 +45468,151 @@ msgstr ""
 "필라멘트 매핑을 수동으로 설정하세요. 필라멘트 메뉴에서 노즐을 선택한 다음(출"
 "력 위치: 왼쪽 또는 오른쪽) 다시 슬라이스하세요."
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr "부품이 너무 얇은 곳 %1%개"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "너무 좁음 %1%곳"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr "다른 부품에 가려진 곳 %1%개"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr "아랫면 %1%개"
+
+msgid "Spiral vase: painted insets are not made."
+msgstr "나선형 꽃병 모드: 칠한 음각을 만들지 않습니다."
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr "칠한 음각: %1%개 만듦"
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr "더 얕은 것 %1%개(%2% mm)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr "부품이 충분히 두꺼운 곳만 파낸 것 %1%개"
+
+#. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+#, boost-format
+msgid "%1% not sealed for resin (on a slope or side)"
+msgstr "레진용으로 밀봉되지 않은 것 %1%개(경사면 또는 측면)"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr "제외된 것 %1%개(%2%)"
+
+msgid "Offset layers"
+msgstr "옵셋 레이어"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr "칠한 음각이 있어 이 객체에서는 꺼집니다: %1%."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
+"이 플레이트에는 칠한 음각을 만들 수 없습니다(%1%). 깊이나 칠을 바꾸거나 음각 "
+"도구에서 칠을 지우세요."
+
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
+msgid "support"
+msgstr "서포트"
+
+msgid "seam"
+msgstr "재봉선"
+
+msgid "fuzzy skin"
+msgstr "퍼지 스킨"
+
+msgid "There is no painted inset to apply."
+msgstr "적용할 칠한 음각이 없습니다."
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+"이 객체의 복제본은 크기나 기울기가 서로 달라 하나의 메시에 모든 포켓을 담을 "
+"수 없습니다. 먼저 별도의 객체로 만드세요."
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr "이 부품의 메시는 닫힌 입체가 아닙니다. 먼저 수리하세요."
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr "이 객체에는 칠한 음각을 만들 수 없습니다. 깊이나 칠을 바꾸세요."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr "이 객체에는 칠한 음각을 만들 수 없습니다(%1%). 깊이나 칠을 바꾸세요."
+
+msgid "Nothing of the part would be left."
+msgstr "부품이 하나도 남지 않게 됩니다."
+
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr "부품이 너무 얇아 설정보다 얕은 음각: %1%."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr "음각이 생기지 않고 칠이 사라진 영역: %1%(%2%)."
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr ""
+"나선형 꽃병 모드가 켜져 있으면 출력에는 칠한 음각이 없습니다. 메시에는 있습니"
+"다."
+
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
+#, boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "들어간 영역의 다른 칠이 제거되었습니다: %1%."
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+"음각은 출력에서처럼 객체의 다른 부품도 지나갑니다. 그 부품들도 파냈습니다."
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr "파낸 부품의 텍스트나 SVG는 더 이상 편집할 수 없습니다."
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+"파낸 메시가 몇 군데에서 자기 자신과 맞닿을 수 있으며, 다른 프로그램에서 오류"
+"로 표시될 수 있습니다."
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
+msgstr ""
+"이 메시에 포켓을 파낼 수 없습니다. 메시를 수리하거나 깊이를 조금 바꾸면 될 "
+"수 있습니다."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -45458,9 +45659,6 @@ msgstr "%1%개는 꽉 찬 바닥을 유지하기 위해 설정보다 얕게 만�
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "%1%개는 모델 벽이 선 두 개보다 얇습니다."
-
-msgid "Offset layers"
-msgstr "옵셋 레이어"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -55741,6 +55939,111 @@ msgstr "퍼지 스킨 칠하기 나가기"
 msgid "Paint-on fuzzy skin editing"
 msgstr "퍼지 스킨 칠하기 편집"
 
+msgid "Inset"
+msgstr "음각"
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr "음각: 영역을 칠해 부품 안으로 들어가게 합니다."
+
+msgid "Add inset"
+msgstr "음각 추가"
+
+msgid "Remove inset"
+msgstr "음각 제거"
+
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr "깊이 추가"
+
+#. TRN Inset tool: tick box, shows the painted areas sunk into the part.
+msgid "Show result"
+msgstr "결과 보기"
+
+#. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
+msgid "Seal for resin"
+msgstr "레진용 밀봉"
+
+msgid "Change inset"
+msgstr "음각 변경"
+
+msgid ""
+"A painted part has its own Resin wells setting. Change it in the settings of "
+"that part."
+msgstr ""
+"칠한 부품에 자체 레진 홈 설정이 있습니다. 해당 부품의 설정에서 변경하세요."
+
+msgid ""
+"Resin wells is already on for this object, and that seals pockets too. "
+"Change it in the print settings."
+msgstr ""
+"이 객체에는 레진 홈이 이미 켜져 있으며 포켓도 밀봉합니다. 출력 설정에서 변경"
+"하세요."
+
+msgid ""
+"Print the pocket walls and floor closed so the pocket can hold resin. Test "
+"with water first.\n"
+"Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
+"Seal recesses."
+msgstr ""
+"포켓에 레진을 담을 수 있도록 벽과 바닥을 빈틈없이 출력합니다. 먼저 물로 시험"
+"하세요.\n"
+"평평한 상단의 포켓만 밀봉할 수 있습니다. 객체의 레진 홈을 오목한 부분 밀봉으"
+"로 설정합니다."
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, boost-format
+msgid "Depth %1%"
+msgstr "깊이 %1%"
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr "이 깊이로 칠한 곳이 있습니다. 먼저 지우거나 다른 깊이로 덧칠하세요."
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
+msgstr ""
+"단이 있거나 깊이가 서로 다른 포켓을 위해 칠할 깊이를 추가합니다. 최대 4개."
+
+msgid "Flat tops: rounded to whole layers."
+msgstr "평평한 상단: 레이어 단위로 반올림됩니다."
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
+msgstr[0] "평평한 상단: 깊이 %1% mm(%2%개 레이어)"
+
+msgid ""
+"Show the painted areas sunk by the depth before slicing. This is a sketch: "
+"edge walls and pockets that come out shallower only show in the sliced "
+"preview."
+msgstr ""
+"슬라이스 전에 칠한 영역을 깊이만큼 들어간 모습으로 보여 줍니다. 이것은 대략적"
+"인 그림입니다. 가장자리 벽과 더 얕아지는 포켓은 슬라이스한 미리보기에서만 보"
+"입니다."
+
+msgid "Click a face to paint it up to its edges."
+msgstr "면을 클릭하면 가장자리까지 칠합니다."
+
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+"칠한 음각을 메시에 파내어 내보낸 파일과 다른 프로그램에서도 유지되게 합니다. "
+"각각 설정한 깊이 그대로이며 레이어 단위로 반올림하지 않습니다. 적용한 뒤에는 "
+"실행 취소하지 않는 한 깊이를 바꿀 수 없습니다."
+
+msgid "Entering Inset"
+msgstr "음각 진입"
+
+msgid "Leaving Inset"
+msgstr "음각 나가기"
+
+msgid "Inset editing"
+msgstr "음각 편집"
+
 msgid "Entering Measure gizmo"
 msgstr "측정 변형도구 진입"
 
@@ -56341,6 +56644,18 @@ msgid ""
 msgstr ""
 "조각들을 하나의 솔리드로 병합할 수 없어, 겹친 솔리드로 유지합니다. 슬라이서"
 "가 이를 병합합니다."
+
+msgid "Applying the insets"
+msgstr "음각을 적용하는 중"
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "그사이 객체가 변경되었습니다. 아무것도 적용되지 않았습니다."
+
+msgid "Another project is open now. Nothing was applied."
+msgstr "지금 다른 프로젝트가 열려 있습니다. 아무것도 적용되지 않았습니다."
+
+msgid "Undo brings everything back."
+msgstr "실행 취소하면 모두 돌아옵니다."
 
 msgid "An unexpected error occurred"
 msgstr "예기치 않은 오류가 발생했습니다"
@@ -58945,6 +59260,74 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "칠한 음각은 이 파일에 포함되지 않습니다. 포함하려면 영구 적용한 뒤 다시 내"
+#~ "보내세요."
+
+#~ msgid "Make permanent"
+#~ msgstr "영구 적용"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "영구 적용할 칠한 음각이 없습니다."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "칠한 영역 %1%개는 출력에서처럼 포켓이 생기지 않으며(%2%) 칠이 사라집니다."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "나선형 꽃병 모드가 켜져 있으면 출력에는 칠한 음각이 없습니다. 메시에는 들"
+#~ "어갑니다."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "들어간 영역의 다른 칠은 제거됩니다: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "포켓은 출력에서처럼 이 객체의 다른 부품도 지나갑니다. 그 부품들도 파냅니"
+#~ "다."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "칠한 음각을 메시에 파내어 내보낸 파일과 다른 프로그램에서도 유지되게 합니"
+#~ "다. 각각 설정한 깊이 그대로이며 레이어 단위로 반올림하지 않습니다."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "음각을 영구 적용하는 중"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "그사이 객체가 변경되었습니다. 아무것도 영구 적용되지 않았습니다."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr ""
+#~ "지금 다른 프로젝트가 열려 있습니다. 아무것도 영구 적용되지 않았습니다."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "칠한 음각은 내보낸 파일에서도 메시의 일부가 됩니다. 깊이는 더 이상 바꿀 "
+#~ "수 없습니다."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "음각 영구 적용"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "실행 취소하면 칠한 음각이 돌아옵니다."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "객체별 출력에서는 일정한 레이어 시간이 꺼집니다."

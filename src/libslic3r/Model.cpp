@@ -1473,6 +1473,11 @@ bool Model::is_fuzzy_skin_painted() const
     return std::any_of(this->objects.cbegin(), this->objects.cend(), [](const ModelObject *mo) { return mo->is_fuzzy_skin_painted(); });
 }
 
+bool Model::is_inset_painted() const
+{
+    return std::any_of(this->objects.cbegin(), this->objects.cend(), [](const ModelObject *mo) { return mo->is_inset_painted(); });
+}
+
 
 static void add_cut_volume(TriangleMesh& mesh, ModelObject* object, const ModelVolume* src_volume, const Transform3d& cut_matrix, const std::string& suffix = {}, ModelVolumeType type = ModelVolumeType::MODEL_PART)
 {
@@ -1794,6 +1799,11 @@ bool ModelObject::is_mm_painted() const
 bool ModelObject::is_fuzzy_skin_painted() const
 {
     return std::any_of(this->volumes.cbegin(), this->volumes.cend(), [](const ModelVolume *mv) { return mv->is_fuzzy_skin_painted(); });
+}
+
+bool ModelObject::is_inset_painted() const
+{
+    return std::any_of(this->volumes.cbegin(), this->volumes.cend(), [](const ModelVolume *mv) { return mv->is_model_part() && mv->is_inset_painted(); });
 }
 
 void ModelObject::sort_volumes(bool full_sort)
@@ -2393,6 +2403,7 @@ void ModelObject::convert_units(ModelObjectPtrs& new_objects, ConversionType con
             vol->seam_facets.assign(volume->seam_facets);
             vol->mmu_segmentation_facets.assign(volume->mmu_segmentation_facets);
             vol->fuzzy_skin_facets.assign(volume->fuzzy_skin_facets);
+            vol->inset_facets.assign(volume->inset_facets);
             // Airbrush P3 (A4): same triangles, same field; a unit conversion below re-bakes it.
             vol->airbrush_field = volume->airbrush_field;
 
@@ -2511,6 +2522,7 @@ void ModelVolume::reset_extra_facets()
     this->seam_facets.reset();
     this->mmu_segmentation_facets.reset();
     this->fuzzy_skin_facets.reset();
+    this->inset_facets.reset();
     // Airbrush P3 (A4): the colour field goes with the paint it was baked into. A caller that keeps
     // the paint (restore_painting(), Cut::finalize()) carries the field over again.
     this->airbrush_field.reset();
@@ -2536,6 +2548,7 @@ std::optional<TriangleSelector::SavedPainting> ModelVolume::save_painting() cons
         sp.seam      = seam_facets.get_data();
         sp.mmu       = mmu_segmentation_facets.get_data();
         sp.fuzzy     = fuzzy_skin_facets.get_data();
+        sp.inset     = inset_facets.get_data();
         sp.airbrush_field = airbrush_field;
         return sp;
     }
@@ -2576,6 +2589,7 @@ void ModelVolume::restore_painting(const std::optional<TriangleSelector::SavedPa
     else
         remap_one(saved->mmu, mmu_segmentation_facets);
     remap_one(saved->fuzzy,     fuzzy_skin_facets);
+    remap_one(saved->inset,     inset_facets);
     if (saved->airbrush_field && !keep_existing_paint && is_model_part()) {
         const TriangleSelector::TriangleSplittingData base = mmu_segmentation_facets.get_data();
         Airbrush::airbrush_carry_field(*this, *saved->airbrush_field, saved->mesh.its, saved->mmu,
@@ -2730,10 +2744,10 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
                 if (new_vol->mmu_segmentation_facets.timestamp() == volume->mmu_segmentation_facets.timestamp())
                     new_vol->mmu_segmentation_facets.reset(); // BBS: let next assign take effect
                 new_vol->mmu_segmentation_facets.assign(volume->mmu_segmentation_facets);
-                // Keep paint v2: support, seam and fuzzy skin stay the same way (same mesh); only the
+                // Keep paint v2: support, seam, fuzzy skin and inset stay the same way (same mesh); only the
                 // colour was kept before.
                 for (FacetsAnnotation ModelVolume::*layer : { &ModelVolume::supported_facets, &ModelVolume::seam_facets,
-                                                             &ModelVolume::fuzzy_skin_facets }) {
+                                                             &ModelVolume::fuzzy_skin_facets, &ModelVolume::inset_facets }) {
                     if ((new_vol->*layer).timestamp() == (volume->*layer).timestamp())
                         (new_vol->*layer).reset();
                     (new_vol->*layer).assign(volume->*layer);
@@ -2823,7 +2837,7 @@ ModelObjectPtrs ModelObject::merge_volumes(std::vector<int>& vol_indeces)
     // order (only vertex indices are offset), so face f of the merged mesh maps
     // exactly to the captured per-part triangles below. Capture before
     // reset_mesh() empties the source volumes.
-    std::vector<std::string> merged_supported, merged_seam, merged_mmu, merged_fuzzy;
+    std::vector<std::string> merged_supported, merged_seam, merged_mmu, merged_fuzzy, merged_inset;
     for (int i : vol_indeces) {
         auto volume = volumes[i];
         if (!volume->mesh().empty()) {
@@ -2833,6 +2847,7 @@ ModelObjectPtrs ModelObject::merge_volumes(std::vector<int>& vol_indeces)
                 merged_seam.emplace_back(volume->seam_facets.get_triangle_as_string((int)f));
                 merged_mmu.emplace_back(volume->mmu_segmentation_facets.get_triangle_as_string((int)f));
                 merged_fuzzy.emplace_back(volume->fuzzy_skin_facets.get_triangle_as_string((int)f));
+                merged_inset.emplace_back(volume->inset_facets.get_triangle_as_string((int)f));
             }
             const auto volume_matrix = volume->get_matrix();
             TriangleMesh mesh_(volume->mesh());
@@ -2856,6 +2871,7 @@ ModelObjectPtrs ModelObject::merge_volumes(std::vector<int>& vol_indeces)
         if (!merged_seam[f].empty())      vol->seam_facets.set_triangle_from_string((int)f, merged_seam[f]);
         if (!merged_mmu[f].empty())       vol->mmu_segmentation_facets.set_triangle_from_string((int)f, merged_mmu[f]);
         if (!merged_fuzzy[f].empty())     vol->fuzzy_skin_facets.set_triangle_from_string((int)f, merged_fuzzy[f]);
+        if (!merged_inset[f].empty())     vol->inset_facets.set_triangle_from_string((int)f, merged_inset[f]);
     }
     for (int i = 0; i < volumes.size();i++) {
         if (std::find(vol_indeces.begin(), vol_indeces.end(), i) != vol_indeces.end()) {
@@ -3659,6 +3675,7 @@ size_t ModelVolume::split(unsigned int max_extruders)
             this->supported_facets.reset();
             this->seam_facets.reset();
             this->fuzzy_skin_facets.reset();
+            this->inset_facets.reset();
         }
         else
             this->object->volumes.insert(this->object->volumes.begin() + (++ivolume), new ModelVolume(object, *this, std::move(mesh)));
@@ -3733,6 +3750,7 @@ void ModelVolume::assign_new_unique_ids_recursive()
     seam_facets.set_new_unique_id();
     mmu_segmentation_facets.set_new_unique_id();
     fuzzy_skin_facets.set_new_unique_id();
+    inset_facets.set_new_unique_secondary_id();
     // As set_new_unique_id() already does: the undo/redo stack stores FacetsAnnotation contents keyed
     // by ObjectID, so a clone left sharing these ids with its source can be handed the source's mask
     // on an undo - after which a paint mask and the mesh it was recorded against no longer match.
@@ -4969,6 +4987,13 @@ bool model_fuzzy_skin_data_changed(const ModelObject &mo, const ModelObject &mo_
     return model_property_changed(mo, mo_new,
         [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART; },
         [](const ModelVolume &mv_old, const ModelVolume &mv_new){ return mv_old.fuzzy_skin_facets.timestamp_matches(mv_new.fuzzy_skin_facets); });
+}
+
+bool model_inset_data_changed(const ModelObject &mo, const ModelObject &mo_new)
+{
+    return model_property_changed(mo, mo_new,
+        [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART; },
+        [](const ModelVolume &mv_old, const ModelVolume &mv_new){ return mv_old.inset_facets.timestamp_matches(mv_new.inset_facets); });
 }
 
 bool model_brim_points_data_changed(const ModelObject& mo, const ModelObject& mo_new)

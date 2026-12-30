@@ -11729,6 +11729,39 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));
 
+    def = this->add("inset_depth", coFloat);
+    def->label = L("Inset depth");
+    def->category = L("Strength");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->tooltip = L("How far the painted area is sunk, measured square to the surface. Flat tops use whole layers. "
+                     "In a side face, the ceiling may sag above about 2 mm.");
+    def->min = 0.05;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.6));
+
+    // More depths, for the other paint of the Inset tool. 0: not set, as Depth 1.
+    for (const auto &[key, label] : { std::pair<const char *, const char *>{ "inset_depth_2", L("Inset depth 2") },
+                                      std::pair<const char *, const char *>{ "inset_depth_3", L("Inset depth 3") },
+                                      std::pair<const char *, const char *>{ "inset_depth_4", L("Inset depth 4") } }) {
+        def = this->add(key, coFloat);
+        def->label = label;
+        def->category = L("Strength");
+        def->sidetext = L("mm");	// millimeters, CIS languages need translation
+        def->tooltip = L("One more depth for painted insets, for the areas painted with it. 0 uses Inset depth.");
+        def->min = 0;
+        def->max = 10;
+        def->mode = comAdvanced;
+        def->set_default_value(new ConfigOptionFloat(0.));
+    }
+
+    def = this->add("inset_edge_wall", coBool);
+    def->label = L("Keep a wall at the edge");
+    def->category = L("Strength");
+    def->tooltip = L("Leaves a wall along the outside and around holes, so a painted top becomes a pocket.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
     def = this->add("top_shell_thickness", coFloat);
     def->label = L("Top shell thickness");
     def->category = L("Strength");
@@ -16618,6 +16651,12 @@ CLITransformConfigDef::CLITransformConfigDef()
                    "of the object (wide tines and webs), and switch the live settings off. Only `part` is supported.";
     def->cli_params = "part";
     def->set_default_value(new ConfigOptionString("part"));
+
+    // EdgeSlicer: "Apply Inset" of the Inset tool (tests/design_painted_inset.md, section 8).
+    def = this->add("apply_insets", coBool);
+    def->label = "Apply insets";
+    def->tooltip = "Cut the painted insets of every object into its mesh, so an export has them too.";
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("orient", coInt);
     def->label = L("Orient Options");

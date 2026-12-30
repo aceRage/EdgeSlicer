@@ -360,6 +360,11 @@ std::uint64_t instance_hash(const ModelObject &obj, const ModelInstance &inst, c
         hash_paint(H, v->seam_facets);
         hash_paint(H, v->mmu_segmentation_facets);
         hash_paint(H, v->fuzzy_skin_facets);
+        // Only when painted: a plate without an inset keeps the hash it had before the feature.
+        if (v->is_inset_painted()) {
+            H.str("inset");
+            hash_paint(H, v->inset_facets);
+        }
     }
     return H.h;
 }

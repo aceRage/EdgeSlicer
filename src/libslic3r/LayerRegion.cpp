@@ -334,7 +334,7 @@ void LayerRegion::generate_perimeters(const SurfaceCollection &slices, const Lay
         perimeter_config.only_one_wall_top.value    = false;
         perimeter_config.only_one_wall_bottom.value = false;
     }
-    if (this->layer()->object()->resin_wells().made > 0)
+    if (this->layer()->object()->resin_wells().made > 0 || this->layer()->object()->has_painted_insets())
         perimeter_config.offset_layers.value = false;
     perimeter_config.wall_filament.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.wall_filament.value))));
     if (region_config.outer_wall_filament.value > 0)

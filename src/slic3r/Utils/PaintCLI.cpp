@@ -111,6 +111,18 @@ const std::vector<std::pair<EnforcerBlockerType, std::string>> &fuzzy_states()
     return s;
 }
 
+const std::vector<std::pair<EnforcerBlockerType, std::string>> &inset_states()
+{
+    // One state per depth slot of a painted inset.
+    static const std::vector<std::pair<EnforcerBlockerType, std::string>> s = {
+        {EnforcerBlockerType::INSET, "INSET"},
+        {EnforcerBlockerType(2), "INSET_2"},
+        {EnforcerBlockerType(3), "INSET_3"},
+        {EnforcerBlockerType(4), "INSET_4"},
+    };
+    return s;
+}
+
 const std::vector<std::pair<EnforcerBlockerType, std::string>> &mmu_states()
 {
     static std::vector<std::pair<EnforcerBlockerType, std::string>> s = [] {
@@ -172,6 +184,7 @@ void inspect_to_json(const std::vector<Model> &models, const std::vector<std::st
                 paints["seam"]             = inspect_layer(*mv, mv->seam_facets, supports_states(), vol_painted);
                 paints["mmu_segmentation"] = inspect_layer(*mv, mv->mmu_segmentation_facets, mmu_states(), vol_painted);
                 paints["fuzzy_skin"]       = inspect_layer(*mv, mv->fuzzy_skin_facets, fuzzy_states(), vol_painted);
+                paints["inset"]            = inspect_layer(*mv, mv->inset_facets, inset_states(), vol_painted);
                 vol["paints"]               = std::move(paints);
                 vol["painted_facets_total"] = vol_painted;
 
