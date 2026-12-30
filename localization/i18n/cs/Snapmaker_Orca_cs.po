@@ -47031,10 +47031,10 @@ msgstr "mimo vodorovnou horní plochu: %1%"
 msgid "%1% in a pocket"
 msgstr "v kapse: %1%"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "vytištěno plně: %1% (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "shora uzavřeno: %1% (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47046,7 +47046,7 @@ msgstr "příliš malé: %1%"
 msgid "%1% in other solid layers"
 msgstr "v jiných plných vrstvách: %1%"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Bez vrchních vrstev: %1%."
