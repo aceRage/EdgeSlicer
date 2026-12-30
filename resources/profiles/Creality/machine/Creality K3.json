@@ -161,6 +161,7 @@
         "0x260"
     ],
     "printable_height": "260",
+    "printer_flush_multiplier": "1.3",
     "printer_model": "Creality K3",
     "printer_structure": "undefine",
     "printer_technology": "FFF",
