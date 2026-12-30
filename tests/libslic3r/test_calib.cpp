@@ -2,13 +2,16 @@
 #include <catch2/catch.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
 #include <boost/filesystem/path.hpp>
 
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
@@ -732,4 +735,218 @@ TEST_CASE("Ironing flow test mesh is a closed plate with two bands and side stri
     // Two 15 mm bands plus a 4 mm valley sit behind y = 0.
     CHECK(bb.max.y() == Approx(34.).margin(1e-3));
     CHECK(its_num_open_edges(its) == 0);
+}
+
+namespace {
+
+DynamicPrintConfig klipper_pattern_config(double acceleration, int machine_limit, bool relative_e = true)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", "klipper"},
+        {"default_acceleration", 0},
+        {"inner_wall_acceleration", 0},
+        {"outer_wall_acceleration", acceleration},
+        {"emit_machine_limits_to_gcode", false},
+        {"accel_to_decel_enable", false},
+        {"use_relative_e_distances", relative_e},
+        {"machine_max_acceleration_x", machine_limit},
+        {"machine_max_acceleration_y", machine_limit},
+        {"machine_max_acceleration_extruding", machine_limit},
+        {"layer_height", 0.2},
+        {"initial_layer_print_height", 0.2},
+    });
+    return config;
+}
+
+Calib_Params pa_pattern_params()
+{
+    Calib_Params params;
+    params.mode  = CalibMode::Calib_PA_Pattern;
+    params.start = 0.0;
+    params.end   = 0.02;
+    params.step  = 0.01;
+    return params;
+}
+
+Model pattern_handle_model()
+{
+    Model model;
+    model.add_object("pattern", "", make_cube(20, 20, 20))->add_instance();
+    return model;
+}
+
+int accel_from_limit_line(const std::string &line)
+{
+    const std::string key = "ACCEL=";
+    const auto        pos = line.find(key);
+    if (pos == std::string::npos)
+        return -1;
+    return std::stoi(line.substr(pos + key.size()));
+}
+
+void check_pattern_acceleration(const std::string &layer, int expected)
+{
+    const std::string command = "SET_VELOCITY_LIMIT ACCEL=";
+    const auto        last    = layer.rfind(command);
+    if (expected == 0) {
+        CHECK(last == std::string::npos);
+        CHECK(layer.find("M204 ") == std::string::npos);
+    } else {
+        REQUIRE(last != std::string::npos);
+        CHECK(std::stoi(layer.substr(last + command.size())) == expected);
+    }
+}
+
+// Firmware-effective acceleration on each "Print pattern wall" move, split by pattern start marker.
+std::vector<std::vector<int>> pattern_wall_accels(const std::string &layer)
+{
+    std::vector<std::vector<int>> out(1);
+    int                           current = 0;
+    std::istringstream            in(layer);
+    std::string                   line;
+    while (std::getline(in, line)) {
+        if (line.find("; start pressure advance pattern for layer") != std::string::npos && !out.back().empty())
+            out.emplace_back();
+        if (line.find("SET_VELOCITY_LIMIT ACCEL=") != std::string::npos)
+            current = accel_from_limit_line(line);
+        if (line.find("Print pattern wall") != std::string::npos)
+            out.back().push_back(current);
+    }
+    if (out.size() > 1 && out.back().empty())
+        out.pop_back();
+    return out;
+}
+
+CustomGCode::Info merge_pattern_layers(const CustomGCode::Info &first, const CustomGCode::Info &second)
+{
+    CustomGCode::Info merged = first;
+    REQUIRE(merged.gcodes.size() == second.gcodes.size());
+    for (size_t i = 0; i < merged.gcodes.size(); ++i)
+        merged.gcodes[i].extra += second.gcodes[i].extra;
+    return merged;
+}
+
+} // namespace
+
+TEST_CASE("The PA pattern respects the requested Klipper acceleration", "[Calib][Regression]")
+{
+    // The writer takes whole mm/s², so 0.5 also leaves acceleration to the firmware.
+    const double acceleration = GENERATE(0., 0.5, 1500.);
+    CAPTURE(acceleration);
+    const auto         config = klipper_pattern_config(acceleration, 3000);
+    const Model        model  = pattern_handle_model();
+    const ModelObject &object = *model.objects.front();
+    const Vec3d        origin(0., 0., 0.);
+    const Calib_Params params = pa_pattern_params();
+    CalibPressureAdvancePattern pattern(params, config, false, object, origin);
+    const auto info = pattern.generate_custom_gcodes(config, false, object, origin);
+
+    REQUIRE(info.gcodes.size() > 1);
+    for (size_t i = 0; i < info.gcodes.size(); ++i) {
+        CAPTURE(i);
+        const std::string &layer = info.gcodes[i].extra;
+        REQUIRE(layer.find("SET_PRESSURE_ADVANCE ") != std::string::npos);
+        if (i > 0 || acceleration < 1.)
+            check_pattern_acceleration(layer, int(acceleration));
+        if (i > 0 || acceleration < 1.) {
+            const auto walls = pattern_wall_accels(layer);
+            REQUIRE(walls.size() == 1);
+            REQUIRE_FALSE(walls.front().empty());
+            for (const int wall_accel : walls.front())
+                CHECK(wall_accel == int(acceleration));
+        }
+    }
+}
+
+TEST_CASE("Regenerating a PA pattern reissues the machine-limited acceleration", "[Calib][Regression]")
+{
+    // The temporary 1499 and requested 1500 both clamp to the same value.
+    constexpr int                limit    = 1000;
+    constexpr std::array<int, 4> requests = {1500, 0, 1500, 1500};
+
+    auto               config = klipper_pattern_config(requests[0], limit);
+    const Model        model  = pattern_handle_model();
+    const ModelObject &object = *model.objects.front();
+    const Vec3d        origin(0., 0., 0.);
+    const Calib_Params params = pa_pattern_params();
+    CalibPressureAdvancePattern pattern(params, config, false, object, origin);
+
+    for (size_t i = 0; i < requests.size(); ++i) {
+        CAPTURE(i, requests[i]);
+        config.opt_float("outer_wall_acceleration", 0) = requests[i];
+        const auto info = pattern.generate_custom_gcodes(config, false, object, origin);
+        REQUIRE(info.gcodes.size() > 1);
+        for (size_t layer = 1; layer < info.gcodes.size(); ++layer) {
+            CAPTURE(layer);
+            check_pattern_acceleration(info.gcodes[layer].extra, std::min(requests[i], limit));
+        }
+    }
+}
+
+TEST_CASE("Two Klipper PA patterns keep their accelerations in both orders", "[Calib][Regression]")
+{
+    const bool relative_e     = GENERATE(false, true);
+    const bool reverse_order  = GENERATE(false, true);
+    CAPTURE(relative_e, reverse_order);
+
+    constexpr int limit = 5000;
+    auto          config = klipper_pattern_config(2000, limit, relative_e);
+
+    Model model;
+    model.add_object("pattern_a", "", make_cube(20, 20, 20))->add_instance();
+    model.add_object("pattern_b", "", make_cube(20, 20, 20))->add_instance();
+    model.objects[0]->instances.front()->set_offset(Vec3d(0., 0., 0.));
+    model.objects[1]->instances.front()->set_offset(Vec3d(80., 0., 0.));
+    model.objects[0]->config.set_key_value("outer_wall_acceleration", new ConfigOptionFloats{2000.});
+    model.objects[1]->config.set_key_value("outer_wall_acceleration", new ConfigOptionFloats{8000.});
+
+    const int first_idx  = reverse_order ? 1 : 0;
+    const int second_idx = reverse_order ? 0 : 1;
+    const int first_acc  = reverse_order ? 5000 : 2000;
+    const int second_acc = reverse_order ? 2000 : 5000;
+
+    const Vec3d        origin(0., 0., 0.);
+    const Calib_Params params = pa_pattern_params();
+    CalibPressureAdvancePattern pattern(params, config, false, *model.objects.front(), origin);
+    const auto first  = pattern.generate_custom_gcodes(config, false, *model.objects[first_idx], origin);
+    const auto second = pattern.generate_custom_gcodes(config, false, *model.objects[second_idx], origin);
+    const auto merged = merge_pattern_layers(first, second);
+
+    REQUIRE(merged.gcodes.size() > 1);
+    for (size_t layer = 1; layer < merged.gcodes.size(); ++layer) {
+        CAPTURE(layer);
+        const auto walls = pattern_wall_accels(merged.gcodes[layer].extra);
+        REQUIRE(walls.size() == 2);
+        REQUIRE_FALSE(walls[0].empty());
+        REQUIRE_FALSE(walls[1].empty());
+        for (const int wall_accel : walls[0])
+            CHECK(wall_accel == first_acc);
+        for (const int wall_accel : walls[1])
+            CHECK(wall_accel == second_acc);
+    }
+}
+
+TEST_CASE("PA pattern acceleration matches for absolute and relative extrusion", "[Calib][Regression]")
+{
+    const bool relative_e = GENERATE(false, true);
+    CAPTURE(relative_e);
+    const auto         config = klipper_pattern_config(1500, 3000, relative_e);
+    const Model        model  = pattern_handle_model();
+    const ModelObject &object = *model.objects.front();
+    const Vec3d        origin(0., 0., 0.);
+    const Calib_Params params = pa_pattern_params();
+    CalibPressureAdvancePattern pattern(params, config, false, object, origin);
+    const auto info = pattern.generate_custom_gcodes(config, false, object, origin);
+
+    REQUIRE(info.gcodes.size() > 1);
+    for (size_t layer = 1; layer < info.gcodes.size(); ++layer) {
+        CAPTURE(layer);
+        check_pattern_acceleration(info.gcodes[layer].extra, 1500);
+        const auto walls = pattern_wall_accels(info.gcodes[layer].extra);
+        REQUIRE(walls.size() == 1);
+        REQUIRE_FALSE(walls.front().empty());
+        for (const int wall_accel : walls.front())
+            CHECK(wall_accel == 1500);
+    }
 }
