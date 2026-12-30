@@ -1761,3 +1761,163 @@ TEST_CASE("By layer without a tower, flush into infill and objects changes no fi
     CHECK(slice("flush_into_objects") == off);
     CHECK(slice("flush_into_infill") == off);
 }
+
+// ---------------------------------------------------------------------------------------------
+// "No sparse layers" by object: how far the head comes down beside a part already printed.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+const Machine CC{ "Elegoo", "Elegoo Centauri Carbon 0.4 nozzle", "0.20mm Standard @Elegoo CC 0.4 nozzle", "Elegoo PLA @ECC", { 128., 128. }, { 30., 200. }, false };
+
+// A 20 x 20 mm block: `base` mm in filament 1, then 1 mm with its halves in filaments 1 and 2. The first change of filament is
+// `base` mm up.
+ModelObject *add_two_colour_top(Model &model, const std::string &name, double base, const Vec2d &pos)
+{
+    ModelObject *object = model.add_object();
+    object->name        = name;
+    const auto part = [object](const Vec3d &size, const Vec3d &at, int filament) {
+        TriangleMesh box = make_cube(size.x(), size.y(), size.z());
+        box.translate(at.cast<float>());
+        ModelVolume *volume = object->add_volume(box);
+        volume->name        = "part" + std::to_string(object->volumes.size());
+        volume->config.set("extruder", filament);
+    };
+    part({ 20., 20., base }, { 0., 0., 0. }, 1);
+    part({ 10., 20., 1. }, { 0., 0., base }, 1);
+    part({ 10., 20., 1. }, { 10., 0., base }, 2);
+    place(object, pos);
+    return object;
+}
+
+// How far below the top of what its block has printed the prime tower is printed, at worst.
+double tower_below_the_part(const std::string &block)
+{
+    bool               in_tower = false;
+    double             z = 0., top = 0., worst = 0.;
+    std::istringstream lines(block);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.find("WIPE_TOWER_START") != std::string::npos)
+            in_tower = true;
+        else if (line.find("WIPE_TOWER_END") != std::string::npos)
+            in_tower = false;
+        if (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0)
+            continue;
+        line.resize(std::min(line.size(), line.find(';')));
+        if (const size_t at = line.find(" Z"); at != std::string::npos)
+            z = std::atof(line.c_str() + at + 2);
+        const size_t e = line.find(" E");
+        if (e == std::string::npos || std::atof(line.c_str() + e + 2) <= 0. || (line.find(" X") == std::string::npos && line.find(" Y") == std::string::npos))
+            continue;
+        if (in_tower)
+            worst = std::max(worst, top - z);
+        else
+            top = std::max(top, z);
+    }
+    return worst;
+}
+
+std::string printed_lines(const std::string &gcode)
+{
+    std::string        out;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);)
+        if (!line.empty() && line.front() != ';')
+            out += line + "\n";
+    return out;
+}
+
+bool noticed_no_sparse_layers(const Print &print)
+{
+    for (PrintStep step : { psWipeTower, psSkirtBrim })
+        for (const PrintStateBase::Warning &w : print.step_state_with_warnings(step).warnings)
+            if (w.current && w.message.find("No sparse layers") != std::string::npos)
+                return true;
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Object towers: No sparse layers does not take the head down beside the object", "[ObjectTowers][NoSparseLayers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC, &Voron }) {
+        DYNAMIC_SECTION(m->printer)
+        {
+            std::string printed[2];
+            for (const bool no_sparse : { false, true }) {
+                INFO("no sparse layers " << no_sparse);
+                Print print;
+                Model model;
+                for (int i = 0; i < 2; ++i)
+                    add_two_colour_top(model, "block" + std::to_string(i), 6., Vec2d(m->bed_center.x() - 55. + 110. * i, m->bed_center.y()));
+                DynamicPrintConfig cfg = machine_config(*m, true);
+                cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", no_sparse ? "1" : "0" } });
+                process(print, model, cfg, *m);
+                REQUIRE(print.object_wipe_towers().size() == 2);
+                const std::string gcode = Test::gcode(print);
+                size_t            with_tower = 0;
+                for (const std::string &block : blocks_of(gcode)) {
+                    with_tower += count_of(block, TOWER_START) > 0 ? 1 : 0;
+                    CHECK(tower_below_the_part(block) < 0.3);
+                }
+                CHECK(with_tower == 2);
+                // The option has no effect, and that is said.
+                CHECK(noticed_no_sparse_layers(print) == no_sparse);
+                printed[no_sparse] = printed_lines(gcode);
+            }
+            CHECK(printed[0] == printed[1]);
+        }
+    }
+}
+
+TEST_CASE("Object towers: no notice when No sparse layers has nothing to leave out", "[ObjectTowers][NoSparseLayers]")
+{
+    // Both filaments on every layer.
+    Print print;
+    Model model;
+    add_row(model, U1, { 2, 2 }, 110.);
+    DynamicPrintConfig cfg = machine_config(U1, true);
+    cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" } });
+    process(print, model, cfg, U1);
+    REQUIRE(print.object_wipe_towers().size() == 2);
+    CHECK_FALSE(noticed_no_sparse_layers(print));
+}
+
+// One copy printed by object has the plate's tower, which "No sparse layers" does keep low: the same rule as by layer.
+TEST_CASE("One object printed by object is kept clear of a low prime tower", "[ObjectTowers][NoSparseLayers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC }) {
+        for (const bool by_object : { false, true }) {
+            for (const bool per_object : { false, true }) {
+                DYNAMIC_SECTION(m->printer << (by_object ? ", by object" : ", by layer") << (per_object ? ", tower per object" : ""))
+                {
+                    DynamicPrintConfig cfg = machine_config(*m, per_object, by_object);
+                    cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" }, { "skirt_loops", "0" } });
+                    // 8 mm from the tower.
+                    {
+                        Print print;
+                        Model model;
+                        add_two_colour_top(model, "block", 6., Vec2d(128., 128.));
+                        cfg.set_deserialize_strict({ { "wipe_tower_x", 160. }, { "wipe_tower_y", 110. } });
+                        const StringObjectException error = apply_validate(print, model, cfg, *m);
+                        INFO(error.string);
+                        CHECK(error.string.find("No sparse layers") != std::string::npos);
+                        // Also where the check before slicing was not asked.
+                        print.set_status_silent();
+                        CHECK_THROWS_AS(print.process(), Slic3r::SlicingError);
+                    }
+                    // Far from the tower, and lower than the rod: the tower stays low.
+                    {
+                        Print print;
+                        Model model;
+                        add_two_colour_top(model, "block", 6., Vec2d(200., 60.));
+                        cfg.set_deserialize_strict({ { "wipe_tower_x", 40. }, { "wipe_tower_y", 200. } });
+                        process(print, model, cfg, *m);
+                        REQUIRE(print.has_wipe_tower());
+                        CHECK(tower_below_the_part(Test::gcode(print)) > 5.);
+                    }
+                }
+            }
+        }
+    }
+}
