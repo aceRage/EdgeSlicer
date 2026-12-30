@@ -3,6 +3,7 @@
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/AABBTreeIndirect.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
@@ -25,6 +26,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -94,17 +96,16 @@ void nt_faces(ModelVolume &volume, const NtFace &where, FacetsAnnotation ModelVo
 }
 
 // Part of the faces, by a state for each spot. In the coordinates of the object.
-void nt_where(ModelVolume &volume, const std::function<int(const Vec3d &)> &state, FacetsAnnotation ModelVolume::*layer = &ModelVolume::open_top_facets,
-              float finest = 0.1f)
+void nt_where(ModelVolume &volume, const std::function<int(const Vec3d &)> &state, FacetsAnnotation ModelVolume::*layer = &ModelVolume::open_top_facets)
 {
     const Transform3d m = volume.get_matrix();
-    TriangleSelector  selector(volume.mesh(), finest);
+    TriangleSelector  selector(volume.mesh(), 0.1f);
     selector.resample([&](const Vec3f &p) {
         TriangleSelector::SampledState s;
         s.leaf_area = 0.3f;    // finds a small spot in a large triangle
         s.state     = EnforcerBlockerType(state(m * p.cast<double>()));
         return s;
-    }, finest);
+    }, 0.1f);
     (volume.*layer).set(selector);
 }
 
@@ -862,15 +863,34 @@ TEST_CASE("No top layers: painting, slicing again and erasing", "[NoTopLayers]")
 
 TEST_CASE("No top layers: a finely brushed round top is no burden", "[NoTopLayers][NoTopLayersFinePaint]")
 {
-    // The brush cuts the long narrow triangles of a round top into tens of thousands of splinters. Slicing them took minutes.
-    const auto band = [](const Vec3d &p) {
-        const double turn = std::hypot(p.x(), p.y()) / 10. - std::atan2(p.y(), p.x()) / (2. * PI);
-        return p.z() > 4. - 1e-3 && turn - std::floor(turn) < 0.65 ? 1 : 0;
-    };
-    NtSliced s(nt_config(), make_cylinder(40., 4., 2. * PI / 360.),
-               [&band](Model &m) { nt_where(nt_part(m), band, &ModelVolume::open_top_facets, 0.05f); }, false);
+    // The brush cuts the long narrow triangles of a round top into hundreds of thousands of splinters. Slicing them took minutes.
+    const auto spiral = [](double turn) { return Vec3d(10. * turn * std::cos(2. * PI * turn), 10. * turn * std::sin(2. * PI * turn), 4.); };
+    NtSliced   s(nt_config(), make_cylinder(40., 4., 2. * PI / 360.), [&spiral](Model &m) {
+        ModelVolume                          &volume  = nt_part(m);
+        const indexed_triangle_set           &its     = volume.mesh().its;
+        const Transform3f                     to_mesh = volume.get_matrix().inverse().cast<float>();
+        const TriangleSelector::ClippingPlane no_clip;
+        TriangleSelector                      selector(volume.mesh(), 0.05f);
+        for (double turn = 0.; turn < 3.5; turn += 0.02) {
+            const Vec3f from = to_mesh * spiral(turn).cast<float>(), to = to_mesh * spiral(turn + 0.02).cast<float>();
+            // The stroke spreads from the face under its start.
+            int   facet = -1;
+            float least = std::numeric_limits<float>::max();
+            for (int f = 0; f < int(its.indices.size()); ++f) {
+                const Vec3f a = its.vertices[its.indices[f](0)], b = its.vertices[its.indices[f](1)], c = its.vertices[its.indices[f](2)];
+                const float away = (AABBTreeIndirect::detail::closest_point_to_triangle<Vec3f>(from, a, b, c) - from).norm();
+                if ((b - a).cross(c - a).normalized().z() > 0.9f && away < least) {
+                    least = away;
+                    facet = f;
+                }
+            }
+            selector.select_patch(facet, std::make_unique<TriangleSelector::Capsule2D>(from, to, Vec3f(from + 100.f * Vec3f::UnitZ()), 3.f, Transform3d::Identity(), no_clip),
+                                  EnforcerBlockerType::OPEN_TOP, Transform3d::Identity(), true, 0.f);
+        }
+        volume.open_top_facets.set(selector);
+    }, false);
     const indexed_triangle_set painted = nt_part(s.model).open_top_facets.get_facets(nt_part(s.model), EnforcerBlockerType::OPEN_TOP);
-    REQUIRE(painted.indices.size() > 50000);
+    REQUIRE(painted.indices.size() > 200000);
     double mm2 = 0.;
     for (const stl_triangle_vertex_indices &f : painted.indices) {
         const Vec3d a = painted.vertices[f(0)].cast<double>(), b = painted.vertices[f(1)].cast<double>(), c = painted.vertices[f(2)].cast<double>();
@@ -882,8 +902,10 @@ TEST_CASE("No top layers: a finely brushed round top is no burden", "[NoTopLayer
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     CAPTURE(painted.indices.size(), seconds);
     CHECK(seconds < 20.);
-    // The bands are 6.5 mm wide and come out as painted, without a corner at every splinter.
-    CHECK_THAT(nt_mm2(s.layer(s.count() - 1).open_tops), Catch::Matchers::WithinRel(mm2, 0.02));
-    CHECK(count_points(s.layer(s.count() - 1).open_tops) < 5000);
+    // It comes out as painted, without a corner at every splinter.
+    const Layer &top = s.layer(s.count() - 1);
+    CHECK_THAT(nt_mm2(top.open_tops), Catch::Matchers::WithinRel(mm2, 0.02));
+    CHECK(count_points(top.open_tops) < 5000);
     CHECK(s.layer(s.count() - 2).open_tops.empty());
+    CHECK(nt_solid(top, s.disc(20., 0., 1.)) == 0.);
 }
