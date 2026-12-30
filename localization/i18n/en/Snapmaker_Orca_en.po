@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 15:45-0600\n"
+"POT-Creation-Date: 2026-12-29 21:12-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -6656,6 +6656,9 @@ msgid ""
 msgstr ""
 
 msgid "Remove paint-on fuzzy skin"
+msgstr ""
+
+msgid "Remove painted insets"
 msgstr ""
 
 msgid "Delete connector from object which is a part of cut"
@@ -14080,6 +14083,9 @@ msgstr ""
 msgid "Paint-on fuzzy skin"
 msgstr ""
 
+msgid "Painted insets"
+msgstr ""
+
 msgid "Color Pattern"
 msgstr ""
 
@@ -15824,6 +15830,14 @@ msgstr ""
 msgid ""
 "The brim fins of %1% are EdgeSlicer settings and were left out, so Bambu "
 "Studio will not print them."
+msgstr ""
+
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+
+msgid "Apply Inset"
 msgstr ""
 
 msgid "Failed to export the project for Bambu Studio."
@@ -31016,6 +31030,36 @@ msgid ""
 "an outer edge is this many lines wide. Set to 0 to use Wall loops."
 msgstr ""
 
+msgid "Inset depth"
+msgstr ""
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
+msgstr ""
+
+msgid "Inset depth 2"
+msgstr ""
+
+msgid "Inset depth 3"
+msgstr ""
+
+msgid "Inset depth 4"
+msgstr ""
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+
+msgid "Keep a wall at the edge"
+msgstr ""
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+
 msgid "Top shell thickness"
 msgstr ""
 
@@ -39302,9 +39346,139 @@ msgid ""
 "(Print on: Left or Right), then slice again."
 msgstr ""
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr ""
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr ""
+
+msgid "Spiral vase: painted insets are not made."
+msgstr ""
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr ""
+
+#. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+#, boost-format
+msgid "%1% not sealed for resin (on a slope or side)"
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr ""
+
+msgid "Offset layers"
+msgstr ""
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
+
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
+msgid "support"
+msgstr ""
+
+msgid "seam"
+msgstr ""
+
+msgid "fuzzy skin"
+msgstr ""
+
+msgid "There is no painted inset to apply."
+msgstr ""
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr ""
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+
+msgid "Nothing of the part would be left."
+msgstr ""
+
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr ""
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr ""
+
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
+#, boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr ""
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr ""
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
 msgstr ""
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
@@ -39350,9 +39524,6 @@ msgstr ""
 #. TRN %1% is a count of wells.
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
-msgstr ""
-
-msgid "Offset layers"
 msgstr ""
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
@@ -48451,6 +48622,98 @@ msgstr ""
 msgid "Paint-on fuzzy skin editing"
 msgstr ""
 
+msgid "Inset"
+msgstr ""
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr ""
+
+msgid "Add inset"
+msgstr ""
+
+msgid "Remove inset"
+msgstr ""
+
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr ""
+
+#. TRN Inset tool: tick box, shows the painted areas sunk into the part.
+msgid "Show result"
+msgstr ""
+
+#. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
+msgid "Seal for resin"
+msgstr ""
+
+msgid "Change inset"
+msgstr ""
+
+msgid ""
+"A painted part has its own Resin wells setting. Change it in the settings of "
+"that part."
+msgstr ""
+
+msgid ""
+"Resin wells is already on for this object, and that seals pockets too. "
+"Change it in the print settings."
+msgstr ""
+
+msgid ""
+"Print the pocket walls and floor closed so the pocket can hold resin. Test "
+"with water first.\n"
+"Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
+"Seal recesses."
+msgstr ""
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, boost-format
+msgid "Depth %1%"
+msgstr ""
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr ""
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
+msgstr ""
+
+msgid "Flat tops: rounded to whole layers."
+msgstr ""
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"Show the painted areas sunk by the depth before slicing. This is a sketch: "
+"edge walls and pockets that come out shallower only show in the sliced "
+"preview."
+msgstr ""
+
+msgid "Click a face to paint it up to its edges."
+msgstr ""
+
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+
+msgid "Entering Inset"
+msgstr ""
+
+msgid "Leaving Inset"
+msgstr ""
+
+msgid "Inset editing"
+msgstr ""
+
 msgid "Entering Measure gizmo"
 msgstr ""
 
@@ -48984,6 +49247,18 @@ msgstr ""
 msgid ""
 "The pieces could not be merged into one solid; they are kept as overlapping "
 "solids, which slicers merge."
+msgstr ""
+
+msgid "Applying the insets"
+msgstr ""
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr ""
+
+msgid "Another project is open now. Nothing was applied."
+msgstr ""
+
+msgid "Undo brings everything back."
 msgstr ""
 
 msgid "An unexpected error occurred"

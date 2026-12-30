@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 15:45-0600\n"
+"POT-Creation-Date: 2026-12-29 21:12-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -7728,6 +7728,9 @@ msgstr ""
 
 msgid "Remove paint-on fuzzy skin"
 msgstr "Boyalı pütürlü yüzeyi çıkarın"
+
+msgid "Remove painted insets"
+msgstr "Boyanmış gömmeleri kaldır"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Kesilen parçanın parçası olan nesneden bağlayıcıyı sil"
@@ -15825,6 +15828,9 @@ msgstr "Kesim bağlayıcıları"
 msgid "Paint-on fuzzy skin"
 msgstr "Pütürlü yüzey boyama"
 
+msgid "Painted insets"
+msgstr "Boyanmış gömmeler"
+
 msgid "Color Pattern"
 msgstr "Renk Deseni"
 
@@ -17850,6 +17856,16 @@ msgid ""
 msgstr ""
 "%1% nesnesinin kenar kanatçıkları EdgeSlicer ayarlarıdır ve dışarıda "
 "bırakıldı, bu yüzden Bambu Studio bunları basmayacak."
+
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+"Boyanmış gömmeler bu dosyada yer almaz. Dahil etmek için onları uygulayın ve "
+"yeniden dışa aktarın."
+
+msgid "Apply Inset"
+msgstr "Gömmeyi uygula"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Proje Bambu Studio için dışa aktarılamadı."
@@ -37209,6 +37225,43 @@ msgstr ""
 "bırakılan veya eklenen duvar bu kadar çizgi genişliğindedir. Duvar döngüleri "
 "değerini kullanmak için 0 olarak ayarlayın."
 
+msgid "Inset depth"
+msgstr "Gömme derinliği"
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
+msgstr ""
+"Boyanan alanın ne kadar gömüleceği, yüzeye dik olarak ölçülür. Düz üst "
+"yüzeylerde tam katmanlar kullanılır. Bir yan yüzde, yaklaşık 2 mm'nin "
+"üzerinde tavan sarkabilir."
+
+msgid "Inset depth 2"
+msgstr "Gömme derinliği 2"
+
+msgid "Inset depth 3"
+msgstr "Gömme derinliği 3"
+
+msgid "Inset depth 4"
+msgstr "Gömme derinliği 4"
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+"Boyanmış gömmeler için bir derinlik daha; bununla boyanan alanlar içindir. "
+"0, Gömme derinliği değerini kullanır."
+
+msgid "Keep a wall at the edge"
+msgstr "Kenarda duvar bırak"
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+"Dış kenar boyunca ve deliklerin çevresinde duvar bırakır; böylece boyanmış "
+"bir üst yüzey cep olur."
+
 msgid "Top shell thickness"
 msgstr "Üst katman kalınlığı"
 
@@ -47304,10 +47357,153 @@ msgstr ""
 "Filament eşlemesini elle yapılacak şekilde ayarlayın: filamentin menüsünden "
 "(Şurada yazdır: Sol veya Sağ) nozulu seçin, ardından yeniden dilimleyin."
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr "%1% parçanın çok ince olduğu yerde"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "%1% tanesi fazla dar"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr "%1% başka bir parçayla örtülü"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr "%1% alt yüzde"
+
+msgid "Spiral vase: painted insets are not made."
+msgstr "Spiral vazo: boyanmış gömmeler yapılmaz."
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr "Boyanmış gömmeler: %1% yapıldı"
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr "%1% daha sığ (%2% mm)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr "%1% yalnızca parçanın yeterince kalın olduğu yerde oyuldu"
+
+#. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+#, boost-format
+msgid "%1% not sealed for resin (on a slope or side)"
+msgstr "%1% reçine için sızdırmaz değil (eğimde veya yanda)"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr "%1% atlandı (%2%)"
+
+msgid "Offset layers"
+msgstr "Ofsetli katmanlar"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr "Boyanmış gömmeleri olduğu için bu nesnede kapalı: %1%."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
+"Bu plakada boyanmış gömme yapılamadı (%1%). Derinliği veya boyamayı "
+"değiştirin ya da Gömme aracında boyamayı silin."
+
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
+msgid "support"
+msgstr "destek"
+
+msgid "seam"
+msgstr "dikiş"
+
+msgid "fuzzy skin"
+msgstr "pütürlü yüzey"
+
+msgid "There is no painted inset to apply."
+msgstr "Uygulanacak boyanmış gömme yok."
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+"Bu nesnenin kopyaları farklı ölçeklenmiş veya eğilmiş, bu yüzden tek bir ağ "
+"hepsinin ceplerini içeremez. Önce onları ayrı nesneler yapın."
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr "Bu parçanın ağı kapalı bir katı değil. Önce onu onarın."
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+"Bu nesnede boyanmış gömme yapılamaz. Derinliği veya boyamayı değiştirin."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+"Bu nesnede boyanmış gömme yapılamaz (%1%). Derinliği veya boyamayı "
+"değiştirin."
+
+msgid "Nothing of the part would be left."
+msgstr "Parçadan geriye bir şey kalmazdı."
+
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr "Parça orada çok ince olduğu için ayarlanandan daha sığ gömmeler: %1%."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr "Gömme almayan ve boyasını kaybeden boyanmış alanlar: %1% (%2%)."
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr "Spiral vazo açıkken baskıda boyanmış gömmeler olmaz. Ağda vardır."
+
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
+#, boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Gömülen alanlardaki diğer boyama kaldırıldı: %1%."
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+"Gömmeler, baskıda olduğu gibi nesnenin diğer parçalarından da geçer. Onlar "
+"da oyuldu."
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr "Oyulan bir parçanın metni veya SVG'si artık düzenlenemez."
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+"Oyulan ağ birkaç yerde kendisine değiyor olabilir; başka programlar bunu "
+"hata olarak bildirebilir."
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
+msgstr ""
+"Cepler bu ağa oyulamadı. Ağı onarmak veya biraz farklı bir derinlik işe "
+"yarayabilir."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -47353,9 +47549,6 @@ msgstr "Katı bir taban kalsın diye %1% tanesi ayarlanandan daha sığ."
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "%1% tanesinde model duvarı iki çizgiden ince."
-
-msgid "Offset layers"
-msgstr "Ofsetli katmanlar"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -57869,6 +58062,117 @@ msgstr "Pütürlü yüzey boyamasından çıkılıyor"
 msgid "Paint-on fuzzy skin editing"
 msgstr "Pütürlü yüzey boyaması düzenleme"
 
+msgid "Inset"
+msgstr "Gömme"
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr "Gömme: bir alanı parçanın içine gömmek için boyayın."
+
+msgid "Add inset"
+msgstr "Gömme ekle"
+
+msgid "Remove inset"
+msgstr "Gömmeyi kaldır"
+
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr "Derinlik ekle"
+
+#. TRN Inset tool: tick box, shows the painted areas sunk into the part.
+msgid "Show result"
+msgstr "Sonucu göster"
+
+#. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
+msgid "Seal for resin"
+msgstr "Reçine için sızdırmaz yap"
+
+msgid "Change inset"
+msgstr "Gömmeyi değiştir"
+
+msgid ""
+"A painted part has its own Resin wells setting. Change it in the settings of "
+"that part."
+msgstr ""
+"Boyanmış bir parçanın kendi Reçine çukurları ayarı var. Onu o parçanın "
+"ayarlarından değiştirin."
+
+msgid ""
+"Resin wells is already on for this object, and that seals pockets too. "
+"Change it in the print settings."
+msgstr ""
+"Reçine çukurları bu nesne için zaten açık ve cepleri de sızdırmaz yapar. "
+"Baskı ayarlarından değiştirin."
+
+msgid ""
+"Print the pocket walls and floor closed so the pocket can hold resin. Test "
+"with water first.\n"
+"Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
+"Seal recesses."
+msgstr ""
+"Cebin reçine tutabilmesi için duvarlarını ve tabanını kapalı yazdırır. Önce "
+"suyla deneyin.\n"
+"Yalnızca düz üst yüzeylerdeki cepler sızdırmaz yapılabilir. Nesnenin Reçine "
+"çukurları ayarını Girintileri sızdırmaz yap olarak ayarlar."
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, boost-format
+msgid "Depth %1%"
+msgstr "Derinlik %1%"
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr ""
+"Bu derinlikle boyanmış yerler var. Önce onları silin veya başka bir "
+"derinlikle üzerini boyayın."
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
+msgstr ""
+"Basamaklı veya farklı derinlikte cepler için boyamada kullanılacak bir "
+"derinlik daha ekler. En fazla 4."
+
+msgid "Flat tops: rounded to whole layers."
+msgstr "Düz üst yüzeyler: tam katmanlara yuvarlanır."
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
+msgstr[0] "Düz üst yüzeyler: %1% mm derin (%2% katman)"
+msgstr[1] "Düz üst yüzeyler: %1% mm derin (%2% katman)"
+
+msgid ""
+"Show the painted areas sunk by the depth before slicing. This is a sketch: "
+"edge walls and pockets that come out shallower only show in the sliced "
+"preview."
+msgstr ""
+"Boyanan alanları dilimlemeden önce derinlik kadar gömülmüş gösterir. Bu bir "
+"taslaktır: kenar duvarları ve daha sığ çıkan cepler yalnızca dilimlenmiş "
+"önizlemede görünür."
+
+msgid "Click a face to paint it up to its edges."
+msgstr "Bir yüzü kenarlarına kadar boyamak için tıklayın."
+
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+"Boyanmış gömmeleri ağa oyar; böylece dışa aktarılan dosyalarda ve başka "
+"programlarda da bulunurlar. Her biri tam ayarlanan derinliktedir, tam "
+"katmanlara yuvarlanmaz. Bundan sonra derinlik yalnızca geri alarak "
+"değiştirilebilir."
+
+msgid "Entering Inset"
+msgstr "Gömme aracına giriliyor"
+
+msgid "Leaving Inset"
+msgstr "Gömme aracından çıkılıyor"
+
+msgid "Inset editing"
+msgstr "Gömme düzenleme"
+
 msgid "Entering Measure gizmo"
 msgstr "Ölçüm aracına giriliyor"
 
@@ -58491,6 +58795,18 @@ msgid ""
 msgstr ""
 "Parçalar tek bir katıda birleştirilemedi; çakışan katılar olarak tutuluyor, "
 "dilimleyiciler bunları birleştirir."
+
+msgid "Applying the insets"
+msgstr "Gömmeler uygulanıyor"
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Nesne bu arada değişti. Hiçbir şey uygulanmadı."
+
+msgid "Another project is open now. Nothing was applied."
+msgstr "Şu anda başka bir proje açık. Hiçbir şey uygulanmadı."
+
+msgid "Undo brings everything back."
+msgstr "Geri al her şeyi geri getirir."
 
 msgid "An unexpected error occurred"
 msgstr "Beklenmeyen bir hata oluştu"
@@ -61262,6 +61578,73 @@ msgstr ""
 #~ "Alt katmanla 0 örtüşmesi olan %100 çıkıntılı duvarın hızı. 0, orada köprü "
 #~ "hızının kullanılacağı anlamına gelir (Kıvrılmış dış duvarlarda hızı düşür "
 #~ "ile %75-%100 hızı)."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Boyanmış gömmeler bu dosyada yer almaz. Dahil etmek için onları kalıcı "
+#~ "yapın ve yeniden dışa aktarın."
+
+#~ msgid "Make permanent"
+#~ msgstr "Kalıcı yap"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Kalıcı yapılacak boyanmış gömme yok."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% boyanmış alan, baskıda olduğu gibi cep almaz (%2%) ve boyasını "
+#~ "kaybeder."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr "Spiral vazo açıkken baskıda boyanmış gömmeler olmaz. Ağda olur."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Gömülen alanlardaki diğer boyama kaldırılır: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Cepler, baskıda olduğu gibi bu nesnenin diğer parçalarından da geçer. "
+#~ "Onlar da oyulur."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Boyanmış gömmeleri ağa oyar; böylece dışa aktarılan dosyalarda ve başka "
+#~ "programlarda da bulunurlar. Her biri tam ayarlanan derinliktedir, tam "
+#~ "katmanlara yuvarlanmaz."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Gömmeler kalıcı yapılıyor"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Nesne bu arada değişti. Hiçbir şey kalıcı yapılmadı."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Şu anda başka bir proje açık. Hiçbir şey kalıcı yapılmadı."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Boyanmış gömmeler, dışa aktarılan dosyalarda da ağın parçası olur. "
+#~ "Derinlikleri artık değiştirilemez."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Gömmeleri kalıcı yap"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Geri al, boyanmış gömmeleri geri getirir."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Tutarlı katman süresi nesne sırasıyla yazdırırken kapalıdır."

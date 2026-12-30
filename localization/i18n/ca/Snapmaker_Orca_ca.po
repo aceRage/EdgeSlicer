@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 15:45-0600\n"
+"POT-Creation-Date: 2026-12-29 21:12-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -7880,6 +7880,9 @@ msgstr ""
 
 msgid "Remove paint-on fuzzy skin"
 msgstr "Eliminar la pell difusa pintada"
+
+msgid "Remove painted insets"
+msgstr "Eliminar els enfonsaments pintats"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Suprimir el connector de l'objecte que forma part del tall"
@@ -16085,6 +16088,9 @@ msgstr "Connectors de tall"
 msgid "Paint-on fuzzy skin"
 msgstr "Pell difusa pintada"
 
+msgid "Painted insets"
+msgstr "Enfonsaments pintats"
+
 msgid "Color Pattern"
 msgstr "Patró de colors"
 
@@ -18143,6 +18149,16 @@ msgid ""
 msgstr ""
 "Les aletes de la vora de %1% són ajustos d'EdgeSlicer i s'han omès, així que "
 "Bambu Studio no les imprimirà."
+
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+"Els enfonsaments pintats no formen part d'aquest fitxer. Apliqueu-los i "
+"exporteu de nou per incloure'ls."
+
+msgid "Apply Inset"
+msgstr "Aplicar l'enfonsament"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "No s'ha pogut exportar el projecte per a Bambu Studio."
@@ -38036,6 +38052,43 @@ msgstr ""
 "perímetre que es deixa o s'afegeix a una vora exterior té aquest nombre de "
 "línies d'amplada. Definiu 0 per utilitzar els Bucles de perímetre."
 
+msgid "Inset depth"
+msgstr "Profunditat de l'enfonsament"
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
+msgstr ""
+"Quant s'enfonsa la zona pintada, mesurat en perpendicular a la superfície. "
+"Les parts superiors planes fan servir capes senceres. En una cara lateral, "
+"el sostre pot penjar a partir d'uns 2 mm."
+
+msgid "Inset depth 2"
+msgstr "Profunditat de l'enfonsament 2"
+
+msgid "Inset depth 3"
+msgstr "Profunditat de l'enfonsament 3"
+
+msgid "Inset depth 4"
+msgstr "Profunditat de l'enfonsament 4"
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+"Una profunditat més per als enfonsaments pintats, per a les zones pintades "
+"amb ella. 0 fa servir Profunditat de l'enfonsament."
+
+msgid "Keep a wall at the edge"
+msgstr "Mantenir una paret a la vora"
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+"Deixa una paret al llarg de l'exterior i al voltant dels forats, de manera "
+"que una part superior pintada es converteix en una cavitat."
+
 msgid "Top shell thickness"
 msgstr "Gruix mínim de la carcassa superior"
 
@@ -48369,10 +48422,161 @@ msgstr ""
 "Definiu el mapa de filaments com a manual: trieu el broquet al menú del "
 "filament (Imprimir al: Esquerre o Dret) i torneu a laminar."
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr "%1% on la peça és massa prima"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "%1% massa estretes"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr "%1% cobertes per una altra peça"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr "%1% en una cara inferior"
+
+msgid "Spiral vase: painted insets are not made."
+msgstr "Gerro en espiral: no es fan els enfonsaments pintats."
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr "Enfonsaments pintats: %1% fets"
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr "%1% menys profunds (%2% mm)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr "%1% tallats només on la peça és prou gruixuda"
+
+#. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+#, boost-format
+msgid "%1% not sealed for resin (on a slope or side)"
+msgstr "%1% sense segellar per a resina (en un pendent o un lateral)"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr "%1% omesos (%2%)"
+
+msgid "Offset layers"
+msgstr "Capes desplaçades"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr "Desactivat per a aquest objecte perquè té enfonsaments pintats: %1%."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
+"No s'ha pogut fer cap enfonsament pintat en aquesta placa (%1%). Canvieu la "
+"profunditat o la pintura, o esborreu la pintura a l'eina Enfonsament."
+
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
+msgid "support"
+msgstr "suport"
+
+msgid "seam"
+msgstr "costura"
+
+msgid "fuzzy skin"
+msgstr "pell difusa"
+
+msgid "There is no painted inset to apply."
+msgstr "No hi ha cap enfonsament pintat per aplicar."
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+"Les còpies d'aquest objecte tenen una escala o una inclinació diferent, així "
+"que una sola malla no pot contenir les cavitats de totes. Convertiu-les "
+"primer en objectes separats."
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr "La malla d'aquesta peça no és un sòlid tancat. Repareu-la primer."
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+"No es pot fer cap enfonsament pintat en aquest objecte. Canvieu la "
+"profunditat o la pintura."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+"No es pot fer cap enfonsament pintat en aquest objecte (%1%). Canvieu la "
+"profunditat o la pintura."
+
+msgid "Nothing of the part would be left."
+msgstr "No quedaria res de la peça."
+
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Enfonsaments menys profunds del que s'ha ajustat, perquè la peça hi és massa "
+"prima: %1%."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr ""
+"Zones pintades que no han rebut cap enfonsament i han perdut la pintura: %1% "
+"(%2%)."
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr ""
+"Amb el gerro en espiral activat, la impressió no té enfonsaments pintats. La "
+"malla sí que en té."
+
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
+#, boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "S'ha eliminat l'altra pintura de les zones enfonsades: %1%."
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+"Els enfonsaments travessen altres peces de l'objecte, com a la impressió. "
+"Aquestes també s'han tallat."
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr "El text o l'SVG d'una peça tallada ja no es pot editar."
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+"És possible que la malla tallada es toqui a si mateixa en alguns punts, cosa "
+"que altres programes poden indicar com a error."
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
+msgstr ""
+"No s'han pogut tallar les cavitats en aquesta malla. Reparar la malla o fer "
+"servir una profunditat una mica diferent pot ajudar."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -48421,9 +48625,6 @@ msgstr "%1% menys fondos del definit, per mantenir un fons sòlid."
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "%1% amb una paret del model més prima que dues línies."
-
-msgid "Offset layers"
-msgstr "Capes desplaçades"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -59153,6 +59354,117 @@ msgstr "Sortint del pintat de pell difusa"
 msgid "Paint-on fuzzy skin editing"
 msgstr "Edició del pintat de pell difusa"
 
+msgid "Inset"
+msgstr "Enfonsament"
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr "Enfonsament: pinteu una zona per enfonsar-la a la peça."
+
+msgid "Add inset"
+msgstr "Afegir enfonsament"
+
+msgid "Remove inset"
+msgstr "Eliminar enfonsament"
+
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr "Afegir profunditat"
+
+#. TRN Inset tool: tick box, shows the painted areas sunk into the part.
+msgid "Show result"
+msgstr "Mostrar el resultat"
+
+#. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
+msgid "Seal for resin"
+msgstr "Segellar per a resina"
+
+msgid "Change inset"
+msgstr "Canviar enfonsament"
+
+msgid ""
+"A painted part has its own Resin wells setting. Change it in the settings of "
+"that part."
+msgstr ""
+"Una peça pintada té el seu propi ajust de Pous de resina. Canvieu-lo als "
+"ajustos d'aquesta peça."
+
+msgid ""
+"Resin wells is already on for this object, and that seals pockets too. "
+"Change it in the print settings."
+msgstr ""
+"Pous de resina ja està activat per a aquest objecte, i això també segella "
+"les cavitats. Canvieu-lo als ajustos d'impressió."
+
+msgid ""
+"Print the pocket walls and floor closed so the pocket can hold resin. Test "
+"with water first.\n"
+"Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
+"Seal recesses."
+msgstr ""
+"Imprimeix tancades les parets i el fons de la cavitat perquè pugui contenir "
+"resina. Proveu-ho primer amb aigua.\n"
+"Només es poden segellar les cavitats en parts superiors planes. Posa Pous de "
+"resina de l'objecte a Segellar els rebaixos."
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, boost-format
+msgid "Depth %1%"
+msgstr "Profunditat %1%"
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr ""
+"Aquesta profunditat té pintura. Esborreu-la o pinteu-hi abans una altra "
+"profunditat a sobre."
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
+msgstr ""
+"Afegeix una altra profunditat amb què pintar, per a cavitats amb esglaons o "
+"de profunditats diferents. Fins a 4."
+
+msgid "Flat tops: rounded to whole layers."
+msgstr "Parts superiors planes: arrodonit a capes senceres."
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
+msgstr[0] "Parts superiors planes: %1% mm de profunditat (%2% capa)"
+msgstr[1] "Parts superiors planes: %1% mm de profunditat (%2% capes)"
+
+msgid ""
+"Show the painted areas sunk by the depth before slicing. This is a sketch: "
+"edge walls and pockets that come out shallower only show in the sliced "
+"preview."
+msgstr ""
+"Mostra les zones pintades enfonsades segons la profunditat abans de laminar. "
+"És un esbós: les parets de la vora i les cavitats menys profundes només es "
+"veuen a la previsualització laminada."
+
+msgid "Click a face to paint it up to its edges."
+msgstr "Feu clic en una cara per pintar-la fins a les arestes."
+
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+"Talla els enfonsaments pintats a la malla, perquè els fitxers exportats i "
+"altres programes també els tinguin. Cadascun té exactament la profunditat "
+"ajustada, sense arrodonir a capes senceres. Després, la profunditat ja no es "
+"pot canviar, excepte desfent."
+
+msgid "Entering Inset"
+msgstr "Entrant a Enfonsament"
+
+msgid "Leaving Inset"
+msgstr "Sortint d'Enfonsament"
+
+msgid "Inset editing"
+msgstr "Edició de l'enfonsament"
+
 msgid "Entering Measure gizmo"
 msgstr "Entrant a l'eina de mesura"
 
@@ -59788,6 +60100,18 @@ msgid ""
 msgstr ""
 "No s'han pogut fusionar les parts en un sol sòlid; es conserven com a sòlids "
 "superposats, que els laminadors fusionen."
+
+msgid "Applying the insets"
+msgstr "S'estan aplicant els enfonsaments"
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "L'objecte s'ha modificat mentrestant. No s'ha aplicat res."
+
+msgid "Another project is open now. Nothing was applied."
+msgstr "Ara hi ha un altre projecte obert. No s'ha aplicat res."
+
+msgid "Undo brings everything back."
+msgstr "Desfer ho recupera tot."
 
 msgid "An unexpected error occurred"
 msgstr "S'ha produït un error inesperat"
@@ -62650,6 +62974,75 @@ msgstr ""
 #~ "Velocitat del perímetre amb voladís del 100%, que no se solapa gens amb "
 #~ "la capa inferior. 0 significa utilitzar-hi la velocitat de pont (la "
 #~ "velocitat del 75%-100% amb Alentir la velocitat per a perímetres corbats)."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Els enfonsaments pintats no formen part d'aquest fitxer. Feu-los "
+#~ "permanents i exporteu de nou per incloure'ls."
+
+#~ msgid "Make permanent"
+#~ msgstr "Fer permanent"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "No hi ha cap enfonsament pintat per fer permanent."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% zones pintades es queden sense cavitat, com a la impressió (%2%), i "
+#~ "perden la pintura."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Amb el gerro en espiral activat, la impressió no té enfonsaments pintats. "
+#~ "La malla sí que els rep."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "S'elimina l'altra pintura de les zones enfonsades: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Les cavitats també travessen altres peces d'aquest objecte, com a la "
+#~ "impressió. Aquestes també es tallen."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Talla els enfonsaments pintats a la malla, perquè els fitxers exportats i "
+#~ "altres programes també els tinguin. Cadascun té exactament la profunditat "
+#~ "ajustada, sense arrodonir a capes senceres."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "S'estan fent permanents els enfonsaments"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "L'objecte s'ha modificat mentrestant. No s'ha fet res permanent."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Ara hi ha un altre projecte obert. No s'ha fet res permanent."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Els enfonsaments pintats passen a formar part de la malla, també als "
+#~ "fitxers exportats. La seva profunditat ja no es pot canviar."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Fer permanents els enfonsaments"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "Desfer recupera els enfonsaments pintats."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "El temps de capa constant està desactivat en imprimir per objecte."

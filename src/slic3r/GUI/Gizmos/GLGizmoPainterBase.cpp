@@ -1562,6 +1562,12 @@ TriangleSelector::ClippingPlane GLGizmoPainterBase::get_clipping_plane_in_volume
 ColorRGBA TriangleSelectorGUI::enforcers_color = {0.5f, 1.f, 0.5f, 1.f};
 ColorRGBA TriangleSelectorGUI::blockers_color  = {1.f, 0.5f, 0.5f, 1.f};
 
+size_t TriangleSelectorGUI::next_paint_revision()
+{
+    static size_t last = 0;
+    return ++last;
+}
+
 ColorRGBA TriangleSelectorPatch::state_color(size_t idx) const
 {
     if (m_live_brush_colors) {
@@ -1570,6 +1576,8 @@ ColorRGBA TriangleSelectorPatch::state_color(size_t idx) const
         if (idx == size_t(EnforcerBlockerType::BLOCKER))
             return ui_colors().blocker;
     }
+    if (m_live_inset_colors && idx >= 1 && idx <= ui_colors().inset_slots.size())
+        return ui_colors().inset_slots[idx - 1];
     if (idx < m_ebt_colors.size())
         return m_ebt_colors[idx];
     return GLVolume::NEUTRAL_COLOR;
@@ -1726,6 +1734,8 @@ void TriangleSelectorPatch::render(ImGuiWrapper* imgui, const Transform3d& matri
     for (size_t buffer_idx = 0; buffer_idx < m_triangle_patches.size(); ++buffer_idx) {
         if (this->has_VBOs(buffer_idx)) {
             const TrianglePatch& patch = m_triangle_patches[buffer_idx];
+            if (m_hide_painted && patch.type != EnforcerBlockerType::NONE)
+                continue;
             ColorRGBA color;
             if (patch.is_fragment() && !patch.neighbor_types.empty()) {
                 size_t color_idx = (size_t)*patch.neighbor_types.begin();

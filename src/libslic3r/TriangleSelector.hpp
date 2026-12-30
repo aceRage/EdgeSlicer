@@ -25,6 +25,8 @@ enum class EnforcerBlockerType : int16_t {
     BLOCKER   = 2,
     // For the fuzzy skin, we use just two values (NONE and FUZZY_SKIN).
     FUZZY_SKIN = ENFORCER,
+    // Painted inset (PaintedInset.hpp): the first depth slot. States 2 to 4 are kept for more depths.
+    INSET = ENFORCER,
     // Paint-on supports carry a third state: the side stabilizer points (Support/Stabilizers.hpp),
     // spots where a stabilizer strut must touch the part. Serialized like any state above BLOCKER.
     STABILIZER = 3,
@@ -360,8 +362,13 @@ public:
     void resample(const std::function<SampledState(const Vec3f &)> &sampler, float edge_limit, const std::vector<bool> *skip = nullptr);
     // The same, with the original facet each sample lies on passed to the sampler as well (so it
     // can look at that facet's normal: repair / remesh paint carry, RepairPaint.hpp).
+    // `halve_long`: a long thin triangle is halved across its longest edge instead of split into four like it. A border that crosses a
+    // sliver then takes a few triangles; four at a time they get thinner and thinner, and thousands lie across it.
+    // `border_in`: whether a border of the painting runs through a triangle (mesh coords). Given, it alone tells whether a triangle whose
+    // samples agree is of one state. Samples miss the corner of a painted area that reaches in between them.
     void resample_facets(const std::function<SampledState(const Vec3f &, int)> &sampler, float edge_limit,
-                         const std::vector<bool> *skip = nullptr);
+                         const std::vector<bool> *skip = nullptr, bool halve_long = false,
+                         const std::function<bool(const Vec3f &, const Vec3f &, const Vec3f &)> &border_in = {});
 
     // Select all triangles fully inside the circle, subdivide where needed.
     void select_patch(int                       facet_start,                   // facet of the original mesh (unsplit) that the hit point belongs to
@@ -478,6 +485,7 @@ public:
         TriangleSplittingData seam;
         TriangleSplittingData mmu;
         TriangleSplittingData fuzzy;
+        TriangleSplittingData inset;
         // Airbrush P3 (A4): the volume's colour field, and the map from the field's space (the
         // volume's own mesh) into the frame `mesh` was saved in (identity unless the caller moved
         // `mesh`, as Cut::save_paintings() does). ModelVolume::restore_painting() remaps the paint

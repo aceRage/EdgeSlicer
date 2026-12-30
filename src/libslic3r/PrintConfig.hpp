@@ -2270,6 +2270,12 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,                seam_prefer_part_joints))
     ((ConfigOptionFloat,               slice_closing_radius))
     ((ConfigOptionEnum<SlicingMode>,   slicing_mode))
+    // EdgeSlicer: painted inset, see src/libslic3r/PaintedInset.hpp. Set in the Inset tool, no line on the process pages.
+    ((ConfigOptionFloat,               inset_depth))
+    ((ConfigOptionFloat,               inset_depth_2))
+    ((ConfigOptionFloat,               inset_depth_3))
+    ((ConfigOptionFloat,               inset_depth_4))
+    ((ConfigOptionBool,                inset_edge_wall))
     // EdgeSlicer: curved (non-planar) top surfaces, see src/libslic3r/CurvedTops.cpp.
     ((ConfigOptionBool,                curved_tops_enabled))
     ((ConfigOptionInt,                 curved_tops_layers))

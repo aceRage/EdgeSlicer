@@ -79,7 +79,7 @@ namespace {
 // In the order of GLGizmosManager::EType.
 const char* const kToolNames[] = {"move",    "rotate",  "scale",    "lay_on_face", "cut",       "mesh_boolean", "supports", "seam",
                                   "fuzzy_skin", "color", "texture", "text",        "svg",       "measure",      "assembly", "simplify",
-                                  "brim_ears", "sculpt", "edit",    "cad_fillet",  "split_to_fit", "paint_split"};
+                                  "brim_ears", "sculpt", "edit",    "cad_fillet",  "split_to_fit", "paint_split", "inset"};
 static_assert(sizeof(kToolNames) / sizeof(kToolNames[0]) == std::size_t(GLGizmosManager::Undefined), "a name for every tool");
 
 } // namespace

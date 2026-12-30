@@ -1031,6 +1031,7 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::SetNextWindowBgAlpha(0.8f);
     imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
+    imgui.withhold_window_text(); // raw lines of the file, its settings among them; get_gcode_text reads them, without the secrets
 
     // center the text in the window by pushing down the first line
     const float f_lines_count = static_cast<float>(lines_count);

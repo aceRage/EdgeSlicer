@@ -194,6 +194,7 @@
 #include "GcodeSyncDialog.hpp"
 #include "Jobs/OrientJob.hpp"
 #include "Jobs/ArrangeJob.hpp"
+#include "Jobs/InsetPermanentJob.hpp"
 #include "Jobs/FillBedJob.hpp"
 #include "ScaleToVolumeDialog.hpp"
 #include "Jobs/RotoptimizeJob.hpp"
@@ -19168,6 +19169,7 @@ bool Plater::priv::replace_volume_with_stl(int object_idx, int volume_idx, const
     new_volume->seam_facets.assign(old_volume->seam_facets);
     new_volume->mmu_segmentation_facets.assign(old_volume->mmu_segmentation_facets);
     new_volume->fuzzy_skin_facets.assign(old_volume->fuzzy_skin_facets);
+    new_volume->inset_facets.assign(old_volume->inset_facets);
     std::swap(old_model_object->volumes[volume_idx], old_model_object->volumes.back());
     old_model_object->delete_volume(old_model_object->volumes.size() - 1);
     if (!sinking)
@@ -27888,6 +27890,30 @@ static void warn_live_brim_fins_dropped(NotificationManager *notifications, cons
         format(_u8L("The brim fins of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them."), list));
 }
 
+// Painted insets are made by the slicer, so no other program and no mesh has them (tests/design_painted_inset.md, section 6).
+static void warn_painted_insets_left_out(Plater &plater, const std::set<const ModelObject *> &exported)
+{
+    InsetPermanentJob::Request request;
+    for (const ModelObject *object : exported)
+        if (object->is_inset_painted())
+            request.objects.push_back(object->id());
+    if (request.objects.empty())
+        return;
+    // Not a plater warning: one the user closed would never show again.
+    plater.get_notification_manager()->push_notification(
+        NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+        _u8L("Painted insets are not part of this file. Apply them and export again to include them."), _u8L("Apply Inset"),
+        [&plater, request](wxEvtHandler *) {
+            if (!plater.get_ui_job_worker().is_idle())
+                return false;
+            // The user can have done something else since: only the objects that still have paint.
+            wxGetApp().CallAfter([&plater, request]() { make_insets_permanent(plater, request); });
+            return true;
+        });
+}
+
+static std::set<const ModelObject *> all_objects(const Model &model) { return { model.objects.begin(), model.objects.end() }; }
+
 void Plater::export_bambu_3mf()
 {
     wxString path = p->get_export_file(FT_3MF);
@@ -27908,6 +27934,7 @@ void Plater::export_bambu_3mf()
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
+    warn_painted_insets_left_out(*this, all_objects(p->model));
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -28083,6 +28110,7 @@ void Plater::export_and_open_in_bambu_studio()
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
+    warn_painted_insets_left_out(*this, all_objects(p->model));
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.
@@ -28369,11 +28397,13 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
     // A file that could not be written (a name the file system refuses, a full disk) used to be
     // reported as nothing at all; collect them and say so once.
     std::vector<std::string> failed_files;
+    std::set<const ModelObject *> exported;
     auto store = [&failed_files, draco, drc_bits](const std::string &file, TriangleMesh &mesh) {
         if (!(draco ? Slic3r::store_drc(file.c_str(), &mesh, drc_bits) : Slic3r::store_stl(file.c_str(), &mesh, true)))
             failed_files.push_back(file);
     };
-    auto report_failed = [this, &failed_files, draco]() {
+    auto report_failed = [this, &failed_files, &exported, draco]() {
+        warn_painted_insets_left_out(*this, exported);
         if (failed_files.empty())
             return;
         wxString files;
@@ -28387,6 +28417,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
         if (selection.is_single_full_object()) {
             const auto obj_idx = selection.get_object_idx();
             const ModelObject* model_object = p->model.objects[obj_idx];
+            exported.insert(model_object);
             if (selection.get_mode() == Selection::Instance)
                 mesh = mesh_to_export(*model_object, (model_object->instances.size() > 1) ? -1 : selection.get_instance_idx());
             else {
@@ -28401,6 +28432,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
             const std::set<std::pair<int, int>>& instances_idxs = p->get_selection().get_selected_object_instances();
             for (const std::pair<int, int>& i : instances_idxs) {
                 ModelObject* object = p->model.objects[i.first];
+                exported.insert(object);
                 mesh.merge(mesh_to_export(*object, i.second));
             }
         }
@@ -28408,6 +28440,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
             const std::set<std::pair<int, int>> &instances_idxs = p->get_selection().get_selected_object_instances();
             for (const std::pair<int, int> &i : instances_idxs) {
                 ModelObject *object = p->model.objects[i.first];
+                exported.insert(object);
                 auto mesh = mesh_to_export(*object, i.second);
                 mesh.translate(-object->origin_translation.cast<float>());
 
@@ -28419,10 +28452,12 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
     }
     else if (!multi_stls) {
         for (const ModelObject* o : p->model.objects) {
+            exported.insert(o);
             mesh.merge(mesh_to_export(*o, -1));
         }
     } else {
         for (const ModelObject* o : p->model.objects) {
+            exported.insert(o);
             auto mesh = mesh_to_export(*o, -1);
             mesh.translate(-o->origin_translation.cast<float>());
             store(stl_export_file_path(path_u8, o->name, extension), mesh);
@@ -28525,6 +28560,8 @@ void Plater::export_stl_part()
 
     if (!Slic3r::store_stl(into_u8(out_path).c_str(), &mesh, true))
         show_error(this, _L("The following STL files could not be written:") + "\n" + out_path);
+    else if (model_volume->is_inset_painted())
+        warn_painted_insets_left_out(*this, { model_object });
 }
 
 // "Export outline as DXF": the 2D shape an SVG or text part is embossed from, in the plane of the
@@ -28686,6 +28723,11 @@ void Plater::export_step(bool selection_only)
         summary += " " + (boost::format(_u8L("%1% part(s) have holes in their mesh and were written as surfaces, not solids.")) %
                           report.open_parts).str();
     p->notification_manager->push_exporting_finished_notification(path.string(), path.parent_path().string(), false);
+    std::set<const ModelObject *> exported;
+    for (const StepExportItem &item : items)
+        if (item.object != nullptr)
+            exported.insert(item.object);
+    warn_painted_insets_left_out(*this, exported);
     if (report.warnings.empty())
         p->notification_manager->push_notification(summary);
     else {
@@ -32104,11 +32146,12 @@ void Plater::clear_before_change_mesh(int obj_idx)
     // may be different and they would make no sense.
     bool paint_removed = false;
     for (ModelVolume* mv : mo->volumes) {
-        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty();
+        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty() || !mv->inset_facets.empty();
         mv->supported_facets.reset();
         mv->seam_facets.reset();
         mv->mmu_segmentation_facets.reset();
         mv->fuzzy_skin_facets.reset();
+        mv->inset_facets.reset();
     }
     if (paint_removed) {
         // snapshot_time is captured by copy so the lambda knows where to undo/redo to.

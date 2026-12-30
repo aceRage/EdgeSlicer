@@ -14,10 +14,12 @@
 
 #include <catch2/catch.hpp>
 
+#include "slic3r/GUI/Mcp/Tools/PaintStates.hpp"
 #include "slic3r/Utils/PaintCLI.hpp"
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 
 #include "nlohmann/json.hpp"
 
@@ -101,6 +103,35 @@ TEST_CASE("inspect_to_json emits one document for multiple inputs", "[InspectPai
     REQUIRE(root["summary"]["painted_facets_total"].get<size_t>() == 0);
 }
 
+TEST_CASE("inspect_to_json lists the depth slots of inset paint", "[InspectPaint][InsetPaint]")
+{
+    std::vector<Model> models;
+    models.push_back(make_model("cube", make_cube(10., 10., 10.)));
+    ModelVolume     &volume = *models.front().objects.front()->volumes.front();
+    TriangleSelector selector(volume.mesh());
+    selector.set_facet(0, EnforcerBlockerType(1));
+    selector.set_facet(1, EnforcerBlockerType(3));
+    selector.set_facet(2, EnforcerBlockerType(3));
+    selector.set_facet(3, EnforcerBlockerType(4));
+    volume.inset_facets.set(selector);
+
+    const json root   = dump_to_json(models, {"cube.3mf"});
+    const json states = root["objects"][0]["volumes"][0]["paints"]["inset"]["states"];
+    REQUIRE(states.size() == 3);
+    CHECK(states[0]["state"] == "INSET");
+    CHECK(states[1]["state"] == "INSET_3");
+    CHECK(states[1]["facets"] == 2);
+    CHECK(states[2]["state"] == "INSET_4");
+    CHECK(root["summary"]["painted_facets_total"] == 4);
+
+    // The tools for agents name the slot too.
+    const json painted = GUI::Mcp::painted_states_json(volume, GUI::Mcp::PaintKind::Inset, volume.inset_facets.get_data(), Transform3d::Identity());
+    REQUIRE(painted.size() == 3);
+    CHECK(painted[0]["state"] == json{{"state", "inset"}, {"slot", 1}});
+    CHECK(painted[1]["state"] == json{{"state", "inset"}, {"slot", 3}});
+    CHECK(painted[2]["state"] == json{{"state", "inset"}, {"slot", 4}});
+}
+
 TEST_CASE("inspect_to_json reports empty for a mesh with no paint", "[InspectPaint]")
 {
     // An empty mesh: no vertices, no facets, and therefore no paint of any kind.
@@ -116,10 +147,10 @@ TEST_CASE("inspect_to_json reports empty for a mesh with no paint", "[InspectPai
     REQUIRE(vol["painted_facets_total"].get<size_t>() == 0);
 
     // Every paint layer reports {"empty": true}. FacetsAnnotation::empty() is
-    // true for all four, so each layer short-circuits to the empty marker and
+    // true for all of them, so each layer short-circuits to the empty marker and
     // carries no "states" array at all.
     const json &paints = vol["paints"];
-    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin"}) {
+    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin", "inset"}) {
         INFO("paint layer: " << layer);
         REQUIRE(paints.contains(layer));
         REQUIRE(paints[layer].contains("empty"));
@@ -144,7 +175,7 @@ TEST_CASE("inspect_to_json reports empty paint layers on an unpainted solid mesh
     REQUIRE(vol["painted_facets_total"].get<size_t>() == 0);
 
     const json &paints = vol["paints"];
-    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin"}) {
+    for (const char *layer : {"supports", "seam", "mmu_segmentation", "fuzzy_skin", "inset"}) {
         INFO("paint layer: " << layer);
         REQUIRE(paints[layer]["empty"].get<bool>() == true);
     }

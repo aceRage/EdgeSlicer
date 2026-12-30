@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 15:45-0600\n"
+"POT-Creation-Date: 2026-12-29 21:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -7953,6 +7953,9 @@ msgstr ""
 
 msgid "Remove paint-on fuzzy skin"
 msgstr "Aufgemalte Fuzzy Skin entfernen"
+
+msgid "Remove painted insets"
+msgstr "Gemalte Einsenkungen entfernen"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Lösche den Verbinder aus dem Objekt, das Teil des Schnitts ist."
@@ -16232,6 +16235,9 @@ msgstr "Schnittstellenverbindungen"
 msgid "Paint-on fuzzy skin"
 msgstr "Fuzzy Skin einfärben"
 
+msgid "Painted insets"
+msgstr "Gemalte Einsenkungen"
+
 msgid "Color Pattern"
 msgstr "Farbmuster"
 
@@ -18330,6 +18336,16 @@ msgid ""
 msgstr ""
 "Die Randfinnen von %1% sind EdgeSlicer-Einstellungen und wurden weggelassen, "
 "daher druckt Bambu Studio sie nicht."
+
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+"Gemalte Einsenkungen sind nicht Teil dieser Datei. Wenden Sie sie an und "
+"exportieren Sie erneut, um sie einzuschließen."
+
+msgid "Apply Inset"
+msgstr "Einsenkung anwenden"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Das Projekt konnte nicht für Bambu Studio exportiert werden."
@@ -38321,6 +38337,43 @@ msgstr ""
 "belassene oder hinzugefügte Wand ist so viele Linien breit. Auf 0 setzen, um "
 "„Wandschleifen“ zu verwenden."
 
+msgid "Inset depth"
+msgstr "Tiefe der Einsenkung"
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
+msgstr ""
+"Wie weit der gemalte Bereich eingesenkt wird, senkrecht zur Oberfläche "
+"gemessen. Flache Oberseiten verwenden ganze Schichten. In einer Seitenfläche "
+"kann die Decke ab etwa 2 mm durchhängen."
+
+msgid "Inset depth 2"
+msgstr "Tiefe der Einsenkung 2"
+
+msgid "Inset depth 3"
+msgstr "Tiefe der Einsenkung 3"
+
+msgid "Inset depth 4"
+msgstr "Tiefe der Einsenkung 4"
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+"Eine weitere Tiefe für gemalte Einsenkungen, für die damit bemalten "
+"Bereiche. 0 verwendet „Tiefe der Einsenkung“."
+
+msgid "Keep a wall at the edge"
+msgstr "Wand am Rand stehen lassen"
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+"Lässt außen und um Löcher eine Wand stehen, sodass eine bemalte Oberseite zu "
+"einer Tasche wird."
+
 msgid "Top shell thickness"
 msgstr "Dicke der oberen Schale"
 
@@ -48719,10 +48772,167 @@ msgstr ""
 "Stellen Sie die Filamentzuordnung auf manuell: Wählen Sie die Düse im Menü "
 "des Filaments („Drucken auf“: Links oder Rechts) und slicen Sie erneut."
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr "%1%, wo das Teil zu dünn ist"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "%1% zu schmal"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr "%1% von einem anderen Teil verdeckt"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr "%1% an einer Unterseite"
+
+msgid "Spiral vase: painted insets are not made."
+msgstr "Vasenmodus: Gemalte Einsenkungen werden nicht erstellt."
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr "Gemalte Einsenkungen: %1% erstellt"
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr "%1% flacher (%2% mm)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr "%1% nur dort eingeschnitten, wo das Teil dick genug ist"
+
+#. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+#, boost-format
+msgid "%1% not sealed for resin (on a slope or side)"
+msgstr "%1% nicht für Harz abgedichtet (an einer Schräge oder Seite)"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr "%1% ausgelassen (%2%)"
+
+msgid "Offset layers"
+msgstr "Versetzte Schichten"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr ""
+"Für dieses Objekt ausgeschaltet, weil es gemalte Einsenkungen hat: %1%."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
+"Auf dieser Platte konnte keine gemalte Einsenkung erstellt werden (%1%). "
+"Ändern Sie die Tiefe oder die Bemalung, oder löschen Sie die Bemalung im "
+"Werkzeug „Einsenkung“."
+
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
+msgid "support"
+msgstr "Stützen"
+
+msgid "seam"
+msgstr "Naht"
+
+msgid "fuzzy skin"
+msgstr "Fuzzy Skin"
+
+msgid "There is no painted inset to apply."
+msgstr "Es gibt keine gemalte Einsenkung, die angewendet werden kann."
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+"Die Kopien dieses Objekts sind unterschiedlich skaliert oder geneigt, daher "
+"kann ein Netz nicht die Taschen aller Kopien enthalten. Machen Sie sie "
+"zuerst zu eigenständigen Objekten."
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr ""
+"Das Netz dieses Teils ist kein geschlossener Körper. Reparieren Sie es "
+"zuerst."
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+"An diesem Objekt kann keine gemalte Einsenkung erstellt werden. Ändern Sie "
+"die Tiefe oder die Bemalung."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+"An diesem Objekt kann keine gemalte Einsenkung erstellt werden (%1%). Ändern "
+"Sie die Tiefe oder die Bemalung."
+
+msgid "Nothing of the part would be left."
+msgstr "Vom Teil bliebe nichts übrig."
+
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr ""
+"Einsenkungen, die weniger tief sind als eingestellt, weil das Teil dort zu "
+"dünn ist: %1%."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr ""
+"Bemalte Bereiche, die keine Einsenkung bekommen und ihre Bemalung verloren "
+"haben: %1% (%2%)."
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr ""
+"Mit eingeschaltetem Vasenmodus hat ein Druck keine gemalten Einsenkungen. "
+"Das Netz hat sie."
+
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
+#, boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Andere Bemalung auf den eingesenkten Bereichen wurde entfernt: %1%."
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+"Die Einsenkungen gehen wie im Druck auch durch andere Teile des Objekts. "
+"Diese wurden ebenfalls eingeschnitten."
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr ""
+"Der Text oder das SVG eines eingeschnittenen Teils kann nicht mehr "
+"bearbeitet werden."
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+"Das eingeschnittene Netz berührt sich möglicherweise an einigen Stellen "
+"selbst, was andere Programme als Fehler melden können."
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
+msgstr ""
+"Die Taschen konnten nicht in dieses Netz geschnitten werden. Eine Reparatur "
+"des Netzes oder eine etwas andere Tiefe kann helfen."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -48771,9 +48981,6 @@ msgstr "%1% weniger tief als eingestellt, um einen massiven Boden zu behalten."
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "%1% mit einer Modellwand, die dünner als zwei Linien ist."
-
-msgid "Offset layers"
-msgstr "Versetzte Schichten"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -59604,6 +59811,117 @@ msgstr "Fuzzy-Skin-Malen wird verlassen"
 msgid "Paint-on fuzzy skin editing"
 msgstr "Aufgemalte Fuzzy Skin bearbeiten"
 
+msgid "Inset"
+msgstr "Einsenkung"
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr "Einsenkung: Bemalen Sie einen Bereich, um ihn in das Teil einzusenken."
+
+msgid "Add inset"
+msgstr "Einsenkung hinzufügen"
+
+msgid "Remove inset"
+msgstr "Einsenkung entfernen"
+
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr "Tiefe hinzufügen"
+
+#. TRN Inset tool: tick box, shows the painted areas sunk into the part.
+msgid "Show result"
+msgstr "Ergebnis zeigen"
+
+#. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
+msgid "Seal for resin"
+msgstr "Für Harz abdichten"
+
+msgid "Change inset"
+msgstr "Einsenkung ändern"
+
+msgid ""
+"A painted part has its own Resin wells setting. Change it in the settings of "
+"that part."
+msgstr ""
+"Ein bemaltes Teil hat eine eigene Einstellung „Harzmulden“. Ändern Sie sie "
+"in den Einstellungen dieses Teils."
+
+msgid ""
+"Resin wells is already on for this object, and that seals pockets too. "
+"Change it in the print settings."
+msgstr ""
+"„Harzmulden“ ist für dieses Objekt bereits eingeschaltet, und das dichtet "
+"auch Taschen ab. Ändern Sie es in den Druckeinstellungen."
+
+msgid ""
+"Print the pocket walls and floor closed so the pocket can hold resin. Test "
+"with water first.\n"
+"Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
+"Seal recesses."
+msgstr ""
+"Druckt Wände und Boden der Tasche geschlossen, damit sie Harz halten kann. "
+"Testen Sie zuerst mit Wasser.\n"
+"Nur Taschen in flachen Oberseiten können abgedichtet werden. Stellt "
+"„Harzmulden“ des Objekts auf „Vertiefungen abdichten“."
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, boost-format
+msgid "Depth %1%"
+msgstr "Tiefe %1%"
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr ""
+"Mit dieser Tiefe wurde gemalt. Löschen Sie die Bemalung oder übermalen Sie "
+"sie zuerst mit einer anderen Tiefe."
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
+msgstr ""
+"Fügt eine weitere Tiefe zum Malen hinzu, für Taschen mit Stufen oder mit "
+"verschiedenen Tiefen. Bis zu 4."
+
+msgid "Flat tops: rounded to whole layers."
+msgstr "Flache Oberseiten: auf ganze Schichten gerundet."
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
+msgstr[0] "Flache Oberseiten: %1% mm tief (%2% Schicht)"
+msgstr[1] "Flache Oberseiten: %1% mm tief (%2% Schichten)"
+
+msgid ""
+"Show the painted areas sunk by the depth before slicing. This is a sketch: "
+"edge walls and pockets that come out shallower only show in the sliced "
+"preview."
+msgstr ""
+"Zeigt die gemalten Bereiche vor dem Slicen um die Tiefe eingesenkt. Das ist "
+"eine Skizze: Wände am Rand und Taschen, die flacher ausfallen, sind nur in "
+"der geslicten Vorschau zu sehen."
+
+msgid "Click a face to paint it up to its edges."
+msgstr "Klicken Sie auf eine Fläche, um sie bis zu ihren Kanten zu bemalen."
+
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+"Schneidet die gemalten Einsenkungen in das Netz, sodass auch exportierte "
+"Dateien und andere Programme sie haben. Jede ist genau so tief wie "
+"eingestellt, nicht auf ganze Schichten gerundet. Danach lässt sich die Tiefe "
+"nicht mehr ändern, außer durch Rückgängigmachen."
+
+msgid "Entering Inset"
+msgstr "„Einsenkung“ wird geöffnet"
+
+msgid "Leaving Inset"
+msgstr "„Einsenkung“ wird verlassen"
+
+msgid "Inset editing"
+msgstr "Einsenkung bearbeiten"
+
 msgid "Entering Measure gizmo"
 msgstr "Messen-Gizmo wird geöffnet"
 
@@ -60245,6 +60563,19 @@ msgid ""
 msgstr ""
 "Die Stücke konnten nicht zu einem Körper vereinigt werden; sie bleiben als "
 "überlappende Körper erhalten, die Slicer zusammenführen."
+
+msgid "Applying the insets"
+msgstr "Einsenkungen werden angewendet"
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Das Objekt wurde inzwischen geändert. Es wurde nichts angewendet."
+
+msgid "Another project is open now. Nothing was applied."
+msgstr ""
+"Inzwischen ist ein anderes Projekt geöffnet. Es wurde nichts angewendet."
+
+msgid "Undo brings everything back."
+msgstr "„Rückgängig machen“ stellt alles wieder her."
 
 msgid "An unexpected error occurred"
 msgstr "Ein unerwarteter Fehler ist aufgetreten"
@@ -63114,6 +63445,79 @@ msgstr ""
 #~ "Schicht gar nicht überlappen. 0 bedeutet, dass dort die "
 #~ "Brückengeschwindigkeit verwendet wird (mit „Langsamer Druck für gekrümmte "
 #~ "Umfänge“ die Geschwindigkeit für 75%-100%)."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Gemalte Einsenkungen sind nicht Teil dieser Datei. Machen Sie sie "
+#~ "dauerhaft und exportieren Sie erneut, um sie einzuschließen."
+
+#~ msgid "Make permanent"
+#~ msgstr "Dauerhaft machen"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr ""
+#~ "Es gibt keine gemalte Einsenkung, die dauerhaft gemacht werden kann."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "%1% bemalte Bereiche bekommen wie im Druck keine Tasche (%2%) und "
+#~ "verlieren ihre Bemalung."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Mit eingeschaltetem Vasenmodus hat der Druck keine gemalten Einsenkungen. "
+#~ "Das Netz bekommt sie."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Andere Bemalung auf den eingesenkten Bereichen wird entfernt: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Die Taschen gehen wie im Druck auch durch andere Teile dieses Objekts. "
+#~ "Diese werden ebenfalls eingeschnitten."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Schneidet die gemalten Einsenkungen in das Netz, sodass auch exportierte "
+#~ "Dateien und andere Programme sie haben. Jede ist genau so tief wie "
+#~ "eingestellt, nicht auf ganze Schichten gerundet."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Einsenkungen werden dauerhaft gemacht"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr ""
+#~ "Das Objekt wurde inzwischen geändert. Es wurde nichts dauerhaft gemacht."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr ""
+#~ "Inzwischen ist ein anderes Projekt geöffnet. Es wurde nichts dauerhaft "
+#~ "gemacht."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Die gemalten Einsenkungen werden Teil des Netzes, auch in exportierten "
+#~ "Dateien. Ihre Tiefe kann danach nicht mehr geändert werden."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Einsenkungen dauerhaft machen"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "„Rückgängig machen“ stellt die gemalten Einsenkungen wieder her."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Gleichmäßige Schichtzeit ist beim objektweisen Drucken aus."

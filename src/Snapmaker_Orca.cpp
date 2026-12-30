@@ -64,6 +64,7 @@ using namespace nlohmann;
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/GCode/PostProcessor.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PaintedInsetPermanent.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Platform.hpp"
@@ -5214,7 +5215,7 @@ int CLI::run(int argc, char **argv)
                     model.delete_object(size_t(0));
                 }
             }
-        } else if (opt_key == "bake_fins") {
+        } else if (opt_key == "bake_fins" || opt_key == "apply_insets") {
             // Runs after orientation, below.
         } else if (opt_key == "repair") {
             // Models are repaired by default.
@@ -5313,6 +5314,39 @@ int CLI::run(int argc, char **argv)
         BOOST_LOG_TRIVIAL(info) << "bake_fins: " << baked << " object(s) baked";
         if (baked == 0)
             boost::nowide::cerr << "bake-fins: no object was baked (none has support fins, fin walls or brim fins on that fit)." << std::endl;
+    }
+
+    // --apply-insets: "Apply Inset" of the Inset tool for every painted object, with the command's settings. The rest of
+    // the command, an export or a slice, then has the pockets in the mesh.
+    if (m_config.opt_bool("apply_insets") && std::find(m_transforms.begin(), m_transforms.end(), "apply_insets") != m_transforms.end()) {
+        DynamicPrintConfig inset_config = m_print_config;
+        inset_config.apply(m_extra_config, true);
+        size_t applied = 0;
+        for (Model &model : m_models)
+            for (ModelObject *object : model.objects) {
+                if (!PaintedInset::can_make_permanent(*object))
+                    continue;
+                PaintedInset::Permanent result;
+                try {
+                    result = PaintedInset::make_permanent(*object, inset_config);
+                } catch (const std::exception &e) {
+                    result.error = e.what();
+                }
+                if (!result.ok()) {
+                    boost::nowide::cerr << "apply-insets: " << object->name << ": " << result.error << std::endl;
+                    record_exit_reson(outfile_dir, CLI_SLICING_ERROR, 0, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                    flush_and_exit(CLI_SLICING_ERROR);
+                }
+                for (const std::string &difference : result.differences)
+                    boost::nowide::cout << "apply-insets: " << object->name << ": " << difference << std::endl;
+                if (!result.warning.empty())
+                    boost::nowide::cerr << "apply-insets: " << object->name << ": " << result.warning << std::endl;
+                PaintedInset::apply_permanent(*object, result);
+                ++applied;
+                BOOST_LOG_TRIVIAL(info) << "apply_insets: " << object->name << ": " << result.made << " made";
+            }
+        if (applied == 0)
+            boost::nowide::cerr << "apply-insets: no object has a painted inset." << std::endl;
     }
 
     bool is_seq_print_for_curr_plate = false;

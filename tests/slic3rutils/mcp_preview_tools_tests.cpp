@@ -114,6 +114,42 @@ TEST_CASE("layer_command does nothing outside agent test mode", "[Mcp][McpPrevie
     CHECK(ctx.ui_calls == 0);
 }
 
+// Edge (mcp gaps 23)
+TEST_CASE("get_layer_shape reads, in agent test mode only, and its arguments are bounded", "[Mcp][McpPreview]")
+{
+    CHECK(tool("get_layer_shape").guard == GuardClass::Inspect);
+    CHECK(tool("get_layer_shape").read_only);
+
+    CHECK(check("get_layer_shape", R"({"object": 0, "layer": 1})").empty());
+    CHECK(check("get_layer_shape", R"({"object": 1, "instance": 1, "plate": 0, "z": 0.45, "what": ["surfaces", "lines"], "only": ["top", "Outer wall"],
+                                       "points": true, "max_points": 5000, "at": [[1, 2.5], [-3, 4]]})").empty());
+    CHECK_FALSE(check("get_layer_shape", R"({"layer": 1})").empty());
+    CHECK_FALSE(check("get_layer_shape", R"({"object": 0, "layer": 0})").empty());
+    CHECK_FALSE(check("get_layer_shape", R"({"object": 0, "layer": 1, "what": ["volumes"]})").empty());
+    CHECK_FALSE(check("get_layer_shape", R"({"object": 0, "layer": 1, "only": ["outer wall"]})").empty());
+    CHECK_FALSE(check("get_layer_shape", R"({"object": 0, "layer": 1, "max_points": 5001})").empty());
+    CHECK_FALSE(check("get_layer_shape", R"({"object": 0, "layer": 1, "at": [[1]]})").empty());
+    CHECK_FALSE(check("get_layer_shape", R"({"object": 0, "layer": 1, "at": [["1", 2]]})").empty());
+
+    const json by_layer = json::parse(R"({"object": 0, "layer": 1})");
+    {
+        const Slic3r::AgentTestMode::ScopedForTests off(false);
+        NoUi ctx;
+        CHECK(code_of("get_layer_shape", by_layer, ctx) == "not_test_mode");
+        CHECK(ctx.ui_calls == 0);
+    }
+    const Slic3r::AgentTestMode::ScopedForTests on(true);
+    NoUi ctx;
+    CHECK(code_of("get_layer_shape", json::parse(R"({"object": 0})"), ctx) == "invalid_argument");
+    CHECK(code_of("get_layer_shape", json::parse(R"({"object": 0, "layer": 1, "z": 0.2})"), ctx) == "invalid_argument");
+    CHECK(code_of("get_layer_shape", json::parse(R"({"object": 0, "layer": 1, "at": [[1, 2, 3]]})"), ctx) == "invalid_argument");
+    CHECK(code_of("get_layer_shape", json::parse(R"({"object": 0, "layer": 1, "at": [[1e300, 2]]})"), ctx) == "invalid_argument");
+    CHECK(code_of("get_layer_shape", {{"object", 0}, {"layer", 1}, {"at", json(101, json::array({1, 2}))}}, ctx) == "invalid_argument");
+    CHECK(ctx.ui_calls == 0);
+    CHECK(code_of("get_layer_shape", by_layer, ctx) == "no_ui");
+    CHECK(ctx.ui_calls == 1);
+}
+
 TEST_CASE("in agent test mode layer_command goes on to the app, and the viewer check comes first", "[Mcp][McpPreview]")
 {
     const json pause = json::parse(R"({"action": "add", "layer": 2, "type": "pause"})");
@@ -156,7 +192,7 @@ TEST_CASE("every command that changes something is sorted for the G-code viewer"
         CHECK(gcode_viewer_rule(command.key) != GcodeViewerRule::Unlisted);
         refused += gcode_viewer_rule(command.key) == GcodeViewerRule::Refused ? 1 : 0;
     }
-    CHECK(refused == 24);
+    CHECK(refused == 25);
     CHECK(gcode_viewer_rule("add_shape") == GcodeViewerRule::Refused);
     CHECK(gcode_viewer_rule("project_import") == GcodeViewerRule::Refused);
     CHECK(gcode_viewer_rule("project_new") == GcodeViewerRule::Runs);

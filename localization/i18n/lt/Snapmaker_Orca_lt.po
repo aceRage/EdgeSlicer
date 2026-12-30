@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 15:45-0600\n"
+"POT-Creation-Date: 2026-12-29 21:12-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -7804,6 +7804,9 @@ msgstr ""
 
 msgid "Remove paint-on fuzzy skin"
 msgstr "Pašalinti pieštą grublėtą paviršių"
+
+msgid "Remove painted insets"
+msgstr "Pašalinti pieštus įgilinimus"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Pašalinkite jungtį nuo objekto, kuris yra pjūvio dalis"
@@ -15952,6 +15955,9 @@ msgstr "Pjūvių jungtys"
 msgid "Paint-on fuzzy skin"
 msgstr "Piešti grublėtą paviršių"
 
+msgid "Painted insets"
+msgstr "Piešti įgilinimai"
+
 msgid "Color Pattern"
 msgstr "Spalvų raštas"
 
@@ -17978,6 +17984,16 @@ msgid ""
 msgstr ""
 "%1% krašto pelekai yra EdgeSlicer nustatymai ir buvo praleisti, todėl Bambu "
 "Studio jų nespausdins."
+
+msgid ""
+"Painted insets are not part of this file. Apply them and export again to "
+"include them."
+msgstr ""
+"Pieštų įgilinimų šiame faile nėra. Pritaikykite juos ir eksportuokite dar "
+"kartą, kad jie būtų įtraukti."
+
+msgid "Apply Inset"
+msgstr "Taikyti įgilinimą"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Nepavyko eksportuoti projekto į Bambu Studio."
@@ -37533,6 +37549,43 @@ msgstr ""
 "pridedama siena yra tiek linijų pločio. Nustatykite 0, kad būtų naudojama "
 "„Sienelės linijos“."
 
+msgid "Inset depth"
+msgstr "Įgilinimo gylis"
+
+msgid ""
+"How far the painted area is sunk, measured square to the surface. Flat tops "
+"use whole layers. In a side face, the ceiling may sag above about 2 mm."
+msgstr ""
+"Kiek nupiešta sritis įgilinama, matuojant statmenai paviršiui. Plokšti "
+"viršūs naudoja ištisus sluoksnius. Šoninėje sienoje lubos gali nusvirti, jei "
+"gylis didesnis nei maždaug 2 mm."
+
+msgid "Inset depth 2"
+msgstr "Įgilinimo gylis 2"
+
+msgid "Inset depth 3"
+msgstr "Įgilinimo gylis 3"
+
+msgid "Inset depth 4"
+msgstr "Įgilinimo gylis 4"
+
+msgid ""
+"One more depth for painted insets, for the areas painted with it. 0 uses "
+"Inset depth."
+msgstr ""
+"Dar vienas pieštų įgilinimų gylis – juo nupieštoms sritims. Jei 0, "
+"naudojamas „Įgilinimo gylis“."
+
+msgid "Keep a wall at the edge"
+msgstr "Palikti sienelę prie krašto"
+
+msgid ""
+"Leaves a wall along the outside and around holes, so a painted top becomes a "
+"pocket."
+msgstr ""
+"Palieka sienelę palei išorę ir aplink skyles, todėl nupieštas viršus tampa "
+"kišene."
+
 msgid "Top shell thickness"
 msgstr "Viršutinio apvalkalo storis"
 
@@ -47741,10 +47794,158 @@ msgstr ""
 "(Spausdinti purkštuku: kairiuoju arba dešiniuoju), tada sluoksniuokite iš "
 "naujo."
 
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% where the part is too thin"
+msgstr "%1%, kur dalis per plona"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% too narrow"
 msgstr "per siaurų: %1%"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% covered by another part"
+msgstr "%1% uždengta kitos dalies"
+
+#. TRN Painted insets: why painted areas were left out. %1% is a count.
+#, boost-format
+msgid "%1% on an underside"
+msgstr "%1% apatinėje pusėje"
+
+msgid "Spiral vase: painted insets are not made."
+msgstr "Spiralinė vaza: piešti įgilinimai nedaromi."
+
+#. TRN Painted insets: start of a line like "Painted insets: 5 made, 1 shallower (0.4 mm), 2 left out (2 too narrow)."
+#, boost-format
+msgid "Painted insets: %1% made"
+msgstr "Piešti įgilinimai: padaryta %1%"
+
+#. TRN %1% is a count of painted areas, %2% their depth in mm, e.g. "0.4" or "0.2-0.4".
+#, boost-format
+msgid "%1% shallower (%2% mm)"
+msgstr "%1% seklesni (%2% mm)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% cut only where the part is thick enough"
+msgstr "%1% išpjauta tik ten, kur dalis pakankamai stora"
+
+#. TRN %1% is a count of painted areas. "Seal for resin" is on for the object and cannot close these.
+#, boost-format
+msgid "%1% not sealed for resin (on a slope or side)"
+msgstr "%1% nesandarinta dervai (ant nuolydžio ar šono)"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% left out (%2%)"
+msgstr "%1% praleista (%2%)"
+
+msgid "Offset layers"
+msgstr "Paslinkti sluoksniai"
+
+#. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
+#, boost-format
+msgid "Off for this object because it has painted insets: %1%."
+msgstr "Šiam objektui išjungta, nes jis turi pieštų įgilinimų: %1%."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset could be made on this plate (%1%). Change the depth or the "
+"paint, or erase the paint in the Inset tool."
+msgstr ""
+"Šioje plokštėje nepavyko padaryti nė vieno piešto įgilinimo (%1%). "
+"Pakeiskite gylį ar piešinį arba ištrinkite piešinį įrankyje „Įgilinimas“."
+
+#. TRN One of a list of kinds of painting: "Other painting on the sunk areas is removed: support, seam."
+msgid "support"
+msgstr "atramos"
+
+msgid "seam"
+msgstr "siūlė"
+
+msgid "fuzzy skin"
+msgstr "grublėtas paviršius"
+
+msgid "There is no painted inset to apply."
+msgstr "Nėra piešto įgilinimo, kurį būtų galima pritaikyti."
+
+msgid ""
+"The copies of this object are scaled or tilted differently, so one mesh "
+"cannot hold the pockets of all of them. Make them separate objects first."
+msgstr ""
+"Šio objekto kopijos skirtingai pakeisto mastelio ar pakreiptos, todėl vienas "
+"tinklelis negali talpinti visų jų kišenių. Pirmiausia padarykite jas "
+"atskirais objektais."
+
+msgid "The mesh of this part is not a closed solid. Repair it first."
+msgstr "Šios dalies tinklelis nėra uždaras kūnas. Pirmiausia jį pataisykite."
+
+msgid ""
+"No painted inset can be made on this object. Change the depth or the paint."
+msgstr ""
+"Šiame objekte negalima padaryti nė vieno piešto įgilinimo. Pakeiskite gylį "
+"ar piešinį."
+
+#. TRN %1% lists the areas left out, e.g. "2 too narrow, 1 on an underside".
+#, boost-format
+msgid ""
+"No painted inset can be made on this object (%1%). Change the depth or the "
+"paint."
+msgstr ""
+"Šiame objekte negalima padaryti nė vieno piešto įgilinimo (%1%). Pakeiskite "
+"gylį ar piešinį."
+
+msgid "Nothing of the part would be left."
+msgstr "Iš dalies nieko neliktų."
+
+#. TRN %1% is a count of painted insets.
+#, boost-format
+msgid "Insets less deep than set, because the part is too thin there: %1%."
+msgstr "Įgilinimai, seklesni nei nustatyta, nes detalė ten per plona: %1%."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts, e.g. "2 too narrow".
+#, boost-format
+msgid "Painted areas that got no inset and lost their paint: %1% (%2%)."
+msgstr ""
+"Nupieštos sritys, kurios negavo įgilinimo ir neteko piešinio: %1% (%2%)."
+
+msgid "With spiral vase on, a print has no painted insets. The mesh has them."
+msgstr ""
+"Kai įjungta spiralinė vaza, spaudinyje pieštų įgilinimų nėra. Tinklelyje jie "
+"yra."
+
+#. TRN %1% is a list of kinds of painting, e.g. "support, seam".
+#, boost-format
+msgid "Other painting on the sunk areas was removed: %1%."
+msgstr "Kitas piešinys įgilintose srityse pašalintas: %1%."
+
+msgid ""
+"The insets go through other parts of the object, as in the print. Those were "
+"cut too."
+msgstr ""
+"Įgilinimai eina ir per kitas objekto dalis, kaip ir spausdinant. Jos taip "
+"pat išpjautos."
+
+msgid "The text or SVG of a cut part can no longer be edited."
+msgstr "Išpjautos dalies teksto ar SVG nebegalima redaguoti."
+
+msgid ""
+"The cut mesh may touch itself in a few places, which other programs can "
+"report as an error."
+msgstr ""
+"Išpjautas tinklelis keliose vietose gali liestis pats su savimi; kitos "
+"programos gali tai rodyti kaip klaidą."
+
+msgid ""
+"The pockets could not be cut into this mesh. Repairing the mesh or a "
+"slightly different depth may help."
+msgstr ""
+"Kišenių šiame tinklelyje išpjauti nepavyko. Gali padėti tinklelio pataisymas "
+"arba kiek kitoks gylis."
 
 #. TRN Resin wells: why areas were left out. %1% is a count.
 #, boost-format
@@ -47792,9 +47993,6 @@ msgstr "Seklesnių, nei nustatyta, kad liktų vientisas dugnas: %1%."
 #, boost-format
 msgid "%1% with a model wall thinner than two lines."
 msgstr "Su plonesne nei dviejų linijų modelio siena: %1%."
-
-msgid "Offset layers"
-msgstr "Paslinkti sluoksniai"
 
 #. TRN %1% is a list of setting names, e.g. "Z contouring, Offset layers".
 #, boost-format
@@ -58380,6 +58578,118 @@ msgstr "Išjungiamas grublėto paviršiaus piešimas"
 msgid "Paint-on fuzzy skin editing"
 msgstr "Grublėto paviršiaus piešimo redagavimas"
 
+msgid "Inset"
+msgstr "Įgilinimas"
+
+msgid "Inset: paint an area to sink it into the part."
+msgstr "Įgilinimas: nupieškite sritį, kad ji būtų įleista į dalį."
+
+msgid "Add inset"
+msgstr "Pridėti įgilinimą"
+
+msgid "Remove inset"
+msgstr "Pašalinti įgilinimą"
+
+#. TRN Inset tool: adds a second, third or fourth depth to paint with.
+msgid "Add depth"
+msgstr "Pridėti gylį"
+
+#. TRN Inset tool: tick box, shows the painted areas sunk into the part.
+msgid "Show result"
+msgstr "Rodyti rezultatą"
+
+#. TRN Inset tool: tick box, sets "Resin wells" of the object to "Seal recesses".
+msgid "Seal for resin"
+msgstr "Sandarinti dervai"
+
+msgid "Change inset"
+msgstr "Keisti įgilinimą"
+
+msgid ""
+"A painted part has its own Resin wells setting. Change it in the settings of "
+"that part."
+msgstr ""
+"Nupiešta dalis turi savo nustatymą „Dervos įdubos“. Pakeiskite jį tos dalies "
+"nustatymuose."
+
+msgid ""
+"Resin wells is already on for this object, and that seals pockets too. "
+"Change it in the print settings."
+msgstr ""
+"„Dervos įdubos“ šiam objektui jau įjungtos, ir tai sandarina ir kišenes. "
+"Pakeiskite tai spausdinimo nustatymuose."
+
+msgid ""
+"Print the pocket walls and floor closed so the pocket can hold resin. Test "
+"with water first.\n"
+"Only pockets in flat tops can be sealed. Sets Resin wells of the object to "
+"Seal recesses."
+msgstr ""
+"Spausdina kišenės sieneles ir dugną sandarius, kad ji galėtų laikyti dervą. "
+"Pirmiausia išbandykite su vandeniu.\n"
+"Sandarinti galima tik kišenes plokščiuose viršuose. Objekto nustatymą "
+"„Dervos įdubos“ perjungia į „Sandarinti įdubas“."
+
+#. TRN Inset tool: one of up to four depths to paint with. %1% is its number.
+#, boost-format
+msgid "Depth %1%"
+msgstr "Gylis %1%"
+
+msgid ""
+"This depth has paint. Erase that or paint over it with another depth first."
+msgstr ""
+"Šiuo gyliu yra nupiešta. Pirmiausia tai ištrinkite arba užpieškite kitu "
+"gyliu."
+
+msgid ""
+"Add another depth to paint with, for pockets with steps or of different "
+"depths. Up to 4."
+msgstr ""
+"Prideda dar vieną gylį piešti – kišenėms su laipteliais ar skirtingo gylio. "
+"Iki 4."
+
+msgid "Flat tops: rounded to whole layers."
+msgstr "Plokšti viršūs: suapvalinta iki ištisų sluoksnių."
+
+#. TRN Inset tool: %1% is the depth in mm after rounding, %2% the number of layers.
+#, boost-format
+msgid "Flat tops: %1% mm deep (%2% layer)"
+msgid_plural "Flat tops: %1% mm deep (%2% layers)"
+msgstr[0] "Plokšti viršūs: %1% mm gylis (%2% sluoksnis)"
+msgstr[1] "Plokšti viršūs: %1% mm gylis (%2% sluoksniai)"
+msgstr[2] "Plokšti viršūs: %1% mm gylis (%2% sluoksnių)"
+
+msgid ""
+"Show the painted areas sunk by the depth before slicing. This is a sketch: "
+"edge walls and pockets that come out shallower only show in the sliced "
+"preview."
+msgstr ""
+"Rodo nupieštas sritis įgilintas nustatytu gyliu dar prieš sluoksniuojant. "
+"Tai eskizas: sienelės prie krašto ir seklesnės kišenės matomos tik "
+"susluoksniuotoje peržiūroje."
+
+msgid "Click a face to paint it up to its edges."
+msgstr "Spustelėkite paviršių, kad nupieštumėte jį iki kraštų."
+
+msgid ""
+"Cut the painted insets into the mesh, so exported files and other programs "
+"have them too. Each is exactly as deep as set, not rounded to whole layers. "
+"The depth can no longer be changed after that, except by undo."
+msgstr ""
+"Išpjauna pieštus įgilinimus tinklelyje, kad juos turėtų ir eksportuoti "
+"failai, ir kitos programos. Kiekvienas yra tiksliai nustatyto gylio, "
+"neapvalinant iki ištisų sluoksnių. Po to gylio keisti nebegalima, nebent "
+"anuliavus."
+
+msgid "Entering Inset"
+msgstr "Įjungiamas įgilinimas"
+
+msgid "Leaving Inset"
+msgstr "Išjungiamas įgilinimas"
+
+msgid "Inset editing"
+msgstr "Įgilinimo redagavimas"
+
 msgid "Entering Measure gizmo"
 msgstr "Atveriamas matavimo Gizmo"
 
@@ -59003,6 +59313,18 @@ msgid ""
 msgstr ""
 "Dalių nepavyko sulieti į vieną vientisą kūną; jos paliktos kaip "
 "persidengiantys kūnai, kuriuos sluoksniuokliai sulieja."
+
+msgid "Applying the insets"
+msgstr "Pritaikomi įgilinimai"
+
+msgid "The object was changed in the meantime. Nothing was applied."
+msgstr "Objektas tuo metu buvo pakeistas. Niekas nepritaikyta."
+
+msgid "Another project is open now. Nothing was applied."
+msgstr "Dabar atidarytas kitas projektas. Niekas nepritaikyta."
+
+msgid "Undo brings everything back."
+msgstr "„Anuliuoti“ grąžina viską."
 
 msgid "An unexpected error occurred"
 msgstr "Įvyko netikėta klaida"
@@ -61803,6 +62125,75 @@ msgstr ""
 #~ "100 % iškyšos sienos, kuri visai nepersidengia su apatiniu sluoksniu, "
 #~ "greitis. 0 reiškia, kad ten naudojamas tilto greitis (arba 75 %–100 % "
 #~ "greitis, kai įjungta „Sulėtinti greitį, jei perimetras yra vingiuotas“)."
+
+#~ msgid ""
+#~ "Painted insets are not part of this file. Make them permanent and export "
+#~ "again to include them."
+#~ msgstr ""
+#~ "Pieštų įgilinimų šiame faile nėra. Padarykite juos nuolatinius ir "
+#~ "eksportuokite dar kartą, kad jie būtų įtraukti."
+
+#~ msgid "Make permanent"
+#~ msgstr "Padaryti nuolatinį"
+
+#~ msgid "There is no painted inset to make permanent."
+#~ msgstr "Nėra piešto įgilinimo, kurį būtų galima padaryti nuolatinį."
+
+#, boost-format
+#~ msgid ""
+#~ "%1% painted areas get no pocket, as in the print (%2%), and lose their "
+#~ "paint."
+#~ msgstr ""
+#~ "Nupieštų sričių be kišenės, kaip ir spausdinant: %1% (%2%). Jų piešinys "
+#~ "dingsta."
+
+#~ msgid ""
+#~ "With spiral vase on, the print has no painted insets. The mesh gets them."
+#~ msgstr ""
+#~ "Kai įjungta spiralinė vaza, spaudinyje pieštų įgilinimų nėra. Tinklelis "
+#~ "juos gaus."
+
+#, boost-format
+#~ msgid "Other painting on the sunk areas is removed: %1%."
+#~ msgstr "Kitas piešinys įgilintose srityse pašalinamas: %1%."
+
+#~ msgid ""
+#~ "The pockets also go through other parts of this object, as in the print. "
+#~ "Those are cut too."
+#~ msgstr ""
+#~ "Kišenės eina ir per kitas šio objekto dalis, kaip ir spausdinant. Jos "
+#~ "taip pat išpjaunamos."
+
+#~ msgid ""
+#~ "Cut the painted insets into the mesh, so exported files and other "
+#~ "programs have them too. Each is exactly as deep as set, not rounded to "
+#~ "whole layers."
+#~ msgstr ""
+#~ "Išpjauna pieštus įgilinimus tinklelyje, kad juos turėtų ir eksportuoti "
+#~ "failai, ir kitos programos. Kiekvienas yra tiksliai nustatyto gylio, "
+#~ "neapvalinant iki ištisų sluoksnių."
+
+#~ msgid "Making the insets permanent"
+#~ msgstr "Įgilinimai daromi nuolatiniai"
+
+#~ msgid "The object was changed in the meantime. Nothing was made permanent."
+#~ msgstr "Objektas tuo metu buvo pakeistas. Niekas nepadaryta nuolatiniu."
+
+#~ msgid "Another project is open now. Nothing was made permanent."
+#~ msgstr "Dabar atidarytas kitas projektas. Niekas nepadaryta nuolatiniu."
+
+#~ msgid ""
+#~ "The painted insets become part of the mesh, also in exported files. Their "
+#~ "depth can no longer be changed."
+#~ msgstr ""
+#~ "Piešti įgilinimai tampa tinklelio dalimi, taip pat ir eksportuotuose "
+#~ "failuose. Jų gylio nebebus galima pakeisti."
+
+#~ msgid "Make insets permanent"
+#~ msgstr "Padaryti įgilinimus nuolatinius"
+
+#~ msgid "Undo brings the painted insets back."
+#~ msgstr "„Anuliuoti“ grąžina pieštus įgilinimus."
 
 #~ msgid "Consistent layer time is off when printing by object."
 #~ msgstr "Spausdinant po objektą pastovus sluoksnio laikas išjungtas."

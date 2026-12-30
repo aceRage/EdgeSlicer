@@ -165,7 +165,7 @@ json objects_json(Plater& plater)
             plate = plates.find_instance(int(i), 0);
         const BoundingBoxf3 box = object->bounding_box_exact();
         json size = box.defined ? json{box.size().x(), box.size().y(), box.size().z()} : json(nullptr);
-        bool supports = false, seam = false, mm = false, fuzzy = false;
+        bool supports = false, seam = false, mm = false, fuzzy = false, inset = false;
         for (const ModelVolume* volume : object->volumes) {
             if (volume == nullptr || !volume->is_model_part())
                 continue;
@@ -173,6 +173,7 @@ json objects_json(Plater& plater)
             seam     = seam || volume->is_seam_painted();
             mm       = mm || volume->is_mm_painted();
             fuzzy    = fuzzy || volume->is_fuzzy_skin_painted();
+            inset    = inset || volume->is_inset_painted();
         }
         list.push_back({{"index", i},
                         {"name", object->name},
@@ -186,7 +187,8 @@ json objects_json(Plater& plater)
                          {{"supports", supports},
                           {"seam", seam},
                           {"multi_material", mm},
-                          {"fuzzy_skin", fuzzy}}},
+                          {"fuzzy_skin", fuzzy},
+                          {"inset", inset}}},
                         {"row", row_json(int(i))}});
     }
     return list;

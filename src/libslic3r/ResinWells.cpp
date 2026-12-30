@@ -5,6 +5,7 @@
 #include "Flow.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
+#include "LayerCuts.hpp"
 #include "Model.hpp"
 #include "Print.hpp"
 #include "TriangleMeshSlicer.hpp"
@@ -91,6 +92,31 @@ namespace ResinWells {
 
 static const float TOL = scaled<float>(0.5 * TOLERANCE_MM);
 
+SealBox seal_box(ResinWellMode process, const std::optional<ResinWellMode> &object, const std::vector<std::optional<ResinWellMode>> &painted_parts)
+{
+    SealBox             box;
+    const ResinWellMode mode = object.value_or(process);
+    box.by_part = std::any_of(painted_parts.begin(), painted_parts.end(), [](const auto &part) { return part.has_value(); });
+    if (box.by_part)
+        box.ticked = std::all_of(painted_parts.begin(), painted_parts.end(), [mode](const auto &part) { return part.value_or(mode) != ResinWellMode::Off; });
+    else {
+        // Every mode seals.
+        box.ticked   = mode != ResinWellMode::Off;
+        box.by_other = box.ticked && object != ResinWellMode::Seal;
+    }
+    return box;
+}
+
+std::optional<ResinWellMode> seal_box_clicked(bool on, ResinWellMode process, const std::optional<ResinWellMode> &replaced)
+{
+    if (on)
+        return ResinWellMode::Seal;
+    // An Off of its own stays, also where the process has it off for now.
+    if (process != ResinWellMode::Off || replaced == ResinWellMode::Off)
+        return ResinWellMode::Off;
+    return std::nullopt;
+}
+
 int wall_loops(const PrintRegionConfig &config)
 {
     const int own = config.resin_well_mode.value != ResinWellMode::Off ? config.resin_rim_wall_loops.value : 0;
@@ -116,46 +142,6 @@ static bool holds_width(const ExPolygons &expolygons, coord_t width)
 static bool any_overlap(const ExPolygon &a, const ExPolygons &b) { return !b.empty() && !intersection_ex(ExPolygons{ a }, b).empty(); }
 
 namespace {
-
-// The polygons of a layer with their extents, to work on what lies around one small shape instead of on the whole layer. Keeps
-// pointers: the shapes must outlive it.
-class Nearby
-{
-public:
-    Nearby() = default;
-    explicit Nearby(const ExPolygons &shapes)
-    {
-        for (const ExPolygon &shape : shapes) {
-            this->add(shape.contour);
-            for (const Polygon &hole : shape.holes)
-                this->add(hole);
-        }
-    }
-    explicit Nearby(const Polygons &shapes)
-    {
-        for (const Polygon &shape : shapes)
-            this->add(shape);
-    }
-    bool     empty() const { return m_polygons.empty(); }
-    // Good for clipping anything inside `bbox`.
-    Polygons around(const BoundingBox &bbox) const
-    {
-        const BoundingBox box = bbox.inflated(scaled(0.1));
-        Polygons          out;
-        for (const auto &[extents, polygon] : m_polygons)
-            if (box.contains(extents))
-                out.push_back(*polygon);
-            else if (box.overlap(extents))
-                if (Polygon part = ClipperUtils::clip_clipper_polygon_with_subject_bbox(*polygon, box); !part.empty())
-                    out.push_back(std::move(part));
-        return out;
-    }
-    Polygons around(const ExPolygon &shape) const { return this->around(get_extents(shape)); }
-
-private:
-    void add(const Polygon &polygon) { m_polygons.emplace_back(get_extents(polygon), &polygon); }
-    std::vector<std::pair<BoundingBox, const Polygon *>> m_polygons;
-};
 
 struct UnionFind
 {
@@ -309,9 +295,29 @@ static std::vector<ExPolygons> level_tops(const PrintObject &object)
     return out;
 }
 
-// Cuts `cut` out of the region's slices, or joins `add` to them. Surfaces neither touches keep their flags.
-static void change_slices(LayerRegion &layerm, const Polygons &cut, const ExPolygons &add)
+// Whether `b` is `a`, give or take what Clipper does to an outline it does not cut (another first point, points on a line gone).
+static bool same_outline(const Polygon &a, const Polygon &b)
 {
+    const BoundingBox box_a = get_extents(a), box_b = get_extents(b);
+    const coord_t     eps   = scaled<coord_t>(0.002);
+    return (box_a.min - box_b.min).cwiseAbs().maxCoeff() <= eps && (box_a.max - box_b.max).cwiseAbs().maxCoeff() <= eps &&
+           std::abs(std::abs(a.area()) - std::abs(b.area())) <= double(eps) * a.length();
+}
+
+void change_slices(LayerRegion &layerm, const Polygons &cut, const ExPolygons &add)
+{
+    // The circle compensation flags of the outlines and holes that stay what they are (LayerRegion::auto_circle_compensation()).
+    Polygons circles, circle_holes;
+    for (const Surface &surface : layerm.slices.surfaces) {
+        if (surface.counter_circle_compensation)
+            circles.push_back(surface.expolygon.contour);
+        for (int hole : surface.holes_circle_compensation)
+            circle_holes.push_back(surface.expolygon.holes[size_t(hole)]);
+    }
+    const auto is_one_of = [](const Polygons &shapes, const Polygon &polygon) {
+        return std::any_of(shapes.begin(), shapes.end(), [&polygon](const Polygon &shape) { return same_outline(shape, polygon); });
+    };
+
     const ExPolygons near_add = add.empty() ? ExPolygons() : offset_ex(add, scaled<float>(0.01));
     const Nearby     all_cuts(cut);
     Surfaces         kept;
@@ -332,6 +338,13 @@ static void change_slices(LayerRegion &layerm, const Polygons &cut, const ExPoly
     }
     layerm.slices.clear();
     layerm.slices.append(std::move(changed), stInternal);
+    if (!circles.empty() || !circle_holes.empty())
+        for (Surface &surface : layerm.slices.surfaces) {
+            surface.counter_circle_compensation = is_one_of(circles, surface.expolygon.contour);
+            for (size_t hole = 0; hole < surface.expolygon.holes.size(); ++hole)
+                if (is_one_of(circle_holes, surface.expolygon.holes[hole]))
+                    surface.holes_circle_compensation.push_back(int(hole));
+        }
     for (Surface &surface : kept)
         layerm.slices.surfaces.push_back(std::move(surface));
 }
@@ -436,7 +449,10 @@ void PrintObject::make_resin_wells()
         return out;
     };
 
-    const std::vector<ExPolygons> level = level_tops(*this);
+    std::vector<ExPolygons> level = level_tops(*this);
+    // The floors of painted insets are as level as the tops they were cut into.
+    for (const auto &[layer, floor] : m_painted_inset_floors)
+        append(level[layer], floor);
     std::vector<Nearby>           near_level;
     for (const ExPolygons &tops : level)
         near_level.emplace_back(tops);
@@ -860,9 +876,11 @@ void PrintObject::make_resin_wells()
         const int made                  = std::exchange(m_resin_wells.made, 0);
         m_resin_wells.zaa_off           = this->need_z_contouring();
         m_resin_wells.made              = made;
-        m_resin_wells.curved_tops_off   = m_config.curved_tops_enabled.value;
+        // Painted insets have turned them off already, and say so.
+        const bool off_already          = this->has_painted_insets();
+        m_resin_wells.curved_tops_off   = !off_already && m_config.curved_tops_enabled.value;
         for (size_t r = 0; r < num_regions; ++r)
-            m_resin_wells.offset_layers_off |= config_of(r).offset_layers.value;
+            m_resin_wells.offset_layers_off |= !off_already && config_of(r).offset_layers.value;
     }
     BOOST_LOG_TRIVIAL(info) << "Resin wells: made " << m_resin_wells.made << ", narrow " << m_resin_wells.too_narrow << ", sloped " << m_resin_wells.sloped
                             << ", thin " << m_resin_wells.too_thin << ", drained " << m_resin_wells.drained << ", not closed " << m_resin_wells.not_closed
