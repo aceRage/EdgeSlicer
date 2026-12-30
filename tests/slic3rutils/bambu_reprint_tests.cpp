@@ -541,7 +541,8 @@ TEST_CASE("a Bambu reprint is refused in words when the printer cannot take it",
     }
     SECTION("an H2C rack holds the diameter: the right extruder has it")
     {
-        pr.diameters = { { 0.4 }, { 0.6, 0.4 } };
+        pr.nozzle_rack = true;
+        pr.diameters   = { { 0.4 }, { 0.6, 0.4 } };
         CHECK(BambuReprint::evaluate(pr, job, req, all_on(), auto_h2d(job)).status == 200);
     }
     SECTION("a soft nozzle for a filament that needs a hard one")
