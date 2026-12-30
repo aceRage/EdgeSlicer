@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:20-0600\n"
+"POT-Creation-Date: 2026-12-30 15:33-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -18230,6 +18230,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Değişen: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Dilimleyici hâlâ çalışıyor. Bitince tekrar deneyin."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Plaka %1% dilimlendikten sonra değişti. Yeniden dilimleyin, sonra yazdırın "
+"veya dışa aktarın."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"%1% numaralı plakalar dilimlendikten sonra değişti. Yeniden dilimleyin, "
+"sonra yazdırın veya dışa aktarın."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20717,6 +20738,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Yazıcıya filamentleri nozullarına nasıl eşlediği soruluyor..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Dilimlemeden önce seçilen bir AMS yuvası artık uymuyor, bu yüzden yuvalar "
+"yeniden eşleştirildi. Lütfen kontrol edin."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -42432,6 +42460,10 @@ msgstr ""
 "başlatılmadı; dosya yine de yüklenebilir."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42580,6 +42612,68 @@ msgstr ""
 "Yalnızca dosyayı yükleyin, yazıcıyı okumayı yeniden deneyin veya yazıcının "
 "geçerli yuva atamasıyla yine de yazdırın."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Geri git"
+
 msgid "Checking printer..."
 msgstr "Yazıcı kontrol ediliyor..."
 
@@ -42621,6 +42715,9 @@ msgid ""
 msgstr ""
 "Filament %1% %2% mm nozul için dilimlendi, ancak %3% takımında %4% mm nozul "
 "var."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box kullan"
@@ -53706,9 +53803,6 @@ msgstr "Renkleri eşit dağıt"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Son kullanılanlar, Kitaplık ve diğer Ana Sayfa bölümlerine dön"
 
-msgid "Go back"
-msgstr "Geri git"
-
 msgid "Forward"
 msgstr "İleri"
 
@@ -59597,6 +59691,17 @@ msgstr "CrealityPrint'e başarıyla bağlanıldı!"
 msgid "Could not connect to CrealityPrint"
 msgstr "CrealityPrint'e bağlanılamadı"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "ESP3D'ye bağlantı düzgün çalışıyor."
 
@@ -61096,6 +61201,11 @@ msgstr ""
 "CFS yüklü yuva bildirmiyor, bu yüzden eşlenecek bir şey yok. Plaka tam "
 "olarak dilimlendiği gibi gönderilir."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "bu cihazın adresi yok"
 
@@ -61645,8 +61755,20 @@ msgstr ""
 #~ "tarafından plakanın ilk katman yüksekliğinde basılır; iyi tutunamayacak "
 #~ "kadar incedir. Katman sırasıyla yazdırın veya o nesnenin kenarını kapatın."
 
-#~ msgid "Smooth PEI Plate / High Temp Plate"
-#~ msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Etkinleştirilirse, silme kulesi takım değiştirme olmayan katmanlarda "
+#~ "yazdırılmaz. Takım değiştirme olan katmanlarda ekstruder silme kulesini "
+#~ "yazdırmak için aşağı iner; böylece kule modelin altında kalır ve baskı "
+#~ "kafasının ona kadar inmesi gerekir. Bunun daha önce yazdırılmış bir "
+#~ "nesneyle çarpışmaya yol açacağı yerleşimler reddedilir. Her katmanda kule "
+#~ "gerektiren pürüzsüz timelapse ile birlikte etkisi yoktur."
 
 #~ msgid ""
 #~ "a curved move would get an invalid height (developer overrides cannot "
@@ -61667,20 +61789,8 @@ msgstr ""
 #~ msgid "%1% printed solid (%2%)"
 #~ msgstr "%1% katı yazdırıldı (%2%)"
 
-#~ msgid ""
-#~ "If enabled, the wipe tower will not be printed on layers with no tool "
-#~ "changes. On layers with a tool change, extruder will travel downward to "
-#~ "print the wipe tower, so the tower ends up below the model and the "
-#~ "toolhead has to reach down to it. Layouts where that would collide with "
-#~ "an already printed object are rejected. Has no effect with smooth "
-#~ "timelapse, which needs a tower on every layer."
-#~ msgstr ""
-#~ "Etkinleştirilirse, silme kulesi takım değiştirme olmayan katmanlarda "
-#~ "yazdırılmaz. Takım değiştirme olan katmanlarda ekstruder silme kulesini "
-#~ "yazdırmak için aşağı iner; böylece kule modelin altında kalır ve baskı "
-#~ "kafasının ona kadar inmesi gerekir. Bunun daha önce yazdırılmış bir "
-#~ "nesneyle çarpışmaya yol açacağı yerleşimler reddedilir. Her katmanda kule "
-#~ "gerektiren pürüzsüz timelapse ile birlikte etkisi yoktur."
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

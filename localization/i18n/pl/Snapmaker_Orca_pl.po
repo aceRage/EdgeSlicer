@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:20-0600\n"
+"POT-Creation-Date: 2026-12-30 15:33-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -18385,6 +18385,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Zmieniono: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Cięcie jeszcze trwa. Spróbuj ponownie, gdy się zakończy."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Płyta %1% zmieniła się od czasu pocięcia. Potnij ją ponownie, a potem "
+"wydrukuj lub wyeksportuj."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Płyty %1% zmieniły się od czasu pocięcia. Potnij je ponownie, a potem "
+"wydrukuj lub wyeksportuj."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20885,6 +20906,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Pytanie drukarki, jak przypisuje filamenty do swoich dysz..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Gniazdo AMS wybrane przed cięciem już nie pasuje, więc gniazda przypisano "
+"ponownie. Sprawdź je."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -42902,6 +42930,10 @@ msgstr ""
 "został rozpoczęty; plik nadal można przesłać."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43053,6 +43085,68 @@ msgstr ""
 "Tylko prześlij plik, spróbuj ponownie odczytać drukarkę lub drukuj mimo to z "
 "bieżącym przypisaniem slotów w drukarce."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Wstecz"
+
 msgid "Checking printer..."
 msgstr "Sprawdzanie drukarki..."
 
@@ -43089,6 +43183,9 @@ msgstr "Filament %1% pocięto dla T%2%, ale „Jak pocięto” drukuje go na T%3
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr "Filament %1% pocięto dla dyszy %2% mm, ale %3% ma dyszę %4% mm."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Użyj QIDI Box"
@@ -54291,9 +54388,6 @@ msgid "Back to Recent, Library and the other Home sections"
 msgstr ""
 "Wróć do sekcji Ostatnie, Biblioteka i pozostałych sekcji strony głównej"
 
-msgid "Go back"
-msgstr "Wstecz"
-
 msgid "Forward"
 msgstr "Dalej"
 
@@ -60200,6 +60294,17 @@ msgstr "Połączono z CrealityPrint pomyślnie!"
 msgid "Could not connect to CrealityPrint"
 msgstr "Nie można połączyć się z CrealityPrint"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "Połączenie z ESP3D działa poprawnie."
 
@@ -61718,6 +61823,11 @@ msgstr ""
 "CFS nie zgłasza załadowanych slotów, więc nie ma czego mapować. Płyta jest "
 "wysyłana dokładnie tak, jak została pocięta."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "to urządzenie nie ma adresu"
 
@@ -62267,8 +62377,20 @@ msgstr ""
 #~ "wysokości pierwszej warstwy płyty, zbyt cienkiej, aby dobrze się trzymał. "
 #~ "Drukuj warstwami lub wyłącz brim dla tego obiektu."
 
-#~ msgid "Smooth PEI Plate / High Temp Plate"
-#~ msgstr "Gładka płyta PEI / płyta wysokotemperaturowa"
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Po włączeniu wieża czyszcząca nie będzie drukowana na warstwach bez zmian "
+#~ "narzędzia. Na warstwach ze zmianą narzędzia ekstruder zjedzie w dół, aby "
+#~ "wydrukować wieżę czyszczącą, przez co wieża znajdzie się poniżej modelu, "
+#~ "a głowica będzie musiała po nią sięgnąć w dół. Układy, w których doszłoby "
+#~ "przy tym do kolizji z już wydrukowanym obiektem, są odrzucane. Nie działa "
+#~ "przy płynnym timelapse, który wymaga wieży na każdej warstwie."
 
 #~ msgid ""
 #~ "a curved move would get an invalid height (developer overrides cannot "
@@ -62289,20 +62411,8 @@ msgstr ""
 #~ msgid "%1% printed solid (%2%)"
 #~ msgstr "wydrukowane jako pełne: %1% (%2%)"
 
-#~ msgid ""
-#~ "If enabled, the wipe tower will not be printed on layers with no tool "
-#~ "changes. On layers with a tool change, extruder will travel downward to "
-#~ "print the wipe tower, so the tower ends up below the model and the "
-#~ "toolhead has to reach down to it. Layouts where that would collide with "
-#~ "an already printed object are rejected. Has no effect with smooth "
-#~ "timelapse, which needs a tower on every layer."
-#~ msgstr ""
-#~ "Po włączeniu wieża czyszcząca nie będzie drukowana na warstwach bez zmian "
-#~ "narzędzia. Na warstwach ze zmianą narzędzia ekstruder zjedzie w dół, aby "
-#~ "wydrukować wieżę czyszczącą, przez co wieża znajdzie się poniżej modelu, "
-#~ "a głowica będzie musiała po nią sięgnąć w dół. Układy, w których doszłoby "
-#~ "przy tym do kolizji z już wydrukowanym obiektem, są odrzucane. Nie działa "
-#~ "przy płynnym timelapse, który wymaga wieży na każdej warstwie."
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Gładka płyta PEI / płyta wysokotemperaturowa"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

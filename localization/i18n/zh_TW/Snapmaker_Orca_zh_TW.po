@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:20-0600\n"
+"POT-Creation-Date: 2026-12-30 15:33-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -17022,6 +17022,23 @@ msgstr "切片後的列印板與目前設定已不相符，列印或匯出前必
 msgid "Changed: %1%."
 msgstr "已變更：%1%。"
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "切片仍在進行中，請在完成後再試一次。"
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr "列印板 %1% 在切片後有變更。請重新切片，再列印或匯出。"
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr "列印板 %1% 在切片後有變更。請將它們重新切片，再列印或匯出。"
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -19325,6 +19342,11 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "正在詢問列印設備如何將線材對應到噴嘴..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr "切片前選擇的 AMS 槽位已不適用，因此已重新配對槽位。請檢查。"
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -38796,6 +38818,10 @@ msgstr ""
 "QIDI Box 的回應對不起來，因此未挑選任何槽位，也不開始列印；仍可上傳檔案。"
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -38926,6 +38952,68 @@ msgid ""
 "printer's current slot assignment."
 msgstr "僅上傳檔案、重試讀取列印設備，或仍以列印設備目前的槽位指派列印。"
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "返回"
+
 msgid "Checking printer..."
 msgstr "正在檢查列印設備..."
 
@@ -38960,6 +39048,9 @@ msgstr "線材 %1% 是為 T%2% 切片的，但「依切片」會在 T%3% 上列�
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr "線材 %1% 是為 %2% mm 噴嘴切片的，但 %3% 裝的是 %4% mm 噴嘴。"
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "使用 QIDI Box"
@@ -49099,9 +49190,6 @@ msgstr "平均分布顏色"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "返回「最近」、「圖庫」和首頁的其他區段"
 
-msgid "Go back"
-msgstr "返回"
-
 msgid "Forward"
 msgstr "前進"
 
@@ -54596,6 +54684,17 @@ msgstr "已成功連線至 CrealityPrint！"
 msgid "Could not connect to CrealityPrint"
 msgstr "無法連線至 CrealityPrint"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "與 ESP3D 的連線運作正常。"
 
@@ -55984,6 +56083,11 @@ msgstr ""
 "CFS 回報沒有已裝料的槽位，因此沒有可對應的項目。列印板會完全依照切片結果傳"
 "送。"
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "此設備沒有位址"
 
@@ -56500,8 +56604,17 @@ msgstr ""
 #~ "該噴嘴以列印板首層層高列印，太薄而難以牢固。請改為逐層列印，或關閉該物件"
 #~ "的 Brim。"
 
-#~ msgid "Smooth PEI Plate / High Temp Plate"
-#~ msgstr "平滑 PEI 列印板 / 高溫列印板"
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "啟用後，換料塔不會在沒有換工具的層上列印。在有換工具的層上，擠出機會向下移"
+#~ "動列印換料塔，因此塔會低於模型，工具頭必須向下伸到該處。會因此與已列印物件"
+#~ "碰撞的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。"
 
 #~ msgid ""
 #~ "a curved move would get an invalid height (developer overrides cannot "
@@ -56520,17 +56633,8 @@ msgstr ""
 #~ msgid "%1% printed solid (%2%)"
 #~ msgstr "%1% 處列印為實心（%2%）"
 
-#~ msgid ""
-#~ "If enabled, the wipe tower will not be printed on layers with no tool "
-#~ "changes. On layers with a tool change, extruder will travel downward to "
-#~ "print the wipe tower, so the tower ends up below the model and the "
-#~ "toolhead has to reach down to it. Layouts where that would collide with "
-#~ "an already printed object are rejected. Has no effect with smooth "
-#~ "timelapse, which needs a tower on every layer."
-#~ msgstr ""
-#~ "啟用後，換料塔不會在沒有換工具的層上列印。在有換工具的層上，擠出機會向下移"
-#~ "動列印換料塔，因此塔會低於模型，工具頭必須向下伸到該處。會因此與已列印物件"
-#~ "碰撞的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。"
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "平滑 PEI 列印板 / 高溫列印板"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

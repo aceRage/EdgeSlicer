@@ -6,6 +6,7 @@ add_executable(${_TEST_NAME}_tests
 	test_extrusion_entity.cpp
 	test_extrusion_processor.cpp
 	test_height_slowdown.cpp
+	test_sliced_plate_check.cpp
 	test_infill_retraction_mode.cpp
 	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
@@ -73,6 +74,7 @@ add_executable(${_TEST_NAME}_tests
 	test_wipe_tower_data.cpp
 	test_object_prime_towers.cpp
 	test_u1_multiace.cpp
+	test_creality_k3_slice.cpp
 	test_u1_tower_precool.cpp
 	test_nozzle_process_gcode.cpp
 	test_tool_slots_gcode.cpp
