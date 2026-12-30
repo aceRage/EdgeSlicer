@@ -12394,13 +12394,14 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
         wxGetApp().preset_bundle->printers.get_edited_preset().config.option("nozzle_diameter"));
     size_t new_nozzle_count = nozzle_diameter ? nozzle_diameter->values.size() : 1;
 
-    // Snapmaker #769: record focus before DeleteAllPages destroys the focused control, and keep the
-    // notebook from repainting page by page while it is rebuilt (this now also runs after every printer
-    // preset switch, not only after the sidebar nozzle picker).
     auto focus_printer_combo = [this]() {
         if (p->m_panel_printer_content == nullptr || p->m_panel_printer_content->IsShown()) // not into the folded section
             p->combo_printer->SetFocus();
     };
+
+    // Snapmaker #769: record focus before DeleteAllPages destroys the focused control, and keep the
+    // notebook from repainting page by page while it is rebuilt (this now also runs after every printer
+    // preset switch, not only after the sidebar nozzle picker).
     bool focus_was_in_notebook = false;
     if (wxWindow* focus = wxWindow::FindFocus())
         focus_was_in_notebook = p->m_nozzle_notebook->IsDescendant(focus);
