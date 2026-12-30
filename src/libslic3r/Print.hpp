@@ -505,6 +505,8 @@ public:
     // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
     // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
     bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
+    // The object lies on the bed only with such slabs: its first layer prints nothing itself.
+    bool lies_on_bed_slabs() const;
 
     // Size of an object: XYZ in scaled coordinates. The size might not be quite snug in XY plane.
     const Vec3crd&               size() const			{ return m_size; }
@@ -1911,6 +1913,13 @@ public:
     StringObjectException validate(std::vector<StringObjectException> *warnings = nullptr, Polygons* collison_polygons = nullptr, std::vector<std::pair<Polygon, float>>* height_polygons = nullptr) const override;
     double              skirt_first_layer_height() const;
     Flow                brim_flow() const;
+    // The line one object's brim is laid with: brim_flow(), or the line of its bed slab when it has a slab_brim_layer().
+    Flow                brim_flow(const PrintObject &object) const;
+    // Mixed first slab, printing by object: an object that lies on the bed with slabs only prints nothing on its first
+    // layers, and no other object's filament is loaded there to lay its brim (by layer, the first layer's filament does).
+    // Its brim then goes down with the slab, from the bed up to the slab's top. The region that prints the slab, on the
+    // slab's top layer; null for every other object, and with a brim filament of its own.
+    const LayerRegion  *slab_brim_region(const PrintObject &object, double *slab_height = nullptr) const;
     Flow                skirt_flow() const;
 
     std::vector<unsigned int> object_extruders() const;

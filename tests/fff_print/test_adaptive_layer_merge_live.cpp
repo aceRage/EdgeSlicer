@@ -907,3 +907,111 @@ TEST_CASE("Adaptive layer merge live: a face starting on a slab top keeps its bo
     CHECK(seen.own_bottom_on_slab);
     CHECK(seen.lifted_bridge_on_slab);
 }
+
+// The brim around each cube of add_cubes(): the tools, heights and widths of its lines, and how long they are together.
+struct CubeBrim
+{
+    std::set<int>    tools;
+    std::set<double> heights;
+    double           min_width { 1e9 };
+    double           length { 0. };
+    double           reach { 0. }; // how far the lines lie from the cube's left side
+};
+
+static std::map<int, CubeBrim> brims_of_cubes(const DynamicPrintConfig &config, const std::vector<int> &order, double size)
+{
+    Model model;
+    for (const int filament : order) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube-" + std::to_string(filament);
+        object->add_volume(TriangleMesh(its_make_cube(size, size, size)))->config.set("extruder", filament);
+        object->add_instance()->set_offset(Vec3d(80. * filament, 60., 0.));
+        object->ensure_on_bed();
+    }
+    Print print;
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    std::istringstream      in(Test::gcode(print));
+    std::map<int, CubeBrim> out;
+    std::string             line, type;
+    int                     tool = 0;
+    double                  x = 0., y = 0., height = 0., width = 0.;
+    static const std::regex axis_re(R"(([XYE])(-?[0-9.]+))");
+    while (std::getline(in, line)) {
+        if (line.rfind(";TYPE:", 0) == 0)
+            type = line.substr(6, line.find_last_not_of("\r\n") - 5);
+        else if (line.rfind(";HEIGHT:", 0) == 0)
+            height = std::stod(line.substr(8));
+        else if (line.rfind(";WIDTH:", 0) == 0)
+            width = std::stod(line.substr(7));
+        else if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1]))
+            tool = std::stoi(line.substr(1));
+        else if (line.rfind("G1 ", 0) == 0) {
+            const double x0 = x, y0 = y;
+            double       e = 0.;
+            for (std::sregex_iterator it(line.begin(), line.end(), axis_re), end; it != end; ++it)
+                ((*it)[1] == "X" ? x : (*it)[1] == "Y" ? y : e) = std::stod((*it)[2]);
+            const double length = std::hypot(x - x0, y - y0);
+            if (type != "Brim" || e <= 0. || length <= 0.)
+                continue;
+            const int filament = x < 120. ? 1 : 2;
+            CubeBrim &brim     = out[filament];
+            brim.tools.insert(tool);
+            brim.heights.insert(std::round(height * 1000.) / 1000.);
+            brim.min_width = std::min(brim.min_width, width);
+            brim.length += length;
+            brim.reach = std::max(brim.reach, 80. * filament - x);
+        }
+    }
+    return out;
+}
+
+TEST_CASE("Adaptive layer merge live: an object that lies on the bed with a thick first slab gets its brim", "[AdaptiveLayerMergeLive]")
+{
+    // 0.12 layers: the 0.4's cube prints them from the bed, the 0.8's cube lies on a 0.36 slab. Its brim was missing when
+    // the 0.4 printed first, and 0.12 mm high, thinner than the 0.8 can lay, when the 0.8 did.
+    for (const char *sequence : { "by object", "by layer" })
+        for (const std::vector<int> &order : { std::vector<int>{ 1, 2 }, std::vector<int>{ 2, 1 } }) {
+            DynamicPrintConfig config = two_nozzles("0.4,0.8", "0.12", "0.08,0.16", "0.28,0.56");
+            config.set_deserialize_strict({ { "print_sequence", sequence }, { "brim_type", "outer_only" }, { "brim_width", "5" } });
+            CAPTURE(sequence, order.front());
+            const std::map<int, CubeBrim> brims = brims_of_cubes(config, order, 10.);
+            REQUIRE(brims.count(1) == 1);
+            REQUIRE(brims.count(2) == 1);
+            const CubeBrim &fine = brims.at(1), &coarse = brims.at(2);
+            CHECK(fine.tools == std::set<int>{ 0 });
+            CHECK(fine.heights == std::set<double>{ 0.12 });
+            if (std::string(sequence) == "by object") {
+                // With the slab: the 0.8 itself, at the slab's height, in lines of its own width.
+                CHECK(coarse.tools == std::set<int>{ 1 });
+                CHECK(coarse.heights == std::set<double>{ 0.36 });
+                CHECK(coarse.min_width >= 0.8 - 1e-6);
+            } else {
+                // The filament that prints the first layer lays it there.
+                CHECK(coarse.tools == std::set<int>{ 0 });
+                CHECK(coarse.heights == std::set<double>{ 0.12 });
+            }
+            // About 5 mm wide around the whole cube.
+            CHECK(fine.reach > 4.);
+            CHECK(coarse.reach > 3.3);
+            CHECK(coarse.reach < 5.5);
+            CHECK(coarse.length > 150.);
+        }
+}
+
+TEST_CASE("Adaptive layer merge live: with one nozzle size every object lays its brim on the first layer", "[AdaptiveLayerMergeLive]")
+{
+    for (const char *sequence : { "by object", "by layer" }) {
+        DynamicPrintConfig config = same_diameter_04();
+        config.set_deserialize_strict({ { "print_sequence", sequence }, { "brim_type", "outer_only" }, { "brim_width", "5" } });
+        CAPTURE(sequence);
+        const std::map<int, CubeBrim> brims = brims_of_cubes(config, { 1, 2 }, 10.);
+        for (const int filament : { 1, 2 }) {
+            REQUIRE(brims.count(filament) == 1);
+            CHECK(brims.at(filament).tools == std::set<int>{ filament - 1 });
+            CHECK(brims.at(filament).heights == std::set<double>{ 0.2 });
+        }
+        CHECK_THAT(brims.at(1).length, WithinAbs(brims.at(2).length, 1.));
+    }
+}
