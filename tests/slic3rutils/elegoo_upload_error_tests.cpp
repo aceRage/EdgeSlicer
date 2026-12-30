@@ -6,7 +6,9 @@
 //
 // The public ElegooLink::upload() is not used: on Windows it asks the application config when the
 // host carries a port, and a test has none. upload_inner_with_host is the path Linux and macOS
-// take, and on Windows it skips that config read once the Elegoo probe succeeds.
+// take. On Windows that path reads the application config too, once the Elegoo probe has reported
+// the address it connected to, so there the test takes upload_inner_with_resolved_ip with the
+// loopback address, which reads no config.
 
 #include <catch2/catch.hpp>
 
@@ -91,7 +93,12 @@ struct ElegooUploadPath : ElegooLink
     using ElegooLink::ElegooLink;
     bool via_host(PrintHostUpload upload_data, ProgressFn progress_fn, ErrorFn error_fn, InfoFn info_fn) const
     {
+#ifdef WIN32
+        return upload_inner_with_resolved_ip(std::move(upload_data), progress_fn, error_fn, info_fn,
+                                             boost::asio::ip::make_address("127.0.0.1"));
+#else
         return upload_inner_with_host(std::move(upload_data), progress_fn, error_fn, info_fn);
+#endif
     }
 };
 
