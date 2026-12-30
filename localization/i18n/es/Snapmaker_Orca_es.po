@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 23:05-0600\n"
+"POT-Creation-Date: 2026-12-30 11:08-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -6442,6 +6442,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -22323,14 +22327,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Bandeja Fría"
 
+msgid "Smooth Cool Plate"
+msgstr "Bandeja Fría Lisa"
+
 msgid "Textured Cool Plate"
 msgstr "Bandeja Fría Texturizada"
 
 msgid "Engineering Plate"
 msgstr "Bandeja de Ingeniería"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Bandeja PEI suave / Bandeja de Alta Temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Bandeja PEI lisa"
+
+msgid "Smooth High Temp Plate"
+msgstr "Bandeja Lisa de Alta Temperatura"
 
 msgid "Textured PEI Plate"
 msgstr "Bandeja PEI Texturizada"
@@ -22548,9 +22558,6 @@ msgstr "No se usa"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilador auxiliar de refrigeración de piezas (derecho)"
-
-msgid "Smooth PEI Plate"
-msgstr "Bandeja PEI lisa"
 
 #, c-format
 msgid "Tool %d"
@@ -26513,6 +26520,15 @@ msgstr ""
 "%1% se imprime sin torre de purga: la torre ha salido más grande de lo "
 "previsto y quedaría demasiado cerca de otros objetos."
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"Sin capas de baja densidad\" no se aplica con \"Torre de purga por objeto"
+"\": las torres se imprimen en cada capa. El cabezal chocaría con el objeto "
+"situado junto a una torre más baja."
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -26866,12 +26882,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipos de cama que admite la impresora"
-
-msgid "Smooth Cool Plate"
-msgstr "Bandeja Fría Lisa"
-
-msgid "Smooth High Temp Plate"
-msgstr "Bandeja Lisa de Alta Temperatura"
 
 msgid "Default bed type"
 msgstr "Tipo de cama predeterminado"
@@ -36306,14 +36316,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Si se activa, la torre de purga no se imprimirá en las capas sin cambios de "
 "cabezal. En las capas con un cambio de cabezal, el extrusor bajará para "
 "imprimir la torre de purga, de modo que la torre queda por debajo del modelo "
 "y el cabezal tiene que bajar hasta ella. Se rechazan las disposiciones en "
 "las que eso chocaría con un objeto ya impreso. No tiene efecto con el "
-"timelapse suave, que necesita una torre en cada capa."
+"timelapse suave, que necesita una torre en cada capa. \"Torre de purga por "
+"objeto\" tampoco la usa."
 
 msgid "Combine sparse layers"
 msgstr "Combinar capas de baja densidad"
@@ -45771,6 +45783,11 @@ msgstr "La conexión con ElegooLink funciona correctamente."
 msgid "Could not connect to ElegooLink"
 msgstr "No se ha podido conectar a ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr ""
 "No se ha podido calcular la suma de comprobación del archivo que se va a "
@@ -48334,6 +48351,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"su superficie superior curva está tan cerca de la cama de impresión que no "
+"cabe ninguna capa curva por encima de la primera capa (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48417,20 +48442,14 @@ msgstr ""
 "no se ha podido construir ninguna trayectoria curva en su superficie "
 "superior."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"un movimiento curvo tendría una altura no válida (las sobrescrituras de "
-"desarrollador no pueden cambiarlo)."
+msgid "a curved move would get an invalid height."
+msgstr "un movimiento curvo tendría una altura no válida."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
 "un movimiento curvo llegaría a Z %1% mm, por debajo de la primera capa (Z "
-"%2% mm) (las sobrescrituras de desarrollador no pueden cambiarlo)."
+"%2% mm)."
 
 #, boost-format
 msgid ""
@@ -48460,6 +48479,14 @@ msgstr ""
 "Curvado en parte: por debajo de Z %1% mm, hay partes del objeto junto a la "
 "superficie curva donde pasaría el cabezal de impresión, así que las capas "
 "curvas empiezan por encima de ellas."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Curvado en parte: la superficie curva baja demasiado cerca de la cama de "
+"impresión para las capas curvas, que deben quedar por encima de la primera "
+"capa."
 
 #, boost-format
 msgid ""
@@ -48633,10 +48660,10 @@ msgstr "%1% fuera de una cara superior horizontal"
 msgid "%1% in a pocket"
 msgstr "%1% en un hueco"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% en sólido (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% con la parte superior cerrada (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -48648,7 +48675,7 @@ msgstr "%1% por tamaño demasiado pequeño"
 msgid "%1% in other solid layers"
 msgstr "%1% en otras capas sólidas"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Sin capas superiores: %1%."
@@ -62133,6 +62160,10 @@ msgstr ""
 "el objeto no tiene perímetro externo que empotrar: lamine primero la bandeja"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "La boquilla %1% no puede imprimir el filamento %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": no es un diámetro de boquilla en mm"
 
@@ -62213,10 +62244,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "El filamento %1% está configurado para imprimirse en %2%, pero ese rack "
 "tiene %3% boquillas."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "La boquilla %1% no puede imprimir el filamento %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -63138,6 +63165,24 @@ msgstr ""
 "¿Sabía que, al imprimir materiales propensos a la deformación como el ABS, "
 "aumentar adecuadamente la temperatura de la cama caliente puede reducir la "
 "probabilidad de deformación?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Bandeja PEI suave / Bandeja de Alta Temperatura"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Si se activa, la torre de purga no se imprimirá en las capas sin cambios "
+#~ "de cabezal. En las capas con un cambio de cabezal, el extrusor bajará "
+#~ "para imprimir la torre de purga, de modo que la torre queda por debajo "
+#~ "del modelo y el cabezal tiene que bajar hasta ella. Se rechazan las "
+#~ "disposiciones en las que eso chocaría con un objeto ya impreso. No tiene "
+#~ "efecto con el timelapse suave, que necesita una torre en cada capa."
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

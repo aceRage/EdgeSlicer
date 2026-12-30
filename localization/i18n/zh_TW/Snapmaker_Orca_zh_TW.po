@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 23:05-0600\n"
+"POT-Creation-Date: 2026-12-30 11:08-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -5862,6 +5862,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -20401,14 +20405,20 @@ msgstr "安裝此列印板時的熱床溫度。值為 0 表示該線材不支援
 msgid "Cool Plate"
 msgstr "低溫列印板"
 
+msgid "Smooth Cool Plate"
+msgstr "低溫平滑列印板"
+
 msgid "Textured Cool Plate"
 msgstr "低溫紋理列印板"
 
 msgid "Engineering Plate"
 msgstr "工程列印板"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "平滑 PEI 列印板 / 高溫列印板"
+msgid "Smooth PEI Plate"
+msgstr "光滑 PEI 板"
+
+msgid "Smooth High Temp Plate"
+msgstr "高溫平滑列印板"
 
 msgid "Textured PEI Plate"
 msgstr "紋理 PEI 列印板"
@@ -20606,9 +20616,6 @@ msgstr "未使用"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "輔助冷卻風扇（右）"
-
-msgid "Smooth PEI Plate"
-msgstr "光滑 PEI 板"
 
 #, c-format
 msgid "Tool %d"
@@ -24138,6 +24145,14 @@ msgid ""
 "would be too close to other objects."
 msgstr "%1% 列印時不使用換料塔：塔比預計的大，會太靠近其他物件。"
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"「取消稀疏層」不適用於「逐物件換料塔」：換料塔在每一層都會列印。如果塔較低，"
+"工具頭會撞到旁邊的物件。"
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -24443,12 +24458,6 @@ msgstr "首層的熱床溫度。值為 0 表示該線材不支援在此列印板
 
 msgid "Bed types supported by the printer."
 msgstr "列印設備所支援的列印板類型"
-
-msgid "Smooth Cool Plate"
-msgstr "低溫平滑列印板"
-
-msgid "Smooth High Temp Plate"
-msgstr "高溫平滑列印板"
 
 msgid "Default bed type"
 msgstr "預設列印板類型"
@@ -32524,11 +32533,13 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "啟用後，換料塔不會在沒有換工具的層上列印。在有換工具的層上，擠出機會向下移動"
 "列印換料塔，因此塔會低於模型，工具頭必須向下伸到該處。會因此與已列印物件碰撞"
-"的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。"
+"的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。「逐物件換料塔」也不使用"
+"此選項。"
 
 msgid "Combine sparse layers"
 msgstr "合併稀疏層"
@@ -40795,6 +40806,11 @@ msgstr "與 ElegooLink 的連線運作正常。"
 msgid "Could not connect to ElegooLink"
 msgstr "無法連線至 ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "無法計算上傳檔案的核對和。"
 
@@ -43022,6 +43038,12 @@ msgstr "它沒有彎曲（至少升高一層）且夠大的頂面。"
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr "其曲面頂面離列印床太近，首層（Z %1% mm）上方放不下任何曲面層。"
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -43093,18 +43115,12 @@ msgstr "無法建立第 %1% 曲面層的填充。"
 msgid "no curved path could be built on its top surface."
 msgstr "無法在其頂面上建立曲面路徑。"
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr "某個曲面移動會得到無效高度（開發者覆蓋無法改變這一點）。"
+msgid "a curved move would get an invalid height."
+msgstr "某個曲面移動會得到無效高度。"
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）（開發者覆蓋無法改變這一"
-"點）。"
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）。"
 
 #, boost-format
 msgid ""
@@ -43130,6 +43146,11 @@ msgid ""
 msgstr ""
 "部分曲面：在 Z %1% mm 以下，曲面旁的物件部分位於列印頭會經過之處，因此曲面層"
 "從它們上方開始。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr "部分曲面：曲面向下延伸得離列印床太近，而曲面層必須保持在首層上方。"
 
 #, boost-format
 msgid ""
@@ -43290,10 +43311,10 @@ msgstr "%1% 處不是水平頂面"
 msgid "%1% in a pocket"
 msgstr "%1% 處位於凹槽內"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% 處列印為實心（%2%）"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% 處頂部封閉（%2%）"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -43305,7 +43326,7 @@ msgstr "%1% 處太小"
 msgid "%1% in other solid layers"
 msgstr "%1% 處位於其他實心層內"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "無頂部層：%1%。"
@@ -55527,6 +55548,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "物件沒有可烘焙的外牆 - 請先切片列印板"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1%噴嘴無法列印線材 %2%（%3% mm %4%）。"
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "「%1%」：不是以 mm 表示的噴嘴直徑"
 
@@ -55592,10 +55617,6 @@ msgstr "線材 %1% 要求 %2% mm 噴嘴架噴嘴，但擠出機 %3% 的噴嘴架
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "線材 %1% 設定在 %2% 上列印，但該噴嘴架有 %3% 個噴嘴。"
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1%噴嘴無法列印線材 %2%（%3% mm %4%）。"
 
 #, boost-format
 msgid ""
@@ -56441,6 +56462,21 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？列印 ABS 等容易翹曲的材料時，適當提高熱床溫度可降低翹曲的機率。"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "平滑 PEI 列印板 / 高溫列印板"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "啟用後，換料塔不會在沒有換工具的層上列印。在有換工具的層上，擠出機會向下移"
+#~ "動列印換料塔，因此塔會低於模型，工具頭必須向下伸到該處。會因此與已列印物件"
+#~ "碰撞的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

@@ -341,6 +341,8 @@ public:
     // Bambu tags) for Bambu Lab printers; false for a non-Bambu printer set to wipe_tower_type
     // Type 1, whose export reads the compatible tags.
     void set_bbl_gcode_tags(bool bbl) { m_bbl_gcode_tags = bbl; }
+    // A tower of "Prime tower per object": see wipe_tower_sparse_layers_skipped().
+    void set_object_tower(const PrintConfig &config);
     // Edge (consistent layer time PR 4, tests/design_consistent_layer_time.md 6.4): the time tower. The tower is printed
     // on every layer at its full depth; a layer with no tool change prints the wall and `loops` loops inside it, all but
     // the last between CLT_PACE tags (the G-code stage slows them down to spend the time a layer lacks), the last at
@@ -1300,7 +1302,9 @@ void wipe_tower_tail_slowdown(std::string &gcode, float tail_volume, float speed
 // timelapse puts a tower on every layer, so no layer is ever dropped and the tower keeps following
 // the object even though the option is on. Tower planning, G-code emission and the clearance
 // validator all ask this single question, so none of them can compact on its own.
-bool wipe_tower_sparse_layers_skipped(const PrintConfig &config);
+// object_tower: a tower of "Prime tower per object" prints every layer too. It stands a few mm from its own object, which
+// is taller than the nozzle tip is long at almost every filament change, so the head could not come down to a lower tower.
+bool wipe_tower_sparse_layers_skipped(const PrintConfig &config, bool object_tower = false);
 
 // A planned layer prints no tower at all when its only toolchange keeps the same filament.
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);
@@ -1325,7 +1329,7 @@ float last_emitted_wipe_tower_z_nonbbl(const std::vector<std::vector<WipeTower::
 // Whether sparse layers are really combined. Skipping them outright is the stronger answer to the
 // same problem and wins over this; smooth timelapse and wrapping detection need a tower on every
 // layer, so they rule it out too.
-bool wipe_tower_sparse_layers_combined(const PrintConfig &config);
+bool wipe_tower_sparse_layers_combined(const PrintConfig &config, bool object_tower = false);
 
 // A planned layer folded into a later, thicker one prints nothing at all.
 bool wipe_tower_layer_is_combined_away(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);
