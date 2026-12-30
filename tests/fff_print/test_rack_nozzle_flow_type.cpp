@@ -255,6 +255,38 @@ TEST_CASE("H3C: a filament prints with the values of the rack nozzle it is on", 
             }
 }
 
+// Bambu's own G-codes read {filament_max_volumetric_speed[next_filament_id]} (flow calibration M983.3, the purge of the start
+// G-code). The settings hold two values per filament there, so filament 2 got the High Flow value of filament 1.
+TEST_CASE("The custom G-codes read each filament's value for the nozzle it is on", "[RackFlowType][GCode][H3C]")
+{
+    Model model;
+    add_boxes(model, 2);
+    const auto probe = [&model](const std::string &nozzle_type, const std::string &rack, const std::vector<int> &slots) {
+        DynamicPrintConfig cfg = plate_config("H3C", 2);
+        cfg.set_deserialize_strict({ { "nozzle_volume_type", nozzle_type } });
+        cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { rack };
+        cfg.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values        = slots;
+        const std::vector<FilamentVolumeType> types = BambuFlowSupport::filament_volume_types_before_grouping(cfg, 2);
+        cfg.option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values.assign(types.begin(), types.end());
+        cfg.option<ConfigOptionString>("machine_start_gcode")->value +=
+            "\n;PROBE {filament_max_volumetric_speed[0]} {filament_max_volumetric_speed[1]} {filament_flow_ratio[0]} {filament_flow_ratio[1]}\n";
+        // Different in each column of each filament: Standard, High Flow, Standard, High Flow.
+        cfg.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values = { 11, 12, 13, 14 };
+        cfg.option<ConfigOptionFloats>("filament_flow_ratio")->values           = { 0.91, 0.92, 0.93, 0.94 };
+        Print             print;
+        const std::string gcode = slice(cfg, print, model);
+        // The settings block keeps both columns.
+        CHECK(header_value(gcode, "filament_max_volumetric_speed") == "11,12,13,14");
+        const size_t at = gcode.find("\n;PROBE ");
+        REQUIRE(at != std::string::npos);
+        return gcode.substr(at + 8, gcode.find('\n', at + 1) - at - 8);
+    };
+    CHECK(probe("Standard", MIXED_RACK, { 1, 5 }) == "11 14 0.91 0.94");
+    CHECK(probe("Standard", MIXED_RACK, { 5, 1 }) == "12 13 0.92 0.93");
+    CHECK(probe("Standard", "", { 0, 0 }) == "11 13 0.91 0.93");
+    CHECK(probe("High Flow", "", { 0, 0 }) == "12 14 0.92 0.94");
+}
+
 TEST_CASE("The flow type shown before slicing is the one of the rack slot a filament is set to", "[RackFlowType]")
 {
     using V = std::vector<FilamentVolumeType>;

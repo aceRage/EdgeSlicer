@@ -4960,6 +4960,22 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // Flow-variant keys stay packed on the full config. Placeholders are indexed by
         // filament / tool id (U1 M109 S{first_layer_temperature|temperature[next_extruder]}).
         const auto &cfg = print.config();
+        // Every such key, or {filament_max_volumetric_speed[next_filament_id]} gives filament 2 the High Flow value of filament 1.
+        for (const std::string &key : filament_flow_variant_options()) {
+            const ConfigOption *opt = this->placeholder_parser().option(key);
+            if (opt == nullptr && this->placeholder_parser().external_config() != nullptr)
+                opt = this->placeholder_parser().external_config()->option(key); // the print's full config, where they are
+            const auto  *packed    = dynamic_cast<const ConfigOptionVectorBase *>(opt);
+            const size_t filaments = flow_variant_filament_count(cfg);
+            if (packed == nullptr || filaments == 0 || packed->size() <= filaments)
+                continue; // one value per filament already
+            std::unique_ptr<ConfigOption> per_filament(packed->clone());
+            auto                         *values = static_cast<ConfigOptionVectorBase *>(per_filament.get());
+            values->resize(filaments);
+            for (size_t f = 0; f < filaments; ++f)
+                values->set_at(packed, f, get_config_idx(cfg, ConfigFlowDomain::Filament, (unsigned int) f));
+            this->placeholder_parser().set(key, per_filament.release());
+        }
         // The one place where the custom G-codes get the "Other layers" temperature, so none of them reads a 0 that means
         // "keep the first layer's". The config block keeps the 0.
         const std::vector<int> other_layers_temperatures = other_layers_nozzle_temperatures(m_config);
