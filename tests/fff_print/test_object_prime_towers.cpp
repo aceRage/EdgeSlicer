@@ -725,11 +725,12 @@ TEST_CASE("Object towers: H2C blocks print M620.14 beside their own tower", "[Ob
 }
 
 // Owner hand test of #1207 (objtowers3_error.3mf): each object is two touching cubes, one part in filament 2 and one in
-// filament 1, so the copy's first layer starts on one filament and its last layer ends on the other. The export chains even
-// the first block from ToolOrdering(object, -1)'s last filament, so that block's ordering starts with another filament than
+// filament 1, so the copy's first layer starts on one filament and its last layer ends on the other. The export chained even
+// the first block from ToolOrdering(object, -1)'s last filament, so that block's ordering started with another filament than
 // the start G-code loaded, and it makes no tool change before the block. GCode::process_layer starts the layer with the
 // loaded filament; the copy's tower planned from its ordering's first one, so the first change went the other way:
-// "append_tcr unexpected toolchange: layer_idx=0 ... requested=1 expected=0 initial=1".
+// "append_tcr unexpected toolchange: layer_idx=0 ... requested=1 expected=0 initial=1". The first block now keeps the
+// ordering the start G-code was written for.
 TEST_CASE("Object towers: a copy that ends on another filament than it starts with (owner's two-part objects)", "[ObjectTowers]")
 {
     // Type 1 (X1C) and Type 2 (U1): both towers start their first change from the filament loaded when the block starts.
@@ -756,11 +757,11 @@ TEST_CASE("Object towers: a copy that ends on another filament than it starts wi
 
             const ByObjectPlan &plan = print.by_object_plan();
             REQUIRE(plan.blocks.size() == 2);
-            // The case this covers: the first block's ordering starts with another filament than the start G-code loads.
+            // The case this covers: the first copy ends on another filament than the start G-code loads.
             const ToolOrdering fresh(*plan.blocks[0].instance->print_object, (unsigned int) -1);
             REQUIRE(fresh.first_extruder() != fresh.last_extruder());
             CHECK(plan.blocks[0].loaded_extruder == fresh.first_extruder());
-            CHECK(plan.blocks[0].first_extruder != plan.blocks[0].loaded_extruder);
+            CHECK(plan.blocks[0].first_extruder == plan.blocks[0].loaded_extruder);
             // Later blocks start after their entry change.
             CHECK(plan.blocks[1].loaded_extruder == plan.blocks[1].first_extruder);
             REQUIRE(print.object_wipe_towers().size() == 2);

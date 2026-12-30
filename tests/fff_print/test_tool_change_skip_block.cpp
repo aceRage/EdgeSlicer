@@ -1110,7 +1110,7 @@ TEST_CASE("Skipping a part of a Bambu plate leaves the parts with their own nozz
         { "one filament each", { { 1, 1, 1.6, 20. }, { 2, 2, 1.6, 20. }, { 1, 1, 1.6, 20. } } },
         { "two filaments in every part", { { 1, 2, 1.2 }, { 2, 1, 1. }, { 1, 2, 1. } } },
         { "a third filament on top", { { 1, 2, 1.2, 12., 3 }, { 3, 3, 1. }, { 2, 2, 1. } } },
-        // By object: the first part's tool ordering starts with another filament than the start G-code loads.
+        // By object: the first part ends on another filament than the start G-code loads.
         { "two filaments, odd layers, then one each", { { 1, 2, 1. }, { 2, 2, 1. }, { 1, 1, 1. } } },
         // Filament 3 prints the second part only: it has no change of its own, but shares its nozzle with filament 1.
         { "a third filament in the second part only", { { 1, 1, 1. }, { 2, 3, 1. }, { 1, 2, 1. } } },

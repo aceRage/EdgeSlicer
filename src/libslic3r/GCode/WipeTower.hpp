@@ -1312,6 +1312,11 @@ bool wipe_tower_sparse_layers_skipped(const PrintConfig &config, bool object_tow
 // A planned layer prints no tower at all when its only toolchange keeps the same filament.
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);
 
+// Whether a printed tower layer would drop a change to new_tool without a word: the layer was planned as if new_tool were
+// already loaded, and such a result holds no place for the change's G-code. A plan without new_tool at all is another
+// fault, which the export reports itself.
+bool wipe_tower_layer_drops_change(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes, int new_tool);
+
 // Print z the compacted tower reaches on every planned layer. Sparse layers carry over the
 // previous value, so the tower falls one layer height behind the object for each of them. base_z is
 // the z the tower starts from, which Orca offsets by z_offset.
