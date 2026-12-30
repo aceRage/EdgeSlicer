@@ -27,34 +27,31 @@ namespace {
 
 struct LibraryTree
 {
-    std::string                   saved_data_dir;
     fs::path                      scratch;
     std::unique_ptr<PresetBundle> library;
 
     LibraryTree()
     {
-        saved_data_dir = data_dir();
-        scratch        = edge_test::snorca_tests_dir() / fs::unique_path("pom_library_%%%%%%%%");
+        const std::string saved_data_dir = data_dir();
+        scratch = edge_test::snorca_tests_dir() / fs::unique_path("pom_library_%%%%%%%%");
         fs::create_directories(scratch);
         set_data_dir(scratch.string());
         const std::string profiles = (fs::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles").string();
         library                    = std::make_unique<PresetBundle>();
         library->load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
                                                ForwardCompatibilitySubstitutionRule::EnableSilent);
+        // Put the data directory back now, not in the destructor: this object lives until the process exits.
+        // Until then every later test would run in the scratch folder and could save it as its own "previous"
+        // one, and at exit the run's folder is gone, so set_data_dir() throws out of a destructor.
+        try {
+            set_data_dir(saved_data_dir);
+        } catch (const std::exception &) {
+        }
     }
     ~LibraryTree()
     {
-        // Static destruction can run after the process temp tree is already gone.
-        // set_data_dir() throws if it has to create a missing path, so restore only
-        // when the saved directory still exists or its parents can be recreated.
         library.reset();
         boost::system::error_code ec;
-        if (!saved_data_dir.empty()) {
-            if (!fs::exists(saved_data_dir, ec))
-                fs::create_directories(saved_data_dir, ec);
-            if (fs::is_directory(saved_data_dir, ec) && !ec)
-                set_data_dir(saved_data_dir);
-        }
         fs::remove_all(scratch, ec);
     }
 };
