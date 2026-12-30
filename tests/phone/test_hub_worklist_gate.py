@@ -28,6 +28,10 @@ What it checks:
       list; Start from the phone is checked like the PC's (no window here: needs_slicer, nothing
       sent, never a dry run); a wrong token reaches nothing
   W12 a job whose send is in doubt (Unknown) cannot be removed or queued again from the phone
+  W13 a U1 known only as the Device tab's connect through the Snapmaker cloud (PR 12): with its own
+      answer in the row it is the printer sm:<serial> (a pool takes it, Start by hand only and only
+      when the sheet named the cloud, no automatic start, not from the phone); without that answer
+      the list says that it cannot be reached and asks for its address; a LAN card that answers wins
 
 usage: test_hub_worklist_gate.py --install=<install dir> --datadir=<scratch dir, wiped>
 """
@@ -447,6 +451,67 @@ try:
     check(any(n.startswith("worklist.json.broken-") for n in os.listdir(WL)), "... the file was set aside, not lost")
 finally:
     stop_hub(proc, hj)
+
+print("W13 a U1 reached through the Snapmaker cloud")
+
+
+def seed_cloud(answers, card=None):
+    now_ms, now_s = int(time.time() * 1000), int(time.time())
+    connect = {"id": "connect", "kind": "connect", "name": "Cloud U1", "model": "Snapmaker U1", "via": "cloud", "lan_id": "sm:GATE-CLOUD",
+               "online": True, "can_upload": True, "can_print": True}
+    if answers:
+        connect["cloud"] = {"serial": "GATE-CLOUD", "status_at": now_s, "watched": True, "status": "standby", "print_status": "standby",
+                            "task": "", "toolheads": [{"index": 0, "type": "PLA", "color": "#FF0000", "loaded": True, "nozzle": 0.4}]}
+    rows = [{"id": "connect", "row": connect, "at": now_ms, "instance": 0}]
+    if card is not None:
+        rows.append({"id": "sm:GATE-CLOUD", "at": now_ms, "instance": 0,
+                     "row": {"id": "sm:GATE-CLOUD", "kind": "snapmaker", "name": "My U1", "model": "Snapmaker U1", "online": card, "watched": card,
+                             "status": "standby", "status_at": now_s, "task": "", "ip": "192.0.2.11"}})
+    with open(os.path.join(HUB, "printers.json"), "w", encoding="utf-8") as f:
+        json.dump({"printers": rows}, f)
+    if os.path.isdir(WL):
+        shutil.rmtree(WL)
+
+
+for name, answers, card in (("answers", True, None), ("silent", False, None), ("card silent", True, False), ("card answers", True, True)):
+    seed_cloud(answers, card)
+    proc, hj = start_hub()
+    try:
+        ADM = "http://127.0.0.1:%d/hub/worklist" % hj["admin_port"]
+        PUB = "http://127.0.0.1:%d/r/%s" % (hj["port"], TOKEN)
+        H = {"X-Hub-Secret": hj["secret"], "Content-Type": "application/json"}
+
+        def cpost(url, d, headers=H):
+            st, b = http(url, "POST", headers, body(d))
+            return st, (json.loads(b) if b else {})
+
+        rev = json.loads(http(ADM, headers=H)[1])["rev"]
+        st, a = cpost(ADM + "/jobs", {"rev": rev, "file": GCODE, "job": job({"model": "Snapmaker U1"})})
+        jid = a.get("id")
+        L = json.loads(http(ADM, headers=H)[1])
+        comp = next((j.get("compat") or {} for j in L.get("jobs", []) if j["id"] == jid), {})
+        if not answers:
+            check(not comp.get("printer") and comp.get("needs_address") is True and "cannot be reached through the Snapmaker cloud" in comp.get("text", ""),
+                  "%s: the job says so and asks for the address (%s)" % (name, comp.get("text")))
+            continue
+        check(st == 200 and comp.get("printer") == "sm:GATE-CLOUD" and not comp.get("needs_address"), "%s: the pool takes the printer by its serial (%s)" % (name, comp))
+        check(len(comp.get("candidates", [])) == 1, "%s: one printer, not two" % name)
+        go = {"rev": L["rev"], "confirm": True, "plate_clear": True, "printer": "sm:GATE-CLOUD"}
+        st, e = cpost(ADM + "/jobs/%s/start" % jid, go)
+        want = "needs_slicer" if card else "cloud_route"
+        check(st == 409 and e.get("code") == want, "%s: a start whose sheet named no cloud: %s (%s)" % (name, want, e.get("code")))
+        if card:
+            continue
+        st, e = cpost(ADM + "/jobs/%s/start" % jid, dict(go, route="cloud"))
+        check(st == 409 and e.get("code") == "needs_slicer", "%s: with it, only the window with that session could send (%s)" % (name, e.get("code")))
+        st, e = cpost(PUB + "/worklist/jobs/%s/start" % jid, dict(go, route="cloud"), {"Content-Type": "application/json"})
+        check(st == 409 and e.get("code") == "cloud_route", "%s: not from the phone (%s %s)" % (name, st, e.get("code")))
+        st, e = cpost(ADM + "/printers/sm%3AGATE-CLOUD/rule", {"rev": L["rev"], "auto_start": True, "acknowledged": True})
+        check(st == 409 and e.get("code") == "manual_only", "%s: automatic start stays off (%s)" % (name, e.get("code")))
+        L = json.loads(http(ADM, headers=H)[1])
+        check([j["state"] for j in L["jobs"]] == ["queued"], "%s: the job still waits" % name)
+    finally:
+        stop_hub(proc, hj)
 
 print("%d failure(s)" % len(fails))
 sys.exit(1 if fails else 0)
