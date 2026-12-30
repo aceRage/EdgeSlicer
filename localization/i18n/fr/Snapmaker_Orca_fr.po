@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -6494,6 +6494,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -14000,6 +14004,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Aligner sur l’axe Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Tourne les objets longs pour que leur grand côté suive l’axe Y, s’ils "
+"tiennent ainsi. Tant que vous n’avez rien choisi, l’option n’est active que "
+"sur les imprimantes à plateau mobile (i3) imprimant par couche, et ne tourne "
+"alors un objet que si cela améliore le placement."
 
 msgid "X-Ray"
 msgstr "Rayons X"
@@ -22449,14 +22463,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool Plate/Plaque PLA"
 
+msgid "Smooth Cool Plate"
+msgstr "Plaque Cool plate lisse"
+
 msgid "Textured Cool Plate"
 msgstr "Plaque Cool plate texturée"
 
 msgid "Engineering Plate"
 msgstr "Plaque Engineering"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Plateau PEI lisse / Plateau haute température"
+msgid "Smooth PEI Plate"
+msgstr "Plaque PEI lisse"
+
+msgid "Smooth High Temp Plate"
+msgstr "Plaque lisse haute température"
 
 msgid "Textured PEI Plate"
 msgstr "Plaque PEI texturée"
@@ -22676,9 +22696,6 @@ msgstr "Non utilisé"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilateur de refroidissement auxiliaire (droite)"
-
-msgid "Smooth PEI Plate"
-msgstr "Plaque PEI lisse"
 
 #, c-format
 msgid "Tool %d"
@@ -27050,12 +27067,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Types de plateaux pris en charge par l'imprimante"
-
-msgid "Smooth Cool Plate"
-msgstr "Plaque Cool plate lisse"
-
-msgid "Smooth High Temp Plate"
-msgstr "Plaque lisse haute température"
 
 msgid "Default bed type"
 msgstr "Type de plaque par défaut"
@@ -41006,10 +41017,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Si cette option est activée, l’organisation tourne chaque objet long pour "
+"que son grand côté suive l’axe Y, s’il tient ainsi. Si elle n’est pas "
+"indiquée, les imprimantes i3 imprimant par couche ne tournent un objet que "
+"si cela améliore le placement, et rien n’est tourné dans les autres cas, "
+"comme dans l’interface graphique. Sans effet avec --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Éviter la région d’étalonnage de l’extrusion lors de l’arrangement"
@@ -46142,6 +46159,11 @@ msgstr "La connexion à ElegooLink fonctionne correctement."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Impossible de se connecter à ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Impossible de calculer la somme de contrôle du fichier à envoyer."
@@ -63667,6 +63689,9 @@ msgstr ""
 "Saviez-vous que lors de l’impression de matériaux susceptibles de se "
 "déformer, tels que l’ABS, une augmentation appropriée de la température du "
 "plateau chauffant peut réduire la probabilité de gauchissement ?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Plateau PEI lisse / Plateau haute température"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

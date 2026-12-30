@@ -16917,8 +16917,9 @@ CLIMiscConfigDef::CLIMiscConfigDef()
 
     def = this->add("align_to_y_axis", coBool);
     def->label = L("Align to Y axis when arranging");
-    def->tooltip = L("If enabled, Arrange will turn each object so its long side runs along the Y axis before placing it. "
-                     "When not given, it is on for i3 printers and off for the others, as in the GUI.");
+    def->tooltip = L("If enabled, Arrange will turn each long object so its long side runs along the Y axis, if it fits that way. "
+                     "When not given, i3 printers printing by layer turn an object only where that packs better, "
+                     "and nothing is turned otherwise, as in the GUI. It has no effect with --allow-rotations.");
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("avoid_extrusion_cali_region", coBool);

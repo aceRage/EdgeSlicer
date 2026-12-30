@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -6385,6 +6385,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13789,6 +13793,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Wyrównaj do osi Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Obraca długie obiekty tak, aby ich dłuższy bok biegł wzdłuż osi Y, jeśli się "
+"tak mieszczą. Dopóki nie ustawisz tego samodzielnie, opcja jest włączona "
+"tylko dla drukarek z ruchomym stołem (i3) drukujących według warstw i obraca "
+"obiekt tylko wtedy, gdy pozwala to lepiej go rozmieścić."
 
 msgid "X-Ray"
 msgstr "Prześwietlenie"
@@ -22043,14 +22057,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool Plate / PLA Plate"
 
+msgid "Smooth Cool Plate"
+msgstr "Gładka płyta Cool Plate"
+
 msgid "Textured Cool Plate"
 msgstr "Teksturowana płyta Cool Plate"
 
 msgid "Engineering Plate"
 msgstr "Płyta inżynieryjna"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Gładka płyta PEI / płyta wysokotemperaturowa"
+msgid "Smooth PEI Plate"
+msgstr "Gładka płyta PEI"
+
+msgid "Smooth High Temp Plate"
+msgstr "Gładka płyta wysokotemperaturowa"
 
 msgid "Textured PEI Plate"
 msgstr "Teksturowana płyta PEI"
@@ -22261,9 +22281,6 @@ msgstr "Nieużywane"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Pomocniczy wentylator chłodzący części (prawy)"
-
-msgid "Smooth PEI Plate"
-msgstr "Gładka płyta PEI"
 
 #, c-format
 msgid "Tool %d"
@@ -26543,12 +26560,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Rodzaje płyt roboczych obsługiwanych przez drukarkę"
-
-msgid "Smooth Cool Plate"
-msgstr "Gładka płyta Cool Plate"
-
-msgid "Smooth High Temp Plate"
-msgstr "Gładka płyta wysokotemperaturowa"
 
 msgid "Default bed type"
 msgstr "Domyślny typ stołu"
@@ -40111,10 +40122,17 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Jeśli włączone, rozmieszczanie obraca każdy długi obiekt tak, aby jego "
+"dłuższy bok biegł wzdłuż osi Y, jeśli się tak mieści. Gdy opcja nie jest "
+"podana, drukarki i3 drukujące według warstw obracają obiekt tylko wtedy, gdy "
+"pozwala to lepiej go rozmieścić, a w pozostałych przypadkach nic nie jest "
+"obracane, tak jak w interfejsie graficznym. Nie działa razem z --allow-"
+"rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Unikaj obszaru kalibracji ekstrudera podczas rozmieszczania"
@@ -45088,6 +45106,11 @@ msgstr "Połączenie z ElegooLink działa prawidłowo."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Nie można połączyć się z ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nie udało się obliczyć sumy kontrolnej przesyłanego pliku."
@@ -62174,6 +62197,9 @@ msgstr ""
 "Czy wiesz, że przy drukowaniu materiałami podatnymi na odkształcenia, takimi "
 "jak ABS, odpowiednie zwiększenie temperatury stołu grzewczego może "
 "zmniejszyć prawdopodobieństwo odkształceń?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Gładka płyta PEI / płyta wysokotemperaturowa"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

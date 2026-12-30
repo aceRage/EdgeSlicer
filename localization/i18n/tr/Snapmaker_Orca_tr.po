@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -6331,6 +6331,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Çalışma Zamanı"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13675,6 +13679,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Y eksenine hizala"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Uzun nesneleri, bu şekilde sığıyorlarsa, uzun kenarları Y ekseni boyunca "
+"olacak şekilde döndürür. Siz ayarlayana kadar yalnızca tablası hareketli "
+"(i3) yazıcılarda katmana göre yazdırırken açıktır ve bir nesneyi yalnızca "
+"daha iyi yerleştiği durumda döndürür."
 
 msgid "X-Ray"
 msgstr "Röntgen"
@@ -21861,14 +21875,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Soğuk plaka"
 
+msgid "Smooth Cool Plate"
+msgstr "Pürüzsüz soğuk plaka"
+
 msgid "Textured Cool Plate"
 msgstr "Dokulu soğuk plaka"
 
 msgid "Engineering Plate"
 msgstr "Mühendislik plakası"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
+msgid "Smooth PEI Plate"
+msgstr "Pürüzsüz PEI Plaka"
+
+msgid "Smooth High Temp Plate"
+msgstr "Pürüzsüz yüksek sıcaklık plakası"
 
 msgid "Textured PEI Plate"
 msgstr "Dokulu PEI plaka"
@@ -22078,9 +22098,6 @@ msgstr "Kullanılmıyor"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Yardımcı parça soğutma fanı (sağ)"
-
-msgid "Smooth PEI Plate"
-msgstr "Pürüzsüz PEI Plaka"
 
 #, c-format
 msgid "Tool %d"
@@ -26296,12 +26313,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Yazıcının desteklediği yatak türleri."
-
-msgid "Smooth Cool Plate"
-msgstr "Pürüzsüz soğuk plaka"
-
-msgid "Smooth High Temp Plate"
-msgstr "Pürüzsüz yüksek sıcaklık plakası"
 
 msgid "Default bed type"
 msgstr "Varsayılan yatak türü"
@@ -39653,10 +39664,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Etkinleştirilirse, yerleştirme her uzun nesneyi, bu şekilde sığıyorsa, uzun "
+"kenarı Y ekseni boyunca olacak şekilde döndürür. Belirtilmezse, katmana göre "
+"yazdıran i3 yazıcılar bir nesneyi yalnızca daha iyi yerleştiği durumda "
+"döndürür; diğer durumlarda grafik arayüzde olduğu gibi hiçbir şey "
+"döndürülmez. --allow-rotations ile birlikte etkisi yoktur."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Düzenleme yaparken ekstrüzyon kalibrasyon bölgesinden kaçının"
@@ -44611,6 +44628,11 @@ msgstr "ElegooLink bağlantısı düzgün çalışıyor."
 
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLink'e bağlanılamadı"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Yükleme dosyasının sağlama toplamı hesaplanamadı."
@@ -61553,6 +61575,9 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

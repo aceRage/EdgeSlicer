@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -6382,6 +6382,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "Tempo de execução WebView2"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13821,6 +13825,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Alinhar com o eixo Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Gira objetos longos para que o lado longo fique ao longo do eixo Y, se "
+"couberem assim. Enquanto você não definir isso, fica ativado apenas em "
+"impressoras de mesa móvel (i3) que imprimem por camada, e então só gira um "
+"objeto quando isso melhora o encaixe."
 
 msgid "X-Ray"
 msgstr "Raio-X"
@@ -22127,14 +22141,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Placa Fria"
 
+msgid "Smooth Cool Plate"
+msgstr "Placa Fria Lisa"
+
 msgid "Textured Cool Plate"
 msgstr "Placa Fria Texturizada"
 
 msgid "Engineering Plate"
 msgstr "Placa de Engenharia"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Placa PEI Lisa / Placa de Alta Temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI Lisa"
+
+msgid "Smooth High Temp Plate"
+msgstr "Placa de Alta Temp. Lisa"
 
 msgid "Textured PEI Plate"
 msgstr "Placa PEI Texturizada"
@@ -22350,9 +22370,6 @@ msgstr "Não usado"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilador auxiliar de resfriamento de peças (direito)"
-
-msgid "Smooth PEI Plate"
-msgstr "Placa PEI Lisa"
 
 #, c-format
 msgid "Tool %d"
@@ -26626,12 +26643,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipos de placa suportadas pela impressora."
-
-msgid "Smooth Cool Plate"
-msgstr "Placa Fria Lisa"
-
-msgid "Smooth High Temp Plate"
-msgstr "Placa de Alta Temp. Lisa"
 
 msgid "Default bed type"
 msgstr "Tipo de placa padrão"
@@ -40312,10 +40323,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Se ativado, a organização gira cada objeto longo para que o lado longo fique "
+"ao longo do eixo Y, se couber assim. Quando não informado, impressoras i3 "
+"que imprimem por camada só giram um objeto quando isso melhora o encaixe, e "
+"nos demais casos nada é girado, como na interface gráfica. Não tem efeito "
+"com --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Evitar a região de calibração de extrusão ao arranjar"
@@ -45350,6 +45367,11 @@ msgstr "A conexão com o ElegooLink está funcionando corretamente."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Não foi possível conectar ao ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Falha ao calcular o checksum do arquivo de envio."
@@ -62575,6 +62597,9 @@ msgstr ""
 "Você sabia que, ao imprimir materiais propensos a empenar, como ABS, "
 "aumentar adequadamente a temperatura da mesa aquecida pode reduzir a "
 "probabilidade de empenamento."
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Placa PEI Lisa / Placa de Alta Temperatura"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

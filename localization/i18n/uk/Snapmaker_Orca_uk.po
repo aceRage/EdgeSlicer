@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -6358,6 +6358,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "Середовище виконання WebView2"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13747,6 +13751,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Розташувати вздовж осі Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Повертати довгі об'єкти так, щоб їхня довга сторона йшла вздовж осі Y, якщо "
+"вони так вміщуються. Доки ви не зміните цей параметр, його ввімкнено лише "
+"для принтерів із рухомим столом (i3) під час пошарового друку, і тоді об'єкт "
+"повертається лише там, де це покращує розміщення."
 
 msgid "X-Ray"
 msgstr "Рентген"
@@ -22015,14 +22029,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Холодна пластина"
 
+msgid "Smooth Cool Plate"
+msgstr "Гладка Холодна Пластина"
+
 msgid "Textured Cool Plate"
 msgstr "Текстурована Холодна Пластина"
 
 msgid "Engineering Plate"
 msgstr "Інженерна Пластина"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Гладка ПЕІ пластина / Високотемпературна пластина"
+msgid "Smooth PEI Plate"
+msgstr "Гладка PEI пластина"
+
+msgid "Smooth High Temp Plate"
+msgstr "Гладка Високотемпературна Пластина"
 
 msgid "Textured PEI Plate"
 msgstr "Текстурована PEI пластина"
@@ -22232,9 +22252,6 @@ msgstr "Не використовується"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Допоміжний вентилятор охолодження деталі (правий)"
-
-msgid "Smooth PEI Plate"
-msgstr "Гладка PEI пластина"
 
 #, c-format
 msgid "Tool %d"
@@ -26479,12 +26496,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Типи столу, які підтримує принтер."
-
-msgid "Smooth Cool Plate"
-msgstr "Гладка Холодна Пластина"
-
-msgid "Smooth High Temp Plate"
-msgstr "Гладка Високотемпературна Пластина"
 
 msgid "Default bed type"
 msgstr "Типовий тип столу"
@@ -39948,10 +39959,17 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Якщо ввімкнено, під час розставлення кожен довгий об'єкт повертається так, "
+"щоб його довга сторона йшла вздовж осі Y, якщо він так вміщується. Якщо "
+"параметр не вказано, на принтерах i3 під час пошарового друку об'єкт "
+"повертається лише там, де це покращує розміщення, а в інших випадках нічого "
+"не повертається, як і в графічному інтерфейсі. Не діє разом із --allow-"
+"rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Уникати області калібрування екструзії під час розташування моделей"
@@ -44911,6 +44929,11 @@ msgstr "З'єднання з ElegooLink працює коректно."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Неможливо під'єднатися до ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Не вдалося обчислити контрольну суму файлу для відвантаження."
@@ -61992,6 +62015,9 @@ msgstr ""
 "Чи знаєте ви, що під час друку матеріалами, схильними до деформації, такими "
 "як ABS, відповідне підвищення температури нагрівального столу може зменшити "
 "ймовірність деформації?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Гладка ПЕІ пластина / Високотемпературна пластина"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

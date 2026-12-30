@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -6151,6 +6151,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 런타임"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13359,6 +13363,15 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Y축에 정렬"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"긴 객체를 그 방향으로 배치할 수 있으면 긴 변이 Y축을 따르도록 회전합니다. 직"
+"접 설정하기 전에는 베드가 움직이는 프린터(i3)에서 레이어별로 출력할 때만 켜"
+"져 있으며, 더 잘 배치되는 경우에만 객체를 회전합니다."
 
 msgid "X-Ray"
 msgstr "엑스레이"
@@ -21315,14 +21328,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "쿨 플레이트"
 
+msgid "Smooth Cool Plate"
+msgstr "부드러운 쿨 플레이트"
+
 msgid "Textured Cool Plate"
 msgstr "텍스처 쿨 플레이트"
 
 msgid "Engineering Plate"
 msgstr "엔지니어링 플레이트"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "부드러운 PEI 플레이트 / 고온 플레이트"
+msgid "Smooth PEI Plate"
+msgstr "부드러운 PEI 플레이트"
+
+msgid "Smooth High Temp Plate"
+msgstr "부드러운 고온 플레이트"
 
 msgid "Textured PEI Plate"
 msgstr "텍스처 PEI 플레이트"
@@ -21527,9 +21546,6 @@ msgstr "사용 안 함"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "보조 출력물 냉각 팬(오른쪽)"
-
-msgid "Smooth PEI Plate"
-msgstr "부드러운 PEI 플레이트"
 
 #, c-format
 msgid "Tool %d"
@@ -25607,12 +25623,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "프린터가 지원하는 베드 유형"
-
-msgid "Smooth Cool Plate"
-msgstr "부드러운 쿨 플레이트"
-
-msgid "Smooth High Temp Plate"
-msgstr "부드러운 고온 플레이트"
 
 msgid "Default bed type"
 msgstr "기본 베드 유형"
@@ -38340,10 +38350,15 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"활성화하면 정렬 시 긴 객체를 그 방향으로 배치할 수 있을 때 긴 변이 Y축을 따르"
+"도록 회전합니다. 지정하지 않으면 i3 프린터에서 레이어별로 출력할 때 더 잘 배"
+"치되는 경우에만 객체를 회전하고, 그 외에는 GUI와 마찬가지로 아무것도 회전하"
+"지 않습니다. --allow-rotations와 함께 사용하면 효과가 없습니다."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "정렬 시 돌출 보정 영역을 피하십시오."
@@ -43120,6 +43135,11 @@ msgstr "ElegooLink 연결이 정상적으로 작동합니다."
 
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLink에 연결할 수 없습니다"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "업로드 파일의 체크섬을 계산하지 못했습니다."
@@ -59644,6 +59664,9 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "부드러운 PEI 플레이트 / 고온 플레이트"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

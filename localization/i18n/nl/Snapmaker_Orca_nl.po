@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6434,6 +6434,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13905,6 +13909,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Uitlijnen op Y-as"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Draait lange objecten zo dat hun lange zijde langs de Y-as ligt, als ze zo "
+"passen. Zolang u dit niet zelf instelt, staat het alleen aan voor printers "
+"met een bewegend bed (i3) die per laag printen, en draait het een object "
+"alleen waar dat beter past."
 
 msgid "X-Ray"
 msgstr "Röntgenweergave"
@@ -22285,14 +22299,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool (koud) printbed"
 
+msgid "Smooth Cool Plate"
+msgstr "Glad Cool (koud) printbed"
+
 msgid "Textured Cool Plate"
 msgstr "Getextureerd Cool (koud) printbed"
 
 msgid "Engineering Plate"
 msgstr "Engineering plate (technisch printbed)"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Gladde PEI-plaat / Hoge temperatuurplaat"
+msgid "Smooth PEI Plate"
+msgstr "Gladde PEI-plaat"
+
+msgid "Smooth High Temp Plate"
+msgstr "Glad hogetemperatuurprintbed"
 
 msgid "Textured PEI Plate"
 msgstr "Getextureerde PEI-plaat"
@@ -22506,9 +22526,6 @@ msgstr "Niet gebruikt"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Extra koelventilator voor onderdelen (rechts)"
-
-msgid "Smooth PEI Plate"
-msgstr "Gladde PEI-plaat"
 
 #, c-format
 msgid "Tool %d"
@@ -26812,12 +26829,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Printbedden ondersteund door de printer"
-
-msgid "Smooth Cool Plate"
-msgstr "Glad Cool (koud) printbed"
-
-msgid "Smooth High Temp Plate"
-msgstr "Glad hogetemperatuurprintbed"
 
 msgid "Default bed type"
 msgstr "Standaard printbedtype"
@@ -40525,10 +40536,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Indien ingeschakeld draait het rangschikken elk lang object zo dat de lange "
+"zijde langs de Y-as ligt, als het zo past. Indien niet opgegeven draaien i3-"
+"printers die per laag printen een object alleen waar dat beter past, en "
+"wordt er verder niets gedraaid, net als in de grafische interface. Heeft "
+"geen effect met --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -45536,6 +45553,11 @@ msgstr "De verbinding met ElegooLink werkt correct."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Kan geen verbinding maken met ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Berekenen van de controlesom van het uploadbestand is mislukt."
@@ -62870,6 +62892,9 @@ msgstr ""
 "Wist u dat bij het printen van materialen die gevoelig zijn voor "
 "kromtrekken, zoals ABS, een passende verhoging van de printbedtemperatuur de "
 "kans op kromtrekken kan verkleinen?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Gladde PEI-plaat / Hoge temperatuurplaat"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

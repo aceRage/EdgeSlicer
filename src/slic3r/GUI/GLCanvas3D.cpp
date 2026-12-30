@@ -1879,6 +1879,22 @@ GLCanvas3D::ArrangeSettings& GLCanvas3D::get_arrange_settings()
     return *ptr;
 }
 
+std::string GLCanvas3D::align_to_y_axis_key(bool by_object) const
+{
+    const char *mode = current_printer_technology() == ptSLA ? "_sla" : by_object ? "_fff_seq_print" : "_fff";
+    return arrangement::align_to_y_config_key(arrangement::is_bed_slinger(wxGetApp().preset_bundle->printers.get_edited_preset().config), mode);
+}
+
+arrangement::AlignToY GLCanvas3D::align_to_y_axis(bool by_object, bool auto_rotate) const
+{
+    std::optional<bool> choice;
+    const std::string   stored = wxGetApp().app_config->get("arrange", align_to_y_axis_key(by_object));
+    if (!stored.empty())
+        choice = stored == "1" || stored == "true";
+    return arrangement::resolve_align_to_y(choice, arrangement::is_bed_slinger(wxGetApp().preset_bundle->printers.get_edited_preset().config),
+                                           by_object, auto_rotate);
+}
+
 int GLCanvas3D::GetHoverId()
 {
     if (m_hover_plate_idxs.size() == 0) {
@@ -8748,15 +8764,22 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
 
     // Align to Y axis. Only enable this option when auto rotation not enabled
     {
-        if (settings_out.enable_rotation) {  // do not allow align to Y axis if rotation is enabled
+        const bool auto_rotate = settings_out.enable_rotation;
+        bool       align       = align_to_y_axis(seq_print, auto_rotate) != arrangement::AlignToY::Off;
+        if (auto_rotate)
             imgui->disabled_begin(true);
-            settings_out.align_to_y_axis = false;
-        }
 
-        // Not persisted: Plater sets it from printer_structure on every printer change.
-        imgui->bbl_checkbox(_L("Align to Y axis"), settings_out.align_to_y_axis);
+        // Remembered for this kind of printer (bed-slinger or not) and this print sequence.
+        if (imgui->bbl_checkbox(_L("Align to Y axis"), align) && !auto_rotate)
+            appcfg->set("arrange", align_to_y_axis_key(seq_print), align);
+        if (ImGui::IsItemHovered())
+            imgui->tooltip(_L("Turn long objects so their long side runs along the Y axis, if they fit that way. "
+                              "Until you set this yourself, it is on only for bed-slingers printing by layer, "
+                              "and then turns an object only where that packs better."),
+                           imgui->scaled(20.f));
 
-        if (settings_out.enable_rotation == true) { imgui->disabled_end(); }
+        if (auto_rotate)
+            imgui->disabled_end();
     }
 
     ImGui::Separator();
@@ -8773,12 +8796,7 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
         //BBS: add specific arrange settings
         if (seq_print) settings_out.is_seq_print = true;
 
-        if (auto printer_structure_opt = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-            settings_out.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-        }
-        else
-            settings_out.align_to_y_axis = false;
-
+        appcfg->erase("arrange", align_to_y_axis_key(seq_print));
         appcfg->erase("arrange", dist_key);
         appcfg->erase("arrange", rot_key);
         appcfg->erase("arrange", multi_material_key);

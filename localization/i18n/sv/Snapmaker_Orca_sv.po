@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6278,6 +6278,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13622,6 +13626,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Justera mot Y-axeln"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Vrider långa objekt så att långsidan ligger längs Y-axeln, om de får plats "
+"så. Tills du själv ställer in detta är det bara på för skrivare med rörlig "
+"byggplatta (i3) som skriver ut per lager, och vrider då ett objekt bara där "
+"det ger en bättre placering."
 
 msgid "X-Ray"
 msgstr "Röntgen"
@@ -21821,14 +21835,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Kall platta"
 
+msgid "Smooth Cool Plate"
+msgstr "Slät kall platta"
+
 msgid "Textured Cool Plate"
 msgstr "Texturerad kall platta"
 
 msgid "Engineering Plate"
 msgstr "Teknisk platta"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Slät PEI platta / Högtemperaturs platta"
+msgid "Smooth PEI Plate"
+msgstr "Slät PEI-platta"
+
+msgid "Smooth High Temp Plate"
+msgstr "Slät högtemperaturplatta"
 
 msgid "Textured PEI Plate"
 msgstr "Texturerad PEI-platta"
@@ -22038,9 +22058,6 @@ msgstr "Används inte"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Extra detaljkylfläkt (höger)"
-
-msgid "Smooth PEI Plate"
-msgstr "Slät PEI-platta"
 
 #, c-format
 msgid "Tool %d"
@@ -26235,12 +26252,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Byggplattans typ stöds av skrivaren"
-
-msgid "Smooth Cool Plate"
-msgstr "Slät kall platta"
-
-msgid "Smooth High Temp Plate"
-msgstr "Slät högtemperaturplatta"
 
 msgid "Default bed type"
 msgstr "Standardtyp för byggplatta"
@@ -39593,10 +39604,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Om aktiverat vrider arrangeringen varje långt objekt så att långsidan ligger "
+"längs Y-axeln, om det får plats så. Om det inte anges vrider i3-skrivare som "
+"skriver ut per lager ett objekt bara där det ger en bättre placering, och "
+"annars vrids ingenting, precis som i det grafiska gränssnittet. Har ingen "
+"effekt tillsammans med --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -44509,6 +44526,11 @@ msgstr "Anslutningen till ElegooLink fungerar korrekt."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Det gick inte att ansluta till ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Det gick inte att beräkna kontrollsumman för uppladdningsfilen."
@@ -61474,6 +61496,9 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Slät PEI platta / Högtemperaturs platta"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

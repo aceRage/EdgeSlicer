@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6434,6 +6434,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13904,6 +13908,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Alinear a l'eix Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Gira els objectes llargs perquè el costat llarg quedi al llarg de l'eix Y, "
+"si hi caben així. Mentre no ho canvieu, només està activat a les impressores "
+"amb llit mòbil (i3) que imprimeixen per capa, i llavors només gira un "
+"objecte si així s'aprofita millor l'espai."
 
 msgid "X-Ray"
 msgstr "Raigs X"
@@ -22244,14 +22258,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Base Freda"
 
+msgid "Smooth Cool Plate"
+msgstr "Placa Freda Llisa"
+
 msgid "Textured Cool Plate"
 msgstr "Placa Freda Texturitzada"
 
 msgid "Engineering Plate"
 msgstr "Base d'Enginyeria"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Base PEI Llisa / Base d'Alta Temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI llisa"
+
+msgid "Smooth High Temp Plate"
+msgstr "Placa Llisa d'Alta Temperatura"
 
 msgid "Textured PEI Plate"
 msgstr "Base PEI amb Textura"
@@ -22466,9 +22486,6 @@ msgstr "No utilitzat"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilador auxiliar de refrigeració de peces (dret)"
-
-msgid "Smooth PEI Plate"
-msgstr "Placa PEI llisa"
 
 #, c-format
 msgid "Tool %d"
@@ -26786,12 +26803,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipus de llit suportats per la impressora"
-
-msgid "Smooth Cool Plate"
-msgstr "Placa Freda Llisa"
-
-msgid "Smooth High Temp Plate"
-msgstr "Placa Llisa d'Alta Temperatura"
 
 msgid "Default bed type"
 msgstr "Tipus de llit predeterminat"
@@ -40545,10 +40556,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Si està activat, l'arranjament gira cada objecte llarg perquè el costat "
+"llarg quedi al llarg de l'eix Y, si hi cap així. Si no s'indica, les "
+"impressores i3 que imprimeixen per capa només giren un objecte si així "
+"s'aprofita millor l'espai, i en la resta de casos no es gira res, com a la "
+"interfície gràfica. No té efecte amb --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Evitar la regió de calibratge d'extrusió en fer l'arranjament"
@@ -45615,6 +45632,11 @@ msgstr "La connexió amb ElegooLink funciona correctament."
 
 msgid "Could not connect to ElegooLink"
 msgstr "No s'ha pogut connectar amb ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "No s'ha pogut calcular la suma de verificació del fitxer pujat."
@@ -62943,6 +62965,9 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Base PEI Llisa / Base d'Alta Temperatura"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

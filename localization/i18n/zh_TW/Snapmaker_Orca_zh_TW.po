@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -5862,6 +5862,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -12788,6 +12792,15 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "與 Y 軸對齊"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"如果長條形物件轉向後放得下，則旋轉它，使其長邊沿 Y 軸方向。在您自行設定之前，"
+"僅對熱床移動式（i3）印表機的逐層列印啟用，並且只有在能擺放得更好時才旋轉物"
+"件。"
 
 msgid "X-Ray"
 msgstr "X 光"
@@ -20379,14 +20392,20 @@ msgstr "安裝此列印板時的熱床溫度。值為 0 表示該線材不支援
 msgid "Cool Plate"
 msgstr "低溫列印板"
 
+msgid "Smooth Cool Plate"
+msgstr "低溫平滑列印板"
+
 msgid "Textured Cool Plate"
 msgstr "低溫紋理列印板"
 
 msgid "Engineering Plate"
 msgstr "工程列印板"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "平滑 PEI 列印板 / 高溫列印板"
+msgid "Smooth PEI Plate"
+msgstr "光滑 PEI 板"
+
+msgid "Smooth High Temp Plate"
+msgstr "高溫平滑列印板"
 
 msgid "Textured PEI Plate"
 msgstr "紋理 PEI 列印板"
@@ -20584,9 +20603,6 @@ msgstr "未使用"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "輔助冷卻風扇（右）"
-
-msgid "Smooth PEI Plate"
-msgstr "光滑 PEI 板"
 
 #, c-format
 msgid "Tool %d"
@@ -24421,12 +24437,6 @@ msgstr "首層的熱床溫度。值為 0 表示該線材不支援在此列印板
 
 msgid "Bed types supported by the printer."
 msgstr "列印設備所支援的列印板類型"
-
-msgid "Smooth Cool Plate"
-msgstr "低溫平滑列印板"
-
-msgid "Smooth High Temp Plate"
-msgstr "高溫平滑列印板"
 
 msgid "Default bed type"
 msgstr "預設列印板類型"
@@ -36257,10 +36267,14 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"啟用後，自動擺放會旋轉每個長條形物件，使其長邊沿 Y 軸方向（前提是這樣放得"
+"下）。未指定時，i3 印表機逐層列印時只有在能擺放得更好的情況下才旋轉物件，其他"
+"情況下不旋轉任何物件，與圖形介面一致。與 --allow-rotations 同時使用時無效。"
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "在排列物件時避開擠出校正區域"
@@ -40772,6 +40786,11 @@ msgstr "與 ElegooLink 的連線運作正常。"
 
 msgid "Could not connect to ElegooLink"
 msgstr "無法連線至 ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "無法計算上傳檔案的核對和。"
@@ -56419,6 +56438,9 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？列印 ABS 等容易翹曲的材料時，適當提高熱床溫度可降低翹曲的機率。"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "平滑 PEI 列印板 / 高溫列印板"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

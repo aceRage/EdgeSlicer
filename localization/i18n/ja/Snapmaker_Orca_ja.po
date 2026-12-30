@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6210,6 +6210,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13445,6 +13449,15 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Y軸に整列"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"細長いオブジェクトを、その向きで収まる場合に、長辺がY軸に沿うように回転しま"
+"す。自分で設定するまでは、ベッドが動くプリンター（i3）で積層順に造形する場合"
+"にのみ有効で、その方がうまく配置できるときだけオブジェクトを回転します。"
 
 msgid "X-Ray"
 msgstr "X線"
@@ -21485,14 +21498,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "常温プレート"
 
+msgid "Smooth Cool Plate"
+msgstr "スムース常温プレート"
+
 msgid "Textured Cool Plate"
 msgstr "テクスチャー常温プレート"
 
 msgid "Engineering Plate"
 msgstr "エンジニアリングプレート"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "スムースPEIプレート / 高温プレート"
+msgid "Smooth PEI Plate"
+msgstr "平滑PEIプレート"
+
+msgid "Smooth High Temp Plate"
+msgstr "スムース高温プレート"
 
 msgid "Textured PEI Plate"
 msgstr "PEIプレート"
@@ -21696,9 +21715,6 @@ msgstr "未使用"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "補助パーツ冷却ファン（右）"
-
-msgid "Smooth PEI Plate"
-msgstr "平滑PEIプレート"
 
 #, c-format
 msgid "Tool %d"
@@ -25804,12 +25820,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "適応ベッド種類"
-
-msgid "Smooth Cool Plate"
-msgstr "スムース常温プレート"
-
-msgid "Smooth High Temp Plate"
-msgstr "スムース高温プレート"
 
 msgid "Default bed type"
 msgstr "デフォルトベッドタイプ"
@@ -38618,10 +38628,15 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"有効にすると、自動配置は細長いオブジェクトを、その向きで収まる場合に、長辺がY"
+"軸に沿うように回転します。指定しない場合、i3プリンターで積層順に造形するとき"
+"は、その方がうまく配置できるオブジェクトだけを回転し、それ以外では何も回転し"
+"ません（GUIと同じ）。--allow-rotations と併用すると効果はありません。"
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -43473,6 +43488,11 @@ msgstr "ElegooLinkへの接続は正常に動作しています。"
 
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLinkに接続できませんでした"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "アップロードファイルのチェックサムを計算できませんでした。"
@@ -60271,6 +60291,9 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "スムースPEIプレート / 高温プレート"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

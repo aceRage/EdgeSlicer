@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -6442,6 +6442,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13944,6 +13948,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Alinear con el eje Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Gira los objetos largos para que su lado largo quede a lo largo del eje Y, "
+"si caben así. Mientras no lo cambie, solo está activado en impresoras de "
+"cama móvil (i3) que imprimen por capa, y entonces solo gira un objeto cuando "
+"así se aprovecha mejor el espacio."
 
 msgid "X-Ray"
 msgstr "Rayos X"
@@ -22295,14 +22309,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Bandeja Fría"
 
+msgid "Smooth Cool Plate"
+msgstr "Bandeja Fría Lisa"
+
 msgid "Textured Cool Plate"
 msgstr "Bandeja Fría Texturizada"
 
 msgid "Engineering Plate"
 msgstr "Bandeja de Ingeniería"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Bandeja PEI suave / Bandeja de Alta Temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Bandeja PEI lisa"
+
+msgid "Smooth High Temp Plate"
+msgstr "Bandeja Lisa de Alta Temperatura"
 
 msgid "Textured PEI Plate"
 msgstr "Bandeja PEI Texturizada"
@@ -22520,9 +22540,6 @@ msgstr "No se usa"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilador auxiliar de refrigeración de piezas (derecho)"
-
-msgid "Smooth PEI Plate"
-msgstr "Bandeja PEI lisa"
 
 #, c-format
 msgid "Tool %d"
@@ -26838,12 +26855,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipos de cama que admite la impresora"
-
-msgid "Smooth Cool Plate"
-msgstr "Bandeja Fría Lisa"
-
-msgid "Smooth High Temp Plate"
-msgstr "Bandeja Lisa de Alta Temperatura"
 
 msgid "Default bed type"
 msgstr "Tipo de cama predeterminado"
@@ -40651,10 +40662,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Si está activado, la organización gira cada objeto largo para que su lado "
+"largo quede a lo largo del eje Y, si cabe así. Si no se indica, las "
+"impresoras i3 que imprimen por capa solo giran un objeto cuando así se "
+"aprovecha mejor el espacio, y en los demás casos no se gira nada, igual que "
+"en la interfaz gráfica. No tiene efecto con --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -45742,6 +45759,11 @@ msgstr "La conexión con ElegooLink funciona correctamente."
 
 msgid "Could not connect to ElegooLink"
 msgstr "No se ha podido conectar a ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr ""
@@ -63110,6 +63132,9 @@ msgstr ""
 "¿Sabía que, al imprimir materiales propensos a la deformación como el ABS, "
 "aumentar adecuadamente la temperatura de la cama caliente puede reducir la "
 "probabilidad de deformación?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Bandeja PEI suave / Bandeja de Alta Temperatura"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -5409,6 +5409,10 @@ msgid ""
 msgstr ""
 
 msgid "WebView2 Runtime"
+msgstr ""
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
 msgstr ""
 
 msgid ""
@@ -12082,6 +12086,12 @@ msgid ""
 msgstr ""
 
 msgid "Align to Y axis"
+msgstr ""
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
 msgstr ""
 
 msgid "X-Ray"
@@ -19204,13 +19214,19 @@ msgstr ""
 msgid "Cool Plate"
 msgstr ""
 
+msgid "Smooth Cool Plate"
+msgstr ""
+
 msgid "Textured Cool Plate"
 msgstr ""
 
 msgid "Engineering Plate"
 msgstr ""
 
-msgid "Smooth PEI Plate / High Temp Plate"
+msgid "Smooth PEI Plate"
+msgstr ""
+
+msgid "Smooth High Temp Plate"
 msgstr ""
 
 msgid "Textured PEI Plate"
@@ -19403,9 +19419,6 @@ msgid "Not used"
 msgstr ""
 
 msgid "Auxiliary part cooling fan (right)"
-msgstr ""
-
-msgid "Smooth PEI Plate"
 msgstr ""
 
 #, c-format
@@ -22915,12 +22928,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Plate types supported by the printer"
-
-msgid "Smooth Cool Plate"
-msgstr ""
-
-msgid "Smooth High Temp Plate"
-msgstr ""
 
 msgid "Default bed type"
 msgstr ""
@@ -32923,9 +32930,10 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
 
 msgid "Avoid extrusion calibrate region when arranging"
@@ -37087,6 +37095,11 @@ msgid "Connection to ElegooLink is working correctly."
 msgstr ""
 
 msgid "Could not connect to ElegooLink"
+msgstr ""
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
 msgstr ""
 
 msgid "Failed to calculate the upload file checksum."

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 08:34-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6374,6 +6374,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13798,6 +13802,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Igazítás az Y-tengelyhez"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"A hosszú objektumokat úgy forgatja el, hogy a hosszú oldaluk az Y tengely "
+"mentén legyen, ha így elférnek. Amíg nem állítod be magad, csak a mozgó "
+"asztalú (i3) nyomtatókon, rétegenkénti nyomtatásnál van bekapcsolva, és "
+"akkor is csak ott forgat el egy objektumot, ahol az így jobban elhelyezhető."
 
 msgid "X-Ray"
 msgstr "Röntgen"
@@ -22063,14 +22077,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Hűvös tálca"
 
+msgid "Smooth Cool Plate"
+msgstr "Sima hűvös tálca"
+
 msgid "Textured Cool Plate"
 msgstr "Texturált hűvös tálca"
 
 msgid "Engineering Plate"
 msgstr "Műszaki tálca"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Sima PEI tálca / magas hőmérsékletű tálca"
+msgid "Smooth PEI Plate"
+msgstr "Sima PEI tálca"
+
+msgid "Smooth High Temp Plate"
+msgstr "Sima magas hőmérsékletű tálca"
 
 msgid "Textured PEI Plate"
 msgstr "Texturált PEI tálca"
@@ -22283,9 +22303,6 @@ msgstr "Nem használt"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Kiegészítő tárgyhűtő ventilátor (jobb)"
-
-msgid "Smooth PEI Plate"
-msgstr "Sima PEI tálca"
 
 #, c-format
 msgid "Tool %d"
@@ -26544,12 +26561,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Nyomtató által támogatott asztaltípusok"
-
-msgid "Smooth Cool Plate"
-msgstr "Sima hűvös tálca"
-
-msgid "Smooth High Temp Plate"
-msgstr "Sima magas hőmérsékletű tálca"
 
 msgid "Default bed type"
 msgstr "Alapértelmezett asztaltípus"
@@ -40071,10 +40082,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Ha engedélyezve van, az elrendezés minden hosszú objektumot úgy forgat el, "
+"hogy a hosszú oldala az Y tengely mentén legyen, ha így elfér. Ha nincs "
+"megadva, az i3 nyomtatók rétegenkénti nyomtatásnál csak akkor forgatnak el "
+"egy objektumot, ha az így jobban elhelyezhető, egyébként semmi sem fordul "
+"el, ahogy a grafikus felületen. Az --allow-rotations mellett nincs hatása."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -45052,6 +45069,11 @@ msgstr "Az ElegooLink kapcsolat megfelelően működik."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Nem sikerült csatlakozni az ElegooLinkhez"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nem sikerült kiszámítani a feltöltendő fájl ellenőrzőösszegét."
@@ -62264,6 +62286,9 @@ msgstr ""
 "Tudtad, hogy a vetemedésre hajlamos anyagok (például ABS) nyomtatásakor az "
 "asztal hőmérsékletének megfelelő növelése csökkentheti a vetemedés "
 "valószínűségét?"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Sima PEI tálca / magas hőmérsékletű tálca"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "
