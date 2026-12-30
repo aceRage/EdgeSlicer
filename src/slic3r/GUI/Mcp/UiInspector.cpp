@@ -1590,7 +1590,7 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
     // A text stands in the row of its first line.
     for (std::size_t i = 0; i < texts.size(); ++i) {
         const ImGuiWrapper::RecordedText& text = texts[i];
-        if (clean_imgui_label(text.text).empty()) // an icon, or nothing
+        if (bool cut = false; clean_imgui_text(text.text, cut).empty()) // an icon, or nothing
             continue;
         if (entries.find(text.window) == entries.end())
             windows.push_back(text.window);
