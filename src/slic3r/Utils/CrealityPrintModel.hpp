@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include "libslic3r/AsciiCtype.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include <cctype>
 #include <cmath>
 #include <functional>
@@ -331,9 +332,9 @@ struct K3FileListReply
 struct K3WaitTimes
 {
     int poll_ms     = 2000;  // from the start of one question to the start of the next
-    int query_ms    = 3000;  // one question: connect, ask, read
+    int query_ms    = 8000;  // one question: connect, ask, read (a long file list takes a while to arrive)
     int form_ms     = 1000;  // after the older reply, how long to wait for the newer one
-    int silent_ms   = 8000;  // no file list at all by then: give up
+    int silent_ms   = 12000; // no file list at all by then: give up
     int total_ms    = 18000; // all questions together
     int after_ms    = 1500;  // between the last question and the start
     int max_polls   = 10;
@@ -729,7 +730,8 @@ inline CfsParseResult parse_cfs_response(const std::string &response, bool skip_
             variant = json_str(box, "cfsType");
         if (variant.empty())
             variant = json_str(box, "typeName");
-        if (variant.empty())
+        // K3 only (skip_external): other models keep the plain "CFS" name when none of the three is sent.
+        if (variant.empty() && skip_external)
             variant = json_str(box, "materialBoxName");
         variant = cfs_variant_name(variant);
 
@@ -914,11 +916,12 @@ inline std::vector<K3NozzleSize> parse_k3_nozzle_sizes(const std::string &respon
                 if (v.is_number())
                     d = v.get<double>();
                 else if (v.is_string()) {
-                    try {
-                        d = std::stod(v.get<std::string>());
-                    } catch (...) {
+                    // Not std::stod: it follows the locale, and "0.6" must read the same everywhere.
+                    const std::string text = v.get<std::string>();
+                    size_t            read = 0;
+                    d = string_to_double_decimal_point(text, &read);
+                    if (read == 0)
                         d = -1.0;
-                    }
                 }
                 // Anything outside a real nozzle's range is a unit or a field this does not know.
                 if (std::isfinite(d) && (d == 0.0 || (d >= 0.05 && d <= 2.0)))
@@ -1057,7 +1060,8 @@ inline CfsParseResult parse_k3_holder_response(const std::string &response)
         out.slots.push_back(std::move(h));
     };
 
-    int seen = 0;
+    int  seen       = 0;
+    bool any_active = false;
     for (const auto &box : boxes) {
         if (!box.is_object() || seen >= 8)
             continue;
@@ -1068,9 +1072,13 @@ inline CfsParseResult parse_k3_holder_response(const std::string &response)
             out.error = "a box that is not a spool holder";
             return out;
         }
-        if (json_int(box, "state", 0, 0, 16) != 1)
-            continue;
         const int box_id = json_int(box, "id", 0, 0, 64);
+        // An inactive holder keeps its place, so the holders after it stay on their own nozzle.
+        if (json_int(box, "state", 0, 0, 16) != 1) {
+            push_holder(nullptr, box_id);
+            continue;
+        }
+        any_active = true;
         if (box.contains("materials") && box["materials"].is_array() && !box["materials"].empty()) {
             for (const auto &mat : box["materials"]) {
                 if (!mat.is_object())
@@ -1083,7 +1091,8 @@ inline CfsParseResult parse_k3_holder_response(const std::string &response)
             push_holder(nullptr, box_id);
         }
     }
-    if (out.slots.empty()) {
+    if (out.slots.empty() || !any_active) {
+        out.slots.clear();
         out.error = "no spool holders reported";
         return out;
     }

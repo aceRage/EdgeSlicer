@@ -980,8 +980,9 @@ std::vector<K3SendProblem> k3_send_problems(const Status& st, const std::vector<
         p.blocks        = blocks;
         out.push_back(p);
     };
-    const bool all_sizes_read = !st.k3_nozzles.empty() && std::all_of(st.k3_nozzles.begin(), st.k3_nozzles.end(),
-                                                                      [](const K3NozzleInfo& n) { return n.diameter > 0.0; });
+    // "No nozzle of that size" may only refuse a start when all four nozzles were listed with a size.
+    const bool all_sizes_read = st.k3_nozzles.size() >= 4 && std::all_of(st.k3_nozzles.begin(), st.k3_nozzles.end(),
+                                                                         [](const K3NozzleInfo& n) { return n.diameter > 0.0; });
     if (st.cfs && !st.slots_have_filaments)
         add(Kind::NoLoadedSlots, nullptr, 0.0, false);
     for (const K3SendFilament& f : filaments) {
