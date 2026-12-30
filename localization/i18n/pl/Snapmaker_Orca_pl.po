@@ -47434,20 +47434,28 @@ msgid "no curved path could be built on its top surface."
 msgstr ""
 "na jego górnej powierzchni nie udało się zbudować zakrzywionej ścieżki."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
+msgid "a curved move would get an invalid height."
+msgstr "ruch zakrzywiony dostałby nieprawidłową wysokość."
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"ruch zakrzywiony dostałby nieprawidłową wysokość (nadpisania deweloperskie "
-"nie mogą tego zmienić)."
+"ruch zakrzywiony sięgnąłby Z %1% mm, poniżej pierwszej warstwy (Z %2% mm)."
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
 msgstr ""
-"ruch zakrzywiony sięgnąłby Z %1% mm, poniżej pierwszej warstwy (Z %2% mm) "
-"(nadpisania deweloperskie nie mogą tego zmienić)."
+"jego zakrzywiona górna powierzchnia leży tak blisko stołu drukarki, że nad "
+"pierwszą warstwą (Z %1% mm) nie mieści się żadna zakrzywiona warstwa."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Częściowo zakrzywione: zakrzywiona powierzchnia schodzi zbyt blisko stołu "
+"drukarki dla zakrzywionych warstw, które muszą pozostać nad pierwszą warstwą."
 
 #, boost-format
 msgid ""

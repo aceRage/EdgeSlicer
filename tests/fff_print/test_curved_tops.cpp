@@ -4282,3 +4282,185 @@ TEST_CASE("Curved tops any printer: the head values travel with the project, the
     boost::system::error_code ec;
     boost::filesystem::remove_all(tmp_root, ec);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The first layer is the floor: no move of the curved block goes into it, or into the bed.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// A spherical cap of radius r and height h_cap (128 sides, 48 rings) on a cylinder of height base; base 0: the cap's rim
+// lies on the bed.
+TriangleMesh make_low_dome(double r, double base, double h_cap)
+{
+    const double                           rs      = (r * r + h_cap * h_cap) / (2.0 * h_cap);
+    std::vector<std::pair<double, double>> profile = { { 0., 0. }, { r, 0. } };
+    if (base > 0.)
+        profile.emplace_back(r, base);
+    for (int i = 1; i < 48; ++i) {
+        const double rr = r * double(48 - i) / 48.;
+        profile.emplace_back(rr, base + std::sqrt(rs * rs - rr * rr) - (rs - h_cap));
+    }
+    profile.emplace_back(0., base + h_cap);
+    return make_revolved(profile, 128);
+}
+
+// The lowest Z of any G0-G3 move (extrusion, wipe, travel, Z only) from the first extruding move on, and the first layer's
+// own Z: the Z of that first extruding move.
+struct LowestMove
+{
+    double      first_layer_z { -1e9 };
+    double      lowest { 1e9 };
+    std::string line;
+};
+
+LowestMove lowest_move(const std::string &gcode)
+{
+    LowestMove         out;
+    std::istringstream in(gcode);
+    double             z       = 0.;
+    bool               started = false;
+    for (std::string line; std::getline(in, line);) {
+        const std::string code = line.substr(0, line.find(';'));
+        if (code.size() < 3 || code[0] != 'G' || code[1] < '0' || code[1] > '3' || code[2] != ' ')
+            continue;
+        const auto word = [&code](char c, double &v) {
+            const auto pos = code.find(std::string(" ") + c);
+            if (pos == std::string::npos)
+                return false;
+            v = std::atof(code.c_str() + pos + 2);
+            return true;
+        };
+        double v = 0., e = 0.;
+        word('Z', z);
+        if (!started && word('E', e) && e > 0. && (word('X', v) || word('Y', v))) {
+            started           = true;
+            out.first_layer_z = z;
+        }
+        if (started && z < out.lowest) {
+            out.lowest = z;
+            out.line   = line;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+// A 40 mm wide, 1.8 mm high dome lying on the bed, two curved layers on the X1 Carbon: the lower
+// curved layer followed the surface to one layer under its rim, Z -0.16, and the G-code was exported without a word (the
+// head check knows no bed and tolerates nozzle contacts up to 0.4 mm). The block is cut at the first layer instead.
+TEST_CASE("Curved tops: a dome lying on the bed never drives the nozzle into the first layer or the bed", "[CurvedTops][CurvedTopsFloor]")
+{
+    const ResourcesDirGuard resources;
+    struct Case { const char *name; double base, cap; int layers; const char *first_layer; double sink; bool cut; };
+    static const std::vector<Case> cases = {
+        { "the reported dome",              0.,  1.8, 2, "0.2",  0.,  true },
+        { "one curved layer",               0.,  1.8, 1, "0.2",  0.,  true },
+        { "three curved layers",            0.,  1.8, 3, "0.2",  0.,  true },
+        { "thick first layer",              0.3, 1.8, 2, "0.28", 0.,  true },
+        { "just too low",                   0.5, 1.8, 2, "0.2",  0.,  true },
+        { "sunk into the bed",              3.,  1.8, 2, "0.2",  3.5, true },
+        { "high enough to curve whole",     0.8, 1.8, 2, "0.2",  0.,  false },
+    };
+    const size_t i = GENERATE(range(size_t(0), size_t(7)));
+    REQUIRE(i < cases.size());
+    const Case &c = cases[i];
+    INFO("case: " << c.name);
+    const double first = std::atof(c.first_layer);
+
+    Print print;
+    Model model;
+    const DynamicPrintConfig config = puck_config(true, { { "printer_model", "Bambu Lab X1 Carbon" }, { "curved_tops_layers", std::to_string(c.layers) },
+                                                          { "initial_layer_print_height", c.first_layer } });
+    Test::init_print(std::vector<TriangleMesh>{ make_low_dome(20., c.base, c.cap) }, print, model, config);
+    if (c.sink > 0.) {
+        ModelInstance *inst = model.objects.front()->instances.front();
+        inst->set_offset(Z, inst->get_offset(Z) - c.sink);
+        model.objects.front()->invalidate_bounding_box();
+        DynamicPrintConfig full = DynamicPrintConfig::full_print_config();
+        full.apply(config);
+        print.apply(model, full);
+    }
+    print.process();
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(top_block(print));
+    REQUIRE_THAT(object.layers().front()->print_z, WithinAbs(first, 1e-6));
+    // Every curved bead has a whole layer between it and the first layer's top.
+    CHECK(lowest_curved_z(object) >= first + 0.2 - 1e-4);
+
+    std::string gcode;
+    REQUIRE_NOTHROW(gcode = Test::gcode(print));
+    CHECK(extrusion_dip(gcode) < -0.1); // still a curved top
+    const LowestMove low = lowest_move(gcode);
+    INFO("lowest move: Z " << low.lowest << ", first layer Z " << low.first_layer_z << ": " << low.line);
+    CHECK_THAT(low.first_layer_z, WithinAbs(first, 1e-3));
+    CHECK(low.lowest >= low.first_layer_z - 1e-3);
+
+    const std::string summary = object_warning(object, PrintStateBase::SlicingCurvedTopsSummary);
+    INFO("summary: " << summary);
+    CHECK((summary.find("too close to the print bed") != std::string::npos) == (c.cut && c.base - c.sink < first));
+}
+
+// Nothing left to curve above the first layer: refused with the reason, and the G-code is the one with the feature off.
+TEST_CASE("Curved tops: a lens too low for any curved layer is refused and prints as with the feature off", "[CurvedTops][CurvedTopsFloor]")
+{
+    const ResourcesDirGuard resources;
+    // A lens 0.35 mm high, and a flat topped post beside it (an object of fewer than three layers is refused for that).
+    const auto slice = [](Print &print, Model &model, bool on) {
+        TriangleMesh lens = make_low_dome(20., 0., 0.35);
+        TriangleMesh post(its_make_cube(4., 4., 1.2));
+        post.translate(25.f, -2.f, 0.f);
+        lens.merge(post);
+        Test::init_print(std::vector<TriangleMesh>{ lens }, print, model,
+                         puck_config(on, { { "printer_model", "Bambu Lab X1 Carbon" } }));
+        print.process();
+    };
+    Print print_off, print_on;
+    Model model_off, model_on;
+    slice(print_off, model_off, false);
+    slice(print_on, model_on, true);
+    CHECK_FALSE(top_block(print_on));
+    const std::string warning = curved_tops_unavailable_warning(*print_on.objects().front());
+    INFO("warning: " << warning);
+    CHECK(warning.find("so close to the print bed that no curved layer fits above the first layer (Z 0.20 mm)") != std::string::npos);
+    CHECK(gcode_without_curved_tops_key(Test::gcode(print_on)) == gcode_without_curved_tops_key(Test::gcode(print_off)));
+}
+
+// The cases only a developer override lets through: a raft (the floor is the first object layer, above the raft), a variable
+// layer height and two objects.
+TEST_CASE("Curved tops: the first layer is the floor with developer overrides too", "[CurvedTops][CurvedTopsDev][CurvedTopsFloor]")
+{
+    const ResourcesDirGuard resources;
+    const DevModeGuard      dev(true);
+    const std::string       what = GENERATE(std::string("raft"), std::string("variable layer height"), std::string("two objects"));
+    INFO("case: " << what);
+    ConfigItems items = { { "printer_model", "Bambu Lab X1 Carbon" }, { "curved_tops_layers", "2" }, { "curved_tops_dev_contact_warning_only", "1" },
+                          { "curved_tops_dev_allow_raft", "1" }, { "curved_tops_dev_allow_variable_layer_height", "1" },
+                          { "curved_tops_dev_allow_multiple_objects", "1" } };
+    if (what == "raft")
+        items.push_back({ "raft_layers", "2" });
+    const DynamicPrintConfig  config = puck_config(true, items);
+    std::vector<TriangleMesh> meshes{ make_low_dome(20., 0., 1.8) };
+    if (what == "two objects")
+        meshes.push_back(make_low_dome(20., 0., 1.6));
+    Print print;
+    Model model;
+    Test::init_print(std::move(meshes), print, model, config);
+    if (what == "variable layer height") {
+        model.objects.front()->layer_height_profile.set({ 0., 0.2, 0.2, 0.2, 0.8, 0.1, 1.8, 0.1 });
+        DynamicPrintConfig full = DynamicPrintConfig::full_print_config();
+        full.apply(config);
+        print.apply(model, full);
+    }
+    print.process();
+    for (const PrintObject *object : print.objects()) {
+        REQUIRE(object->layers().back()->curved_tops_block);
+        CHECK(lowest_curved_z(*object) >= object->layers().front()->print_z + 0.2 - 1e-4);
+    }
+    std::string gcode;
+    REQUIRE_NOTHROW(gcode = Test::gcode(print));
+    const LowestMove low = lowest_move(gcode);
+    INFO("lowest move: Z " << low.lowest << ", first layer Z " << low.first_layer_z << ": " << low.line);
+    CHECK(low.lowest >= low.first_layer_z - 1e-3);
+}
