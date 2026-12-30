@@ -828,8 +828,8 @@ TEST_CASE("By object keeps the head clear of per-object draft shields", "[SkirtB
             REQUIRE(group.skirt.entities.size() == size_t(loops));
             BoundingBox box;
             for (size_t i = single ? group.skirt.entities.size() - 1 : 0; i < group.skirt.entities.size(); ++i)
-                for (const Point &p : group.skirt.entities[i]->as_polyline().points)
-                    box.merge(p);
+                box.merge(group.skirt.entities[i]->as_polyline().bounding_box());
+            REQUIRE(box.defined);
             if (group.instances.front().object_id == print.get_object(0)->id())
                 right_edge = unscale<double>(box.max.x());
             else
