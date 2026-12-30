@@ -217,7 +217,7 @@ void register_preview_tools(CommandCatalog& catalog)
         "printer's template_custom_gcode); filament_change with `filament` (1-based). A layer holds one (already_there).\n"
         "- change: another `gcode` for a custom_gcode, another `filament` for a filament_change.\n"
         "- remove: any of them. `type`, if given with change or remove, must be what is there (wrong_type).\n"
-        "`layer` is 1-based as in view_set (get_gcode_layers counts from 0). The slider's limits hold: nothing is added while the plate prints object by "
+        "`layer` is 1-based as in view_set (get_gcode_layers counts from 0). The slider's limits hold: nothing is added while the plate prints several copies object by "
         "object (by_object); filament_change needs two filaments or more in the list (one_filament) and a plate that prints "
         "with one of them (several_filaments); template needs a template (no_template); the slider cannot add a colour "
         "change (unsupported), but one a project has can be removed. The Preview must be shown with the plate's G-code "

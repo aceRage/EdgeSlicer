@@ -2081,6 +2081,11 @@ public:
     const WipeTowerData        &object_tower_statistics() const { return m_object_tower_statistics; }
     // Printed copies on the plate (what normalize_fdm_2 counts as objects).
     size_t                      printed_copies_count() const;
+    // The pauses, filament changes and custom G-code set at a height in the preview are printed: by layer, and by object
+    // when one copy is printed. With several copies printed one after the other every height comes once per copy, so they
+    // are left out; by_object_custom_gcodes_notice() says so (empty when nothing is left out).
+    bool                        custom_gcodes_at_height_apply() const;
+    std::string                 by_object_custom_gcodes_notice() const;
     // Re-run clearance with current instance / tower / z_offset / toolhead values and
     // copy the matching TCR into wipe_tower_data().final_purge. Safe when the tower
     // step was skipped (N2: drag object or tower, change clearance, change z_offset).

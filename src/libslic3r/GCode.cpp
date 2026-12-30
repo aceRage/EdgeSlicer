@@ -790,11 +790,11 @@ static bool change_gcode_waits_for(const std::string &gcode, unsigned int tool, 
     return target == temperature && reached >= temperature;
 }
 
-std::string OozePrevention::post_toolchange(GCode& gcodegen, const std::string &change_gcode, bool priming)
+std::string OozePrevention::post_toolchange(GCode& gcodegen, const std::string &change_gcode, bool priming, bool first_layer)
 {
     const PrintConfig &config      = gcodegen.config();
     const unsigned int extruder_id = gcodegen.writer().extruder()->id();
-    const int          temperature = this->_get_temp(gcodegen);
+    const int          temperature = this->_get_temp(gcodegen, first_layer);
     const bool         waited      = change_gcode_waits_for(change_gcode, gcodegen.writer().output_tool(extruder_id), temperature);
     // A delta of 0 does not mean the tool is at its print temperature: idle_temperature parks it, and a start G-code may
     // have left it off. Only what the change G-code has done already is not repeated.
@@ -803,13 +803,13 @@ std::string OozePrevention::post_toolchange(GCode& gcodegen, const std::string &
     return gcodegen.writer().set_temperature(temperature, config.tool_change_temprature_wait.value || (priming && !waited), extruder_id);
 }
 
-int OozePrevention::_get_temp(const GCode& gcodegen) const
+int OozePrevention::_get_temp(const GCode& gcodegen, bool first_layer) const
 {
     // First layer temperature should be used when on the first layer (obviously) and when
     // "other layers" is set to zero (which means it should not be used).
     // Mixed first slab (review S3): also while the filament's bed slab is still to be extruded.
     const unsigned int filament_id = gcodegen.writer().extruder()->id();
-    return (gcodegen.layer() == nullptr || gcodegen.layer()->id() == 0 || gcodegen.filament_in_first_layer_phase(filament_id) ||
+    return (first_layer || gcodegen.layer() == nullptr || gcodegen.layer()->id() == 0 || gcodegen.filament_in_first_layer_phase(filament_id) ||
             get_value_at(gcodegen.config(), gcodegen.config().nozzle_temperature, ConfigFlowDomain::Filament, filament_id) == 0) ?
                get_value_at(gcodegen.config(), gcodegen.config().nozzle_temperature_initial_layer, ConfigFlowDomain::Filament,
                             filament_id) :
@@ -4057,6 +4057,9 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         if (Print::sequential_print_clearance_valid(*print, nullptr, nullptr, &rod_warning).string.empty() && !rod_warning.string.empty())
             print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, rod_warning.string,
                                            PrintStateBase::SlicingByObjectGantryReach);
+        // For the same reason: what the plate has at a height is left out when several copies are printed.
+        if (const std::string notice = print->by_object_custom_gcodes_notice(); !notice.empty())
+            print->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, notice, PrintStateBase::SlicingByObjectCustomGcodes);
     }
     // EDGE: infill that makes the printer vibrate, on any printer (Bambu Studio warns on the H3C and P3C only).
     if (m_infill_vibration.found())
@@ -4744,6 +4747,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     unsigned int                                      initial_non_support_extruder_id;
     unsigned int                                      final_extruder_id = (unsigned int) -1;
     bool                                              has_wipe_tower    = false;
+    // The filaments the plate prints, sorted. By object tool_ordering is one object's at a time, so what describes the whole
+    // plate to the start G-code reads this.
+    std::vector<unsigned int>                         printed_filaments;
     std::vector<const PrintInstance*>                 print_object_instances_ordering;
     std::vector<const PrintInstance*>::const_iterator print_object_instance_sequential_active;
     m_object_tower_plate = print.object_towers_requested();
@@ -4786,7 +4792,6 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         if (initial_extruder_id == static_cast<unsigned int>(-1))
             // No object to print was found, cancel the G-code export.
             throw Slic3r::SlicingError(_(L("No object can be printed. Maybe too small")));
-        // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
         // Print::extruders() expands mixed virtual IDs (including manual_pattern tokens) to
         // physical components via MixedFilamentManager. Union every object's ToolOrdering as
         // well — the first-object ordering above is not enough: later objects get a fresh
@@ -4799,9 +4804,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 if (inst->print_object == prev)
                     continue;
                 prev = inst->print_object;
-                append(extruder_ids, ToolOrdering(*inst->print_object, (unsigned int) -1).all_extruders());
+                append(printed_filaments, ToolOrdering(*inst->print_object, (unsigned int) -1).all_extruders());
             }
         }
+        sort_remove_duplicates(printed_filaments);
+        append(extruder_ids, printed_filaments);
         sort_remove_duplicates(extruder_ids);
         this->set_extruders(extruder_ids);
 
@@ -4823,11 +4830,16 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // flush that the tower leaves out.
         if (has_wipe_tower && print.wipe_tower_data().flush_into_print)
             tool_ordering = print.tool_ordering();
+        // The pauses, custom G-code and filament changes at a height: the only copy keeps them, several do not
+        // (Print::by_object_custom_gcodes_notice() tells the user).
+        if (print.custom_gcodes_at_height_apply())
+            tool_ordering.assign_custom_gcodes(print);
     } else {
         // Find tool ordering for all the objects at once, and the initial extruder ID.
         // If the tool ordering has been pre-calculated by Print class for wipe tower already, reuse it.
         tool_ordering = print.tool_ordering();
         tool_ordering.assign_custom_gcodes(print);
+        printed_filaments = tool_ordering.all_extruders();
         // All objects with the same print_z print together.
         m_layer_count = count_printed_layers(print.objects(), tool_ordering);
         if (tool_ordering.all_extruders().empty())
@@ -4961,7 +4973,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     }
 
     // Orca: Initialise AdaptivePA processor filter
-    m_pa_processor = std::make_unique<AdaptivePAProcessor>(*this, tool_ordering.all_extruders());
+    m_pa_processor = std::make_unique<AdaptivePAProcessor>(*this, printed_filaments);
     m_pa_reset_in_band = false;
     m_in_layer_pipeline = false;
 
@@ -5128,7 +5140,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     // Orca: support max MAXIMUM_EXTRUDER_NUMBER extruders/filaments
     std::vector<unsigned char> is_extruder_used(std::max(size_t(MAXIMUM_EXTRUDER_NUMBER), print.config().filament_diameter.size()), 0);
-    for (unsigned int extruder : tool_ordering.all_extruders())
+    for (unsigned int extruder : printed_filaments)
         is_extruder_used[std::min<size_t>(output_tool_of(extruder), is_extruder_used.size() - 1)] = true;
     this->placeholder_parser().set("is_extruder_used", new ConfigOptionBools(is_extruder_used));
 
@@ -5349,7 +5361,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     constexpr int kVitrificationWeakCool   = 70;  // <= 70: trigger weak cooling (and > 50)
     {
         int chamber_cooling_mode = kChamberCoolingKeepWarm;
-        for (unsigned int extruder : tool_ordering.all_extruders()) {
+        for (unsigned int extruder : printed_filaments) {
             if (!m_config.filament_is_high_temperature.get_at(extruder)) {
                 int vitrification = m_config.temperature_vitrification.get_at(extruder);
                 if (vitrification <= kVitrificationStrongCool) {
@@ -5368,7 +5380,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // per-nozzle remap (dual-nozzle grouping is a separate, deferred port).
     {
         int min_vitrification = std::numeric_limits<int>::max();
-        for (unsigned int extruder : tool_ordering.all_extruders())
+        for (unsigned int extruder : printed_filaments)
             min_vitrification = std::min(min_vitrification, m_config.temperature_vitrification.get_at(extruder));
         if (min_vitrification == std::numeric_limits<int>::max())
             min_vitrification = 0;
@@ -5427,7 +5439,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             bool all_bbl = true;
             const auto* vend = m_config.option<ConfigOptionStrings>("filament_vendor");
             if (vend)
-                for (unsigned int e : tool_ordering.all_extruders())
+                for (unsigned int e : printed_filaments)
                     if (int(e) < int(vend->size()) && vend->get_at(int(e)).find("Bambu") == std::string::npos) { all_bbl = false; break; }
             this->placeholder_parser().set("is_all_bbl_filament", new ConfigOptionBool(all_bbl));
             this->placeholder_parser().set("has_tpu_in_first_layer", new ConfigOptionBool(false));
@@ -5997,6 +6009,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     DoExport::init_ooze_prevention(print, m_ooze_prevention);
     print.throw_if_canceled();
 
+    // Print by object: a start G-code that heats and primes every tool in use has done so for the tools of the later
+    // objects too. They may wait for hours: switch them off until the change to them, which heats and waits.
+    if (print.config().print_sequence == PrintSequence::ByObject)
+        file.write(this->switch_off_later_objects_tools(printed_filaments, tool_ordering.all_extruders()));
+
     // Collect custom seam data from all objects.
     std::function<void(void)> throw_if_canceled_func = [&print]() { print.throw_if_canceled(); };
     m_seam_placer.init(print, throw_if_canceled_func);
@@ -6151,7 +6168,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 const PrintObject& object = *(*print_object_instance_sequential_active)->print_object;
                 // This copy's own prime tower, if it has one (per-object prime towers).
                 const ObjectWipeTower *object_tower = print.object_wipe_tower(*print_object_instance_sequential_active);
-                if (&object != prev_object || tool_ordering.first_extruder() != final_extruder_id) {
+                // The first object keeps the ordering the start G-code was written for: that has loaded its first filament,
+                // not its last. (Print::plan_print_by_object() plans it the same way.)
+                if (finished_objects > 0 && (&object != prev_object || tool_ordering.first_extruder() != final_extruder_id)) {
                     tool_ordering                = print.by_object_tool_ordering(object, final_extruder_id);
                     unsigned int new_extruder_id = tool_ordering.first_extruder();
                     if (new_extruder_id == (unsigned int) -1)
@@ -6196,6 +6215,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                     // copy brings the head down once it is over that copy.
                     file.write(m_writer.travel_to_z(std::max(double(m_max_layer_z) + m_config.z_offset.value,
                                                              m_writer.get_position().z())));
+                    // Without a Z hop that travel would go to the layer height of the copy just finished: down, across
+                    // any taller copy printed before it. Travel at the height reached.
+                    if (!m_writer.has_pending_lift())
+                        m_nominal_z = m_writer.get_position().z();
                     file.write(this->travel_to(Point(0, 0), erNone, "move to origin position for next object"));
                     if (object_tower != nullptr && wipe_tower_type2)
                         // Per-object prime towers, Type 2: that travel took the pending z-hop, so the writer counts the
@@ -9612,11 +9635,9 @@ LayerResult GCode::process_layer(const Print& print,
         }
     }
 
-    if (single_object_instance_idx == size_t(-1)) {
-        // Normal (non-sequential) print.
-        gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.extruder()->id(), first_extruder_id,
-                                                             print.config());
-    }
+    // By object, several copies have none: custom_gcode is only assigned where Print::custom_gcodes_at_height_apply().
+    gcode += ProcessLayer::emit_custom_gcode_per_print_z(*this, layer_tools.custom_gcode, m_writer.extruder()->id(), first_extruder_id,
+                                                         print.config());
 
     // BBS: get next extruder according to flush and soluble
     auto get_next_extruder = [&](int current_extruder, const std::vector<unsigned int>& extruders) {
@@ -11263,20 +11284,19 @@ LayerResult GCode::process_layer(const Print& print,
         for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
             const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
             if (group.skirt.empty() || moved != (m_skirt_group_filament[group_idx] >= 0) ||
-                (moved && unsigned(m_skirt_group_filament[group_idx]) != extruder_id))
+                extruder_id != (moved ? unsigned(m_skirt_group_filament[group_idx]) : layer_extruders.front()))
                 continue;
 
-            std::optional<LayerTools> moved_tools;
-            if (moved) {
-                moved_tools.emplace(layer_tools);
-                moved_tools->extruders = { extruder_id };
-            }
+            // The filament of this pass lays it. Not layer_tools.extruders.front(): the layer starts with the filament that
+            // is loaded, which may be another one, and the skirt was then left out.
+            LayerTools skirt_tools = layer_tools;
+            skirt_tools.extruders  = { extruder_id };
             // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
             const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
             const coordf_t        saved_nominal_z   = m_nominal_z;
             this->shared_pass_visit(print_z);
             std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
-                                                     moved_tools ? *moved_tools : layer_tools, layer, extruder_id,
+                                                     skirt_tools, layer, extruder_id,
                                                      m_skirt_group_done[group_idx], m_skirt_group_cut[group_idx]);
             if (m_shared_pass_layer.active) {
                 if (skirt_gcode.empty()) {
@@ -16544,6 +16564,30 @@ void GCode::track_retraction_per_path()
     }
 }
 
+std::string GCode::switch_off_later_objects_tools(const std::vector<unsigned int> &printed, const std::vector<unsigned int> &first_object)
+{
+    // One hotend for every filament, or tools the printer assigns while it prints: no tool of its own to switch off.
+    if (!m_writer.multiple_extruders || m_config.single_extruder_multi_material || is_BBL_Printer() || has_virtual_tools(m_config))
+        return {};
+    // Only a start G-code that asks which tools are in use has heated them.
+    if (m_config.machine_start_gcode.value.find("is_extruder_used") == std::string::npos)
+        return {};
+    // Only when the change to the tool waits for its temperature.
+    const bool change_waits = (m_ooze_prevention.enable && m_config.standby_temperature_delta.value != 0 && m_config.tool_change_temprature_wait) ||
+                              m_config.change_filament_gcode.value.find("M109") != std::string::npos;
+    if (!change_waits)
+        return {};
+    std::string gcode;
+    for (unsigned int later : printed)
+        // Not a hotend that the first object prints with under another filament.
+        if (std::none_of(first_object.begin(), first_object.end(), [this, later](unsigned int first) {
+                return first == later || m_writer.output_tool(first) == m_writer.output_tool(later) ||
+                       physical_heater_for(m_config.physical_extruder_map, int(first)) == physical_heater_for(m_config.physical_extruder_map, int(later));
+            }))
+            gcode += m_writer.set_temperature(0, false, int(later));
+    return gcode;
+}
+
 std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming)
 {
     if (!m_writer.need_toolchange(extruder_id))
@@ -16664,7 +16708,7 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
         gcode += toolchange_command;
         // Firmware can change the temperature on a T command, so set it again, as the multi-extruder path does.
         if (!toolchange_command.empty() && m_config.single_extruder_multi_material && !this->prime_tower_takes_changes()) {
-            const int temp = (m_layer_index <= 0 ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
+            const int temp = (m_layer_index <= 0 || by_object ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
                                                    other_layers_nozzle_temperature(m_config, extruder_id));
             gcode += m_writer.set_temperature(temp, false);
         }
@@ -16788,8 +16832,8 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
     float new_retract_length_toolchange = m_config.retract_length_toolchange.get_at(extruder_id);
     int   new_filament_temp             = this->filament_in_first_layer_phase(extruder_id) ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
                                                                    other_layers_nozzle_temperature(m_config, extruder_id);
-    // BBS: if print_z == 0 use first layer temperature
-    if (abs(print_z) < EPSILON)
+    // BBS: if print_z == 0 use first layer temperature. So does the change to the next object (by_object).
+    if (abs(print_z) < EPSILON || by_object)
         new_filament_temp = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id);
 
     // Orca #15144: with wait_for_temp_on_wipe_tower the blocking M109 is deferred to the wipe tower, so
@@ -17047,7 +17091,7 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
 
     // Set the temperature if the wipe tower didn't (not needed for non-single extruder MM)
     if (m_config.single_extruder_multi_material && !this->prime_tower_takes_changes()) {
-        int temp = (m_layer_index <= 0 ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
+        int temp = (m_layer_index <= 0 || by_object ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
                                          other_layers_nozzle_temperature(m_config, extruder_id));
 
         gcode += m_writer.set_temperature(temp, false);
@@ -17075,7 +17119,7 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
     // already raised before the tool change and the blocking wait belongs to the wipe tower generator,
     // so there is nothing left to restore here.
     if (m_ooze_prevention.enable && !defer_temp_wait)
-        gcode += m_ooze_prevention.post_toolchange(*this, toolchange_gcode_parsed, priming);
+        gcode += m_ooze_prevention.post_toolchange(*this, toolchange_gcode_parsed, priming, by_object);
 
     gcode += this->set_filament_pressure_advance(extruder_id, false);
     // Orca: tool changer or IDEX's firmware may change Z position, so we set it to unknown/undefined

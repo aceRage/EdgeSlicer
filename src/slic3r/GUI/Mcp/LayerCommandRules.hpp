@@ -17,7 +17,7 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 struct LayerMenu
 {
     bool enabled             = false; // false for G-code opened on its own: the slider has no menu then
-    bool by_object           = false; // printed object by object: every "Add" item is grey
+    bool by_object           = false; // several copies printed object by object: every "Add" item is grey
     bool has_template        = false; // the printer has a template_custom_gcode; without one the item is not there
     bool can_change_filament = false; // grey when the plate prints with several filaments, or object by object
     int  filaments           = 0;     // "Change Filament" is there with two or more

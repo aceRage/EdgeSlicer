@@ -4201,6 +4201,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             return skirt_error;
         if (!rod_warning.string.empty())
             add_warning(rod_warning);
+        if (std::string notice = this->by_object_custom_gcodes_notice(); !notice.empty())
+            warn(std::move(notice), "print_sequence");
         // A single object printed by object can still build a tower: test it against the object (warning only).
         if (StringObjectException tower_warning = by_object_tower_clearance_warning(*this); !tower_warning.string.empty())
             add_warning(tower_warning);
@@ -7777,9 +7779,9 @@ void Print::group_print_by_object()
     }
 }
 
-// The chain GCode::_do_export prints a by-object plate with: the first copy that prints anything starts from
-// ToolOrdering(object, -1); every later copy is chained from the last filament of the block before it, and keeps the
-// previous ordering when it is a copy of the same object that starts with that filament. Built after the grouping
+// The chain GCode::_do_export prints a by-object plate with: the first copy that prints anything prints with
+// ToolOrdering(object, -1), whose first filament the start G-code loads; every later copy is chained from the last
+// filament of the block before it, and keeps the previous ordering when it is a copy of the same object that starts with that filament. Built after the grouping
 // (and its filament_map write), as the export built it. The export reads these orderings (by_object_tool_ordering).
 void Print::plan_print_by_object()
 {
@@ -7832,16 +7834,15 @@ void Print::plan_print_by_object()
 
     unsigned int       final_extruder = plan.orderings[size_t(current)].tool_ordering.last_extruder();
     const PrintObject *prev_object    = instances[idx]->print_object;
-    // The filament the start G-code loads: the first copy's ToolOrdering(object, -1) starts with it. The export chains
-    // even the first block from that ordering's last filament (as above) but makes no tool change before it, so the
-    // first block starts with this one loaded, whatever its own ordering starts with.
+    // The filament the start G-code loads: the first copy's ToolOrdering(object, -1) starts with it.
     const unsigned int start_extruder = plan.orderings[size_t(current)].tool_ordering.first_extruder();
     for (; idx < instances.size(); ++idx) {
         const PrintObject &object = *instances[idx]->print_object;
         ByObjectBlock      block;
         block.instance             = instances[idx];
         block.nozzle_status_before = status;
-        if (&object != prev_object || plan.orderings[size_t(current)].tool_ordering.first_extruder() != final_extruder) {
+        if (!plan.blocks.empty() &&
+            (&object != prev_object || plan.orderings[size_t(current)].tool_ordering.first_extruder() != final_extruder)) {
             block.rebuilt      = true;
             block.chained_from = final_extruder;
             current            = ordering_index(object, final_extruder);
@@ -9611,6 +9612,26 @@ size_t Print::printed_copies_count() const
     for (const PrintObject *object : m_objects)
         count += object->instances().size();
     return count;
+}
+
+bool Print::custom_gcodes_at_height_apply() const
+{
+    return m_config.print_sequence != PrintSequence::ByObject || this->printed_copies_count() == 1;
+}
+
+std::string Print::by_object_custom_gcodes_notice() const
+{
+    if (this->custom_gcodes_at_height_apply())
+        return {};
+    const CustomGCode::Info custom_gcodes = m_model.get_curr_plate_custom_gcodes();
+    // By layer, a filament change at a height only counts where the objects print with one filament.
+    const bool filament_changes = custom_gcodes.mode != CustomGCode::MultiExtruder && this->object_extruders().size() == 1;
+    if (std::none_of(custom_gcodes.gcodes.begin(), custom_gcodes.gcodes.end(), [filament_changes](const CustomGCode::Item &item) {
+            return item.type != CustomGCode::ToolChange || filament_changes;
+        }))
+        return {};
+    return L("Printing several objects or copies by object: the pauses, filament changes and custom G-code set at a height are "
+             "left out. Print by layer to use them.");
 }
 
 bool Print::object_towers_requested() const

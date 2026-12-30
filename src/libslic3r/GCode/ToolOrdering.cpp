@@ -500,6 +500,22 @@ static double calc_min_layer_height(const PrintConfig &config)
     return tower_min_layer_height(config);
 }
 
+// The filament changes at a height set in the preview (Model::plates_custom_gcodes): from each Z on, the filament that
+// prints the objects. Only on a plate whose objects print with one filament, on a printer with more than one.
+static std::vector<std::pair<double, unsigned int>> plate_filament_switches(const Print &print)
+{
+    const size_t num_physical = print.config().filament_diameter.size();
+    // BBS: replace model custom gcode with current plate custom gcode
+    const CustomGCode::Info custom_gcodes = print.model().get_curr_plate_custom_gcodes();
+    if (num_physical > 1 && print.object_extruders().size() == 1 && // the current Print's configuration is CustomGCode::MultiAsSingle
+        ! print.print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror never change the tool
+        custom_gcodes.mode == CustomGCode::MultiAsSingle && print.custom_gcodes_at_height_apply())
+        // Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
+        // There may be custom per-layer tool changes available at the model.
+        return custom_tool_changes(custom_gcodes, print.mixed_filament_manager().total_filaments(num_physical));
+    return {};
+}
+
 // For the use case when each object is printed separately
 // (print->config().print_sequence == PrintSequence::ByObject is true).
 ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extruder, bool prime_multi_material)
@@ -530,8 +546,9 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
     }
     double max_layer_height = calc_max_layer_height(object.print()->config(), object.config().layer_height);
 
-    // Collect extruders reuqired to print the layers.
-    this->collect_extruders(object, std::vector<std::pair<double, unsigned int>>());
+    // Collect extruders reuqired to print the layers. The only copy on the plate changes filament at a height as it does
+    // by layer.
+    this->collect_extruders(object, plate_filament_switches(*object.print()));
 
     // BBS
     // Reorder the extruders to minimize tool switches.
@@ -870,19 +887,7 @@ void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool p
 
 	// Use the extruder switches from Model::custom_gcode_per_print_z to override the extruder to print the object.
 	// Do it only if all the objects were configured to be printed with a single extruder.
-	std::vector<std::pair<double, unsigned int>> per_layer_extruder_switches;
-
-    // BBS
-	if (auto num_physical = unsigned(print.config().filament_diameter.size());
-		num_physical > 1 && print.object_extruders().size() == 1 && // the current Print's configuration is CustomGCode::MultiAsSingle
-		! print.print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror never change the tool
-        //BBS: replace model custom gcode with current plate custom gcode
-        print.model().get_curr_plate_custom_gcodes().mode == CustomGCode::MultiAsSingle) {
-		// Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
-		// There may be custom per-layer tool changes available at the model.
-        const size_t num_filaments = (m_mixed_mgr == nullptr) ? num_physical : m_mixed_mgr->total_filaments(num_physical);
-        per_layer_extruder_switches = custom_tool_changes(print.model().get_curr_plate_custom_gcodes(), num_filaments);
-	}
+	const std::vector<std::pair<double, unsigned int>> per_layer_extruder_switches = plate_filament_switches(print);
 
     // Collect extruders reuqired to print the layers.
     // The shared tool pass plans by what each object really prints: the filaments its collect_extruders() call adds.
@@ -3509,8 +3514,8 @@ void ToolOrdering::mark_skirt_layers(const PrintConfig &config, coordf_t max_lay
 static CustomGCode::Info custom_gcode_per_print_z;
 void ToolOrdering::assign_custom_gcodes(const Print &print)
 {
-	// Only valid for non-sequential print.
-	assert(print.config().print_sequence == PrintSequence::ByLayer);
+	// Not for several copies printed one after the other.
+	assert(print.custom_gcodes_at_height_apply());
 
     custom_gcode_per_print_z = print.model().get_curr_plate_custom_gcodes();
 	if (custom_gcode_per_print_z.gcodes.empty())
