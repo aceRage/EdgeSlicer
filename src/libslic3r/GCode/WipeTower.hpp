@@ -479,7 +479,7 @@ public:
     const Polygon &get_first_layer_wall() const { return m_first_layer_wall; }
     // Extruded outer walls (and brim loops) per print_z, in the tower frame (rib wall only).
     const std::map<float, Polylines> &get_outer_wall() const { return m_outer_wall; }
-    // The same for a wall without ribs, without its brim. The conflict checker reads it; the object brim does not.
+    // The same for a wall without ribs. The conflict checker reads it; the object brim does not.
     const std::map<float, Polylines> &get_plain_wall() const { return m_plain_wall; }
     // The outermost line on the bed, in the tower frame: the last brim loop, or the wall without a brim, of the lowest
     // layer that is printed. What the object brims keep to.
@@ -1287,6 +1287,9 @@ private:
 // Bambu Studio 2.9.1: how far the side scrape takes the nozzle outside the tower wall (wall gap + scrape length),
 // 0 with the scrape off. The tower collision checks grow the tower by it.
 double prime_tower_side_scrape_margin(const PrintConfig &config);
+// How far (mm) an object's supports and raft reach past its outline on the bed, from the settings alone: what a prime tower
+// beside it keeps clear of before anything is sliced. support_expansion: of normal supports, 0 for tree supports.
+double object_support_reach(bool supports, bool raft, double support_expansion, double raft_expansion, double first_layer_expansion);
 
 // Bambu Studio 2.9.1 apply_wipe_tower_tail_slowdown(): the last tail_volume mm3 (<= 0: all) of a tower visit's G-code at
 // speed_factor of its feedrate, splitting the move the tail starts in. Exposed for the tests.
