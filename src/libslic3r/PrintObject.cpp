@@ -1179,6 +1179,7 @@ void PrintObject::detect_overhangs_for_lift()
                 }
             });
 
+        this->warn_no_top_layers();
         this->set_done(posDetectOverhangsForLift);
     }
 }
@@ -2701,6 +2702,9 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
         if (m_config.curved_tops_enabled.value)
             invalidated |= this->invalidate_step(m_curved_tops_clipped ? posPerimeters : posContouring);
     }
+    // The line about the "No top layers" paint is counted from the infill and the supports.
+    if ((step == posSlice || step == posPerimeters || step == posPrepareInfill || step == posSupportMaterial) && m_model_object->is_open_top_painted())
+        invalidated |= Inherited::invalidate_step(posDetectOverhangsForLift);
 
     // Wipe tower depends on the ordering of extruders, which in turn depends on everything.
     // It also decides about what the flush_into_infill / wipe_into_object / flush_into_support features will do,
@@ -3013,6 +3017,9 @@ size_t PrintObject::spiral_vase_bottom_layers(const PrintRegionConfig &region_co
 
 void PrintObject::detect_surfaces_type()
 {
+    // Filled again below, by all the regions.
+    for (Layer *layer : m_layers)
+        layer->open_tops_made.clear();
     BOOST_LOG_TRIVIAL(info) << "Detecting solid surfaces..." << log_memory_info();
 
     // Interface shells: the intersecting parts are treated as self standing objects supporting each other.
@@ -3431,6 +3438,13 @@ void PrintObject::detect_surfaces_type()
                         ExPolygons new_top = diff_ex(union_ex(T, grown), to_expolygons(bottom));
                         top.clear();
                         surfaces_append(top, std::move(new_top), stTop);
+                    }
+
+                    // "No top layers" paint: no top surface there, so nothing that is made for one.
+                    if (! layer->open_tops.empty() && ! top.empty()) {
+                        ExPolygons kept = layer->without_open_tops(union_ex(to_expolygons(top)), float(layerm->flow(frTopSolidInfill).scaled_width()), offset);
+                        top.clear();
+                        surfaces_append(top, std::move(kept), stTop);
                     }
 
         #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
@@ -4016,6 +4030,7 @@ void PrintObject::discover_vertical_shells()
                             at_least_one_top_projected = true;
 	                        const DiscoverVerticalShellsCacheEntry &cache = cache_top_botom_regions[i];
                             // What ends below this layer in an open top is not missing here: it needs no shell.
+                            polygons_append(open_tops, to_polygons(m_layers[i - 1]->open_tops_made));
                             polygons_append(open_tops, cache_top_botom_regions[i - 1].open_tops);
                             combine_holes(open_tops.empty() ? cache.holes : union_(cache.holes, open_tops));
                             combine_shells(cache.top_surfaces);

@@ -170,6 +170,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Field.cpp
     GUI/FlowTableField.cpp
     GUI/FlowTableField.hpp
+    GUI/CalibPresetSave.cpp
+    GUI/CalibPresetSave.hpp
+    GUI/FirstLayerResultDialog.cpp
+    GUI/FirstLayerResultDialog.hpp
     GUI/MaxFlowResultDialog.cpp
     GUI/MaxFlowResultDialog.hpp
     GUI/Field.hpp
@@ -240,6 +244,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoFuzzySkin.hpp
     GUI/Gizmos/GLGizmoInset.cpp
     GUI/Gizmos/GLGizmoInset.hpp
+    GUI/Gizmos/GLGizmoNoTopLayers.cpp
+    GUI/Gizmos/GLGizmoNoTopLayers.hpp
     #GUI/Gizmos/GLGizmoHollow.cpp
     #GUI/Gizmos/GLGizmoHollow.hpp
     GUI/Gizmos/GLGizmoMeasure.cpp

@@ -557,6 +557,8 @@ public:
     bool                    is_fuzzy_skin_painted() const;
     // Checks if any model part of the object has a painted inset (PaintedInset.hpp).
     bool                    is_inset_painted() const;
+    // Checks if any model part of the object has a top painted to print without a shell (NoTopLayers.hpp).
+    bool                    is_open_top_painted() const;
     // This object may have a varying layer height by painting or by a table.
     // Even if true is returned, the layer height profile may be "flat" with no difference to default layering.
     bool                    has_custom_layering() const
@@ -1065,6 +1067,10 @@ public:
     // the same reason: the instance ids in the G-code stay what they were.
     FacetsAnnotation    inset_facets { SecondaryId{} };
 
+    // EdgeSlicer, no top layers (NoTopLayers.hpp): the level tops that print without a top shell, their infill in sight. State 1
+    // only; the id is a secondary one as above.
+    FacetsAnnotation    open_top_facets { SecondaryId{} };
+
     // One independent paint mask per texture-displacement layer slot (see texture_displacement_layers
     // below). Unlike the other facets fields above, a triangle may be painted (ENFORCER) in more
     // than one of these simultaneously -- that overlap is what makes the layers "blend".
@@ -1308,6 +1314,7 @@ public:
         this->mmu_segmentation_facets.set_new_unique_id();
         this->fuzzy_skin_facets.set_new_unique_id();
         this->inset_facets.set_new_unique_secondary_id();
+        this->open_top_facets.set_new_unique_secondary_id();
         for (int i = 0; i < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++i)
             this->texture_displacement_facet(i).set_new_unique_secondary_id();
     }
@@ -1319,10 +1326,11 @@ public:
     bool is_mm_painted_everywhere() const;
     bool is_fuzzy_skin_painted() const { return !this->fuzzy_skin_facets.empty(); }
     bool is_inset_painted() const { return !this->inset_facets.empty(); }
+    bool is_open_top_painted() const { return !this->open_top_facets.empty(); }
     bool is_texture_displacement_painted() const { return !this->texture_displacement_facets_all_empty(); }
     bool is_any_painted() const {
         return is_fdm_support_painted() || is_seam_painted() || is_mm_painted() || is_fuzzy_skin_painted() || is_inset_painted() ||
-               is_texture_displacement_painted();
+               is_open_top_painted() || is_texture_displacement_painted();
     }
     
     // Orca: Implement prusa's filament shrink compensation approach
@@ -1378,6 +1386,7 @@ private:
         assert(this->mmu_segmentation_facets.id().valid());
         assert(this->fuzzy_skin_facets.id().valid());
         assert(this->inset_facets.id().valid());
+        assert(this->open_top_facets.id().valid());
         assert(this->texture_displacement_facets_ids_valid());
         assert(this->id() != this->config.id());
         assert(this->id() != this->supported_facets.id());
@@ -1385,6 +1394,7 @@ private:
         assert(this->id() != this->mmu_segmentation_facets.id());
         assert(this->id() != this->fuzzy_skin_facets.id());
         assert(this->id() != this->inset_facets.id());
+        assert(this->id() != this->open_top_facets.id());
         if (mesh.facets_count() > 1)
             calculate_convex_hull();
     }
@@ -1397,6 +1407,7 @@ private:
         assert(this->mmu_segmentation_facets.id().valid());
         assert(this->fuzzy_skin_facets.id().valid());
         assert(this->inset_facets.id().valid());
+        assert(this->open_top_facets.id().valid());
         assert(this->texture_displacement_facets_ids_valid());
         assert(this->id() != this->config.id());
         assert(this->id() != this->supported_facets.id());
@@ -1404,6 +1415,7 @@ private:
         assert(this->id() != this->mmu_segmentation_facets.id());
         assert(this->id() != this->fuzzy_skin_facets.id());
         assert(this->id() != this->inset_facets.id());
+        assert(this->id() != this->open_top_facets.id());
     }
     ModelVolume(ModelObject *object, TriangleMesh &&mesh, TriangleMesh &&convex_hull, ModelVolumeType type = ModelVolumeType::MODEL_PART) :
 		m_mesh(new TriangleMesh(std::move(mesh))), m_convex_hull(new TriangleMesh(std::move(convex_hull))), m_type(type), object(object) {
@@ -1414,6 +1426,7 @@ private:
         assert(this->mmu_segmentation_facets.id().valid());
         assert(this->fuzzy_skin_facets.id().valid());
         assert(this->inset_facets.id().valid());
+        assert(this->open_top_facets.id().valid());
         assert(this->texture_displacement_facets_ids_valid());
         assert(this->id() != this->config.id());
         assert(this->id() != this->supported_facets.id());
@@ -1421,6 +1434,7 @@ private:
         assert(this->id() != this->mmu_segmentation_facets.id());
         assert(this->id() != this->fuzzy_skin_facets.id());
         assert(this->id() != this->inset_facets.id());
+        assert(this->id() != this->open_top_facets.id());
 	}
 
     // Copying an existing volume, therefore this volume will get a copy of the ID assigned.
@@ -1429,7 +1443,7 @@ private:
         name(other.name), source(other.source), m_mesh(other.m_mesh), m_convex_hull(other.m_convex_hull),
         config(other.config), m_type(other.m_type), object(object), m_transformation(other.m_transformation),
         supported_facets(other.supported_facets), seam_facets(other.seam_facets), mmu_segmentation_facets(other.mmu_segmentation_facets),
-        fuzzy_skin_facets(other.fuzzy_skin_facets), inset_facets(other.inset_facets),
+        fuzzy_skin_facets(other.fuzzy_skin_facets), inset_facets(other.inset_facets), open_top_facets(other.open_top_facets),
         texture_displacement_facets_0(other.texture_displacement_facets_0), texture_displacement_facets_1(other.texture_displacement_facets_1),
         texture_displacement_facets_2(other.texture_displacement_facets_2), texture_displacement_facets_3(other.texture_displacement_facets_3),
         texture_displacement_facets_4(other.texture_displacement_facets_4), texture_displacement_facets_5(other.texture_displacement_facets_5),
@@ -1447,6 +1461,7 @@ private:
         assert(this->mmu_segmentation_facets.id().valid());
         assert(this->fuzzy_skin_facets.id().valid());
         assert(this->inset_facets.id().valid());
+        assert(this->open_top_facets.id().valid());
         assert(this->id() != this->config.id());
         assert(this->id() != this->supported_facets.id());
         assert(this->id() != this->seam_facets.id());
@@ -1458,6 +1473,7 @@ private:
         assert(this->mmu_segmentation_facets.id() == other.mmu_segmentation_facets.id());
         assert(this->fuzzy_skin_facets.id() == other.fuzzy_skin_facets.id());
         assert(this->inset_facets.id() == other.inset_facets.id());
+        assert(this->open_top_facets.id() == other.open_top_facets.id());
         this->set_material_id(other.material_id());
     }
     // Providing a new mesh, therefore this volume will get a new unique ID assigned.
@@ -1476,12 +1492,14 @@ private:
         assert(this->mmu_segmentation_facets.id().valid());
         assert(this->fuzzy_skin_facets.id().valid());
         assert(this->inset_facets.id().valid());
+        assert(this->open_top_facets.id().valid());
         assert(this->id() != this->config.id());
         assert(this->id() != this->supported_facets.id());
         assert(this->id() != this->seam_facets.id());
         assert(this->id() != this->mmu_segmentation_facets.id());
         assert(this->id() != this->fuzzy_skin_facets.id());
         assert(this->id() != this->inset_facets.id());
+        assert(this->id() != this->open_top_facets.id());
 		assert(this->id() != other.id());
         assert(this->config.id() == other.config.id());
         this->set_material_id(other.material_id());
@@ -1495,12 +1513,14 @@ private:
         assert(this->mmu_segmentation_facets.id() != other.mmu_segmentation_facets.id());
         assert(this->fuzzy_skin_facets.id() != other.fuzzy_skin_facets.id());
         assert(this->inset_facets.id() != other.inset_facets.id());
+        assert(this->open_top_facets.id() != other.open_top_facets.id());
         assert(this->id() != this->config.id());
         assert(this->supported_facets.empty());
         assert(this->seam_facets.empty());
         assert(this->mmu_segmentation_facets.empty());
         assert(this->fuzzy_skin_facets.empty());
         assert(this->inset_facets.empty());
+        assert(this->open_top_facets.empty());
         assert(this->texture_displacement_facets_all_empty());
         assert(this->texture_displacement_layers.empty());
     }
@@ -1510,7 +1530,7 @@ private:
 	friend class cereal::access;
 	friend class UndoRedo::StackImpl;
 	// Used for deserialization, therefore no IDs are allocated.
-	ModelVolume() : ObjectBase(-1), config(-1), supported_facets(-1), seam_facets(-1), mmu_segmentation_facets(-1), fuzzy_skin_facets(-1), inset_facets(-1),
+	ModelVolume() : ObjectBase(-1), config(-1), supported_facets(-1), seam_facets(-1), mmu_segmentation_facets(-1), fuzzy_skin_facets(-1), inset_facets(-1), open_top_facets(-1),
 		texture_displacement_facets_0(-1), texture_displacement_facets_1(-1), texture_displacement_facets_2(-1), texture_displacement_facets_3(-1),
 		texture_displacement_facets_4(-1), texture_displacement_facets_5(-1), texture_displacement_facets_6(-1), texture_displacement_facets_7(-1),
 		object(nullptr) {
@@ -1521,6 +1541,7 @@ private:
         assert(this->mmu_segmentation_facets.id().invalid());
         assert(this->fuzzy_skin_facets.id().invalid());
         assert(this->inset_facets.id().invalid());
+        assert(this->open_top_facets.id().invalid());
         assert(this->texture_displacement_facets_ids_invalid());
 	}
 	template<class Archive> void load(Archive &ar) {
@@ -1544,6 +1565,9 @@ private:
         t = inset_facets.timestamp();
         cereal::load_by_value(ar, inset_facets);
         mesh_changed |= t != inset_facets.timestamp();
+        t = open_top_facets.timestamp();
+        cereal::load_by_value(ar, open_top_facets);
+        mesh_changed |= t != open_top_facets.timestamp();
         for (int i = 0; i < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++i) {
             FacetsAnnotation &f  = texture_displacement_facet(i);
             Timestamp         tf = f.timestamp();
@@ -1587,6 +1611,7 @@ private:
         cereal::save_by_value(ar, mmu_segmentation_facets);
         cereal::save_by_value(ar, fuzzy_skin_facets);
         cereal::save_by_value(ar, inset_facets);
+        cereal::save_by_value(ar, open_top_facets);
         for (int i = 0; i < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++i)
             cereal::save_by_value(ar, texture_displacement_facet(i));
         ar(texture_displacement_layers, texture_displacement_options, texture_uv);
@@ -2147,6 +2172,8 @@ public:
     bool          is_fuzzy_skin_painted() const;
     // Checks if any of the objects has a painted inset (PaintedInset.hpp).
     bool          is_inset_painted() const;
+    // Checks if any of the objects has a top painted to print without a shell (NoTopLayers.hpp).
+    bool          is_open_top_painted() const;
 
     std::unique_ptr<CalibPressureAdvancePattern> calib_pa_pattern;
 
@@ -2229,6 +2256,9 @@ extern bool model_fuzzy_skin_data_changed(const ModelObject &mo, const ModelObje
 // Test whether the now ModelObject has newer painted inset data than the old one.
 // The function assumes that volumes list is synchronized.
 extern bool model_inset_data_changed(const ModelObject &mo, const ModelObject &mo_new);
+
+// Test whether the now ModelObject has newer open top paint than the old one.
+extern bool model_open_top_data_changed(const ModelObject &mo, const ModelObject &mo_new);
 
 bool model_brim_points_data_changed(const ModelObject& mo, const ModelObject& mo_new);
 
