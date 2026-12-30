@@ -258,7 +258,10 @@ public:
         SlicingObjectFilamentOverrides,
         // Painted insets (PaintedInset.hpp): painted areas left out or limited, and features switched off, one line per object.
         // Raised in posEstimateCurledExtrusions, after the check of the whole plate; appended, own id.
-        SlicingPaintedInsets
+        SlicingPaintedInsets,
+        // First layer calibration: its squares are on the plate, but the test is no longer active, so their Z offsets are
+        // not applied. Raised during export_gcode; appended, own id.
+        SlicingFirstLayerTestInactive
     };
 
     typedef size_t TimeStamp;
