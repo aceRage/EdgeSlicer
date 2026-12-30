@@ -6,11 +6,14 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "gcode_tool_walk.hpp"
 #include "test_data.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace Slic3r;
 using namespace Slic3r::Test;
@@ -124,6 +127,64 @@ TEST_CASE("A tool's process sets the walls, infill and top shells of what that t
     CHECK(count_in_tool(gcode, 0, "Inner wall") == count_in_tool(plain, 0, "Inner wall"));
     // The per-filament region values are internal: never in the config block.
     CHECK(gcode.find("; nozzle_region_values") == std::string::npos);
+}
+
+// Vase mode sets one wall, no infill and no top shell for the plate; the second tool's process put its own back.
+TEST_CASE("Vase mode prints a spiral with a tool that has its own process", "[NozzleToolProcess][GCode][SpiralVase]")
+{
+    DynamicPrintConfig plate = two_tool_config();
+    plate.set_deserialize_strict({ { "spiral_mode", "1" }, { "use_relative_e_distances", "1" }, { "layer_change_gcode", "G92 E0" },
+                                   { "bottom_shell_layers", "3" }, { "skirt_loops", "0" } });
+    DynamicPrintConfig second;
+    second.set_key_value("wall_loops", new ConfigOptionInt(4));
+    second.set_key_value("alternate_extra_wall", new ConfigOptionBool(true));
+    second.set_key_value("sparse_infill_density", new ConfigOptionPercent(40));
+    second.set_key_value("top_shell_layers", new ConfigOptionInt(6));
+    second.set_key_value("bottom_shell_layers", new ConfigOptionInt(5));
+    DynamicPrintConfig filled = plate;
+    REQUIRE(fill_nozzle_process_slots(filled, { nullptr, &second }));
+
+    const auto slice = [](const DynamicPrintConfig &config, int bottom_layers) {
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->name        = "cube.stl";
+        object->add_volume(mesh(TestMesh::cube_20x20x20));
+        object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+        object->ensure_on_bed();
+        object->config.set("extruder", 2);
+        Print print;
+        print.apply(model, config);
+        std::vector<StringObjectException> warnings;
+        CHECK(print.validate(&warnings).string == "");
+        for (const StringObjectException &warning : warnings) // the object has no settings of its own to blame
+            CHECK(warning.string.find("Spiral vase mode needs") == std::string::npos);
+        print.set_status_silent();
+        const PrintRegionConfig &region = print.objects().front()->all_regions().front().get().config();
+        CHECK(region.wall_loops.value == 1);
+        CHECK_FALSE(region.alternate_extra_wall.value);
+        CHECK(region.sparse_infill_density.value == 0);
+        CHECK(region.top_shell_layers.value == 0);
+        CHECK(region.bottom_shell_layers.value == bottom_layers); // the tool's other settings stay
+        return walk_tools(Test::gcode(print), 2);
+    };
+    const auto walls = [](const std::vector<ToolWalkExtrusion> &walk) {
+        CHECK(std::all_of(walk.begin(), walk.end(), [](const ToolWalkExtrusion &e) { return e.tool == 1; }));
+        CHECK(std::none_of(walk.begin(), walk.end(), [](const ToolWalkExtrusion &e) { return e.role == "Sparse infill" || e.role == "Inner wall"; }));
+        // Above the bottom the nozzle rises along the wall: every move ends at a height of its own.
+        std::vector<double> heights;
+        double              filament = 0.;
+        for (const ToolWalkExtrusion &e : walk)
+            if (e.travels && e.e > 0. && e.z > 5. && e.z < 15.) {
+                heights.push_back(e.z);
+                filament += e.e;
+            }
+        REQUIRE(heights.size() > 100);
+        CHECK(std::is_sorted(heights.begin(), heights.end()));
+        CHECK(std::unique(heights.begin(), heights.end()) - heights.begin() > 100);
+        return filament;
+    };
+    const double own = walls(slice(filled, 5)), same = walls(slice(plate, 3));
+    CHECK_THAT(own, Catch::Matchers::WithinRel(same, 0.01));
 }
 
 TEST_CASE("A tool's process with the plate's region settings slices exactly as without it", "[NozzleToolProcess][GCode][Identity]")

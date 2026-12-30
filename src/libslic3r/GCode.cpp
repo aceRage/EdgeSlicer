@@ -8996,14 +8996,15 @@ const ExtrusionEntityCollection& GCode::brim_within_reach(const Print &print,
     const int nozzle = nozzle_of_filament(print, extruder_id, m_layer_index);
     if (m_nozzle_reach.reaches(nozzle, brim))
         return brim;
-    const Polygons &reach = m_nozzle_reach.area(nozzle);
+    const Polygons    &reach  = m_nozzle_reach.area(nozzle);
+    const PrintObject *object = objects.empty() ? nullptr : print.get_object(objects.front());
+    const Flow         flow   = object != nullptr ? print.brim_flow(*object) : print.brim_flow();
     if (!area.empty())
-        cut = makeBrimInfillFromPlateCoordinates(intersection_ex(area, reach), print, {});
+        cut = makeBrimInfillFromPlateCoordinates(intersection_ex(area, reach), print, {}, flow);
     else {
-        const Flow flow = print.brim_flow();
         for (const Polyline &line : brim.as_polylines())
             extrusion_entities_append_paths(cut.entities, cut_line_to_area(line, reach, float(flow.scaled_spacing())), erBrim,
-                                            flow.mm3_per_mm(), float(flow.width()), float(print.skirt_first_layer_height()));
+                                            flow.mm3_per_mm(), float(flow.width()), flow.height());
     }
     for (const ObjectID &object : objects)
         if (std::find(m_cut_brim_objects.begin(), m_cut_brim_objects.end(), object) == m_cut_brim_objects.end())
@@ -9044,7 +9045,13 @@ void GCode::warn_cut_to_reach(Print &print) const
 std::string GCode::generate_object_brim(const Print &print, const PrintObject &object, size_t instance_id, bool first_layer, bool shared_brims,
                                         unsigned int extruder_id)
 {
-    if (!first_layer)
+    if (const LayerRegion *slab = print.slab_brim_region(object); slab != nullptr) {
+        // Mixed first slab, printing by object: the brim goes down on the slab's top layer, with the slab's nozzle.
+        if (m_layer != slab->layer() ||
+            std::abs(nozzle_diameter_for_filament(print.config(), extruder_id + 1) -
+                     nozzle_diameter_for_filament(print.config(), slab->extruder(frExternalPerimeter))) > EPSILON)
+            return {};
+    } else if (!first_layer)
         return {};
     // Orca #17655: a chosen brim filament prints the brim only in its own pass (see process_layer()); other
     // passes leave it pending. Combine brims only merges brims of the same choice, so a shared brim agrees.
