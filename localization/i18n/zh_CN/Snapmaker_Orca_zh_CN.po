@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -7161,6 +7161,9 @@ msgstr "移除手绘绒毛表面"
 msgid "Remove painted insets"
 msgstr "移除绘制的下沉"
 
+msgid "Remove No top layers paint"
+msgstr "移除无顶部层绘制"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "删除的连接件属于切割对象的一部分"
 
@@ -11967,14 +11970,91 @@ msgstr "添加一次“校准 > 最大体积流量”打印的结果，对应其
 msgid "Speed at %1% mm line"
 msgstr "%1% mm处的速度"
 
+msgid "create new preset failed."
+msgstr "创建新预设失败"
+
+msgid "Save first layer result"
+msgstr "保存首层测试结果"
+
+msgid "Test"
+msgstr "测试"
+
+msgid "Best square"
+msgstr "最佳方块"
+
+msgid "Z offset"
+msgstr "Z偏移"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"先选行：线条已闭合、没有透光缝隙、表面不粗糙也没有犁痕的最低一行。再在这一行"
+"中选表面平整、没有凸棱或沟槽的流量。如果两个方块看起来一样，把它们揭下来，选"
+"择仍然粘得牢的、较高且流量较小的那个。"
+
+msgid "Stock preset, save as"
+msgstr "系统预设，另存为"
+
+msgid "Printer"
+msgstr "打印机"
+
+msgid "Save the Z offset to"
+msgstr "Z偏移保存到"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr "耗材丝：仅影响使用此耗材丝的打印。打印机：影响这台打印机的所有打印。"
+
+msgid "Bottom surface flow ratio"
+msgstr "底部表面流量比例"
+
+msgid "Undo"
+msgstr "撤销"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"还没有可保存的首层测试。请先通过“校准 > 首层 > 开始测试”开始测试并打印。"
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% 已不存在。"
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%：%2%，无变化"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%：%2%（当前为 %3%）"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr "注意：此测试之后，%1% 的值也从 %2% 变为 %3%。两个Z偏移会叠加。"
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "已保存到 %1%"
+
+msgid "Your presets already print like this square."
+msgstr "您的预设已经与此方块的打印效果相同。"
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "无法保存 %1%。"
+
 msgid "Save max flowrate result"
 msgstr "保存最大流量测试结果"
 
 msgid "High flow"
 msgstr "高流量"
-
-msgid "Test"
-msgstr "测试"
 
 msgid "Save to filament"
 msgstr "保存到耗材丝"
@@ -12003,12 +12083,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "安全余量"
-
-msgid "Stock preset, save as"
-msgstr "系统预设，另存为"
-
-msgid "Undo"
-msgstr "撤销"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -12057,13 +12131,6 @@ msgstr ""
 #, boost-format
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr "%1% 已有 %2% mm层高的行：%3%。是否替换为 %4%？"
-
-msgid "create new preset failed."
-msgstr "创建新预设失败"
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "无法保存 %1%。"
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -12539,9 +12606,6 @@ msgstr "颜色更换"
 msgctxt "Noun"
 msgid "Print"
 msgstr "打印"
-
-msgid "Printer"
-msgstr "打印机"
 
 msgid "Total estimation"
 msgstr "总预估"
@@ -13229,6 +13293,21 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "手机中枢未启动。请稍后重试。"
+
+msgid "Start test"
+msgstr "开始测试"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr "在一个盘上打印不同Z偏移和流量的方块"
+
+msgid "Save result"
+msgstr "保存结果"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "保存最佳方块的Z偏移和流量"
+
+msgid "First layer"
+msgstr "首层"
 
 msgid "Start a new window"
 msgstr "打开新窗口"
@@ -14741,6 +14820,9 @@ msgstr "手绘绒毛表面"
 
 msgid "Painted insets"
 msgstr "绘制的下沉"
+
+msgid "No top layers"
+msgstr "无顶部层"
 
 msgid "Color Pattern"
 msgstr "颜色图案"
@@ -16395,6 +16477,14 @@ msgstr "未提供校准加速度。使用默认加速度值 "
 msgid "No speeds provided for calibration. Use default optimal speed "
 msgstr "未提供校准速度。使用默认最佳速度 "
 
+msgid "First layer test"
+msgstr "首层测试"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr "该测试不适合新项目的设置。请重新开始，查看现在允许的范围。"
+
 msgid "Import SLA archive"
 msgstr "导入 SLA 存档"
 
@@ -16588,6 +16678,9 @@ msgstr "绘制的下沉不包含在此文件中。请先应用，然后重新导
 
 msgid "Apply Inset"
 msgstr "应用下沉"
+
+msgid "No top layers paint is not part of this file."
+msgstr "无顶部层绘制不包含在此文件中。"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "为Bambu Studio导出项目失败。"
@@ -19805,13 +19898,17 @@ msgstr "其他层速度"
 msgid "Overhang speed"
 msgstr "悬垂速度"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"不同悬垂程度的打印速度。悬垂程度使用相对于线宽的百分表示。速度为0代表这个悬垂"
-"程度范围内不降速，直接使用墙的速度"
 
 msgid "Set speed for external and internal bridges"
 msgstr "设置外部和内部桥接的速度"
@@ -22685,6 +22782,56 @@ msgstr "Skirt在左喷嘴可达范围边缘处缩短。"
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "Skirt在右喷嘴可达范围边缘处缩短。"
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "首层测试无法使用混合耗材丝打印。"
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"首层测试已失效：所有方块将以相同高度打印。要打印不同的Z偏移，请重新开始测试。"
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr "首层测试无法逐件打印。请将打印顺序设为逐层。"
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "首层测试无法在旋转花瓶模式下打印。"
+
+msgid "Start the first layer test again."
+msgstr "请重新开始首层测试。"
+
+msgid "The first layer height changed."
+msgstr "首层层高已更改。"
+
+msgid "The first layer test cannot print on a raft."
+msgstr "首层测试无法打印在筏层上。"
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "首层测试中有一个方块的高度不是一层。"
+
+msgid "The first layer test must print with one filament."
+msgstr "首层测试必须使用一种耗材丝打印。"
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "首层测试中有一个方块没有Z偏移。"
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"首层测试中有一个方块的Z偏移为 %1% mm。在当前设置下，允许范围为 %2% 到 %3% "
+"mm。"
+
+msgid "The number strips of the first layer test must print first."
+msgstr "首层测试的数字条必须最先打印。"
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr "首层测试的各行必须按从最高到最低的顺序打印。"
+
 msgid "Honeycomb"
 msgstr "蜂窝"
 
@@ -24647,9 +24794,6 @@ msgstr ""
 "\n"
 "实际使用的顶面流量为此值乘以耗材丝流量比例，以及（如已设置）对象的流量比例。"
 
-msgid "Bottom surface flow ratio"
-msgstr "底部表面流量比例"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -24972,46 +25116,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"启用此选项可在墙可能向上翘曲的区域降低打印速度。例如，在打印诸如Benchy船头这"
-"类尖角处的悬垂时，会施加额外的减速，从而减少在多层中逐渐累积的翘曲。\n"
-"\n"
-"通常建议开启此选项，除非您的打印机冷却足够强劲，或打印速度足够慢，以至于不会"
-"发生墙翘曲。\n"
-"如果以较高的外墙速度打印，此参数在减速时可能会引入墙面瑕疵，因为打印速度的差"
-"异可能过大，导致挤出机无法跟上所需的流量变化。\n"
-"这些瑕疵的根本原因很可能是压力提前（PA）调校略有偏差，尤其是在搭配较长的PA平"
-"滑时间时。\n"
-"\n"
-"启用此选项时的建议：\n"
-"1. 将压力提前的平滑时间降低到0.015 - 0.02，使挤出机能够快速响应速度变化。\n"
-"2. 提高最低打印速度，以限制减速的幅度并减小快慢段之间的差异。\n"
-"3. 如果仍出现瑕疵，启用平滑挤出率（ERS）以进一步平滑流量过渡。\n"
-"\n"
-"注意：启用此选项后，悬垂墙会被当作悬垂处理，这意味着即使悬垂墙是桥接的一部"
-"分，也会应用悬垂速度。例如，当墙100%悬垂、下方没有墙支撑时，将应用100%悬垂速"
-"度。"
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "mm/s 或 %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "外部"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"外部可见桥接挤出的速度。\n"
-"\n"
-"此外，如果禁用翘曲周长减速或启用经典悬垂模式，它将是支撑少于13%的悬垂墙的打印"
-"速度，无论它们是桥接还是悬垂的一部分。"
 
 msgid "Internal"
 msgstr "内部"
@@ -25052,34 +25246,31 @@ msgstr ""
 "\n"
 "启用后，使用此耗材丝的悬垂降速开关、悬垂速度和桥接速度，而不是工艺中的设置。"
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
-msgstr "悬垂量为线宽10%到25%的墙的速度。0表示使用墙速度。"
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
+msgstr ""
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
-msgstr "悬垂量为线宽25%到50%的墙的速度。0表示使用墙速度。"
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr "悬垂量为线宽50%到75%的墙的速度。0表示使用墙速度。"
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr "悬垂量为线宽75%到100%的墙的速度。0表示使用墙速度。"
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
+msgstr ""
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"与下层重叠为0的100%悬垂墙的速度。0表示此处使用桥接速度（启用“翘边降速”时使用"
-"75%-100%的速度）。"
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -32392,9 +32583,6 @@ msgstr "奇偶"
 msgid "Close holes"
 msgstr "闭孔"
 
-msgid "Z offset"
-msgstr "Z偏移"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -37972,9 +38160,6 @@ msgstr "Wiki指南：体积速度校准"
 msgid "Already printed?"
 msgstr "已经打印了？"
 
-msgid "Save result"
-msgstr "保存结果"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -38364,6 +38549,105 @@ msgid ""
 "The two-band ironing flow test does not fit on the bed in Y. Use a printer "
 "with a deeper bed."
 msgstr "双带熨烫流量测试在Y方向超出热床。请使用热床进深更大的打印机。"
+
+msgid "Lowest"
+msgstr "最低"
+
+msgid "Highest"
+msgstr "最高"
+
+msgid "Step size"
+msgstr "步长"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr "每个值对应一行方块。值越低，打印时越贴近盘面。"
+
+msgid "First layer flow"
+msgstr "首层流量"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"每个值对应一列方块：即底部表面流量比例。它改变填充方块的线条，不改变方块外圈"
+"的墙。"
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "流量已调回：此测试的范围为 %1% 到 %2%。"
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr "Z偏移已设为 %1% mm：再低的话，流量为 %2% 时挤入间隙的材料会过多。"
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Z偏移已设为 %1% mm：计入您已有的Z偏移后，喷嘴与盘面的距离必须至少为 %2% mm。"
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr "Z偏移已设为 %1% mm：此测试最多比现在低 %2% mm。"
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr "Z偏移已设为 %1% mm：此测试最多比现在低首层层高的 %2%%%。"
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr "Z偏移已设为 %1% mm，这是此测试的最高值。"
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr "无法测试：按您的Z偏移，首层已在 %1% mm 处打印。"
+
+msgid "Enter a number in every field."
+msgstr "请在每个栏位中输入数字。"
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr "最低值不能大于最高值，步长至少为 0.01。"
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr "每项最多 %1% 个值。请增大步长或缩小范围。"
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "方块在盘上放不下。请减少值的数量。"
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "首层 %1% mm，%2%%3% mm/s（来自您的设置）"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr "%1% 个方块，%2% x %3% mm，约 %4% 分钟，%5% g（不含加热和起始G-code）"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr "此处允许的最低Z偏移：%1% mm。0 表示打印机现在的打印高度。"
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr "您的打印机和耗材丝合计已有 %1% mm 的Z偏移。测试值会在此基础上叠加。"
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr "打印机的起始G-code在某些打印板上也会偏移Z。测试值也会在此基础上叠加。"
 
 msgid "Choose a slot for the selected color"
 msgstr "为所选颜色选择一个槽位"
@@ -42887,6 +43171,51 @@ msgstr ""
 "请将耗材丝映射设为手动：在耗材丝菜单中选择喷嘴（打印喷嘴：左或右），然后重新"
 "切片。"
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "旋转花瓶：不使用无顶部层绘制。"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% 处未生效（%2%）"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% 处不是水平顶面"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% 处位于凹槽内"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% 处打印为实心（%2%）"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% 处太小"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% 处位于其他实心层内"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "无顶部层：%1%。"
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"支撑立在没有顶部层的区域上（%1% 处）。请在那里屏蔽支撑，否则底部会比较粗糙。"
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -42961,6 +43290,9 @@ msgstr "接缝"
 
 msgid "fuzzy skin"
 msgstr "绒毛表面"
+
+msgid "no top layers"
+msgstr "无顶部层"
 
 msgid "There is no painted inset to apply."
 msgstr "没有可应用的绘制下沉。"
@@ -52871,6 +53203,43 @@ msgstr "退出下沉"
 msgid "Inset editing"
 msgstr "下沉编辑"
 
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"无顶部层：绘制一个之后会被遮盖的顶面。该面保持敞开，只打印填充，不打印顶部表"
+"面。"
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "只有水平的顶面会敞开打印。"
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "斜面、侧面和底面上的绘制会被忽略。"
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"斜面、侧面和底面上的绘制会被忽略。\n"
+"宽度约 6 mm 以内的小区域仍会打印成实心，因为周围的实心填充会延伸进来。"
+
+msgid "Erase No top layers paint"
+msgstr "擦除无顶部层绘制"
+
+msgid "Paint No top layers"
+msgstr "绘制无顶部层"
+
+msgid "Entering No top layers"
+msgstr "进入无顶部层"
+
+msgid "Leaving No top layers"
+msgstr "退出无顶部层"
+
+msgid "No top layers editing"
+msgstr "无顶部层编辑"
+
 msgid "Entering Measure gizmo"
 msgstr "进入测量工具"
 
@@ -55905,6 +56274,107 @@ msgid ""
 msgstr ""
 "避免翘曲\n"
 "您知道吗？打印ABS等易翘曲材料时，适当提高热床温度可以降低翘曲的概率。"
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "不同悬垂程度的打印速度。悬垂程度使用相对于线宽的百分表示。速度为0代表这个"
+#~ "悬垂程度范围内不降速，直接使用墙的速度"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "启用此选项可在墙可能向上翘曲的区域降低打印速度。例如，在打印诸如Benchy船头"
+#~ "这类尖角处的悬垂时，会施加额外的减速，从而减少在多层中逐渐累积的翘曲。\n"
+#~ "\n"
+#~ "通常建议开启此选项，除非您的打印机冷却足够强劲，或打印速度足够慢，以至于不"
+#~ "会发生墙翘曲。\n"
+#~ "如果以较高的外墙速度打印，此参数在减速时可能会引入墙面瑕疵，因为打印速度的"
+#~ "差异可能过大，导致挤出机无法跟上所需的流量变化。\n"
+#~ "这些瑕疵的根本原因很可能是压力提前（PA）调校略有偏差，尤其是在搭配较长的PA"
+#~ "平滑时间时。\n"
+#~ "\n"
+#~ "启用此选项时的建议：\n"
+#~ "1. 将压力提前的平滑时间降低到0.015 - 0.02，使挤出机能够快速响应速度变"
+#~ "化。\n"
+#~ "2. 提高最低打印速度，以限制减速的幅度并减小快慢段之间的差异。\n"
+#~ "3. 如果仍出现瑕疵，启用平滑挤出率（ERS）以进一步平滑流量过渡。\n"
+#~ "\n"
+#~ "注意：启用此选项后，悬垂墙会被当作悬垂处理，这意味着即使悬垂墙是桥接的一部"
+#~ "分，也会应用悬垂速度。例如，当墙100%悬垂、下方没有墙支撑时，将应用100%悬垂"
+#~ "速度。"
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "外部可见桥接挤出的速度。\n"
+#~ "\n"
+#~ "此外，如果禁用翘曲周长减速或启用经典悬垂模式，它将是支撑少于13%的悬垂墙的"
+#~ "打印速度，无论它们是桥接还是悬垂的一部分。"
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr "悬垂量为线宽10%到25%的墙的速度。0表示使用墙速度。"
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr "悬垂量为线宽25%到50%的墙的速度。0表示使用墙速度。"
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr "悬垂量为线宽50%到75%的墙的速度。0表示使用墙速度。"
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr "悬垂量为线宽75%到100%的墙的速度。0表示使用墙速度。"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "与下层重叠为0的100%悬垂墙的速度。0表示此处使用桥接速度（启用“翘边降速”时使"
+#~ "用75%-100%的速度）。"
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

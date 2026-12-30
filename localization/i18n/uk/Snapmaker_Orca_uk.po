@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -7780,6 +7780,9 @@ msgstr "Вилучити намальовану шорстку поверхню"
 msgid "Remove painted insets"
 msgstr "Вилучити намальовані заглиблення"
 
+msgid "Remove No top layers paint"
+msgstr "Вилучити зафарбування «Без верхніх шарів»"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "Видалити конектор з об'єкта, який є частиною розрізу"
 
@@ -12917,14 +12920,97 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "Швидкість при лінії %1% мм"
 
+msgid "create new preset failed."
+msgstr "не вдалося створити новий пресет."
+
+msgid "Save first layer result"
+msgstr "Зберегти результат тесту першого шару"
+
+msgid "Test"
+msgstr "Тест"
+
+msgid "Best square"
+msgstr "Найкращий квадрат"
+
+msgid "Z offset"
+msgstr "Зміщення Z"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"Спочатку виберіть ряд: найнижчий, у якому лінії зімкнені, немає просвітів і "
+"поверхня не шорстка й не зорана. У цьому ряду виберіть потік, за якого "
+"поверхня рівна, без гребенів і борозенок. Якщо два квадрати схожі, відклейте "
+"їх і візьміть вищий, з меншим потоком, який ще добре тримався."
+
+msgid "Stock preset, save as"
+msgstr "Стандартний пресет, зберегти як"
+
+msgid "Printer"
+msgstr "Принтер"
+
+msgid "Save the Z offset to"
+msgstr "Зберегти зміщення Z у"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+"Філамент: змінюється лише друк цим філаментом. Принтер: змінюється весь друк "
+"на цьому принтері."
+
+msgid "Bottom surface flow ratio"
+msgstr "Коефіцієнт потоку нижньої поверхні"
+
+msgid "Undo"
+msgstr "Скасувати"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"Ще немає тесту першого шару, який можна зберегти. Спочатку запустіть його "
+"через «Калібрування > Перший шар > Почати тест» і надрукуйте."
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% більше немає."
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%: %2%, без змін"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%: %2% (зараз %3%)"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+"Увага: після цього тесту значення в %1% теж змінилося, з %2% на %3%. Обидва "
+"зміщення Z додаються."
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "Збережено в %1%"
+
+msgid "Your presets already print like this square."
+msgstr "Ваші пресети вже друкують так само, як цей квадрат."
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "Не вдалося зберегти %1%."
+
 msgid "Save max flowrate result"
 msgstr "Зберегти результат максимального потоку"
 
 msgid "High flow"
 msgstr "Високий потік"
-
-msgid "Test"
-msgstr "Тест"
 
 msgid "Save to filament"
 msgstr "Зберегти у філамент"
@@ -12956,12 +13042,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "Запас надійності"
-
-msgid "Stock preset, save as"
-msgstr "Стандартний пресет, зберегти як"
-
-msgid "Undo"
-msgstr "Скасувати"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -13020,13 +13100,6 @@ msgstr ""
 #, boost-format
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr "%1% вже має рядок для шарів %2% мм: %3%. Замінити його на %4%?"
-
-msgid "create new preset failed."
-msgstr "не вдалося створити новий пресет."
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "Не вдалося зберегти %1%."
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13510,9 +13583,6 @@ msgstr "Зміна кольору"
 msgctxt "Noun"
 msgid "Print"
 msgstr "Друк"
-
-msgid "Printer"
-msgstr "Принтер"
 
 msgid "Total estimation"
 msgstr "Загальна оцінка"
@@ -14222,6 +14292,22 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "Мобільний хаб не запустився. Будь ласка, спробуйте ще раз за мить."
+
+msgid "Start test"
+msgstr "Почати тест"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr ""
+"Надрукувати на одній пластині квадрати з різними зміщеннями Z і потоками"
+
+msgid "Save result"
+msgstr "Зберегти результат"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "Зберегти зміщення Z і потік найкращого квадрата"
+
+msgid "First layer"
+msgstr "Перший шар"
 
 msgid "Start a new window"
 msgstr "Почати нове вікно"
@@ -15858,6 +15944,9 @@ msgstr "Малювання шорсткої поверхні"
 
 msgid "Painted insets"
 msgstr "Намальовані заглиблення"
+
+msgid "No top layers"
+msgstr "Без верхніх шарів"
 
 msgid "Color Pattern"
 msgstr "Колірний шаблон"
@@ -17673,6 +17762,16 @@ msgstr ""
 "Для калібрування не задано швидкостей. Використовується типова оптимальна "
 "швидкість "
 
+msgid "First layer test"
+msgstr "Тест першого шару"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+"Тест не підходить до налаштувань нового проєкту. Запустіть його знову, щоб "
+"побачити, що дозволено зараз."
+
 msgid "Import SLA archive"
 msgstr "Імпорт SLА-архіву"
 
@@ -17886,6 +17985,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Застосувати заглиблення"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Зафарбування «Без верхніх шарів» не входить до цього файлу."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Не вдалося експортувати проєкт для Bambu Studio."
@@ -21421,14 +21523,17 @@ msgstr "Швидкість інших шарів"
 msgid "Overhang speed"
 msgstr "Швидкість нависань"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"Це швидкість для різних градусів нависання. Ступені нависання виражається у "
-"відсотках від ширини лінії. 0 швидкість означає відсутність уповільнення для "
-"діапазону ступенів нависання і використовується швидкість друку стінок"
 
 msgid "Set speed for external and internal bridges"
 msgstr "Встановіть швидкість для зовнішніх та внутрішніх мостів"
@@ -24569,6 +24674,59 @@ msgstr "Спідницю вкорочено на межі досяжності �
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "Спідницю вкорочено на межі досяжності правого сопла."
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "Тест першого шару не можна друкувати змішаним філаментом."
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"Тест першого шару більше не активний: усі квадрати друкуються на одній "
+"висоті. Запустіть тест знову, щоб надрукувати зміщення Z."
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+"Тест першого шару не можна друкувати за об’єктами. Установіть послідовність "
+"друку «Пошарово»."
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "Тест першого шару не можна друкувати в режимі спіральної вази."
+
+msgid "Start the first layer test again."
+msgstr "Запустіть тест першого шару знову."
+
+msgid "The first layer height changed."
+msgstr "Висота першого шару змінилася."
+
+msgid "The first layer test cannot print on a raft."
+msgstr "Тест першого шару не можна друкувати на підкладці."
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "Висота одного з квадратів тесту першого шару не дорівнює одному шару."
+
+msgid "The first layer test must print with one filament."
+msgstr "Тест першого шару потрібно друкувати одним філаментом."
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "Один із квадратів тесту першого шару не має зміщення Z."
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"Зміщення Z одного з квадратів тесту першого шару — %1% мм. З цими "
+"налаштуваннями воно може бути від %2% до %3% мм."
+
+msgid "The number strips of the first layer test must print first."
+msgstr "Смужки з числами тесту першого шару мають друкуватися першими."
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr "Ряди тесту першого шару мають друкуватися від найвищого до найнижчого."
+
 msgid "Honeycomb"
 msgstr "Медові стільники"
 
@@ -26810,9 +26968,6 @@ msgstr ""
 "цього значення на коефіцієнт подачі філаменту, а якщо встановлено, то й на "
 "коефіцієнт подачі для об'єкта."
 
-msgid "Bottom surface flow ratio"
-msgstr "Коефіцієнт потоку нижньої поверхні"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -27175,59 +27330,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"Увімкніть цю опцію, щоб уповільнювати друк у зонах, де периметри могли "
-"загнутися вгору. Наприклад, додаткове уповільнення застосовуватиметься під "
-"час друку нависань на гострих кутах, як-от ніс корпусу Benchy, зменшуючи "
-"загинання, що накопичується протягом кількох шарів.\n"
-"\n"
-"Загалом рекомендується тримати цю опцію увімкненою, якщо тільки охолодження "
-"вашого принтера не є достатньо потужним або швидкість друку достатньо "
-"низькою, щоб загинання периметрів не виникало. \n"
-"Під час друку з високою швидкістю зовнішнього периметра цей параметр може "
-"спричинити артефакти на стінках під час уповільнення через потенційно велику "
-"різницю швидкостей друку, коли екструдер не встигає за потрібною зміною "
-"потоку.\n"
-"Корінна причина цих артефактів — найімовірніше, дещо неточне налаштування "
-"PA, особливо в поєднанні з великим часом згладжування PA.\n"
-"\n"
-"Рекомендації при увімкненні цієї опції:\n"
-"1. Зменште час згладжування Pressure Advance до 0.015 - 0.02, щоб екструдер "
-"швидко реагував на зміни швидкості.\n"
-"2. Збільште мінімальні швидкості друку, щоб обмежити величину уповільнення "
-"та зменшити різницю між швидкими й повільними ділянками.\n"
-"3. Якщо артефакти все ще з'являються, увімкніть «Вирівнювання швидкості "
-"екструзії» (ERS), щоб додатково згладити переходи потоку.\n"
-"\n"
-"Примітка: коли цю опцію увімкнено, периметри нависань обробляються як "
-"нависання, тобто швидкість нависання застосовується навіть тоді, коли "
-"нависаючий периметр є частиною моста. Наприклад, коли периметри нависають на "
-"100% і під ними немає стінки-опори, буде застосовано швидкість нависання "
-"100%."
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "мм/с або %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "Зовнішні"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"Швидкість екструзії мостів, які видно ззовні.\n"
-"\n"
-"Крім того, якщо параметр 'Уповільнення для закручених периметрів' вимкнено "
-"або увімкнено 'Класичний режим нависань', ця швидкість буде "
-"використовуватися для друку стінок з нависанням, які підтримуються менш ніж "
-"на 13%, незалежно від того, чи є вони частиною мосту або звичайного "
-"нависання."
 
 msgid "Internal"
 msgstr "Внутрішні"
@@ -27273,43 +27465,31 @@ msgstr ""
 "сповільнення для нависань, швидкості нависань і швидкість мостів цього "
 "філаменту."
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"Швидкість для стінок, нависання яких становить від 10% до 25% ширини лінії. "
-"0 означає використовувати швидкість стінки."
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"Швидкість для стінок, нависання яких становить від 25% до 50% ширини лінії. "
-"0 означає використовувати швидкість стінки."
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Швидкість для стінок, нависання яких становить від 50% до 75% ширини лінії. "
-"0 означає використовувати швидкість стінки."
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Швидкість для стінок, нависання яких становить від 75% до 100% ширини лінії. "
-"0 означає використовувати швидкість стінки."
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"Швидкість стінки зі 100% нависанням, яка має 0 перекриття з нижнім шаром. 0 "
-"означає використовувати там швидкість мостів (швидкість 75%-100% при "
-"увімкненому «Уповільнення для нависаючих периметрів»)."
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -35662,9 +35842,6 @@ msgstr "Парний-непарний"
 msgid "Close holes"
 msgstr "Закрити отвори"
 
-msgid "Z offset"
-msgstr "Зміщення Z"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -41901,9 +42078,6 @@ msgstr "Посібник Wiki: калібрування об'ємної швид
 msgid "Already printed?"
 msgstr "Уже надрукували?"
 
-msgid "Save result"
-msgstr "Зберегти результат"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -42337,6 +42511,125 @@ msgid ""
 msgstr ""
 "Двосмуговий тест потоку розгладжування не вміщується на столі по Y. "
 "Використайте принтер із глибшим столом."
+
+msgid "Lowest"
+msgstr "Найменше"
+
+msgid "Highest"
+msgstr "Найбільше"
+
+msgid "Step size"
+msgstr "Крок"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+"Один ряд квадратів на кожне значення. Менше значення друкує ближче до "
+"пластини."
+
+msgid "First layer flow"
+msgstr "Потік першого шару"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"Один стовпець квадратів на кожне значення: це Коефіцієнт потоку нижньої "
+"поверхні. Він змінює лінії, що заповнюють квадрат, а не стінку навколо нього."
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "Потік повернуто в межі: цей тест охоплює від %1% до %2%."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+"Зміщення Z встановлено на %1% мм: нижче за потоку %2% у зазор потрапить "
+"забагато пластику."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Зміщення Z встановлено на %1% мм: сопло має залишатися щонайменше на %2% мм "
+"над пластиною з урахуванням ваших зміщень Z."
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+"Зміщення Z встановлено на %1% мм: тест опускається щонайбільше на %2% мм "
+"нижче, ніж зараз."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+"Зміщення Z встановлено на %1% мм: тест опускається щонайбільше на %2%%% "
+"висоти першого шару нижче, ніж зараз."
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr "Зміщення Z встановлено на %1% мм — це максимум для цього тесту."
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+"Тест неможливий: з вашими зміщеннями Z перший шар уже друкується на висоті "
+"%1% мм."
+
+msgid "Enter a number in every field."
+msgstr "Введіть число в кожне поле."
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr ""
+"Найменше значення не має перевищувати найбільше, а крок має бути щонайменше "
+"0.01."
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr "Не більше %1% значень для кожного. Збільште крок або звузьте діапазон."
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "Квадрати не вміщуються на пластині. Використайте менше значень."
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "Перший шар %1% мм, %2%%3% мм/с (з ваших налаштувань)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+"Квадратів: %1%, %2% x %3% мм, приблизно %4% хв і %5% г (без нагрівання та "
+"стартового G-code)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+"Найменше дозволене тут зміщення Z: %1% мм. 0 — так, як принтер друкує зараз."
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+"Принтер і філамент уже мають разом зміщення Z %1% мм. Тест додається до "
+"нього."
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr ""
+"Стартовий G-code принтера теж зсуває Z на деяких пластинах. Тест додається і "
+"до цього."
 
 msgid "Choose a slot for the selected color"
 msgstr "Виберіть слот для вибраного кольору"
@@ -47478,6 +47771,52 @@ msgstr ""
 "Задайте ручну карту філаментів: виберіть сопло в меню філаменту («Друкувати "
 "на»: «Ліво» чи «Право»), а потім наріжте знову."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Спіральна ваза: зафарбування «Без верхніх шарів» не використовується."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "не виконано: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "не на горизонтальній верхній грані: %1%"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "у заглибині: %1%"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "надруковано суцільним: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "замало: %1%"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "в інших суцільних шарах: %1%"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Без верхніх шарів: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"На ділянках без верхніх шарів стоять підтримки (%1%). Заблокуйте там "
+"підтримки, інакше основа вийде шорсткою."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47554,6 +47893,9 @@ msgstr "шов"
 
 msgid "fuzzy skin"
 msgstr "шорстка поверхня"
+
+msgid "no top layers"
+msgstr "без верхніх шарів"
 
 msgid "There is no painted inset to apply."
 msgstr "Немає намальованого заглиблення, яке можна застосувати."
@@ -58339,6 +58681,44 @@ msgstr "Вихід із «Заглиблення»"
 msgid "Inset editing"
 msgstr "Зміна заглиблення"
 
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Без верхніх шарів: зафарбуйте верхню грань, яка буде закрита. Вона "
+"друкується відкритою, як заповнення, без верхньої оболонки."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Відкритими друкуються лише горизонтальні верхні грані."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Зафарбування на похилих, бічних і нижніх гранях не враховується."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Зафарбування на похилих, бічних і нижніх гранях не враховується.\n"
+"Ділянки завширшки приблизно до 6 мм усе одно друкуються суцільними, бо в них "
+"заходить суцільне заповнення навколо."
+
+msgid "Erase No top layers paint"
+msgstr "Стерти зафарбування «Без верхніх шарів»"
+
+msgid "Paint No top layers"
+msgstr "Зафарбувати «Без верхніх шарів»"
+
+msgid "Entering No top layers"
+msgstr "Вхід у «Без верхніх шарів»"
+
+msgid "Leaving No top layers"
+msgstr "Вихід із «Без верхніх шарів»"
+
+msgid "No top layers editing"
+msgstr "Зміна «Без верхніх шарів»"
+
 msgid "Entering Measure gizmo"
 msgstr "Відкриття Gizmo вимірювання"
 
@@ -61612,6 +61992,130 @@ msgstr ""
 "Чи знаєте ви, що під час друку матеріалами, схильними до деформації, такими "
 "як ABS, відповідне підвищення температури нагрівального столу може зменшити "
 "ймовірність деформації?"
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "Це швидкість для різних градусів нависання. Ступені нависання виражається "
+#~ "у відсотках від ширини лінії. 0 швидкість означає відсутність "
+#~ "уповільнення для діапазону ступенів нависання і використовується "
+#~ "швидкість друку стінок"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "Увімкніть цю опцію, щоб уповільнювати друк у зонах, де периметри могли "
+#~ "загнутися вгору. Наприклад, додаткове уповільнення застосовуватиметься "
+#~ "під час друку нависань на гострих кутах, як-от ніс корпусу Benchy, "
+#~ "зменшуючи загинання, що накопичується протягом кількох шарів.\n"
+#~ "\n"
+#~ "Загалом рекомендується тримати цю опцію увімкненою, якщо тільки "
+#~ "охолодження вашого принтера не є достатньо потужним або швидкість друку "
+#~ "достатньо низькою, щоб загинання периметрів не виникало. \n"
+#~ "Під час друку з високою швидкістю зовнішнього периметра цей параметр може "
+#~ "спричинити артефакти на стінках під час уповільнення через потенційно "
+#~ "велику різницю швидкостей друку, коли екструдер не встигає за потрібною "
+#~ "зміною потоку.\n"
+#~ "Корінна причина цих артефактів — найімовірніше, дещо неточне налаштування "
+#~ "PA, особливо в поєднанні з великим часом згладжування PA.\n"
+#~ "\n"
+#~ "Рекомендації при увімкненні цієї опції:\n"
+#~ "1. Зменште час згладжування Pressure Advance до 0.015 - 0.02, щоб "
+#~ "екструдер швидко реагував на зміни швидкості.\n"
+#~ "2. Збільште мінімальні швидкості друку, щоб обмежити величину "
+#~ "уповільнення та зменшити різницю між швидкими й повільними ділянками.\n"
+#~ "3. Якщо артефакти все ще з'являються, увімкніть «Вирівнювання швидкості "
+#~ "екструзії» (ERS), щоб додатково згладити переходи потоку.\n"
+#~ "\n"
+#~ "Примітка: коли цю опцію увімкнено, периметри нависань обробляються як "
+#~ "нависання, тобто швидкість нависання застосовується навіть тоді, коли "
+#~ "нависаючий периметр є частиною моста. Наприклад, коли периметри нависають "
+#~ "на 100% і під ними немає стінки-опори, буде застосовано швидкість "
+#~ "нависання 100%."
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "Швидкість екструзії мостів, які видно ззовні.\n"
+#~ "\n"
+#~ "Крім того, якщо параметр 'Уповільнення для закручених периметрів' "
+#~ "вимкнено або увімкнено 'Класичний режим нависань', ця швидкість буде "
+#~ "використовуватися для друку стінок з нависанням, які підтримуються менш "
+#~ "ніж на 13%, незалежно від того, чи є вони частиною мосту або звичайного "
+#~ "нависання."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Швидкість для стінок, нависання яких становить від 10% до 25% ширини "
+#~ "лінії. 0 означає використовувати швидкість стінки."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Швидкість для стінок, нависання яких становить від 25% до 50% ширини "
+#~ "лінії. 0 означає використовувати швидкість стінки."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Швидкість для стінок, нависання яких становить від 50% до 75% ширини "
+#~ "лінії. 0 означає використовувати швидкість стінки."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Швидкість для стінок, нависання яких становить від 75% до 100% ширини "
+#~ "лінії. 0 означає використовувати швидкість стінки."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "Швидкість стінки зі 100% нависанням, яка має 0 перекриття з нижнім шаром. "
+#~ "0 означає використовувати там швидкість мостів (швидкість 75%-100% при "
+#~ "увімкненому «Уповільнення для нависаючих периметрів»)."
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

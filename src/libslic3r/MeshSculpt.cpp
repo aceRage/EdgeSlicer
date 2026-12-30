@@ -405,7 +405,7 @@ bool commit_sculpted_mesh(ModelVolume &mv, indexed_triangle_set &&its, bool ensu
 
     // Deliberately NOT going through Plater::clear_before_change_mesh(): the
     // facet indexing is unchanged, so supported_facets / seam_facets /
-    // mmu_segmentation_facets / fuzzy_skin_facets / inset_facets stay meaningful. set_mesh()
+    // mmu_segmentation_facets / fuzzy_skin_facets / inset_facets / open_top_facets stay meaningful. set_mesh()
     // itself only swaps the mesh pointer and never touches them.
     mv.set_mesh(std::move(its));
     mv.calculate_convex_hull();

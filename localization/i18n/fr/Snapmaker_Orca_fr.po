@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -7942,6 +7942,9 @@ msgstr "Retirer la surface irrégulière peinte"
 msgid "Remove painted insets"
 msgstr "Retirer les enfoncements peints"
 
+msgid "Remove No top layers paint"
+msgstr "Retirer la peinture Sans couches supérieures"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "Supprimer le connecteur de l'objet qui fait partie de la découpe"
 
@@ -13162,14 +13165,98 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "Vitesse pour une ligne de %1% mm"
 
+msgid "create new preset failed."
+msgstr "la création d’un nouveau préréglage a échoué."
+
+msgid "Save first layer result"
+msgstr "Enregistrer le résultat de la première couche"
+
+msgid "Test"
+msgstr "Tester"
+
+msgid "Best square"
+msgstr "Meilleur carré"
+
+msgid "Z offset"
+msgstr "Décalage Z"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"Choisissez d’abord la rangée : la plus basse dont les lignes sont jointives, "
+"sans espace qui laisse passer le jour et sans surface rugueuse ou labourée. "
+"Dans cette rangée, choisissez le débit qui donne une surface plane, sans "
+"crêtes ni sillons. Si deux carrés se ressemblent, décollez-les et prenez le "
+"plus haut, au débit le plus faible, qui tenait encore bien."
+
+msgid "Stock preset, save as"
+msgstr "Préréglage d’origine, enregistrer sous"
+
+msgid "Printer"
+msgstr "Imprimante"
+
+msgid "Save the Z offset to"
+msgstr "Enregistrer le décalage Z dans"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+"Filament : seules les impressions avec ce filament changent. Imprimante : "
+"toutes les impressions sur cette imprimante changent."
+
+msgid "Bottom surface flow ratio"
+msgstr "Ratio du débit des surfaces inférieures"
+
+msgid "Undo"
+msgstr "Annuler"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"Il n’y a pas encore de test de première couche à enregistrer. Lancez-en un "
+"avec Calibration > Première couche > Démarrer le test et imprimez-le d’abord."
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% n’existe plus."
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1% : %2%, aucun changement"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1% : %2% (actuellement %3%)"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+"Attention : %1% a aussi changé depuis ce test, de %2% à %3%. Les deux "
+"décalages Z s’additionnent."
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "Enregistré dans %1%"
+
+msgid "Your presets already print like this square."
+msgstr "Vos préréglages impriment déjà comme ce carré."
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "%1% n’a pas pu être enregistré."
+
 msgid "Save max flowrate result"
 msgstr "Enregistrer le résultat du débit maximal"
 
 msgid "High flow"
 msgstr "Haut débit"
-
-msgid "Test"
-msgstr "Tester"
 
 msgid "Save to filament"
 msgstr "Enregistrer dans le filament"
@@ -13203,12 +13290,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "Marge de sécurité"
-
-msgid "Stock preset, save as"
-msgstr "Préréglage d’origine, enregistrer sous"
-
-msgid "Undo"
-msgstr "Annuler"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -13267,13 +13348,6 @@ msgstr ""
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr ""
 "%1% a déjà une ligne pour des couches de %2% mm : %3%. La remplacer par %4% ?"
-
-msgid "create new preset failed."
-msgstr "la création d’un nouveau préréglage a échoué."
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "%1% n’a pas pu être enregistré."
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13760,9 +13834,6 @@ msgstr "Changement de couleur"
 msgctxt "Noun"
 msgid "Print"
 msgstr "Impression"
-
-msgid "Printer"
-msgstr "Imprimante"
 
 msgid "Total estimation"
 msgstr "Estimation totale"
@@ -14488,6 +14559,23 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "Le Hub mobile n’a pas démarré. Veuillez réessayer dans un instant."
+
+msgid "Start test"
+msgstr "Démarrer le test"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr ""
+"Imprimer sur une plaque des carrés avec des décalages Z et des débits "
+"différents"
+
+msgid "Save result"
+msgstr "Enregistrer le résultat"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "Enregistrer le décalage Z et le débit du meilleur carré"
+
+msgid "First layer"
+msgstr "Première couche"
 
 msgid "Start a new window"
 msgstr "Démarrer une nouvelle fenêtre"
@@ -16125,6 +16213,9 @@ msgstr "Surface irrégulière peinte"
 
 msgid "Painted insets"
 msgstr "Enfoncements peints"
+
+msgid "No top layers"
+msgstr "Sans couches supérieures"
 
 msgid "Color Pattern"
 msgstr "Motif de couleur"
@@ -17994,6 +18085,16 @@ msgstr ""
 "Aucune vitesse n’est fournie pour l’étalonnage. Utiliser la vitesse optimale "
 "par défaut "
 
+msgid "First layer test"
+msgstr "Test de première couche"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+"Le test ne convient pas aux réglages du nouveau projet. Relancez-le pour "
+"voir ce qui est autorisé maintenant."
+
 msgid "Import SLA archive"
 msgstr "Importer les archives SLA"
 
@@ -18213,6 +18314,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Appliquer l’enfoncement"
+
+msgid "No top layers paint is not part of this file."
+msgstr "La peinture Sans couches supérieures ne fait pas partie de ce fichier."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Échec de l’exportation du projet pour Bambu Studio."
@@ -21848,15 +21952,17 @@ msgstr "Autres couches"
 msgid "Overhang speed"
 msgstr "Vitesse de surplomb"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"Il s'agit de la vitesse pour différents degrés de surplomb. Les degrés de "
-"surplomb sont exprimés en pourcentage de la largeur de la ligne. 0 vitesse "
-"signifie qu'il n'y a pas de ralentissement pour la plage de degrés du "
-"surplomb et que la vitesse par défaut des périmètres est utilisée"
 
 msgid "Set speed for external and internal bridges"
 msgstr "Définir la vitesse pour les ponts externes et internes"
@@ -25059,6 +25165,65 @@ msgstr "Jupe raccourcie à la limite de portée de la buse gauche."
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "Jupe raccourcie à la limite de portée de la buse droite."
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr ""
+"Le test de première couche ne peut pas s’imprimer avec un filament mixte."
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"Le test de première couche n’est plus actif : tous ses carrés s’impriment à "
+"la même hauteur. Relancez le test pour imprimer les décalages Z."
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+"Le test de première couche ne peut pas s’imprimer par objet. Réglez la "
+"séquence d’impression sur Par couche."
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr ""
+"Le test de première couche ne peut pas s’imprimer en mode vase spirale."
+
+msgid "Start the first layer test again."
+msgstr "Relancez le test de première couche."
+
+msgid "The first layer height changed."
+msgstr "La hauteur de la première couche a changé."
+
+msgid "The first layer test cannot print on a raft."
+msgstr "Le test de première couche ne peut pas s’imprimer sur un radeau."
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "Un carré du test de première couche ne fait pas une couche de haut."
+
+msgid "The first layer test must print with one filament."
+msgstr "Le test de première couche doit s’imprimer avec un seul filament."
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "Un carré du test de première couche n’a pas de décalage Z."
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"Un carré du test de première couche a un décalage Z de %1% mm. Avec ces "
+"réglages, il peut aller de %2% à %3% mm."
+
+msgid "The number strips of the first layer test must print first."
+msgstr ""
+"Les bandes de numéros du test de première couche doivent s’imprimer en "
+"premier."
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr ""
+"Les rangées du test de première couche doivent s’imprimer de la plus haute à "
+"la plus basse."
+
 msgid "Honeycomb"
 msgstr "Nid d'abeille"
 
@@ -27398,9 +27563,6 @@ msgstr ""
 "cette valeur par le rapport de débit du filament et, s’il est défini, par le "
 "rapport de débit de l’objet."
 
-msgid "Bottom surface flow ratio"
-msgstr "Ratio du débit des surfaces inférieures"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -27777,60 +27939,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"Activez cette option pour ralentir l’impression dans les zones où les "
-"périmètres risquent de s’être recourbés vers le haut. Par exemple, un "
-"ralentissement supplémentaire est appliqué lors de l’impression de surplombs "
-"sur des angles vifs, comme l’avant de la coque du Benchy, réduisant le "
-"tuilage qui s’amplifie au fil des couches.\n"
-"\n"
-"Il est généralement recommandé de laisser cette option activée, sauf si le "
-"refroidissement de votre imprimante est assez puissant ou la vitesse "
-"d’impression assez lente pour que les périmètres ne se recourbent pas. \n"
-"En cas d’impression avec une vitesse de périmètre externe élevée, ce "
-"paramètre peut introduire des artefacts sur les parois lors du "
-"ralentissement, en raison de la variation potentiellement importante des "
-"vitesses d’impression empêchant l’extrudeur de suivre le changement de débit "
-"demandé.\n"
-"La cause profonde de ces artefacts est très probablement un réglage du PA "
-"légèrement décalé, surtout combiné à un temps de lissage du PA élevé.\n"
-"\n"
-"Recommandations lorsque cette option est activée :\n"
-"1. Réduisez le temps de lissage de l’avance de pression à 0,015 - 0,02 pour "
-"que l’extrudeur réagisse rapidement aux changements de vitesse.\n"
-"2. Augmentez les vitesses d’impression minimales pour limiter l’ampleur du "
-"ralentissement et réduire l’écart entre segments rapides et lents.\n"
-"3. Si des artefacts persistent, activez le lissage du taux d’extrusion (ERS) "
-"pour adoucir davantage les transitions de débit.\n"
-"\n"
-"Remarque : lorsque cette option est activée, les périmètres en surplomb sont "
-"traités comme des surplombs : la vitesse de surplomb s’applique même si le "
-"périmètre en surplomb fait partie d’un pont. Par exemple, lorsque les "
-"périmètres sont à 100% en surplomb, sans paroi pour les soutenir par en "
-"dessous, la vitesse de surplomb à 100% est appliquée."
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "mm/s ou %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "Externe"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"Vitesse des extrusions de pont visible de l’extérieur.\n"
-"\n"
-"En outre, si la fonction Ralentir pour les périmètres courbés est désactivée "
-"ou si le mode Surplomb classique est activé, il s’agira de la vitesse "
-"d’impression des parois en surplomb dont l’appui est inférieur à 13 %, "
-"qu’elles fassent partie d’un pont ou d’un surplomb."
 
 msgid "Internal"
 msgstr "Interne"
@@ -27877,43 +28075,31 @@ msgstr ""
 "surplomb, les vitesses de surplomb et la vitesse de pont de ce filament sont "
 "utilisées à la place de celles du traitement."
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"Vitesse des parois dont le surplomb est compris entre 10% et 25% de la "
-"largeur de ligne. 0 signifie utiliser la vitesse des parois."
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"Vitesse des parois dont le surplomb est compris entre 25% et 50% de la "
-"largeur de ligne. 0 signifie utiliser la vitesse des parois."
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Vitesse des parois dont le surplomb est compris entre 50% et 75% de la "
-"largeur de ligne. 0 signifie utiliser la vitesse des parois."
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Vitesse des parois dont le surplomb est compris entre 75% et 100% de la "
-"largeur de ligne. 0 signifie utiliser la vitesse des parois."
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"Vitesse d’une paroi à 100% en surplomb, sans aucun recouvrement avec la "
-"couche inférieure. 0 signifie utiliser la vitesse de pont à cet endroit (la "
-"vitesse 75%-100% avec « Ralentir lors des périmètres courbés »)."
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -36565,9 +36751,6 @@ msgstr "Pair-impair"
 msgid "Close holes"
 msgstr "Combler les trous"
 
-msgid "Z offset"
-msgstr "Décalage Z"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -43019,9 +43202,6 @@ msgstr "Guide Wiki : calibration de la vitesse volumétrique"
 msgid "Already printed?"
 msgstr "Déjà imprimé ?"
 
-msgid "Save result"
-msgstr "Enregistrer le résultat"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -43461,6 +43641,129 @@ msgid ""
 msgstr ""
 "Le test de débit de lissage à deux bandes ne tient pas sur le plateau en Y. "
 "Utilisez une imprimante avec un plateau plus profond."
+
+msgid "Lowest"
+msgstr "Minimum"
+
+msgid "Highest"
+msgstr "Maximum"
+
+msgid "Step size"
+msgstr "Incrément"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+"Une rangée de carrés par valeur. Une valeur plus basse imprime plus près de "
+"la plaque."
+
+msgid "First layer flow"
+msgstr "Débit de la première couche"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"Une colonne de carrés par valeur : le Ratio du débit des surfaces "
+"inférieures. Il change les lignes qui remplissent un carré, pas la paroi qui "
+"l’entoure."
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "Le débit a été ramené dans les limites : ce test va de %1% à %2%."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+"Décalage Z réglé sur %1% mm : plus bas, un débit de %2% pousserait trop de "
+"plastique dans l’espace."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Décalage Z réglé sur %1% mm : la buse doit rester à au moins %2% mm au-"
+"dessus de la plaque, vos décalages Z compris."
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+"Décalage Z réglé sur %1% mm : le test descend d’au plus %2% mm par rapport à "
+"maintenant."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+"Décalage Z réglé sur %1% mm : le test descend d’au plus %2% %% de la hauteur "
+"de la première couche par rapport à maintenant."
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr "Décalage Z réglé sur %1% mm, la valeur la plus haute de ce test."
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+"Test impossible : avec vos décalages Z, la première couche s’imprime déjà à "
+"%1% mm."
+
+msgid "Enter a number in every field."
+msgstr "Saisissez un nombre dans chaque champ."
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr ""
+"Le minimum ne doit pas dépasser le maximum, et l’incrément doit être d’au "
+"moins 0.01."
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr ""
+"Au plus %1% valeurs pour chacun. Utilisez un incrément plus grand ou une "
+"plage plus petite."
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "Les carrés ne tiennent pas sur la plaque. Utilisez moins de valeurs."
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "Première couche %1% mm, %2%%3% mm/s (d’après vos réglages)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+"%1% carrés, %2% x %3% mm, environ %4% min et %5% g (sans la chauffe ni le G-"
+"code de démarrage)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+"Décalage Z le plus bas autorisé ici : %1% mm. 0 correspond à l’impression "
+"actuelle."
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+"Votre imprimante et votre filament ont déjà ensemble un décalage Z de %1% "
+"mm. Le test s’y ajoute."
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr ""
+"Le G-code de démarrage de l’imprimante décale aussi Z sur certaines plaques. "
+"Le test s’y ajoute également."
 
 msgid "Choose a slot for the selected color"
 msgstr "Choisissez un emplacement pour la couleur sélectionnée"
@@ -48708,6 +49011,53 @@ msgstr ""
 "Passez l’association des filaments en manuel : choisissez la buse dans le "
 "menu du filament (Imprimer sur : Gauche ou Droite), puis découpez à nouveau."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr ""
+"Vase spirale : la peinture Sans couches supérieures n’est pas utilisée."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% non réalisé(s) (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% hors d’une face supérieure horizontale"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% dans une cavité"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% imprimé(s) en plein (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% de taille trop petite"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% dans d’autres couches solides"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Sans couches supérieures : %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Des supports reposent sur des zones sans couches supérieures (%1%). Bloquez-"
+"y les supports ou attendez-vous à une base rugueuse."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -48784,6 +49134,9 @@ msgstr "couture"
 
 msgid "fuzzy skin"
 msgstr "surface irrégulière"
+
+msgid "no top layers"
+msgstr "sans couches supérieures"
 
 msgid "There is no painted inset to apply."
 msgstr "Il n’y a aucun enfoncement peint à appliquer."
@@ -59846,6 +60199,45 @@ msgstr "Fermeture d’Enfoncement"
 msgid "Inset editing"
 msgstr "Modification de l’enfoncement"
 
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Sans couches supérieures : peignez une face supérieure qui sera recouverte. "
+"Elle s’imprime ouverte, en remplissage, sans peau supérieure."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Seules les faces supérieures horizontales s’impriment ouvertes."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr ""
+"La peinture sur les pentes, les côtés et les faces inférieures est ignorée."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"La peinture sur les pentes, les côtés et les faces inférieures est ignorée.\n"
+"Les zones jusqu’à environ 6 mm de large s’impriment quand même pleines, car "
+"le remplissage solide autour s’y étend."
+
+msgid "Erase No top layers paint"
+msgstr "Effacer la peinture Sans couches supérieures"
+
+msgid "Paint No top layers"
+msgstr "Peindre Sans couches supérieures"
+
+msgid "Entering No top layers"
+msgstr "Ouverture de Sans couches supérieures"
+
+msgid "Leaving No top layers"
+msgstr "Fermeture de Sans couches supérieures"
+
+msgid "No top layers editing"
+msgstr "Modification de Sans couches supérieures"
+
 msgid "Entering Measure gizmo"
 msgstr "Ouverture de l’outil Mesurer"
 
@@ -63275,6 +63667,132 @@ msgstr ""
 "Saviez-vous que lors de l’impression de matériaux susceptibles de se "
 "déformer, tels que l’ABS, une augmentation appropriée de la température du "
 "plateau chauffant peut réduire la probabilité de gauchissement ?"
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "Il s'agit de la vitesse pour différents degrés de surplomb. Les degrés de "
+#~ "surplomb sont exprimés en pourcentage de la largeur de la ligne. 0 "
+#~ "vitesse signifie qu'il n'y a pas de ralentissement pour la plage de "
+#~ "degrés du surplomb et que la vitesse par défaut des périmètres est "
+#~ "utilisée"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "Activez cette option pour ralentir l’impression dans les zones où les "
+#~ "périmètres risquent de s’être recourbés vers le haut. Par exemple, un "
+#~ "ralentissement supplémentaire est appliqué lors de l’impression de "
+#~ "surplombs sur des angles vifs, comme l’avant de la coque du Benchy, "
+#~ "réduisant le tuilage qui s’amplifie au fil des couches.\n"
+#~ "\n"
+#~ "Il est généralement recommandé de laisser cette option activée, sauf si "
+#~ "le refroidissement de votre imprimante est assez puissant ou la vitesse "
+#~ "d’impression assez lente pour que les périmètres ne se recourbent pas. \n"
+#~ "En cas d’impression avec une vitesse de périmètre externe élevée, ce "
+#~ "paramètre peut introduire des artefacts sur les parois lors du "
+#~ "ralentissement, en raison de la variation potentiellement importante des "
+#~ "vitesses d’impression empêchant l’extrudeur de suivre le changement de "
+#~ "débit demandé.\n"
+#~ "La cause profonde de ces artefacts est très probablement un réglage du PA "
+#~ "légèrement décalé, surtout combiné à un temps de lissage du PA élevé.\n"
+#~ "\n"
+#~ "Recommandations lorsque cette option est activée :\n"
+#~ "1. Réduisez le temps de lissage de l’avance de pression à 0,015 - 0,02 "
+#~ "pour que l’extrudeur réagisse rapidement aux changements de vitesse.\n"
+#~ "2. Augmentez les vitesses d’impression minimales pour limiter l’ampleur "
+#~ "du ralentissement et réduire l’écart entre segments rapides et lents.\n"
+#~ "3. Si des artefacts persistent, activez le lissage du taux d’extrusion "
+#~ "(ERS) pour adoucir davantage les transitions de débit.\n"
+#~ "\n"
+#~ "Remarque : lorsque cette option est activée, les périmètres en surplomb "
+#~ "sont traités comme des surplombs : la vitesse de surplomb s’applique même "
+#~ "si le périmètre en surplomb fait partie d’un pont. Par exemple, lorsque "
+#~ "les périmètres sont à 100% en surplomb, sans paroi pour les soutenir par "
+#~ "en dessous, la vitesse de surplomb à 100% est appliquée."
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "Vitesse des extrusions de pont visible de l’extérieur.\n"
+#~ "\n"
+#~ "En outre, si la fonction Ralentir pour les périmètres courbés est "
+#~ "désactivée ou si le mode Surplomb classique est activé, il s’agira de la "
+#~ "vitesse d’impression des parois en surplomb dont l’appui est inférieur à "
+#~ "13 %, qu’elles fassent partie d’un pont ou d’un surplomb."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Vitesse des parois dont le surplomb est compris entre 10% et 25% de la "
+#~ "largeur de ligne. 0 signifie utiliser la vitesse des parois."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Vitesse des parois dont le surplomb est compris entre 25% et 50% de la "
+#~ "largeur de ligne. 0 signifie utiliser la vitesse des parois."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Vitesse des parois dont le surplomb est compris entre 50% et 75% de la "
+#~ "largeur de ligne. 0 signifie utiliser la vitesse des parois."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Vitesse des parois dont le surplomb est compris entre 75% et 100% de la "
+#~ "largeur de ligne. 0 signifie utiliser la vitesse des parois."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "Vitesse d’une paroi à 100% en surplomb, sans aucun recouvrement avec la "
+#~ "couche inférieure. 0 signifie utiliser la vitesse de pont à cet endroit "
+#~ "(la vitesse 75%-100% avec « Ralentir lors des périmètres courbés »)."
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

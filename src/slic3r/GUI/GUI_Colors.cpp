@@ -90,6 +90,7 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     }};
     def.ranges       = libvgcode::DEFAULT_RANGES_COLORS;
     def.inset_slots  = {{ def.enforcer, rgba("#F07A00"), rgba("#2A5FE0"), rgba("#683000") }};
+    def.open_top     = rgba("#6A2C91"); // for all the sets
 
     // DEUTAN: Green weakness
     /////////////////////////////////////////////////////////

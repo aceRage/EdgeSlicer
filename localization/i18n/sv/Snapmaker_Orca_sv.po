@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -7692,6 +7692,9 @@ msgstr "Ta bort målad ojämn yta"
 msgid "Remove painted insets"
 msgstr "Ta bort målade försänkningar"
 
+msgid "Remove No top layers paint"
+msgstr "Ta bort målningen Utan topplager"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "Ta bort kopplingen från objekt som är en del av snittet"
 
@@ -12795,14 +12798,97 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "Hastighet vid %1% mm linje"
 
+msgid "create new preset failed."
+msgstr "skapande av ny inställning misslyckades."
+
+msgid "Save first layer result"
+msgstr "Spara resultatet för första lagret"
+
+msgid "Test"
+msgstr "Test"
+
+msgid "Best square"
+msgstr "Bästa kvadraten"
+
+msgid "Z offset"
+msgstr "Z-förskjutning"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"Välj först raden: den lägsta där linjerna är slutna, utan glipor som det "
+"syns igenom och utan grov eller uppplöjd yta. Välj i den raden det flöde som "
+"ger en plan yta, utan åsar eller spår. Om två kvadrater ser lika ut, dra "
+"loss dem och ta den högre med lägre flöde som ändå satt bra."
+
+msgid "Stock preset, save as"
+msgstr "Standardförinställning, spara som"
+
+msgid "Printer"
+msgstr "Skrivare"
+
+msgid "Save the Z offset to"
+msgstr "Spara Z-förskjutningen i"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+"Filament: bara utskrifter med detta filament ändras. Skrivare: alla "
+"utskrifter på denna skrivare ändras."
+
+msgid "Bottom surface flow ratio"
+msgstr "Flödesförhållande för bottenytan"
+
+msgid "Undo"
+msgstr "Ångra"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"Det finns inget test av första lagret att spara ännu. Starta ett med "
+"Kalibrering > Första lagret > Starta test och skriv ut det först."
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% finns inte längre."
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%: %2%, ingen ändring"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%: %2% (nu är det %3%)"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+"Obs! %1% har också ändrats sedan detta test, från %2% till %3%. De två Z-"
+"förskjutningarna läggs ihop."
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "Sparat i %1%"
+
+msgid "Your presets already print like this square."
+msgstr "Dina förinställningar skriver redan ut som den här kvadraten."
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "%1% kunde inte sparas."
+
 msgid "Save max flowrate result"
 msgstr "Spara resultatet för max flödeshastighet"
 
 msgid "High flow"
 msgstr "Högt flöde"
-
-msgid "Test"
-msgstr "Test"
 
 msgid "Save to filament"
 msgstr "Spara i filamentet"
@@ -12834,12 +12920,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "Säkerhetsmarginal"
-
-msgid "Stock preset, save as"
-msgstr "Standardförinställning, spara som"
-
-msgid "Undo"
-msgstr "Ångra"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -12895,13 +12975,6 @@ msgstr ""
 #, boost-format
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr "%1% har redan en rad för lager på %2% mm: %3%. Ersätta den med %4%?"
-
-msgid "create new preset failed."
-msgstr "skapande av ny inställning misslyckades."
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "%1% kunde inte sparas."
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13385,9 +13458,6 @@ msgstr "Färg byte"
 msgctxt "Noun"
 msgid "Print"
 msgstr "Skriv ut"
-
-msgid "Printer"
-msgstr "Skrivare"
 
 msgid "Total estimation"
 msgstr "Total uppskattning"
@@ -14099,6 +14169,21 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "Mobilhubben startade inte. Försök igen om en stund."
+
+msgid "Start test"
+msgstr "Starta test"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr "Skriv ut kvadrater med olika Z-förskjutningar och flöden på en platta"
+
+msgid "Save result"
+msgstr "Spara resultat"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "Spara Z-förskjutningen och flödet för den bästa kvadraten"
+
+msgid "First layer"
+msgstr "Första lagret"
 
 msgid "Start a new window"
 msgstr "Starta ett nytt fönster"
@@ -15689,6 +15774,9 @@ msgstr "Måla ojämn yta"
 
 msgid "Painted insets"
 msgstr "Målade försänkningar"
+
+msgid "No top layers"
+msgstr "Utan topplager"
 
 msgid "Color Pattern"
 msgstr "Färgmönster"
@@ -17517,6 +17605,16 @@ msgstr ""
 "Inga hastigheter har angetts för kalibreringen. Använd den optimala "
 "standardhastigheten "
 
+msgid "First layer test"
+msgstr "Test av första lagret"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+"Testet passar inte det nya projektets inställningar. Starta det igen för att "
+"se vad som är tillåtet nu."
+
 msgid "Import SLA archive"
 msgstr "Importera SLA-arkiv"
 
@@ -17730,6 +17828,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Applicera försänkning"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Målningen Utan topplager ingår inte i den här filen."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Det gick inte att exportera projektet för Bambu Studio."
@@ -21235,14 +21336,17 @@ msgstr "Hastighet på övriga lager"
 msgid "Overhang speed"
 msgstr "Hastighet vid överhäng"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"Detta är hastigheten för varierande överhängs grader. Överhängs graderna "
-"uttrycks som en procent av linjebredden. Hastigheten 0 betyder att den inte "
-"minskar för överhängs gradernas område och hastigheten för väggarna används"
 
 msgid "Set speed for external and internal bridges"
 msgstr "Ange hastighet för yttre och inre bridges"
@@ -24343,6 +24447,61 @@ msgstr "Skirt kortades vid gränsen för den vänstra nozzelns räckvidd."
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "Skirt kortades vid gränsen för den högra nozzelns räckvidd."
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "Testet av första lagret kan inte skrivas ut med ett blandat filament."
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"Testet av första lagret är inte längre aktivt: alla kvadrater skrivs ut på "
+"samma höjd. Starta testet igen för att skriva ut Z-förskjutningarna."
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+"Testet av första lagret kan inte skrivas ut per objekt. Ställ in "
+"utskriftssekvensen på Per lager."
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "Testet av första lagret kan inte skrivas ut i spiralvasläge."
+
+msgid "Start the first layer test again."
+msgstr "Starta testet av första lagret igen."
+
+msgid "The first layer height changed."
+msgstr "Första lagrets höjd har ändrats."
+
+msgid "The first layer test cannot print on a raft."
+msgstr "Testet av första lagret kan inte skrivas ut på en raft."
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "En kvadrat i testet av första lagret är inte ett lager hög."
+
+msgid "The first layer test must print with one filament."
+msgstr "Testet av första lagret måste skrivas ut med ett enda filament."
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "En kvadrat i testet av första lagret saknar Z-förskjutning."
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"En kvadrat i testet av första lagret har en Z-förskjutning på %1% mm. Med de "
+"här inställningarna kan den vara %2% till %3% mm."
+
+msgid "The number strips of the first layer test must print first."
+msgstr "Sifferremsorna i testet av första lagret måste skrivas ut först."
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr ""
+"Raderna i testet av första lagret måste skrivas ut från den högsta till den "
+"lägsta."
+
 msgid "Honeycomb"
 msgstr "Honeycomb"
 
@@ -26564,9 +26723,6 @@ msgstr ""
 "multipliceras med filamentets flödesförhållande och, om det är angivet, "
 "objektets flödesförhållande."
 
-msgid "Bottom surface flow ratio"
-msgstr "Flödesförhållande för bottenytan"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -26929,60 +27085,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"Aktivera detta för att sakta ner utskriften i områden där perimetrar kan ha "
-"böjt sig uppåt. Till exempel tillämpas ytterligare nedsaktning vid utskrift "
-"av överhäng i skarpa hörn, som fören på en Benchy, vilket minskar uppböjning "
-"som annars förvärras över flera lager.\n"
-"\n"
-"Det rekommenderas i allmänhet att ha det här alternativet påslaget, om inte "
-"skrivarens kylning är tillräckligt kraftfull eller utskriftshastigheten "
-"tillräckligt låg för att perimetrarna inte ska böja sig. \n"
-"Om du skriver ut med hög hastighet på ytterperimetern kan den här parametern "
-"ge väggartefakter vid nedsaktningen, eftersom den potentiellt stora "
-"variationen i utskriftshastighet gör att extrudern inte hinner med den "
-"begärda flödesändringen.\n"
-"Den bakomliggande orsaken till dessa artefakter är sannolikt att PA-"
-"inställningen är något fel, särskilt i kombination med lång PA-"
-"utjämningstid.\n"
-"\n"
-"Rekommendationer när du aktiverar det här alternativet:\n"
-"1. Minska Pressure Advance-utjämningstiden till 0.015 - 0.02 så att "
-"extrudern reagerar snabbt på hastighetsändringarna.\n"
-"2. Öka minimihastigheterna för utskrift för att begränsa nedsaktningens "
-"omfattning och minska variationen mellan snabba och långsamma sträckor.\n"
-"3. Om artefakter fortfarande syns, aktivera Utjämning av "
-"extruderingshastighet (ERS) för att jämna ut flödesövergångarna "
-"ytterligare.\n"
-"\n"
-"Obs! När det här alternativet är aktiverat behandlas överhängande perimetrar "
-"som överhäng, vilket innebär att överhängshastigheten tillämpas även om den "
-"överhängande perimetern är en del av en bridge. Till exempel, när "
-"perimetrarna hänger över till 100% utan någon vägg som stöder dem "
-"underifrån, tillämpas hastigheten för 100% överhäng."
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "mm/s eller %."
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "Extern"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"Hastighet för de utvändigt synliga bridge-extruderingarna.\n"
-"\n"
-"Om Sakta ner för uppböjda perimetrar är inaktiverat eller läget Klassiskt "
-"överhäng är aktiverat, blir detta dessutom utskriftshastigheten för "
-"överhängsväggar som har mindre än 13% stöd, oavsett om de är del av en "
-"bridge eller ett överhäng."
 
 msgid "Internal"
 msgstr "Intern"
@@ -27027,43 +27219,31 @@ msgstr ""
 "När detta är på används filamentets reglage för nedsaktning vid överhäng, "
 "överhängshastigheter och bridge-hastighet i stället för processens."
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"Hastighet för väggar vars överhäng är mellan 10% och 25% av linjebredden. 0 "
-"innebär att vägghastigheten används."
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"Hastighet för väggar vars överhäng är mellan 25% och 50% av linjebredden. 0 "
-"innebär att vägghastigheten används."
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Hastighet för väggar vars överhäng är mellan 50% och 75% av linjebredden. 0 "
-"innebär att vägghastigheten används."
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Hastighet för väggar vars överhäng är mellan 75% och 100% av linjebredden. 0 "
-"innebär att vägghastigheten används."
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"Hastighet för en vägg med 100% överhäng, det vill säga utan överlapp med "
-"lagret under. 0 innebär att bridge-hastigheten används där (hastigheten för "
-"75%-100% med Sakta ner för uppböjda perimetrar)."
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -35330,9 +35510,6 @@ msgstr "Jämnt-udda"
 msgid "Close holes"
 msgstr "Stäng hål"
 
-msgid "Z offset"
-msgstr "Z-förskjutning"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -41529,9 +41706,6 @@ msgstr "Wikiguide: Kalibrering av volymetrisk hastighet"
 msgid "Already printed?"
 msgstr "Redan utskriven?"
 
-msgid "Save result"
-msgstr "Spara resultat"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -41958,6 +42132,125 @@ msgid ""
 msgstr ""
 "Flödestestet för strykning med två band får inte plats på byggplattan i Y-"
 "led. Använd en skrivare med en djupare byggplatta."
+
+msgid "Lowest"
+msgstr "Lägsta"
+
+msgid "Highest"
+msgstr "Högsta"
+
+msgid "Step size"
+msgstr "Steg"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+"En rad kvadrater för varje värde. Ett lägre värde skriver ut närmare plattan."
+
+msgid "First layer flow"
+msgstr "Flöde för första lagret"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"En kolumn kvadrater för varje värde: Flödesförhållande för bottenytan. Det "
+"ändrar linjerna som fyller en kvadrat, inte väggen runt den."
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "Flödet ställdes tillbaka: det här testet går från %1% till %2%."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+"Z-förskjutningen sattes till %1% mm: lägre skulle pressa in för mycket plast "
+"i spalten vid ett flöde på %2%."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Z-förskjutningen sattes till %1% mm: nozzeln måste hålla sig minst %2% mm "
+"över plattan, dina Z-förskjutningar inräknade."
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+"Z-förskjutningen sattes till %1% mm: testet går högst %2% mm lägre än nu."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+"Z-förskjutningen sattes till %1% mm: testet går högst %2% %% av första "
+"lagrets höjd lägre än nu."
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr "Z-förskjutningen sattes till %1% mm, det högsta som testet skriver ut."
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+"Inget test möjligt: med dina Z-förskjutningar skrivs första lagret redan ut "
+"vid %1% mm."
+
+msgid "Enter a number in every field."
+msgstr "Ange ett tal i varje fält."
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr ""
+"Det lägsta värdet får inte vara högre än det högsta, och steget måste vara "
+"minst 0.01."
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr ""
+"Högst %1% värden vardera. Använd ett större steg eller ett mindre intervall."
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "Kvadraterna får inte plats på plattan. Använd färre värden."
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "Första lagret %1% mm, %2%%3% mm/s (från dina inställningar)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+"%1% kvadrater, %2% x %3% mm, cirka %4% min och %5% g (utan uppvärmning och "
+"start-G-kod)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+"Lägsta tillåtna Z-förskjutning här: %1% mm. 0 är så som skrivaren skriver ut "
+"nu."
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+"Skrivaren och filamentet har redan en Z-förskjutning på %1% mm tillsammans. "
+"Testet läggs till den."
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr ""
+"Skrivarens start-G-kod flyttar också Z på vissa plattor. Testet läggs till "
+"även det."
 
 msgid "Choose a slot for the selected color"
 msgstr "Välj ett fack för den valda färgen"
@@ -46984,6 +47277,52 @@ msgstr ""
 "Ställ in filamentmappningen på manuell: välj nozzel i filamentets meny "
 "(Skriv ut på: Vänster eller Höger) och bered sedan igen."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Spiral vas: målningen Utan topplager används inte."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% inte gjorda (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% inte på en vågrät ovansida"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% i en ficka"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% solitt utskrivna (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% för små"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% i andra solida lager"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Utan topplager: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Support står på områden utan topplager (%1%). Blockera supporten där eller "
+"räkna med en ojämn bas."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47059,6 +47398,9 @@ msgstr "söm"
 
 msgid "fuzzy skin"
 msgstr "ojämn yta"
+
+msgid "no top layers"
+msgstr "utan topplager"
 
 msgid "There is no painted inset to apply."
 msgstr "Det finns ingen målad försänkning att applicera."
@@ -57807,6 +58149,44 @@ msgstr "Lämnar Försänkning"
 msgid "Inset editing"
 msgstr "Redigering av försänkning"
 
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Utan topplager: måla en ovansida som kommer att täckas. Den skrivs ut öppen, "
+"som ifyllnad, utan övre skal."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Bara vågräta ovansidor skrivs ut öppna."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Målning på lutningar, sidor och undersidor ignoreras."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Målning på lutningar, sidor och undersidor ignoreras.\n"
+"Fläckar upp till ungefär 6 mm breda skrivs ändå ut solida, eftersom den "
+"solida ifyllnaden runt om når in i dem."
+
+msgid "Erase No top layers paint"
+msgstr "Radera målningen Utan topplager"
+
+msgid "Paint No top layers"
+msgstr "Måla Utan topplager"
+
+msgid "Entering No top layers"
+msgstr "Öppnar Utan topplager"
+
+msgid "Leaving No top layers"
+msgstr "Lämnar Utan topplager"
+
+msgid "No top layers editing"
+msgstr "Redigering av Utan topplager"
+
 msgid "Entering Measure gizmo"
 msgstr "Öppnar mät-gizmot"
 
@@ -61094,6 +61474,132 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "Detta är hastigheten för varierande överhängs grader. Överhängs graderna "
+#~ "uttrycks som en procent av linjebredden. Hastigheten 0 betyder att den "
+#~ "inte minskar för överhängs gradernas område och hastigheten för väggarna "
+#~ "används"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "Aktivera detta för att sakta ner utskriften i områden där perimetrar kan "
+#~ "ha böjt sig uppåt. Till exempel tillämpas ytterligare nedsaktning vid "
+#~ "utskrift av överhäng i skarpa hörn, som fören på en Benchy, vilket "
+#~ "minskar uppböjning som annars förvärras över flera lager.\n"
+#~ "\n"
+#~ "Det rekommenderas i allmänhet att ha det här alternativet påslaget, om "
+#~ "inte skrivarens kylning är tillräckligt kraftfull eller "
+#~ "utskriftshastigheten tillräckligt låg för att perimetrarna inte ska böja "
+#~ "sig. \n"
+#~ "Om du skriver ut med hög hastighet på ytterperimetern kan den här "
+#~ "parametern ge väggartefakter vid nedsaktningen, eftersom den potentiellt "
+#~ "stora variationen i utskriftshastighet gör att extrudern inte hinner med "
+#~ "den begärda flödesändringen.\n"
+#~ "Den bakomliggande orsaken till dessa artefakter är sannolikt att PA-"
+#~ "inställningen är något fel, särskilt i kombination med lång PA-"
+#~ "utjämningstid.\n"
+#~ "\n"
+#~ "Rekommendationer när du aktiverar det här alternativet:\n"
+#~ "1. Minska Pressure Advance-utjämningstiden till 0.015 - 0.02 så att "
+#~ "extrudern reagerar snabbt på hastighetsändringarna.\n"
+#~ "2. Öka minimihastigheterna för utskrift för att begränsa nedsaktningens "
+#~ "omfattning och minska variationen mellan snabba och långsamma sträckor.\n"
+#~ "3. Om artefakter fortfarande syns, aktivera Utjämning av "
+#~ "extruderingshastighet (ERS) för att jämna ut flödesövergångarna "
+#~ "ytterligare.\n"
+#~ "\n"
+#~ "Obs! När det här alternativet är aktiverat behandlas överhängande "
+#~ "perimetrar som överhäng, vilket innebär att överhängshastigheten "
+#~ "tillämpas även om den överhängande perimetern är en del av en bridge. "
+#~ "Till exempel, när perimetrarna hänger över till 100% utan någon vägg som "
+#~ "stöder dem underifrån, tillämpas hastigheten för 100% överhäng."
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "Hastighet för de utvändigt synliga bridge-extruderingarna.\n"
+#~ "\n"
+#~ "Om Sakta ner för uppböjda perimetrar är inaktiverat eller läget Klassiskt "
+#~ "överhäng är aktiverat, blir detta dessutom utskriftshastigheten för "
+#~ "överhängsväggar som har mindre än 13% stöd, oavsett om de är del av en "
+#~ "bridge eller ett överhäng."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Hastighet för väggar vars överhäng är mellan 10% och 25% av linjebredden. "
+#~ "0 innebär att vägghastigheten används."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Hastighet för väggar vars överhäng är mellan 25% och 50% av linjebredden. "
+#~ "0 innebär att vägghastigheten används."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Hastighet för väggar vars överhäng är mellan 50% och 75% av linjebredden. "
+#~ "0 innebär att vägghastigheten används."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Hastighet för väggar vars överhäng är mellan 75% och 100% av "
+#~ "linjebredden. 0 innebär att vägghastigheten används."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "Hastighet för en vägg med 100% överhäng, det vill säga utan överlapp med "
+#~ "lagret under. 0 innebär att bridge-hastigheten används där (hastigheten "
+#~ "för 75%-100% med Sakta ner för uppböjda perimetrar)."
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

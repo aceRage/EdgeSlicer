@@ -999,6 +999,9 @@ void PrintObject::slice()
     // Resin wells: the last change to the outlines.
     this->make_resin_wells();
 
+    // "No top layers" paint: masks only, the outlines stay.
+    this->make_open_tops();
+
     // BBS: the actual first layer slices stored in layers are re-sorted by volume group and will be used to generate brim
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);
 

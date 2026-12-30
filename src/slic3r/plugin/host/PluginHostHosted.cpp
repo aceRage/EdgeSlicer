@@ -257,6 +257,7 @@ void host_bindings::register_hosted(py::module_& host)
         .def("is_mm_painted", [](const HostedModelVolume& v) { return painted(v, "mm"); })
         .def("is_fuzzy_skin_painted", [](const HostedModelVolume& v) { return painted(v, "fuzzy_skin"); })
         .def("is_inset_painted", [](const HostedModelVolume& v) { return painted(v, "inset"); })
+        .def("is_open_top_painted", [](const HostedModelVolume& v) { return painted(v, "open_top"); })
         .def("config_keys", [](const HostedModelVolume& v) { return config_keys(v.at("config")); })
         .def("config_value", [](const HostedModelVolume& v, const std::string& key) { return config_value(v.at("config"), key); });
 
@@ -319,6 +320,7 @@ void host_bindings::register_hosted(py::module_& host)
         .def("is_mm_painted", [](const HostedModelObject& o) { return painted(o, "mm"); })
         .def("is_fuzzy_skin_painted", [](const HostedModelObject& o) { return painted(o, "fuzzy_skin"); })
         .def("is_inset_painted", [](const HostedModelObject& o) { return painted(o, "inset"); })
+        .def("is_open_top_painted", [](const HostedModelObject& o) { return painted(o, "open_top"); })
         .def("config_keys", [](const HostedModelObject& o) { return config_keys(o.at("config")); })
         .def("config_value", [](const HostedModelObject& o, const std::string& key) { return config_value(o.at("config"), key); });
 
@@ -345,6 +347,7 @@ void host_bindings::register_hosted(py::module_& host)
         .def("is_mm_painted", [](const HostedModel& m) { return painted(m, "mm"); })
         .def("is_fuzzy_skin_painted", [](const HostedModel& m) { return painted(m, "fuzzy_skin"); })
         .def("is_inset_painted", [](const HostedModel& m) { return painted(m, "inset"); })
+        .def("is_open_top_painted", [](const HostedModel& m) { return painted(m, "open_top"); })
         .def("current_plate_index", [](const HostedModel& m) { return m.node->value("plate_index", 0); })
         .def("designer", [](const HostedModel& m) { return m.text("designer"); })
         .def("design_id", [](const HostedModel& m) { return m.text("design_id"); });
