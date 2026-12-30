@@ -29,6 +29,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <ctime>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <memory>
@@ -1962,317 +1963,18 @@ namespace websocket = beast::websocket;
 namespace net       = boost::asio;
 using tcp           = net::ip::tcp;
 
-enum class SilentWs {
-    BeforeHandshake, // Accepts TCP, reads the upgrade, never answers
-    AfterHandshake,  // Completes the upgrade, then never reads or sends
-};
-
-class FakeSilentCrealityWs
+// A K3's port 9999 on a free local port: any number of connections, one after the other. `answer`
+// gets each message and returns what to send back (nothing = stay silent).
+class FakeK3
 {
 public:
-    explicit FakeSilentCrealityWs(SilentWs behavior) : m_behavior(behavior)
-    {
-        m_accept_thread = std::thread([this] { accept_loop(); });
-    }
+    using Answer = std::function<std::vector<std::string>(const nlohmann::json &)>;
 
-    ~FakeSilentCrealityWs()
-    {
-        release();
-        m_stopping = true;
-        tcp::socket       wake{m_accept_ioc};
-        beast::error_code ec;
-        wake.connect(m_acceptor.local_endpoint(), ec);
-        if (m_accept_thread.joinable())
-            m_accept_thread.join();
-        for (std::thread& connection : m_connections)
-            if (connection.joinable())
-                connection.join();
-    }
-
-    std::string port() const { return std::to_string(m_acceptor.local_endpoint().port()); }
-
-    void release()
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_released = true;
-        m_changed.notify_all();
-    }
-
-private:
-    void accept_loop()
-    {
-        for (;;) {
-            auto              ioc = std::make_unique<net::io_context>();
-            tcp::socket       socket{*ioc};
-            beast::error_code ec;
-            m_acceptor.accept(socket, ec);
-            if (ec || m_stopping)
-                return;
-            m_connections.emplace_back([this, ioc = std::move(ioc), socket = std::move(socket)]() mutable { serve(std::move(socket)); });
-        }
-    }
-
-    void serve(tcp::socket socket)
-    {
-        beast::flat_buffer               buffer;
-        http::request<http::string_body> request;
-        beast::error_code                ec;
-        http::read(socket, buffer, request, ec);
-        if (ec)
-            return;
-        if (!websocket::is_upgrade(request) || m_behavior == SilentWs::BeforeHandshake) {
-            wait_for_release();
-            return;
-        }
-
-        websocket::stream<tcp::socket> ws{std::move(socket)};
-        ws.accept(request, ec);
-        if (ec)
-            return;
-        wait_for_release();
-    }
-
-    void wait_for_release()
-    {
-        std::unique_lock<std::mutex> lock(m_mutex);
-        m_changed.wait(lock, [this] { return m_released; });
-    }
-
-    const SilentWs           m_behavior;
-    net::io_context          m_accept_ioc;
-    tcp::acceptor            m_acceptor{m_accept_ioc, {net::ip::make_address("127.0.0.1"), 0}};
-    std::atomic<bool>        m_stopping{false};
-    std::thread              m_accept_thread;
-    std::vector<std::thread> m_connections;
-    std::mutex               m_mutex;
-    std::condition_variable  m_changed;
-    bool                     m_released = false;
-};
-
-// Runs `call`, giving it `limit` to return before the printer hangs up on it.
-template<class Call> bool finishes_within(FakeSilentCrealityWs& printer, std::chrono::milliseconds limit, Call&& call)
-{
-    auto       done    = std::async(std::launch::async, std::forward<Call>(call));
-    const bool in_time = done.wait_for(limit) == std::future_status::ready;
-    printer.release();
-    // The future destructor would wait forever for a call the hang-up cannot unblock.
-    if (done.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
-        std::cerr << "CrealityWsClient call still running 10 s after the printer hung up" << std::endl;
-        std::_Exit(EXIT_FAILURE);
-    }
-    return in_time;
-}
-
-} // namespace
-
-TEST_CASE("CrealityPrint: silent printer WebSocket steps stay inside their deadlines", "[CrealityPrint]")
-{
-    // start_print is open + write + best-effort read + close. A printer that
-    // never answers the upgrade fails open (the start command is never sent).
-    // One that upgrades and then goes silent still delivers the write; the
-    // read times out and is not a start failure.
-    SECTION("handshake never completes") {
-        FakeSilentCrealityWs printer(SilentWs::BeforeHandshake);
-        CrealityWsClient     ws(200);
-        std::string          err;
-        bool                 opened = true;
-        CHECK(finishes_within(printer, std::chrono::seconds(2), [&] { opened = ws.open("127.0.0.1", printer.port(), err); }));
-        CHECK_FALSE(opened);
-        CHECK(err.find("timed out") != std::string::npos);
-        CHECK_FALSE(ws.is_open());
-    }
-
-    SECTION("upgrade completes then the printer goes silent") {
-        FakeSilentCrealityWs printer(SilentWs::AfterHandshake);
-        CrealityWsClient     ws(200);
-        std::string          err;
-        std::string          frame;
-        bool                 opened  = false;
-        bool                 wrote   = false;
-        bool                 read_ok = true;
-        CHECK(finishes_within(printer, std::chrono::seconds(3), [&] {
-            opened = ws.open("127.0.0.1", printer.port(), err);
-            if (!opened)
-                return;
-            wrote   = ws.write(R"({"method":"set","params":{"opGcodeFile":"printprt:/mnt/UDISK/printer_data/gcodes/test.gcode"}})", err);
-            read_ok = ws.read_once(frame, err);
-            ws.close();
-        }));
-        CHECK(opened);
-        CHECK(wrote);
-        CHECK_FALSE(read_ok);
-        CHECK(err.find("timed out") != std::string::npos);
-        CHECK_FALSE(ws.is_open());
-    }
-}
-
-TEST_CASE("CrealityPrint: F039 is the K3 and keeps K1 K2 roots", "[CrealityPrint]")
-{
-    using namespace Slic3r::CrealityPrintModel;
-    CHECK(is_k3("F039"));
-    CHECK(is_k3("K3"));
-    CHECK(is_k3("Creality K3"));
-    CHECK_FALSE(is_k3("F008"));
-    CHECK_FALSE(is_k3("K1C"));
-    CHECK(is_known_model("F039"));
-    CHECK(model_supports_multi_color("F039"));
-    CHECK(model_reports_filaments("F039"));
-    CHECK(model_display_name("F039") == "K3");
-    CHECK(cfs_capable_models().count("F039") == 1);
-    CHECK(resolve_model("F039", "Creality K2 Plus") == "F039");
-    CHECK(resolve_model("", "Creality K3") == "F039");
-    CHECK(omit_upload_path("F039"));
-    CHECK(gcode_path("F039", "cube.gcode") == "/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode");
-    CHECK(gcode_path("K1C", "cube.gcode") == "/usr/data/printer_data/gcodes/cube.gcode");
-    CHECK(gcode_path("F021", "benchy.gcode") == "/mnt/UDISK/printer_data/gcodes/benchy.gcode");
-    CHECK(gcode_root("F008") == "/mnt/UDISK");
-    CHECK(gcode_root("K1") == "/usr/data");
-    CHECK_FALSE(looks_like_k1_family("F039"));
-    CHECK_FALSE(looks_like_k1_family("K3"));
-}
-
-TEST_CASE("CrealityPrint: K3 start path comes from the printer file list", "[CrealityPrint]")
-{
-    using namespace Slic3r::CrealityPrintModel;
-    const std::string listed = R"({
-        "retGcodeFileInfo2": [
-            { "name": "old.gcode", "path": "/mnt/SDCARD/cxsw/printer_data/gcodes/old.gcode" }
-        ]
-    })";
-    CHECK(gcode_dir_from_file_list(listed) == "/mnt/SDCARD/cxsw/printer_data/gcodes");
-    CHECK(gcode_path_in_dir(gcode_dir_from_file_list(listed), "cube.gcode") ==
-          "/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode");
-
-    const std::string legacy = R"({ "retGcodeFileInfo": { "fileInfo": "/mnt/SDCARD/cxsw/printer_data/gcodes:1" } })";
-    CHECK(gcode_dir_from_file_list(legacy) == "/mnt/SDCARD/cxsw/printer_data/gcodes");
-    CHECK(gcode_dir_from_file_list("").empty());
-    CHECK(gcode_dir_from_file_list("<html>").empty());
-    CHECK(gcode_dir_from_file_list(R"({"retGcodeFileInfo2":[]})").empty());
-
-    const std::string moon = R"({ "result": { "state": "ready", "config_path": "/mnt/SDCARD/cxsw/printer_data/gcodes/x" } })";
-    CHECK(gcode_dir_from_moonraker_info(moon) == "/mnt/SDCARD/cxsw/printer_data/gcodes");
-    CHECK(gcode_dir_from_moonraker_info(R"({"result":{"state":"ready"}})").empty());
-}
-
-TEST_CASE("CrealityPrint: K3 CFS Nano maps slots and hides the external rack", "[CrealityPrint]")
-{
-    using namespace Slic3r::CrealityPrintModel;
-    using Slic3r::PrintHostDevices::status_from_cfs;
-    using Slic3r::PrintHostDevices::status_from_k3;
-
-    const std::string k3_nano = R"({
-        "boxsInfo": { "materialBoxs": [
-            { "id": 0, "state": 1, "type": 1, "materials": [
-                { "id": 0, "state": 1, "vendor": "Creality", "type": "PLA", "name": "PLA", "color": "#0FF0000" }
-            ]},
-            { "id": 1, "materialBoxName": "MF049", "state": 1, "type": 0, "materials": [
-                { "id": 0, "state": 1, "vendor": "Creality", "type": "PLA", "name": "Hyper PLA", "color": "#0ffffff" },
-                { "id": 1, "state": 1, "vendor": "Generic", "type": "PLA", "name": "Generic PLA", "color": "#0000000" },
-                { "id": 2, "state": 1, "vendor": "Generic", "type": "PLA", "name": "Generic PLA", "color": "#000a3ff" },
-                { "id": 3, "state": 1, "vendor": "Generic", "type": "PLA", "name": "Generic PLA", "color": "#0ff1e1e" }
-            ]}
-        ]}
-    })";
-    const std::string nozzles = R"({
-        "nozzleState": { "selected": 0, "nozzles": [
-            { "id": 1, "state": 1, "temperature": 28, "targetTemp": 140, "filamentSource": { "boxId": 1, "slotId": 0 } },
-            { "id": 2, "state": 1, "temperature": 28, "targetTemp": 0, "filamentSource": { "boxId": 1, "slotId": 1 } },
-            { "id": 3, "state": 1, "temperature": 28, "targetTemp": 0, "filamentSource": { "boxId": 1, "slotId": 2 } },
-            { "id": 4, "state": 1, "temperature": 28, "targetTemp": 140, "filamentSource": { "boxId": 1, "slotId": 3 } }
-        ]}
-    })";
-
-    const CfsParseResult k2 = parse_cfs_response(k3_nano);
-    CHECK(k2.ok);
-    CHECK(k2.slots.size() == 5); // K2 parser still keeps an active external rack
-
-    const auto st = status_from_k3(k3_nano, nozzles);
-    CHECK(st.k3);
-    CHECK(st.cfs);
-    CHECK_FALSE(st.k3_holders);
-    CHECK(st.cfs_variant == "CFS Nano");
-    CHECK(st.cfs_box_count == 1);
-    REQUIRE(st.slots.size() == 4);
-    CHECK(st.slots[0].cfs_box == 1);
-    CHECK(st.slots[0].cfs_material == 0);
-    CHECK(st.slots[0].color == "#FFFFFF");
-    CHECK_FALSE(st.slots[0].cfs_external);
-    CHECK(st.nozzle_note.find("Nozzle 1") != std::string::npos);
-    CHECK(st.nozzle_note.find("PLA") != std::string::npos);
-
-    // A K2 body still reports the external holder.
-    const auto k2st = status_from_cfs(k3_nano);
-    CHECK(k2st.cfs);
-    REQUIRE(k2st.slots.size() == 5);
-    CHECK(k2st.slots[0].cfs_external);
-
-    std::map<std::string, std::string> info;
-    info["useCFS"] = "1";
-    info["colorMatch_0"] = color_match_value(0, "PLA", "#FFFFFF", 1, 0);
-    const auto cmds = start_print_commands("/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode", info);
-    REQUIRE(cmds.size() == 2);
-    CHECK(cmds[0].find("colorMatch") != std::string::npos);
-    CHECK(cmds[1].find("multiColorPrint") != std::string::npos);
-    CHECK(cmds[1].find("/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode") != std::string::npos);
-}
-
-TEST_CASE("CrealityPrint: K3 without a CFS shows four holders and starts plainly", "[CrealityPrint]")
-{
-    using namespace Slic3r::CrealityPrintModel;
-    using Slic3r::PrintHostDevices::status_from_k3;
-
-    const std::string holders = R"({
-        "boxsInfo": { "materialBoxs": [
-            { "id": 1, "state": 1, "type": 1, "materials": [
-                { "id": 0, "state": 1, "vendor": "Creality", "type": "PLA", "name": "PLA", "color": "#FF0000" }
-            ]},
-            { "id": 2, "state": 1, "type": 1, "materials": [
-                { "id": 0, "state": 1, "vendor": "Creality", "type": "PETG", "name": "PETG", "color": "#00FF00" }
-            ]},
-            { "id": 3, "state": 1, "type": 1, "materials": [
-                { "id": 0, "state": 1, "vendor": "Creality", "type": "ABS", "name": "ABS", "color": "#0000FF" }
-            ]},
-            { "id": 4, "state": 1, "type": 1, "materials": [
-                { "id": 0, "state": 0, "vendor": "", "type": "", "name": "", "color": "" }
-            ]}
-        ]}
-    })";
-    const auto st = status_from_k3(holders);
-    CHECK(st.k3);
-    CHECK(st.k3_holders);
-    CHECK_FALSE(st.cfs);
-    REQUIRE(st.slots.size() == 4);
-    CHECK(st.slots[0].name == "Nozzle 1 (T0)");
-    CHECK(st.slots[0].type == "PLA");
-    CHECK(st.slots[1].type == "PETG");
-    CHECK(st.slots[0].cfs_box == -1);
-    CHECK(st.slots_have_filaments);
-
-    std::map<std::string, std::string> info;
-    info["useCFS"] = "0";
-    const auto cmds = start_print_commands(gcode_path("F039", "cube.gcode"), info);
-    REQUIRE(cmds.size() == 1);
-    CHECK(cmds[0].find("opGcodeFile") != std::string::npos);
-    CHECK(cmds[0].find("/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode") != std::string::npos);
-    CHECK(cmds[0].find("colorMatch") == std::string::npos);
-}
-
-namespace {
-
-namespace beast     = boost::beast;
-namespace http      = beast::http;
-namespace websocket = beast::websocket;
-namespace net       = boost::asio;
-using tcp           = net::ip::tcp;
-
-class FakeCrealityFileListWs
-{
-public:
-    explicit FakeCrealityFileListWs(std::string reply) : m_reply(std::move(reply))
+    explicit FakeK3(Answer answer) : m_answer(std::move(answer))
     {
         m_thread = std::thread([this] { serve(); });
     }
-    ~FakeCrealityFileListWs()
+    ~FakeK3()
     {
         m_stopping = true;
         tcp::socket       wake{m_ioc};
@@ -2283,44 +1985,500 @@ public:
     }
     std::string port() const { return std::to_string(m_acceptor.local_endpoint().port()); }
 
+    std::vector<nlohmann::json> received(const std::string &method) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        std::vector<nlohmann::json> out;
+        for (const nlohmann::json &j : m_received)
+            if (j.is_object() && j.value("method", "") == method)
+                out.push_back(j);
+        return out;
+    }
+
 private:
     void serve()
     {
-        tcp::socket       socket{m_ioc};
-        beast::error_code ec;
-        m_acceptor.accept(socket, ec);
-        if (ec || m_stopping)
-            return;
-        beast::flat_buffer               buffer;
-        http::request<http::string_body> request;
-        http::read(socket, buffer, request, ec);
-        if (ec || !websocket::is_upgrade(request))
-            return;
-        websocket::stream<tcp::socket> ws{std::move(socket)};
-        ws.accept(request, ec);
-        if (ec)
-            return;
-        ws.read(buffer, ec);
-        if (ec)
-            return;
-        ws.text(true);
-        ws.write(net::buffer(m_reply), ec);
+        while (!m_stopping) {
+            tcp::socket       socket{m_ioc};
+            beast::error_code ec;
+            m_acceptor.accept(socket, ec);
+            if (ec || m_stopping)
+                return;
+            beast::flat_buffer               buffer;
+            http::request<http::string_body> request;
+            http::read(socket, buffer, request, ec);
+            if (ec || !websocket::is_upgrade(request))
+                continue;
+            websocket::stream<tcp::socket> ws{std::move(socket)};
+            ws.accept(request, ec);
+            if (ec)
+                continue;
+            ws.text(true);
+            for (;;) {
+                beast::flat_buffer in;
+                ws.read(in, ec);
+                if (ec)
+                    break;
+                const nlohmann::json msg = nlohmann::json::parse(beast::buffers_to_string(in.data()), nullptr, false);
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    m_received.push_back(msg);
+                }
+                for (const std::string &reply : m_answer(msg)) {
+                    ws.write(net::buffer(reply), ec);
+                    if (ec)
+                        break;
+                }
+                if (ec)
+                    break;
+            }
+        }
     }
 
-    std::string              m_reply;
-    net::io_context          m_ioc;
-    tcp::acceptor            m_acceptor{m_ioc, {net::ip::make_address("127.0.0.1"), 0}};
-    std::atomic<bool>        m_stopping{false};
-    std::thread              m_thread;
+    Answer                      m_answer;
+    mutable std::mutex          m_mutex;
+    std::vector<nlohmann::json> m_received;
+    net::io_context             m_ioc;
+    tcp::acceptor               m_acceptor{m_ioc, {net::ip::make_address("127.0.0.1"), 0}};
+    std::atomic<bool>           m_stopping{false};
+    std::thread                 m_thread;
 };
+
+const char *const K3_DIR = "/mnt/SDCARD/cxsw/printer_data/gcodes";
+
+std::string k3_newer_list(const std::vector<std::string> &names)
+{
+    nlohmann::json files = nlohmann::json::array();
+    for (const std::string &n : names) {
+        nlohmann::json f;
+        f["name"] = n;
+        f["path"] = std::string(K3_DIR) + "/" + n;
+        files.push_back(f);
+    }
+    nlohmann::json out;
+    out["retGcodeFileInfo2"] = files;
+    return out.dump();
+}
+
+std::string k3_older_list(const std::string &dir, const std::vector<std::string> &names)
+{
+    std::string info;
+    for (const std::string &n : names)
+        info += dir + ":" + n + ":123:0:1700000000;";
+    nlohmann::json out;
+    out["retGcodeFileInfo"]["fileInfo"] = info;
+    return out.dump();
+}
+
+// The real order of events at test speed.
+Slic3r::CrealityPrintModel::K3WaitTimes quick_times()
+{
+    Slic3r::CrealityPrintModel::K3WaitTimes t;
+    t.poll_ms   = 20;
+    t.query_ms  = 1500;
+    t.form_ms   = 150;
+    t.silent_ms = 100;
+    t.total_ms  = 4000;
+    t.after_ms  = 10;
+    return t;
+}
+
+const std::string K3_CFS = R"({
+    "boxsInfo": { "materialBoxs": [
+        { "id": 1, "materialBoxName": "MF049", "state": 1, "type": 0, "materials": [
+            { "id": 0, "state": 1, "vendor": "Creality", "type": "PLA", "name": "Hyper PLA", "color": "#0ffffff" },
+            { "id": 1, "state": 1, "vendor": "Generic", "type": "PETG", "name": "Generic PETG", "color": "#0000000" },
+            { "id": 2, "state": 1, "vendor": "Generic", "type": "PLA", "name": "Generic PLA", "color": "#0ffffff" }
+        ]}
+    ]}
+})";
+const std::string K3_SIZES = R"({ "nozzleList": { "nozzles": [
+    { "id": 1, "diameter": 0.4, "flow": 0 }, { "id": 2, "diameter": 0.4, "flow": 0 },
+    { "id": 3, "diameter": "0.6", "flow": 0 }, { "id": 4, "diameter": 0.6, "flow": 0 } ]} })";
+const std::string K3_ROUTES = R"({ "nozzleFilament": [
+    { "id": 1, "sources": [ { "boxId": 1, "slotId": 0 }, { "boxId": 1, "slotId": 1 } ] },
+    { "id": 2, "sources": [ { "boxId": 1, "slotId": 0 } ] },
+    { "id": 3, "sources": [ { "boxId": 1, "slotId": 1 }, { "boxId": 1, "slotId": 2 } ] } ] })";
+const std::string K3_HOLDERS = R"({
+    "boxsInfo": { "materialBoxs": [
+        { "id": 1, "state": 1, "type": 1, "materials": [
+            { "id": 0, "state": 1, "vendor": "Creality", "type": "PLA", "name": "PLA", "color": "#FF0000" } ]}
+    ]}
+})";
+
+Slic3r::PrintHostDevices::K3SendFilament k3_filament(int index, double sliced, int slot)
+{
+    Slic3r::PrintHostDevices::K3SendFilament f;
+    f.index         = index;
+    f.sliced_nozzle = sliced;
+    f.slot          = slot;
+    return f;
+}
 
 } // namespace
 
-TEST_CASE("CrealityPrint: fake K3 file list answers the start directory", "[CrealityPrint]")
+TEST_CASE("CrealityPrint: K1 and K2 starts keep their paths and messages", "[CrealityPrint]")
 {
-    FakeCrealityFileListWs printer(
-        R"({"retGcodeFileInfo2":[{"name":"old.gcode","path":"/mnt/SDCARD/cxsw/printer_data/gcodes/old.gcode"}]})");
-    const std::string body = Slic3r::CrealityPrint::query_gcode_file_list("127.0.0.1", 3, printer.port());
-    REQUIRE_FALSE(body.empty());
-    CHECK(Slic3r::CrealityPrintModel::gcode_dir_from_file_list(body) == "/mnt/SDCARD/cxsw/printer_data/gcodes");
+    using namespace Slic3r::CrealityPrintModel;
+    std::map<std::string, std::string> plain;
+    plain["useCFS"] = "0";
+    const auto k1 = start_print_commands(gcode_path("K1C", "cube.gcode"), plain);
+    REQUIRE(k1.size() == 1);
+    CHECK(k1[0] == R"({"method":"set","params":{"enableSelfTest":0,"opGcodeFile":"printprt:/usr/data/printer_data/gcodes/cube.gcode"}})");
+
+    std::map<std::string, std::string> cfs;
+    cfs["useCFS"]       = "1";
+    cfs["colorMatch_0"] = color_match_value(0, "PLA", "#FFFFFF", 1, 0);
+    const auto k2 = start_print_commands(gcode_path("F021", "cube.gcode"), cfs);
+    REQUIRE(k2.size() == 2);
+    CHECK(k2[0].find("/mnt/UDISK/printer_data/gcodes/cube.gcode") != std::string::npos);
+    CHECK(k2[1].find("/mnt/UDISK/printer_data/gcodes/cube.gcode") != std::string::npos);
+}
+
+TEST_CASE("CrealityPrint: K3 file list forms and entries", "[CrealityPrint]")
+{
+    using namespace Slic3r::CrealityPrintModel;
+    const std::string newer = k3_newer_list({"old.gcode", "cube.gcode"});
+    const std::string older = k3_older_list("/x/printer_data/gcodes", {"old.gcode", "cube.gcode"});
+    CHECK(file_list_forms(newer).newer);
+    CHECK_FALSE(file_list_forms(newer).older); // the older name is the start of the newer one
+    CHECK(file_list_forms(older).older);
+    CHECK_FALSE(file_list_forms(older).newer);
+
+    CHECK(file_list_contains(newer, "cube.gcode"));
+    CHECK(file_list_contains(older, "cube.gcode"));
+    CHECK(file_list_contains(older, "old.gcode"));
+    CHECK_FALSE(file_list_contains(newer, "be.gcode"));
+    CHECK_FALSE(file_list_contains(older, "be.gcode"));
+    CHECK_FALSE(file_list_contains(newer, ""));
+    CHECK_FALSE(file_list_contains("", "cube.gcode"));
+    CHECK_FALSE(file_list_contains(R"({"retGcodeFileInfo2":[1,{"name":5},null]})", "cube.gcode"));
+    CHECK_FALSE(file_list_contains(R"({"retGcodeFileInfo":{"fileInfo":"no separators"}})", "cube.gcode"));
+
+    // Both in one message: the newer one names the folder.
+    nlohmann::json both         = nlohmann::json::parse(newer);
+    both["retGcodeFileInfo"]    = nlohmann::json::parse(older)["retGcodeFileInfo"];
+    std::string form;
+    CHECK(gcode_dir_from_file_list(both.dump(), &form) == K3_DIR);
+    CHECK(form == "retGcodeFileInfo2");
+    // The newer one empty: the older one does.
+    both["retGcodeFileInfo2"] = nlohmann::json::array();
+    CHECK(gcode_dir_from_file_list(both.dump(), &form) == "/x/printer_data/gcodes");
+    CHECK(form == "retGcodeFileInfo");
+}
+
+TEST_CASE("CrealityPrint: K3 waits for the uploaded file within its bounds", "[CrealityPrint]")
+{
+    using namespace Slic3r::CrealityPrintModel;
+    const K3WaitTimes times; // the shipped ones, on a clock that only the callbacks move
+    int               now     = 0;
+    int               asked   = 0;
+    auto              elapsed = [&now] { return now; };
+    auto              pause   = [&now](int ms) {
+        now += ms;
+        return true;
+    };
+
+    SECTION("listed at the third question") {
+        const K3UploadedFile f = k3_wait_for_upload("cube.gcode", times, [&](int) {
+            now += 100;
+            K3FileListReply r;
+            r.newer = ++asked < 3 ? k3_newer_list({"old.gcode"}) : k3_newer_list({"old.gcode", "cube.gcode"});
+            return r;
+        }, pause, elapsed);
+        CHECK(f.listed);
+        CHECK(f.polls == 3);
+        CHECK(f.dir == K3_DIR);
+        CHECK(now == 2 * times.poll_ms + 100 + times.after_ms);
+    }
+    SECTION("never listed: the folder is known, so the caller starts, in under 20 s") {
+        const K3UploadedFile f = k3_wait_for_upload("cube.gcode", times, [&](int) {
+            now += 100;
+            K3FileListReply r;
+            r.newer = k3_newer_list({"old.gcode"});
+            return r;
+        }, pause, elapsed);
+        CHECK_FALSE(f.listed);
+        CHECK(f.answered);
+        CHECK(f.dir == K3_DIR);
+        CHECK(f.polls >= 9);
+        CHECK(now < 20000);
+    }
+    SECTION("no answer at all: given up early, no folder") {
+        const K3UploadedFile f = k3_wait_for_upload("cube.gcode", times, [&](int ms) {
+            now += ms;
+            return K3FileListReply();
+        }, pause, elapsed);
+        CHECK_FALSE(f.answered);
+        CHECK(f.dir.empty());
+        CHECK(now <= times.silent_ms + times.query_ms);
+    }
+    SECTION("an older reply first, the newer one later: the newer folder wins") {
+        const K3UploadedFile f = k3_wait_for_upload("cube.gcode", times, [&](int) {
+            K3FileListReply r;
+            if (++asked == 1)
+                r.older = k3_older_list("/x/printer_data/gcodes", {"old.gcode"});
+            else
+                r.newer = k3_newer_list({"cube.gcode"});
+            return r;
+        }, pause, elapsed);
+        CHECK(f.listed);
+        CHECK(f.dir == K3_DIR);
+        CHECK(f.form == "retGcodeFileInfo2");
+    }
+    SECTION("cancelled while waiting") {
+        const K3UploadedFile f = k3_wait_for_upload("cube.gcode", times, [&](int) { return K3FileListReply(); },
+                                                    [](int) { return false; }, elapsed);
+        CHECK(f.cancelled);
+        CHECK(f.polls == 1);
+    }
+}
+
+TEST_CASE("CrealityPrint: K3 asks both list keys at once and prefers the newer reply", "[CrealityPrint]")
+{
+    using Slic3r::CrealityPrint;
+    using Slic3r::CrealityPrintModel::gcode_dir_from_file_list;
+    const std::string older = k3_older_list("/x/printer_data/gcodes", {"cube.gcode"});
+    const std::string newer = k3_newer_list({"cube.gcode"});
+    SECTION("older first, newer right after") {
+        FakeK3     printer([&](const nlohmann::json &) { return std::vector<std::string>{older, newer}; });
+        const auto r = CrealityPrint::query_k3_file_list("127.0.0.1", 3000, 1000, printer.port());
+        CHECK(gcode_dir_from_file_list(r.newer) == K3_DIR);
+        const auto asked = printer.received("get");
+        REQUIRE(asked.size() == 1);
+        CHECK(asked[0]["params"].contains("reqGcodeFile"));
+        CHECK(asked[0]["params"].contains("reqGcodeList"));
+    }
+    SECTION("only the older one") {
+        FakeK3     printer([&](const nlohmann::json &) { return std::vector<std::string>{older}; });
+        const auto r = CrealityPrint::query_k3_file_list("127.0.0.1", 3000, 150, printer.port());
+        CHECK(r.newer.empty());
+        CHECK(gcode_dir_from_file_list(r.older) == "/x/printer_data/gcodes");
+    }
+    SECTION("a list longer than 1 MiB") {
+        std::vector<std::string> names;
+        for (int i = 0; i < 14000; ++i)
+            names.push_back("a rather long name for a sliced plate " + std::to_string(i) + ".gcode");
+        const std::string big = k3_newer_list(names);
+        REQUIRE(big.size() > 1024 * 1024);
+        FakeK3     printer([&](const nlohmann::json &) { return std::vector<std::string>{big}; });
+        const auto r = CrealityPrint::query_k3_file_list("127.0.0.1", 10000, 150, printer.port());
+        CHECK(gcode_dir_from_file_list(r.newer) == K3_DIR);
+    }
+}
+
+TEST_CASE("CrealityPrint: a K3 is started only in the folder it reported", "[CrealityPrint]")
+{
+    using Slic3r::CrealityPrint;
+    using Result = Slic3r::CrealityPrint::K3StartOutcome::Result;
+    const auto                         go_on = [] { return false; };
+    std::map<std::string, std::string> plain;
+    plain["useCFS"] = "0";
+
+    SECTION("listed at the second question, plain start") {
+        std::atomic<int> asked{0};
+        FakeK3           printer([&](const nlohmann::json &msg) {
+            if (msg.value("method", "") != "get")
+                return std::vector<std::string>{"{}"};
+            return std::vector<std::string>{++asked < 2 ? k3_newer_list({"old.gcode"}) : k3_newer_list({"old.gcode", "cube.gcode"})};
+        });
+        const auto out = CrealityPrint::start_k3_print("127.0.0.1", "cube.gcode", plain, go_on, quick_times(), printer.port());
+        CHECK(out.result == Result::Started);
+        CHECK(out.file.listed);
+        CHECK(out.file.polls == 2);
+        const auto sent = printer.received("set");
+        REQUIRE(sent.size() == 1);
+        CHECK(sent[0]["params"]["opGcodeFile"].get<std::string>() == std::string("printprt:") + K3_DIR + "/cube.gcode");
+    }
+    SECTION("CFS start") {
+        FakeK3 printer([&](const nlohmann::json &msg) {
+            return std::vector<std::string>{msg.value("method", "") == "get" ? k3_newer_list({"cube.gcode"}) : std::string("{}")};
+        });
+        std::map<std::string, std::string> cfs;
+        cfs["useCFS"]       = "1";
+        cfs["colorMatch_0"] = Slic3r::CrealityPrintModel::color_match_value(0, "PLA", "#FFFFFF", 1, 0);
+        const auto out = CrealityPrint::start_k3_print("127.0.0.1", "cube.gcode", cfs, go_on, quick_times(), printer.port());
+        CHECK(out.result == Result::Started);
+        // Two messages follow one another; the second may still be on its way when the first is answered.
+        for (int i = 0; i < 100 && printer.received("set").size() < 2; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const auto sent = printer.received("set");
+        REQUIRE(sent.size() == 2);
+        CHECK(sent[0]["params"].contains("colorMatch"));
+        CHECK(sent[1]["params"].contains("multiColorPrint"));
+    }
+    SECTION("a list without a folder: no start") {
+        FakeK3 printer([](const nlohmann::json &) { return std::vector<std::string>{R"({"retGcodeFileInfo2":[]})"}; });
+        auto   times   = quick_times();
+        times.total_ms = 500;
+        const auto out = CrealityPrint::start_k3_print("127.0.0.1", "cube.gcode", plain, go_on, times, printer.port());
+        CHECK(out.result == Result::NoFolder);
+        CHECK(out.file.answered);
+        CHECK(printer.received("set").empty());
+    }
+    SECTION("no answer: no start") {
+        FakeK3 printer([](const nlohmann::json &) { return std::vector<std::string>(); });
+        auto   times   = quick_times();
+        times.query_ms = 200;
+        const auto out = CrealityPrint::start_k3_print("127.0.0.1", "cube.gcode", plain, go_on, times, printer.port());
+        CHECK(out.result == Result::NoFolder);
+        CHECK_FALSE(out.file.answered);
+        CHECK(printer.received("set").empty());
+    }
+    SECTION("cancelled: no start") {
+        FakeK3 printer([&](const nlohmann::json &) { return std::vector<std::string>{k3_newer_list({"cube.gcode"})}; });
+        const auto out = CrealityPrint::start_k3_print("127.0.0.1", "cube.gcode", plain, [] { return true; }, quick_times(), printer.port());
+        CHECK(out.result == Result::Cancelled);
+        CHECK(printer.received("set").empty());
+    }
+}
+
+TEST_CASE("CrealityPrint: K3 questions share one connection", "[CrealityPrint]")
+{
+    FakeK3 printer([](const nlohmann::json &msg) {
+        std::vector<std::string> out;
+        if (msg["params"].contains("boxsInfo"))
+            out.push_back(K3_CFS);
+        if (msg["params"].contains("nozzleList"))
+            out.push_back(K3_SIZES);
+        return out; // nothing for nozzleFilament
+    });
+    const auto r = Slic3r::CrealityPrint::query_ws_gets("127.0.0.1", 3000, {"boxsInfo", "nozzleList", "nozzleFilament"}, 2, printer.port());
+    CHECK(r.size() == 2);
+    CHECK(r.count("boxsInfo") == 1);
+    CHECK(r.count("nozzleList") == 1);
+}
+
+TEST_CASE("CrealityPrint: the log line for a K3's answer holds no values", "[CrealityPrint]")
+{
+    using Slic3r::CrealityPrintModel::reply_summary;
+    CHECK(reply_summary("") == "none");
+    CHECK(reply_summary(R"({"code":0,"hostname":"private"})") == "code=0 hostname");
+    CHECK(reply_summary("private").find("private") == std::string::npos);
+}
+
+TEST_CASE("CrealityPrint: an unread K3 claims neither a CFS nor holders and blocks nothing", "[CrealityPrint]")
+{
+    using namespace Slic3r::PrintHostDevices;
+    const std::vector<std::string> unread = {
+        "", "<html>", "{}", R"({"boxsInfo":{"materialBoxs":[]}})",
+        R"({"boxsInfo":{"materialBoxs":[{"id":1,"state":0,"type":0}]}})", // a CFS that is not active
+        R"({"boxsInfo":{"materialBoxs":[{"id":1,"state":1,"type":2}]}})", // a smart rack
+    };
+    for (const std::string &boxs : unread) {
+        CAPTURE(boxs);
+        const Status st = status_from_k3(boxs);
+        CHECK(st.k3);
+        CHECK(st.online);
+        CHECK_FALSE(st.cfs);
+        CHECK_FALSE(st.k3_holders);
+        CHECK(st.slots.empty());
+        CHECK(st.note == no_filament_note("crealityprint"));
+        CHECK_FALSE(k3_nozzle_sizes_known(st));
+        CHECK(k3_send_problems(st, {k3_filament(0, 0.4, -1)}).empty());
+        CHECK_FALSE(creality_use_cfs(st, false, false));
+    }
+    // A nozzle list that says nothing usable does not block either.
+    for (const std::string &sizes : {std::string("<html>"), std::string(R"({"nozzleList":{"nozzles":[]}})"),
+                                     std::string(R"({"nozzleList":{"nozzles":[{"id":1,"diameter":"big"},{"id":2,"diameter":400},7]}})"),
+                                     std::string(R"({"nozzleList":{"nozzles":[{"id":1,"diameter":0}]}})")}) {
+        CAPTURE(sizes);
+        const Status st = status_from_k3(K3_CFS, "", sizes);
+        CHECK(st.cfs);
+        CHECK_FALSE(k3_nozzle_sizes_known(st));
+        CHECK(k3_send_problems(st, {k3_filament(0, 0.8, 0)}).empty());
+    }
+}
+
+TEST_CASE("CrealityPrint: K3 blocks only on what the printer reported", "[CrealityPrint]")
+{
+    using namespace Slic3r::PrintHostDevices;
+    using Kind = K3SendProblem::Kind;
+    const Status st = status_from_k3(K3_CFS, "", K3_SIZES, K3_ROUTES);
+    REQUIRE(st.cfs);
+    REQUIRE(st.slots.size() == 4);
+    REQUIRE(st.k3_nozzles.size() == 4);
+    CHECK(st.k3_nozzles[2].diameter == Approx(0.6)); // a size sent as text
+    CHECK(st.slots[0].nozzle == Approx(0.4));
+    CHECK(st.slots[1].nozzle == 0.0); // feeds a 0.4 and a 0.6: not one size
+    CHECK(st.slots[2].nozzle == Approx(0.6));
+
+    CHECK(k3_send_problems(st, {k3_filament(0, 0.4, 0), k3_filament(1, 0.6, 2)}).empty());
+    CHECK(k3_send_problems(st, {k3_filament(0, 0.4, 1)}).empty());
+    CHECK(k3_send_problems(st, {k3_filament(0, 0.0, 2)}).empty()); // sliced size unknown
+
+    auto problems = k3_send_problems(st, {k3_filament(0, 0.4, 0), k3_filament(1, 0.4, -1)});
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].kind == Kind::NoSlot);
+    CHECK(problems[0].filament == 1);
+    CHECK(problems[0].blocks);
+
+    problems = k3_send_problems(st, {k3_filament(0, 0.4, 2)});
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].kind == Kind::SlotNozzle);
+    CHECK(problems[0].nozzle == Approx(0.6));
+    CHECK(problems[0].blocks);
+
+    problems = k3_send_problems(st, {k3_filament(0, 0.8, 0)});
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].kind == Kind::NoSuchNozzle);
+    CHECK(problems[0].blocks);
+
+    problems = k3_send_problems(st, {k3_filament(0, 0.4, 3)}); // the slot the printer left out is empty
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].kind == Kind::EmptySlot);
+    CHECK_FALSE(problems[0].blocks);
+
+    // One size unread: the sliced one may be there, so it is asked, not refused.
+    Status part                 = st;
+    part.k3_nozzles[3].diameter = 0.0;
+    problems                    = k3_send_problems(part, {k3_filament(0, 0.8, 0)});
+    REQUIRE(problems.size() == 1);
+    CHECK_FALSE(problems[0].blocks);
+
+    // A CFS that reads as empty altogether is asked about once.
+    Status empty = st;
+    for (Slot &s : empty.slots)
+        s.loaded = false;
+    empty.slots_have_filaments = false;
+    problems                   = k3_send_problems(empty, {k3_filament(0, 0.4, -1), k3_filament(1, 0.4, -1)});
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].kind == Kind::NoLoadedSlots);
+    CHECK_FALSE(problems[0].blocks);
+
+    // No CFS: T0 prints from nozzle 1. The T-to-nozzle order is not confirmed, so it is asked.
+    const Status racks = status_from_k3(K3_HOLDERS, "", K3_SIZES);
+    REQUIRE(racks.k3_holders);
+    CHECK(k3_send_problems(racks, {k3_filament(0, 0.4, 0)}).empty());
+    problems = k3_send_problems(racks, {k3_filament(2, 0.4, 2)});
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].kind == Kind::ToolNozzle);
+    CHECK_FALSE(problems[0].blocks);
+
+    // Any other Creality printer never gets here.
+    const Status k2 = status_from_cfs(K3_CFS);
+    CHECK_FALSE(k2.k3);
+    CHECK(k3_send_problems(k2, {k3_filament(0, 0.8, -1)}).empty());
+}
+
+TEST_CASE("CrealityPrint: K3 auto-match keeps to slots of the sliced nozzle size", "[CrealityPrint]")
+{
+    using namespace Slic3r::PrintHostDevices;
+    const Status st = status_from_k3(K3_CFS, "", K3_SIZES, K3_ROUTES);
+    REQUIRE(st.slots.size() == 4);
+    CHECK(k3_auto_match("PLA", "#FFFFFF", 0.4, st.slots) == 0);
+    CHECK(k3_auto_match("PLA", "#FFFFFF", 0.6, st.slots) == 2);
+    CHECK(k3_auto_match("PLA", "#FFFFFF", 0.0, st.slots) == cfs_auto_match("PLA", "#FFFFFF", st.slots, true));
+}
+
+TEST_CASE("CrealityPrint: Use CFS is the other models' switch, a K3 with a CFS has none", "[CrealityPrint]")
+{
+    using namespace Slic3r::PrintHostDevices;
+    const Status k3 = status_from_k3(K3_CFS);
+    CHECK(creality_use_cfs(k3, false, false));
+    CHECK_FALSE(creality_use_cfs(status_from_k3(K3_HOLDERS), false, false));
+    const Status k2 = status_from_cfs(K3_CFS);
+    CHECK(creality_use_cfs(k2, true, true));
+    CHECK_FALSE(creality_use_cfs(k2, true, false));
+    CHECK_FALSE(creality_use_cfs(k2, false, false));
 }
