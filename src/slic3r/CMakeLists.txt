@@ -170,6 +170,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Field.cpp
     GUI/FlowTableField.cpp
     GUI/FlowTableField.hpp
+    GUI/CalibPresetSave.cpp
+    GUI/CalibPresetSave.hpp
+    GUI/FirstLayerResultDialog.cpp
+    GUI/FirstLayerResultDialog.hpp
     GUI/MaxFlowResultDialog.cpp
     GUI/MaxFlowResultDialog.hpp
     GUI/Field.hpp
@@ -642,6 +646,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/AutomationRuntime.cpp
     GUI/Mcp/AutomationRuntime.hpp
     GUI/Mcp/AutomationRuntimePtr.hpp
+    GUI/Mcp/LayerShape.cpp
+    GUI/Mcp/LayerShape.hpp
     GUI/Mcp/McpEndpoint.cpp
     GUI/Mcp/McpEndpoint.hpp
     GUI/Mcp/McpTools.hpp
@@ -1572,6 +1578,7 @@ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r_gui SKIP
     GUI/Jobs/InsetPermanentJob.cpp                # short file-local names (state_of); kept apart so the batches stay as they were
+    GUI/Mcp/LayerShape.cpp                        # short file-local names (rounded, inside, box_json, ...)
     GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
     GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
     GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names

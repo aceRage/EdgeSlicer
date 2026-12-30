@@ -444,6 +444,10 @@ public:
     void            shared_pass_visit(double member_print_z);
     std::string     shared_pass_lift(ExtrusionRole role = erNone);
     std::string     shared_pass_travel_to(const Point& point, ExtrusionRole role, const std::string& comment, double target_z);
+    // Retract where the nozzle is, before a visit's or the layer end's way up.
+    std::string     shared_pass_retract(ExtrusionRole role);
+    // The travel acceleration and jerk of the first layer (0: leave them).
+    void            first_layer_travel_limits(unsigned int &acceleration, double &jerk) const;
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, ExtrusionRole role = erNone);
     // extra: Bambu Studio's extra_retract, filament pushed on top of the unretract (nothing when nothing is retracted).
@@ -1186,6 +1190,20 @@ private:
         double safe_z  = 0.;    // the group top, z_offset and z hop included
         bool   after_change = false; // S3 review (a): a tool change without a tower ran; the next visit travels higher
     } m_shared_pass_layer;
+    // Edge: the first layer calibration (Calib_First_Layer, FirstLayerTest.hpp). Each square of the grid prints its only
+    // layer at its own Z offset. The squares are visits of the shared tool pass above: up, level, down. Off (and without any
+    // effect) on every other print.
+    struct FirstLayerTestPrint {
+        bool   on      = false;
+        bool   entered = false; // the first object of the first layer was reached, from wherever the start G-code left the head
+        double safe_z  = 0.;    // of the travels, offsets included
+        std::map<const PrintObject*, double> dz; // of the squares
+    } m_first_layer_test;
+    // Reads the test from the print's calibration parameters. Throws a SlicingError when the plate, the process or an offset
+    // is not what the test allows. Called when m_config.z_offset holds the filament's Z offset too.
+    void prepare_first_layer_test(Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament);
+    // The object's visit on the test's first two layers.
+    void first_layer_test_visit(const PrintObject &object, double print_z);
     // S3 review (a): the least clearance over the group top for the first travel after a tool change without a tower.
     static constexpr double SharedPassChangeClearance = 3.;
     // The group top (z_offset included) of the layer printed last when it was a grouped one, else 0 (S2 review (f): the

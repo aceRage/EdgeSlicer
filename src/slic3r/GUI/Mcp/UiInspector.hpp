@@ -99,7 +99,7 @@ struct SentInput
 struct SnapshotOptions
 {
     std::string root = "all"; // all | main | dialog | popup
-    int         max_nodes = 400;
+    int         max_nodes = 600;
     bool        include_menus = true;
     bool        visible_only  = true;
     std::string query; // case-insensitive substring filter on label/value/name/class/option, or a kind

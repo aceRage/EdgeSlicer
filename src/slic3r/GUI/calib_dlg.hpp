@@ -15,7 +15,11 @@
 #include "wx/hyperlink.h"
 #include <wx/radiobox.h>
 #include "libslic3r/calib.hpp"
+#include "libslic3r/FirstLayerTest.hpp"
 #include "libslic3r/MaxFlowTest.hpp"
+
+#include <array>
+#include <vector>
 
 namespace Slic3r { namespace GUI {
 
@@ -236,6 +240,45 @@ protected:
     TextInput* m_tiStart;
     TextInput* m_tiEnd;
     TextInput* m_tiLength;
+};
+
+// Edge: Calibration > First layer > Start test. A value past the safety limits snaps back to the limit when its field is left
+// or OK is pressed, and a line says which rule it was.
+class FirstLayer_Calibration_Dlg : public DPIDialog
+{
+public:
+    FirstLayer_Calibration_Dlg(wxWindow* parent);
+    void on_dpi_changed(const wxRect& suggested_rect) override;
+
+private:
+    struct Range
+    {
+        TextInput* from{ nullptr };
+        TextInput* to{ nullptr };
+        TextInput* step{ nullptr };
+
+        std::array<TextInput*, 3> fields() const { return { from, to, step }; }
+        bool read(FirstLayerTestRange& range) const;
+        void write(const FirstLayerTestRange& range) const;
+    };
+
+    int                       filament_slot() const; // from 0
+    const DynamicPrintConfig& filament_config() const;
+    FirstLayerTestSetup       setup() const;
+    bool                      snap(); // true when a value changed
+    void                      update();
+    void                      on_start();
+
+    std::vector<InfillPattern> m_patterns; // rows of m_pattern
+    wxString                   m_snapped;  // what snap() changed, until the next edit
+    FirstLayerTest             m_test;     // what the fields say; not valid while they are wrong
+
+    Range         m_z, m_flow;
+    ComboBox*     m_pattern{ nullptr };
+    ComboBox*     m_filament{ nullptr }; // with more than one slot
+    ::Label*      m_error{ nullptr };
+    ::Label*      m_info{ nullptr };
+    Button*       m_ok{ nullptr };
 };
 }} // namespace Slic3r::GUI
 #endif

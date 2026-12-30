@@ -167,6 +167,7 @@
 #include "Widgets/NozzleStrip.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "libslic3r/MaxFlowTest.hpp"
+#include "CalibPresetSave.hpp"
 // Ultra: needed to stop the LAN camera around the modal send flow (see ultra_pause_device_camera).
 #include "Monitor.hpp"
 #include "MediaPlayCtrl.h"
@@ -25214,6 +25215,57 @@ void Plater::calib_temp_retraction(const Calib_Params& params)
     wxGetApp().get_tab(Preset::TYPE_PRINTER)->reload_config();
 
     p->background_process.fff_print()->set_calib_params(params);
+}
+
+void Plater::calib_first_layer(const FirstLayerTestRange& z_offsets, const FirstLayerTestRange& flows, InfillPattern pattern, int filament)
+{
+    if (new_project(false, false, _L("First layer test")) == wxID_CANCEL)
+        return;
+    wxGetApp().mainframe->select_tab(size_t(MainFrame::tp3DEditor));
+
+    PresetBundle&             bundle  = *wxGetApp().preset_bundle;
+    DynamicPrintConfig&       process = bundle.prints.get_edited_preset().config;
+    const DynamicPrintConfig& printer = bundle.printers.get_edited_preset().config;
+    const Preset&             slot    = calibration_filament(bundle, filament - 1);
+    // Starting the project may have dropped unsaved edits the dialog still saw.
+    const FirstLayerTestSetup  setup  = first_layer_test_setup(printer, process, slot.config);
+    const FirstLayerTest       test   = plan_first_layer_test(setup, z_offsets, flows, pattern, filament);
+    const FirstLayerTestLayout layout = first_layer_test_layout(test, first_layer_test_printable(printer));
+    if (!test.valid() || !layout.fits()) {
+        MessageDialog(this, _L("The test does not suit the settings of the new project. Start it again to see what is allowed now."), _L("First layer test"),
+                      wxICON_WARNING | wxOK).ShowModal();
+        return;
+    }
+
+    apply_first_layer_test_process(process);
+    make_first_layer_test(model(), test, layout);
+    PartPlate*          plate  = get_partplate_list().get_curr_plate();
+    const Vec3d         origin = plate != nullptr ? plate->get_origin() : Vec3d(Vec3d::Zero());
+    std::vector<size_t> object_idxs;
+    for (size_t i = 0; i < model().objects.size(); ++i) {
+        ModelInstance* instance = model().objects[i]->instances.front();
+        instance->set_offset(instance->get_offset() + origin);
+        sidebar().obj_list()->add_object_to_list(i, i + 1 == model().objects.size());
+        object_idxs.push_back(i);
+    }
+    changed_objects(object_idxs);
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+
+    p->background_process.fff_print()->set_calib_params(first_layer_test_calib_params(test));
+
+    // Remembered, so the result can be saved after the print (Calibration > First layer > Save result).
+    FirstLayerTestRecord record;
+    record.time            = std::int64_t(std::time(nullptr));
+    record.printer_preset  = bundle.printers.get_edited_preset().name;
+    record.process_preset  = bundle.prints.get_edited_preset().name;
+    record.filament_preset = slot.name;
+    record.setup           = setup;
+    record.z_offsets       = test.z_offsets;
+    record.flows           = test.flows;
+    record.pattern         = ConfigOptionEnum<InfillPattern>(test.pattern).serialize();
+    record.plate           = bundle.project_config.opt_serialize("curr_bed_type");
+    add_first_layer_test_record(first_layer_test_records_file(), record);
 }
 
 void Plater::calib_VFA(const Calib_Params& params)

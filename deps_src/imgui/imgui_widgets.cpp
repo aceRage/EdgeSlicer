@@ -233,6 +233,7 @@ void ImGui::TextEx(const char* text, const char* text_end, ImGuiTextFlags flags)
         text_size.y = (pos - text_pos).y;
 
         ImRect bb(text_pos, text_pos + text_size);
+        IMGUI_TEST_ENGINE_TEXT(bb, text, text_end);
         ItemSize(text_size, 0.0f);
         ItemAdd(bb, 0);
     }
@@ -242,6 +243,7 @@ void ImGui::TextEx(const char* text, const char* text_end, ImGuiTextFlags flags)
         const ImVec2 text_size = CalcTextSize(text_begin, text_end, false, wrap_width);
 
         ImRect bb(text_pos, text_pos + text_size);
+        IMGUI_TEST_ENGINE_TEXT(bb, text_begin, text_end); // before the clip test: a scrolled-out text is told too
         ItemSize(text_size, 0.0f);
         if (!ItemAdd(bb, 0))
             return;
