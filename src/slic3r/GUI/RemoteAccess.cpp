@@ -2474,7 +2474,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
     try { SnapmakerLan::prefer_lan((*out)["printers"]); } catch (...) {}
     // Work List PR 12: what the printer behind a Snapmaker cloud connect says about itself (row["cloud"]).
     try {
-        for (nlohmann::json& p : (*out)["printers"]) SnapmakerCloudRoute::describe_row(p);
+        for (nlohmann::json& p : (*out)["printers"]) SnapmakerCloudRoute::describe_row(p, watching);
     } catch (...) {}
     // Skip objects v1: every row carries skip_objects. The Moonraker rows have theirs by now; a
     // Bambu row left the push it was read with (P1), answered here because it may read the skip

@@ -460,18 +460,18 @@ TEST_CASE("cloud route: the connect row is described only for the session's own 
 
     json other      = row;
     other["lan_id"] = "sm:U1-0002";
-    Route::describe_row(other);
+    Route::describe_row(other, true);
     CHECK_FALSE(other.contains("cloud"));
     json lan   = row;
     lan["via"] = "lan";
-    Route::describe_row(lan);
+    Route::describe_row(lan, true);
     CHECK_FALSE(lan.contains("cloud"));
     json none = row;
     none.erase("lan_id");
-    Route::describe_row(none);
+    Route::describe_row(none, true);
     CHECK_FALSE(none.contains("cloud"));
 
-    Route::describe_row(row);
+    Route::describe_row(row, true);
     REQUIRE(row.contains("cloud"));
     CHECK(row["id"] == "connect"); // the phone's row is what it was
     CHECK(row["cloud"]["serial"] == SN);
@@ -479,7 +479,7 @@ TEST_CASE("cloud route: the connect row is described only for the session's own 
     CHECK(row["cloud"]["toolheads"].size() == 2);
     CHECK(Route::name_of(SN) == "Workshop U1");
     // Polled again at once: the same answer, no second question.
-    Route::describe_row(row);
+    Route::describe_row(row, true);
     CHECK(session->count("printer.objects.query") == 1);
 }
 

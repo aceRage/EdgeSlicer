@@ -205,6 +205,7 @@ bool        s_asking { false };
 long long   s_asked_ms { -1 };
 
 constexpr long long STATE_TTL_MS  = 4000;  // as a LAN card's (Presence::PROBE_TTL_MS)
+constexpr long long IDLE_TTL_MS   = 40000; // nobody looks: only so that the row stays true
 constexpr long long SILENCE_S     = 60;    // Presence::SILENCE_MS: no answer for this long is offline
 constexpr int       ROW_BUDGET_MS = 2500;  // what one /api/printers waits
 
@@ -221,7 +222,7 @@ std::string name_of(const std::string& serial)
     return it == s_names.end() ? std::string("The Snapmaker U1") : it->second;
 }
 
-void describe_row(json& row)
+void describe_row(json& row, bool watching)
 {
     if (!row.is_object() || text_of(row, "id") != "connect" || text_of(row, "via") != "cloud") return;
     const std::string lan_id = text_of(row, "lan_id");
@@ -241,7 +242,7 @@ void describe_row(json& row)
             s_asked_ms     = -1;
         }
         // One question at a time, whoever polls: the others get the last answer.
-        if (!s_asking && (s_asked_ms < 0 || now - s_asked_ms >= STATE_TTL_MS)) {
+        if (!s_asking && (s_asked_ms < 0 || now - s_asked_ms >= (watching ? STATE_TTL_MS : IDLE_TTL_MS))) {
             ask        = true;
             s_asking   = true;
             s_asked_ms = now;

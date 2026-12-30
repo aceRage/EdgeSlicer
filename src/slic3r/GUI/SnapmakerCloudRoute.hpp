@@ -78,8 +78,9 @@ State          read_state(Session& session, const std::string& serial, int timeo
 // What the "connect" row of /api/printers says about the printer: row["cloud"] = {serial, status_at,
 // watched, print_status, task, toolheads, ...}, the LAN card's own fields. Only for a row of the Snapmaker
 // cloud whose lan_id is the session's serial and whose printer answered; otherwise the row is left alone,
-// so nothing takes it for a reachable printer. Asks at most every few seconds. Never on the GUI thread.
-void describe_row(nlohmann::json& row);
+// so nothing takes it for a reachable printer. Asks every few seconds while somebody looks at the printers or
+// a job is out (`watching`), else about once a minute. Never on the GUI thread.
+void describe_row(nlohmann::json& row, bool watching);
 // What the last such row called the printer, else "The Snapmaker U1".
 std::string    name_of(const std::string& serial);
 // The row fields of a State (describe_row's "cloud" object).
