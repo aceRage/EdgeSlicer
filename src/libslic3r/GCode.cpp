@@ -6090,7 +6090,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 const PrintObject& object = *(*print_object_instance_sequential_active)->print_object;
                 // This copy's own prime tower, if it has one (per-object prime towers).
                 const ObjectWipeTower *object_tower = print.object_wipe_tower(*print_object_instance_sequential_active);
-                if (&object != prev_object || tool_ordering.first_extruder() != final_extruder_id) {
+                // The first object keeps the ordering the start G-code was written for: that has loaded its first filament,
+                // not its last. (Print::plan_print_by_object() plans it the same way.)
+                if (finished_objects > 0 && (&object != prev_object || tool_ordering.first_extruder() != final_extruder_id)) {
                     tool_ordering                = print.by_object_tool_ordering(object, final_extruder_id);
                     unsigned int new_extruder_id = tool_ordering.first_extruder();
                     if (new_extruder_id == (unsigned int) -1)
@@ -11202,20 +11204,19 @@ LayerResult GCode::process_layer(const Print& print,
         for (size_t group_idx = 0; group_idx < print.skirt_brim_groups().size(); ++group_idx) {
             const Print::SkirtBrimGroup& group = print.skirt_brim_groups()[group_idx];
             if (group.skirt.empty() || moved != (m_skirt_group_filament[group_idx] >= 0) ||
-                (moved && unsigned(m_skirt_group_filament[group_idx]) != extruder_id))
+                extruder_id != (moved ? unsigned(m_skirt_group_filament[group_idx]) : layer_extruders.front()))
                 continue;
 
-            std::optional<LayerTools> moved_tools;
-            if (moved) {
-                moved_tools.emplace(layer_tools);
-                moved_tools->extruders = { extruder_id };
-            }
+            // The filament of this pass lays it. Not layer_tools.extruders.front(): the layer starts with the filament that
+            // is loaded, which may be another one, and the skirt was then left out.
+            LayerTools skirt_tools = layer_tools;
+            skirt_tools.extruders  = { extruder_id };
             // Shared tool pass (S2): the skirt is a visit at the anchor Z, left by a lift; nothing if it prints nothing.
             const SharedPassLayer saved_shared_pass = m_shared_pass_layer;
             const coordf_t        saved_nominal_z   = m_nominal_z;
             this->shared_pass_visit(print_z);
             std::string skirt_gcode = generate_skirt(print, group.skirt, Point(0, 0), layer.object()->config().skirt_start_angle,
-                                                     moved_tools ? *moved_tools : layer_tools, layer, extruder_id,
+                                                     skirt_tools, layer, extruder_id,
                                                      m_skirt_group_done[group_idx], m_skirt_group_cut[group_idx]);
             if (m_shared_pass_layer.active) {
                 if (skirt_gcode.empty()) {
