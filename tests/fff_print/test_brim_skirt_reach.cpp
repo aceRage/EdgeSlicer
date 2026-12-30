@@ -449,7 +449,7 @@ TEST_CASE("H2D: an object's brim and skirt are laid by its own nozzle, with and 
         const Outcome out = export_plate(print, model, two_filaments(H2D, settings, "2,1"));
         CHECK(out.notices == Notices{});
         CHECK(out.outside < 0.1);
-        const std::map<int, Range> &laid = skirt ? out.skirt : out.brim;
+        const auto &laid = skirt ? out.skirt : out.brim;
         REQUIRE(laid.count(0) == 1);
         REQUIRE(laid.count(1) == 1);
         CHECK(laid.at(0).lo > 80.);
