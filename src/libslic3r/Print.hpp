@@ -1131,6 +1131,7 @@ private:
     void process_external_surfaces();
     void discover_vertical_shells();
     void prepare_under_top_infill();
+    void prepare_light_wall_bands();
     void bridge_over_infill();
     void clip_fill_surfaces();
     void discover_horizontal_shells();
@@ -1204,6 +1205,8 @@ private:
     FillAdaptive::RegionOctrees             m_adaptive_fill_octrees;
     std::vector<BoundingBox>                m_separated_body_bboxes;
     FillLightning::GeneratorPtr m_lightning_generator;
+    // EdgeSlicer, light wall protection: light_wall_band_depths(), resolved by Print::apply(). Empty without a band.
+    std::vector<double>                     m_light_wall_band_depths;
     // EdgeSlicer: sparse_infill_layout_widths() when the octrees and the lightning trees were built.
     std::vector<double>                     m_sparse_infill_layout_widths;
     AdaptiveInfillFields m_adaptive_infill_fields;

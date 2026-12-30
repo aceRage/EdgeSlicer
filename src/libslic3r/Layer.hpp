@@ -67,6 +67,10 @@ public:
     // BBS: Unspecified fill polygons, used for interecting when we don't want the infill/perimeter overlap
     ExPolygons                  fill_no_overlap_expolygons;
 
+    // EdgeSlicer, light wall protection (LightWallProtection.hpp): the part of the fill area that group_fills() turns from
+    // sparse infill into a solid band in the walls' filament. Written by every prepare_infill(), empty without the feature.
+    ExPolygons                  light_wall_band;
+
     // Mixed-layer-height band merge (runtime only, recomputed by every prepare_infill(), never serialized):
     // what this region gives up on this layer and, on the group top, what it extrudes instead.
     // A region may hold several patches on one layer: disjoint group-top slabs after local Z-conflict

@@ -70,6 +70,9 @@ FillFilamentSource fill_filament_source(const PrintRegionConfig &config, Extrusi
 
 FillFilamentSource fill_filament_source(const PrintRegionConfig &config, const ExtrusionEntityCollection &fill)
 {
+    // EdgeSlicer, light wall protection: the band behind light walls is the walls' colour, whatever its role says.
+    if (fill.light_wall_band)
+        return FillFilamentSource::Wall;
     const ExtrusionRole role = fill.entities.empty() ? erNone : fill.entities.front()->role();
     return fill_filament_source(config, role, fill.ironed_surface);
 }

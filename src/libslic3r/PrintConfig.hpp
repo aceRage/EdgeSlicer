@@ -2385,6 +2385,10 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // BBS
     ((ConfigOptionBool,                flush_into_infill))
     ((ConfigOptionBool,                flush_into_support))
+    // EdgeSlicer, light wall protection (LightWallProtection.hpp).
+    ((ConfigOptionBool,                flush_light_wall_protection))
+    ((ConfigOptionFloat,               flush_light_wall_depth))
+    ((ConfigOptionPercent,             flush_light_wall_brightness))
     // BBS
     ((ConfigOptionFloat,              tree_support_branch_distance))
     ((ConfigOptionFloat,              tree_support_tip_diameter))

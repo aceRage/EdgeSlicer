@@ -796,6 +796,8 @@ void PrintObject::prepare_infill()
 
     // Bridge anchoring already generates sparse lines. Both passes must see the same density.
     this->prepare_under_top_infill();
+    // So does the band behind light walls, which is cut out of the sparse infill in group_fills().
+    this->prepare_light_wall_bands();
 
     // the following step needs to be done before combination because it may need
     // to remove only half of the combined infill
@@ -2387,6 +2389,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "under_top_infill_density"
             || opt_key == "under_top_infill_scope"
             || opt_key == "under_top_infill_min_width"
+            || opt_key == "flush_light_wall_protection"
+            || opt_key == "flush_light_wall_depth"
+            || opt_key == "flush_light_wall_brightness"
             || opt_key == "infill_multiline"
             || opt_key == "infill_combination"
             || opt_key == "infill_combination_max_layer_height"
@@ -6384,7 +6389,7 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
             if (coll == nullptr || coll->entities.empty())
                 continue;
             const ExtrusionRole role = coll->entities.front()->role();
-            if (is_top_surface_filament_role(role) || is_bottom_surface_filament_role(role) || role == erIroning)
+            if (coll->light_wall_band || is_top_surface_filament_role(role) || is_bottom_surface_filament_role(role) || role == erIroning)
                 out.surfaces.push_back(fill_filament_source_1based(c, fill_filament_source(c, *coll)));
         }
         return out;
@@ -7569,6 +7574,12 @@ void PrintObject::combine_infill()
                 if (!reinforced.empty())
                     intersection = diff_ex(intersection, offset(union_ex(reinforced), clearance_offset));
             }
+            // The band behind light walls is printed at every layer, up to its edge: it needs no clearance.
+            const bool light_wall_band = ! use_solid_infill && std::any_of(layerms.begin(), layerms.end(),
+                [](const LayerRegion *layerm) { return ! layerm->light_wall_band.empty(); });
+            if (light_wall_band)
+                for (const LayerRegion *layerm : layerms)
+                    intersection = diff_ex(intersection, layerm->light_wall_band);
             const double area_threshold = layerms.front()->infill_area_threshold();
             if (area_threshold > 0.)
                 intersection.erase(std::remove_if(intersection.begin(), intersection.end(),
@@ -7581,7 +7592,12 @@ void PrintObject::combine_infill()
             for (LayerRegion *layerm : layerms) {
                 Polygons internal = to_polygons(std::move(layerm->fill_surfaces.filter_by_type(surface_type)));
                 layerm->fill_surfaces.remove_type(surface_type);
-                layerm->fill_surfaces.append(diff_ex(internal, intersection_with_clearance), surface_type);
+                // The clearance of the combined infill would reach into the band.
+                ExPolygons cleared;
+                if (light_wall_band)
+                    cleared = diff_ex(intersection_with_clearance, layerm->light_wall_band);
+                const Polygons clearance = light_wall_band ? to_polygons(cleared) : intersection_with_clearance;
+                layerm->fill_surfaces.append(diff_ex(internal, clearance), surface_type);
                 if (layerm == layerms.back()) {
                     // Apply surfaces back with adjusted depth to the uppermost layer.
                     Surface templ(surface_type, ExPolygon());
@@ -7593,7 +7609,7 @@ void PrintObject::combine_infill()
                 } else {
                     // Save void surfaces.
                     layerm->fill_surfaces.append(
-                        intersection_ex(internal, intersection_with_clearance),
+                        intersection_ex(internal, clearance),
                         stInternalVoid);
                 }
             }

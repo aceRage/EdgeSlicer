@@ -7465,7 +7465,7 @@ static const std::set<std::string> s_print_carry_printer_coupled_keys {
     // toolchanger, dual nozzle). All wipe_tower_* and prime_tower_* keys are covered by prefix.
     "enable_prime_tower", "prime_volume", "prime_volume_mode", "preload_all_filaments", "enable_tower_interface_features",
     "local_z_wipe_tower_purge_lines", "wiping_volumes_extruders", "single_extruder_multi_material_priming",
-    "flush_into_infill", "flush_into_objects", "flush_into_support",
+    "flush_into_infill", "flush_into_objects", "flush_into_support", "flush_light_wall_protection", "flush_light_wall_depth", "flush_light_wall_brightness",
     // Tool-change ordering strategy of toolchangers.
     "toolchange_ordering", "toolchange_cyclic_order", "toolchange_cyclic_first_layer",
     // Firmware / G-code output features.

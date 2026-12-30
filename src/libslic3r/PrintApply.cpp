@@ -3,6 +3,7 @@
 #include "FilamentMapDecision.hpp"
 #include "FilamentMapDecisionCache.hpp"
 #include "GCode/ToolOrdering.hpp"
+#include "LightWallProtection.hpp"
 #include "MixedFilament.hpp"
 #include "Model.hpp"
 #include "Print.hpp"
@@ -2960,6 +2961,16 @@ Print::ApplyStatus Print::apply_with_map(const Model &model, DynamicPrintConfig 
         }
         if (regenerate)
             update_apply_status(object->invalidate_step(posPerimeters));
+    }
+
+    // EdgeSlicer, light wall protection: which regions get a band depends on the filaments' colours, the prime tower and
+    // the filaments in use, none of which re-runs the infill by itself. All are final here.
+    for (PrintObject *object : m_objects) {
+        std::vector<double> depths = light_wall_band_depths(*this, *object);
+        if (depths != object->m_light_wall_band_depths) {
+            update_apply_status(object->invalidate_step(posPrepareInfill));
+            object->m_light_wall_band_depths = std::move(depths);
+        }
     }
 
     // Update SlicingParameters for each object where the SlicingParameters is not valid.

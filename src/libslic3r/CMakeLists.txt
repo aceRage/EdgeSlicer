@@ -744,6 +744,8 @@ set(lisbslic3r_sources
     ToolSlots.hpp
     ConsistentLayerTime.cpp
     ConsistentLayerTime.hpp
+    LightWallProtection.cpp
+    LightWallProtection.hpp
     ConsistentLayerTimeInfill.cpp
     ConsistentLayerTimeInfill.hpp
     LayerTimeSpeedSmoothing.cpp
