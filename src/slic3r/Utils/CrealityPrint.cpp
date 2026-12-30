@@ -8,6 +8,7 @@
 #include <memory>
 #include <sstream>
 #include <exception>
+#include <thread>
 #include <boost/format.hpp>
 #include <boost/foreach.hpp>
 #include <boost/log/trivial.hpp>
@@ -128,6 +129,7 @@ PrintHostPostUploadActions CrealityPrint::get_post_upload_actions() const {
 
 bool CrealityPrint::upload(PrintHostUpload upload_data, ProgressFn prorgess_fn, ErrorFn error_fn, InfoFn info_fn) const
 {   
+    m_uploaded_not_started = false;
     const char* name = get_name();
     const auto upload_filename = upload_data.upload_path.filename();
     const auto upload_parent_path = upload_data.upload_path.parent_path();
@@ -153,7 +155,37 @@ bool CrealityPrint::upload(PrintHostUpload upload_data, ProgressFn prorgess_fn, 
         .on_complete([&](std::string body, unsigned status) {
             BOOST_LOG_TRIVIAL(debug) << boost::format("%1%: File uploaded: HTTP %2%: %3%") % name % status % body;
 
-            if (upload_data.post_action == PrintHostPostUploadAction::StartPrint) {
+            if (upload_data.post_action == PrintHostPostUploadAction::StartPrint && CrealityPrintModel::is_k3(effective_model())) {
+                // The progress function is also how the queue tells a running job to stop. 99 %: the file
+                // is over, the print is not started yet, so the job is neither done nor past cancelling.
+                auto tell_queue = [&prorgess_fn](bool cancel) {
+                    const std::string none;
+                    prorgess_fn(Http::Progress(0, 0, 100, 99, none), cancel);
+                    return cancel;
+                };
+                K3StartOutcome started;
+                try {
+                    started = start_k3_print(m_host, safe_upload_filename, upload_data.extended_info, [&tell_queue] { return tell_queue(false); });
+                } catch (const std::exception &e) {
+                    BOOST_LOG_TRIVIAL(error) << "CrealityPrint: Error starting the K3 print: " << e.what();
+                    started.error = e.what();
+                }
+                res = started.result == K3StartOutcome::Result::Started;
+                m_uploaded_not_started = !res && started.result != K3StartOutcome::Result::Cancelled;
+                switch (started.result) {
+                case K3StartOutcome::Result::Started: break;
+                case K3StartOutcome::Result::Cancelled: tell_queue(true); break;
+                case K3StartOutcome::Result::NoFolder:
+                    error_fn(_L("The file was uploaded, but the printer did not say where it is stored, so the print was not started. "
+                                "Start it from the printer's screen."));
+                    break;
+                case K3StartOutcome::Result::SendFailed:
+                    error_fn(GUI::format_wxstr(_L("The file was uploaded, but the print could not be started (%1%). Start it from the "
+                                                  "printer's screen."),
+                                               wxString::FromUTF8(started.error)));
+                    break;
+                }
+            } else if (upload_data.post_action == PrintHostPostUploadAction::StartPrint) {
                 wxString errormsg;
                 if (!start_print(errormsg, safe_upload_filename, upload_data.extended_info)) {
                     error_fn(std::move(errormsg));
@@ -209,6 +241,7 @@ struct CrealityWsClient::Impl
     std::unique_ptr<websocket::stream<beast::tcp_stream>>      ws;
     int                                                        step_ms  = 5000;
     int                                                        total_ms = 0;
+    size_t                                                     max_message = 1024 * 1024;
     std::chrono::steady_clock::time_point                      start    = std::chrono::steady_clock::now();
     std::atomic<bool>                                          open { false };
     bool                                                       timed_out = false;
@@ -310,6 +343,10 @@ bool CrealityWsClient::is_cancelled() const { return m && m->cancelled.load(); }
 
 int CrealityWsClient::remaining_ms() const { return m ? m->remaining() : 0; }
 
+void CrealityWsClient::set_step_timeout(int ms) { m->step_ms = std::max(1, ms); }
+
+void CrealityWsClient::set_max_message(size_t bytes) { m->max_message = bytes; }
+
 void CrealityWsClient::cancel()
 {
     if (!m)
@@ -341,7 +378,7 @@ bool CrealityWsClient::open(const std::string &host_url, const std::string &port
         return false;
 
     m->ws = std::make_unique<websocket::stream<beast::tcp_stream>>(m->ioc);
-    m->ws->read_message_max(1024 * 1024);
+    m->ws->read_message_max(m->max_message);
     m->ws->set_option(websocket::stream_base::decorator([](websocket::request_type &req) {
         req.set(http::field::user_agent, std::string(BOOST_BEAST_VERSION_STRING) + " creality-ws");
     }));
@@ -568,73 +605,194 @@ std::string CrealityPrint::query_boxes_info(const std::string &host, int timeout
 
 std::string CrealityPrint::query_boxes_info(int timeout_s) const { return query_boxes_info(m_host, timeout_s); }
 
-std::string CrealityPrint::query_ws_get(const std::string &host, int timeout_s, const std::string &param_key,
-                                        const std::string &expected_key, const std::string &port)
+namespace {
+
+int ms_until(std::chrono::steady_clock::time_point when)
 {
-    const int        budget_ms = std::max(1, timeout_s) * 1000;
-    CrealityWsClient ws(budget_ms, budget_ms);
-    std::string      err;
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(when - std::chrono::steady_clock::now()).count();
+    return left > 0 ? static_cast<int>(left) : 0;
+}
+
+// The next message that is not a heartbeat, before `deadline`. False when the time is up or the
+// printer hung up; a read that runs out of time ends the connection (CrealityWsClient), so a caller
+// that wants to ask again opens a new one.
+bool read_message(CrealityWsClient &ws, std::chrono::steady_clock::time_point deadline, std::string &frame)
+{
+    std::string err;
+    for (;;) {
+        const int left = ms_until(deadline);
+        if (left <= 0)
+            return false;
+        ws.set_step_timeout(left);
+        if (!ws.read_once(frame, err))
+            return false;
+        if (frame.find("heart_beat") == std::string::npos)
+            return true;
+        ws.write("ok", err);
+    }
+}
+
+} // namespace
+
+std::map<std::string, std::string> CrealityPrint::query_ws_gets(const std::string &host, int timeout_ms, const std::vector<std::string> &keys,
+                                                                size_t required, const std::string &port)
+{
+    std::map<std::string, std::string> out;
+    CrealityWsClient                   ws(timeout_ms, timeout_ms);
+    std::string                        err;
     if (!ws.open(host, port, err)) {
-        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: " << param_key << " open failed: " << err;
-        return {};
+        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: K3 query open failed: " << err;
+        return out;
     }
-    const json query = {{"method", "get"}, {"params", {{param_key, 1}}}};
-    if (!ws.write(to_string(query), err)) {
-        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: " << param_key << " write failed: " << err;
-        return {};
+    for (const std::string &key : keys) {
+        json query;
+        query["method"]      = "get";
+        query["params"][key] = 1;
+        if (!ws.write(query.dump(), err)) {
+            BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: K3 query " << key << " write failed: " << err;
+            return out;
+        }
     }
-    std::string result;
-    if (!ws.read_until(expected_key, result, err)) {
-        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: " << param_key << " read failed: " << err;
-        return {};
+    auto        deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ws.remaining_ms());
+    bool        settling = false;
+    std::string frame;
+    while (out.size() < keys.size() && read_message(ws, deadline, frame)) {
+        for (const std::string &key : keys)
+            if (frame.find('"' + key + '"') != std::string::npos)
+                out[key] = frame;
+        size_t have = 0;
+        for (size_t i = 0; i < keys.size() && i < required; ++i)
+            have += out.count(keys[i]);
+        if (!settling && have >= std::min(required, keys.size())) {
+            settling = true;
+            deadline = std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(500));
+        }
     }
     ws.close();
-    return result;
+    return out;
 }
 
-std::string CrealityPrint::query_gcode_file_list(const std::string &host, int timeout_s, const std::string &port)
+CrealityPrintModel::K3FileListReply CrealityPrint::query_k3_file_list(const std::string &host, int timeout_ms, int form_ms,
+                                                                      const std::string &port)
 {
-    std::string body = query_ws_get(host, timeout_s, "reqGcodeFile", "retGcodeFileInfo", port);
-    if (body.empty())
-        body = query_ws_get(host, timeout_s, "reqGcodeList", "retGcodeFileInfo", port);
-    return body;
+    CrealityPrintModel::K3FileListReply out;
+    CrealityWsClient                    ws(timeout_ms, timeout_ms);
+    std::string                         err;
+    ws.set_max_message(CrealityPrintModel::K3_FILE_LIST_MAX_BYTES);
+    if (!ws.open(host, port, err)) {
+        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: K3 file list open failed: " << err;
+        return out;
+    }
+    const json query = {{"method", "get"}, {"params", {{"reqGcodeFile", 1}, {"reqGcodeList", 1}}}};
+    if (!ws.write(query.dump(), err)) {
+        BOOST_LOG_TRIVIAL(warning) << "CrealityPrint: K3 file list write failed: " << err;
+        return out;
+    }
+    auto        deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ws.remaining_ms());
+    bool        settling = false;
+    std::string frame;
+    while (read_message(ws, deadline, frame)) {
+        if (frame.find("retGcodeFileInfo") == std::string::npos)
+            continue;
+        const CrealityPrintModel::FileListForms forms = CrealityPrintModel::file_list_forms(frame);
+        if (forms.older)
+            out.older = frame;
+        if (forms.newer) {
+            out.newer = frame;
+            std::string form;
+            CrealityPrintModel::gcode_dir_from_file_list(frame, &form);
+            if (form == "retGcodeFileInfo2")
+                break;
+        }
+        if (!settling && (forms.newer || forms.older)) {
+            settling = true;
+            deadline = std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(form_ms));
+        }
+    }
+    ws.close();
+    return out;
 }
 
-std::string CrealityPrint::query_moonraker_info(const std::string &host, int timeout_s)
+CrealityPrint::K3StartOutcome CrealityPrint::start_k3_print(const std::string &host, const std::string &filename,
+                                                            const std::map<std::string, std::string> &extended_info,
+                                                            const std::function<bool()> &cancelled,
+                                                            const CrealityPrintModel::K3WaitTimes &times, const std::string &port)
 {
-    std::string bare = CrealityPrintModel::ws_host(host);
-    if (bare.empty())
-        return {};
-    const int   wait = std::max(1, timeout_s);
-    std::string url  = "http://" + bare + ":7125/printer/info";
-    std::string body;
-    auto        http = Http::get(std::move(url));
-    http.tls_policy(Http::TlsPolicy::PrintHost)
-        .timeout_connect(wait)
-        .timeout_max(wait)
-        .size_limit(512 * 1024)
-        .on_complete([&](std::string reply, unsigned) { body = std::move(reply); })
-        .perform_sync();
-    return body;
+    using steady = std::chrono::steady_clock;
+    K3StartOutcome out;
+    const auto     begun = steady::now();
+    auto           pause = [&cancelled](int ms) {
+        const auto until = steady::now() + std::chrono::milliseconds(ms);
+        for (;;) {
+            if (cancelled && cancelled())
+                return false;
+            const int left = ms_until(until);
+            if (left <= 0)
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::min(left, 200)));
+        }
+    };
+    out.file = CrealityPrintModel::k3_wait_for_upload(
+        filename, times,
+        [&host, &port, &times](int ms) {
+            const CrealityPrintModel::K3FileListReply reply = query_k3_file_list(host, ms, times.form_ms, port);
+            BOOST_LOG_TRIVIAL(info) << "CrealityPrint: K3 file list: retGcodeFileInfo2 " << (reply.newer.empty() ? "no" : "yes") << " ("
+                                    << reply.newer.size() << " bytes), retGcodeFileInfo " << (reply.older.empty() ? "no" : "yes") << " ("
+                                    << reply.older.size() << " bytes)";
+            return reply;
+        },
+        pause,
+        [begun] { return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(steady::now() - begun).count()); });
+    BOOST_LOG_TRIVIAL(info) << "CrealityPrint: K3 folder '" << out.file.dir << "' from "
+                            << (out.file.form.empty() ? std::string("nothing") : out.file.form) << "; uploaded file "
+                            << (out.file.listed ? "listed" : "not listed") << " after " << out.file.polls << " question(s)"
+                            << (out.file.cancelled ? "; cancelled" : "");
+    if (out.file.cancelled) {
+        out.result = K3StartOutcome::Result::Cancelled;
+        return out;
+    }
+    const std::string path = CrealityPrintModel::gcode_path_in_dir(out.file.dir, filename);
+    if (path.empty()) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrint: K3 print not started, "
+                                 << (out.file.answered ? "the file list named no folder" : "the printer sent no file list");
+        out.result = K3StartOutcome::Result::NoFolder;
+        return out;
+    }
+
+    const std::vector<std::string> commands = CrealityPrintModel::start_print_commands(path, extended_info);
+    CrealityWsClient               ws(5000);
+    if (!ws.open(host, port, out.error)) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrint: K3 start open failed: " << out.error;
+        return out;
+    }
+    for (const std::string &cmd : commands) {
+        if (!ws.write(cmd, out.error)) {
+            BOOST_LOG_TRIVIAL(error) << "CrealityPrint: K3 start write failed: " << out.error;
+            return out;
+        }
+    }
+    size_t mapped = 0;
+    for (const auto &kv : extended_info)
+        if (kv.first.compare(0, 11, "colorMatch_") == 0)
+            ++mapped;
+    if (commands.size() > 1)
+        BOOST_LOG_TRIVIAL(info) << "CrealityPrint: K3 start sent: colorMatch + multiColorPrint, " << mapped << " mapped slot(s)";
+    else
+        BOOST_LOG_TRIVIAL(info) << "CrealityPrint: K3 start sent: opGcodeFile (no CFS mapping)";
+    // Best effort, after everything is sent: the answer is only for the log.
+    std::string reply;
+    read_message(ws, steady::now() + std::chrono::seconds(2), reply);
+    BOOST_LOG_TRIVIAL(info) << "CrealityPrint: K3 message after the start: " << CrealityPrintModel::reply_summary(reply);
+    ws.close();
+    out.error.clear();
+    out.result = K3StartOutcome::Result::Started;
+    return out;
 }
 
 bool CrealityPrint::start_print(wxString &msg, const std::string &filename, const std::map<std::string, std::string> &extended_info) const
 {
     try {
         std::string gcode_path = CrealityPrintModel::gcode_path(effective_model(), filename);
-        // K3: CrealityPrint takes the directory from the printer's file list, not a
-        // fixed root. Ask WS 9999, then Moonraker, then the community SDCARD fallback
-        // already in gcode_path(). K1/K2 keep their fixed roots.
-        if (CrealityPrintModel::is_k3(effective_model())) {
-            std::string dir = CrealityPrintModel::gcode_dir_from_file_list(query_gcode_file_list(m_host, 5));
-            if (dir.empty())
-                dir = CrealityPrintModel::gcode_dir_from_moonraker_info(query_moonraker_info(m_host, 3));
-            if (!dir.empty()) {
-                const std::string queried = CrealityPrintModel::gcode_path_in_dir(dir, filename);
-                if (!queried.empty())
-                    gcode_path = queried;
-            }
-        }
         const std::vector<std::string> commands = CrealityPrintModel::start_print_commands(gcode_path, extended_info);
 
         std::string      err;
