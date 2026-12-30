@@ -433,6 +433,32 @@ TEST_CASE("H2D: every kind of brim is cut at the edge of its nozzle's reach", "[
         }
 }
 
+TEST_CASE("H2D: an object's brim and skirt are laid by its own nozzle, with and without a prime tower", "[BrimSkirtReach][GCode][Regression]")
+{
+    // "in_strip" stands where only the left nozzle reaches, "block" prints with the right one and comes first.
+    const bool     tower = GENERATE(false, true);
+    const bool     skirt = GENERATE(false, true);
+    DYNAMIC_SECTION((tower ? "tower" : "no tower") << (skirt ? ", skirt per object" : ", brim"))
+    {
+        Print print;
+        Model model;
+        add_box(model, "block", 100., 2., 1);
+        add_box(model, "in_strip", 12., 2., 2);
+        Settings settings = skirt ? Settings{ { "skirt_type", "perobject" }, { "skirt_loops", "2" }, { "skirt_distance", "5" } } : BRIM;
+        settings.emplace_back("enable_prime_tower", tower ? "1" : "0");
+        const Outcome out = export_plate(print, model, two_filaments(H2D, settings, "2,1"));
+        CHECK(out.notices == Notices{});
+        CHECK(out.outside < 0.1);
+        const std::map<int, Range> &laid = skirt ? out.skirt : out.brim;
+        REQUIRE(laid.count(0) == 1);
+        REQUIRE(laid.count(1) == 1);
+        CHECK(laid.at(0).lo > 80.);
+        CHECK(laid.at(1).lo < 8.);
+        CHECK(laid.at(1).hi > 30.);
+        CHECK(laid.at(1).hi < 40.);
+    }
+}
+
 TEST_CASE("H2D: an object on a raft has no brim to cut", "[BrimSkirtReach][GCode]")
 {
     Settings settings = BRIM;
