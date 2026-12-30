@@ -261,7 +261,10 @@ public:
         SlicingPaintedInsets,
         // First layer calibration: its squares are on the plate, but the test is no longer active, so their Z offsets are
         // not applied. Raised during export_gcode; appended, own id.
-        SlicingFirstLayerTestInactive
+        SlicingFirstLayerTestInactive,
+        // "No top layers" paint (NoTopLayers.hpp): painted areas that print solid all the same, and supports that stand on open ones, one
+        // line per object. Raised in posDetectOverhangsForLift, the last step of an object: it needs the infill and the supports. Own id.
+        SlicingNoTopLayers
     };
 
     typedef size_t TimeStamp;

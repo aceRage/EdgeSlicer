@@ -2577,6 +2577,8 @@ static inline SupportGeneratorLayer* detect_bottom_contacts(
     )
 {
     Polygons top = collect_region_slices_by_type(layer, stTop);
+    // Tops that print open (NoTopLayers.hpp) hold supports all the same.
+    polygons_append(top, to_polygons(layer.open_tops_made));
 #ifdef SLIC3R_DEBUG
     SVG::export_expolygons(debug_out_path("support-bottom-layers-raw-%d-%lf.svg", iRun, layer.print_z),
         { { { union_ex(top) },                                { "top",            "blue",    0.5f } },

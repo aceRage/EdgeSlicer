@@ -1578,6 +1578,8 @@ ColorRGBA TriangleSelectorPatch::state_color(size_t idx) const
     }
     if (m_live_inset_colors && idx >= 1 && idx <= ui_colors().inset_slots.size())
         return ui_colors().inset_slots[idx - 1];
+    if (m_live_open_top_color && idx == size_t(EnforcerBlockerType::OPEN_TOP))
+        return ui_colors().open_top;
     if (idx < m_ebt_colors.size())
         return m_ebt_colors[idx];
     return GLVolume::NEUTRAL_COLOR;

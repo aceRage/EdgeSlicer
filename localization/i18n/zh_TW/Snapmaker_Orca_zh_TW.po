@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:12-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -7174,6 +7174,9 @@ msgstr "移除塗刷的絨毛效果"
 
 msgid "Remove painted insets"
 msgstr "移除繪製的下沉"
+
+msgid "Remove No top layers paint"
+msgstr "移除無頂部層繪製"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "刪除的連接件屬於切割物件的一部分"
@@ -14835,6 +14838,9 @@ msgstr "塗刷絨毛表面效果"
 msgid "Painted insets"
 msgstr "繪製的下沉"
 
+msgid "No top layers"
+msgstr "無頂部層"
+
 msgid "Color Pattern"
 msgstr "色彩圖案"
 
@@ -16690,6 +16696,9 @@ msgstr "繪製的下沉不包含在此檔案中。請先套用，然後重新匯
 
 msgid "Apply Inset"
 msgstr "套用下沉"
+
+msgid "No top layers paint is not part of this file."
+msgstr "無頂部層繪製不包含在此檔案中。"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "無法匯出供 Bambu Studio 使用的專案。"
@@ -43241,6 +43250,51 @@ msgstr ""
 "請將線材對應設為手動：在線材選單中選擇噴嘴（列印噴嘴：左或右），然後重新切"
 "片。"
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "螺旋花瓶模式：不使用無頂部層繪製。"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% 處未生效（%2%）"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% 處不是水平頂面"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% 處位於凹槽內"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% 處列印為實心（%2%）"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% 處太小"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% 處位於其他實心層內"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "無頂部層：%1%。"
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"支撐立在沒有頂部層的區域上（%1% 處）。請在那裡封鎖支撐，否則底部會比較粗糙。"
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -43316,6 +43370,9 @@ msgstr "接縫"
 
 msgid "fuzzy skin"
 msgstr "絨毛表面"
+
+msgid "no top layers"
+msgstr "無頂部層"
 
 msgid "There is no painted inset to apply."
 msgstr "沒有可套用的繪製下沉。"
@@ -53270,6 +53327,43 @@ msgstr "退出下沉"
 
 msgid "Inset editing"
 msgstr "下沉編輯"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"無頂部層：繪製一個之後會被遮蓋的頂面。該面保持敞開，只列印填充，不列印頂部表"
+"面。"
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "只有水平的頂面會敞開列印。"
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "斜面、側面和底面上的繪製會被忽略。"
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"斜面、側面和底面上的繪製會被忽略。\n"
+"寬度約 6 mm 以內的小區域仍會列印成實心，因為周圍的實心填充會延伸進來。"
+
+msgid "Erase No top layers paint"
+msgstr "擦除無頂部層繪製"
+
+msgid "Paint No top layers"
+msgstr "繪製無頂部層"
+
+msgid "Entering No top layers"
+msgstr "進入無頂部層"
+
+msgid "Leaving No top layers"
+msgstr "退出無頂部層"
+
+msgid "No top layers editing"
+msgstr "無頂部層編輯"
 
 msgid "Entering Measure gizmo"
 msgstr "進入測量工具"

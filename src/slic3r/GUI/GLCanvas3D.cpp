@@ -3262,7 +3262,8 @@ void GLCanvas3D::toggle_model_objects_visibility(bool visible, const ModelObject
                         || gizmo_type == GLGizmosManager::Seam
                         || gizmo_type == GLGizmosManager::Cut
                         || gizmo_type == GLGizmosManager::FuzzySkin
-                        || gizmo_type == GLGizmosManager::Inset)
+                        || gizmo_type == GLGizmosManager::Inset
+                        || gizmo_type == GLGizmosManager::NoTopLayers)
                         && !vol->is_modifier) {
                         vol->force_neutral_color = true;
                     }
@@ -3865,7 +3866,7 @@ void GLCanvas3D::render(bool only_init)
         only_current = true;
     }
     else if ((gizmo_type == GLGizmosManager::FdmSupports) || (gizmo_type == GLGizmosManager::Seam) || (gizmo_type == GLGizmosManager::MmSegmentation) || (gizmo_type == GLGizmosManager::FuzzySkin)
-             || (gizmo_type == GLGizmosManager::PaintSplit) || (gizmo_type == GLGizmosManager::Inset) || _is_below_plate_view_active())
+             || (gizmo_type == GLGizmosManager::PaintSplit) || (gizmo_type == GLGizmosManager::Inset) || (gizmo_type == GLGizmosManager::NoTopLayers) || _is_below_plate_view_active())
         no_partplate = true;
     else if (gizmo_type == GLGizmosManager::BrimEars && !camera.is_looking_downward())
         show_grid = false;
@@ -6971,7 +6972,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.get_current_type() == GLGizmosManager::FdmSupports ||
                     m_gizmos.get_current_type() == GLGizmosManager::Seam || m_gizmos.get_current_type() == GLGizmosManager::MmSegmentation ||
                     m_gizmos.get_current_type() == GLGizmosManager::FuzzySkin || m_gizmos.get_current_type() == GLGizmosManager::PaintSplit ||
-                    m_gizmos.get_current_type() == GLGizmosManager::Inset) {
+                    m_gizmos.get_current_type() == GLGizmosManager::Inset || m_gizmos.get_current_type() == GLGizmosManager::NoTopLayers) {
                     Vec3d rotate_target = Vec3d::Zero();
                     if (!m_selection.is_empty())
                         rotate_target = m_selection.get_bounding_box().center();
