@@ -10086,7 +10086,8 @@ void PrintConfigDef::init_fff_params()
                     "On layers with a tool change, extruder will travel downward to print the wipe tower, "
                     "so the tower ends up below the model and the toolhead has to reach down to it. "
                     "Layouts where that would collide with an already printed object are rejected. "
-                    "Has no effect with smooth timelapse, which needs a tower on every layer.");
+                    "Has no effect with smooth timelapse, which needs a tower on every layer. "
+                    "\"Prime tower per object\" does not use it either.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 

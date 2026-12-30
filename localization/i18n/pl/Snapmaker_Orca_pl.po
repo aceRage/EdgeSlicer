@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 08:34-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -26209,6 +26209,15 @@ msgstr ""
 "%1% jest drukowany bez wieży czyszczącej: wieża wyszła większa, niż "
 "planowano, i byłaby zbyt blisko innych obiektów."
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"Opcja „Warstwy bez czyszczenia” nie jest stosowana z opcją „Wieża czyszcząca "
+"dla każdego obiektu”: wieże są drukowane na każdej warstwie. Przy niższej "
+"wieży głowica uderzyłaby w obiekt obok."
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -35832,14 +35841,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Po włączeniu wieża czyszcząca nie będzie drukowana na warstwach bez zmian "
 "narzędzia. Na warstwach ze zmianą narzędzia ekstruder zjedzie w dół, aby "
 "wydrukować wieżę czyszczącą, przez co wieża znajdzie się poniżej modelu, a "
 "głowica będzie musiała po nią sięgnąć w dół. Układy, w których doszłoby przy "
 "tym do kolizji z już wydrukowanym obiektem, są odrzucane. Nie działa przy "
-"płynnym timelapse, który wymaga wieży na każdej warstwie."
+"płynnym timelapse, który wymaga wieży na każdej warstwie. „Wieża czyszcząca "
+"dla każdego obiektu” również jej nie używa."
 
 msgid "Combine sparse layers"
 msgstr "Łącz rzadkie warstwy"
@@ -47677,6 +47688,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"jego zakrzywiona górna powierzchnia leży tak blisko stołu drukarki, że nad "
+"pierwszą warstwą (Z %1% mm) nie mieści się żadna zakrzywiona warstwa."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47758,20 +47777,13 @@ msgid "no curved path could be built on its top surface."
 msgstr ""
 "na jego górnej powierzchni nie udało się zbudować zakrzywionej ścieżki."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"ruch zakrzywiony dostałby nieprawidłową wysokość (nadpisania deweloperskie "
-"nie mogą tego zmienić)."
+msgid "a curved move would get an invalid height."
+msgstr "ruch zakrzywiony dostałby nieprawidłową wysokość."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"ruch zakrzywiony sięgnąłby Z %1% mm, poniżej pierwszej warstwy (Z %2% mm) "
-"(nadpisania deweloperskie nie mogą tego zmienić)."
+"ruch zakrzywiony sięgnąłby Z %1% mm, poniżej pierwszej warstwy (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -47801,6 +47813,13 @@ msgstr ""
 "Częściowo zakrzywione: poniżej Z %1% mm części obiektu obok zakrzywionej "
 "powierzchni stoją tam, gdzie przechodziłaby głowica drukująca, więc "
 "zakrzywione warstwy zaczynają się powyżej nich."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Częściowo zakrzywione: zakrzywiona powierzchnia schodzi zbyt blisko stołu "
+"drukarki dla zakrzywionych warstw, które muszą pozostać nad pierwszą warstwą."
 
 #, boost-format
 msgid ""
@@ -47972,10 +47991,10 @@ msgstr "poza poziomą górną powierzchnią: %1%"
 msgid "%1% in a pocket"
 msgstr "w zagłębieniu: %1%"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "wydrukowane jako pełne: %1% (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "zamknięte od góry: %1% (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47987,7 +48006,7 @@ msgstr "za małe: %1%"
 msgid "%1% in other solid layers"
 msgstr "w innych pełnych warstwach: %1%"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Bez górnych warstw: %1%."
@@ -61216,6 +61235,10 @@ msgstr ""
 "obiekt nie ma zewnętrznej ściany do wypieczenia - najpierw potnij płytę"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Dysza (%1%) nie może drukować filamentu %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "„%1%”: to nie jest średnica dyszy w mm"
 
@@ -61293,10 +61316,6 @@ msgstr ""
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% jest ustawiony do druku na %2%, ale ten stojak ma dysze: %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Dysza (%1%) nie może drukować filamentu %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62197,6 +62216,40 @@ msgstr ""
 "Czy wiesz, że przy drukowaniu materiałami podatnymi na odkształcenia, takimi "
 "jak ABS, odpowiednie zwiększenie temperatury stołu grzewczego może "
 "zmniejszyć prawdopodobieństwo odkształceń?"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Po włączeniu wieża czyszcząca nie będzie drukowana na warstwach bez zmian "
+#~ "narzędzia. Na warstwach ze zmianą narzędzia ekstruder zjedzie w dół, aby "
+#~ "wydrukować wieżę czyszczącą, przez co wieża znajdzie się poniżej modelu, "
+#~ "a głowica będzie musiała po nią sięgnąć w dół. Układy, w których doszłoby "
+#~ "przy tym do kolizji z już wydrukowanym obiektem, są odrzucane. Nie działa "
+#~ "przy płynnym timelapse, który wymaga wieży na każdej warstwie."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "ruch zakrzywiony dostałby nieprawidłową wysokość (nadpisania "
+#~ "deweloperskie nie mogą tego zmienić)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "ruch zakrzywiony sięgnąłby Z %1% mm, poniżej pierwszej warstwy (Z %2% mm) "
+#~ "(nadpisania deweloperskie nie mogą tego zmienić)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "wydrukowane jako pełne: %1% (%2%)"
 
 #~ msgid "Smooth PEI Plate / High Temp Plate"
 #~ msgstr "Gładka płyta PEI / płyta wysokotemperaturowa"

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 08:34-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -25965,6 +25965,15 @@ msgstr ""
 "%1% prime kulesi olmadan basılıyor: kule planlanandan büyük çıktı ve diğer "
 "nesnelere fazla yakın olurdu."
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"Seyrek katman yok\", \"Nesne başına prime kulesi\" ile kullanılmaz: "
+"kuleler her katmanda yazdırılır. Kule daha alçak olsaydı baskı kafası "
+"yanındaki nesneye çarpardı."
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -35431,14 +35440,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Etkinleştirilirse, silme kulesi takım değiştirme olmayan katmanlarda "
 "yazdırılmaz. Takım değiştirme olan katmanlarda ekstruder silme kulesini "
 "yazdırmak için aşağı iner; böylece kule modelin altında kalır ve baskı "
 "kafasının ona kadar inmesi gerekir. Bunun daha önce yazdırılmış bir nesneyle "
 "çarpışmaya yol açacağı yerleşimler reddedilir. Her katmanda kule gerektiren "
-"pürüzsüz timelapse ile birlikte etkisi yoktur."
+"pürüzsüz timelapse ile birlikte etkisi yoktur. \"Nesne başına prime kulesi\" "
+"de bunu kullanmaz."
 
 msgid "Combine sparse layers"
 msgstr "Seyrek katmanları birleştir"
@@ -47115,6 +47126,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"kavisli üst yüzeyi baskı tablasına o kadar yakın ki ilk katmanın (Z %1% mm) "
+"üzerine hiçbir kavisli katman sığmıyor."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47193,20 +47212,12 @@ msgstr "%1% numaralı kavisli katmanın dolgusu oluşturulamadı."
 msgid "no curved path could be built on its top surface."
 msgstr "üst yüzeyinde eğri bir yol oluşturulamadı."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"eğri bir hareket geçersiz bir yükseklik alırdı (geliştirici geçersiz "
-"kılmaları bunu değiştiremez)."
+msgid "a curved move would get an invalid height."
+msgstr "eğri bir hareket geçersiz bir yükseklik alırdı."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"eğri bir hareket ilk katmanın (Z %2% mm) altına, Z %1% mm'ye ulaşırdı "
-"(geliştirici geçersiz kılmaları bunu değiştiremez)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "eğri bir hareket ilk katmanın (Z %2% mm) altına, Z %1% mm'ye ulaşırdı."
 
 #, boost-format
 msgid ""
@@ -47236,6 +47247,13 @@ msgstr ""
 "Kısmen kavisli: Z %1% mm altında, nesnenin eğri yüzeyin yanındaki kısımları "
 "baskı kafasının geçeceği yerde duruyor, bu yüzden kavisli katmanlar onların "
 "üzerinden başlıyor."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Kısmen kavisli: eğri yüzey, ilk katmanın üzerinde kalması gereken kavisli "
+"katmanlar için baskı tablasına fazla yaklaşıyor."
 
 #, boost-format
 msgid ""
@@ -47406,10 +47424,10 @@ msgstr "%1% yatay üst yüzde değil"
 msgid "%1% in a pocket"
 msgstr "%1% bir cebin içinde"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% katı yazdırıldı (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% üstten kapalı (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47421,7 +47439,7 @@ msgstr "%1% çok küçük"
 msgid "%1% in other solid layers"
 msgstr "%1% diğer katı katmanlarda"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Üst katmansız: %1%."
@@ -60593,6 +60611,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "nesnede pişirilecek dış duvar yok - önce plakayı dilimleyin"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1% nozul %2% filamentini basamaz (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": mm cinsinden bir nozul çapı değil"
 
@@ -60672,10 +60694,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "%1% filamenti %2% üzerinde basılacak şekilde ayarlanmış, ancak o rafta %3% "
 "nozul var."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1% nozul %2% filamentini basamaz (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -61575,6 +61593,40 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Etkinleştirilirse, silme kulesi takım değiştirme olmayan katmanlarda "
+#~ "yazdırılmaz. Takım değiştirme olan katmanlarda ekstruder silme kulesini "
+#~ "yazdırmak için aşağı iner; böylece kule modelin altında kalır ve baskı "
+#~ "kafasının ona kadar inmesi gerekir. Bunun daha önce yazdırılmış bir "
+#~ "nesneyle çarpışmaya yol açacağı yerleşimler reddedilir. Her katmanda kule "
+#~ "gerektiren pürüzsüz timelapse ile birlikte etkisi yoktur."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "eğri bir hareket geçersiz bir yükseklik alırdı (geliştirici geçersiz "
+#~ "kılmaları bunu değiştiremez)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "eğri bir hareket ilk katmanın (Z %2% mm) altına, Z %1% mm'ye ulaşırdı "
+#~ "(geliştirici geçersiz kılmaları bunu değiştiremez)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% katı yazdırıldı (%2%)"
 
 #~ msgid "Smooth PEI Plate / High Temp Plate"
 #~ msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"

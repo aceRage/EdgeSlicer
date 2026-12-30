@@ -45,15 +45,15 @@ std::string NoTopLayersSummary::notice() const
                   { in_pocket, Slic3r::format(_u8L("%1% in a pocket"), in_pocket) },
               })) },
             { solid(),
-              // TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
-              Slic3r::format(_u8L("%1% printed solid (%2%)"), solid(), list({
+              // TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
+              Slic3r::format(_u8L("%1% closed on top (%2%)"), solid(), list({
                   // TRN %1% is a count of painted areas.
                   { too_small, Slic3r::format(_u8L("%1% too small"), too_small) },
                   // TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
                   { other_solid, Slic3r::format(_u8L("%1% in other solid layers"), other_solid) },
               })) },
         });
-        // TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+        // TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
         out = Slic3r::format(_u8L("No top layers: %1%."), areas);
     }
     if (support > 0)

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 08:34-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -26153,6 +26153,15 @@ msgstr ""
 "%1% друкується без підготовчої вежі: вежа вийшла більшою за заплановану й "
 "була б занадто близько до інших об'єктів."
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"«Без розріджених шарів» не застосовується разом із «Підготовча вежа для "
+"кожного об'єкта»: вежі друкуються на кожному шарі. Біля нижчої вежі головка "
+"зачепила б сусідній об'єкт."
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -35699,14 +35708,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Якщо увімкнено, вежа протирання не друкуватиметься на шарах без зміни "
 "інструменту. На шарах зі зміною інструменту екструдер опуститься вниз, щоб "
 "надрукувати вежу протирання, тож вежа опиняється нижче моделі, і головці "
 "доводиться тягнутися до неї вниз. Компонування, за яких це призвело б до "
 "зіткнення з уже надрукованим об'єктом, відхиляються. Не діє з плавним "
-"таймлапсом, якому потрібна вежа на кожному шарі."
+"таймлапсом, якому потрібна вежа на кожному шарі. «Підготовча вежа для "
+"кожного об'єкта» її також не використовує."
 
 msgid "Combine sparse layers"
 msgstr "Об'єднувати розріджені шари"
@@ -47518,6 +47529,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"його криволінійна верхня поверхня лежить так близько до друкарського столу, "
+"що над першим шаром (Z %1% мм) не вміщується жоден вигнутий шар."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47599,20 +47618,13 @@ msgid "no curved path could be built on its top surface."
 msgstr ""
 "на його верхній поверхні не вдалося побудувати жодного криволінійного шляху."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"криволінійне переміщення отримало б недійсну висоту (перевизначення "
-"розробника не можуть це змінити)."
+msgid "a curved move would get an invalid height."
+msgstr "криволінійне переміщення отримало б недійсну висоту."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"криволінійне переміщення досягло б Z %1% мм, нижче першого шару (Z %2% мм) "
-"(перевизначення розробника не можуть це змінити)."
+"криволінійне переміщення досягло б Z %1% мм, нижче першого шару (Z %2% мм)."
 
 #, boost-format
 msgid ""
@@ -47641,6 +47653,14 @@ msgstr ""
 "Частково вигнуто: нижче Z %1% мм частини об'єкта біля криволінійної поверхні "
 "стоять там, де проходила б друкувальна головка, тому вигнуті шари "
 "починаються вище за них."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Частково вигнуто: криволінійна поверхня опускається надто близько до "
+"друкарського столу для вигнутих шарів, які мають залишатися вище першого "
+"шару."
 
 #, boost-format
 msgid ""
@@ -47812,10 +47832,10 @@ msgstr "не на горизонтальній верхній грані: %1%"
 msgid "%1% in a pocket"
 msgstr "у заглибині: %1%"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "надруковано суцільним: %1% (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "закрито зверху: %1% (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47827,7 +47847,7 @@ msgstr "замало: %1%"
 msgid "%1% in other solid layers"
 msgstr "в інших суцільних шарах: %1%"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Без верхніх шарів: %1%."
@@ -61037,6 +61057,10 @@ msgstr ""
 "об'єкт не має зовнішньої стінки для запікання - спершу наріжте пластину"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Сопло %1% не може друкувати філамент %2% (%3% мм %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "«%1%»: це не діаметр сопла в мм"
 
@@ -61113,10 +61137,6 @@ msgstr ""
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "Філамент %1% задано друкувати на %2%, але в тій стійці сопел: %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Сопло %1% не може друкувати філамент %2% (%3% мм %4%)."
 
 #, boost-format
 msgid ""
@@ -62015,6 +62035,40 @@ msgstr ""
 "Чи знаєте ви, що під час друку матеріалами, схильними до деформації, такими "
 "як ABS, відповідне підвищення температури нагрівального столу може зменшити "
 "ймовірність деформації?"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Якщо увімкнено, вежа протирання не друкуватиметься на шарах без зміни "
+#~ "інструменту. На шарах зі зміною інструменту екструдер опуститься вниз, "
+#~ "щоб надрукувати вежу протирання, тож вежа опиняється нижче моделі, і "
+#~ "головці доводиться тягнутися до неї вниз. Компонування, за яких це "
+#~ "призвело б до зіткнення з уже надрукованим об'єктом, відхиляються. Не діє "
+#~ "з плавним таймлапсом, якому потрібна вежа на кожному шарі."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "криволінійне переміщення отримало б недійсну висоту (перевизначення "
+#~ "розробника не можуть це змінити)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "криволінійне переміщення досягло б Z %1% мм, нижче першого шару (Z %2% "
+#~ "мм) (перевизначення розробника не можуть це змінити)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "надруковано суцільним: %1% (%2%)"
 
 #~ msgid "Smooth PEI Plate / High Temp Plate"
 #~ msgstr "Гладка ПЕІ пластина / Високотемпературна пластина"

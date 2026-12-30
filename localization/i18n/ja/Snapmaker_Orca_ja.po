@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 08:34-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -25498,6 +25498,15 @@ msgstr ""
 "%1% はプライムタワーなしで造形します: タワーが計画より大きくなり、他のオブ"
 "ジェクトに近すぎるためです。"
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"「オブジェクトごとのプライムタワー」では「スパース層なし」は適用されず、タワ"
+"ーは全層で造形されます。タワーが低いと、ツールヘッドが隣のオブジェクトに衝突"
+"するためです。"
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -34562,13 +34571,15 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "有効にすると、ツール交換のない層ではワイプタワーを造形しません。ツール交換の"
 "ある層ではエクストルーダーが下降してワイプタワーを造形するため、タワーはモデ"
 "ルより下に位置し、ツールヘッドがそこまで下りる必要があります。造形済みのオブ"
 "ジェクトと衝突するような配置は拒否されます。全層にタワーが必要なスムーズタイ"
-"ムラプスでは効果がありません。"
+"ムラプスでは効果がありません。「オブジェクトごとのプライムタワー」でも使われ"
+"ません。"
 
 msgid "Combine sparse layers"
 msgstr "スパース層を結合"
@@ -45942,6 +45953,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"曲面のトップ面がプリントベッドに近すぎるため、1層目（Z %1% mm）より上に曲面層"
+"が収まりません。"
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -46016,19 +46035,12 @@ msgstr "曲面層%1%の塗りつぶしを作成できませんでした。"
 msgid "no curved path could be built on its top surface."
 msgstr "トップ面に曲面の経路を作成できませんでした。"
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"曲面の移動の高さが無効になります（開発者向け上書きでは変更できません）。"
+msgid "a curved move would get an invalid height."
+msgstr "曲面の移動の高さが無効になります。"
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します（開発者向け上書きで"
-"は変更できません）。"
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します。"
 
 #, boost-format
 msgid ""
@@ -46055,6 +46067,13 @@ msgid ""
 msgstr ""
 "部分的に曲面: Z %1% mmより下では、曲面の隣のオブジェクト部分がプリントヘッド"
 "の通る位置にあるため、曲面層はその上から始まります。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"部分的に曲面: 曲面がプリントベッドの近くまで下がっています。曲面層は1層目より"
+"上に置く必要があるため、下の部分には使えません。"
 
 #, boost-format
 msgid ""
@@ -46222,10 +46241,10 @@ msgstr "水平な上面ではない %1% か所"
 msgid "%1% in a pocket"
 msgstr "くぼみの中 %1% か所"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "ソリッドで造形 %1% か所 (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "上面が閉じたまま %1% か所 (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -46237,7 +46256,7 @@ msgstr "小さすぎる %1% か所"
 msgid "%1% in other solid layers"
 msgstr "ほかのソリッド層の中 %1% か所"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "トップ面なし: %1%。"
@@ -59322,6 +59341,10 @@ msgstr ""
 "オブジェクトに焼き付ける外壁がありません - 先にプレートをスライスしてください"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1%ノズルはフィラメント%2%（%3% mm %4%）を造形できません。"
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": mm単位のノズル直径ではありません"
 
@@ -59402,10 +59425,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "フィラメント%1%は%2%で造形するように設定されていますが、そのラックにあるの"
 "は%3%ノズルです。"
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1%ノズルはフィラメント%2%（%3% mm %4%）を造形できません。"
 
 #, boost-format
 msgid ""
@@ -60291,6 +60310,38 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "有効にすると、ツール交換のない層ではワイプタワーを造形しません。ツール交換"
+#~ "のある層ではエクストルーダーが下降してワイプタワーを造形するため、タワーは"
+#~ "モデルより下に位置し、ツールヘッドがそこまで下りる必要があります。造形済み"
+#~ "のオブジェクトと衝突するような配置は拒否されます。全層にタワーが必要なス"
+#~ "ムーズタイムラプスでは効果がありません。"
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "曲面の移動の高さが無効になります（開発者向け上書きでは変更できません）。"
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します（開発者向け上書"
+#~ "きでは変更できません）。"
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "ソリッドで造形 %1% か所 (%2%)"
 
 #~ msgid "Smooth PEI Plate / High Temp Plate"
 #~ msgstr "スムースPEIプレート / 高温プレート"
