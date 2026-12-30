@@ -2561,52 +2561,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         lock.close();
 
-        if (!m_is_bbl_3mf) {
-            // if the 3mf was not produced by Snapmaker_Orca and there is more than one instance,
-            // split the object in as many objects as instances
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", found 3mf from other vendor, split as instance");
-            for (const IdToModelObjectMap::value_type& object : m_objects) {
-                if (object.second >= int(m_model->objects.size())) {
-                    add_error("3rd 3mf, invalid object, id: "+std::to_string(object.first.second));
-                    return false;
-                }
-                ModelObject* model_object = m_model->objects[object.second];
-                if (model_object->instances.size() > 1) {
-                    IdToCurrentObjectMap::const_iterator current_object = m_current_objects.find(object.first);
-                    if (current_object == m_current_objects.end()) {
-                        add_error("3rd 3mf, can not find object, id " + std::to_string(object.first.second));
-                        return false;
-                    }
-                    std::vector<Component> object_id_list;
-                    if (!_generate_current_object_list(object_id_list, object.first, m_current_objects))
-                        return false;
-
-                    ObjectMetadata::VolumeMetadataList volumes;
-                    ObjectMetadata::VolumeMetadataList* volumes_ptr = nullptr;
-
-                    for (int k = 0; k < object_id_list.size(); k++)
-                    {
-                        Id object_id = object_id_list[k].object_id;
-                        volumes.emplace_back(object_id.second);
-                    }
-
-                    // select as volumes
-                    volumes_ptr = &volumes;
-
-                    // for each instance after the 1st, create a new model object containing only that instance
-                    // and copy into it the geometry
-                    while (model_object->instances.size() > 1) {
-                        ModelObject* new_model_object = m_model->add_object(*model_object);
-                        new_model_object->clear_instances();
-                        new_model_object->add_instance(*model_object->instances.back());
-                        model_object->delete_last_instance();
-                        if (!_generate_volumes_new(*new_model_object, object_id_list, *volumes_ptr, config_substitutions))
-                            return false;
-                    }
-                }
-            }
-        }
-
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", process group colors, size %1%\n")%m_group_id_to_color.size();
         std::map<std::pair<int, int>, int> color_group_id_to_extruder_id_map;
         std::map<std::string, int> color_to_extruder_id_map;
@@ -2845,6 +2799,21 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     else
                         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": cut recipe for object "
                                                    << (object.second + 1) << " is not self-consistent, dropped";
+                }
+            }
+
+            // If the 3mf was not produced by us or Bambu Studio, every further instance becomes an object of its own.
+            // Only now, with the object complete: its settings, colors, parts, paint, layer ranges and cut data go along.
+            if (!m_is_bbl_3mf && model_object->instances.size() > 1) {
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", found 3mf from other vendor, split as instance");
+                const bool auto_drop_undecided = !auto_drop_unstored.empty() && auto_drop_unstored.back() == model_object;
+                while (model_object->instances.size() > 1) {
+                    ModelObject* new_model_object = m_model->add_object(*model_object);
+                    new_model_object->clear_instances();
+                    new_model_object->add_instance(*model_object->instances.back());
+                    model_object->delete_last_instance();
+                    if (auto_drop_undecided)
+                        auto_drop_unstored.push_back(new_model_object);
                 }
             }
         }
