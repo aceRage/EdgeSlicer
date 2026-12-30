@@ -5468,6 +5468,9 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     std::vector<CustomGCode::Item> custom_gcode_per_print_z = wxGetApp().is_editor() ?
                                                                   wxGetApp().plater()->model().get_curr_plate_custom_gcodes().gcodes :
                                                                   m_custom_gcode_per_print_z;
+    // Several copies printed by object: the plate keeps them, but the slider shows none and the G-code has none.
+    if (wxGetApp().is_editor() && !m_layers_slider->can_add_to_layer())
+        custom_gcode_per_print_z.clear();
     if (custom_gcode_per_print_z.size() != 0) {
         float max_len = window_padding + 2 * ImGui::GetStyle().ItemSpacing.x;
         ImGui::Spacing();
