@@ -810,8 +810,6 @@ bool bbs_is_valid_object_type(const std::string& type)
 }
 
 namespace Slic3r {
-// A missing attribute uses the documented default. A present but malformed numeric
-// attribute must reach validation as invalid, never quietly turn into that default.
 // Some programs store every triangle with three corners of its own, as an STL file does. Nothing then tells the triangles
 // that they are neighbors. Join the corners at equal places, which keeps the number and the order of the triangles, thus their
 // paint and colors stay valid. A mesh without open edges is left alone: its corners at equal places are those of touching bodies.
@@ -831,6 +829,8 @@ static void bbs_join_equal_corners(TriangleMesh& mesh, const RepairedMeshErrors&
     }
 }
 
+// A missing attribute uses the documented default. A present but malformed numeric
+// attribute must reach validation as invalid, never quietly turn into that default.
 static TacJointParams bbs_read_tac_joint(const pt::ptree& tree)
 {
     return tac_joint_from_attributes([&tree](const std::string& name) -> std::optional<double> {
