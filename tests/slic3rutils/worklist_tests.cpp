@@ -91,7 +91,8 @@ TEST_CASE("work list: transitions", "[WorkList]")
     CHECK(can_transition(State::Printing, State::Done));
     CHECK(can_transition(State::Failed, State::Queued));
     CHECK(can_transition(State::Unknown, State::Done));
-    // Never back from Sending to a waiting state: an interrupted send needs a person.
+    // Never back from Sending to a waiting state: an interrupted send needs a person. (PR 12: only
+    // Event::SendReturned does it, snapmaker_cloud_route_tests.cpp.)
     CHECK_FALSE(can_transition(State::Sending, State::Queued));
     CHECK_FALSE(can_transition(State::Sending, State::Ready));
     CHECK_FALSE(can_transition(State::Unknown, State::Sending));

@@ -97,7 +97,7 @@ bool can_transition(State from, State to)
     case State::Blocked:
     case State::Ready:
         return is_waiting(to) || to == State::Sending || to == State::Cancelled || to == State::HandedOff;
-    case State::Sending: return to == State::Printing || to == State::Failed || to == State::Unknown || to == State::Queued;
+    case State::Sending: return to == State::Printing || to == State::Failed || to == State::Unknown;
     case State::Printing: return to == State::Done || to == State::Failed || to == State::Cancelled;
     case State::Failed:
     case State::Cancelled: return to == State::Queued;
@@ -720,7 +720,10 @@ bool apply(Job& j, Event e, const EventArgs& a)
         return true;
     case Event::SendLost: return j.state == State::Sending && go_to(j, State::Unknown);
     case Event::SendReturned:
-        if (j.state != State::Sending || !go_to(j, State::Queued)) return false;
+        // The one way back from Sending without a person, so not in can_transition(): the executor says for
+        // certain that no start left this PC.
+        if (j.state != State::Sending) return false;
+        j.state        = State::Queued;
         j.attempt      = Attempt();
         j.block_reason = Block::None;
         return true;

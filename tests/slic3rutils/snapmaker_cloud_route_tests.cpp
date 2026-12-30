@@ -604,6 +604,23 @@ TEST_CASE("work list cloud route: never by itself, and not for the hidden dispat
     CHECK(s.set_rule(p.id, on, row, "desktop", NOW).body["code"] == "manual_only");
 }
 
+TEST_CASE("work list cloud route: only a send can be given back", "[WorkList]")
+{
+    for (const WL::State st : { WL::State::Queued, WL::State::Printing, WL::State::Unknown, WL::State::Done }) {
+        WL::Job j;
+        j.state = st;
+        CHECK_FALSE(WL::apply(j, WL::Event::SendReturned, WL::EventArgs()));
+        CHECK(j.state == st);
+    }
+    WL::Job sending;
+    sending.state      = WL::State::Sending;
+    sending.attempt.id = "a1";
+    CHECK_FALSE(WL::apply(sending, WL::Event::Requeue, WL::EventArgs())); // a person's "Queue again" cannot
+    CHECK(WL::apply(sending, WL::Event::SendReturned, WL::EventArgs()));
+    CHECK(sending.state == WL::State::Queued);
+    CHECK(sending.attempt.id.empty());
+}
+
 TEST_CASE("work list cloud route: a start needs the sheet that said so; a lost route gives the job back", "[WorkList]")
 {
     TempDir           t;
