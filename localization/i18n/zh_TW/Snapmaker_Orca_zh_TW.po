@@ -43081,18 +43081,23 @@ msgstr "無法建立第 %1% 曲面層的填充。"
 msgid "no curved path could be built on its top surface."
 msgstr "無法在其頂面上建立曲面路徑。"
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr "某個曲面移動會得到無效高度（開發者覆蓋無法改變這一點）。"
+msgid "a curved move would get an invalid height."
+msgstr "某個曲面移動會得到無效高度。"
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）。"
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）（開發者覆蓋無法改變這一"
-"點）。"
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr "其曲面頂面離列印床太近，首層（Z %1% mm）上方放不下任何曲面層。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr "部分曲面：曲面向下延伸得離列印床太近，而曲面層必須保持在首層上方。"
 
 #, boost-format
 msgid ""

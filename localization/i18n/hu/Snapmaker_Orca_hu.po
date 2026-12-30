@@ -47686,20 +47686,27 @@ msgstr "a(z) %1%. ívelt réteg kitöltését nem sikerült felépíteni."
 msgid "no curved path could be built on its top surface."
 msgstr "a felső felületén nem sikerült ívelt útvonalat felépíteni."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"egy ívelt mozgás érvénytelen magasságot kapna (a fejlesztői felülbírálások "
-"ezen nem változtathatnak)."
+msgid "a curved move would get an invalid height."
+msgstr "egy ívelt mozgás érvénytelen magasságot kapna."
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "egy ívelt mozgás elérné a Z %1% mm-t, az első réteg alatt (Z %2% mm)."
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
 msgstr ""
-"egy ívelt mozgás elérné a Z %1% mm-t, az első réteg alatt (Z %2% mm) (a "
-"fejlesztői felülbírálások ezen nem változtathatnak)."
+"az ívelt felső felülete olyan közel van a tárgyasztalhoz, hogy az első réteg "
+"fölé (Z %1% mm) egyetlen ívelt réteg sem fér el."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Részben ívelt: az ívelt felület túl közel ér le a tárgyasztalhoz az ívelt "
+"rétegekhez, amelyeknek az első réteg felett kell maradniuk."
 
 #, boost-format
 msgid ""

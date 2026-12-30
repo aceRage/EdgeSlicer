@@ -48821,20 +48821,29 @@ msgstr "le remplissage de la couche courbe %1% n’a pas pu être construit."
 msgid "no curved path could be built on its top surface."
 msgstr "aucun trajet courbe n’a pu être construit sur sa surface supérieure."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
+msgid "a curved move would get an invalid height."
+msgstr "un mouvement courbe aurait une hauteur non valide."
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"un mouvement courbe aurait une hauteur non valide (les forçages développeur "
-"ne peuvent pas changer cela)."
+"un mouvement courbe atteindrait Z %1% mm, sous la première couche (Z %2% mm)."
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
 msgstr ""
-"un mouvement courbe atteindrait Z %1% mm, sous la première couche (Z %2% mm) "
-"(les forçages développeur ne peuvent pas changer cela)."
+"sa surface supérieure courbe est si proche du plateau d’impression qu’aucune "
+"couche courbe ne tient au-dessus de la première couche (Z %1% mm)."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Partiellement courbé : la surface courbe descend trop près du plateau "
+"d’impression pour des couches courbes, qui doivent rester au-dessus de la "
+"première couche."
 
 #, boost-format
 msgid ""

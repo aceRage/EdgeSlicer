@@ -47094,20 +47094,27 @@ msgstr "ifyllnaden för krökt lager %1% kunde inte skapas."
 msgid "no curved path could be built on its top surface."
 msgstr "ingen krökt bana kunde skapas på dess toppyta."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"en krökt rörelse skulle få en ogiltig höjd (åsidosättningar för utvecklare "
-"kan inte ändra detta)."
+msgid "a curved move would get an invalid height."
+msgstr "en krökt rörelse skulle få en ogiltig höjd."
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "en krökt rörelse skulle nå Z %1% mm, under första lagret (Z %2% mm)."
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
 msgstr ""
-"en krökt rörelse skulle nå Z %1% mm, under första lagret (Z %2% mm) "
-"(åsidosättningar för utvecklare kan inte ändra detta)."
+"dess krökta toppyta ligger så nära byggplattan att inget krökt lager får "
+"plats ovanför första lagret (Z %1% mm)."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Delvis krökt: den krökta ytan går ner för nära byggplattan för krökta lager, "
+"som måste ligga ovanför första lagret."
 
 #, boost-format
 msgid ""

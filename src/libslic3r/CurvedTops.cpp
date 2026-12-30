@@ -2086,6 +2086,10 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
         z_bottom = std::min(z_bottom, s.z_min);
     }
     const double floor_z = z_top - head.allowed_rise_mm;
+    // The first layer always prints whole (step 4 cuts from the second layer on), so no curved bead may reach into it, let
+    // alone into the bed: the band of whole curving has to start at its top or above. Where it does not (a surface that
+    // comes down to the bed, or close to it) the block is cut there, the lowest layer top there is.
+    const double first_layer_top = planar_tops.front();
     // The highest layer above `above` with more than the tolerated sliver of material outside the
     // grown footprint (-inf when none).
     const auto beside_z = [&object](const ExPolygons &fp, double above) {
@@ -2131,8 +2135,12 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     for (const Surface3 &s : candidates)
         partial |= s.z_min < floor_z - EPSILON;
     const bool by_rise = partial;
-    if (partial)
+    const bool by_bed  = !by_rise && z_bottom - n_layers * h < first_layer_top - EPSILON;
+    partial |= by_bed;
+    if (by_rise)
         cut_min = floor_z;
+    else if (by_bed)
+        cut_min = first_layer_top;
     else if (!dev.allow_material_beside) {
         ExPolygons all;
         for (const Surface3 &s : candidates)
@@ -2155,6 +2163,11 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     size_t                left_flat    = 0;  // surfaces wholly below the cut
     size_t                cut_surfaces = 0;  // surfaces curved above the cut only
     double                cut_rise     = 0.; // the tallest of those, whole
+    const auto too_close_to_bed = [first_layer_top]() {
+        return Slic3r::format(_u8L("its curved top surface lies so close to the print bed that no curved layer fits above the first layer "
+                                   "(Z %1% mm)."),
+                              mm_str(first_layer_top));
+    };
     if (!partial)
         surfaces = std::move(candidates);
     else
@@ -2168,6 +2181,7 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
                                   Slic3r::format(_u8L("part of it next to the curved surface rises into the curved layers (at Z %1% mm), "
                                                       "and no layer leaves a curved part above it."),
                                                  mm_str(beside)) :
+                              by_bed ? too_close_to_bed() :
                                   Slic3r::format(_u8L("its curved top surface rises %1% mm, more than the %2% mm the print head allows "
                                                       "(lowest head part %3% mm above the nozzle tip, less a %4% mm margin), and no layer "
                                                       "leaves a curved part above it."),
@@ -2205,10 +2219,11 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
             }
             break;
         }
-    // Why the block was cut, for the summary: the head's rise (floor_z) or material beside it.
+    // Why the block was cut, for the summary: the head's rise (floor_z), material beside it or the first layer.
     // Beside decided when it raised the cut at all and the rise did not set it (a cut raised by material
     // beside may lie below the rise floor, review d).
     const bool cut_by_beside = partial && beside > -std::numeric_limits<double>::max() && (!by_rise || cut > floor_z + EPSILON);
+    const bool cut_by_bed    = by_bed && !cut_by_beside;
 
     // The planar body is cut where the surfaces are (footprint). The block's own layers: each curved
     // layer k covers the footprint (whole surfaces), or, when partial, the part of it where layer k lies
@@ -2244,7 +2259,8 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
         for (int k = 0; k < n_layers; ++k)
             layer_area.push_back(intersection_ex(footprint, above_cut[size_t(n_layers - k - 1)]));
         if (layer_area.back().empty())
-            return refuse(Slic3r::format(_u8L("no part of its curved top surface lies a layer above Z %1% mm, the lowest a curved layer may "
+            return refuse(cut_by_bed ? too_close_to_bed() :
+                          Slic3r::format(_u8L("no part of its curved top surface lies a layer above Z %1% mm, the lowest a curved layer may "
                                               "start for the print head."),
                                          mm_str(cut)));
     }
@@ -2339,8 +2355,7 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     conformal->no_sort = true;
     size_t           n_paths      = 0;
     ContourZSamples *last_samples = nullptr; // the block's last path, for the exit lift (R5)
-    // P3 hard limits, checked when developer overrides are in force: every curved Z finite and above
-    // the first layer, never overridable.
+    // Hard limits for every object, never overridable: every curved Z finite and above the first layer.
     bool   bad_sample    = false;
     double lowest_bead_z = std::numeric_limits<double>::max();
     // P3: the comment written before the block's first path when overrides are in force.
@@ -2466,17 +2481,15 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     }
     if (n_paths == 0 || last_samples == nullptr)
         return refuse(_u8L("no curved path could be built on its top surface."));
-    // P3: whatever the overrides, no curved move goes below the first layer (into the bed) or to an
-    // invalid height. Not overridable.
-    if (dev.active) {
-        const double floor_bead = object.layers().front()->print_z;
-        if (bad_sample)
-            return refuse(_u8L("a curved move would get an invalid height (developer overrides cannot change this)."));
-        if (lowest_bead_z < floor_bead - EPSILON)
-            return refuse(Slic3r::format(_u8L("a curved move would reach Z %1% mm, below the first layer (Z %2% mm) (developer overrides "
-                                              "cannot change this)."),
-                                         mm_str(lowest_bead_z), mm_str(floor_bead)));
-    }
+    // Whatever the settings, no curved move goes below the first layer (into the bed) or to an invalid height. The cut
+    // above already keeps the block clear of the first layer; this holds should a change there ever miss a case. (The
+    // head check at export knows printed material only, not the bed, and tolerates nozzle contacts up to the nozzle
+    // contact tolerance, so it does not replace this.) Wipes run at the beads' heights and travels at the safe Z.
+    if (bad_sample)
+        return refuse(_u8L("a curved move would get an invalid height."));
+    if (lowest_bead_z < first_layer_top - EPSILON)
+        return refuse(Slic3r::format(_u8L("a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."), mm_str(lowest_bead_z),
+                                     mm_str(first_layer_top)));
     // R5: after the block's last path the emitter retracts and lifts to the safe Z before anything
     // else (the end G-code, a following travel) can move the head across the surface.
     last_samples->exit_lift = true;
@@ -2542,18 +2555,21 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     if (partial) {
         // Material beside raised the cut: said even when every curved surface lies wholly above it (the
         // flanks around it are what prints flat).
-        if (cut_surfaces > 0 || cut_by_beside)
+        if (cut_surfaces > 0 || cut_by_beside || (cut_by_bed && left_flat > 0))
             result.notes.push_back(
                 (cut_by_beside ?
                      Slic3r::format(_u8L("Partly curved: below Z %1% mm, parts of the object next to the curved surface stand where the "
                                          "print head would pass, so the curved layers start above them."),
                                     mm_str(cut)) :
+                 cut_by_bed ?
+                     _u8L("Partly curved: the curved surface comes down too close to the print bed for curved layers, which must stay above "
+                          "the first layer.") :
                      Slic3r::format(_u8L("Partly curved: %1% surface(s) rise up to %2% mm, more than the %3% mm the print head allows."),
                                     cut_surfaces, mm_str(cut_rise), mm_str(head.allowed_rise_mm))) +
                 " " +
                 Slic3r::format(_u8L("The top %1% mm (from Z %2% mm to %3% mm) is curved; the part below Z %4% mm prints as flat layers."),
                                mm_str(rise_used), mm_str(curved_lo), mm_str(z_hi), mm_str(cut)));
-        if (left_flat > 0)
+        if (left_flat > 0 && !cut_by_bed)
             result.notes.push_back(Slic3r::format(_u8L("%1% lower surface(s) stay flat: the curved layers print as one block, which may span "
                                                        "at most %2% mm in height, and only the highest part of the object is curved."),
                                                   left_flat, mm_str(head.allowed_rise_mm)));

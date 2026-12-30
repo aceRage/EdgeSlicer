@@ -46007,19 +46007,27 @@ msgstr "曲面層%1%の塗りつぶしを作成できませんでした。"
 msgid "no curved path could be built on its top surface."
 msgstr "トップ面に曲面の経路を作成できませんでした。"
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"曲面の移動の高さが無効になります（開発者向け上書きでは変更できません）。"
+msgid "a curved move would get an invalid height."
+msgstr "曲面の移動の高さが無効になります。"
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します。"
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
 msgstr ""
-"曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します（開発者向け上書きで"
-"は変更できません）。"
+"曲面のトップ面がプリントベッドに近すぎるため、1層目（Z %1% mm）より上に曲面層"
+"が収まりません。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"部分的に曲面: 曲面がプリントベッドの近くまで下がっています。曲面層は1層目より"
+"上に置く必要があるため、下の部分には使えません。"
 
 #, boost-format
 msgid ""

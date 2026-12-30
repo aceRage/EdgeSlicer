@@ -45590,19 +45590,27 @@ msgstr "곡면 레이어 %1%의 채우기를 만들 수 없습니다."
 msgid "no curved path could be built on its top surface."
 msgstr "상단 표면에 곡면 경로를 만들 수 없습니다."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"곡면 이동의 높이가 유효하지 않게 됩니다(개발자 재정의로 변경할 수 없음)."
+msgid "a curved move would get an invalid height."
+msgstr "곡면 이동의 높이가 유효하지 않게 됩니다."
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다."
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
 msgstr ""
-"곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다(개발자 재정"
-"의로 변경할 수 없음)."
+"곡면 상단 표면이 프린트 베드에 너무 가까워 첫 레이어(Z %1%mm) 위에 곡면 레이"
+"어가 들어갈 수 없습니다."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"부분 곡면: 곡면이 프린트 베드에 너무 가까이 내려옵니다. 곡면 레이어는 첫 레이"
+"어보다 위에 있어야 합니다."
 
 #, boost-format
 msgid ""
