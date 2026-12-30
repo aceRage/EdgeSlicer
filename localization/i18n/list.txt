@@ -247,6 +247,7 @@ src/libslic3r/CurveModel.cpp
 src/libslic3r/CurvedTops.cpp
 src/libslic3r/FDMHollowing.cpp
 src/libslic3r/NozzleProcess.cpp
+src/libslic3r/NoTopLayers.cpp
 src/libslic3r/PaintedInset.cpp
 src/libslic3r/PaintedInsetPermanent.cpp
 src/libslic3r/ResinWells.cpp
@@ -397,6 +398,8 @@ src/slic3r/GUI/Gizmos/GLGizmoFuzzySkin.cpp
 src/slic3r/GUI/Gizmos/GLGizmoFuzzySkin.hpp
 src/slic3r/GUI/Gizmos/GLGizmoInset.cpp
 src/slic3r/GUI/Gizmos/GLGizmoInset.hpp
+src/slic3r/GUI/Gizmos/GLGizmoNoTopLayers.cpp
+src/slic3r/GUI/Gizmos/GLGizmoNoTopLayers.hpp
 src/slic3r/GUI/Gizmos/GLGizmoMeasure.hpp
 src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentationAirbrush.cpp
 src/slic3r/GUI/Gizmos/GLGizmoPaintSplit.hpp

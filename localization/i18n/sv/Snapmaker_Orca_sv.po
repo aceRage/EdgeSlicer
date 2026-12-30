@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-30 01:26-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -7691,6 +7691,9 @@ msgstr "Ta bort målad ojämn yta"
 
 msgid "Remove painted insets"
 msgstr "Ta bort målade försänkningar"
+
+msgid "Remove No top layers paint"
+msgstr "Ta bort målningen Utan topplager"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Ta bort kopplingen från objekt som är en del av snittet"
@@ -15772,6 +15775,9 @@ msgstr "Måla ojämn yta"
 msgid "Painted insets"
 msgstr "Målade försänkningar"
 
+msgid "No top layers"
+msgstr "Utan topplager"
+
 msgid "Color Pattern"
 msgstr "Färgmönster"
 
@@ -17822,6 +17828,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Applicera försänkning"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Målningen Utan topplager ingår inte i den här filen."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Det gick inte att exportera projektet för Bambu Studio."
@@ -47279,6 +47288,52 @@ msgstr ""
 "Ställ in filamentmappningen på manuell: välj nozzel i filamentets meny "
 "(Skriv ut på: Vänster eller Höger) och bered sedan igen."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Spiral vas: målningen Utan topplager används inte."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% inte gjorda (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% inte på en vågrät ovansida"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% i en ficka"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% solitt utskrivna (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% för små"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% i andra solida lager"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Utan topplager: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Support står på områden utan topplager (%1%). Blockera supporten där eller "
+"räkna med en ojämn bas."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47354,6 +47409,9 @@ msgstr "söm"
 
 msgid "fuzzy skin"
 msgstr "ojämn yta"
+
+msgid "no top layers"
+msgstr "utan topplager"
 
 msgid "There is no painted inset to apply."
 msgstr "Det finns ingen målad försänkning att applicera."
@@ -58101,6 +58159,44 @@ msgstr "Lämnar Försänkning"
 
 msgid "Inset editing"
 msgstr "Redigering av försänkning"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Utan topplager: måla en ovansida som kommer att täckas. Den skrivs ut öppen, "
+"som ifyllnad, utan övre skal."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Bara vågräta ovansidor skrivs ut öppna."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Målning på lutningar, sidor och undersidor ignoreras."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Målning på lutningar, sidor och undersidor ignoreras.\n"
+"Fläckar upp till ungefär 6 mm breda skrivs ändå ut solida, eftersom den "
+"solida ifyllnaden runt om når in i dem."
+
+msgid "Erase No top layers paint"
+msgstr "Radera målningen Utan topplager"
+
+msgid "Paint No top layers"
+msgstr "Måla Utan topplager"
+
+msgid "Entering No top layers"
+msgstr "Öppnar Utan topplager"
+
+msgid "Leaving No top layers"
+msgstr "Lämnar Utan topplager"
+
+msgid "No top layers editing"
+msgstr "Redigering av Utan topplager"
 
 msgid "Entering Measure gizmo"
 msgstr "Öppnar mät-gizmot"

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-30 01:26-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -7809,6 +7809,9 @@ msgstr "Usuń malowaną skórę fuzzy"
 
 msgid "Remove painted insets"
 msgstr "Usuń malowane obniżenia"
+
+msgid "Remove No top layers paint"
+msgstr "Usuń malowanie Bez górnych warstw"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Usuń łącznik z obiektu będącego częścią przecięcia"
@@ -15965,6 +15968,9 @@ msgstr "Malowana skóra fuzzy"
 msgid "Painted insets"
 msgstr "Malowane obniżenia"
 
+msgid "No top layers"
+msgstr "Bez górnych warstw"
+
 msgid "Color Pattern"
 msgstr "Wzór kolorów"
 
@@ -18012,6 +18018,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Zastosuj obniżenie"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Malowanie Bez górnych warstw nie jest częścią tego pliku."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Nie udało się wyeksportować projektu dla Bambu Studio."
@@ -47933,6 +47942,52 @@ msgstr ""
 "Ustaw przypisanie filamentów na ręczne: wybierz dyszę w menu filamentu "
 "(„Drukuj na dyszy”: Lewa lub Prawa), a potem potnij ponownie."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Tryb wazy: malowanie Bez górnych warstw nie jest używane."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "niewykonane: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "poza poziomą górną powierzchnią: %1%"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "w zagłębieniu: %1%"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "wydrukowane jako pełne: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "za małe: %1%"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "w innych pełnych warstwach: %1%"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Bez górnych warstw: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Podpory stoją na obszarach bez górnych warstw (%1%). Zablokuj tam podpory "
+"albo licz się z chropowatą podstawą."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -48008,6 +48063,9 @@ msgstr "szew"
 
 msgid "fuzzy skin"
 msgstr "skóra fuzzy"
+
+msgid "no top layers"
+msgstr "bez górnych warstw"
 
 msgid "There is no painted inset to apply."
 msgstr "Nie ma malowanego obniżenia, które można zastosować."
@@ -58791,6 +58849,44 @@ msgstr "Zamykanie narzędzia Obniżenie"
 
 msgid "Inset editing"
 msgstr "Edycja obniżenia"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Bez górnych warstw: pomaluj górną powierzchnię, która będzie zakryta. "
+"Zostanie wydrukowana jako otwarta, z samym wypełnieniem, bez górnej powłoki."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Tylko poziome górne powierzchnie są drukowane jako otwarte."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Malowanie na pochyłościach, bokach i spodach jest ignorowane."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Malowanie na pochyłościach, bokach i spodach jest ignorowane.\n"
+"Miejsca o szerokości do około 6 mm nadal są drukowane jako pełne, ponieważ "
+"sięga do nich pełne wypełnienie z otoczenia."
+
+msgid "Erase No top layers paint"
+msgstr "Wymaż malowanie Bez górnych warstw"
+
+msgid "Paint No top layers"
+msgstr "Maluj Bez górnych warstw"
+
+msgid "Entering No top layers"
+msgstr "Otwieranie narzędzia Bez górnych warstw"
+
+msgid "Leaving No top layers"
+msgstr "Zamykanie narzędzia Bez górnych warstw"
+
+msgid "No top layers editing"
+msgstr "Edycja Bez górnych warstw"
 
 msgid "Entering Measure gizmo"
 msgstr "Otwieranie uchwytu pomiaru"

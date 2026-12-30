@@ -2026,7 +2026,13 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     // curved_tops_candidate_surfaces()), not the facets' sides.
     CurvedTopsCandidates                found  = curved_tops_candidate_surfaces(its, imesh, max_angle, ground);
     const std::vector<CurvedTopsFacet> &facets = found.facets;
-    const ExPolygons                   &pieces = found.pieces;
+    ExPolygons                         &pieces = found.pieces;
+    // A top painted with "No top layers" has no skin to curve. It stands flat beside the rest.
+    ExPolygons                          open;
+    for (const Layer *layer : object.layers())
+        append(open, layer->open_tops_made);
+    if (! open.empty())
+        pieces = diff_ex(pieces, open);
     if (facets.empty() || pieces.empty())
         return refuse(Slic3r::format(_u8L("it has no top surface flatter than %1% degrees."), deg_str(max_angle)));
 

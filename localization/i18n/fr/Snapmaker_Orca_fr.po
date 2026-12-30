@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-30 01:26-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -7941,6 +7941,9 @@ msgstr "Retirer la surface irrégulière peinte"
 
 msgid "Remove painted insets"
 msgstr "Retirer les enfoncements peints"
+
+msgid "Remove No top layers paint"
+msgstr "Retirer la peinture Sans couches supérieures"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Supprimer le connecteur de l'objet qui fait partie de la découpe"
@@ -16211,6 +16214,9 @@ msgstr "Surface irrégulière peinte"
 msgid "Painted insets"
 msgstr "Enfoncements peints"
 
+msgid "No top layers"
+msgstr "Sans couches supérieures"
+
 msgid "Color Pattern"
 msgstr "Motif de couleur"
 
@@ -18308,6 +18314,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Appliquer l’enfoncement"
+
+msgid "No top layers paint is not part of this file."
+msgstr "La peinture Sans couches supérieures ne fait pas partie de ce fichier."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Échec de l’exportation du projet pour Bambu Studio."
@@ -49012,6 +49021,53 @@ msgstr ""
 "Passez l’association des filaments en manuel : choisissez la buse dans le "
 "menu du filament (Imprimer sur : Gauche ou Droite), puis découpez à nouveau."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr ""
+"Vase spirale : la peinture Sans couches supérieures n’est pas utilisée."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% non réalisé(s) (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% hors d’une face supérieure horizontale"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% dans une cavité"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% imprimé(s) en plein (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% de taille trop petite"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% dans d’autres couches solides"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Sans couches supérieures : %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Des supports reposent sur des zones sans couches supérieures (%1%). Bloquez-"
+"y les supports ou attendez-vous à une base rugueuse."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -49088,6 +49144,9 @@ msgstr "couture"
 
 msgid "fuzzy skin"
 msgstr "surface irrégulière"
+
+msgid "no top layers"
+msgstr "sans couches supérieures"
 
 msgid "There is no painted inset to apply."
 msgstr "Il n’y a aucun enfoncement peint à appliquer."
@@ -60149,6 +60208,45 @@ msgstr "Fermeture d’Enfoncement"
 
 msgid "Inset editing"
 msgstr "Modification de l’enfoncement"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Sans couches supérieures : peignez une face supérieure qui sera recouverte. "
+"Elle s’imprime ouverte, en remplissage, sans peau supérieure."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Seules les faces supérieures horizontales s’impriment ouvertes."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr ""
+"La peinture sur les pentes, les côtés et les faces inférieures est ignorée."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"La peinture sur les pentes, les côtés et les faces inférieures est ignorée.\n"
+"Les zones jusqu’à environ 6 mm de large s’impriment quand même pleines, car "
+"le remplissage solide autour s’y étend."
+
+msgid "Erase No top layers paint"
+msgstr "Effacer la peinture Sans couches supérieures"
+
+msgid "Paint No top layers"
+msgstr "Peindre Sans couches supérieures"
+
+msgid "Entering No top layers"
+msgstr "Ouverture de Sans couches supérieures"
+
+msgid "Leaving No top layers"
+msgstr "Fermeture de Sans couches supérieures"
+
+msgid "No top layers editing"
+msgstr "Modification de Sans couches supérieures"
 
 msgid "Entering Measure gizmo"
 msgstr "Ouverture de l’outil Mesurer"

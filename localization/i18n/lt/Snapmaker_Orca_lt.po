@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-30 01:26-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -7807,6 +7807,9 @@ msgstr "Pašalinti pieštą grublėtą paviršių"
 
 msgid "Remove painted insets"
 msgstr "Pašalinti pieštus įgilinimus"
+
+msgid "Remove No top layers paint"
+msgstr "Pašalinti piešinį „Be viršutinių sluoksnių“"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Pašalinkite jungtį nuo objekto, kuris yra pjūvio dalis"
@@ -15958,6 +15961,9 @@ msgstr "Piešti grublėtą paviršių"
 msgid "Painted insets"
 msgstr "Piešti įgilinimai"
 
+msgid "No top layers"
+msgstr "Be viršutinių sluoksnių"
+
 msgid "Color Pattern"
 msgstr "Spalvų raštas"
 
@@ -17994,6 +18000,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Taikyti įgilinimą"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Piešinio „Be viršutinių sluoksnių“ šiame faile nėra."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Nepavyko eksportuoti projekto į Bambu Studio."
@@ -47805,6 +47814,52 @@ msgstr ""
 "(Spausdinti purkštuku: kairiuoju arba dešiniuoju), tada sluoksniuokite iš "
 "naujo."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Spiralinė vaza: piešinys „Be viršutinių sluoksnių“ nenaudojamas."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "neatlikta: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "ne ant horizontalaus viršaus: %1%"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "įduboje: %1%"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "išspausdinta vientisai: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "per maža: %1%"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "kituose vientisuose sluoksniuose: %1%"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Be viršutinių sluoksnių: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Ant sričių be viršutinių sluoksnių stovi atramos (%1%). Užblokuokite ten "
+"atramas arba tikėkitės šiurkštaus pagrindo."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47880,6 +47935,9 @@ msgstr "siūlė"
 
 msgid "fuzzy skin"
 msgstr "grublėtas paviršius"
+
+msgid "no top layers"
+msgstr "be viršutinių sluoksnių"
 
 msgid "There is no painted inset to apply."
 msgstr "Nėra piešto įgilinimo, kurį būtų galima pritaikyti."
@@ -58700,6 +58758,44 @@ msgstr "Išjungiamas įgilinimas"
 
 msgid "Inset editing"
 msgstr "Įgilinimo redagavimas"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Be viršutinių sluoksnių: nupieškite viršutinį paviršių, kuris bus uždengtas. "
+"Jis spausdinamas atviras, kaip užpildas, be viršutinio sluoksnio."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Atviri spausdinami tik horizontalūs viršutiniai paviršiai."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Piešinys ant nuolydžių, šonų ir apatinių paviršių nepaisomas."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Piešinys ant nuolydžių, šonų ir apatinių paviršių nepaisomas.\n"
+"Iki maždaug 6 mm pločio dėmės vis tiek spausdinamos vientisos, nes į jas "
+"įeina aplinkinis vientisas užpildas."
+
+msgid "Erase No top layers paint"
+msgstr "Ištrinti piešinį „Be viršutinių sluoksnių“"
+
+msgid "Paint No top layers"
+msgstr "Piešti „Be viršutinių sluoksnių“"
+
+msgid "Entering No top layers"
+msgstr "Įjungiama „Be viršutinių sluoksnių“"
+
+msgid "Leaving No top layers"
+msgstr "Išjungiama „Be viršutinių sluoksnių“"
+
+msgid "No top layers editing"
+msgstr "„Be viršutinių sluoksnių“ redagavimas"
 
 msgid "Entering Measure gizmo"
 msgstr "Atveriamas matavimo Gizmo"
