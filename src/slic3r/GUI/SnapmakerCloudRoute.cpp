@@ -477,6 +477,7 @@ struct Pull
     unsigned                news { 0 };
     int                     percent { 0 };
     bool                    ready { false };
+    bool                    started { false };
     std::string             path, error;
 
     void hear(const json& params)
@@ -491,8 +492,10 @@ struct Pull
         } else if (state == "downloading" || state == "extracting") {
             if (p.contains("percent") && p["percent"].is_number()) percent = std::max(0, std::min(100, (int) p["percent"].get<double>()));
         } else if (state == "started") {
-            // Another download that starts its print by itself: not ours (ours never does).
-            error = "the printer started another job meanwhile";
+            // "Done, and its print started". Ours is asked for with auto_start off, so this is another
+            // download's - or a firmware that starts anyway. Which one, a person has to look.
+            started = true;
+            error   = "the printer says that it started a print by itself; check what it is printing";
         } else if (state == "error" || state == "check_error" || state == "extract_error" || state == "save_error" || state == "cancel" ||
                    state == "timeout" || state == "file_in_use") {
             const std::string words = text_of(p, "message");
@@ -589,6 +592,10 @@ Outcome run_print(const Job& job, Session& session, Storage& storage, const Prog
             if (std::chrono::steady_clock::now() - last_news > std::chrono::milliseconds(limits.pull_silence_ms))
                 return fail("the printer did not say that it has the file; nothing was started");
         }
+        if (pull->started) {
+            out.start_in_doubt = true;
+            return fail(pull->error);
+        }
         if (!pull->error.empty()) return fail(pull->error + "; nothing was started");
         out.filename = pull->path;
     }
@@ -599,7 +606,7 @@ Outcome run_print(const Job& job, Session& session, Storage& storage, const Prog
     // 3. That it is our file: the page may have had it fetch another one at the same moment.
     {
         long long there = -1;
-        for (int i = 0; i < 3 && there < 0; ++i) {
+        for (int i = 0; i < limits.metadata_tries && there < 0; ++i) {
             if (i > 0) std::this_thread::sleep_for(std::chrono::milliseconds(limits.follow_ms));
             json reply;
             const Sent sent = session.request(job.serial, "server.files.metadata", { { "filename", out.filename } }, limits.state_ms, reply);

@@ -128,6 +128,7 @@ Route::Limits quick()
     l.pull_silence_ms = 30;
     l.follow_ms       = 1;
     l.follow_count    = 3;
+    l.metadata_tries  = 2;
     return l;
 }
 
@@ -324,6 +325,19 @@ TEST_CASE("cloud route: what stops a print without starting it", "[WorkList]")
     {
         p.session.size = 5;
         CHECK(p.run().error.find("not the one that was sent") != std::string::npos);
+    }
+    SECTION("the printer cannot say what it has")
+    {
+        p.session.silent["server.files.metadata"] = Route::Sent::NoAnswer;
+        CHECK(p.run().error.find("did not confirm the file") != std::string::npos);
+        CHECK(p.session.count("server.files.metadata") == 2);
+    }
+    SECTION("it says it started a print by itself: a person has to look")
+    {
+        p.session.pull_news = json::array({ { { "state", "started" } } });
+        const Route::Outcome o = p.run();
+        CHECK(o.start_in_doubt);
+        CHECK_FALSE(o.returned);
     }
     SECTION("the toolhead map is not confirmed")
     {
@@ -562,6 +576,22 @@ TEST_CASE("work list cloud route: never by itself, and not for the hidden dispat
     CHECK(WL::decide(j, p, rule, &token, ok, ctx, WL::Trigger::Manual).start);
     CHECK(WL::wait_text(WL::Block::CloudRoute, "Workshop U1").find("by hand") != std::string::npos);
     CHECK(WL::block_from_name("cloud_route") == WL::Block::CloudRoute);
+    // The same with every window closed: nothing for the hidden dispatcher, whatever the switch says.
+    // The row the LAN gave would have been.
+    for (const bool cloud : { true, false }) {
+        json r             = cloud ? row : lan_row(true);
+        r["toolheads"]     = row["toolheads"];
+        WL::Document   d;
+        d.paused           = false;
+        d.jobs             = { j };
+        d.jobs[0].filaments = { WL::Filament{ 0, "PLA", "#FF0000", 5 } };
+        d.rules[p.id]      = rule;
+        const std::vector<WL::PrinterView> views { WL::printer_view(r, NOW, NOW - 3600) };
+        d.tokens[p.id]     = WL::make_token(views[0].p, "desktop", NOW - 1);
+        WL::Context closed = ctx;
+        closed.executor_available = false;
+        CHECK(WorkListDispatcher::jobs_needing_window(d, WL::plan_auto(d, views, closed), views, NOW, 600).size() == (cloud ? 0u : 1u));
+    }
     // An old answer is no knowledge.
     WL::Printer old = WL::printer_from_row(routed(json::array({ connect_row("standby", NOW - 45) }))[0], NOW);
     CHECK(WL::decide(j, old, rule, &token, ok, ctx, WL::Trigger::Manual).reason == WL::Block::StatusUnknown);
@@ -605,6 +635,11 @@ TEST_CASE("work list cloud route: a start needs the sheet that said so; a lost r
         CHECK(j.attempt.archive_id.empty());
         CHECK_FALSE(s.dispatch_running(NOW + 5));
         CHECK_FALSE(s.payload_path(id).empty());
+        // The page reads the reason from the list, after a hub restart too.
+        CHECK(s.list(NOW + 5, json::array({ row })).body["jobs"][0]["attempt"]["error"] == "Not started: gone");
+        WL::Store again_loaded(t.store());
+        again_loaded.load(NOW + 6);
+        CHECK(again_loaded.list(NOW + 6).body["jobs"][0]["attempt"]["error"] == "Not started: gone");
         // The next Start works, over the LAN too: the same printer, the same lane. A LAN start asks for no route.
         json again   = body;
         again["rev"] = s.snapshot().rev;

@@ -144,6 +144,7 @@ struct Limits
     int pull_silence_ms { 180000 }; // no word about the download for this long: given up
     int follow_ms { 1500 };        // between the looks after the start
     int follow_count { 6 };
+    int metadata_tries { 10 };     // a big file is read a while before the printer can say its size
     // From the first upload to the start. Past it nothing is started: the plate was confirmed long ago, and
     // the hub gives a send up after 20 minutes (WorkList::SEND_DEADLINE_S).
     long long total_ms { 18 * 60 * 1000 };
