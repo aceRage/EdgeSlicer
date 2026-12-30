@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-29 23:05-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -17935,6 +17935,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "変更: %1%。"
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "スライサーはまだ処理中です。終わってからもう一度お試しください。"
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"プレート%1%はスライス後に変更されました。もう一度スライスしてから、造形または"
+"エクスポートしてください。"
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"プレート%1%はスライス後に変更されました。それぞれもう一度スライスしてから、造"
+"形またはエクスポートしてください。"
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20353,6 +20374,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "フィラメントとノズルの対応をプリンターに確認中..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"スライス前に選択したAMSスロットが合わなくなったため、スロットを割り当て直しま"
+"した。確認してください。"
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "

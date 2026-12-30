@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-29 23:05-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -18216,6 +18216,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Değişen: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Dilimleyici hâlâ çalışıyor. Bitince tekrar deneyin."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Plaka %1% dilimlendikten sonra değişti. Yeniden dilimleyin, sonra yazdırın "
+"veya dışa aktarın."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"%1% numaralı plakalar dilimlendikten sonra değişti. Yeniden dilimleyin, "
+"sonra yazdırın veya dışa aktarın."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20703,6 +20724,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Yazıcıya filamentleri nozullarına nasıl eşlediği soruluyor..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Dilimlemeden önce seçilen bir AMS yuvası artık uymuyor, bu yüzden yuvalar "
+"yeniden eşleştirildi. Lütfen kontrol edin."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "

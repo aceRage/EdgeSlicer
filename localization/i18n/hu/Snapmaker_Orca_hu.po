@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-29 23:05-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -18377,6 +18377,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Módosítva: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "A szeletelő még dolgozik. Próbáld újra, ha befejezte."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"A(z) %1%. tálca megváltozott a szeletelés óta. Szeleteld újra, majd nyomtasd "
+"ki vagy exportáld."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"A következő tálcák megváltoztak a szeletelés óta: %1%. Szeleteld újra őket, "
+"majd nyomtasd ki vagy exportáld."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20891,6 +20912,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "A nyomtató lekérdezése, hogyan rendeli a filamenteket a fúvókáihoz..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Egy szeletelés előtt kiválasztott AMS-hely már nem megfelelő, ezért a helyek "
+"újra lettek rendelve. Ellenőrizd őket."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "

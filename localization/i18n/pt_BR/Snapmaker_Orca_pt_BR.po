@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-29 23:05-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -18426,6 +18426,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Alterado: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "O fatiador ainda está trabalhando. Tente novamente quando terminar."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"A placa %1% mudou desde que foi fatiada. Fatie-a novamente e depois imprima "
+"ou exporte."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"As placas %1% mudaram desde que foram fatiadas. Fatie-as novamente e depois "
+"imprima ou exporte."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20945,6 +20966,13 @@ msgstr ""
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr ""
 "Perguntando à impressora como ela mapeia os filamentos para os bicos dela…"
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Um slot AMS escolhido antes do fatiamento não serve mais, por isso os slots "
+"foram atribuídos novamente. Verifique-os."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "

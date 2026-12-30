@@ -94,7 +94,9 @@ enum PrintDialogStatus {
     // Two-extruder Bambu jobs: waiting for / refused by the printer's get_auto_nozzle_mapping answer
     // (BambuStudio PrintStatusRackNozzleMappingWaiting / PrintStatusRackNozzleMappingError).
     PrintStatusNozzleMappingWaiting,
-    PrintStatusNozzleMappingFailed
+    PrintStatusNozzleMappingFailed,
+    // The plate changed, or the printer it was sliced for, while the dialog was open.
+    PrintStatusSliceOutdated
 };
 
 class Material
@@ -197,6 +199,7 @@ class SelectMachineDialog : public DPIDialog
 private:
     int                                 m_current_filament_id{0};
     int                                 m_print_plate_idx{0};
+    SlicedPlate::Check                  m_outdated_slice; // kept until the dialog opens again: it shows the old slice
     int                                 m_print_plate_total{0};
     int                                 m_timeout_count{0};
     int                                 m_print_error_code{0};
@@ -223,6 +226,7 @@ private:
     wxString                            m_nm_note;      // note shown with the ready-to-send status
     bool                                m_nm_note_warn{ false };
     bool                                m_nm_note_active{ false }; // status being shown carries the note
+    bool                                m_confirmed_tray_dropped{ false }; // apply_confirmed_trays() left one out
     wxHyperlinkCtrl*                    m_link_change_arrangement{ nullptr };
     wxColour                            m_colour_def_color{wxColour(255, 255, 255)};
     wxColour                            m_colour_bold_color{wxColour(38, 46, 48)};

@@ -1,5 +1,6 @@
 #include "SendMultiMachinePage.hpp"
 #include "TaskManager.hpp"
+#include "GUI.hpp"
 #include "I18N.hpp"
 #include "libslic3r/UploadName.hpp"
 
@@ -636,6 +637,9 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
     event.Skip();
     BOOST_LOG_TRIVIAL(info) << "SendMultiMachinePage: on_send";
 
+    if (!m_plater->confirm_sliced_plates_current(m_print_plate_idx, this))
+        return;
+
     int result = m_plater->send_gcode(m_print_plate_idx, [this](int export_stage, int current, int total, bool& cancel) {
         if (m_is_canceled) return;
         bool     cancelled = false;
@@ -651,8 +655,7 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
     }
 
     if (result < 0) {
-        wxString msg = _L("Abnormal print file data. Please slice again");
-        //m_status_bar->set_status_text(msg);
+        show_error(this, _L("Abnormal print file data. Please slice again"));
         return;
     }
 

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-29 23:05-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -18352,6 +18352,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Pakeista: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Sluoksniavimas dar vyksta. Bandykite dar kartą, kai jis baigsis."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Plokštė %1% pasikeitė po sluoksniavimo. Susluoksniuokite ją iš naujo, tada "
+"spausdinkite arba eksportuokite."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Plokštės %1% pasikeitė po sluoksniavimo. Susluoksniuokite jas iš naujo, tada "
+"spausdinkite arba eksportuokite."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20864,6 +20885,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Klausiama spausdintuvo, kaip jis gijas susieja su purkštukais..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Prieš sluoksniavimą pasirinktas AMS lizdas nebetinka, todėl lizdai priskirti "
+"iš naujo. Patikrinkite juos."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "

@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-29 23:05-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -17009,6 +17009,23 @@ msgstr "切片後的列印板與目前設定已不相符，列印或匯出前必
 msgid "Changed: %1%."
 msgstr "已變更：%1%。"
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "切片仍在進行中，請在完成後再試一次。"
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr "列印板 %1% 在切片後有變更。請重新切片，再列印或匯出。"
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr "列印板 %1% 在切片後有變更。請將它們重新切片，再列印或匯出。"
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -19312,6 +19329,11 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "正在詢問列印設備如何將線材對應到噴嘴..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr "切片前選擇的 AMS 槽位已不適用，因此已重新配對槽位。請檢查。"
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-29 23:05-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -18166,6 +18166,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Změněno: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Slicer ještě pracuje. Zkuste to znovu, až skončí."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Podložka %1% se od slicování změnila. Znovu ji slicujte a pak ji vytiskněte "
+"nebo exportujte."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Podložky %1% se od slicování změnily. Znovu je slicujte a pak je vytiskněte "
+"nebo exportujte."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20636,6 +20657,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Zjišťuje se od tiskárny, jak mapuje filamenty na své trysky..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Slot AMS vybraný před slicováním už nevyhovuje, proto byly sloty přiřazeny "
+"znovu. Zkontrolujte je."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
