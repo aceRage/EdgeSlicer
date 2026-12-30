@@ -287,9 +287,9 @@ std::string etag_of(const std::string& headers)
     return std::string();
 }
 
-bool AccountStorage::ask(const std::string& sub, const json& body, json& data, std::string& error)
+bool AccountStorage::ask(const std::string& path, const json& body, json& data, std::string& error)
 {
-    const HttpAnswer a = m_call("POST", m_api + "/user/device/upload/" + sub,
+    const HttpAnswer a = m_call("POST", m_api + "/user/device/" + path,
                                 { { "Accept", "application/json" },
                                   { "Content-Type", "application/json" },
                                   { "Authorization", m_token.compare(0, 7, "Bearer ") == 0 ? m_token : "Bearer " + m_token } },
@@ -315,6 +315,23 @@ bool AccountStorage::ask(const std::string& sub, const json& body, json& data, s
     }
     data = r.contains("data") ? r["data"] : json();
     return true;
+}
+
+bool AccountStorage::find_device(const std::string& serial, std::string& device_id, std::string& error)
+{
+    // The body the Device tab's page sends: every filter empty.
+    json body, rows;
+    for (const char* k : { "name", "mac", "sn", "productName", "productCode", "pageIndex", "pageRows" }) body[k] = nullptr;
+    if (!ask("list", body, rows, error)) return false;
+    if (rows.is_array())
+        for (const json& row : rows) {
+            if (!row.is_object() || serial.empty() || text_of(row, "sn") != serial || !row.contains("deviceId")) continue;
+            const json& id = row["deviceId"];
+            device_id      = id.is_string() ? id.get<std::string>() : id.is_number_integer() ? id.dump() : std::string();
+            if (!device_id.empty()) return true;
+        }
+    error = "the signed-in Snapmaker account does not list this printer";
+    return false;
 }
 
 static bool https(const std::string& url) { return url.compare(0, 8, "https://") == 0; }
@@ -355,13 +372,16 @@ bool AccountStorage::put(const std::string& path, const std::string& filename, c
     }
     const bool parts = size > PART_SIZE;
 
-    json create = { { "fileName", filename }, { "checkSum", whole }, { "contentType", "application/octet-stream" }, { "deviceId", serial } };
+    std::string device_id;
+    if (!find_device(serial, device_id, error)) return false;
+
+    json create = { { "fileName", filename }, { "checkSum", whole }, { "contentType", "application/octet-stream" }, { "deviceId", device_id } };
     if (parts) {
         create["uploadParts"] = json::array();
         for (size_t i = 0; i < sums.size(); ++i) create["uploadParts"].push_back({ { "partNumber", (int) i + 1 }, { "checkSum", sums[i] } });
     }
     json data;
-    if (!ask("create", create, data, error)) return false;
+    if (!ask("upload/create", create, data, error)) return false;
 
     auto read_part = [&](size_t index, std::string& bytes) {
         boost::nowide::ifstream f(path, std::ios::binary);
@@ -397,7 +417,7 @@ bool AccountStorage::put(const std::string& path, const std::string& filename, c
         auto              give_up   = [&](const std::string& why) {
             json        unused;
             std::string ignored;
-            if (!upload_id.empty()) ask("cancel", { { "uploadId", upload_id } }, unused, ignored);
+            if (!upload_id.empty()) ask("upload/cancel", { { "uploadId", upload_id } }, unused, ignored);
             error = why;
             return false;
         };
@@ -417,12 +437,12 @@ bool AccountStorage::put(const std::string& path, const std::string& filename, c
         done             = data;
         done["checkSum"] = whole;
         done["fileName"] = filename;
-        done["deviceId"] = serial;
+        done["deviceId"] = device_id;
         done.erase("method");
         done.erase("contentType");
     }
     json stored;
-    if (!ask("completed", done, stored, error)) return false;
+    if (!ask("upload/completed", done, stored, error)) return false;
     for (const char* k : { "url", "filePath" })
         if (url.empty() && https(text_of(stored, k))) url = text_of(stored, k);
     if (url.empty()) {

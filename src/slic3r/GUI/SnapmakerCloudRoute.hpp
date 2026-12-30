@@ -120,7 +120,10 @@ public:
              std::string& error) override;
 
 private:
-    bool ask(const std::string& sub, const nlohmann::json& body, nlohmann::json& data, std::string& error);
+    // `path` under /user/device/.
+    bool ask(const std::string& path, const nlohmann::json& body, nlohmann::json& data, std::string& error);
+    // The account's own id of the printer `serial`: the upload service wants that one, not the serial.
+    bool find_device(const std::string& serial, std::string& device_id, std::string& error);
     std::string m_api, m_token;
     HttpCall    m_call;
 };

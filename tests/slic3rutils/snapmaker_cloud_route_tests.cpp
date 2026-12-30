@@ -394,6 +394,9 @@ TEST_CASE("cloud route: storing a file under the account", "[WorkList]")
     CHECK(Route::etag_of("HTTP/1.1 200 OK\r\nETag: \"abc\"\r\nX: y\r\n") == "abc");
     CHECK(Route::etag_of("X: y\r\n").empty());
 
+    // The account's printers: the upload names the printer by the account's id, never by the serial.
+    replies["/device/list"] = answer(json::array({ { { "deviceId", "other" }, { "sn", "ELSE" } }, { { "deviceId", 4711 }, { "sn", SN } } }));
+
     SECTION("one piece")
     {
         replies["/upload/create"]    = answer({ { "url", "https://s3.example/one" }, { "method", "PUT" } });
@@ -401,16 +404,18 @@ TEST_CASE("cloud route: storing a file under the account", "[WorkList]")
         replies["/upload/completed"] = answer({ { "url", "https://s3.example/get" } });
         REQUIRE(storage.put(t.write("a.gcode", "abc"), "a.gcode", SN, {}, url, error));
         CHECK(url == "https://s3.example/get");
-        REQUIRE(calls.size() == 3);
+        REQUIRE(calls.size() == 4);
+        CHECK(calls[0].url == "https://api.example/api/user/device/list");
         CHECK(calls[0].headers.at("Authorization") == "Bearer tok");
-        const json create = json::parse(calls[0].body);
+        CHECK(calls[1].headers.at("Authorization") == "Bearer tok");
+        const json create = json::parse(calls[1].body);
         CHECK(create["checkSum"] == "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=");
-        CHECK(create["deviceId"] == SN);
+        CHECK(create["deviceId"] == "4711");
         CHECK_FALSE(create.contains("uploadParts"));
-        CHECK(calls[1].method == "PUT");
-        CHECK(calls[1].body == "abc");
-        CHECK(calls[1].headers.count("Authorization") == 0); // the token never leaves for the storage host
-        CHECK(json::parse(calls[2].body) == create);
+        CHECK(calls[2].method == "PUT");
+        CHECK(calls[2].body == "abc");
+        CHECK(calls[2].headers.count("Authorization") == 0); // the token never leaves for the storage host
+        CHECK(json::parse(calls[3].body) == create);
     }
     SECTION("in parts")
     {
@@ -427,10 +432,11 @@ TEST_CASE("cloud route: storing a file under the account", "[WorkList]")
         SECTION("all arrive")
         {
             REQUIRE(storage.put(path, "b.gcode", SN, {}, url, error));
-            REQUIRE(calls.size() == 4);
-            CHECK(calls[1].body.size() == Route::PART_SIZE);
-            CHECK(calls[2].body == "xxx");
-            const json done = json::parse(calls[3].body);
+            REQUIRE(calls.size() == 5);
+            CHECK(calls[2].body.size() == Route::PART_SIZE);
+            CHECK(calls[3].body == "xxx");
+            const json done = json::parse(calls[4].body);
+            CHECK(done["deviceId"] == "4711");
             CHECK(done["uploadId"] == "u1");
             CHECK(done["uploadParts"][1]["etag"] == "p2");
             CHECK_FALSE(done.contains("method"));
@@ -441,6 +447,17 @@ TEST_CASE("cloud route: storing a file under the account", "[WorkList]")
             CHECK_FALSE(storage.put(path, "b.gcode", SN, {}, url, error));
             CHECK(calls.back().url == "https://api.example/api/user/device/upload/cancel");
             CHECK(url.empty());
+        }
+    }
+    SECTION("the account does not list the printer: nothing is uploaded")
+    {
+        const std::string path = t.write("a.gcode", "abc");
+        for (const json& rows : { json::array({ { { "deviceId", "other" }, { "sn", "ELSE" } } }), json::array({ { { "sn", SN } } }), json::array(), json() }) {
+            calls.clear();
+            replies["/device/list"] = answer(rows);
+            CHECK_FALSE(storage.put(path, "a.gcode", SN, {}, url, error));
+            CHECK(error.find("does not list this printer") != std::string::npos);
+            CHECK(calls.size() == 1);
         }
     }
     SECTION("refused, signed out, no answer, a plain http address")
