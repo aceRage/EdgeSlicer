@@ -45,6 +45,18 @@ bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &
     return layer_tool_changes.size() == 1 && layer_tool_changes.front().initial_tool == layer_tool_changes.front().new_tool;
 }
 
+bool wipe_tower_layer_drops_change(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes, int new_tool)
+{
+    bool kept = false;
+    for (const WipeTower::ToolChangeResult &tcr : layer_tool_changes)
+        if (tcr.new_tool == new_tool) {
+            if (tcr.initial_tool != new_tool)
+                return false;
+            kept = true;
+        }
+    return kept;
+}
+
 std::vector<float> compute_compacted_wipe_tower_z(const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes,
                                                   float base_z)
 {

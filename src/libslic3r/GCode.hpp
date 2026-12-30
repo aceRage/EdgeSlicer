@@ -178,6 +178,10 @@ public:
                             bool local_z_unplanned = false,
                             double local_z_nominal_layer_z = -1.);
     bool is_empty_wipe_tower_gcode(GCode &gcodegen, int extruder_id, bool finish_layer);
+    // Whether this layer needs a change to extruder_id that tool_change() would leave out without a word: the tower has
+    // ended, it prints nothing on this layer, or it planned to finish the layer with extruder_id already loaded.
+    // The caller then changes the tool itself. Any other disagreement with the plan still throws.
+    bool misses_tool_change(const GCode &gcodegen, int extruder_id) const;
     // The filament the next planned tool change of this layer starts from, or -1 when none is left.
     int planned_current_tool() const
     {

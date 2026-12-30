@@ -2857,6 +2857,22 @@ std::string WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
 
 
 
+bool WipeTowerIntegration::misses_tool_change(const GCode& gcodegen, int extruder_id) const
+{
+    if (!gcodegen.writer().need_toolchange(extruder_id))
+        return false;
+    assert(m_layer_idx >= 0);
+    if (m_layer_idx >= (int) m_tool_changes.size())
+        return true;
+    const std::vector<WipeTower::ToolChangeResult> &planned = m_tool_changes[m_layer_idx];
+    if (wipe_tower_layer_is_combined_away(planned))
+        return true;
+    if (m_sparse_layers_skipped && wipe_tower_layer_is_sparse(planned) &&
+        (gcodegen.wipe_tower_type() == WipeTowerType::Type1 || m_layer_idx != 0))
+        return true;
+    return wipe_tower_layer_drops_change(planned, extruder_id);
+}
+
 bool WipeTowerIntegration::is_empty_wipe_tower_gcode(GCode& gcodegen, int extruder_id, bool finish_layer)
 {
     assert(m_layer_idx >= 0);
@@ -11231,8 +11247,17 @@ LayerResult GCode::process_layer(const Print& print,
         emit_combined_skirts(extruder_id, false);
 
         std::string gcode_toolchange;
+        bool        changed_without_tower = false;
         has_insert_timelapse_gcode |= m_farthest_point_timelapse.inserted_this_layer;
         if (has_wipe_tower) {
+            // A layer never prints with the wrong tool because the tower planned no change for it.
+            if (m_wipe_tower->misses_tool_change(*this, int(extruder_id))) {
+                BOOST_LOG_TRIVIAL(warning) << "The wipe tower planned no change to filament " << extruder_id + 1 << " at Z " << print_z
+                                           << ", changing it without the tower";
+                gcode += this->shared_pass_lift();
+                gcode += this->set_extruder(extruder_id, print_z);
+                changed_without_tower = true;
+            }
             const bool finish_tower_layer = extruder_id == layer_extruders.back() && layer_tools.wipe_tower_layer_ends;
             if (deferred_time_tower >= 0) {
                 // Edge (consistent layer time PR 4): at the layer's end, below.
@@ -11293,7 +11318,7 @@ LayerResult GCode::process_layer(const Print& print,
             if (m_shared_pass_layer.active && ! gcode_toolchange.empty())
                 m_shared_pass_layer.after_change = true;
         }
-        if (!gcode_toolchange.empty()) {
+        if (changed_without_tower || !gcode_toolchange.empty()) {
             // Disable vase mode for layers that has toolchange
             result.spiral_vase_enable = false;
             gcode_toolchange += this->object_temperature_after_change(extruder_id);
