@@ -1510,27 +1510,140 @@ constexpr double OUTSIDE_TOL_MM2  = 1.0;   // tolerated sliver of material outsi
 
 struct Surface3
 {
-    ExPolygon footprint;
+    ExPolygon  piece;     // the patch as the mesh has it: tells which facets belong to the surface
+    ExPolygons footprint; // where it is printed: the piece less what negative parts take away (removed_by_negative_parts())
     double    z_min = std::numeric_limits<double>::max();
     double    z_max = -std::numeric_limits<double>::max();
     double    slope_max_deg = 0.;
 };
 
-// The top surface height (print frame) at (x, y), NaN where the downward ray misses.
+// The upward facing facets over an area, found by position: the highest of them at (x, y), edges and corners included.
+class TopFacets
+{
+public:
+    TopFacets(const indexed_triangle_set &its, const BoundingBox &area)
+    {
+        const Vec2d margin(1., 1.);
+        m_min = unscale(area.min) - margin;
+        const Vec2d size = unscale(area.max) + margin - m_min;
+        m_cell = std::max(0.5, std::max(size.x(), size.y()) / 256.);
+        m_nx   = std::max(1, int(std::ceil(size.x() / m_cell)));
+        m_ny   = std::max(1, int(std::ceil(size.y() / m_cell)));
+        m_cells.resize(size_t(m_nx) * size_t(m_ny));
+        for (const stl_triangle_vertex_indices &f : its.indices) {
+            Facet facet;
+            for (int i = 0; i < 3; ++i)
+                facet.p[i] = its.vertices[f[i]].cast<double>();
+            if (cross2(facet.p[1] - facet.p[0], facet.p[2] - facet.p[0]) < 1e-9)
+                continue; // vertical, facing down or empty
+            const Vec3d lo = facet.p[0].cwiseMin(facet.p[1]).cwiseMin(facet.p[2]);
+            const Vec3d hi = facet.p[0].cwiseMax(facet.p[1]).cwiseMax(facet.p[2]);
+            // On a cell's border the facet belongs to the cells on both sides.
+            const int x0 = std::max(0, int(std::floor((lo.x() - m_min.x() - TOLERANCE) / m_cell)));
+            const int y0 = std::max(0, int(std::floor((lo.y() - m_min.y() - TOLERANCE) / m_cell)));
+            const int x1 = std::min(m_nx - 1, int(std::floor((hi.x() - m_min.x() + TOLERANCE) / m_cell)));
+            const int y1 = std::min(m_ny - 1, int(std::floor((hi.y() - m_min.y() + TOLERANCE) / m_cell)));
+            if (x0 > x1 || y0 > y1)
+                continue;
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x)
+                    m_cells[size_t(y) * size_t(m_nx) + size_t(x)].push_back(m_facets.size());
+            m_facets.push_back(facet);
+        }
+    }
+
+    // Mesh Z, NaN where no facet is.
+    double operator()(double x, double y) const
+    {
+        double    best = std::numeric_limits<double>::quiet_NaN();
+        const int cx   = int(std::floor((x - m_min.x()) / m_cell));
+        const int cy   = int(std::floor((y - m_min.y()) / m_cell));
+        if (cx < 0 || cy < 0 || cx >= m_nx || cy >= m_ny)
+            return best;
+        const Vec3d q(x, y, 0.);
+        for (const size_t i : m_cells[size_t(cy) * size_t(m_nx) + size_t(cx)]) {
+            const Facet &f = m_facets[i];
+            double       w[3], sum = 0.;
+            bool         inside = true;
+            for (int e = 0; e < 3 && inside; ++e) {
+                const Vec3d &a    = f.p[(e + 1) % 3];
+                const Vec3d  edge = f.p[(e + 2) % 3] - a;
+                w[e]              = cross2(edge, q - a);
+                inside            = w[e] >= -TOLERANCE * std::hypot(edge.x(), edge.y());
+                w[e]              = std::max(w[e], 0.);
+                sum += w[e];
+            }
+            if (!inside || sum <= 0.)
+                continue;
+            const double z = (w[0] * f.p[0].z() + w[1] * f.p[1].z() + w[2] * f.p[2].z()) / sum;
+            if (!(best >= z))
+                best = z;
+        }
+        return best;
+    }
+
+private:
+    static constexpr double TOLERANCE = 1e-3; // mm: a point this close to a facet's edge is on it
+    struct Facet
+    {
+        Vec3d p[3];
+    };
+    static double cross2(const Vec3d &a, const Vec3d &b) { return a.x() * b.y() - a.y() * b.x(); }
+
+    Vec2d                            m_min;
+    double                           m_cell { 1. };
+    int                              m_nx { 1 }, m_ny { 1 };
+    std::vector<Facet>               m_facets;
+    std::vector<std::vector<size_t>> m_cells;
+};
+
+// The top surface height (print frame) at (x, y), NaN where there is none. The downward ray can slip between two facets
+// where it runs exactly through the edge they share (the ridge of a roof in the middle of the object, say) and then meets
+// nothing, or the inside of the bottom. The facets looked up by position close that gap; elsewhere the two agree.
 struct SurfaceHeight
 {
     const sla::IndexedMesh &imesh;
+    const TopFacets        &facets;
     double                  ray_origin_z;
     double                  ground;
 
     double operator()(double x, double y) const
     {
-        const auto hit = imesh.query_ray_hit({x, y, ray_origin_z}, {0.0, 0.0, -1.0});
-        if (!hit.is_hit())
-            return std::numeric_limits<double>::quiet_NaN();
-        return ray_origin_z - hit.distance() - ground;
+        const auto   hit  = imesh.query_ray_hit({x, y, ray_origin_z}, {0.0, 0.0, -1.0});
+        const double ray  = hit.is_hit() ? ray_origin_z - hit.distance() - ground : std::numeric_limits<double>::quiet_NaN();
+        const double facet = facets(x, y) - ground;
+        if (!std::isfinite(ray))
+            return facet;
+        return facet > ray + 1e-3 ? facet : ray;
     }
 };
+
+// Where negative parts take away the top surface, or material within n_layers curved layers (h each) under it. The mesh the
+// curved tops are planned on has the object's solid parts only; the sliced layers have the negative parts taken off. In each
+// layer: what the mesh has and the slices do not, as far as the surface above lies within the curved layers' reach.
+// Differences narrower than 0.3 mm are XY compensation and the like, not a hole.
+ExPolygons removed_by_negative_parts(const PrintObject &object, const indexed_triangle_set &its, double mesh_ground, int n_layers, double h)
+{
+    const ModelVolumePtrs &volumes = object.model_object()->volumes;
+    if (std::none_of(volumes.begin(), volumes.end(), [](const ModelVolume *v) { return v->is_negative_volume(); }))
+        return {};
+    std::vector<float> at, over;
+    for (const Layer *layer : object.layers()) {
+        at.push_back(float(layer->slice_z + mesh_ground));
+        over.push_back(float(layer->slice_z + mesh_ground + (n_layers + 0.5) * h));
+    }
+    const std::vector<ExPolygons> mesh_at   = slice_mesh_ex(its, at);
+    const std::vector<ExPolygons> mesh_over = slice_mesh_ex(its, over);
+    ExPolygons removed;
+    for (size_t i = 0; i < mesh_at.size(); ++i) {
+        const ExPolygons missing = diff_ex(mesh_at[i], object.layers()[i]->lslices);
+        const ExPolygons holes   = opening_ex(missing, float(scale_(0.15)));
+        if (!holes.empty())
+            // Opening rounds the corners off; take them back.
+            append(removed, diff_ex(intersection_ex(offset_ex(holes, float(scale_(0.15))), missing), mesh_over[i]));
+    }
+    return union_ex(removed);
+}
 
 bool path_is_curved(const ExtrusionEntity *e)
 {
@@ -2020,7 +2133,6 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     double mesh_z_max = -std::numeric_limits<double>::max();
     for (const stl_vertex &v : its.vertices)
         mesh_z_max = std::max(mesh_z_max, double(v.z()));
-    const SurfaceHeight surface{imesh, mesh_z_max + 5.0, ground};
 
     // P4: the patch edge follows the interpolated iso-slope line across the facets (see
     // curved_tops_candidate_surfaces()), not the facets' sides.
@@ -2036,18 +2148,24 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     if (facets.empty() || pieces.empty())
         return refuse(Slic3r::format(_u8L("it has no top surface flatter than %1% degrees."), deg_str(max_angle)));
 
-    // Every surface that is curved (rises at least one layer) and large enough, however tall.
+    // Every surface that is curved (rises at least one layer) and large enough, however tall. Not where a negative part
+    // takes it away: there is nothing under the curved lines there.
+    const ExPolygons      removed = removed_by_negative_parts(object, its, imesh.ground_level(), n_layers, h);
     std::vector<Surface3> candidates;
     for (const ExPolygon &piece : pieces) {
         Surface3 s;
-        s.footprint = piece;
+        s.piece = piece;
+        if (removed.empty())
+            s.footprint = { piece };
+        else
+            s.footprint = opening_ex(diff_ex(ExPolygons{ piece }, removed), float(scale_(CURVED_TOPS_EDGE_OPENING_MM)));
         for (const CurvedTopsFacet &f : facets)
             if (piece.contains(f.probe)) {
                 s.z_min         = std::min(s.z_min, f.z_min);
                 s.z_max         = std::max(s.z_max, f.z_max);
                 s.slope_max_deg = std::max(s.slope_max_deg, f.slope_deg);
             }
-        const double area_mm2 = piece.area() * SCALING_FACTOR * SCALING_FACTOR;
+        const double area_mm2 = area(s.footprint) * SCALING_FACTOR * SCALING_FACTOR;
         const double rise     = s.z_max - s.z_min;
         if (area_mm2 < MIN_AREA_MM2 || rise < h) {
             BOOST_LOG_TRIVIAL(info) << "Curved tops: surface skipped, area " << area_mm2 << " mm2, rise " << rise << " mm";
@@ -2144,7 +2262,7 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     else if (!dev.allow_material_beside) {
         ExPolygons all;
         for (const Surface3 &s : candidates)
-            all.push_back(s.footprint);
+            append(all, s.footprint);
         // P4: material beside may stand up to the nozzle tolerance above the lowest curved bead. With a
         // tolerance the strict test of the partial path applies here as well: the planner, not the head
         // check, keeps flat material right beside the surface within the tolerance (with none, P3's rule).
@@ -2192,7 +2310,7 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
             ExPolygons kept;
             for (const Surface3 &s : candidates)
                 if (s.z_max >= cut + h - EPSILON)
-                    kept.push_back(s.footprint);
+                    append(kept, s.footprint);
             // Material beside what is kept, above the cut: raise the cut over it and try again. Then
             // (strict, see above) flat extrusions beside it above the lowest curved bead (cut + h).
             // P3: allow_material_beside skips both: the cut stays where the rise puts it.
@@ -2233,7 +2351,7 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     double     z_lo = std::numeric_limits<double>::max(), z_hi = -std::numeric_limits<double>::max();
     double     slope_used = 0.;
     for (const Surface3 &s : surfaces) {
-        footprint.push_back(s.footprint);
+        append(footprint, s.footprint);
         z_lo = std::min(z_lo, s.z_min);
         z_hi = std::max(z_hi, s.z_max);
         slope_used = std::max(slope_used, s.slope_max_deg);
@@ -2247,7 +2365,7 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
         for (const CurvedTopsFacet &f : facets)
             if (f.z_max > cut + EPSILON)
                 for (const Surface3 &s : surfaces)
-                    if (s.footprint.contains(f.probe)) {
+                    if (s.piece.contains(f.probe)) {
                         slope_used = std::max(slope_used, f.slope_deg);
                         break;
                     }
@@ -2277,6 +2395,15 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
     }
     const double rise_used   = z_hi - curved_lo;
     const double band_bottom = partial ? cut : z_lo - n_layers * h;
+
+    // A height range with thicker layers in the curved part: the lowest curved layer fills the step down to the planar body
+    // with at most twice its own flow (curved_tops_gap_flow()), which a thicker layer's step can exceed. As a variable layer
+    // height, above. Thinner layers there only make the steps smaller.
+    if (object.model_object() != nullptr && !dev.allow_variable_layer_height)
+        for (const auto &[range, range_config] : object.model_object()->layer_config_ranges)
+            if (range.first + z_shift < z_hi - EPSILON && range.second + z_shift > band_bottom + EPSILON &&
+                range_config.has("layer_height") && range_config.opt_float("layer_height") > h + EPSILON)
+                return refuse(_u8L("it has a variable layer height."));
 
     // 2. Clearance: nothing outside the surfaces may reach into the curved band. With partial curving
     //    the lower part of a cut surface is inside the footprint: its layers above the cut are cut away
@@ -2351,6 +2478,9 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
         return partial ? std::max(top, cut) : top;
     };
 
+    const TopFacets     top_facets(its, get_extents(footprint));
+    const SurfaceHeight surface{imesh, top_facets, mesh_z_max + 5.0, ground};
+
     auto conformal = std::make_unique<ExtrusionEntityCollection>();
     conformal->no_sort = true;
     size_t           n_paths      = 0;
@@ -2392,9 +2522,9 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
         heights.reserve(pts.size());
         for (const Point &p : pts)
             heights.push_back(surface(unscale<double>(p.x()), unscale<double>(p.y())));
-        if (partial) {
-            // The ray slipped off the edge: hold the height of the nearest sample along the path that
-            // hit (the block may mix surfaces of different heights, so no single rim height fits).
+        {
+            // Off the surface's edge: hold the height of the nearest sample along the path that lies on it
+            // (the block may mix surfaces of different heights, so no single rim height fits).
             double last = std::numeric_limits<double>::quiet_NaN();
             for (double &s : heights) {
                 if (std::isfinite(s))
@@ -2413,8 +2543,8 @@ CurvedTopsResult apply_curved_tops(PrintObject &object, const TriangleMesh &mesh
         for (size_t i = 0; i < pts.size(); ++i) {
             double s = heights[i];
             if (!std::isfinite(s))
-                // The ray slipped off the edge: hold the surface's rim height (partial, no sample of
-                // the path hit at all: this layer's own rim, one layer above the cut).
+                // No sample of the path lies on the surface at all: the surface's rim height (partial: this
+                // layer's own rim, one layer above the cut).
                 s = partial ? cut + (n_layers - k) * h : z_lo;
             double z = s - below_surface;
             // Partial curving: a curved bead is never lower than one layer above the cut, the top of
