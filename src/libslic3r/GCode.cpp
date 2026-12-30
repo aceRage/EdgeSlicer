@@ -11288,6 +11288,15 @@ LayerResult GCode::process_layer(const Print& print,
             gcode += std::move(skirt_gcode);
         }
     };
+    // Whether this pass prints something of the object, or no pass of the layer does (then any may lay its brim).
+    const auto own_filament_pass = [&by_extruder](const InstanceToPrint& visit) {
+        const auto prints = [](const ObjectByExtruder& object) {
+            return !object.islands.empty() || (object.support != nullptr && !object.support->empty());
+        };
+        return prints(visit.object_by_extruder) || std::none_of(by_extruder.begin(), by_extruder.end(), [&](const auto& entry) {
+            return visit.layer_id < entry.second.size() && prints(entry.second[visit.layer_id]);
+        });
+    };
     for (unsigned int extruder_id : layer_extruders) {
         emit_combined_skirts(extruder_id, false);
 
@@ -11712,9 +11721,15 @@ LayerResult GCode::process_layer(const Print& print,
                 // Orca #14333: the object's skirt group and brim print right before the object.
                 // Edge: after the object's config and layer are set, so the skirt and brim keep this
                 // object's speed and flow (as when the brim printed inside the island loop).
-                const bool emit_object_skirt_brim = print_wipe_extrusions == (is_anything_overridden ? 1 : 0);
-                if (emit_object_skirt_brim) {
+                // Each object's by the first filament that prints something of it on this layer: without a prime tower
+                // the pass also visits the objects it prints nothing of (`ordering` names every copy), and those wait
+                // for their own filament's pass. A chosen brim filament keeps its pass (generate_object_brim()).
+                const bool own_pass          = own_filament_pass(instance_to_print);
+                const bool first_visit       = print_wipe_extrusions == (is_anything_overridden ? 1 : 0);
+                const bool emit_object_brim  = first_visit && (own_pass || instance_to_print.print_object.config().brim_filament_id.value > 0);
+                if (first_visit && own_pass)
                     gcode += generate_object_skirt_group(print, instance_to_print.print_object, instance_to_print.instance_id, layer_tools, layer, extruder_id);
+                if (emit_object_brim) {
                     // A brim shared by several instances belongs to none of them: it prints before the
                     // object's label, as upstream prints every brim, so skipping one copy keeps it.
                     gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, true, extruder_id);
@@ -11758,7 +11773,7 @@ LayerResult GCode::process_layer(const Print& print,
                 // Edge: an instance's own brim prints after the object's label is set up, so it stays part of
                 // the object for skip object / EXCLUDE_OBJECT (upstream prints it before the label), and
                 // before the object's support.
-                if (emit_object_skirt_brim)
+                if (emit_object_brim)
                     gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, false, extruder_id);
                 if (instance_to_print.object_by_extruder.support != nullptr) {
                     m_layer                  = layers[instance_to_print.layer_id].support_layer;
