@@ -5512,13 +5512,17 @@ Flow Print::brim_flow() const
 
 bool PrintObject::lies_on_bed_slabs() const
 {
-    if (! this->bed_slab_allowed() || m_layers.empty() || m_layers.front()->has_extrusions())
+    if (! this->bed_slab_allowed() || m_layers.empty())
         return false;
     const LayerRegionPtrs &regions = m_layers.front()->regions();
-    return std::any_of(regions.begin(), regions.end(), [](const LayerRegion *layerm) {
+    auto has_slab = [](const LayerRegion *layerm) {
         return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
-                           [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && ! patch.area().empty(); });
-    });
+                           [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && patch.top_idx > 0 && ! patch.area().empty(); });
+    };
+    // What a region with a slab prints on the first layer itself is only the low end of a wedge.
+    return std::any_of(regions.begin(), regions.end(), has_slab) &&
+           std::none_of(regions.begin(), regions.end(), [&has_slab](const LayerRegion *layerm) {
+               return layerm->has_extrusions() && ! has_slab(layerm); });
 }
 
 const LayerRegion *Print::slab_brim_region(const PrintObject &object, double *slab_height) const
@@ -5531,7 +5535,7 @@ const LayerRegion *Print::slab_brim_region(const PrintObject &object, double *sl
     const Layer       &first     = *object.layers().front();
     for (size_t region_id = 0; region_id < first.regions().size(); ++ region_id)
         for (const AdaptiveMergePatch &patch : first.regions()[region_id]->adaptive_merge_patches) {
-            if (patch.bottom_idx != 0 || patch.top_idx >= object.layer_count())
+            if (patch.bottom_idx != 0 || patch.top_idx == 0 || patch.top_idx >= object.layer_count())
                 continue;
             const LayerRegion *layerm = object.get_layer(int(patch.top_idx))->regions()[region_id];
             if (const double area = Slic3r::area(patch.area()); area > best_area && layerm->has_extrusions()) {

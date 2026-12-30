@@ -505,7 +505,7 @@ public:
     // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
     // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
     bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
-    // The object lies on the bed only with such slabs: its first layer prints nothing itself.
+    // The object lies on the bed only with such slabs: no other filament prints on its first layer.
     bool lies_on_bed_slabs() const;
 
     // Size of an object: XYZ in scaled coordinates. The size might not be quite snug in XY plane.

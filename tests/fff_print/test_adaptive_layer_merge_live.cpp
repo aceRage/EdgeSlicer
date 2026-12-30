@@ -536,11 +536,11 @@ static void collect_paths(const ExtrusionEntity &entity, std::vector<const Extru
     }
 }
 
-// The largest share of a sliced layer's area that nothing is extruded into, over the layers below `below_z`. An extrusion
+// The share of each sliced layer's area that nothing is extruded into, for the layers up to `below_z`. An extrusion
 // fills every layer its height spans. The outermost 0.5 mm and gaps no 0.4 mm bead fits into are left out.
-static double bare_share(const PrintObject &object, double below_z)
+static std::vector<double> bare_shares(const PrintObject &object, double below_z)
 {
-    double worst = 0.;
+    std::vector<double> shares;
     for (const Layer *layer : object.layers()) {
         if (layer->print_z > below_z + EPSILON)
             break;
@@ -558,9 +558,14 @@ static double bare_share(const PrintObject &object, double below_z)
             }
         const ExPolygons inside = offset_ex(layer->lslices, -float(scale_(0.5)));
         const ExPolygons bare   = opening_ex(diff_ex(inside, union_ex(covered)), float(scale_(0.2)));
-        worst = std::max(worst, area(bare) / std::max(1., area(layer->lslices)));
+        shares.push_back(area(bare) / std::max(1., area(layer->lslices)));
     }
-    return worst;
+    return shares;
+}
+
+static double worst_of(const std::vector<double> &shares)
+{
+    return shares.empty() ? 1. : *std::max_element(shares.begin(), shares.end());
 }
 
 // A 40 x 20 mm wedge, `low` to `high` tall, printed with filament `base` and its sloped top painted with `paint`.
@@ -592,15 +597,34 @@ TEST_CASE("Adaptive layer merge live: paint that begins just above the bed leave
 {
     // 0.1 layers, too thin for the 0.8: it prints a bed slab of 0.4. The sloped top is painted, so within that slab each
     // layer hands more of the ground from one nozzle to the other. A third to two thirds of it was laid by neither.
-    // Paint on the 0.4's ramp keeps a bare strip as wide as one step of the slope: there the 0.8 owns a single layer of
-    // 0.1, and it lays 0.16 at least. Every layer of such a slope has one, above the slab as well. One step of the flatter
-    // ramp is 7 % of its section, so that direction is held to 10 %; paint on the 0.8's ramp has no such strip.
+    // The layer on the bed is laid whole, whichever nozzle owns the ramp: its low end is thinner than the 0.8 lays well, and
+    // prints with a notice. Above it, paint on the 0.4's ramp keeps a bare strip about one step of the slope wide, where the
+    // 0.8 owns a single layer of 0.1 (it lays 0.16 at least). Every layer of such a slope has one, above the slab as well.
+    // One step of the flatter ramp is up to 9 % of the section there; paint on the 0.8's ramp has no such strip.
     DynamicPrintConfig config = two_nozzles("0.4,0.8", "0.1", "0.08,0.16", "0.28,0.56");
     config.set_deserialize_strict({ { "sparse_infill_density", "100%" } });
     for (const auto &[base, paint] : std::vector<std::pair<int, int>>{ { 1, 2 }, { 2, 1 } })
         for (const float high : { 3.f, 1.5f }) {
             CAPTURE(base, paint, high);
             const double limit = base == 1 ? 0.10 : 0.05;
+            auto check_ground = [limit](const PrintObject &object) {
+                const std::vector<double> shares = bare_shares(object, 0.4);
+                REQUIRE(shares.size() == 4);
+                CHECK(shares.front() < 0.02);
+                CHECK(worst_of(shares) < limit);
+                // The 0.8 prints on the bed.
+                bool coarse_on_bed = false;
+                for (const Layer *layer : object.layers())
+                    for (const LayerRegion *layerm : layer->regions())
+                        if (layerm->region().config().wall_filament.value == 2) {
+                            std::vector<const ExtrusionPath *> paths;
+                            collect_paths(layerm->perimeters, paths);
+                            collect_paths(layerm->fills, paths);
+                            for (const ExtrusionPath *path : paths)
+                                coarse_on_bed |= std::abs(layer->print_z - path->height) < 1e-3;
+                        }
+                CHECK(coarse_on_bed);
+            };
             Model model;
             add_painted_ramp(model, 0.05f, high, base, paint);
             Print print;
@@ -610,11 +634,12 @@ TEST_CASE("Adaptive layer merge live: paint that begins just above the bed leave
             print.process();
             const PrintObject *ramp = object_named(print, "ramp");
             REQUIRE(ramp != nullptr);
-            // The 0.8 lies on the bed as a slab.
-            CHECK(std::any_of(ramp->layers().begin(), ramp->layers().end(), [](const Layer *layer) {
-                const AdaptiveMergePatch *patch = group_top_patch(*layer);
-                return patch != nullptr && patch->bottom_idx == 0; }));
-            CHECK(bare_share(*ramp, 0.4) < limit);
+            check_ground(*ramp);
+            if (base == 1) {
+                const auto warnings = ramp->step_state_with_warnings(posPerimeters).warnings;
+                CHECK(std::any_of(warnings.begin(), warnings.end(), [](const PrintStateBase::Warning &w) {
+                    return w.message.find("filament 2 prints the 0.1 mm first layer with a 0.8 mm nozzle") != std::string::npos; }));
+            }
             // No slab passes the 0.8's reach, and the 0.4 lays the sliced layers.
             for (const Layer *layer : ramp->layers())
                 if (const AdaptiveMergePatch *patch = group_top_patch(*layer); patch != nullptr)
@@ -624,7 +649,7 @@ TEST_CASE("Adaptive layer merge live: paint that begins just above the bed leave
             config.set_deserialize_strict({ { "bottom_shell_layers", "5" } });
             print.apply(model, config);
             print.process();
-            CHECK(bare_share(*object_named(print, "ramp"), 0.4) < limit);
+            check_ground(*object_named(print, "ramp"));
             config.set_deserialize_strict({ { "bottom_shell_layers", "3" } });
         }
 }
@@ -648,7 +673,7 @@ TEST_CASE("Adaptive layer merge live: a 0.4 part that starts inside the 0.8's be
     print.validate();
     print.set_status_silent();
     print.process();
-    CHECK(bare_share(*object_named(print, "body"), 0.4) < 0.03);
+    CHECK(worst_of(bare_shares(*object_named(print, "body"), 0.4)) < 0.03);
 }
 
 // A 12 mm part on filament 2 whose `feature` prints with filament 1, `height` tall, beside a cube of filament 1. The
