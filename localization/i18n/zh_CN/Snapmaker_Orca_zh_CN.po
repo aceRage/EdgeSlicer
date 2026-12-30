@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 10:51-0600\n"
+"POT-Creation-Date: 2026-12-30 11:57-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -23137,6 +23137,19 @@ msgstr ""
 
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " 离不可打印区域太近，会发生碰撞。\n"
+
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"逐件打印时，打印头会撞上围绕打印板的裙边或风挡：开始打印下一个对象时其高度为 "
+"%1% mm，而打印头下方只能通过 %2% mm。请将“Skirt类型”设为“按对象”，降低裙边高"
+"度或关闭风挡，或者改为逐层打印。"
 
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "

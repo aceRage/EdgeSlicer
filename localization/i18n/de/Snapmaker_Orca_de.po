@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 10:51-0600\n"
+"POT-Creation-Date: 2026-12-30 11:57-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -25558,6 +25558,21 @@ msgstr ""
 
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " ist zu nahe am Sperrbereich und es werden Kollisionen verursacht.\n"
+
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Beim Drucken nach Objekt würde der Druckkopf gegen die Umrandung oder den "
+"Luftzug-Schutz um die Platte stoßen: Sie ist %1% mm hoch, wenn das nächste "
+"Objekt beginnt, und unter den Druckkopf passen nur %2% mm. Stellen Sie „Art "
+"der Umrandung“ auf „Pro Objekt“, machen Sie die Umrandung niedriger oder "
+"schalten Sie den Luftzug-Schutz aus, oder drucken Sie nach Ebene."
 
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "

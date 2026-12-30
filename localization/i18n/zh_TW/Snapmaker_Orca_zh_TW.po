@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 10:51-0600\n"
+"POT-Creation-Date: 2026-12-30 11:57-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -23182,6 +23182,19 @@ msgstr ""
 
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " 離淨空區域太近，會發生碰撞。\n"
+
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"逐件列印時，列印頭會撞上圍繞列印板的 Skirt 或防風罩：開始列印下一個物件時其高"
+"度為 %1% mm，而列印頭下方只能通過 %2% mm。請將「Skirt 類型」設為「逐件」，降"
+"低 Skirt 高度或關閉防風罩，或者改為逐層列印。"
 
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
