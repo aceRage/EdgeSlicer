@@ -391,6 +391,8 @@ void LayerRegion::generate_perimeters(const SurfaceCollection &slices, const Lay
 
     if (this->layer()->upper_layer != NULL)
         g.upper_slices = &this->layer()->upper_layer->lslices;
+    if (! this->layer()->open_tops.empty())
+        g.open_tops = &this->layer()->open_tops;
 
     int region_id = this->region().print_object_region_id();
     if (this->layer()->upper_layer != NULL)

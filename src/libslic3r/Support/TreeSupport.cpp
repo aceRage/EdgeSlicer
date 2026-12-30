@@ -2429,6 +2429,8 @@ void TreeSupport::draw_circles()
             for (size_t idx = range.begin(); idx < range.end(); ++idx) {
                 const Layer &layer = *m_object->get_layer(int(idx));
                 contact_surfaces[idx] = collect_region_slices_by_type(layer, stTop);
+                // Tops that print open (NoTopLayers.hpp) hold supports all the same.
+                polygons_append(contact_surfaces[idx], to_polygons(layer.open_tops_made));
                 polygons_append(contact_surfaces[idx], collect_region_slices_by_type(layer, stBottom));
                 contact_surfaces_bbox[idx] = get_extents(contact_surfaces[idx]);
             }

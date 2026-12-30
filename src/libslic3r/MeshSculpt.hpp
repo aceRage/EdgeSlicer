@@ -6,7 +6,7 @@
 // The whole point of this module is that it never changes its.indices - a stroke
 // only rewrites vertex positions. That keeps every per-facet annotation on the
 // ModelVolume (supported_facets / seam_facets / mmu_segmentation_facets /
-// fuzzy_skin_facets / inset_facets) valid across a sculpt commit, so the commit path may call
+// fuzzy_skin_facets / inset_facets / open_top_facets) valid across a sculpt commit, so the commit path may call
 // ModelVolume::set_mesh() WITHOUT Plater::clear_before_change_mesh().
 //
 // The one operation in here that does change the topology is
@@ -418,7 +418,7 @@ std::vector<Vec3f> its_vertex_normals(const indexed_triangle_set &its);
 bool indices_match(const ModelVolume &mv, const indexed_triangle_set &its);
 
 // Commit a sculpted mesh onto a ModelVolume, keeping supported_facets,
-// seam_facets, mmu_segmentation_facets, fuzzy_skin_facets and inset_facets intact.
+// seam_facets, mmu_segmentation_facets, fuzzy_skin_facets, inset_facets and open_top_facets intact.
 // Refuses (returns false, changes nothing) unless indices_match() holds, so a
 // caller can never silently misalign existing paint. The caller is still
 // responsible for the undo snapshot and for re-scheduling the slice

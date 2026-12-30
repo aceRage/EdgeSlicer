@@ -523,6 +523,9 @@ TEST_CASE("painting tools are registered", "[Mcp][Painting]")
     CHECK(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "none", "select": "painted_with", "painted_state": "inset", "painted_slot": 2})").empty());
     CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "inset", "slot": 5, "select": "all"})").empty());
     CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "inset", "slot": 0, "select": "all"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "open_top", "state": "open_top", "select": "all"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "open_top", "state": "none", "select": "painted_with", "painted_state": "open_top"})").empty());
+    CHECK(check("clear_painting", R"({"object": 0, "kind": "open_top"})").empty());
     CHECK(check("clear_painting", R"({"object": 0, "kind": "seam"})").empty());
     CHECK_FALSE(check("clear_painting", R"({"object": 0})").empty());
     CHECK(check("get_painting", R"({"object": 0})").empty());

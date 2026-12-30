@@ -642,6 +642,8 @@ set(lisbslic3r_sources
     PrimeTowerDefaults.hpp
     FineDetail.cpp
     FineDetail.hpp
+    NoTopLayers.cpp
+    NoTopLayers.hpp
     PaintedInset.cpp
     PaintedInset.hpp
     PaintedInsetColour.cpp

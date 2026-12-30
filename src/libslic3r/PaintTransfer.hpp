@@ -1,5 +1,5 @@
 // Carry the painting of a mesh over to another one: the result of a boolean, the pieces of a split
-// or a cut. Colour, support, seam, fuzzy-skin and inset FacetsAnnotation layers only — not paint-depth,
+// or a cut. Colour, support, seam, fuzzy-skin, inset and open-top FacetsAnnotation layers only — not paint-depth,
 // texture-displacement masks, or the model UV channel.
 //
 // Adapted from NeotkoCM (sebsucmor-alt/OrcaFS-NeotkoCM, AGPL-3.0, an OrcaSlicer fork), commits
@@ -44,7 +44,7 @@ struct Stats
     long   prepare_ms = 0, load_ms = 0, resample_ms = 0, store_ms = 0;
 };
 
-// Whether the volume has any painting this module carries (support, seam, colour, fuzzy skin, inset).
+// Whether the volume has any painting this module carries (support, seam, colour, fuzzy skin, inset, open top).
 bool has_painting(const ModelVolume &volume);
 // Whether transfer() from these sources has anything to do: some painting, or inputs with
 // different filaments (whose unpainted skin then gets painted). Used to decide whether to tell
@@ -67,7 +67,8 @@ enum LayerMask : unsigned {
     LAYER_COLOUR  = 4,
     LAYER_FUZZY   = 8,
     LAYER_INSET   = 16,
-    ALL_LAYERS    = LAYER_SUPPORT | LAYER_SEAM | LAYER_COLOUR | LAYER_FUZZY | LAYER_INSET,
+    LAYER_OPEN_TOP = 32,
+    ALL_LAYERS    = LAYER_SUPPORT | LAYER_SEAM | LAYER_COLOUR | LAYER_FUZZY | LAYER_INSET | LAYER_OPEN_TOP,
 };
 
 // Opt-in tuning of Transfer::to() for a target that is the SAME surface rebuilt (repair, remesh,
@@ -111,7 +112,7 @@ private:
     std::unique_ptr<Impl> m;
 };
 
-// Repaints `target` (support, seam, colour, fuzzy skin and inset painting) from `sources`.
+// Repaints `target` (support, seam, colour, fuzzy skin, inset and open top painting) from `sources`.
 // `target_to_world` maps the target mesh into the same world as the sources. Where the skins of
 // two sources coincide, the one listed first wins. `base_filament` is the filament the target
 // prints with: skin that would be coloured with it is left unpainted.
