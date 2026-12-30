@@ -377,3 +377,13 @@ TEST_CASE("A plate the printer's selector does not list becomes the printer's de
         CHECK(listed_bed_type(btGESP, { "not a plate" }, btPEI) == btGESP);
     }
 }
+
+TEST_CASE("Default bed type list names Smooth Cool Plate and Smooth High Temp Plate", "[Preset][BedType]")
+{
+    const ConfigOptionDef *def = print_config_def.get("curr_bed_type");
+    REQUIRE(def != nullptr);
+    REQUIRE(def->enum_labels.size() >= 6);
+    CHECK(def->enum_labels[0] == "Smooth Cool Plate");
+    CHECK(def->enum_labels[2] == "Smooth High Temp Plate");
+    CHECK(def->enum_labels[5] == "Cool Plate (SuperTack)");
+}

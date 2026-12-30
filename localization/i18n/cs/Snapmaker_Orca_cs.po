@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 01:26-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -25852,6 +25852,15 @@ msgstr ""
 "%1% se tiskne bez čistící věže: věž vyšla větší, než se plánovalo, a byla by "
 "příliš blízko ostatních objektů."
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"„Žádné řídké vrstvy“ se s volbou „Čistící věž pro každý objekt“ nepoužije: "
+"věže se tisknou v každé vrstvě. U nižší věže by nástrojová hlava narazila do "
+"objektu vedle ní."
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -35170,13 +35179,15 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Je-li zapnuto, čistící věž se netiskne ve vrstvách bez výměny nástroje. Ve "
 "vrstvách s výměnou nástroje extruder sjede dolů, aby věž vytiskl, takže věž "
 "končí pod modelem a nástrojová hlava k ní musí dosáhnout dolů. Rozvržení, "
 "kde by to znamenalo kolizi s již vytištěným objektem, jsou odmítnuta. Nemá "
-"účinek při plynulém časosběru, který potřebuje věž v každé vrstvě."
+"účinek při plynulém časosběru, který potřebuje věž v každé vrstvě. Volba "
+"„Čistící věž pro každý objekt“ ji také nepoužívá."
 
 msgid "Combine sparse layers"
 msgstr "Kombinovat řídké vrstvy"
@@ -46817,20 +46828,27 @@ msgstr "výplň zakřivené vrstvy %1% nebylo možné sestavit."
 msgid "no curved path could be built on its top surface."
 msgstr "na jeho horní ploše nebylo možné sestavit žádnou zakřivenou dráhu."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"zakřivený pohyb by dostal neplatnou výšku (přepsání pro vývojáře to nemohou "
-"změnit)."
+msgid "a curved move would get an invalid height."
+msgstr "zakřivený pohyb by dostal neplatnou výšku."
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "zakřivený pohyb by dosáhl Z %1% mm, pod první vrstvu (Z %2% mm)."
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
 msgstr ""
-"zakřivený pohyb by dosáhl Z %1% mm, pod první vrstvu (Z %2% mm) (přepsání "
-"pro vývojáře to nemohou změnit)."
+"jeho zakřivená horní plocha leží tak blízko tiskové podložky, že se nad "
+"první vrstvu (Z %1% mm) žádná zakřivená vrstva nevejde."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Částečně zakřiveno: zakřivený povrch sahá příliš blízko k tiskové podložce "
+"pro zakřivené vrstvy, které musí zůstat nad první vrstvou."
 
 #, boost-format
 msgid ""
@@ -47031,10 +47049,10 @@ msgstr "mimo vodorovnou horní plochu: %1%"
 msgid "%1% in a pocket"
 msgstr "v kapse: %1%"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "vytištěno plně: %1% (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "shora uzavřeno: %1% (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47046,7 +47064,7 @@ msgstr "příliš malé: %1%"
 msgid "%1% in other solid layers"
 msgstr "v jiných plných vrstvách: %1%"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Bez vrchních vrstev: %1%."
@@ -61113,6 +61131,21 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Je-li zapnuto, čistící věž se netiskne ve vrstvách bez výměny nástroje. "
+#~ "Ve vrstvách s výměnou nástroje extruder sjede dolů, aby věž vytiskl, "
+#~ "takže věž končí pod modelem a nástrojová hlava k ní musí dosáhnout dolů. "
+#~ "Rozvržení, kde by to znamenalo kolizi s již vytištěným objektem, jsou "
+#~ "odmítnuta. Nemá účinek při plynulém časosběru, který potřebuje věž v "
+#~ "každé vrstvě."
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

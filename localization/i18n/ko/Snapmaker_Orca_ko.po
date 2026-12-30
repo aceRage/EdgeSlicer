@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 01:26-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -25277,6 +25277,15 @@ msgstr ""
 "%1%은(는) 프라임 타워 없이 출력됩니다. 타워가 계획보다 커져 다른 객체에 너무 "
 "가까워집니다."
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"객체별 프라임 타워\"에서는 \"드문 레이어 없음\"이 적용되지 않으며, 타워는 "
+"모든 레이어에서 출력됩니다. 타워가 더 낮으면 툴헤드가 옆에 있는 객체에 "
+"부딪힙니다."
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -34303,13 +34312,15 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "활성화하면 툴 체인지가 없는 레이어에서는 프라임 타워를 출력하지 않습니다. 툴 "
 "체인지가 있는 레이어에서는 압출기가 아래로 이동해 프라임 타워를 출력하므로, "
 "타워가 모델보다 아래에 놓이고 툴헤드가 거기까지 내려가야 합니다. 이미 출력된 "
 "객체와 충돌하게 되는 배치는 거부됩니다. 모든 레이어에 타워가 필요한 부드러운 "
-"타임랩스에서는 효과가 없습니다."
+"타임랩스에서는 효과가 없습니다. \"객체별 프라임 타워\"에서도 사용되지 "
+"않습니다."
 
 msgid "Combine sparse layers"
 msgstr "드문 레이어 결합"
@@ -45579,19 +45590,27 @@ msgstr "곡면 레이어 %1%의 채우기를 만들 수 없습니다."
 msgid "no curved path could be built on its top surface."
 msgstr "상단 표면에 곡면 경로를 만들 수 없습니다."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"곡면 이동의 높이가 유효하지 않게 됩니다(개발자 재정의로 변경할 수 없음)."
+msgid "a curved move would get an invalid height."
+msgstr "곡면 이동의 높이가 유효하지 않게 됩니다."
+
+#, boost-format
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다."
 
 #, boost-format
 msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
 msgstr ""
-"곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다(개발자 재정"
-"의로 변경할 수 없음)."
+"곡면 상단 표면이 프린트 베드에 너무 가까워 첫 레이어(Z %1%mm) 위에 곡면 레이"
+"어가 들어갈 수 없습니다."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"부분 곡면: 곡면이 프린트 베드에 너무 가까이 내려옵니다. 곡면 레이어는 첫 레이"
+"어보다 위에 있어야 합니다."
 
 #, boost-format
 msgid ""
@@ -45783,10 +45802,10 @@ msgstr "수평 윗면이 아님 %1%개"
 msgid "%1% in a pocket"
 msgstr "오목한 곳 안 %1%개"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "솔리드로 출력 %1%개 (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "윗면이 막힌 곳 %1%개 (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -45798,7 +45817,7 @@ msgstr "너무 작음 %1%개"
 msgid "%1% in other solid layers"
 msgstr "다른 솔리드 레이어 안 %1%개"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "상단 레이어 없음: %1%."
@@ -59644,6 +59663,20 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "활성화하면 툴 체인지가 없는 레이어에서는 프라임 타워를 출력하지 않습니다. "
+#~ "툴 체인지가 있는 레이어에서는 압출기가 아래로 이동해 프라임 타워를 출력하"
+#~ "므로, 타워가 모델보다 아래에 놓이고 툴헤드가 거기까지 내려가야 합니다. 이"
+#~ "미 출력된 객체와 충돌하게 되는 배치는 거부됩니다. 모든 레이어에 타워가 필"
+#~ "요한 부드러운 타임랩스에서는 효과가 없습니다."
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

@@ -6977,6 +6977,9 @@ void TabFilament::build()
         // toggle_options() re-applies them whenever the user switches printers, so the
         // row stays in sync with the bed-type combobox (U1 = Cool Steel Plate, others =
         // Cool Plate (SuperTack)). Both names map to the same btSuperTack enumerator.
+        // Cool Plate / High Temp rows use the names the bed type list uses: U1 default
+        // list says "Cool Plate" and "Smooth PEI Plate"; other lists say "Smooth Cool Plate"
+        // and (non-U1) "Smooth High Temp Plate".
         bool        is_u1_at_build = false;
         const auto *printer_model_opt_build = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_model");
         if (printer_model_opt_build) {
@@ -6989,7 +6992,7 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("supertack_plate_temp"));
         optgroup->append_line(line);
 
-        line = { L("Cool Plate"),
+        line = { is_u1_at_build ? L("Cool Plate") : L("Smooth Cool Plate"),
                  L("Bed temperature when this plate is installed. A value of 0 means the filament does not support printing on this plate.") };
         line.append_option(optgroup->get_option("cool_plate_temp_initial_layer"));
         line.append_option(optgroup->get_option("cool_plate_temp"));
@@ -7007,7 +7010,7 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("eng_plate_temp"));
         optgroup->append_line(line);
 
-        line = { L("Smooth PEI Plate / High Temp Plate"),
+        line = { is_u1_at_build ? L("Smooth PEI Plate") : L("Smooth High Temp Plate"),
                  L("Bed temperature when this plate is installed. A value of 0 means the filament does not support printing on this plate.") };
         line.append_option(optgroup->get_option("hot_plate_temp_initial_layer"));
         line.append_option(optgroup->get_option("hot_plate_temp"));
@@ -7875,7 +7878,14 @@ void TabFilament::toggle_options()
         if (Line* hot_plate_line = get_line("hot_plate_temp_initial_layer")) {
             hot_plate_line->label = is_snapmaker_u1
                 ? _L("Smooth PEI Plate")
-                : _L("Smooth PEI Plate / High Temp Plate");
+                : _L("Smooth High Temp Plate");
+        }
+        // Cool Plate row: U1 default list names this plate "Cool Plate"; U1 with
+        // support_multi_bed_types and every non-U1 list name it "Smooth Cool Plate".
+        if (Line* cool_plate_line = get_line("cool_plate_temp_initial_layer")) {
+            cool_plate_line->label = (is_snapmaker_u1 && !support_multi_bed_types)
+                ? _L("Cool Plate")
+                : _L("Smooth Cool Plate");
         }
         // Supertack slot: U1 renames btSuperTack to "Cool Steel Plate"; keep the filament
         // temperature row in sync with the bed-type combobox so the names match.
