@@ -462,6 +462,11 @@ ConfirmReason needs_confirmation(const Confirmation &stored, const PrinterState 
     return ConfirmReason::None;
 }
 
+bool confirmed_tray_fits(const Confirmation &stored, const std::string &dev_id, const std::string &filament_type, const std::string &tray_type)
+{
+    return stored.dev_id == dev_id && filament_type == tray_type;
+}
+
 SliceGate slice_gate(ConfirmReason reason, SliceTrigger trigger)
 {
     if (reason == ConfirmReason::None)

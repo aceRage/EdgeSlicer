@@ -1581,6 +1581,7 @@ void SelectMachineDialog::on_change_arrangement()
 
 void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
 {
+    m_confirmed_tray_dropped = false;
     if (!obj_ || m_print_type != PrintFromType::FROM_NORMAL || !m_plater)
         return;
     PartPlate* plate = m_plater->get_partplate_list().get_curr_plate();
@@ -1592,6 +1593,13 @@ void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
     const std::vector<int> fil_map = sliced_filament_map();
     const std::vector<int> pem     = printer_physical_extruder_map();
     int applied = 0;
+    auto fits = [&](const FilamentInfo& r, const std::string& tray_type) {
+        const auto fil = std::find_if(m_filaments.begin(), m_filaments.end(), [&r](const FilamentInfo& f) { return f.id == r.id; });
+        if (fil != m_filaments.end() && DualNozzleSync::confirmed_tray_fits(conf, obj_->dev_id, fil->type, tray_type))
+            return true;
+        m_confirmed_tray_dropped = true; // the slot matched automatically stays
+        return false;
+    };
     for (FilamentInfo& r : m_ams_mapping_result) {
         auto it = conf.trays.find(r.id);
         if (it == conf.trays.end() || !it->second.valid())
@@ -1604,6 +1612,8 @@ void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
             if (r.id >= 0 && r.id < (int) fil_map.size() && BambuExtruderMap::physical_to_logical(pem, physical) != fil_map[r.id] - 1)
                 continue;
             if (!obj_->external_spool_mapping_info(it->second.ams_id, ext))
+                continue;
+            if (!fits(r, ext.type))
                 continue;
             r.tray_id        = ext.tray_id;
             r.ams_id         = ext.ams_id;
@@ -1629,6 +1639,8 @@ void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
         if (tray_it == ams_it->second->trayList.end() || !tray_it->second || !tray_it->second->is_exists)
             continue;
         AmsTray* t = tray_it->second;
+        if (!fits(r, t->get_filament_type()))
+            continue;
         r.tray_id        = obj_->tray_index_of(it->second.ams_id, it->second.slot_id); // 28 + slot on the AMS 3H
         r.ams_id         = std::to_string(it->second.ams_id);
         r.slot_id        = std::to_string(it->second.slot_id);
@@ -1650,6 +1662,7 @@ void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
 void SelectMachineDialog::prepare(int print_plate_idx)
 {
     m_print_plate_idx = print_plate_idx;
+    m_outdated_slice  = {};
 }
 
 void SelectMachineDialog::update_ams_status_msg(wxString msg, bool is_warning)
@@ -1973,6 +1986,10 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     } else if (status == PrintDialogStatus::PrintStatusBlankPlate) {
         wxString msg_text = _L("Cannot send the print job for empty plate");
         update_print_status_msg(msg_text, true, true);
+        Enable_Send_Button(false);
+        Enable_Refresh_Button(true);
+    } else if (status == PrintDialogStatus::PrintStatusSliceOutdated) {
+        update_print_status_msg(Plater::sliced_plates_message(m_outdated_slice), true, true);
         Enable_Send_Button(false);
         Enable_Refresh_Button(true);
     } else if (status == PrintDialogStatus::PrintStatusNotSupportedPrintAll) {
@@ -2562,6 +2579,11 @@ void SelectMachineDialog::on_send_print()
 
     if (m_print_type == PrintFromType::FROM_NORMAL && m_is_in_sending_mode)
         return;
+
+    if (m_print_type == PrintFromType::FROM_NORMAL && !m_plater->confirm_sliced_plates_current(m_print_plate_idx, this)) {
+        update_show_status(); // says it in the dialog too
+        return;
+    }
 
     int result = 0;
     if (m_printer_last_select.empty()) {
@@ -3330,6 +3352,17 @@ void SelectMachineDialog::update_show_status()
     m_nm_note.clear();
     m_nm_note_warn = false;
 
+    // The plate was sliced when the dialog opened. An edit from the phone, or DualNozzle::Watcher after a change at the
+    // printer, can have taken the slice away since.
+    if (m_print_type == PrintFromType::FROM_NORMAL) {
+        if (m_outdated_slice.ready())
+            m_outdated_slice = m_plater->outdated_since_opened(m_print_plate_idx);
+        if (!m_outdated_slice.ready()) {
+            show_status(PrintDialogStatus::PrintStatusSliceOutdated);
+            return;
+        }
+    }
+
     NetworkAgent* agent = Slic3r::GUI::wxGetApp().getAgent();
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!agent) {
@@ -3542,6 +3575,11 @@ void SelectMachineDialog::update_show_status()
                                    "To use other extruders or AMS slots, change the filament arrangement.");
         } else if (gate.note) {
             m_nm_note = _L("Asking the printer how it maps the filaments to its nozzles...");
+        }
+        if (m_confirmed_tray_dropped) {
+            const wxString rematched = _L("An AMS slot chosen before slicing no longer fits, so the slots were matched again. Please check them.");
+            m_nm_note      = m_nm_note.empty() ? rematched : rematched + " " + m_nm_note;
+            m_nm_note_warn = true;
         }
     }
 
@@ -4614,6 +4652,7 @@ std::string SelectMachineDialog::get_print_status_info(PrintDialogStatus status)
     case PrintStatusNotSupportedPrintAll: return "PrintStatusNotSupportedPrintAll";
     case PrintStatusNozzleMappingWaiting: return "PrintStatusNozzleMappingWaiting";
     case PrintStatusNozzleMappingFailed: return "PrintStatusNozzleMappingFailed";
+    case PrintStatusSliceOutdated: return "PrintStatusSliceOutdated";
     }
     return "unknown";
 }
