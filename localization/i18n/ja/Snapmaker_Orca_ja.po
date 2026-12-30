@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:53-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -24459,6 +24459,21 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " 除外領域 に近すぎるので、衝突の可能性があります。\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"オブジェクト順で造形すると、プレートを囲むスカートまたは保護シールドにヘッド"
+"が衝突します。次のオブジェクトを始める時点の高さは %1% mm ですが、ヘッドの下"
+"を通れるのは %2% mm までです。「スカートのタイプ」を「オブジェクトごと」にす"
+"るか、スカートを低くするか、保護シールドをオフにするか、積層順で造形してくだ"
+"さい。"
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25445,6 +25460,14 @@ msgstr ""
 "ください。"
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"複数のオブジェクトまたはコピーをオブジェクト順で造形するため、高さを指定した"
+"一時停止、フィラメント交換、カスタム G-code は出力されません。使用するには積"
+"層順で造形してください。"
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25499,6 +25522,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% はプライムタワーなしで造形します: タワーを囲むスカートがプレートからはみ"
+"出します。オブジェクトを端から離すか、スカートをオフにしてください。"
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25525,6 +25556,14 @@ msgid ""
 msgstr ""
 "%1% はプライムタワーなしで造形します: タワーが計画より大きくなり、他のオブ"
 "ジェクトに近すぎるためです。"
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% はプライムタワーなしで造形します: その場所にサポートまたはラフトがありま"
+"す。タワーをオブジェクトからさらに離れた位置へドラッグしてください。"
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

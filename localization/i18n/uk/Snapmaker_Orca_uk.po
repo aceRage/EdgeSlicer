@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:53-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -25094,6 +25094,21 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " знаходиться надто близько до зони відчуження, що призведе до зіткнень.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Під час друку кожного об'єкта окремо голова зачепить спідницю або захисний "
+"екран навколо пластини: на початку наступного об'єкта їхня висота становить "
+"%1% мм, а під головою проходить лише %2% мм. Встановіть для параметра «Тип "
+"спідниці» значення «Роздільна», зменште висоту спідниці або вимкніть "
+"захисний екран чи друкуйте пошарово."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26100,6 +26115,14 @@ msgstr ""
 "для ребер кайми: перемістіть об'єкт або вимкніть його ребра кайми."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Кілька об'єктів або копій друкуються по одному: паузи, зміни філаменту та G-"
+"код користувача, задані на певній висоті, пропускаються. Щоб використовувати "
+"їх, друкуйте пошарово."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26155,6 +26178,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% друкується без підготовчої вежі: спідниця навколо вежі вийшла б за межі "
+"пластини. Відсуньте об'єкт від краю або вимкніть спідницю."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26180,6 +26211,14 @@ msgid ""
 msgstr ""
 "%1% друкується без підготовчої вежі: вежа вийшла більшою за заплановану й "
 "була б занадто близько до інших об'єктів."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% друкується без підготовчої вежі: на її місці стоять підтримки або "
+"підкладка. Перетягніть вежу далі від об'єкта."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

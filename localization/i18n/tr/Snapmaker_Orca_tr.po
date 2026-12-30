@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:53-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -24900,6 +24900,20 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " dışlama alanına çok yakın ve çarpışmalara neden olacak.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Nesneye göre yazdırırken kafa, plakanın çevresindeki eteğe veya rüzgarlığa "
+"çarpar: sonraki nesne başladığında yüksekliği %1% mm olur, kafanın altına "
+"ise yalnızca %2% mm sığar. Etek tipi ayarını Nesneye göre yapın, eteği "
+"alçaltın veya rüzgarlığı kapatın ya da katmana göre yazdırın."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25913,6 +25927,14 @@ msgstr ""
 "kapatın."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Birden fazla nesne veya kopya nesneye göre yazdırılıyor: belirli bir "
+"yükseklikte ayarlanan duraklatmalar, filament değişiklikleri ve özel G kodu "
+"atlanır. Bunları kullanmak için katmana göre yazdırın."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25967,6 +25989,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% prime kulesi olmadan basılır: kulenin etrafındaki etek plakadan taşardı. "
+"Nesneyi kenardan uzaklaştırın veya eteği kapatın."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25992,6 +26022,14 @@ msgid ""
 msgstr ""
 "%1% prime kulesi olmadan basılıyor: kule planlanandan büyük çıktı ve diğer "
 "nesnelere fazla yakın olurdu."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% prime kulesi olmadan basılır: yerinde destekler veya bir raft var. "
+"Kuleyi nesneden daha uzağa sürükleyin."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

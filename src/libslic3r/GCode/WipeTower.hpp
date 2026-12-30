@@ -479,7 +479,7 @@ public:
     const Polygon &get_first_layer_wall() const { return m_first_layer_wall; }
     // Extruded outer walls (and brim loops) per print_z, in the tower frame (rib wall only).
     const std::map<float, Polylines> &get_outer_wall() const { return m_outer_wall; }
-    // The same for a wall without ribs, without its brim. The conflict checker reads it; the object brim does not.
+    // The same for a wall without ribs. The conflict checker reads it; the object brim does not.
     const std::map<float, Polylines> &get_plain_wall() const { return m_plain_wall; }
     // The outermost line on the bed, in the tower frame: the last brim loop, or the wall without a brim, of the lowest
     // layer that is printed. What the object brims keep to.
@@ -1287,6 +1287,9 @@ private:
 // Bambu Studio 2.9.1: how far the side scrape takes the nozzle outside the tower wall (wall gap + scrape length),
 // 0 with the scrape off. The tower collision checks grow the tower by it.
 double prime_tower_side_scrape_margin(const PrintConfig &config);
+// How far (mm) an object's supports and raft reach past its outline on the bed, from the settings alone: what a prime tower
+// beside it keeps clear of before anything is sliced. support_expansion: of normal supports, 0 for tree supports.
+double object_support_reach(bool supports, bool raft, double support_expansion, double raft_expansion, double first_layer_expansion);
 
 // Bambu Studio 2.9.1 apply_wipe_tower_tail_slowdown(): the last tail_volume mm3 (<= 0: all) of a tower visit's G-code at
 // speed_factor of its feedrate, splitting the move the tail starts in. Exposed for the tests.
@@ -1308,6 +1311,11 @@ bool wipe_tower_sparse_layers_skipped(const PrintConfig &config, bool object_tow
 
 // A planned layer prints no tower at all when its only toolchange keeps the same filament.
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);
+
+// Whether a printed tower layer would drop a change to new_tool without a word: the layer was planned as if new_tool were
+// already loaded, and such a result holds no place for the change's G-code. A plan without new_tool at all is another
+// fault, which the export reports itself.
+bool wipe_tower_layer_drops_change(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes, int new_tool);
 
 // Print z the compacted tower reaches on every planned layer. Sparse layers carry over the
 // previous value, so the tower falls one layer height behind the object for each of them. base_z is

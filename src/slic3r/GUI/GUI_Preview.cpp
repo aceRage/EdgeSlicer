@@ -609,7 +609,9 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
 
     auto curr_plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
     auto curr_print_seq = curr_plate->get_real_print_seq();
-    bool sequential_print = (curr_print_seq == PrintSequence::ByObject);
+    // One copy printed by object keeps its pauses, filament changes and custom G-code, as by layer
+    // (Print::custom_gcodes_at_height_apply()).
+    bool sequential_print = (curr_print_seq == PrintSequence::ByObject) && curr_plate->printable_instance_size() > 1;
     m_layers_slider->SetDrawMode(sequential_print);
     
     m_layers_slider->SetTicksValues(ticks_info_from_curr_plate);

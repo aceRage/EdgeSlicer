@@ -387,7 +387,7 @@ public:
         m_layer_tools.clear(); m_tool_order_cache.clear(); m_shared_member_z.clear(); m_object_filaments.clear(); m_shared_pass = MixedLayeringSharedPlan();
     }
 
-    // Only valid for non-sequential print:
+    // Only valid where Print::custom_gcodes_at_height_apply():
 	// Assign a pointer to a custom G-code to the respective ToolOrdering::LayerTools.
 	// Ignore color changes, which are performed on a layer and for such an extruder, that the extruder will not be printing above that layer.
 	// If multiple events are planned over a span of a single layer, use the last one.

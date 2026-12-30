@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:53-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -25360,6 +25360,21 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " està massa a prop de la zona d'exclusió, i es provocaran col·lisions.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"En imprimir per objecte, el capçal xocaria amb la faldilla o l'escut contra "
+"corrents d'aire que envolta la placa: fa %1% mm d'alçada quan comença "
+"l'objecte següent i sota el capçal només caben %2% mm. Definiu Tipus de "
+"faldilla a Per objecte, abaixeu la faldilla o desactiveu l'escut contra "
+"corrents d'aire, o imprimiu per capa."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26397,6 +26412,14 @@ msgstr ""
 "seves aletes de la vora."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"S'imprimeixen diversos objectes o còpies per objecte: les pauses, els canvis "
+"de filament i el codi-G personalitzat definits a una alçada s'ometen. "
+"Imprimiu per capa per utilitzar-los."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26452,6 +26475,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% s'imprimeix sense torre de purga: la faldilla al voltant de la torre "
+"sortiria de la placa. Allunyeu l'objecte de la vora o desactiveu la faldilla."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26478,6 +26509,14 @@ msgid ""
 msgstr ""
 "%1% s'imprimeix sense torre de purga: la torre ha quedat més gran del "
 "previst i quedaria massa a prop d'altres objectes."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% s'imprimeix sense torre de purga: hi ha suports o un rai al seu lloc. "
+"Arrossegueu la torre més lluny de l'objecte."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

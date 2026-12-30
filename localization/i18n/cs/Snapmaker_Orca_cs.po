@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:53-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -24823,6 +24823,20 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " je příliš blízko oblasti vyloučení a dojde ke kolizi.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Při tisku podle objektu by hlava narazila do obrysu nebo ochranného štítu "
+"kolem podložky: když začíná další objekt, je vysoký %1% mm a pod hlavu se "
+"vejde jen %2% mm. Nastavte Typ obrysu na Individuální, snižte obrys nebo "
+"vypněte ochranný štít, případně tiskněte podle vrstvy."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25816,6 +25830,14 @@ msgstr ""
 "nenechává místo: posuňte objekt, nebo jeho žebra límce vypněte."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Tiskne se více objektů nebo kopií podle objektu: pozastavení, změny "
+"filamentu a vlastní G-kód nastavené v určité výšce se vynechají. Chcete-li "
+"je použít, tiskněte podle vrstvy."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25871,6 +25893,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% se tiskne bez čistící věže: obrys (skirt) kolem věže by přesahoval "
+"podložku. Posuňte objekt dál od okraje, nebo obrys vypněte."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25896,6 +25926,14 @@ msgid ""
 msgstr ""
 "%1% se tiskne bez čistící věže: věž vyšla větší, než se plánovalo, a byla by "
 "příliš blízko ostatních objektů."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% se tiskne bez čistící věže: na jejím místě stojí podpěry nebo raft. "
+"Přetáhněte věž dál od objektu."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

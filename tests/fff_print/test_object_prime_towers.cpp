@@ -5,7 +5,9 @@
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/ExtruderAreas.hpp"
+#include "libslic3r/GCode/ConflictChecker.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -723,11 +725,12 @@ TEST_CASE("Object towers: H2C blocks print M620.14 beside their own tower", "[Ob
 }
 
 // Owner hand test of #1207 (objtowers3_error.3mf): each object is two touching cubes, one part in filament 2 and one in
-// filament 1, so the copy's first layer starts on one filament and its last layer ends on the other. The export chains even
-// the first block from ToolOrdering(object, -1)'s last filament, so that block's ordering starts with another filament than
+// filament 1, so the copy's first layer starts on one filament and its last layer ends on the other. The export chained even
+// the first block from ToolOrdering(object, -1)'s last filament, so that block's ordering started with another filament than
 // the start G-code loaded, and it makes no tool change before the block. GCode::process_layer starts the layer with the
 // loaded filament; the copy's tower planned from its ordering's first one, so the first change went the other way:
-// "append_tcr unexpected toolchange: layer_idx=0 ... requested=1 expected=0 initial=1".
+// "append_tcr unexpected toolchange: layer_idx=0 ... requested=1 expected=0 initial=1". The first block now keeps the
+// ordering the start G-code was written for.
 TEST_CASE("Object towers: a copy that ends on another filament than it starts with (owner's two-part objects)", "[ObjectTowers]")
 {
     // Type 1 (X1C) and Type 2 (U1): both towers start their first change from the filament loaded when the block starts.
@@ -754,11 +757,11 @@ TEST_CASE("Object towers: a copy that ends on another filament than it starts wi
 
             const ByObjectPlan &plan = print.by_object_plan();
             REQUIRE(plan.blocks.size() == 2);
-            // The case this covers: the first block's ordering starts with another filament than the start G-code loads.
+            // The case this covers: the first copy ends on another filament than the start G-code loads.
             const ToolOrdering fresh(*plan.blocks[0].instance->print_object, (unsigned int) -1);
             REQUIRE(fresh.first_extruder() != fresh.last_extruder());
             CHECK(plan.blocks[0].loaded_extruder == fresh.first_extruder());
-            CHECK(plan.blocks[0].first_extruder != plan.blocks[0].loaded_extruder);
+            CHECK(plan.blocks[0].first_extruder == plan.blocks[0].loaded_extruder);
             // Later blocks start after their entry change.
             CHECK(plan.blocks[1].loaded_extruder == plan.blocks[1].first_extruder);
             REQUIRE(print.object_wipe_towers().size() == 2);
@@ -1920,6 +1923,261 @@ TEST_CASE("One object printed by object is kept clear of a low prime tower", "[O
                     }
                 }
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where a tower stands: clear of supports and raft, and room for the skirt.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// A 40 x 40 x 2 mm plate on a 10 x 10 mm foot 4 mm high, both halved in filaments 1 and 2. (Not lower: organic supports
+// under an overhang 2 mm up fail at random, with or without a tower.)
+void add_table(Model &model, const std::string &name, const Vec2d &pos)
+{
+    ModelObject *object = model.add_object();
+    object->name        = name;
+    for (int filament : { 1, 2 })
+        for (const auto &[half, z, height] : { std::make_tuple(5., 0., 4.), std::make_tuple(20., 4., 2.) }) {
+            TriangleMesh box = make_cube(half, 2. * half, height);
+            box.translate(Vec3f(filament == 1 ? float(-half) : 0.f, float(-half), float(z)));
+            ModelVolume *volume = object->add_volume(box);
+            volume->name        = "part" + std::to_string(object->volumes.size());
+            volume->config.set("extruder", filament);
+        }
+    place(object, pos);
+}
+
+// The extruded lines of a feature by print height, bed coordinates (scaled), from Bambu and compatible tags.
+std::map<int, Polylines> lines_of(const std::string &gcode, const std::string &feature)
+{
+    std::map<int, Polylines> out;
+    std::string              type;
+    double                   x = 0., y = 0., z = 0.;
+    std::istringstream       lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
+            type = line.substr(line.find(':') + 1);
+        if (line.size() < 3 || line[0] != 'G' || line[1] < '0' || line[1] > '3' || line[2] != ' ')
+            continue;
+        line.resize(std::min(line.size(), line.find(';')));
+        std::istringstream words(line);
+        double             nx = x, ny = y, e = 0.;
+        for (std::string word; words >> word;) {
+            const double value = std::atof(word.c_str() + 1);
+            switch (word.front()) {
+            case 'X': nx = value; break;
+            case 'Y': ny = value; break;
+            case 'Z': z = value; break;
+            case 'E': e = value; break;
+            default: break;
+            }
+        }
+        if (e > 0. && (nx != x || ny != y) && type.find(feature) != std::string::npos)
+            out[int(std::lround(z * 100.))].emplace_back(Points{ Point::new_scale(x, y), Point::new_scale(nx, ny) });
+        x = nx;
+        y = ny;
+    }
+    return out;
+}
+
+// The length (mm) of support or raft printed inside a tower's outline on the same layer, over the copies' blocks.
+double support_inside_towers(const std::string &gcode)
+{
+    double length = 0.;
+    for (const std::string &block : blocks_of(gcode)) {
+        std::map<int, Polylines> support = lines_of(block, "upport");
+        for (const auto &[z, tower] : lines_of(block, "rime tower")) {
+            Points points;
+            for (const Polyline &line : tower)
+                append(points, line.points);
+            const Polygon outline = Geometry::convex_hull(points);
+            if (outline.points.size() < 3)
+                continue;
+            for (const Polyline &line : intersection_pl(support[z], outline))
+                length += unscale<double>(line.length());
+        }
+    }
+    return length;
+}
+
+bool warned(const Print &print, const std::string &text)
+{
+    for (PrintStep step : { psWipeTower, psSkirtBrim })
+        for (const PrintStateBase::Warning &w : print.step_state_with_warnings(step).warnings)
+            if (w.current && w.message.find(text) != std::string::npos)
+                return true;
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Object towers: a tower stands clear of its object's supports and raft", "[ObjectTowers]")
+{
+    using Items = std::vector<std::pair<std::string, std::string>>;
+    const std::vector<std::pair<std::string, Items>> cases = {
+        { "supports, no brim", { { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "brim_type", "no_brim" }, { "support_expansion", "4" } } },
+        { "supports, brim", { { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_expansion", "8" } } },
+        { "tree supports, no brim", { { "enable_support", "1" }, { "support_type", "tree(auto)" }, { "brim_type", "no_brim" } } },
+        { "raft, no brim", { { "raft_layers", "3" }, { "brim_type", "no_brim" }, { "raft_first_layer_expansion", "5" } } },
+    };
+    for (const Machine *m : { &X1C, &U1, &CC })
+        for (const auto &[name, items] : cases) {
+            DYNAMIC_SECTION(m->printer << ", " << name)
+            {
+                DynamicPrintConfig cfg = machine_config(*m, true);
+                for (const auto &[key, value] : items)
+                    cfg.set_deserialize_strict(key, value);
+                Print print;
+                Model model;
+                for (const double at : { -58., 58. }) {
+                    const std::string object = "object" + std::to_string(int(at));
+                    // The raft goes round what stands on the bed: a block, not the table's narrow foot.
+                    if (cfg.opt_int("raft_layers") > 0)
+                        add_two_colour_top(model, object, 0., m->bed_center + Vec2d(at, at));
+                    else
+                        add_table(model, object, m->bed_center + Vec2d(at, at));
+                }
+                process(print, model, cfg, *m);
+                REQUIRE(print.object_wipe_towers().size() == 2);
+                const std::string gcode = Test::gcode(print);
+                CHECK_FALSE(lines_of(gcode, "upport").empty());
+                CHECK_FALSE(lines_of(gcode, "rime tower").empty());
+                CHECK(support_inside_towers(gcode) == 0.);
+            }
+        }
+}
+
+// Tree supports whose brim reaches farther than the settings tell before slicing: the tower is left out, and that is said.
+TEST_CASE("Object towers: no tower where supports turn out to stand", "[ObjectTowers]")
+{
+    DynamicPrintConfig cfg = machine_config(U1, true);
+    cfg.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "tree(auto)" }, { "support_style", "tree_slim" },
+                                 { "tree_support_auto_brim", "0" }, { "tree_support_brim_width", "20" }, { "brim_type", "no_brim" } });
+    Print print;
+    Model model;
+    add_table(model, "table0", U1.bed_center - Vec2d(58., 58.));
+    add_table(model, "table1", U1.bed_center + Vec2d(58., 58.));
+    process(print, model, cfg, U1);
+    CHECK(print.object_wipe_towers().empty());
+    CHECK(warned(print, "supports or a raft stand in its place"));
+    CHECK(support_inside_towers(Test::gcode(print)) == 0.);
+}
+
+TEST_CASE("Object towers: arrange keeps the room for supports and raft too", "[ObjectTowers]")
+{
+    Model model;
+    add_tall_cubes(model, X1C, 1);
+    ModelObject       &object = *model.objects.front();
+    DynamicPrintConfig cfg    = machine_config(X1C, true);
+    cfg.set_deserialize_strict({ { "brim_type", "no_brim" }, { "enable_support", "0" }, { "support_type", "normal(auto)" },
+                                 { "support_expansion", "4" }, { "raft_expansion", "1.5" }, { "raft_first_layer_expansion", "5" } });
+    const auto unit_length = [&object](const DynamicPrintConfig &config) {
+        ArrangePolygon ap = get_instance_arrange_poly(object.instances.front(), config);
+        REQUIRE(reserve_object_prime_tower(ap, object, config));
+        const Point size = get_extents(ap.poly.contour).size();
+        return unscale<double>(std::max(size.x(), size.y()));
+    };
+    const double plain = unit_length(cfg);
+    object.config.set_key_value("raft_layers", new ConfigOptionInt(2));
+    CHECK(unit_length(cfg) == Approx(plain + 6.5).margin(0.01));
+    object.config.erase("raft_layers");
+    object.config.set_key_value("enable_support", new ConfigOptionBool(true));
+    CHECK(unit_length(cfg) == Approx(plain + 11.).margin(0.01));
+}
+
+TEST_CASE("Object towers: the skirt round a tower stays on the plate", "[ObjectTowers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC })
+        for (const bool per_object : { false, true })
+            for (const char *min_length : { "0", "30" }) {
+                DYNAMIC_SECTION(m->printer << (per_object ? ", skirt per object" : ", combined skirt") << ", at least " << min_length << " mm of filament")
+                {
+                    DynamicPrintConfig cfg = machine_config(*m, true);
+                    cfg.set_deserialize_strict({ { "skirt_type", per_object ? "perobject" : "combined" }, { "skirt_loops", per_object ? "1" : "2" },
+                                                 { "skirt_distance", per_object ? "9" : "2" }, { "skirt_height", "1" },
+                                                 { "min_skirt_length", per_object ? "0" : min_length } });
+                    // The first copy near the left edge: its own skirt stays on the plate, one round a tower behind it would not.
+                    Print print;
+                    Model model;
+                    for (const double x : { per_object ? 25. : 17., 200. }) {
+                        ModelObject *object = add_cube(model, "cube" + std::to_string(int(x)), 2, Vec3f(1.f, 1.f, 0.25f));
+                        place(object, Vec2d(x, m->bed_center.y()));
+                    }
+                    process(print, model, cfg, *m);
+                    CHECK(print.object_wipe_towers().size() == 2);
+                    const BoundingBoxf bed(print.config().printable_area.values);
+                    size_t             loops = 0;
+                    BoundingBoxf       laid;
+                    for (const auto &[z, lines] : lines_of(Test::gcode(print), "kirt"))
+                        for (const Polyline &line : lines) {
+                            ++loops;
+                            for (const Point &point : line.points)
+                                laid.merge(unscale(point));
+                        }
+                    REQUIRE(loops > 0);
+                    CHECK(laid.min.x() >= bed.min.x());
+                    CHECK(laid.min.y() >= bed.min.y());
+                    CHECK(laid.max.x() <= bed.max.x());
+                    CHECK(laid.max.y() <= bed.max.y());
+                }
+            }
+}
+
+TEST_CASE("Object towers: no tower where its skirt would leave the plate, and that is said", "[ObjectTowers]")
+{
+    DynamicPrintConfig cfg = machine_config(U1, true);
+    cfg.set_deserialize_strict({ { "skirt_type", "combined" }, { "skirt_loops", "1" }, { "skirt_height", "1" }, { "skirt_distance", "110" } });
+    Print print;
+    Model model;
+    add_row(model, U1, { 2, 2 }, 40.);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(apply_validate(print, model, cfg, U1, &warnings).string.empty());
+    CHECK(print.plan_object_towers().towers.size() == 2);
+    for (const ObjectTowerPlacement &tower : print.plan_object_towers().towers)
+        CHECK_FALSE(tower.placed);
+    CHECK(std::count_if(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
+              return w.string.find("the skirt around the tower would leave the plate") != std::string::npos;
+          }) == 2);
+}
+
+TEST_CASE("Object towers: the path conflict check knows them", "[ObjectTowers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC, &Voron }) {
+        DYNAMIC_SECTION(m->printer)
+        {
+            Print print;
+            Model model;
+            add_row(model, *m, { 2, 2 }, 110.);
+            process(print, model, machine_config(*m, true), *m);
+            const std::vector<ConflictTower> towers = print.conflict_towers();
+            REQUIRE(towers.size() == 2);
+            // Nothing to report on a plate that is right.
+            CHECK_FALSE(print.get_conflict_result().has_value());
+            const PrintObjectPtrs objects = print.objects_mutable();
+            CHECK_FALSE(ConflictChecker::find_inter_of_lines_in_diff_objs(objects, towers).has_value());
+
+            // The second tower on its own copy, on the other copy, and on the other tower.
+            const auto reported = [&](const Vec2d &pos) {
+                FakeWipeTower moved = *towers[1].walls;
+                moved.set_pos(pos.cast<float>());
+                return ConflictChecker::find_inter_of_lines_in_diff_objs(objects, { towers[0], { &moved, towers[1].instance } });
+            };
+            for (const ConflictTower &copy : towers) {
+                const Vec3d             centre   = copy.instance->model_instance->get_offset();
+                const ConflictResultOpt conflict = reported(Vec2d(centre.x() - 5., centre.y() - 5.));
+                REQUIRE(conflict.has_value());
+                CHECK(conflict->_objName1 == "WipeTower");
+                CHECK(conflict->_obj1 == nullptr);
+                CHECK(conflict->_obj2 == copy.instance);
+                CHECK(conflict->_objName2 == copy.instance->model_instance->get_object()->name);
+            }
+            const ConflictResultOpt conflict = reported(towers[0].walls->pos.cast<double>() + Vec2d(3., 3.));
+            REQUIRE(conflict.has_value());
+            CHECK(conflict->_objName1 == "WipeTower");
+            CHECK(conflict->_obj2 != nullptr);
         }
     }
 }

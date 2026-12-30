@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:53-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -25218,6 +25218,21 @@ msgstr ""
 " находится слишком близко к области исключения, что может привести к "
 "столкновению.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"При печати моделей по очереди голова заденет юбку или защитный кожух вокруг "
+"стола: к началу следующей модели их высота составит %1% мм, а под головой "
+"проходит только %2% мм. Выберите для параметра «Тип юбки» значение «Для "
+"каждой модели», уменьшите высоту юбки или отключите защитный кожух либо "
+"печатайте модели одновременно."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26242,6 +26257,14 @@ msgstr ""
 "рёбра каймы."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Несколько моделей или копий печатаются по очереди: паузы, смены прутка и "
+"пользовательский G-код, заданные на определённой высоте, пропускаются. Чтобы "
+"использовать их, печатайте модели одновременно."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26297,6 +26320,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% печатается без черновой башни: юбка вокруг башни вышла бы за край стола. "
+"Отодвиньте модель от края или отключите юбку."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26322,6 +26353,14 @@ msgid ""
 msgstr ""
 "%1% печатается без черновой башни: башня получилась больше запланированной и "
 "оказалась бы слишком близко к другим моделям."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% печатается без черновой башни: на её месте стоит поддержка или подложка. "
+"Перетащите башню дальше от модели."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

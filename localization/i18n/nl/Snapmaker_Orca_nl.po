@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:53-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -25401,6 +25401,20 @@ msgstr ""
 " bevindt zich te dicht bij het uitsluitingsgebied en er zullen botsingen "
 "worden veroorzaakt.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Bij printen op basis van object zou de kop tegen de skirt of het tochtscherm "
+"rond de plaat botsen: die is %1% mm hoog wanneer het volgende object begint, "
+"en onder de kop past maar %2% mm. Zet Skirt-type op Per object, maak de "
+"skirt lager of schakel het tochtscherm uit, of print op basis van laag."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26423,6 +26437,14 @@ msgstr ""
 "ervan uit."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Meerdere objecten of kopieën worden op basis van object geprint: de pauzes, "
+"filamentwissels en aangepaste G-code die op een hoogte zijn ingesteld, "
+"worden weggelaten. Print op basis van laag om ze te gebruiken."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26478,6 +26500,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% wordt zonder prime toren geprint: de skirt rond de toren zou buiten de "
+"printplaat vallen. Verplaats het object verder van de rand of schakel de "
+"skirt uit."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26506,6 +26537,14 @@ msgid ""
 msgstr ""
 "%1% wordt zonder prime toren geprint: de toren werd groter dan gepland en "
 "zou te dicht bij andere objecten staan."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% wordt zonder prime toren geprint: op die plek staan supports of een vlot "
+"(raft). Sleep de toren verder van het object af."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
