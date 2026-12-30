@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -25910,6 +25910,14 @@ msgstr ""
 "%1% nesnesinin prime kulesi taşındığı yerde uygun değil (yatağın dışında, "
 "bir nesneye çok yakın veya her nozulun eriştiği alanın dışında), bu yüzden "
 "otomatik yerleştiriliyor."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% prime kulesi olmadan basılır: kulenin etrafındaki etek plakadan taşardı. "
+"Nesneyi kenardan uzaklaştırın veya eteği kapatın."
 
 #, boost-format
 msgid ""

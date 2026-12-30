@@ -1653,6 +1653,8 @@ struct ObjectTowerPlacement
     double               width      = 0.;
     double               depth      = 0.;
     double               brim_width = 0.;
+    // How far (mm) past the outline the skirt that goes round the tower reaches. 0: no skirt goes round it.
+    double               skirt_reach = 0.;
     // PR 5 (GUI): the estimated height (the copy's), and the centre of the copy's bounding box in plate coordinates,
     // which the object's prime_tower_offset_x/y are measured from.
     double               height     = 0.;

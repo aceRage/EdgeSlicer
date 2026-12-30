@@ -9753,6 +9753,54 @@ ObjectTowerPlan Print::plan_object_towers() const
         return hi - lo > 0;
     };
 
+    // The skirt goes round the towers too (make_skirt_brim_groups()): the combined one round everything, one per object
+    // round a tower it would run into. How far past `tower` it then reaches; the bed is convex, so it stays on it when it
+    // does round every part of its group.
+    const bool                skirt = m_config.skirt_loops.value > 0 && (this->has_skirt() || this->has_infinite_skirt());
+    const Flow                skirt_line = skirt ? this->skirt_flow() : Flow();
+    std::vector<double>       skirt_e_per_mm;
+    if (skirt && m_config.min_skirt_length.value > 0) {
+        PrintConfig config = m_config; // Extruder takes a mutable one
+        for (unsigned int filament : this->extruders())
+            skirt_e_per_mm.push_back(Extruder(filament, &config, config.single_extruder_multi_material).e_per_mm(skirt_line.mm3_per_mm()));
+    }
+    auto skirt_reach_of = [&](size_t idx, const Polygon &tower) {
+        if (!skirt)
+            return 0.;
+        const double spacing = skirt_line.spacing();
+        const double reach   = m_config.skirt_distance.value + m_config.skirt_loops.value * spacing;
+        Points       round   = tower.points;
+        bool         joined  = m_config.skirt_type.value != stPerObject;
+        for (size_t i = 0; i < copies.size(); ++i) {
+            const Polygon unit = i == idx ? copies[i].hull : object_tower_unit(copies[i].hull, copies[i].tower);
+            if (m_config.skirt_type.value == stPerObject) {
+                if (intersection(offset(unit, float(scale_(foot_of(*copies[i].object) + reach)), jtRound, scale_(0.1)), Polygons{ tower }).empty())
+                    continue;
+                joined = true;
+            }
+            append(round, unit.points);
+        }
+        if (!joined)
+            return 0.;
+        if (skirt_e_per_mm.empty())
+            return reach;
+        // The minimum length adds loops, as make_skirt_brim_groups() does.
+        const double        length = unscale<double>(Geometry::convex_hull(round).length());
+        std::vector<double> extruded(skirt_e_per_mm.size(), 0.);
+        double              distance = m_config.skirt_distance.value - 0.5 * spacing;
+        constexpr int       max_loops = 1000;
+        for (int left = m_config.skirt_loops.value, filament = 0, loops = 0; left > 0 && loops < max_loops; --left, ++loops) {
+            distance += spacing;
+            extruded[filament] += (length + 2. * PI * distance) * skirt_e_per_mm[filament];
+            if (extruded[filament] < m_config.min_skirt_length.value) {
+                if (left == 1)
+                    ++left;
+            } else if (size_t(filament) + 1 < extruded.size())
+                ++filament;
+        }
+        return distance + 0.5 * spacing;
+    };
+
     for (size_t idx = 0; idx < copies.size(); ++idx) {
         Copy &copy = copies[idx];
         // PR 5, D13: an object the user took out (object setting) gets no tower and does not count toward the cap.
@@ -9816,6 +9864,8 @@ ObjectTowerPlan Print::plan_object_towers() const
         // and the unit clear of every other unit); score: the distance to the nearest other unit.
         // Set when a spot clear in X/Y was refused for the rod rule alone (the notice then says so).
         bool rod_blocked = false;
+        // Set when a spot clear in every other way was refused because the skirt round the tower would leave the bed.
+        bool skirt_blocked = false;
         auto clear_at = [&](const Point &anchor, Polygon &tower, double &score) {
             tower = local;
             tower.translate(anchor);
@@ -9854,6 +9904,11 @@ ObjectTowerPlan Print::plan_object_towers() const
                         rod_blocked = true;
                         return false;
                     }
+            }
+            if (const double reach = skirt_reach_of(idx, tower);
+                reach > 0. && !diff(offset(tower, float(scale_(reach)), jtRound, scale_(0.1)), Polygons{ bed }).empty()) {
+                skirt_blocked = true;
+                return false;
             }
             return true;
         };
@@ -9894,10 +9949,13 @@ ObjectTowerPlan Print::plan_object_towers() const
                 placement.pos      = unscale(anchor) - Vec2d(origin3.x(), origin3.y());
             }
         }
-        if (placement.placed)
-            copy.tower = placement.outline;
-        else
-            plan.warnings.push_back(rod_blocked ?
+        if (placement.placed) {
+            placement.skirt_reach = skirt_reach_of(idx, placement.outline);
+            copy.tower            = placement.outline;
+        } else
+            plan.warnings.push_back(skirt_blocked ?
+                (boost::format(L("%1% prints without a prime tower: the skirt around the tower would leave the plate. Move the object away from the edge, or turn off the skirt.")) % name).str() :
+                rod_blocked ?
                 (boost::format(L("%1% prints without a prime tower: there is no room for one beside it that keeps a print order (the object is taller than the X rod clearance, and a tower in front of or behind it would reach the other objects). Move the objects apart in Y, or drag its tower beside it.")) % name).str() :
                 (boost::format(L("%1% prints without a prime tower: there is no room for one beside it.")) % name).str());
         plan.towers.push_back(std::move(placement));
@@ -9986,7 +10044,7 @@ void Print::make_object_wipe_towers()
                 if (!diff(Polygons{ generated }, offset(placement->outline, float(scale_(0.5)))).empty()) {
                     const PrintObject &object = *block.instance->print_object;
                     const Polygon      unit   = object_tower_unit(object_tower_copy_hull(object, *block.instance), generated);
-                    bool               clear  = diff(Polygons{ generated }, Polygons{ bed }).empty() &&
+                    bool               clear  = diff(offset(generated, float(scale_(placement->skirt_reach)), jtRound, scale_(0.1)), Polygons{ bed }).empty() &&
                                                 intersection(get_bed_excluded_area(m_config), Polygons{ generated }).empty();
                     for (const auto &[instance, other] : units)
                         if (clear && instance != block.instance && object_tower_units_collide(unit, other, unit_distance))

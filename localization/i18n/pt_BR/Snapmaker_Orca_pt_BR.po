@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -26239,6 +26239,14 @@ msgstr ""
 "A torre de preparo de %1% não está livre no local para onde foi movida (fora "
 "da mesa, perto demais de um objeto ou fora do que todos os bicos alcançam), "
 "portanto é posicionada automaticamente."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% é impresso sem torre de preparo: a saia ao redor da torre sairia da "
+"placa. Afaste o objeto da borda ou desative a saia."
 
 #, boost-format
 msgid ""

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -22593,6 +22593,12 @@ msgid ""
 "The prime tower of %1% is not clear where it was moved to (off the bed, too "
 "close to an object, or outside what every nozzle reaches), so it is placed "
 "automatically."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
 msgstr ""
 
 #, boost-format

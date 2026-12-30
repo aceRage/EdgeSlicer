@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -22425,6 +22425,12 @@ msgid ""
 "The prime tower of %1% is not clear where it was moved to (off the bed, too "
 "close to an object, or outside what every nozzle reaches), so it is placed "
 "automatically."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
 msgstr ""
 
 #, possible-boost-format

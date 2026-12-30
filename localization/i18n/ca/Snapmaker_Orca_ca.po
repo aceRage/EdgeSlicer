@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -26395,6 +26395,14 @@ msgstr ""
 "La torre de purga de %1% no té espai lliure on s'ha mogut (fora del llit, "
 "massa a prop d'un objecte o fora del que abasten tots els broquets), així "
 "que es col·loca automàticament."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% s'imprimeix sense torre de purga: la faldilla al voltant de la torre "
+"sortiria de la placa. Allunyeu l'objecte de la vora o desactiveu la faldilla."
 
 #, boost-format
 msgid ""

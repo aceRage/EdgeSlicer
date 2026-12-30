@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -25240,6 +25240,14 @@ msgid ""
 msgstr ""
 "%1%의 프라임 타워를 옮긴 위치가 비어 있지 않아(베드 밖, 객체에 너무 가까움, "
 "모든 노즐의 도달 범위 밖) 자동으로 배치합니다."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1%은(는) 프라임 타워 없이 출력됩니다: 타워를 둘러싼 스커트가 플레이트를 벗어"
+"납니다. 객체를 가장자리에서 멀리 옮기거나 스커트를 끄세요."
 
 #, boost-format
 msgid ""

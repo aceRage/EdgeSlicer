@@ -2075,3 +2075,58 @@ TEST_CASE("Object towers: arrange keeps the room for supports and raft too", "[O
     object.config.set_key_value("enable_support", new ConfigOptionBool(true));
     CHECK(unit_length(cfg) == Approx(plain + 11.).margin(0.01));
 }
+
+TEST_CASE("Object towers: the skirt round a tower stays on the plate", "[ObjectTowers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC })
+        for (const bool per_object : { false, true })
+            for (const char *min_length : { "0", "30" }) {
+                DYNAMIC_SECTION(m->printer << (per_object ? ", skirt per object" : ", combined skirt") << ", at least " << min_length << " mm of filament")
+                {
+                    DynamicPrintConfig cfg = machine_config(*m, true);
+                    cfg.set_deserialize_strict({ { "skirt_type", per_object ? "perobject" : "combined" }, { "skirt_loops", per_object ? "1" : "2" },
+                                                 { "skirt_distance", per_object ? "9" : "2" }, { "skirt_height", "1" },
+                                                 { "min_skirt_length", per_object ? "0" : min_length } });
+                    // The first copy near the left edge: its own skirt stays on the plate, one round a tower behind it would not.
+                    Print print;
+                    Model model;
+                    for (const double x : { per_object ? 25. : 17., 200. }) {
+                        ModelObject *object = add_cube(model, "cube" + std::to_string(int(x)), 2, Vec3f(1.f, 1.f, 0.25f));
+                        place(object, Vec2d(x, m->bed_center.y()));
+                    }
+                    process(print, model, cfg, *m);
+                    CHECK(print.object_wipe_towers().size() == 2);
+                    const BoundingBoxf bed(print.config().printable_area.values);
+                    size_t             loops = 0;
+                    BoundingBoxf       laid;
+                    for (const auto &[z, lines] : lines_of(Test::gcode(print), "kirt"))
+                        for (const Polyline &line : lines) {
+                            ++loops;
+                            for (const Point &point : line.points)
+                                laid.merge(unscale(point));
+                        }
+                    REQUIRE(loops > 0);
+                    CHECK(laid.min.x() >= bed.min.x());
+                    CHECK(laid.min.y() >= bed.min.y());
+                    CHECK(laid.max.x() <= bed.max.x());
+                    CHECK(laid.max.y() <= bed.max.y());
+                }
+            }
+}
+
+TEST_CASE("Object towers: no tower where its skirt would leave the plate, and that is said", "[ObjectTowers]")
+{
+    DynamicPrintConfig cfg = machine_config(U1, true);
+    cfg.set_deserialize_strict({ { "skirt_type", "combined" }, { "skirt_loops", "1" }, { "skirt_height", "1" }, { "skirt_distance", "110" } });
+    Print print;
+    Model model;
+    add_row(model, U1, { 2, 2 }, 40.);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(apply_validate(print, model, cfg, U1, &warnings).string.empty());
+    CHECK(print.plan_object_towers().towers.size() == 2);
+    for (const ObjectTowerPlacement &tower : print.plan_object_towers().towers)
+        CHECK_FALSE(tower.placed);
+    CHECK(std::count_if(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
+              return w.string.find("the skirt around the tower would leave the plate") != std::string::npos;
+          }) == 2);
+}

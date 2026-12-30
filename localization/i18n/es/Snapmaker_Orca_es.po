@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -26447,6 +26447,14 @@ msgstr ""
 "La torre de purga de %1% no queda libre en el lugar al que se movió (fuera "
 "de la cama, demasiado cerca de un objeto o fuera de lo que alcanzan todas "
 "las boquillas), así que se coloca automáticamente."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% se imprime sin torre de purga: la falda alrededor de la torre se saldría "
+"de la cama. Aleje el objeto del borde o desactive la falda."
 
 #, boost-format
 msgid ""

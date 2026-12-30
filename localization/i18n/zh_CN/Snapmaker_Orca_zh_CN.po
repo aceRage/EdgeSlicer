@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -24027,6 +24027,14 @@ msgid ""
 msgstr ""
 "%1% 的擦拭塔在移动到的位置不可用（超出热床、离对象太近或超出各喷嘴可达范"
 "围），因此改为自动放置。"
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% 打印时不带擦拭塔：围绕塔的裙边会超出打印板。请将对象移离边缘，或关闭裙"
+"边。"
 
 #, boost-format
 msgid ""

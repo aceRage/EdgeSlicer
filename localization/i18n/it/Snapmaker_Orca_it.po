@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -26462,6 +26462,14 @@ msgstr ""
 "La torre di spurgo di %1% non è libera dove è stata spostata (fuori dal "
 "piatto, troppo vicina a un oggetto o fuori da ciò che ogni ugello "
 "raggiunge), quindi viene posizionata automaticamente."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% viene stampato senza torre di spurgo: la gonna intorno alla torre "
+"uscirebbe dal piatto. Allontana l'oggetto dal bordo o disattiva la gonna."
 
 #, boost-format
 msgid ""

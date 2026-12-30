@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -25855,6 +25855,14 @@ msgstr ""
 "Prime tornet för %1% står inte fritt där det flyttades (utanför byggplattan, "
 "för nära ett objekt eller utanför vad alla nozzlar når), så det placeras "
 "automatiskt."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% skrivs ut utan prime torn: skirten runt tornet skulle hamna utanför "
+"plattan. Flytta objektet längre från kanten eller stäng av skirten."
 
 #, boost-format
 msgid ""

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -26098,6 +26098,14 @@ msgstr ""
 "Підготовча вежа %1% не має вільного місця там, куди її перемістили (поза "
 "столом, занадто близько до об'єкта або поза досяжністю всіх сопел), тому її "
 "розміщено автоматично."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% друкується без підготовчої вежі: спідниця навколо вежі вийшла б за межі "
+"пластини. Відсуньте об'єкт від краю або вимкніть спідницю."
 
 #, boost-format
 msgid ""

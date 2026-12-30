@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -26152,6 +26152,14 @@ msgstr ""
 "%1% valymo bokšto vieta, į kurią jis perkeltas, netinkama (už pagrindo ribų, "
 "per arti objekto arba už visų purkštukų pasiekiamos srities), todėl jis "
 "dedamas automatiškai."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% spausdinamas be valymo bokšto: apvadas aplink bokštą išeitų už plokštės "
+"ribų. Patraukite objektą toliau nuo krašto arba išjunkite apvadą."
 
 #, boost-format
 msgid ""

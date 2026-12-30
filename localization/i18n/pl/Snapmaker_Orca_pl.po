@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -26153,6 +26153,14 @@ msgstr ""
 "Wieża czyszcząca obiektu %1% nie mieści się tam, gdzie ją przesunięto (poza "
 "stołem, zbyt blisko obiektu lub poza zasięgiem którejś dyszy), więc została "
 "umieszczona automatycznie."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% jest drukowany bez wieży czyszczącej: skirt wokół wieży wyszedłby poza "
+"płytę. Odsuń obiekt od krawędzi lub wyłącz skirt."
 
 #, boost-format
 msgid ""

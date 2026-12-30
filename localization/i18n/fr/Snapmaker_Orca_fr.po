@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -26655,6 +26655,14 @@ msgstr ""
 "La tour d’amorçage de %1% n’est pas dégagée à l’endroit où elle a été "
 "déplacée (hors du plateau, trop près d’un objet ou hors de ce que chaque "
 "buse atteint), elle est donc placée automatiquement."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% s’imprime sans tour d’amorçage : la jupe autour de la tour dépasserait "
+"du plateau. Éloignez l’objet du bord ou désactivez la jupe."
 
 #, boost-format
 msgid ""

@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -24081,6 +24081,14 @@ msgid ""
 msgstr ""
 "%1% 的換料塔移到的位置不可用（超出熱床、太靠近物件，或超出各噴嘴可及範圍），"
 "因此改為自動放置。"
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% 列印時不使用換料塔：環繞塔的 Skirt 會超出列印板。請將物件移離邊緣，或關"
+"閉 Skirt。"
 
 #, boost-format
 msgid ""

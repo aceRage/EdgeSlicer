@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:30-0600\n"
+"POT-Creation-Date: 2026-12-29 22:32-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -25814,6 +25814,14 @@ msgstr ""
 "Čistící věž objektu %1% nemá volno tam, kam byla přesunuta (mimo podložku, "
 "příliš blízko objektu nebo mimo dosah všech trysek), proto se umístí "
 "automaticky."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% se tiskne bez čistící věže: obrys (skirt) kolem věže by přesahoval "
+"podložku. Posuňte objekt dál od okraje, nebo obrys vypněte."
 
 #, boost-format
 msgid ""
