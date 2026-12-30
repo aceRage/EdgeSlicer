@@ -755,12 +755,52 @@ std::string OozePrevention::tower_precool(GCode& gcodegen, double print_z) const
     return gcode;
 }
 
-std::string OozePrevention::post_toolchange(GCode& gcodegen)
+// Whether a printer's own change G-code leaves `tool` at `temperature` and has waited for it. M104 / M109 without a T name
+// the tool that is active at that line: the new one only after its T command. Macros that heat are not known here.
+static bool change_gcode_waits_for(const std::string &gcode, unsigned int tool, int temperature)
 {
-    return (gcodegen.config().standby_temperature_delta.value != 0) ?
-               gcodegen.writer().set_temperature(this->_get_temp(gcodegen), gcodegen.config().tool_change_temprature_wait,
-                                                 gcodegen.writer().extruder()->id()) :
-               std::string();
+    bool               active  = false;
+    int                target  = -1;
+    int                reached = -1;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        std::istringstream words(line.substr(0, line.find(';')));
+        std::string        command;
+        if (!(words >> command))
+            continue;
+        if (command.size() > 1 && command[0] == 'T' && command[1] >= '0' && command[1] <= '9') {
+            active = std::atoi(command.c_str() + 1) == int(tool);
+            continue;
+        }
+        const bool waits = command == "M109";
+        if (!waits && command != "M104")
+            continue;
+        int  value = -1;
+        bool named = active;
+        for (std::string word; words >> word;)
+            if (word.size() > 1 && (word[0] == 'S' || word[0] == 'R'))
+                value = std::atoi(word.c_str() + 1);
+            else if (word.size() > 1 && word[0] == 'T')
+                named = std::atoi(word.c_str() + 1) == int(tool);
+        if (!named || value < 0)
+            continue;
+        target  = value;
+        reached = waits ? value : std::min(reached, value);
+    }
+    return target == temperature && reached >= temperature;
+}
+
+std::string OozePrevention::post_toolchange(GCode& gcodegen, const std::string &change_gcode, bool priming)
+{
+    const PrintConfig &config      = gcodegen.config();
+    const unsigned int extruder_id = gcodegen.writer().extruder()->id();
+    const int          temperature = this->_get_temp(gcodegen);
+    const bool         waited      = change_gcode_waits_for(change_gcode, gcodegen.writer().output_tool(extruder_id), temperature);
+    // A delta of 0 does not mean the tool is at its print temperature: idle_temperature parks it, and a start G-code may
+    // have left it off. Only what the change G-code has done already is not repeated.
+    if (config.standby_temperature_delta.value == 0 && waited)
+        return {};
+    return gcodegen.writer().set_temperature(temperature, config.tool_change_temprature_wait.value || (priming && !waited), extruder_id);
 }
 
 int OozePrevention::_get_temp(const GCode& gcodegen) const
@@ -2272,7 +2312,8 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         const Point pos_before_toolchange         = pos_before_toolchange_defined ? gcodegen.last_pos() : Point();
         // Orca #15144: with wait_for_temp_on_wipe_tower the blocking wait moves to the tower (toolchange_Change).
         toolchange_gcode_str = gcodegen.set_extruder(new_extruder_id, tcr.print_z, false,
-                                                     WipeTower2::wait_for_temp_enabled(gcodegen.config())); // TODO: toolchange_z vs print_z
+                                                     WipeTower2::wait_for_temp_enabled(gcodegen.config()),
+                                                     tcr.priming); // TODO: toolchange_z vs print_z
         if (!travel_to_tower_now && !tcr.priming && WipeTower2::use_gap_wall(gcodegen.config())) {
             // Orca #15035: the tool changed in place (multi-tool printer without ramming), so the tower
             // entry is the tcr's own positioning move, a straight line across the printed wall. Route it
@@ -2299,8 +2340,12 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             if (have_start) {
                 gcodegen.set_last_pos(route_start);
                 gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+                // With the wait at the tower the new tool is still cold on this route. On its first use nothing has
+                // retracted it yet, so the travel would.
+                gcodegen.writer().hold_retraction(WipeTower2::wait_for_temp_enabled(gcodegen.config()));
                 std::string travel = travel_to_tower_gap(gcodegen, route_start, start_wipe_pos, gap_entry_pos);
                 travel += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
+                gcodegen.writer().hold_retraction(false);
                 travel += tower_acceleration();
                 check_add_eol(travel);
                 toolchange_gcode_str += travel;
@@ -16483,28 +16528,28 @@ void GCode::track_retraction_per_path()
     }
 }
 
-std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait)
+std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming)
 {
     if (!m_writer.need_toolchange(extruder_id))
         return "";
     // Object filament overrides PR 2: the outgoing filament's own pressure advance before the tool change (D13), so a
     // new filament that sets none keeps what it kept before. Empty without an object's pressure advance in force.
     if (!this->object_override_change_pending())
-        return this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+        return this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait, priming);
     // Review follow-up (#1573 (a)): on a Bambu printer a tool change without a tower comes while the last object's label
     // block is still open. set_extruder_impl() then closes it after the retraction and writes the baselines after the
     // M625, so a skipped object does not take them along. Its early returns (no filament loaded yet, one filament, print
     // modes) do not get there: the baselines then come first, as before.
     if (this->is_BBL_Printer()) {
         m_obj_baselines_at_change = true;
-        std::string gcode         = this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+        std::string gcode         = this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait, priming);
         if (!m_obj_baselines_at_change)
             return gcode;
         m_obj_baselines_at_change = false;
         return this->object_override_change_baselines() + gcode;
     }
     std::string gcode = this->object_override_change_baselines();
-    return gcode + this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait);
+    return gcode + this->set_extruder_impl(extruder_id, print_z, by_object, defer_temp_wait, priming);
 }
 
 // Object filament overrides: an object's value written into the G-code is still in force, so a tool change writes the
@@ -16526,7 +16571,7 @@ std::string GCode::object_override_change_baselines()
     return gcode;
 }
 
-std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait)
+std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming)
 {
 
     // EdgeSlicer print modes: in Single / Copy / Mirror the start G-code selects the tool itself (Single "T<n>", Copy /
@@ -17016,7 +17061,7 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
     // already raised before the tool change and the blocking wait belongs to the wipe tower generator,
     // so there is nothing left to restore here.
     if (m_ooze_prevention.enable && !defer_temp_wait)
-        gcode += m_ooze_prevention.post_toolchange(*this);
+        gcode += m_ooze_prevention.post_toolchange(*this, toolchange_gcode_parsed, priming);
 
     gcode += this->set_filament_pressure_advance(extruder_id, false);
     // Orca: tool changer or IDEX's firmware may change Z position, so we set it to unknown/undefined
