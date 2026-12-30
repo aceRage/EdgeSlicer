@@ -4400,14 +4400,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                             float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
                             float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
              "initial_layer_print_height");
-    // Re-review R4: by object, an object that touches the bed only through a bed slab prints its brim at the plate's first
-    // layer with the first filament on the bed, sized for the plate's first layer filament: a thin line for that nozzle.
-    if (m_mixed_bed_first_layer.bed_slab && m_config.print_sequence == PrintSequence::ByObject && m_objects.size() > 1 &&
-        std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().brim_type.value != btNoBrim; }))
-        warn(_u8L("Printing by object with a thicker first slab for a bigger nozzle: the brim of an object that touches the bed "
-                  "only with that nozzle is printed by it at the plate's first layer height, too thin to hold well. Print by layer, "
-                  "or turn the brim off for that object."),
-             "print_sequence");
 
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
@@ -5516,6 +5508,51 @@ Flow Print::brim_flow() const
 		width,
         (float)nozzle_diameter_for_filament(m_config, brim_filament),
 		(float)this->skirt_first_layer_height());
+}
+
+bool PrintObject::lies_on_bed_slabs() const
+{
+    if (! this->bed_slab_allowed() || m_layers.empty())
+        return false;
+    const LayerRegionPtrs &regions = m_layers.front()->regions();
+    auto has_slab = [](const LayerRegion *layerm) {
+        return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                           [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && patch.top_idx > 0 && ! patch.area().empty(); });
+    };
+    // What a region with a slab prints on the first layer itself is only the low end of a wedge.
+    return std::any_of(regions.begin(), regions.end(), has_slab) &&
+           std::none_of(regions.begin(), regions.end(), [&has_slab](const LayerRegion *layerm) {
+               return layerm->has_extrusions() && ! has_slab(layerm); });
+}
+
+const LayerRegion *Print::slab_brim_region(const PrintObject &object, double *slab_height) const
+{
+    if (m_config.print_sequence != PrintSequence::ByObject || object.config().brim_filament_id.value > 0 || ! object.lies_on_bed_slabs())
+        return nullptr;
+    // The largest slab on the bed.
+    const LayerRegion *out       = nullptr;
+    double             best_area = 0.;
+    const Layer       &first     = *object.layers().front();
+    for (size_t region_id = 0; region_id < first.regions().size(); ++ region_id)
+        for (const AdaptiveMergePatch &patch : first.regions()[region_id]->adaptive_merge_patches) {
+            if (patch.bottom_idx != 0 || patch.top_idx == 0 || patch.top_idx >= object.layer_count())
+                continue;
+            const LayerRegion *layerm = object.get_layer(int(patch.top_idx))->regions()[region_id];
+            if (const double area = Slic3r::area(patch.area()); area > best_area && layerm->has_extrusions()) {
+                best_area = area;
+                out       = layerm;
+                if (slab_height != nullptr)
+                    *slab_height = patch.merged_height;
+            }
+        }
+    return out;
+}
+
+Flow Print::brim_flow(const PrintObject &object) const
+{
+    double             height = 0.;
+    const LayerRegion *slab   = this->slab_brim_region(object, &height);
+    return slab != nullptr ? slab->flow(frPerimeter, height) : this->brim_flow();
 }
 
 Flow Print::skirt_flow() const
@@ -9245,12 +9282,17 @@ void Print::make_skirt_brim_groups()
                 const PrintObject* object = this->get_object(instance.object_id);
                 return object != nullptr ? object->config().brim_filament_id.value : 0;
             };
+            // A brim that goes down with its object's bed slab has a height and a layer of its own.
+            auto slab_brim = [this](const ObjectInstanceID& instance) {
+                const PrintObject* object = this->get_object(instance.object_id);
+                return object != nullptr && this->slab_brim_region(*object) != nullptr;
+            };
             for (size_t i = 0; i < brim_instances.size(); ++i) {
                 const auto area_i = m_objectBrimAreasByInstance.find(brim_instances[i]);
-                if (area_i == m_objectBrimAreasByInstance.end())
+                if (area_i == m_objectBrimAreasByInstance.end() || slab_brim(brim_instances[i]))
                     continue;
                 for (size_t j = i + 1; j < brim_instances.size(); ++j) {
-                    if (chosen_brim_filament(brim_instances[i]) != chosen_brim_filament(brim_instances[j]))
+                    if (chosen_brim_filament(brim_instances[i]) != chosen_brim_filament(brim_instances[j]) || slab_brim(brim_instances[j]))
                         continue;
                     const auto area_j = m_objectBrimAreasByInstance.find(brim_instances[j]);
                     if (area_j != m_objectBrimAreasByInstance.end() &&
@@ -9279,7 +9321,7 @@ void Print::make_skirt_brim_groups()
                 combined_area = offset2_ex(combined_area, brim_cleanup_delta, -brim_cleanup_delta, jtRound, scaled_resolution);
 
                 Polygons islands_area;
-                brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area), instances,
+                brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area, this->brim_flow()), instances,
                                   keep_brim_areas ? combined_area : ExPolygons() });
             }
 

@@ -294,20 +294,21 @@ TEST_CASE("Locked Zag bands fall back for patterns that need per-object state", 
 {
     // adaptivecubic, supportcubic and lightning are left out of the locked_sk*_infill_pattern menus
     // because their fillers need an octree / generator that is only built when a region's own sparse
-    // pattern asks for one. A stored value can still carry them (a Bambu preset lists them; the GUI
-    // combo stored its row index as the value before the key mapping), so slicing must not
-    // dereference the missing state - the band keeps the Locked Zag filler's own pattern instead.
-    const std::string pattern = GENERATE("adaptivecubic", "supportcubic", "lightning");
-    const bool        in_skin = GENERATE(false, true);
+    // pattern asks for one. The loaders replace such a name with "default" (ConfigOptionDef::enum_values_only);
+    // a value set past them must not dereference the missing state either - the band keeps the
+    // Locked Zag filler's own pattern instead.
+    const InfillPattern pattern = GENERATE(ipAdaptiveCubic, ipSupportCubic, ipLightning);
+    const bool          in_skin = GENERATE(false, true);
     CAPTURE(pattern, in_skin);
 
     auto config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({{"sparse_infill_pattern", "lockedzag"},
                                    {"sparse_infill_density", "20%"},
-                                   {"locked_skin_infill_pattern", in_skin ? pattern : std::string("default")},
-                                   {"locked_skeleton_infill_pattern", in_skin ? std::string("default") : pattern},
+                                   {"locked_skin_infill_pattern", "default"},
+                                   {"locked_skeleton_infill_pattern", "default"},
                                    {"layer_height", 0.2},
                                    {"initial_layer_print_height", 0.2}});
+    config.set_key_value(in_skin ? "locked_skin_infill_pattern" : "locked_skeleton_infill_pattern", new ConfigOptionEnum<InfillPattern>(pattern));
     Print print;
     Model model;
     Slic3r::Test::init_print({make_cube(30, 30, 6)}, print, model, config, false);
