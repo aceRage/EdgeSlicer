@@ -218,6 +218,16 @@ unsigned int grouped_manual_pattern_infill_filament_1based(const LayerTools&  la
                                                     layer_tools.current_object);
 }
 
+// 0 = "any filament" (a support without a filament of its own) prints with whichever filament the layer has. Each object
+// adds its own, so on a layer that keeps its order the 0 can stand anywhere. A layer of nothing else keeps one 0.
+void drop_any_filament(std::vector<unsigned int> &extruders)
+{
+    if (std::any_of(extruders.begin(), extruders.end(), [](unsigned int extruder) { return extruder > 0; }))
+        extruders.erase(std::remove(extruders.begin(), extruders.end(), 0u), extruders.end());
+    else if (extruders.size() > 1)
+        extruders.resize(1);
+}
+
 void remove_duplicates_preserve_order(std::vector<unsigned int> &values)
 {
     std::vector<unsigned int> ordered;
@@ -1551,12 +1561,11 @@ void ToolOrdering::reorder_extruders(unsigned int last_extruder_id)
     for (LayerTools &lt : m_layer_tools) {
         if (lt.extruders.empty())
             continue;
-        if (lt.extruders.size() == 1 && lt.extruders.front() == 0)
+        // Drop the "don't care" extruder, the "don't care" region will be merged with the next one.
+        drop_any_filament(lt.extruders);
+        if (lt.extruders.front() == 0)
             lt.extruders.front() = last_extruder_id;
         else {
-            if (lt.extruders.front() == 0)
-                // Pop the "don't care" extruder, the "don't care" region will be merged with the next one.
-                lt.extruders.erase(lt.extruders.begin());
             if (lt.preserve_extruder_order) {
                 last_extruder_id = lt.extruders.back();
                 continue;
@@ -1631,7 +1640,8 @@ void ToolOrdering::reorder_extruders(std::vector<unsigned int> tool_order_layer0
             if (lt.extruders.empty()) {
                 lt.extruders.push_back(first_layer_wall_filament(tool_order_layer0[0]));
             }
-        }
+        } else
+            drop_any_filament(lt.extruders); // the order is kept (a mixed filament with a pattern per wall)
     }
 
     int last_extruder_id = m_layer_tools[0].extruders.back();
@@ -1640,12 +1650,11 @@ void ToolOrdering::reorder_extruders(std::vector<unsigned int> tool_order_layer0
 
         if (lt.extruders.empty())
             continue;
-        if (lt.extruders.size() == 1 && lt.extruders.front() == 0)
+        // Drop the "don't care" extruder, the "don't care" region will be merged with the next one.
+        drop_any_filament(lt.extruders);
+        if (lt.extruders.front() == 0)
             lt.extruders.front() = last_extruder_id;
         else {
-            if (lt.extruders.front() == 0)
-                // Pop the "don't care" extruder, the "don't care" region will be merged with the next one.
-                lt.extruders.erase(lt.extruders.begin());
             if (lt.preserve_extruder_order) {
                 last_extruder_id = lt.extruders.back();
                 continue;

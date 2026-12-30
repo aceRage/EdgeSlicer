@@ -15253,6 +15253,26 @@ static void notify_bambu_mixed_import(NotificationManager *notifications, const 
                                      });
 }
 
+// A pattern the setting does not offer was replaced while loading (ConfigOptionDef::enum_values_only). Said here for the
+// loads that show no list of replaced values: Bambu Studio projects and models taken without their settings.
+static void notify_replaced_patterns(NotificationManager *notifications, const ConfigSubstitutions &substitutions)
+{
+    if (notifications == nullptr)
+        return;
+    std::set<std::string> lines;
+    for (const ConfigSubstitution &s : substitutions)
+        if (s.opt_def != nullptr && s.opt_def->enum_values_only && s.new_value != nullptr)
+            lines.insert(into_u8(_(s.opt_def->label)) + ": " +
+                         format(_L("%1% was replaced with %2%"), "\"" + s.old_value + "\"", "\"" + s.new_value->serialize() + "\""));
+    notifications->close_notification_of_type(NotificationType::PatternReplaced); // of the project before
+    if (lines.empty())
+        return;
+    std::string text = _u8L("Some values have been replaced. Please check them:");
+    for (const std::string &line : lines)
+        text += "\n" + line;
+    notifications->push_notification(NotificationType::PatternReplaced, NotificationManager::NotificationLevel::WarningNotificationLevel, text);
+}
+
 // The minimum layer time pause was replaced by consistent layer time: says so when the project used it (its values were
 // ignored), and drops what it said about the project before.
 static void notify_removed_min_layer_time_pause(NotificationManager *notifications, bool used)
@@ -15858,6 +15878,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         notify_bambu_mixed_import(notification_manager.get(), config_loaded, config_substitutions.substitutions);
                     if (load_config || config_substitutions.had_min_layer_time_pause)
                         notify_removed_min_layer_time_pause(notification_manager.get(), config_substitutions.had_min_layer_time_pause);
+                    static const ConfigSubstitutions none_replaced;
+                    const bool lists_replaced_values = load_config && !config_loaded.empty() && !is_bambu_studio_project;
+                    if (load_config || !config_substitutions.empty())
+                        notify_replaced_patterns(notification_manager.get(), lists_replaced_values ? none_replaced : config_substitutions.substitutions);
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
                                                    project_presets.size() % (en_3mf_file_type == En3mfType::From_BBS) % file_version.to_string();
@@ -23446,6 +23470,7 @@ void Plater::reset_project_dirty_after_save()
     get_notification_manager()->close_notification_of_type(NotificationType::FlushVolumesRepaired);
     // Saved without the removed setting, or a new project.
     get_notification_manager()->close_notification_of_type(NotificationType::RemovedSettingIgnored);
+    get_notification_manager()->close_notification_of_type(NotificationType::PatternReplaced);
 }
 void Plater::reset_project_dirty_initial_presets() { p->reset_project_dirty_initial_presets(); }
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW

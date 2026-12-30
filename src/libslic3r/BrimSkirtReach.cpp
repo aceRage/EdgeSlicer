@@ -157,7 +157,6 @@ std::vector<ReachDemand> brim_reach_demands(const Print &print, const LayerTools
     std::vector<std::pair<ObjectID, unsigned int>> object_filaments(brim_filaments.begin(), brim_filaments.end());
     std::vector<unsigned int>                      first_layer_filaments = first_layer.extruders;
     const std::map<ObjectInstanceID, ExPolygons>   areas   = make_brim_areas(print, object_filaments, first_layer_filaments);
-    const float                                    spacing = float(print.brim_flow().scaled_spacing());
     const size_t                                   filaments = print.config().filament_diameter.size();
     const bool                                     nearest_wall = print.config().brim_filament_source == bfsNearestWall &&
                                                                   print.config().print_sequence != PrintSequence::ByObject;
@@ -170,6 +169,7 @@ std::vector<ReachDemand> brim_reach_demands(const Print &print, const LayerTools
         demand.object = object->id();
         for (ExPolygon &p : placed)
             p.translate(plate_shift);
+        const float spacing = float(print.brim_flow(*object).scaled_spacing());
         for (size_t nozzle = 0; nozzle < reach.count(); ++nozzle)
             demand.reached_by.push_back(reach.reaches_brim(int(nozzle), placed, spacing));
         if (std::all_of(demand.reached_by.begin(), demand.reached_by.end(), [](bool r) { return r; }))
@@ -180,6 +180,15 @@ std::vector<ReachDemand> brim_reach_demands(const Print &print, const LayerTools
             demand.may_lay = demand.own;
             out.push_back(std::move(demand));
             continue;
+        }
+        // Printing by object, a brim that goes down with the object's bed slab is laid by the slab's filament.
+        if (const LayerRegion *slab = print.slab_brim_region(*object); slab != nullptr) {
+            if (const unsigned int filament = slab->extruder(frExternalPerimeter); filament > 0 && filament <= filaments) {
+                demand.own     = { filament - 1 };
+                demand.may_lay = demand.own;
+                out.push_back(std::move(demand));
+                continue;
+            }
         }
         // The first filament that visits the object lays its brim. The object's own filaments, and with any of these
         // whichever the layer starts with: support without a filament of its own, purging into what the object prints on

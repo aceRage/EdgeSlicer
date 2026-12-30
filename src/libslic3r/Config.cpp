@@ -816,7 +816,8 @@ bool ConfigBase::set_deserialize_raw(const t_config_option_key &opt_key_src, con
     	substituted = result == ConfigHelpers::DeserializationResult::Substituted;
     } else {
 		//bool test = (opt_key == "filament_end_gcode");
-		success = opt->deserialize(value, append);
+		// A name the enum has but this option does not offer (support ironing with "lightning") is an unknown value here.
+		success = (! optdef->enum_values_only || optdef->has_enum_value(value)) && opt->deserialize(value, append);
 	    if (! success && substitutions_ctxt.rule != ForwardCompatibilitySubstitutionRule::Disable &&
 	        // Only allow substitutions of an enum value by another enum value or a boolean value with an enum value.
 	        // That means, we expect enum values being added in the future and possibly booleans being converted to enums.
