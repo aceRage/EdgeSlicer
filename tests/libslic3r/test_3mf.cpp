@@ -3926,6 +3926,8 @@ static void store_object_with_three_instances(const std::string &path)
     }
 
     DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    // Loading resets the filaments that the project does not have.
+    cfg.option<ConfigOptionStrings>("filament_colour")->values = {"#E01919", "#19B23F", "#1943E0"};
     PlateData          plate;
     plate.plate_index = 0;
     StoreParams sp;
