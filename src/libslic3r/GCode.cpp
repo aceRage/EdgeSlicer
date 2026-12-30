@@ -12890,9 +12890,10 @@ std::string GCode::preamble()
 // called by GCode::process_layer()
 bool GCode::filament_in_first_layer_phase(unsigned int filament_id) const
 {
-    if (this->on_first_layer())
+    // Before the first layer (the change to the first filament, priming) the first layer temperatures are the ones set.
+    if (m_layer == nullptr || this->on_first_layer())
         return true;
-    if (m_bed_slab_top_z.empty() || m_layer == nullptr)
+    if (m_bed_slab_top_z.empty())
         return false;
     auto it = m_bed_slab_top_z.find(filament_id);
     return it != m_bed_slab_top_z.end() && m_layer->print_z <= it->second + EPSILON;
@@ -16797,12 +16798,10 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
     // explicit tool index (the option is off for SEMM, so the writer emits one), leaving the outgoing
     // filament that pre_toolchange (#113 standby / last-use S0) just set alone.
     if (defer_temp_wait) {
-        // Target what the tower will wait on. It waits on the first layer temperature not only on the
-        // first layer but also while priming, which runs before any layer is set: there on_first_layer()
-        // is false and print_z is the initial layer height, so neither test above catches it.
-        // nozzle_temperature == 0 means "use the first layer temperature" as well.
+        // Target what the tower will wait on: the first layer temperature on the first layer and while priming,
+        // as new_filament_temp. nozzle_temperature == 0 means "use the first layer temperature" as well.
         int preheat_temp = new_filament_temp;
-        if (m_layer == nullptr || preheat_temp <= 0)
+        if (preheat_temp <= 0)
             preheat_temp = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id);
         if (preheat_temp > 0)
             gcode += m_writer.set_temperature(unsigned(preheat_temp), false, int(extruder_id));
