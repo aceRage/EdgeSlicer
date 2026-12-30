@@ -204,6 +204,8 @@ public:
     double      get_zhop() const { return m_lifted; }
     // EdgeSlicer, curved tops: forget a z-hop lift() asked for but no travel has made yet.
     void        cancel_pending_lift() { m_to_lift = 0.; }
+    // A z-hop lift() asked for that the next travel makes.
+    bool        has_pending_lift() const { return m_to_lift > 0.; }
     // Edge (min_layer_time_pause): G-code that parks the head at `park` (bed coordinates) and brings it back,
     // returned as {there, back} so the caller can put the dwell between them. `there` retracts (unless the
     // filament already is), lifts to at least `clearance` above the layer (never above `max_z` when it is

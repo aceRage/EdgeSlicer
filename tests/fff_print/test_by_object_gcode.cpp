@@ -215,6 +215,65 @@ TEST_CASE("Several copies printed by object: what is set at a height is left out
     CHECK(left_out_notices(by_layer.warnings) == 0);
 }
 
+// ---- From one copy to the next ----
+
+// The tall box is printed first and stands between the second box and the third. Without a Z hop the head went from the
+// second box to the third in one move that also came down to the second box's top: through the tall one.
+TEST_CASE("By object the head never comes down on the way to the next copy", "[GCode][ByObjectGcode]")
+{
+    struct Variant { const char *name; std::vector<std::pair<std::string, std::string>> settings; };
+    const Variant variant = GENERATE(values<Variant>({
+        { "no z hop",                         { { "z_hop", "0,0" } } },
+        { "no z hop, avoid crossing walls",   { { "z_hop", "0,0" }, { "reduce_crossing_wall", "1" } } },
+        { "no z hop, z offset",               { { "z_hop", "0,0" }, { "z_offset", "0.3" } } },
+        { "z hop",                            { { "z_hop", "0.4,0.4" } } },
+    }));
+    CAPTURE(variant.name);
+    const bool filament_change = GENERATE(false, true);
+    CAPTURE(filament_change);
+    DynamicPrintConfig config = two_filaments("by object");
+    for (const auto &[key, value] : variant.settings)
+        config.set_deserialize_strict(key, value);
+
+    const double tall = 12.;
+    const Sliced sliced = slice_boxes(config, { { 10., tall, { { 100., 100. } } }, { 10., 2., { { 40., 100. } } }, { 10., 2., { { 160., 100. } }, filament_change ? 2 : 1 } });
+    REQUIRE(sliced.refused == "");
+    const double top = tall + config.opt_float("z_offset");
+
+    // Every move, cut into short pieces: what of it is over the tall box after that was printed.
+    Vec3d  at        = Vec3d::Zero();
+    bool   finished  = false; // the tall box is
+    int    crossings = 0;
+    double lowest    = DBL_MAX;
+    for (const std::string &line : sliced.lines) {
+        if (!is_move(line))
+            continue;
+        Vec3d to = at;
+        word(line, 'X', to.x());
+        word(line, 'Y', to.y());
+        word(line, 'Z', to.z());
+        // The second box.
+        if (prints(line) && to.x() < 60.)
+            finished = true;
+        if (finished) {
+            const int pieces = std::max(1, int(std::ceil((to - at).norm())));
+            bool      over   = false;
+            for (int i = 0; i <= pieces; ++i) {
+                const Vec3d p = at + (to - at) * (double(i) / pieces);
+                if (p.x() < 100. || p.x() > 110. || p.y() < 100. || p.y() > 110.)
+                    continue;
+                over   = true;
+                lowest = std::min(lowest, p.z());
+            }
+            crossings += over;
+        }
+        at = to;
+    }
+    // The way to the third box does lead over the tall one.
+    REQUIRE(crossings >= 1);
+    CHECK(lowest >= top - 0.001);
+}
+
 // ---- The skirt round the plate ----
 
 // The first object's filament order was made again from its last filament, though the start G-code had loaded its first.

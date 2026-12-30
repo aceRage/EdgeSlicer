@@ -6143,6 +6143,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                     // copy brings the head down once it is over that copy.
                     file.write(m_writer.travel_to_z(std::max(double(m_max_layer_z) + m_config.z_offset.value,
                                                              m_writer.get_position().z())));
+                    // Without a Z hop that travel would go to the layer height of the copy just finished: down, across
+                    // any taller copy printed before it. Travel at the height reached.
+                    if (!m_writer.has_pending_lift())
+                        m_nominal_z = m_writer.get_position().z();
                     file.write(this->travel_to(Point(0, 0), erNone, "move to origin position for next object"));
                     if (object_tower != nullptr && wipe_tower_type2)
                         // Per-object prime towers, Type 2: that travel took the pending z-hop, so the writer counts the
