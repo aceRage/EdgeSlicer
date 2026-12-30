@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -6274,6 +6274,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13616,6 +13620,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Zarovnat podle osy Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Otočí dlouhé objekty tak, aby jejich delší strana ležela podél osy Y, pokud "
+"se tak vejdou. Dokud to sami nenastavíte, je volba zapnutá jen u tiskáren s "
+"pohyblivou podložkou (i3) při tisku po vrstvách, a i tam otočí objekt jen "
+"tehdy, když se tím lépe využije místo."
 
 msgid "X-Ray"
 msgstr "Rentgen"
@@ -21792,14 +21806,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool Podložka"
 
+msgid "Smooth Cool Plate"
+msgstr "Hladká Cool Podložka"
+
 msgid "Textured Cool Plate"
 msgstr "Texturovaná Cool Podložka"
 
 msgid "Engineering Plate"
 msgstr "Engineering Podložka"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Smooth PEI Podložka / High Temp Podložka"
+msgid "Smooth PEI Plate"
+msgstr "Hladká podložka PEI"
+
+msgid "Smooth High Temp Plate"
+msgstr "Hladká High Temp Podložka"
 
 msgid "Textured PEI Plate"
 msgstr "Textured PEI Podložka"
@@ -22008,9 +22028,6 @@ msgstr "Nepoužito"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Přídavný ventilátor chlazení (pravý)"
-
-msgid "Smooth PEI Plate"
-msgstr "Hladká podložka PEI"
 
 #, c-format
 msgid "Tool %d"
@@ -26198,12 +26215,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Typy podložek podporované tiskárnou"
-
-msgid "Smooth Cool Plate"
-msgstr "Hladká Cool Podložka"
-
-msgid "Smooth High Temp Plate"
-msgstr "Hladká High Temp Podložka"
 
 msgid "Default bed type"
 msgstr "Výchozí typ podložky"
@@ -39356,10 +39367,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Je-li zapnuto, uspořádání otočí každý dlouhý objekt tak, aby jeho delší "
+"strana ležela podél osy Y, pokud se tak vejde. Není-li volba zadána, "
+"tiskárny i3 při tisku po vrstvách otočí objekt jen tehdy, když se tím lépe "
+"využije místo, a jinak se nic neotáčí, stejně jako v grafickém rozhraní. S "
+"volbou --allow-rotations nemá žádný účinek."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -44231,6 +44248,11 @@ msgstr "Připojení k ElegooLink funguje správně."
 msgid "Could not connect to ElegooLink"
 msgstr "Nepodařilo se připojit k ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nepodařilo se vypočítat kontrolní součet nahrávaného souboru."
 
@@ -46749,6 +46771,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"jeho zakřivená horní plocha leží tak blízko tiskové podložky, že se nad "
+"první vrstvu (Z %1% mm) žádná zakřivená vrstva nevejde."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -46837,21 +46867,6 @@ msgstr "zakřivený pohyb by dosáhl Z %1% mm, pod první vrstvu (Z %2% mm)."
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"jeho zakřivená horní plocha leží tak blízko tiskové podložky, že se nad "
-"první vrstvu (Z %1% mm) žádná zakřivená vrstva nevejde."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Částečně zakřiveno: zakřivený povrch sahá příliš blízko k tiskové podložce "
-"pro zakřivené vrstvy, které musí zůstat nad první vrstvou."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -46878,6 +46893,13 @@ msgstr ""
 "Částečně zakřiveno: pod Z %1% mm stojí části objektu vedle zakřiveného "
 "povrchu tam, kudy by procházela tisková hlava, takže zakřivené vrstvy "
 "začínají nad nimi."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Částečně zakřiveno: zakřivený povrch sahá příliš blízko k tiskové podložce "
+"pro zakřivené vrstvy, které musí zůstat nad první vrstvou."
 
 #, boost-format
 msgid ""
@@ -60151,6 +60173,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "objekt nemá žádnou vnější stěnu k zapečení - nejprve slicujte podložku"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Tryska %1% nemůže tisknout filament %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": není průměr trysky v mm"
 
@@ -60229,10 +60255,6 @@ msgstr ""
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% má nastaveno tisknout na %2%, ale tento stojan má trysky %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Tryska %1% nemůže tisknout filament %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -61146,6 +61168,28 @@ msgstr ""
 #~ "Rozvržení, kde by to znamenalo kolizi s již vytištěným objektem, jsou "
 #~ "odmítnuta. Nemá účinek při plynulém časosběru, který potřebuje věž v "
 #~ "každé vrstvě."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "zakřivený pohyb by dostal neplatnou výšku (přepsání pro vývojáře to "
+#~ "nemohou změnit)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "zakřivený pohyb by dosáhl Z %1% mm, pod první vrstvu (Z %2% mm) (přepsání "
+#~ "pro vývojáře to nemohou změnit)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "vytištěno plně: %1% (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Smooth PEI Podložka / High Temp Podložka"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

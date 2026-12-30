@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -5409,6 +5409,10 @@ msgid ""
 msgstr ""
 
 msgid "WebView2 Runtime"
+msgstr ""
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
 msgstr ""
 
 msgid ""
@@ -12082,6 +12086,12 @@ msgid ""
 msgstr ""
 
 msgid "Align to Y axis"
+msgstr ""
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
 msgstr ""
 
 msgid "X-Ray"
@@ -19204,13 +19214,19 @@ msgstr ""
 msgid "Cool Plate"
 msgstr ""
 
+msgid "Smooth Cool Plate"
+msgstr ""
+
 msgid "Textured Cool Plate"
 msgstr ""
 
 msgid "Engineering Plate"
 msgstr ""
 
-msgid "Smooth PEI Plate / High Temp Plate"
+msgid "Smooth PEI Plate"
+msgstr ""
+
+msgid "Smooth High Temp Plate"
 msgstr ""
 
 msgid "Textured PEI Plate"
@@ -19403,9 +19419,6 @@ msgid "Not used"
 msgstr ""
 
 msgid "Auxiliary part cooling fan (right)"
-msgstr ""
-
-msgid "Smooth PEI Plate"
 msgstr ""
 
 #, c-format
@@ -22921,12 +22934,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Plate types supported by the printer"
-
-msgid "Smooth Cool Plate"
-msgstr ""
-
-msgid "Smooth High Temp Plate"
-msgstr ""
 
 msgid "Default bed type"
 msgstr ""
@@ -32930,9 +32937,10 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
 
 msgid "Avoid extrusion calibrate region when arranging"
@@ -37096,6 +37104,11 @@ msgstr ""
 msgid "Could not connect to ElegooLink"
 msgstr ""
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr ""
 
@@ -39159,6 +39172,12 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -39227,17 +39246,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -39254,6 +39262,11 @@ msgid ""
 "Partly curved: below Z %1% mm, parts of the object next to the curved "
 "surface stand where the print head would pass, so the curved layers start "
 "above them."
+msgstr ""
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
 msgstr ""
 
 #, boost-format
@@ -50860,6 +50873,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr ""
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr ""
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr ""
 
@@ -50919,10 +50936,6 @@ msgstr ""
 
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
-msgstr ""
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
 msgstr ""
 
 #, boost-format
