@@ -2874,7 +2874,8 @@ static Polygon estimated_compacted_wipe_tower_footprint(const Print &print)
 StringObjectException Print::compacted_wipe_tower_clearance_valid(const Print &print, Polygons *polygons, std::vector<std::pair<Polygon, float>> *height_polygons)
 {
     const PrintConfig &config = print.config();
-    if (! wipe_tower_sparse_layers_skipped(config) || config.print_sequence != PrintSequence::ByLayer || ! print.has_wipe_tower())
+    // Printed by object too: the one copy of such a plate prints beside the same tower, layer by layer.
+    if (! wipe_tower_sparse_layers_skipped(config) || ! print.has_wipe_tower())
         return {};
 
     const CompactedTowerZone zone = compacted_wipe_tower_zone(config, estimated_compacted_wipe_tower_footprint(print));
@@ -2950,7 +2951,8 @@ void Print::validate_compacted_wipe_tower_clearance() const
     // Nothing to check when the tower is not compacted: it then follows the object as usual and the
     // regular by-layer clearance check already covers it. Asking wipe_tower_sparse_layers_skipped()
     // rather than the raw option keeps this from rejecting plates whose tower is in fact full height.
-    if (! wipe_tower_sparse_layers_skipped(m_config) || m_config.print_sequence != PrintSequence::ByLayer)
+    // The towers of "Prime tower per object" are never compacted.
+    if (! wipe_tower_sparse_layers_skipped(m_config))
         return;
 
     const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes = m_wipe_tower_data.tool_changes;
@@ -4204,6 +4206,12 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // A single object printed by object can still build a tower: test it against the object (warning only).
         if (StringObjectException tower_warning = by_object_tower_clearance_warning(*this); !tower_warning.string.empty())
             add_warning(tower_warning);
+        // Compacted by "No sparse layers", the head comes down to that tower beside the object, as by layer.
+        ret = compacted_wipe_tower_clearance_valid(*this, collison_polygons, height_polygons);
+        if (!ret.string.empty()) {
+            ret.type = STRING_EXCEPT_OBJECT_COLLISION_IN_SEQ_PRINT;
+            return ret;
+        }
         // Per-object prime towers: the copies that print without the tower the setting asks for (cap, no room, a
         // feature that does not combine with them, a printer without per-object towers yet). Warnings only; the same
         // notices are raised again when the towers are made (psWipeTower), for the preview and the CLI.
@@ -10028,6 +10036,16 @@ void Print::make_object_wipe_towers()
             m_object_wipe_towers.push_back(std::move(tower));
         }
 
+        // Said only where the option would have left layers out.
+        if (wipe_tower_sparse_layers_skipped(m_config) &&
+            std::any_of(m_object_wipe_towers.begin(), m_object_wipe_towers.end(), [](const std::unique_ptr<ObjectWipeTower> &tower) {
+                const auto &layers = tower->data->tool_changes;
+                return std::any_of(layers.begin(), layers.end(), wipe_tower_layer_is_sparse);
+            }))
+            // TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+            notices.push_back(L("\"No sparse layers\" is not used with \"Prime tower per object\": the towers print on every layer. "
+                                "The toolhead would hit the object beside a lower tower."));
+
         // The plate statistics: the towers' used filament and tool changes summed.
         if (!m_object_wipe_towers.empty()) {
             m_object_tower_statistics.used_filament.assign(m_config.filament_diameter.size(), 0.f);
@@ -10553,6 +10571,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // the way the export's GCodeProcessor reads it (";TYPE:" rather than "; FEATURE: "), or the
         // preview and the statistics lose the tower. Bambu Lab printers keep the Bambu tags.
         wipe_tower.set_bbl_gcode_tags(is_BBL_printer());
+        if (!plate_tower)
+            wipe_tower.set_object_tower(m_config);
         // Edge (consistent layer time PR 4): the time tower, its loops ending at the part's outer-wall flow rate.
         if (this->consistent_layer_time_tower())
             wipe_tower.set_time_tower(m_config.consistent_layer_time_tower_loops.value, this->consistent_layer_time_conditioning());
@@ -10970,6 +10990,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // Initialize the wipe tower.
         WipeTower2 wipe_tower(m_config, m_default_region_config, pos, m_origin, wipe_volumes,
                               plate_tower ? data.tool_ordering.first_extruder() : copy_start_extruder);
+        if (!plate_tower)
+            wipe_tower.set_object_tower(m_config);
         // Edge (consistent layer time PR 5): the single-filament time tower on WipeTower2. Every object layer has a tower
         // layer (ToolOrdering sets has_wipe_tower on every layer, as for smooth timelapse), none with a tool change.
         const bool time_tower = plate_tower && this->consistent_layer_time_tower();

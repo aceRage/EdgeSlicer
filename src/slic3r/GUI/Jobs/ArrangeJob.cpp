@@ -988,7 +988,6 @@ arrangement::ArrangeParams init_arrange_params(Plater *p)
     params.avoid_extrusion_cali_region         = settings.avoid_extrusion_cali_region;
     params.is_seq_print                        = settings.is_seq_print;
     params.min_obj_distance                    = scaled(settings.distance);
-    params.align_to_y_axis                     = settings.align_to_y_axis;
 
     int state = p->get_prepare_state();
     if (state == Job::JobPrepareState::PREPARE_STATE_MENU) {
@@ -1000,6 +999,9 @@ arrangement::ArrangeParams init_arrange_params(Plater *p)
         if (!plate_same_as_global)
             params.min_obj_distance = 0;
     }
+
+    // After the plate's own sequence is known: a plate printed by object by itself is not aligned as one printed by layer.
+    params.align_to_y_axis = p->canvas3D()->align_to_y_axis(params.is_seq_print, params.allow_rotations);
 
     if (params.is_seq_print) {
         params.bed_shrink_x = BED_SHRINK_SEQ_PRINT;

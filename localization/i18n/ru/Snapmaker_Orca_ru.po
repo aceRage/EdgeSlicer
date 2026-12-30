@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 11:58-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -6392,6 +6392,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13837,6 +13841,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Выравнивать по оси Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Поворачивать длинные модели так, чтобы их длинная сторона шла вдоль оси Y, "
+"если они так помещаются. Пока вы не измените этот параметр, он включён "
+"только для принтеров с подвижным столом (i3) при послойной печати и "
+"поворачивает модель лишь тогда, когда это улучшает размещение."
 
 msgid "X-Ray"
 msgstr "Рентген"
@@ -22122,14 +22136,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Не нагреваемая пластина"
 
+msgid "Smooth Cool Plate"
+msgstr "Не нагреваемая гладкая пластина Bambu"
+
 msgid "Textured Cool Plate"
 msgstr "Не нагреваемая текстур. пластина Bambu"
 
 msgid "Engineering Plate"
 msgstr "Инженерная пластина"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Гладкая PEI/высокотемп. пластина"
+msgid "Smooth PEI Plate"
+msgstr "Гладкая PEI пластина"
+
+msgid "Smooth High Temp Plate"
+msgstr "Высокотемп. гладкая пластина"
 
 msgid "Textured PEI Plate"
 msgstr "Текстурированная PEI пластина"
@@ -22342,9 +22362,6 @@ msgstr "Не используется"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Вспомогательный вентилятор модели (правый)"
-
-msgid "Smooth PEI Plate"
-msgstr "Гладкая PEI пластина"
 
 #, c-format
 msgid "Tool %d"
@@ -26301,6 +26318,15 @@ msgstr ""
 "%1% печатается без черновой башни: башня получилась больше запланированной и "
 "оказалась бы слишком близко к другим моделям."
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"«Без разреженных слоёв» не применяется вместе с «Черновая башня для каждой "
+"модели»: башни печатаются на каждом слое. При более низкой башне печатающая "
+"голова задела бы модель рядом с ней."
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -26646,12 +26672,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Типы столов, поддерживаемые принтером."
-
-msgid "Smooth Cool Plate"
-msgstr "Не нагреваемая гладкая пластина Bambu"
-
-msgid "Smooth High Temp Plate"
-msgstr "Высокотемп. гладкая пластина"
 
 msgid "Default bed type"
 msgstr "Тип стола по умолчанию"
@@ -35986,14 +36006,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Если включено, черновая башня не печатается на слоях без смены инструмента. "
 "На слоях со сменой инструмента экструдер опускается вниз, чтобы напечатать "
 "черновую башню, поэтому башня оказывается ниже модели и печатающей голове "
 "приходится тянуться к ней вниз. Компоновки, при которых это привело бы к "
 "столкновению с уже напечатанной моделью, отклоняются. Не действует при "
-"плавном таймлапсе, которому нужна башня на каждом слое."
+"плавном таймлапсе, которому нужна башня на каждом слое. «Черновая башня для "
+"каждой модели» её тоже не использует."
 
 msgid "Combine sparse layers"
 msgstr "Объединять разреженные слои"
@@ -40332,10 +40354,17 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Если включено, при расстановке каждая длинная модель поворачивается так, "
+"чтобы её длинная сторона шла вдоль оси Y, если она так помещается. Если "
+"параметр не указан, на принтерах i3 при послойной печати модель "
+"поворачивается лишь тогда, когда это улучшает размещение, а в остальных "
+"случаях ничего не поворачивается, как и в графическом интерфейсе. Не "
+"действует вместе с --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Избегать зону калибровки экструзии при выполнении расстановки."
@@ -45303,6 +45332,11 @@ msgstr "Подключение к ElegooLink успешно установлен
 msgid "Could not connect to ElegooLink"
 msgstr "Не удалось подключиться к ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Не удалось вычислить контрольную сумму отправляемого файла."
 
@@ -47868,6 +47902,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"её изогнутая верхняя поверхность лежит так близко к печатному столу, что над "
+"первым слоем (Z %1% мм) не помещается ни один изогнутый слой."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47948,20 +47990,12 @@ msgstr "не удалось построить заполнение изогну
 msgid "no curved path could be built on its top surface."
 msgstr "на её верхней поверхности не удалось построить изогнутую траекторию."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"изогнутый ход получил бы недопустимую высоту (переопределения разработчика "
-"это не меняют)."
+msgid "a curved move would get an invalid height."
+msgstr "изогнутый ход получил бы недопустимую высоту."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"изогнутый ход опустился бы до Z %1% мм, ниже первого слоя (Z %2% мм) "
-"(переопределения разработчика это не меняют)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "изогнутый ход опустился бы до Z %1% мм, ниже первого слоя (Z %2% мм)."
 
 #, boost-format
 msgid ""
@@ -47991,6 +48025,14 @@ msgstr ""
 "Изогнуто частично: ниже Z %1% мм части модели рядом с изогнутой поверхностью "
 "стоят там, где прошла бы печатающая голова, поэтому изогнутые слои "
 "начинаются выше них."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Изогнуто частично: изогнутая поверхность опускается слишком близко к "
+"печатному столу для изогнутых слоёв, которые должны оставаться выше первого "
+"слоя."
 
 #, boost-format
 msgid ""
@@ -48162,10 +48204,10 @@ msgstr "не на горизонтальной верхней грани: %1%"
 msgid "%1% in a pocket"
 msgstr "в углублении: %1%"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "напечатано сплошным: %1% (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "закрыто сверху: %1% (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -48177,7 +48219,7 @@ msgstr "слишком мало: %1%"
 msgid "%1% in other solid layers"
 msgstr "в других сплошных слоях: %1%"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Без верхних слоёв: %1%."
@@ -61416,6 +61458,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "у модели нет внешнего периметра для запекания — сначала нарежьте стол"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Сопло %1% не может печатать пруток %2% (%3% мм %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "«%1%»: не диаметр сопла в мм"
 
@@ -61493,10 +61539,6 @@ msgstr ""
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "Прутку %1% задана печать на %2%, но сопел в этой стойке: %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Сопло %1% не может печатать пруток %2% (%3% мм %4%)."
 
 #, boost-format
 msgid ""
@@ -62398,6 +62440,43 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Если включено, черновая башня не печатается на слоях без смены "
+#~ "инструмента. На слоях со сменой инструмента экструдер опускается вниз, "
+#~ "чтобы напечатать черновую башню, поэтому башня оказывается ниже модели и "
+#~ "печатающей голове приходится тянуться к ней вниз. Компоновки, при которых "
+#~ "это привело бы к столкновению с уже напечатанной моделью, отклоняются. Не "
+#~ "действует при плавном таймлапсе, которому нужна башня на каждом слое."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "изогнутый ход получил бы недопустимую высоту (переопределения "
+#~ "разработчика это не меняют)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "изогнутый ход опустился бы до Z %1% мм, ниже первого слоя (Z %2% мм) "
+#~ "(переопределения разработчика это не меняют)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "напечатано сплошным: %1% (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Гладкая PEI/высокотемп. пластина"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

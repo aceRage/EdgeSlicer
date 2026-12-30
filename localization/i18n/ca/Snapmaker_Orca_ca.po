@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2026-12-30 11:58-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6434,6 +6434,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13904,6 +13908,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Alinear a l'eix Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Gira els objectes llargs perquè el costat llarg quedi al llarg de l'eix Y, "
+"si hi caben així. Mentre no ho canvieu, només està activat a les impressores "
+"amb llit mòbil (i3) que imprimeixen per capa, i llavors només gira un "
+"objecte si així s'aprofita millor l'espai."
 
 msgid "X-Ray"
 msgstr "Raigs X"
@@ -22244,14 +22258,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Base Freda"
 
+msgid "Smooth Cool Plate"
+msgstr "Placa Freda Llisa"
+
 msgid "Textured Cool Plate"
 msgstr "Placa Freda Texturitzada"
 
 msgid "Engineering Plate"
 msgstr "Base d'Enginyeria"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Base PEI Llisa / Base d'Alta Temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI llisa"
+
+msgid "Smooth High Temp Plate"
+msgstr "Placa Llisa d'Alta Temperatura"
 
 msgid "Textured PEI Plate"
 msgstr "Base PEI amb Textura"
@@ -22466,9 +22486,6 @@ msgstr "No utilitzat"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilador auxiliar de refrigeració de peces (dret)"
-
-msgid "Smooth PEI Plate"
-msgstr "Placa PEI llisa"
 
 #, c-format
 msgid "Tool %d"
@@ -26457,6 +26474,15 @@ msgstr ""
 "%1% s'imprimeix sense torre de purga: la torre ha quedat més gran del "
 "previst i quedaria massa a prop d'altres objectes."
 
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"Sense capes poc denses\" no s'aplica amb \"Torre de purga per objecte\": "
+"les torres s'imprimeixen a cada capa. El capçal xocaria amb l'objecte del "
+"costat d'una torre més baixa."
+
 #, boost-format
 msgid ""
 "No nozzle got the thicker first slab the plate check expected, so the prime "
@@ -26809,12 +26835,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipus de llit suportats per la impressora"
-
-msgid "Smooth Cool Plate"
-msgstr "Placa Freda Llisa"
-
-msgid "Smooth High Temp Plate"
-msgstr "Placa Llisa d'Alta Temperatura"
 
 msgid "Default bed type"
 msgstr "Tipus de llit predeterminat"
@@ -36207,14 +36227,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Si s'activa, la torre de purga no s'imprimirà a les capes sense canvis "
 "d'eina. A les capes amb un canvi d'eina, l'extrusor baixarà per imprimir la "
 "torre de purga, de manera que la torre queda per sota del model i el capçal "
 "ha de baixar fins a ella. Es rebutgen les disposicions en què això xocaria "
 "amb un objecte ja imprès. No té cap efecte amb el timelapse suau, que "
-"necessita una torre a cada capa."
+"necessita una torre a cada capa. \"Torre de purga per objecte\" tampoc no "
+"l'utilitza."
 
 msgid "Combine sparse layers"
 msgstr "Combinar capes poc denses"
@@ -40568,10 +40590,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Si està activat, l'arranjament gira cada objecte llarg perquè el costat "
+"llarg quedi al llarg de l'eix Y, si hi cap així. Si no s'indica, les "
+"impressores i3 que imprimeixen per capa només giren un objecte si així "
+"s'aprofita millor l'espai, i en la resta de casos no es gira res, com a la "
+"interfície gràfica. No té efecte amb --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Evitar la regió de calibratge d'extrusió en fer l'arranjament"
@@ -45639,6 +45667,11 @@ msgstr "La connexió amb ElegooLink funciona correctament."
 msgid "Could not connect to ElegooLink"
 msgstr "No s'ha pogut connectar amb ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "No s'ha pogut calcular la suma de verificació del fitxer pujat."
 
@@ -48178,6 +48211,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"la seva superfície superior corba és tan a prop del llit d'impressió que no "
+"hi cap cap capa corba per sobre de la primera capa (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48259,20 +48300,14 @@ msgstr "no s'ha pogut construir el farciment de la capa corba %1%."
 msgid "no curved path could be built on its top surface."
 msgstr "no s'ha pogut construir cap camí corb a la seva superfície superior."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"un moviment corb tindria una alçada no vàlida (les anul·lacions de "
-"desenvolupador no ho poden canviar)."
+msgid "a curved move would get an invalid height."
+msgstr "un moviment corb tindria una alçada no vàlida."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
 "un moviment corb arribaria a Z %1% mm, per sota de la primera capa (Z %2% "
-"mm) (les anul·lacions de desenvolupador no ho poden canviar)."
+"mm)."
 
 #, boost-format
 msgid ""
@@ -48301,6 +48336,14 @@ msgstr ""
 "Parcialment corb: per sota de Z %1% mm, parts de l'objecte al costat de la "
 "superfície corba són on passaria el capçal d'impressió, així que les capes "
 "corbes comencen per sobre d'elles."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Parcialment corb: la superfície corba baixa massa a prop del llit "
+"d'impressió per a les capes corbes, que han de quedar per sobre de la "
+"primera capa."
 
 #, boost-format
 msgid ""
@@ -48472,10 +48515,10 @@ msgstr "%1% que no és una cara superior horitzontal"
 msgid "%1% in a pocket"
 msgstr "%1% en una cavitat"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% en sòlid (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% amb la part superior tancada (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -48487,7 +48530,7 @@ msgstr "%1% massa petites"
 msgid "%1% in other solid layers"
 msgstr "%1% en altres capes sòlides"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Sense capes superiors: %1%."
@@ -61959,6 +62002,10 @@ msgstr ""
 "l'objecte no té cap perímetre exterior per fixar - lamineu primer la placa"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "El broquet %1% no pot imprimir el filament %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": no és un diàmetre de broquet en mm"
 
@@ -62039,10 +62086,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "El filament %1% està configurat per imprimir a %2%, però aquest rack té %3% "
 "broquets."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "El broquet %1% no pot imprimir el filament %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62966,6 +63009,43 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Si s'activa, la torre de purga no s'imprimirà a les capes sense canvis "
+#~ "d'eina. A les capes amb un canvi d'eina, l'extrusor baixarà per imprimir "
+#~ "la torre de purga, de manera que la torre queda per sota del model i el "
+#~ "capçal ha de baixar fins a ella. Es rebutgen les disposicions en què això "
+#~ "xocaria amb un objecte ja imprès. No té cap efecte amb el timelapse suau, "
+#~ "que necessita una torre a cada capa."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "un moviment corb tindria una alçada no vàlida (les anul·lacions de "
+#~ "desenvolupador no ho poden canviar)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "un moviment corb arribaria a Z %1% mm, per sota de la primera capa (Z %2% "
+#~ "mm) (les anul·lacions de desenvolupador no ho poden canviar)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% en sòlid (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Base PEI Llisa / Base d'Alta Temperatura"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

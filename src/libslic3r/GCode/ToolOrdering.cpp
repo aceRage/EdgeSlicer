@@ -1744,11 +1744,19 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // and maybe other problems. We will therefore go through layer_tools and detect and fix this.
     // So, if there is a non-object layer starting with different extruder than the last one ended with (or containing more than one extruder),
     // we'll mark it with has_wipe tower.
-    for (unsigned int i=0; i+1<m_layer_tools.size(); ++i) {
-        LayerTools& lt = m_layer_tools[i];
-        LayerTools& lt_next = m_layer_tools[i+1];
-        if (lt.extruders.empty() || lt_next.extruders.empty())
-            break;
+    // Only the layers that print are walked: a layer without a tool (the support's Z gap below a part, or between two
+    // slabs of a coarser support nozzle, where nothing else prints) keeps the tool of the layer before it. Such a layer
+    // used to end this pass, so above it a layer of support alone could change tools without a tower layer. The tower was
+    // then planned from a tool that was no longer loaded, and the object above printed with the support's tool.
+    // Nor does a layer without a tool get a tower layer here: the G-code skips it, and the tower would miss that layer.
+    std::vector<size_t> printing;
+    printing.reserve(m_layer_tools.size());
+    for (size_t i = 0; i < m_layer_tools.size(); ++ i)
+        if (! m_layer_tools[i].extruders.empty())
+            printing.push_back(i);
+    for (size_t i = 0; i + 1 < printing.size(); ++ i) {
+        const LayerTools &lt      = m_layer_tools[printing[i]];
+        LayerTools       &lt_next = m_layer_tools[printing[i + 1]];
         if (!lt_next.has_wipe_tower && (lt_next.extruders.front() != lt.extruders.back() || lt_next.extruders.size() > 1))
             lt_next.has_wipe_tower = true;
         // We should also check that the next wipe tower layer is no further than max_layer_height:
@@ -1756,12 +1764,12 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         // downwards). Above it no tower layer follows, the tower plans nothing there, and a layer
         // marked anyway waits for tower work that never comes (an i3 Bambu printer then took no
         // timelapse photo on it).
-        unsigned int j = i+1;
+        size_t j = i + 1;
         double last_wipe_tower_print_z = lt_next.print_z;
-        while (++j < m_layer_tools.size()-1 && !m_layer_tools[j].has_wipe_tower && m_layer_tools[j].wipe_tower_partitions > 0)
-            if (m_layer_tools[j+1].print_z - last_wipe_tower_print_z > max_layer_height + EPSILON) {
-                m_layer_tools[j].has_wipe_tower = true;
-                last_wipe_tower_print_z = m_layer_tools[j].print_z;
+        while (++ j + 1 < printing.size() && !m_layer_tools[printing[j]].has_wipe_tower && m_layer_tools[printing[j]].wipe_tower_partitions > 0)
+            if (m_layer_tools[printing[j + 1]].print_z - last_wipe_tower_print_z > max_layer_height + EPSILON) {
+                m_layer_tools[printing[j]].has_wipe_tower = true;
+                last_wipe_tower_print_z = m_layer_tools[printing[j]].print_z;
             }
     }
 

@@ -1315,6 +1315,8 @@ std::string GCodeWriter::retract_for_toolchange(bool before_wipe, double retract
 
 std::string GCodeWriter::_retract(double length, double restart_extra, const std::string &comment, bool toolchange)
 {
+    if (m_hold_retraction)
+        return {};
     /*  If firmware retraction is enabled, we use a fake value of 1
     since we ignore the actual configured retract_length which
     might be 0, in which case the retraction logic gets skipped. */

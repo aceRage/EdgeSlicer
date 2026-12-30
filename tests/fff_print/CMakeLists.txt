@@ -58,6 +58,8 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode_file_header.cpp
 	test_tower_labels_and_order.cpp
 	test_tool_change_skip_block.cpp
+	test_tool_change_after_gap.cpp
+	test_cold_tool_extrusion.cpp
 	test_toolchange_restart_extra.cpp
 	test_small_print_options.cpp
 	test_locked_zag_width_validation.cpp
@@ -149,6 +151,7 @@ add_executable(${_TEST_NAME}_tests
 	test_organic_foot_gap.cpp
 	test_organic_group_interface.cpp
 	test_ooze_prevention_bambu.cpp
+	test_lulzbot_mini1_end_gcode.cpp
 	test_support_overlap_check.cpp
 	test_support_interface.cpp
 	test_support_patterns.cpp

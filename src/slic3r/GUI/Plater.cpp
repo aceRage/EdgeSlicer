@@ -5086,16 +5086,6 @@ void Sidebar::update_presets(Preset::Type preset_type)
             printer_tab->on_preset_loaded();
         }
 
-        Preset& printer_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
-        GLCanvas3D* canvas = wxGetApp().plater()->get_current_canvas3D();
-        if (canvas) {
-            if (auto printer_structure_opt = printer_preset.config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                canvas->get_arrange_settings().align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-            }
-            else
-                canvas->get_arrange_settings().align_to_y_axis = false;
-        }
-
         break;
     }
 
@@ -5485,10 +5475,12 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
         return;
     const int    slot   = bundle->filament_rack_slot_choice(filament);
     const double pinned = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
-    const auto   add    = [menu](const wxString &label, bool checked, std::function<void()> action) {
+    // `fits`: a size or slot whose nozzle does not take the filament's thickness (2.85 mm: only a TPU285 nozzle) is greyed.
+    const auto   add    = [menu](const wxString &label, bool checked, std::function<void()> action, bool fits = true) {
         const int id = wxWindow::NewControlId();
         menu->AppendCheckItem(id, label);
         menu->Check(id, checked);
+        menu->Enable(id, fits);
         menu->Bind(wxEVT_MENU, [action](wxCommandEvent &) { wxGetApp().CallAfter(action); }, id);
     };
     add(_L("Auto"), slot <= 0 && !(pinned > 0.), [this, filament]() {
@@ -5496,20 +5488,21 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
         set_filament_rack_slot(filament, 0);
         update_filament_tool_buttons();
     });
-    const std::vector<double> sizes = filament_rack_pin_choices(bundle->full_config(), unsigned(filament + 1));
+    const DynamicPrintConfig       full  = bundle->full_config();
+    const std::vector<RackNozzle> &rack  = racks.front();
+    const std::vector<double>      sizes = filament_rack_pin_choices(full, unsigned(filament + 1));
     for (double d : sizes)
         add(from_u8(format_nozzle_diameter_word(d)) + " mm", slot <= 0 && same_nozzle_diameter(pinned, d), [this, filament, d]() {
             set_filament_rack_pin(filament, d); // the size (clears a slot pin)
             update_filament_tool_buttons();
-        });
-    const std::vector<RackNozzle> &rack = racks.front();
+        }, rack_size_fits_filament(full, rack, d, unsigned(filament + 1)));
     for (size_t k = 1; k <= rack.size(); ++k) {
         const wxString label = wxString::Format(_L("Slot %d"), int(k)) + "  " + from_u8(format_nozzle_diameter_word(rack[k - 1].diameter)) +
                                " mm  " + from_u8(nozzle_flow_short(rack[k - 1].volume_type));
         add(label, slot == int(k), [this, filament, k]() {
             set_filament_rack_slot(filament, int(k));
             update_filament_tool_buttons();
-        });
+        }, nozzle_type_fits_filament(full, rack[k - 1].volume_type, unsigned(filament + 1)));
     }
 }
 
@@ -24768,6 +24761,7 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
         _obj->config.set_key_value("detect_thin_wall", new ConfigOptionBool(true));
         _obj->config.set_key_value("filter_out_gap_fill", new ConfigOptionFloat(0));
         _obj->config.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+        _obj->config.set_key_value("fill_multiline", new ConfigOptionInt(1));
         _obj->config.set_key_value("top_surface_line_width", new ConfigOptionFloatOrPercent(nozzle_diameter * 1.2f, false));
         _obj->config.set_key_value("internal_solid_infill_line_width", new ConfigOptionFloatOrPercent(nozzle_diameter * 1.2f, false));
         _obj->config.set_key_value("top_surface_pattern", new ConfigOptionEnum<InfillPattern>(ipArchimedeanChords));

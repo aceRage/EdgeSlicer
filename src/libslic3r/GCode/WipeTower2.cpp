@@ -1542,6 +1542,12 @@ WipeTower2::WipeTower2(const PrintConfig&                     config,
                  plate_origin, wiping_matrix, initial_tool)
 {}
 
+void WipeTower2::set_object_tower(const PrintConfig &config)
+{
+    m_sparse_layers_skipped  = wipe_tower_sparse_layers_skipped(config, true);
+    m_sparse_layers_combined = wipe_tower_sparse_layers_combined(config, true);
+}
+
 WipeTower2::WipeTower2(const PrintConfig&                     config,
                        const PrintRegionConfig&               default_region_config,
                        const Vec2d                           &wipe_tower_pos,
@@ -2028,7 +2034,7 @@ bool WipeTower2::tool_used_after_active_change(size_t tool) const
 int WipeTower2::tower_precool_target(const PrintConfig& config, size_t filament)
 {
     // Ooze prevention is never on with SEMM (GCode::init_ooze_prevention()); OozePrevention::pre_toolchange() writes no
-    // standby line with idle_temperature and standby_temperature_delta both 0, and nothing would heat the tool back.
+    // standby line with idle_temperature and standby_temperature_delta both 0, so there is nothing to pre-cool towards.
     if (!config.enable_pre_heating.value || !config.ooze_prevention.value || config.single_extruder_multi_material.value ||
         !tower_precool_printer(config, false))
         return 0;
