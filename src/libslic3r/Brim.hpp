@@ -13,6 +13,7 @@ namespace Slic3r {
 class Print;
 class PrintObject;
 class ExtrusionEntityCollection;
+class Flow;
 class PrintTryCancel;
 
 // Produce brim lines around those objects, that have the brim enabled.
