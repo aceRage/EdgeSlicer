@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-29 22:30-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -26267,6 +26267,14 @@ msgid ""
 msgstr ""
 "%1% é impresso sem torre de preparo: a torre ficou maior que o planejado e "
 "ficaria perto demais de outros objetos."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% é impresso sem torre de preparo: há suportes ou uma jangada no lugar "
+"dela. Arraste a torre para mais longe do objeto."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

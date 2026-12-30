@@ -9628,6 +9628,43 @@ static bool object_tower_units_collide(const Polygon &a, const Polygon &b, float
     return !intersection(ga, gb).empty();
 }
 
+// Whether supports or a raft, as sliced, are printed where a prime tower stands. outline: the tower's first layer, brim
+// included, in bed coordinates (plate origin added, scaled).
+static bool support_in_object_tower(const PrintObjectPtrs &objects, const Polygon &outline, double brim_width)
+{
+    const float    half_line = float(scale_(0.2));
+    const Polygons foot      = offset(outline, half_line);
+    // Above the first layer the tower has no brim.
+    const Polygons body      = offset(outline, half_line - float(scale_(std::max(0., brim_width))));
+    for (const PrintObject *object : objects)
+        for (const SupportLayer *layer : object->support_layers()) {
+            const Polygons &tower = layer->print_z - layer->height < EPSILON ? foot : body;
+            if (tower.empty())
+                continue;
+            Points points;
+            layer->support_fills.collect_points(points);
+            for (const auto &[extruder, fills] : layer->interface_by_extruder)
+                fills.collect_points(points);
+            const BoundingBox reach(points);
+            Polylines         lines;
+            for (const PrintInstance &instance : object->instances()) {
+                Polygons local = tower;
+                for (Polygon &polygon : local)
+                    polygon.translate(-instance.shift);
+                if (!reach.defined || !reach.overlap(get_extents(local)))
+                    continue;
+                if (lines.empty()) {
+                    layer->support_fills.collect_polylines(lines);
+                    for (const auto &[extruder, fills] : layer->interface_by_extruder)
+                        fills.collect_polylines(lines);
+                }
+                if (!intersection_pl(lines, local).empty())
+                    return true;
+            }
+        }
+    return false;
+}
+
 ObjectTowerPlan Print::plan_object_towers() const
 {
     ObjectTowerPlan plan;
@@ -9685,11 +9722,17 @@ ObjectTowerPlan Print::plan_object_towers() const
     const ExtruderAreas areas = translate_extruder_areas(this->get_extruder_areas(), Vec2d(origin3.x(), origin3.y()));
     const float   unit_distance = object_tower_unit_distance(*this);
     // Room between a tower and its own copy: the side scrape's reach and a little air, as the plate tower keeps by layer.
-    // The copy's own brim and per-object skirt stand between the two as well.
+    // The copy's own brim, or its supports or raft, and per-object skirt stand between the two as well.
     const double  skirt_gap = double(std::get<0>(this->object_skirt_offset()));
+    auto foot_of = [](const PrintObject &object) {
+        const PrintObjectConfig &config = object.config();
+        const double brim = config.brim_type.value != btNoBrim ? std::max(0., config.brim_width.value) : 0.;
+        return std::max(brim, object_support_reach(object.has_support(), object.has_raft(),
+                                                   is_tree(config.support_type.value) ? 0. : config.support_expansion.value,
+                                                   config.raft_expansion.value, config.raft_first_layer_expansion.value));
+    };
     auto own_gap_of = [&](const PrintObject &object) -> coord_t {
-        const double brim = object.config().brim_type.value != btNoBrim ? std::max(0., object.config().brim_width.value) : 0.;
-        return scale_(std::max(3., prime_tower_side_scrape_margin(m_config) + 2.) + brim + skirt_gap);
+        return scale_(std::max(3., prime_tower_side_scrape_margin(m_config) + 2.) + foot_of(object) + skirt_gap);
     };
     const coord_t step      = scale_(5.);
     // The rod rule (see clear_at): whether a copy reaches above the rod, and whether `tall` (a copy, with its placed
@@ -9935,6 +9978,7 @@ void Print::make_object_wipe_towers()
             if (tower->data->tool_changes.empty())
                 continue;
             // The tower generated larger than the estimate it was placed with: test it once more, as generated.
+            Polygon standing = placement->outline;
             if (tower->data->wipe_tower_mesh_data.has_value() && !tower->data->wipe_tower_mesh_data->bottom.empty()) {
                 Polygon generated = tower->data->wipe_tower_mesh_data->bottom;
                 generated.rotate(Geometry::deg2rad(m_config.wipe_tower_rotation_angle.value));
@@ -9953,6 +9997,14 @@ void Print::make_object_wipe_towers()
                         continue;
                     }
                 }
+                standing = std::move(generated);
+            }
+            // The place was chosen before the supports were known, from how far the settings let them reach. It stays: the
+            // print order was checked with it.
+            if (support_in_object_tower(m_objects, standing, tower->data->brim_width)) {
+                notices.push_back((boost::format(L("%1% prints without a prime tower: supports or a raft stand in its place. "
+                                                   "Drag the tower farther away from the object.")) % name).str());
+                continue;
             }
             m_object_wipe_towers.push_back(std::move(tower));
         }

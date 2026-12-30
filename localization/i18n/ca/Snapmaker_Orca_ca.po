@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-29 22:30-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -26424,6 +26424,14 @@ msgid ""
 msgstr ""
 "%1% s'imprimeix sense torre de purga: la torre ha quedat més gran del "
 "previst i quedaria massa a prop d'altres objectes."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% s'imprimeix sense torre de purga: hi ha suports o un rai al seu lloc. "
+"Arrossegueu la torre més lluny de l'objecte."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

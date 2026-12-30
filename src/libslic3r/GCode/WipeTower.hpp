@@ -1287,6 +1287,9 @@ private:
 // Bambu Studio 2.9.1: how far the side scrape takes the nozzle outside the tower wall (wall gap + scrape length),
 // 0 with the scrape off. The tower collision checks grow the tower by it.
 double prime_tower_side_scrape_margin(const PrintConfig &config);
+// How far (mm) an object's supports and raft reach past its outline on the bed, from the settings alone: what a prime tower
+// beside it keeps clear of before anything is sliced. support_expansion: of normal supports, 0 for tree supports.
+double object_support_reach(bool supports, bool raft, double support_expansion, double raft_expansion, double first_layer_expansion);
 
 // Bambu Studio 2.9.1 apply_wipe_tower_tail_slowdown(): the last tail_volume mm3 (<= 0: all) of a tower visit's G-code at
 // speed_factor of its feedrate, splitting the move the tail starts in. Exposed for the tests.

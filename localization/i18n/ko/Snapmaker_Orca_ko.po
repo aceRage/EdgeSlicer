@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-29 22:30-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -25267,6 +25267,14 @@ msgid ""
 msgstr ""
 "%1%은(는) 프라임 타워 없이 출력됩니다. 타워가 계획보다 커져 다른 객체에 너무 "
 "가까워집니다."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1%은(는) 프라임 타워 없이 출력됩니다: 타워 자리에 서포트 또는 라프트가 있습"
+"니다. 타워를 객체에서 더 멀리 드래그하세요."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

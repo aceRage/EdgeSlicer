@@ -1921,3 +1921,157 @@ TEST_CASE("One object printed by object is kept clear of a low prime tower", "[O
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Where a tower stands: clear of supports and raft, and room for the skirt.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// A 40 x 40 x 2 mm plate on a 10 x 10 mm foot 2 mm high, both halved in filaments 1 and 2.
+void add_table(Model &model, const std::string &name, const Vec2d &pos)
+{
+    ModelObject *object = model.add_object();
+    object->name        = name;
+    for (int filament : { 1, 2 })
+        for (const auto &[half, z] : { std::pair<double, double>(5., 0.), std::pair<double, double>(20., 2.) }) {
+            TriangleMesh box = make_cube(half, 2. * half, 2.);
+            box.translate(Vec3f(filament == 1 ? float(-half) : 0.f, float(-half), float(z)));
+            ModelVolume *volume = object->add_volume(box);
+            volume->name        = "part" + std::to_string(object->volumes.size());
+            volume->config.set("extruder", filament);
+        }
+    place(object, pos);
+}
+
+// The extruded lines of a feature by print height, bed coordinates (scaled), from Bambu and compatible tags.
+std::map<int, Polylines> lines_of(const std::string &gcode, const std::string &feature)
+{
+    std::map<int, Polylines> out;
+    std::string              type;
+    double                   x = 0., y = 0., z = 0.;
+    std::istringstream       lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
+            type = line.substr(line.find(':') + 1);
+        if (line.size() < 3 || line[0] != 'G' || line[1] < '0' || line[1] > '3' || line[2] != ' ')
+            continue;
+        line.resize(std::min(line.size(), line.find(';')));
+        std::istringstream words(line);
+        double             nx = x, ny = y, e = 0.;
+        for (std::string word; words >> word;) {
+            const double value = std::atof(word.c_str() + 1);
+            switch (word.front()) {
+            case 'X': nx = value; break;
+            case 'Y': ny = value; break;
+            case 'Z': z = value; break;
+            case 'E': e = value; break;
+            default: break;
+            }
+        }
+        if (e > 0. && (nx != x || ny != y) && type.find(feature) != std::string::npos)
+            out[int(std::lround(z * 100.))].emplace_back(Points{ Point::new_scale(x, y), Point::new_scale(nx, ny) });
+        x = nx;
+        y = ny;
+    }
+    return out;
+}
+
+// The length (mm) of support or raft printed inside a tower's outline on the same layer, over the copies' blocks.
+double support_inside_towers(const std::string &gcode)
+{
+    double length = 0.;
+    for (const std::string &block : blocks_of(gcode)) {
+        std::map<int, Polylines> support = lines_of(block, "upport");
+        for (const auto &[z, tower] : lines_of(block, "rime tower")) {
+            Points points;
+            for (const Polyline &line : tower)
+                append(points, line.points);
+            const Polygon outline = Geometry::convex_hull(points);
+            if (outline.points.size() < 3)
+                continue;
+            for (const Polyline &line : intersection_pl(support[z], outline))
+                length += unscale<double>(line.length());
+        }
+    }
+    return length;
+}
+
+bool warned(const Print &print, const std::string &text)
+{
+    for (PrintStep step : { psWipeTower, psSkirtBrim })
+        for (const PrintStateBase::Warning &w : print.step_state_with_warnings(step).warnings)
+            if (w.current && w.message.find(text) != std::string::npos)
+                return true;
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Object towers: a tower stands clear of its object's supports and raft", "[ObjectTowers]")
+{
+    using Items = std::vector<std::pair<std::string, std::string>>;
+    const std::vector<std::pair<std::string, Items>> cases = {
+        { "supports, no brim", { { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "brim_type", "no_brim" }, { "support_expansion", "4" } } },
+        { "supports, brim", { { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_expansion", "8" } } },
+        { "tree supports, no brim", { { "enable_support", "1" }, { "support_type", "tree(auto)" }, { "brim_type", "no_brim" } } },
+        { "raft, no brim", { { "raft_layers", "3" }, { "brim_type", "no_brim" }, { "raft_first_layer_expansion", "5" } } },
+    };
+    for (const Machine *m : { &X1C, &U1, &CC })
+        for (const auto &[name, items] : cases) {
+            DYNAMIC_SECTION(m->printer << ", " << name)
+            {
+                DynamicPrintConfig cfg = machine_config(*m, true);
+                for (const auto &[key, value] : items)
+                    cfg.set_deserialize_strict(key, value);
+                Print print;
+                Model model;
+                add_table(model, "table0", m->bed_center - Vec2d(58., 58.));
+                add_table(model, "table1", m->bed_center + Vec2d(58., 58.));
+                process(print, model, cfg, *m);
+                REQUIRE(print.object_wipe_towers().size() == 2);
+                const std::string gcode = Test::gcode(print);
+                CHECK_FALSE(lines_of(gcode, "upport").empty());
+                CHECK_FALSE(lines_of(gcode, "rime tower").empty());
+                CHECK(support_inside_towers(gcode) == 0.);
+            }
+        }
+}
+
+// Tree supports whose brim reaches farther than the settings tell before slicing: the tower is left out, and that is said.
+TEST_CASE("Object towers: no tower where supports turn out to stand", "[ObjectTowers]")
+{
+    DynamicPrintConfig cfg = machine_config(U1, true);
+    cfg.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "tree(auto)" }, { "support_style", "tree_slim" },
+                                 { "tree_support_auto_brim", "0" }, { "tree_support_brim_width", "20" }, { "brim_type", "no_brim" } });
+    Print print;
+    Model model;
+    add_table(model, "table0", U1.bed_center - Vec2d(58., 58.));
+    add_table(model, "table1", U1.bed_center + Vec2d(58., 58.));
+    process(print, model, cfg, U1);
+    CHECK(print.object_wipe_towers().empty());
+    CHECK(warned(print, "supports or a raft stand in its place"));
+    CHECK(support_inside_towers(Test::gcode(print)) == 0.);
+}
+
+TEST_CASE("Object towers: arrange keeps the room for supports and raft too", "[ObjectTowers]")
+{
+    Model model;
+    add_tall_cubes(model, X1C, 1);
+    ModelObject       &object = *model.objects.front();
+    DynamicPrintConfig cfg    = machine_config(X1C, true);
+    cfg.set_deserialize_strict({ { "brim_type", "no_brim" }, { "enable_support", "0" }, { "support_type", "normal(auto)" },
+                                 { "support_expansion", "4" }, { "raft_expansion", "1.5" }, { "raft_first_layer_expansion", "5" } });
+    const auto unit_length = [&object](const DynamicPrintConfig &config) {
+        ArrangePolygon ap = get_instance_arrange_poly(object.instances.front(), config);
+        REQUIRE(reserve_object_prime_tower(ap, object, config));
+        const Point size = get_extents(ap.poly.contour).size();
+        return unscale<double>(std::max(size.x(), size.y()));
+    };
+    const double plain = unit_length(cfg);
+    object.config.set_key_value("raft_layers", new ConfigOptionInt(2));
+    CHECK(unit_length(cfg) == Approx(plain + 6.5).margin(0.01));
+    object.config.erase("raft_layers");
+    object.config.set_key_value("enable_support", new ConfigOptionBool(true));
+    CHECK(unit_length(cfg) == Approx(plain + 11.).margin(0.01));
+}

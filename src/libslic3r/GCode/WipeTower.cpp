@@ -145,6 +145,16 @@ std::vector<char> combine_sparse_wipe_tower_layers(std::vector<float>       &lay
 
 static const double wipe_tower_wall_infill_overlap = 0.0;
 
+double object_support_reach(bool supports, bool raft, double support_expansion, double raft_expansion, double first_layer_expansion)
+{
+    if (!supports && !raft)
+        return 0.;
+    // The margin normal supports keep round an overhang and the grid they are laid on; tree branches lean out about as far.
+    constexpr double support_margin = 2.;
+    return std::max(0., first_layer_expansion) +
+           std::max(supports ? std::max(0., support_expansion) + support_margin : 0., raft ? std::max(0., raft_expansion) : 0.);
+}
+
 double prime_tower_side_scrape_margin(const PrintConfig &config)
 {
     // Bambu Studio 2.9.1 (WipeTower.cpp:52): the diagonal starts one scrape length outside the line that already

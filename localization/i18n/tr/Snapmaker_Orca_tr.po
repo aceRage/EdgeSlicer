@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-29 22:30-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -25938,6 +25938,14 @@ msgid ""
 msgstr ""
 "%1% prime kulesi olmadan basılıyor: kule planlanandan büyük çıktı ve diğer "
 "nesnelere fazla yakın olurdu."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% prime kulesi olmadan basılır: yerinde destekler veya bir raft var. "
+"Kuleyi nesneden daha uzağa sürükleyin."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:23-0600\n"
+"POT-Creation-Date: 2026-12-29 22:30-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -26126,6 +26126,14 @@ msgid ""
 msgstr ""
 "%1% друкується без підготовчої вежі: вежа вийшла більшою за заплановану й "
 "була б занадто близько до інших об'єктів."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% друкується без підготовчої вежі: на її місці стоять підтримки або "
+"підкладка. Перетягніть вежу далі від об'єкта."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
