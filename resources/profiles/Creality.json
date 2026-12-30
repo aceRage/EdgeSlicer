@@ -3993,22 +3993,6 @@
             "sub_path": "filament/Generic TPU 80A @Creality K3 0.8 nozzle.json"
         },
         {
-            "name": "Generic TPU 85A @Creality K3 0.4 nozzle",
-            "sub_path": "filament/Generic TPU 85A @Creality K3 0.4 nozzle.json"
-        },
-        {
-            "name": "Generic TPU 85A @Creality K3 0.6 nozzle",
-            "sub_path": "filament/Generic TPU 85A @Creality K3 0.6 nozzle.json"
-        },
-        {
-            "name": "Generic TPU 85A @Creality K3 0.8 nozzle",
-            "sub_path": "filament/Generic TPU 85A @Creality K3 0.8 nozzle.json"
-        },
-        {
-            "name": "Generic TPU 90A @Creality K3 0.4 nozzle",
-            "sub_path": "filament/Generic TPU 90A @Creality K3 0.4 nozzle.json"
-        },
-        {
             "name": "Generic TPU 90A @Creality K3 0.6 nozzle",
             "sub_path": "filament/Generic TPU 90A @Creality K3 0.6 nozzle.json"
         },
