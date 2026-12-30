@@ -26,6 +26,7 @@
 #include "Jobs/Worker.hpp"
 #include "Search.hpp"
 #include "PartPlate.hpp"
+#include "SlicedPlateCheck.hpp"
 #include "Operations/PlateProblems.hpp"
 #include "GUI_App.hpp"
 #include "Jobs/PrintJob.hpp"
@@ -1082,6 +1083,16 @@ public:
     // For an export or a send of a sliced plate: true if its G-code file is missing. The plate is then turned unsliced and
     // the Slice button enabled (PartPlate::drop_slice_without_gcode_file()).
     bool check_gcode_file_missing(int plate_index);
+    // For everything that takes a sliced plate's G-code out of the program, right before it does: applies the project to
+    // the plate (PLATE_ALL_IDX: to every plate that has something to print), marks what is outdated and says what is not
+    // ready. The plate shown stays the plate shown.
+    SlicedPlate::Check recheck_sliced_plates(int plate_index);
+    // The same for a person at the PC: false after a message that says why not.
+    bool confirm_sliced_plates_current(int plate_index, wxWindow *parent = nullptr);
+    // For a window that opened with these plates sliced and stays open: which of them lost the slice since. Only looks,
+    // applies nothing.
+    SlicedPlate::Check outdated_since_opened(int plate_index);
+    static wxString    sliced_plates_message(const SlicedPlate::Check &check);
     //BBS: select the plate by hover_id
     int select_plate_by_hover_id(int hover_id, bool right_click = false, bool isModidyPlateName = false);
     //BBS: delete the plate, index= -1 means the current plate

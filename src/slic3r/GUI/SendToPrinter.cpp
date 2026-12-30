@@ -608,6 +608,7 @@ void SendToPrinterDialog::sending_mode()
 void SendToPrinterDialog::prepare(int print_plate_idx)
 {
     m_print_plate_idx = print_plate_idx;
+    m_outdated_slice  = {};
 }
 
 void SendToPrinterDialog::update_priner_status_msg(wxString msg, bool is_warning)
@@ -680,6 +681,11 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
     Enable_Send_Button(false);
     if (m_is_in_sending_mode)
         return;
+
+    if (!m_plater->confirm_sliced_plates_current(m_print_plate_idx, this)) {
+        update_show_status(); // says it in the dialog too
+        return;
+    }
 
     int result = 0;
     if (m_printer_last_select.empty()) {
@@ -1021,6 +1027,16 @@ void SendToPrinterDialog::on_selection_changed(wxCommandEvent &event)
 
 void SendToPrinterDialog::update_show_status()
 {
+    // The slice can be taken away while the dialog is open (SelectMachineDialog::update_show_status()).
+    if (!m_is_in_sending_mode) {
+        if (m_outdated_slice.ready())
+            m_outdated_slice = m_plater->outdated_since_opened(m_print_plate_idx);
+        if (!m_outdated_slice.ready()) {
+            show_status(PrintDialogStatus::PrintStatusSliceOutdated);
+            return;
+        }
+    }
+
     NetworkAgent* agent = Slic3r::GUI::wxGetApp().getAgent();
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!agent) return;
@@ -1231,6 +1247,11 @@ void SendToPrinterDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     else if (status == PrintDialogStatus::PrintStatusNotSupportedSendToSDCard) {
         wxString msg_text = _L("The printer does not support sending to printer SD card.");
         update_print_status_msg(msg_text, true, true);
+        Enable_Send_Button(false);
+        Enable_Refresh_Button(true);
+    }
+    else if (status == PrintDialogStatus::PrintStatusSliceOutdated) {
+        update_print_status_msg(Plater::sliced_plates_message(m_outdated_slice), true, true);
         Enable_Send_Button(false);
         Enable_Refresh_Button(true);
     }
