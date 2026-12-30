@@ -43189,10 +43189,10 @@ msgstr "%1% 处不是水平顶面"
 msgid "%1% in a pocket"
 msgstr "%1% 处位于凹槽内"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% 处打印为实心（%2%）"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% 处顶部封闭（%2%）"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -43204,7 +43204,7 @@ msgstr "%1% 处太小"
 msgid "%1% in other solid layers"
 msgstr "%1% 处位于其他实心层内"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "无顶部层：%1%。"
