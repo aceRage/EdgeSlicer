@@ -9,6 +9,7 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Mcp/ProblemText.hpp"
+#include "libslic3r/Point.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -21,7 +22,7 @@ namespace Slic3r { namespace GUI {
 class Plater;
 }} // namespace Slic3r::GUI
 
-namespace Slic3r { struct GCodeProcessorResult; }
+namespace Slic3r { struct GCodeProcessorResult; class ModelObject; }
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -45,6 +46,8 @@ void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, o
 // other badge by its icon name. Empty for an empty key (the row shows no name icon). For tests.
 std::vector<std::string> name_icons_from_key(std::string key, const std::string& warning_icon_name, bool has_lock, bool is_volume);
 void register_scene_tools(CommandCatalog& catalog);   // Scene (Y2): add_shape, add_volume, transform_objects, set_instance_count, delete_objects
+// Where add_volume puts a volume without a position: the centre of the object's parts, in object coordinates.
+Vec3d object_parts_centre(const ModelObject& object);
 void register_height_range_tools(CommandCatalog& catalog); // Height ranges (Y4) + VLH profile (PR-14)
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice, get_gcode_layers, plate_arrange
 // Edge: what the Preview shows (PreviewTools.cpp): layer_command, get_gcode_text, get_layer_shape.
