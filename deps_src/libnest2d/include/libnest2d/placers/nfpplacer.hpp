@@ -731,6 +731,13 @@ private:
 
         bool first_object = std::all_of(items_.begin(), items_.end(), [&](const Item &rawShape) { return rawShape.is_virt_object && !rawShape.is_wipe_tower; });
 
+        // EdgeSlicer: an item may bring its own turns to choose from (_Item::allowed_rotations).
+        const bool own_rotations = !item.allowed_rotations.empty();
+        const std::vector<Radians> rotations = own_rotations ? item.allowed_rotations : config_.rotations;
+        // By how much a later one of its own turns has to beat the score of an earlier one. A score of 1
+        // is a distance of one bed side; differences below this are search noise or not worth a turn.
+        const double min_turn_gain = 0.01;
+
         // item won't overlap with virtual objects if it's inside or touches NFP
         auto overlapWithVirtObject = [&]() -> double {
             if (items_.empty()) return 0;
@@ -747,13 +754,17 @@ private:
             // every exclusion zone. The overlap used to be added to the overfit as a 1, which a
             // polygon bed's overfit of -1 for "inside" cancelled, and the best overfit then kept
             // was the one without it; an item overlapping a zone now goes on to the NFP search.
+            // Of an item's own turns only the first choice is tried here: this corner tells nothing
+            // about which turn is better, so when it does not take the first the search below decides.
+            if (own_rotations)
+                item.rotation(initial_rot + rotations.front());
             setInitialPosition(item);
             auto best_tr = item.translation();
             auto best_rot = item.rotation();
             bool best_clear = overlapWithVirtObject() == 0;
             best_overfit = best_clear ? overfit(item.transformedShape(), bin_) : std::numeric_limits<double>::max();
 
-            for(auto rot : config_.rotations) {
+            if (!own_rotations) for(auto rot : rotations) {
                 item.translation(initial_tr);
                 item.rotation(initial_rot + rot);
                 setInitialPosition(item);
@@ -778,7 +789,7 @@ private:
 
             Pile merged_pile = merged_pile_;
 
-            for(auto rot : config_.rotations) {
+            for(auto rot : rotations) {
 
                 item.translation(initial_tr);
                 item.rotation(initial_rot + rot);
@@ -957,13 +968,16 @@ private:
                     }
                 }
 
-                if( best_score < global_score) {
+                if( best_score < global_score - (own_rotations && can_pack ? min_turn_gain : 0.)) {
                     auto d = (getNfpPoint(optimum) - iv) + startpos;
                     final_tr = d;
                     final_rot = initial_rot + rot;
                     can_pack = true;
                     global_score = best_score;
                 }
+                // A score this high is a place the selection refuses, so the next turn gets its chance.
+                if (own_rotations && item.prefer_first_rotation && can_pack && global_score < LARGE_COST_TO_REJECT)
+                    break;
             }
 
             item.translation(final_tr);

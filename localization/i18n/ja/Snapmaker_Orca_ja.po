@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:27-0600\n"
+"POT-Creation-Date: 2026-12-30 12:00-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6210,6 +6210,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13445,6 +13449,15 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Y軸に整列"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"細長いオブジェクトを、その向きで収まる場合に、長辺がY軸に沿うように回転しま"
+"す。自分で設定するまでは、ベッドが動くプリンター（i3）で積層順に造形する場合"
+"にのみ有効で、その方がうまく配置できるときだけオブジェクトを回転します。"
 
 msgid "X-Ray"
 msgstr "X線"
@@ -21485,14 +21498,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "常温プレート"
 
+msgid "Smooth Cool Plate"
+msgstr "スムース常温プレート"
+
 msgid "Textured Cool Plate"
 msgstr "テクスチャー常温プレート"
 
 msgid "Engineering Plate"
 msgstr "エンジニアリングプレート"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "スムースPEIプレート / 高温プレート"
+msgid "Smooth PEI Plate"
+msgstr "平滑PEIプレート"
+
+msgid "Smooth High Temp Plate"
+msgstr "スムース高温プレート"
 
 msgid "Textured PEI Plate"
 msgstr "PEIプレート"
@@ -21696,9 +21715,6 @@ msgstr "未使用"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "補助パーツ冷却ファン（右）"
-
-msgid "Smooth PEI Plate"
-msgstr "平滑PEIプレート"
 
 #, c-format
 msgid "Tool %d"
@@ -25829,12 +25845,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "適応ベッド種類"
-
-msgid "Smooth Cool Plate"
-msgstr "スムース常温プレート"
-
-msgid "Smooth High Temp Plate"
-msgstr "スムース高温プレート"
 
 msgid "Default bed type"
 msgstr "デフォルトベッドタイプ"
@@ -38645,10 +38655,15 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"有効にすると、自動配置は細長いオブジェクトを、その向きで収まる場合に、長辺がY"
+"軸に沿うように回転します。指定しない場合、i3プリンターで積層順に造形するとき"
+"は、その方がうまく配置できるオブジェクトだけを回転し、それ以外では何も回転し"
+"ません（GUIと同じ）。--allow-rotations と併用すると効果はありません。"
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -43501,6 +43516,11 @@ msgstr "ElegooLinkへの接続は正常に動作しています。"
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLinkに接続できませんでした"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "アップロードファイルのチェックサムを計算できませんでした。"
 
@@ -45949,6 +45969,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"曲面のトップ面がプリントベッドに近すぎるため、1層目（Z %1% mm）より上に曲面層"
+"が収まりません。"
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -46023,19 +46051,12 @@ msgstr "曲面層%1%の塗りつぶしを作成できませんでした。"
 msgid "no curved path could be built on its top surface."
 msgstr "トップ面に曲面の経路を作成できませんでした。"
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"曲面の移動の高さが無効になります（開発者向け上書きでは変更できません）。"
+msgid "a curved move would get an invalid height."
+msgstr "曲面の移動の高さが無効になります。"
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します（開発者向け上書きで"
-"は変更できません）。"
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します。"
 
 #, boost-format
 msgid ""
@@ -46062,6 +46083,13 @@ msgid ""
 msgstr ""
 "部分的に曲面: Z %1% mmより下では、曲面の隣のオブジェクト部分がプリントヘッド"
 "の通る位置にあるため、曲面層はその上から始まります。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"部分的に曲面: 曲面がプリントベッドの近くまで下がっています。曲面層は1層目より"
+"上に置く必要があるため、下の部分には使えません。"
 
 #, boost-format
 msgid ""
@@ -46229,10 +46257,10 @@ msgstr "水平な上面ではない %1% か所"
 msgid "%1% in a pocket"
 msgstr "くぼみの中 %1% か所"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "ソリッドで造形 %1% か所 (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "上面が閉じたまま %1% か所 (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -46244,7 +46272,7 @@ msgstr "小さすぎる %1% か所"
 msgid "%1% in other solid layers"
 msgstr "ほかのソリッド層の中 %1% か所"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "トップ面なし: %1%。"
@@ -59329,6 +59357,10 @@ msgstr ""
 "オブジェクトに焼き付ける外壁がありません - 先にプレートをスライスしてください"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1%ノズルはフィラメント%2%（%3% mm %4%）を造形できません。"
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": mm単位のノズル直径ではありません"
 
@@ -59409,10 +59441,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "フィラメント%1%は%2%で造形するように設定されていますが、そのラックにあるの"
 "は%3%ノズルです。"
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1%ノズルはフィラメント%2%（%3% mm %4%）を造形できません。"
 
 #, boost-format
 msgid ""
@@ -60312,6 +60340,27 @@ msgstr ""
 #~ "モデルより下に位置し、ツールヘッドがそこまで下りる必要があります。造形済み"
 #~ "のオブジェクトと衝突するような配置は拒否されます。全層にタワーが必要なス"
 #~ "ムーズタイムラプスでは効果がありません。"
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "曲面の移動の高さが無効になります（開発者向け上書きでは変更できません）。"
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します（開発者向け上書"
+#~ "きでは変更できません）。"
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "ソリッドで造形 %1% か所 (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "スムースPEIプレート / 高温プレート"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

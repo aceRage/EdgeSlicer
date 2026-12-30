@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:27-0600\n"
+"POT-Creation-Date: 2026-12-30 12:00-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -6151,6 +6151,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 런타임"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13359,6 +13363,15 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Y축에 정렬"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"긴 객체를 그 방향으로 배치할 수 있으면 긴 변이 Y축을 따르도록 회전합니다. 직"
+"접 설정하기 전에는 베드가 움직이는 프린터(i3)에서 레이어별로 출력할 때만 켜"
+"져 있으며, 더 잘 배치되는 경우에만 객체를 회전합니다."
 
 msgid "X-Ray"
 msgstr "엑스레이"
@@ -21315,14 +21328,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "쿨 플레이트"
 
+msgid "Smooth Cool Plate"
+msgstr "부드러운 쿨 플레이트"
+
 msgid "Textured Cool Plate"
 msgstr "텍스처 쿨 플레이트"
 
 msgid "Engineering Plate"
 msgstr "엔지니어링 플레이트"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "부드러운 PEI 플레이트 / 고온 플레이트"
+msgid "Smooth PEI Plate"
+msgstr "부드러운 PEI 플레이트"
+
+msgid "Smooth High Temp Plate"
+msgstr "부드러운 고온 플레이트"
 
 msgid "Textured PEI Plate"
 msgstr "텍스처 PEI 플레이트"
@@ -21527,9 +21546,6 @@ msgstr "사용 안 함"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "보조 출력물 냉각 팬(오른쪽)"
-
-msgid "Smooth PEI Plate"
-msgstr "부드러운 PEI 플레이트"
 
 #, c-format
 msgid "Tool %d"
@@ -25632,12 +25648,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "프린터가 지원하는 베드 유형"
-
-msgid "Smooth Cool Plate"
-msgstr "부드러운 쿨 플레이트"
-
-msgid "Smooth High Temp Plate"
-msgstr "부드러운 고온 플레이트"
 
 msgid "Default bed type"
 msgstr "기본 베드 유형"
@@ -38367,10 +38377,15 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"활성화하면 정렬 시 긴 객체를 그 방향으로 배치할 수 있을 때 긴 변이 Y축을 따르"
+"도록 회전합니다. 지정하지 않으면 i3 프린터에서 레이어별로 출력할 때 더 잘 배"
+"치되는 경우에만 객체를 회전하고, 그 외에는 GUI와 마찬가지로 아무것도 회전하"
+"지 않습니다. --allow-rotations와 함께 사용하면 효과가 없습니다."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "정렬 시 돌출 보정 영역을 피하십시오."
@@ -43148,6 +43163,11 @@ msgstr "ElegooLink 연결이 정상적으로 작동합니다."
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLink에 연결할 수 없습니다"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "업로드 파일의 체크섬을 계산하지 못했습니다."
 
@@ -45533,6 +45553,14 @@ msgstr "곡면이며(레이어 한 개 이상 올라감) 충분히 큰 상단 �
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"곡면 상단 표면이 프린트 베드에 너무 가까워 첫 레이어(Z %1%mm) 위에 곡면 레이"
+"어가 들어갈 수 없습니다."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -45606,19 +45634,12 @@ msgstr "곡면 레이어 %1%의 채우기를 만들 수 없습니다."
 msgid "no curved path could be built on its top surface."
 msgstr "상단 표면에 곡면 경로를 만들 수 없습니다."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"곡면 이동의 높이가 유효하지 않게 됩니다(개발자 재정의로 변경할 수 없음)."
+msgid "a curved move would get an invalid height."
+msgstr "곡면 이동의 높이가 유효하지 않게 됩니다."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다(개발자 재정"
-"의로 변경할 수 없음)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다."
 
 #, boost-format
 msgid ""
@@ -45644,6 +45665,13 @@ msgid ""
 msgstr ""
 "부분 곡면: Z %1%mm 아래에서는 곡면 옆의 객체 일부가 프린트 헤드가 지날 위치"
 "에 있으므로 곡면 레이어는 그 위에서 시작합니다."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"부분 곡면: 곡면이 프린트 베드에 너무 가까이 내려옵니다. 곡면 레이어는 첫 레이"
+"어보다 위에 있어야 합니다."
 
 #, boost-format
 msgid ""
@@ -45810,10 +45838,10 @@ msgstr "수평 윗면이 아님 %1%개"
 msgid "%1% in a pocket"
 msgstr "오목한 곳 안 %1%개"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "솔리드로 출력 %1%개 (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "윗면이 막힌 곳 %1%개 (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -45825,7 +45853,7 @@ msgstr "너무 작음 %1%개"
 msgid "%1% in other solid layers"
 msgstr "다른 솔리드 레이어 안 %1%개"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "상단 레이어 없음: %1%."
@@ -58713,6 +58741,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "객체에 구울 외벽이 없습니다 - 먼저 플레이트를 슬라이스하세요"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1% 노즐은 필라멘트 %2%(%3% mm %4%)을(를) 출력할 수 없습니다."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": mm 단위의 노즐 직경이 아닙니다"
 
@@ -58789,10 +58821,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "필라멘트 %1%은(는) %2%에서 출력하도록 설정되어 있지만, 해당 랙의 노즐은 %3%개"
 "입니다."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1% 노즐은 필라멘트 %2%(%3% mm %4%)을(를) 출력할 수 없습니다."
 
 #, boost-format
 msgid ""
@@ -59685,6 +59713,27 @@ msgstr ""
 #~ "므로, 타워가 모델보다 아래에 놓이고 툴헤드가 거기까지 내려가야 합니다. 이"
 #~ "미 출력된 객체와 충돌하게 되는 배치는 거부됩니다. 모든 레이어에 타워가 필"
 #~ "요한 부드러운 타임랩스에서는 효과가 없습니다."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "곡면 이동의 높이가 유효하지 않게 됩니다(개발자 재정의로 변경할 수 없음)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다(개발자 "
+#~ "재정의로 변경할 수 없음)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "솔리드로 출력 %1%개 (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "부드러운 PEI 플레이트 / 고온 플레이트"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

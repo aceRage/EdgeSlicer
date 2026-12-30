@@ -6,6 +6,8 @@
 #include "Print.hpp"
 #include "ExtruderAreas.hpp"
 
+#include <optional>
+
 #define BED_SHRINK_SEQ_PRINT 5
 
 namespace Slic3r {
@@ -76,9 +78,12 @@ struct ArrangePolygon {
     double    brim_width{ 0 };     // brim width
     std::string name;
 
-    // If empty, any rotation is allowed (currently unsupported)
-    // If only a zero is there, no rotation is allowed
+    // The turns the arrange may choose from, added to `rotation`, first choice first (see
+    // update_selected_items_axis_align). Only a zero: ArrangeParams::allow_rotations decides.
     std::vector<double> allowed_rotations = {0.};
+    // Take the first of allowed_rotations that finds a place. Otherwise a later one is taken only
+    // when it packs clearly better than the first.
+    bool prefer_first_rotation{ false };
 
     /// Optional setter function which can store arbitrary data in its closure
     std::function<void(const ArrangePolygon&)> setter = nullptr;
@@ -106,6 +111,25 @@ struct ArrangePolygon {
 
 using ArrangePolygons = std::vector<ArrangePolygon>;
 
+/// "Align to Y axis": turn a long object so its long side runs along Y.
+enum class AlignToY {
+    Off,
+    IfBetter, /// Only when that packs better than the angle the object has. The default on bed-slingers, by layer.
+    Prefer    /// Whenever the object finds a place that way, else it keeps its angle. The user asked for it.
+};
+
+/// What "Align to Y axis" does, from the user's choice (if there is one) and the printer. A plate printed
+/// by object is not aligned by default: turning a part moves its seams and wins nothing there.
+/// Auto-rotate picks its own angles, so it switches the alignment off.
+AlignToY resolve_align_to_y(std::optional<bool> choice, bool bed_slinger, bool by_object, bool auto_rotate);
+
+/// The application config key ("arrange" section) the user's choice is remembered under. Bed-slingers and
+/// the other printers have one each, for every print mode (`mode_postfix`: "_fff", "_fff_seq_print", "_sla").
+std::string align_to_y_config_key(bool bed_slinger, const std::string &mode_postfix);
+
+/// Whether the bed moves along Y (printer_structure "i3").
+bool is_bed_slinger(const DynamicPrintConfig &printer_config);
+
 struct ArrangeParams {
 
     /// The minimum distance which is allowed for any
@@ -127,7 +151,7 @@ struct ArrangeParams {
     bool  allow_multi_materials_on_same_plate = true;
     bool  avoid_extrusion_cali_region         = true;
     bool  is_seq_print                        = false;
-    bool  align_to_y_axis                     = false;
+    AlignToY align_to_y_axis                  = AlignToY::Off;
     float bed_shrink_x = 1;
     float bed_shrink_y = 1;
     float brim_skirt_distance = 0;
@@ -170,6 +194,7 @@ struct ArrangeParams {
         ret += "\"allow_multi_materials_on_same_plate\":" + std::to_string(allow_multi_materials_on_same_plate) + ",";
         ret += "\"avoid_extrusion_cali_region\":" + std::to_string(avoid_extrusion_cali_region) + ",";
         ret += "\"is_seq_print\":" + std::to_string(is_seq_print) + ",";
+        ret += "\"align_to_y_axis\":" + std::to_string(int(align_to_y_axis)) + ",";
         ret += "\"bed_shrink_x\":" + std::to_string(bed_shrink_x) + ",";
         ret += "\"bed_shrink_y\":" + std::to_string(bed_shrink_y) + ",";
         ret += "\"brim_skirt_distance\":" + std::to_string(brim_skirt_distance) + ",";
@@ -188,6 +213,8 @@ void update_selected_items_inflation(ArrangePolygons& selected, const DynamicPri
 
 void update_unselected_items_inflation(ArrangePolygons& unselected, const DynamicPrintConfig* print_cfg, const ArrangeParams& params);
 
+// Offers every object with a clear long axis the angle that lays it along Y, beside the angle it has
+// (ArrangePolygon::allowed_rotations). arrange() chooses; nothing is turned here.
 void update_selected_items_axis_align(ArrangePolygons& selected, const DynamicPrintConfig* print_cfg, const ArrangeParams& params);
 
 Points get_shrink_bedpts(const DynamicPrintConfig* print_cfg, const ArrangeParams& params);

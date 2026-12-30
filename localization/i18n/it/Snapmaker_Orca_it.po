@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:27-0600\n"
+"POT-Creation-Date: 2026-12-30 12:00-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6472,6 +6472,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13960,6 +13964,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Allinea all'asse Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Ruota gli oggetti lunghi in modo che il lato lungo segua l'asse Y, se così "
+"ci stanno. Finché non lo imposti tu, è attivo solo sulle stampanti con "
+"piatto mobile (i3) che stampano per strato, e in quel caso ruota un oggetto "
+"solo dove così si sfrutta meglio lo spazio."
 
 msgid "X-Ray"
 msgstr "Raggi X"
@@ -22294,14 +22308,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Piatto a bassa temperatura"
 
+msgid "Smooth Cool Plate"
+msgstr "Piatto liscio a bassa temperatura"
+
 msgid "Textured Cool Plate"
 msgstr "Piatto ruvido a bassa temperatura"
 
 msgid "Engineering Plate"
 msgstr "Piatto ingegneristico"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Piatto PEI liscio / Piatto ad alta temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Piatto PEI liscio"
+
+msgid "Smooth High Temp Plate"
+msgstr "Piatto liscio ad alta temperatura"
 
 msgid "Textured PEI Plate"
 msgstr "Piatto PEI ruvido"
@@ -22521,9 +22541,6 @@ msgstr "Non usato"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventola di raffreddamento ausiliaria (destra)"
-
-msgid "Smooth PEI Plate"
-msgstr "Piatto PEI liscio"
 
 #, c-format
 msgid "Tool %d"
@@ -26882,12 +26899,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipi di piatti supportati dalla stampante."
-
-msgid "Smooth Cool Plate"
-msgstr "Piatto liscio a bassa temperatura"
-
-msgid "Smooth High Temp Plate"
-msgstr "Piatto liscio ad alta temperatura"
 
 msgid "Default bed type"
 msgstr "Tipo di piatto predefinito"
@@ -40765,10 +40776,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Se abilitato, la disposizione ruota ogni oggetto lungo in modo che il lato "
+"lungo segua l'asse Y, se così ci sta. Se non indicato, le stampanti i3 che "
+"stampano per strato ruotano un oggetto solo dove così si sfrutta meglio lo "
+"spazio, e negli altri casi non viene ruotato nulla, come nell'interfaccia "
+"grafica. Non ha effetto con --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Evita regione calibrazione estrusione quando si dispone"
@@ -45856,6 +45873,11 @@ msgstr "La connessione a ElegooLink funziona correttamente."
 msgid "Could not connect to ElegooLink"
 msgstr "Impossibile connettersi a ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Impossibile calcolare il checksum del file da caricare."
 
@@ -48419,6 +48441,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"la sua superficie superiore curva è così vicina al piano di stampa che "
+"nessuno strato curvo trova posto sopra il primo strato (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48500,20 +48530,13 @@ msgstr ""
 "non è stato possibile costruire nessun percorso curvo sulla sua superficie "
 "superiore."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"un movimento curvo avrebbe un'altezza non valida (le sovrascritture "
-"sviluppatore non possono cambiarlo)."
+msgid "a curved move would get an invalid height."
+msgstr "un movimento curvo avrebbe un'altezza non valida."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"un movimento curvo arriverebbe a Z %1% mm, sotto il primo strato (Z %2% mm) "
-"(le sovrascritture sviluppatore non possono cambiarlo)."
+"un movimento curvo arriverebbe a Z %1% mm, sotto il primo strato (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -48542,6 +48565,13 @@ msgstr ""
 "Curvo in parte: sotto Z %1% mm, parti dell'oggetto accanto alla superficie "
 "curva stanno dove passerebbe la testina, quindi gli strati curvi iniziano al "
 "di sopra di esse."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Curvo in parte: la superficie curva scende troppo vicino al piano di stampa "
+"per gli strati curvi, che devono restare sopra il primo strato."
 
 #, boost-format
 msgid ""
@@ -48715,10 +48745,10 @@ msgstr "%1% non su una faccia superiore orizzontale"
 msgid "%1% in a pocket"
 msgstr "%1% in una cavità"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% in solido (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% con la parte superiore chiusa (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -48730,7 +48760,7 @@ msgstr "%1% di dimensioni troppo piccole"
 msgid "%1% in other solid layers"
 msgstr "%1% in altri strati solidi"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Senza strati superiori: %1%."
@@ -62206,6 +62236,10 @@ msgstr ""
 "l'oggetto non ha una parete esterna da integrare: prima elabora il piatto"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "L'ugello %1% non può stampare il filamento %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": non è un diametro ugello in mm"
 
@@ -62286,10 +62320,6 @@ msgstr ""
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Il filamento %1% è impostato per stampare su %2%, ma quel rack ha %3% ugelli."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "L'ugello %1% non può stampare il filamento %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -63227,6 +63257,28 @@ msgstr ""
 #~ "questo causerebbe una collisione con un oggetto già stampato vengono "
 #~ "rifiutate. Non ha effetto con il timelapse fluido, che richiede una torre "
 #~ "su ogni strato."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "un movimento curvo avrebbe un'altezza non valida (le sovrascritture "
+#~ "sviluppatore non possono cambiarlo)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "un movimento curvo arriverebbe a Z %1% mm, sotto il primo strato (Z %2% "
+#~ "mm) (le sovrascritture sviluppatore non possono cambiarlo)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% in solido (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Piatto PEI liscio / Piatto ad alta temperatura"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

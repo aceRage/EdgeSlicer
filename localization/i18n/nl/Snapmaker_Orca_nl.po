@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:27-0600\n"
+"POT-Creation-Date: 2026-12-30 12:00-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6434,6 +6434,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13905,6 +13909,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Uitlijnen op Y-as"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Draait lange objecten zo dat hun lange zijde langs de Y-as ligt, als ze zo "
+"passen. Zolang u dit niet zelf instelt, staat het alleen aan voor printers "
+"met een bewegend bed (i3) die per laag printen, en draait het een object "
+"alleen waar dat beter past."
 
 msgid "X-Ray"
 msgstr "Röntgenweergave"
@@ -22285,14 +22299,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool (koud) printbed"
 
+msgid "Smooth Cool Plate"
+msgstr "Glad Cool (koud) printbed"
+
 msgid "Textured Cool Plate"
 msgstr "Getextureerd Cool (koud) printbed"
 
 msgid "Engineering Plate"
 msgstr "Engineering plate (technisch printbed)"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Gladde PEI-plaat / Hoge temperatuurplaat"
+msgid "Smooth PEI Plate"
+msgstr "Gladde PEI-plaat"
+
+msgid "Smooth High Temp Plate"
+msgstr "Glad hogetemperatuurprintbed"
 
 msgid "Textured PEI Plate"
 msgstr "Getextureerde PEI-plaat"
@@ -22506,9 +22526,6 @@ msgstr "Niet gebruikt"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Extra koelventilator voor onderdelen (rechts)"
-
-msgid "Smooth PEI Plate"
-msgstr "Gladde PEI-plaat"
 
 #, c-format
 msgid "Tool %d"
@@ -26838,12 +26855,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Printbedden ondersteund door de printer"
-
-msgid "Smooth Cool Plate"
-msgstr "Glad Cool (koud) printbed"
-
-msgid "Smooth High Temp Plate"
-msgstr "Glad hogetemperatuurprintbed"
 
 msgid "Default bed type"
 msgstr "Standaard printbedtype"
@@ -40553,10 +40564,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Indien ingeschakeld draait het rangschikken elk lang object zo dat de lange "
+"zijde langs de Y-as ligt, als het zo past. Indien niet opgegeven draaien i3-"
+"printers die per laag printen een object alleen waar dat beter past, en "
+"wordt er verder niets gedraaid, net als in de grafische interface. Heeft "
+"geen effect met --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -45565,6 +45582,11 @@ msgstr "De verbinding met ElegooLink werkt correct."
 msgid "Could not connect to ElegooLink"
 msgstr "Kan geen verbinding maken met ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Berekenen van de controlesom van het uploadbestand is mislukt."
 
@@ -48131,6 +48153,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"het gebogen bovenoppervlak zo dicht bij het printbed ligt dat er geen "
+"gebogen laag boven de eerste laag (Z %1% mm) past."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48211,20 +48241,13 @@ msgstr "de vulling van gebogen laag %1% niet kon worden opgebouwd."
 msgid "no curved path could be built on its top surface."
 msgstr "er geen gebogen pad op het bovenoppervlak kon worden opgebouwd."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"een gebogen beweging een ongeldige hoogte zou krijgen (overschrijvingen voor "
-"ontwikkelaars kunnen dit niet veranderen)."
+msgid "a curved move would get an invalid height."
+msgstr "een gebogen beweging een ongeldige hoogte zou krijgen."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"een gebogen beweging Z %1% mm zou bereiken, onder de eerste laag (Z %2% mm) "
-"(overschrijvingen voor ontwikkelaars kunnen dit niet veranderen)."
+"een gebogen beweging Z %1% mm zou bereiken, onder de eerste laag (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -48253,6 +48276,13 @@ msgstr ""
 "Gedeeltelijk gebogen: onder Z %1% mm staan delen van het object naast het "
 "gebogen oppervlak waar de printkop langs zou komen, dus de gebogen lagen "
 "beginnen daarboven."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Gedeeltelijk gebogen: het gebogen oppervlak komt te dicht bij het printbed "
+"voor gebogen lagen, die boven de eerste laag moeten blijven."
 
 #, boost-format
 msgid ""
@@ -48426,10 +48456,10 @@ msgstr "%1% niet op een horizontaal bovenvlak"
 msgid "%1% in a pocket"
 msgstr "%1% in een uitsparing"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% dicht geprint (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% bovenaan gesloten (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -48441,7 +48471,7 @@ msgstr "%1% te klein"
 msgid "%1% in other solid layers"
 msgstr "%1% in andere dichte lagen"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Geen bovenlagen: %1%."
@@ -61904,6 +61934,10 @@ msgstr ""
 "het object heeft geen buitenste wand om te bakken - slice eerst de plaat"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Het mondstuk %1% kan filament %2% niet printen (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": geen mondstukdiameter in mm"
 
@@ -61984,10 +62018,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% is ingesteld om op %2% te printen, maar dat rek heeft %3% "
 "mondstukken."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Het mondstuk %1% kan filament %2% niet printen (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62913,6 +62943,28 @@ msgstr ""
 #~ "uitkomt en de printkop ernaartoe omlaag moet reiken. Opstellingen waarbij "
 #~ "dat zou botsen met een al geprint object, worden afgewezen. Heeft geen "
 #~ "effect bij vloeiende timelapse, die op elke laag een toren nodig heeft."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "een gebogen beweging een ongeldige hoogte zou krijgen (overschrijvingen "
+#~ "voor ontwikkelaars kunnen dit niet veranderen)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "een gebogen beweging Z %1% mm zou bereiken, onder de eerste laag (Z %2% "
+#~ "mm) (overschrijvingen voor ontwikkelaars kunnen dit niet veranderen)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% dicht geprint (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Gladde PEI-plaat / Hoge temperatuurplaat"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

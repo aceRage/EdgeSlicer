@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:27-0600\n"
+"POT-Creation-Date: 2026-12-30 12:00-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -5846,6 +5846,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 运行库"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -12769,6 +12773,15 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "对齐到Y轴"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"如果长条形对象转向后放得下，则旋转它，使其长边沿 Y 轴方向。在您自行设置之前，"
+"仅对热床移动式（i3）打印机的逐层打印启用，并且只有在能摆放得更好时才旋转对"
+"象。"
 
 msgid "X-Ray"
 msgstr "X 射线"
@@ -20340,14 +20353,20 @@ msgstr "安装此热床时的热床温度。0值表示该耗材丝不支持在�
 msgid "Cool Plate"
 msgstr "低温打印热床"
 
+msgid "Smooth Cool Plate"
+msgstr "光滑的低温打印床"
+
 msgid "Textured Cool Plate"
 msgstr "纹理的低温打印床"
 
 msgid "Engineering Plate"
 msgstr "工程材料热床"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "光滑PEI板/高温板"
+msgid "Smooth PEI Plate"
+msgstr "光面PEI热床"
+
+msgid "Smooth High Temp Plate"
+msgstr "光滑高温打印热床"
 
 msgid "Textured PEI Plate"
 msgstr "纹理PEI热床"
@@ -20545,9 +20564,6 @@ msgstr "未使用"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "辅助部件冷却风扇（右）"
-
-msgid "Smooth PEI Plate"
-msgstr "光面PEI热床"
 
 #, c-format
 msgid "Tool %d"
@@ -24387,12 +24403,6 @@ msgstr "首层热床温度。0值表示该耗材丝不支持在此热床上打�
 
 msgid "Bed types supported by the printer."
 msgstr "打印机所支持的热床类型"
-
-msgid "Smooth Cool Plate"
-msgstr "光滑的低温打印床"
-
-msgid "Smooth High Temp Plate"
-msgstr "光滑高温打印热床"
 
 msgid "Default bed type"
 msgstr "默认热床类型"
@@ -36227,10 +36237,14 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"启用后，自动摆放会旋转每个长条形对象，使其长边沿 Y 轴方向（前提是这样放得"
+"下）。未指定时，i3 打印机逐层打印时只有在能摆放得更好的情况下才旋转对象，其他"
+"情况下不旋转任何对象，与图形界面一致。与 --allow-rotations 同时使用时无效。"
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "排列时避开挤出校准区域"
@@ -40723,6 +40737,11 @@ msgstr "与 ElegooLink 的连接正常。"
 msgid "Could not connect to ElegooLink"
 msgstr "无法连接到 ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "计算上传文件校验和失败。"
 
@@ -42949,6 +42968,12 @@ msgstr "它没有弯曲（至少抬升一层）且足够大的顶面。"
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr "它的曲面顶面离打印床太近，首层（Z %1% mm）上方放不下任何曲面层。"
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -43020,18 +43045,12 @@ msgstr "无法生成曲面层 %1% 的填充。"
 msgid "no curved path could be built on its top surface."
 msgstr "无法在其顶面上生成曲面路径。"
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr "某个曲面移动的高度无效（开发者覆盖无法改变这一点）。"
+msgid "a curved move would get an invalid height."
+msgstr "某个曲面移动的高度无效。"
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"某个曲面移动将到达Z %1% mm，低于首层（Z %2% mm）（开发者覆盖无法改变这一"
-"点）。"
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "某个曲面移动将到达Z %1% mm，低于首层（Z %2% mm）。"
 
 #, boost-format
 msgid ""
@@ -43056,6 +43075,11 @@ msgid ""
 msgstr ""
 "部分曲面：在Z %1% mm以下，曲面旁对象的部分位于打印头会经过之处，因此曲面层从"
 "它们上方开始。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr "部分曲面：曲面向下延伸得离打印床太近，而曲面层必须保持在首层上方。"
 
 #, boost-format
 msgid ""
@@ -43212,10 +43236,10 @@ msgstr "%1% 处不是水平顶面"
 msgid "%1% in a pocket"
 msgstr "%1% 处位于凹槽内"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% 处打印为实心（%2%）"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% 处顶部封闭（%2%）"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -43227,7 +43251,7 @@ msgstr "%1% 处太小"
 msgid "%1% in other solid layers"
 msgstr "%1% 处位于其他实心层内"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "无顶部层：%1%。"
@@ -55396,6 +55420,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "对象没有可烘焙的外墙 - 请先切片该盘"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1%喷嘴无法打印耗材丝 %2%（%3% mm %4%）。"
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "“%1%”：不是以mm为单位的喷嘴直径"
 
@@ -55459,10 +55487,6 @@ msgstr "耗材丝 %1% 要求 %2% mm架上喷嘴，但挤出机 %3% 的喷嘴架�
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "耗材丝 %1% 设为在%2%上打印，但该喷嘴架有%3%个喷嘴。"
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1%喷嘴无法打印耗材丝 %2%（%3% mm %4%）。"
 
 #, boost-format
 msgid ""
@@ -56310,6 +56334,26 @@ msgstr ""
 #~ "下移动去打印擦拭塔，因此塔会低于模型，工具头必须向下伸到它那里。若这样会与"
 #~ "已打印的对象发生碰撞，则该布局会被拒绝。对平滑模式的延时摄影无效，因为它需"
 #~ "要每层都有塔。"
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr "某个曲面移动的高度无效（开发者覆盖无法改变这一点）。"
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "某个曲面移动将到达Z %1% mm，低于首层（Z %2% mm）（开发者覆盖无法改变这一"
+#~ "点）。"
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% 处打印为实心（%2%）"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "光滑PEI板/高温板"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "
