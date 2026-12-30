@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:58-0600\n"
+"POT-Creation-Date: 2026-12-30 13:12-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -12224,6 +12224,9 @@ msgstr ""
 msgid "No step selected"
 msgstr ""
 
+msgid "The printer is printing."
+msgstr ""
+
 msgid "Auto-record Monitoring"
 msgstr ""
 
@@ -14854,6 +14857,11 @@ msgid ""
 "There are some unknown filaments mapped to generic preset. Please update "
 "EdgeSlicer or restart EdgeSlicer to check if there is an update to system "
 "presets."
+msgstr ""
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
 msgstr ""
 
 #, possible-c-format
@@ -39703,6 +39711,19 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr ""
 
+#, possible-boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+
 msgid "Minimum time value cannot be less than 1."
 msgstr ""
 
@@ -45183,9 +45204,6 @@ msgid "This file cannot be started from here now."
 msgstr ""
 
 msgid "The printer has a paused print."
-msgstr ""
-
-msgid "The printer is printing."
 msgstr ""
 
 msgid "Finish or cancel that job before starting another one."

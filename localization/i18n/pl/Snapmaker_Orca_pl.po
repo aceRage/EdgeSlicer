@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:58-0600\n"
+"POT-Creation-Date: 2026-12-30 13:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -14017,6 +14017,9 @@ msgstr "Kalibrowanie"
 msgid "No step selected"
 msgstr "Nie wybrano kroku"
 
+msgid "The printer is printing."
+msgstr "Drukarka drukuje."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitorowanie Auto-nagrywania"
 
@@ -16937,6 +16940,13 @@ msgstr ""
 "Istnieją nieznane filamenty przypisane do ogólnych profili. Proszę "
 "zaktualizować EdgeSlicer lub zrestartować go, aby sprawdzić dostępność "
 "aktualizacji profili systemowych."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Dla tych gniazd nie znaleziono profilu ich materiału. Przed cięciem wybierz "
+"dla nich właściwy filament:"
 
 #, c-format
 msgid ""
@@ -48828,6 +48838,24 @@ msgstr ""
 "Temperatura nie może przekraczać temperatury odkształcenia cieplnego "
 "filamentu"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"W gnieździe %1% jest %2%, który można podgrzać najwyżej do %3%. Obniż "
+"temperaturę albo najpierw wyjmij go z AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Dla filamentu w gnieździe %1% (%2%) nie jest znana temperatura suszenia, "
+"więc obowiązuje limit dla PLA: %3%. Ustaw filament gniazda albo najpierw "
+"wyjmij go z AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minimalna wartość czasu nie może być mniejsza niż 1."
 
@@ -55222,9 +55250,6 @@ msgstr "Tego pliku nie można teraz uruchomić stąd."
 
 msgid "The printer has a paused print."
 msgstr "Drukarka ma wstrzymany wydruk."
-
-msgid "The printer is printing."
-msgstr "Drukarka drukuje."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Zakończ lub anuluj to zadanie przed rozpoczęciem następnego."

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:58-0600\n"
+"POT-Creation-Date: 2026-12-30 13:12-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -13849,6 +13849,9 @@ msgstr "Kalibrerar"
 msgid "No step selected"
 msgstr "Inget steg valt"
 
+msgid "The printer is printing."
+msgstr "Skrivaren skriver ut."
+
 msgid "Auto-record Monitoring"
 msgstr "Automatisk inspelning av övervakning"
 
@@ -16745,6 +16748,13 @@ msgstr ""
 "Några okända filament har mappats till en generisk förinställning. Uppdatera "
 "EdgeSlicer eller starta om EdgeSlicer för att se om det finns en uppdatering "
 "av systemförinställningarna."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Ingen förinställning för deras material hittades för dessa fack. Välj rätt "
+"filament för dem innan du bereder:"
 
 #, c-format
 msgid ""
@@ -48163,6 +48173,23 @@ msgid ""
 msgstr ""
 "Temperaturen får inte överstiga filamentets värmedeformationstemperatur"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Fack %1% innehåller %2%, som får värmas till högst %3%. Sänk temperaturen "
+"eller ta först ut det ur AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Ingen torktemperatur är känd för filamentet i fack %1% (%2%), så gränsen är "
+"den för PLA: %3%. Ange fackets filament eller ta först ut det ur AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minsta tidsvärde kan inte vara mindre än 1."
 
@@ -54547,9 +54574,6 @@ msgstr "Denna fil kan inte startas härifrån just nu."
 
 msgid "The printer has a paused print."
 msgstr "Skrivaren har en pausad utskrift."
-
-msgid "The printer is printing."
-msgstr "Skrivaren skriver ut."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Slutför eller avbryt det jobbet innan du startar ett annat."

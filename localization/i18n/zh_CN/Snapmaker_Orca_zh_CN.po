@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:58-0600\n"
+"POT-Creation-Date: 2026-12-30 13:12-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -12987,6 +12987,9 @@ msgstr "校准中"
 msgid "No step selected"
 msgstr "未选择步骤"
 
+msgid "The printer is printing."
+msgstr "打印机正在打印。"
+
 msgid "Auto-record Monitoring"
 msgstr "监控录像"
 
@@ -15717,6 +15720,11 @@ msgid ""
 msgstr ""
 "有一些未知型号的材料，映射到通用预设。请更新或者重启 EdgeSlicer，以检查系统预"
 "设有没有更新。"
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr "未找到与以下槽位材料相符的预设。请在切片前为它们选择正确的耗材丝:"
 
 #, c-format
 msgid ""
@@ -43965,6 +43973,22 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "温度不应超过耗材丝的热变形温度"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"槽位 %1% 中装有 %2%,最高只能加热到 %3%。请降低温度,或先将其从 AMS 中取出。"
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"槽位 %1% 中的耗材丝(%2%)没有已知的烘干温度,因此按 PLA 的上限 %3% 处理。请设置"
+"该槽位的耗材丝,或先将其从 AMS 中取出。"
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "最小时间值不能小于 1。"
 
@@ -49858,9 +49882,6 @@ msgstr "现在无法从这里启动此文件。"
 
 msgid "The printer has a paused print."
 msgstr "打印机有一个暂停的打印任务。"
-
-msgid "The printer is printing."
-msgstr "打印机正在打印。"
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "请先完成或取消该任务，再开始新任务。"
