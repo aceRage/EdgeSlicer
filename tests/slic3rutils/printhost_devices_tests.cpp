@@ -1963,6 +1963,315 @@ namespace websocket = beast::websocket;
 namespace net       = boost::asio;
 using tcp           = net::ip::tcp;
 
+enum class SilentWs {
+    BeforeHandshake, // Accepts TCP, reads the upgrade, never answers
+    AfterHandshake,  // Completes the upgrade, then never reads or sends
+};
+
+class FakeSilentCrealityWs
+{
+public:
+    explicit FakeSilentCrealityWs(SilentWs behavior) : m_behavior(behavior)
+    {
+        m_accept_thread = std::thread([this] { accept_loop(); });
+    }
+
+    ~FakeSilentCrealityWs()
+    {
+        release();
+        m_stopping = true;
+        tcp::socket       wake{m_accept_ioc};
+        beast::error_code ec;
+        wake.connect(m_acceptor.local_endpoint(), ec);
+        if (m_accept_thread.joinable())
+            m_accept_thread.join();
+        for (std::thread& connection : m_connections)
+            if (connection.joinable())
+                connection.join();
+    }
+
+    std::string port() const { return std::to_string(m_acceptor.local_endpoint().port()); }
+
+    void release()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_released = true;
+        m_changed.notify_all();
+    }
+
+private:
+    void accept_loop()
+    {
+        for (;;) {
+            auto              ioc = std::make_unique<net::io_context>();
+            tcp::socket       socket{*ioc};
+            beast::error_code ec;
+            m_acceptor.accept(socket, ec);
+            if (ec || m_stopping)
+                return;
+            m_connections.emplace_back([this, ioc = std::move(ioc), socket = std::move(socket)]() mutable { serve(std::move(socket)); });
+        }
+    }
+
+    void serve(tcp::socket socket)
+    {
+        beast::flat_buffer               buffer;
+        http::request<http::string_body> request;
+        beast::error_code                ec;
+        http::read(socket, buffer, request, ec);
+        if (ec)
+            return;
+        if (!websocket::is_upgrade(request) || m_behavior == SilentWs::BeforeHandshake) {
+            wait_for_release();
+            return;
+        }
+
+        websocket::stream<tcp::socket> ws{std::move(socket)};
+        ws.accept(request, ec);
+        if (ec)
+            return;
+        wait_for_release();
+    }
+
+    void wait_for_release()
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_changed.wait(lock, [this] { return m_released; });
+    }
+
+    const SilentWs           m_behavior;
+    net::io_context          m_accept_ioc;
+    tcp::acceptor            m_acceptor{m_accept_ioc, {net::ip::make_address("127.0.0.1"), 0}};
+    std::atomic<bool>        m_stopping{false};
+    std::thread              m_accept_thread;
+    std::vector<std::thread> m_connections;
+    std::mutex               m_mutex;
+    std::condition_variable  m_changed;
+    bool                     m_released = false;
+};
+
+// Runs `call`, giving it `limit` to return before the printer hangs up on it.
+template<class Call> bool finishes_within(FakeSilentCrealityWs& printer, std::chrono::milliseconds limit, Call&& call)
+{
+    auto       done    = std::async(std::launch::async, std::forward<Call>(call));
+    const bool in_time = done.wait_for(limit) == std::future_status::ready;
+    printer.release();
+    // The future destructor would wait forever for a call the hang-up cannot unblock.
+    if (done.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+        std::cerr << "CrealityWsClient call still running 10 s after the printer hung up" << std::endl;
+        std::_Exit(EXIT_FAILURE);
+    }
+    return in_time;
+}
+
+} // namespace
+
+TEST_CASE("CrealityPrint: silent printer WebSocket steps stay inside their deadlines", "[CrealityPrint]")
+{
+    // start_print is open + write + best-effort read + close. A printer that
+    // never answers the upgrade fails open (the start command is never sent).
+    // One that upgrades and then goes silent still delivers the write; the
+    // read times out and is not a start failure.
+    SECTION("handshake never completes") {
+        FakeSilentCrealityWs printer(SilentWs::BeforeHandshake);
+        CrealityWsClient     ws(200);
+        std::string          err;
+        bool                 opened = true;
+        CHECK(finishes_within(printer, std::chrono::seconds(2), [&] { opened = ws.open("127.0.0.1", printer.port(), err); }));
+        CHECK_FALSE(opened);
+        CHECK(err.find("timed out") != std::string::npos);
+        CHECK_FALSE(ws.is_open());
+    }
+
+    SECTION("upgrade completes then the printer goes silent") {
+        FakeSilentCrealityWs printer(SilentWs::AfterHandshake);
+        CrealityWsClient     ws(200);
+        std::string          err;
+        std::string          frame;
+        bool                 opened  = false;
+        bool                 wrote   = false;
+        bool                 read_ok = true;
+        CHECK(finishes_within(printer, std::chrono::seconds(3), [&] {
+            opened = ws.open("127.0.0.1", printer.port(), err);
+            if (!opened)
+                return;
+            wrote   = ws.write(R"({"method":"set","params":{"opGcodeFile":"printprt:/mnt/UDISK/printer_data/gcodes/test.gcode"}})", err);
+            read_ok = ws.read_once(frame, err);
+            ws.close();
+        }));
+        CHECK(opened);
+        CHECK(wrote);
+        CHECK_FALSE(read_ok);
+        CHECK(err.find("timed out") != std::string::npos);
+        CHECK_FALSE(ws.is_open());
+    }
+}
+
+TEST_CASE("CrealityPrint: F039 is the K3 and keeps K1 K2 roots", "[CrealityPrint]")
+{
+    using namespace Slic3r::CrealityPrintModel;
+    CHECK(is_k3("F039"));
+    CHECK(is_k3("K3"));
+    CHECK(is_k3("Creality K3"));
+    CHECK_FALSE(is_k3("F008"));
+    CHECK_FALSE(is_k3("K1C"));
+    CHECK(is_known_model("F039"));
+    CHECK(model_supports_multi_color("F039"));
+    CHECK(model_reports_filaments("F039"));
+    CHECK(model_display_name("F039") == "K3");
+    CHECK(cfs_capable_models().count("F039") == 1);
+    CHECK(resolve_model("F039", "Creality K2 Plus") == "F039");
+    CHECK(resolve_model("", "Creality K3") == "F039");
+    CHECK(omit_upload_path("F039"));
+    CHECK(gcode_path("F039", "cube.gcode").empty()); // only the printer's file list names a K3's folder
+    CHECK(gcode_path("K1C", "cube.gcode") == "/usr/data/printer_data/gcodes/cube.gcode");
+    CHECK(gcode_path("F021", "benchy.gcode") == "/mnt/UDISK/printer_data/gcodes/benchy.gcode");
+    CHECK(gcode_root("F008") == "/mnt/UDISK");
+    CHECK(gcode_root("K1") == "/usr/data");
+    CHECK_FALSE(looks_like_k1_family("F039"));
+    CHECK_FALSE(looks_like_k1_family("K3"));
+}
+
+TEST_CASE("CrealityPrint: K3 start path comes from the printer file list", "[CrealityPrint]")
+{
+    using namespace Slic3r::CrealityPrintModel;
+    const std::string listed = R"({
+        "retGcodeFileInfo2": [
+            { "name": "old.gcode", "path": "/mnt/SDCARD/cxsw/printer_data/gcodes/old.gcode" }
+        ]
+    })";
+    CHECK(gcode_dir_from_file_list(listed) == "/mnt/SDCARD/cxsw/printer_data/gcodes");
+    CHECK(gcode_path_in_dir(gcode_dir_from_file_list(listed), "cube.gcode") ==
+          "/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode");
+
+    // The older form: "<folder>:<name>:<size>:...;" per file. The folder is taken as it is, whatever it is called.
+    const std::string older = R"({ "retGcodeFileInfo": { "fileInfo": "/x/printer_data/gcodes:cube.gcode:123:0:1700000000;/x/printer_data/gcodes:b.gcode:5:0:1;" } })";
+    CHECK(gcode_dir_from_file_list(older) == "/x/printer_data/gcodes");
+    CHECK(gcode_path_in_dir(gcode_dir_from_file_list(older), "cube.gcode") == "/x/printer_data/gcodes/cube.gcode");
+    CHECK(gcode_dir_from_file_list(R"({ "retGcodeFileInfo": { "fileInfo": "/media/usb/prints/:cube.gcode:123;" } })") == "/media/usb/prints");
+    const std::string legacy = R"({ "retGcodeFileInfo": { "fileInfo": "/mnt/SDCARD/cxsw/printer_data/gcodes:1" } })";
+    CHECK(gcode_dir_from_file_list(legacy) == "/mnt/SDCARD/cxsw/printer_data/gcodes");
+    CHECK(gcode_dir_from_file_list("").empty());
+    CHECK(gcode_dir_from_file_list("<html>").empty());
+    CHECK(gcode_dir_from_file_list(R"({"retGcodeFileInfo2":[]})").empty());
+    CHECK(gcode_dir_from_file_list(R"({"retGcodeFileInfo2":[{"name":"a.gcode"}]})").empty());
+    CHECK(gcode_dir_from_file_list(R"({"retGcodeFileInfo":{"fileInfo":""}})").empty());
+    CHECK(gcode_path_in_dir("", "cube.gcode").empty());
+}
+
+TEST_CASE("CrealityPrint: K3 CFS Nano maps slots and hides the external rack", "[CrealityPrint]")
+{
+    using namespace Slic3r::CrealityPrintModel;
+    using Slic3r::PrintHostDevices::status_from_cfs;
+    using Slic3r::PrintHostDevices::status_from_k3;
+
+    const std::string k3_nano = R"({
+        "boxsInfo": { "materialBoxs": [
+            { "id": 0, "state": 1, "type": 1, "materials": [
+                { "id": 0, "state": 1, "vendor": "Creality", "type": "PLA", "name": "PLA", "color": "#0FF0000" }
+            ]},
+            { "id": 1, "materialBoxName": "MF049", "state": 1, "type": 0, "materials": [
+                { "id": 0, "state": 1, "vendor": "Creality", "type": "PLA", "name": "Hyper PLA", "color": "#0ffffff" },
+                { "id": 1, "state": 1, "vendor": "Generic", "type": "PLA", "name": "Generic PLA", "color": "#0000000" },
+                { "id": 2, "state": 1, "vendor": "Generic", "type": "PLA", "name": "Generic PLA", "color": "#000a3ff" },
+                { "id": 3, "state": 1, "vendor": "Generic", "type": "PLA", "name": "Generic PLA", "color": "#0ff1e1e" }
+            ]}
+        ]}
+    })";
+    const std::string nozzles = R"({
+        "nozzleState": { "selected": 0, "nozzles": [
+            { "id": 1, "state": 1, "temperature": 28, "targetTemp": 140, "filamentSource": { "boxId": 1, "slotId": 0 } },
+            { "id": 2, "state": 1, "temperature": 28, "targetTemp": 0, "filamentSource": { "boxId": 1, "slotId": 1 } },
+            { "id": 3, "state": 1, "temperature": 28, "targetTemp": 0, "filamentSource": { "boxId": 1, "slotId": 2 } },
+            { "id": 4, "state": 1, "temperature": 28, "targetTemp": 140, "filamentSource": { "boxId": 1, "slotId": 3 } }
+        ]}
+    })";
+
+    const CfsParseResult k2 = parse_cfs_response(k3_nano);
+    CHECK(k2.ok);
+    CHECK(k2.slots.size() == 5); // K2 parser still keeps an active external rack
+
+    const auto st = status_from_k3(k3_nano, nozzles);
+    CHECK(st.k3);
+    CHECK(st.cfs);
+    CHECK_FALSE(st.k3_holders);
+    CHECK(st.cfs_variant == "CFS Nano");
+    CHECK(st.cfs_box_count == 1);
+    REQUIRE(st.slots.size() == 4);
+    CHECK(st.slots[0].cfs_box == 1);
+    CHECK(st.slots[0].cfs_material == 0);
+    CHECK(st.slots[0].color == "#ffffff"); // colour_hex keeps the printer's letter case
+    CHECK_FALSE(st.slots[0].cfs_external);
+    REQUIRE(st.k3_nozzles.size() == 4);
+    CHECK(st.k3_nozzles[0].type == "PLA");
+    CHECK(st.k3_nozzles[0].temperature == 28);
+    CHECK(st.k3_nozzles[0].diameter < 0.0); // no nozzleList: not known, not 0
+
+    // A K2 body still reports the external holder.
+    const auto k2st = status_from_cfs(k3_nano);
+    CHECK(k2st.cfs);
+    REQUIRE(k2st.slots.size() == 5);
+    CHECK(k2st.slots[0].cfs_external);
+
+    std::map<std::string, std::string> info;
+    info["useCFS"] = "1";
+    info["colorMatch_0"] = color_match_value(0, "PLA", "#FFFFFF", 1, 0);
+    const auto cmds = start_print_commands("/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode", info);
+    REQUIRE(cmds.size() == 2);
+    CHECK(cmds[0].find("colorMatch") != std::string::npos);
+    CHECK(cmds[1].find("multiColorPrint") != std::string::npos);
+    CHECK(cmds[1].find("/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode") != std::string::npos);
+}
+
+TEST_CASE("CrealityPrint: K3 without a CFS shows four holders and starts plainly", "[CrealityPrint]")
+{
+    using namespace Slic3r::CrealityPrintModel;
+    using Slic3r::PrintHostDevices::status_from_k3;
+
+    const std::string holders = R"({
+        "boxsInfo": { "materialBoxs": [
+            { "id": 1, "state": 1, "type": 1, "materials": [
+                { "id": 0, "state": 1, "vendor": "Creality", "type": "PLA", "name": "PLA", "color": "#FF0000" }
+            ]},
+            { "id": 2, "state": 1, "type": 1, "materials": [
+                { "id": 0, "state": 1, "vendor": "Creality", "type": "PETG", "name": "PETG", "color": "#00FF00" }
+            ]},
+            { "id": 3, "state": 1, "type": 1, "materials": [
+                { "id": 0, "state": 1, "vendor": "Creality", "type": "ABS", "name": "ABS", "color": "#0000FF" }
+            ]},
+            { "id": 4, "state": 1, "type": 1, "materials": [
+                { "id": 0, "state": 0, "vendor": "", "type": "", "name": "", "color": "" }
+            ]}
+        ]}
+    })";
+    const auto st = status_from_k3(holders);
+    CHECK(st.k3);
+    CHECK(st.k3_holders);
+    CHECK_FALSE(st.cfs);
+    REQUIRE(st.slots.size() == 4);
+    CHECK(st.slots[0].name == "Nozzle 1 (T0)");
+    CHECK(st.slots[0].type == "PLA");
+    CHECK(st.slots[1].type == "PETG");
+    CHECK(st.slots[0].cfs_box == -1);
+    CHECK(st.slots_have_filaments);
+
+    std::map<std::string, std::string> info;
+    info["useCFS"] = "0";
+    const auto cmds = start_print_commands(gcode_path_in_dir("/mnt/SDCARD/cxsw/printer_data/gcodes", "cube.gcode"), info);
+    REQUIRE(cmds.size() == 1);
+    CHECK(cmds[0].find("opGcodeFile") != std::string::npos);
+    CHECK(cmds[0].find("/mnt/SDCARD/cxsw/printer_data/gcodes/cube.gcode") != std::string::npos);
+    CHECK(cmds[0].find("colorMatch") == std::string::npos);
+}
+
+namespace {
+
+namespace beast     = boost::beast;
+namespace http      = beast::http;
+namespace websocket = beast::websocket;
+namespace net       = boost::asio;
+using tcp           = net::ip::tcp;
+
 // A K3's port 9999 on a free local port: any number of connections, one after the other. `answer`
 // gets each message and returns what to send back (nothing = stay silent).
 class FakeK3
