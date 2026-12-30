@@ -48,7 +48,8 @@ struct WipeTowerDataTestAccess
 
     static void make(Print &print, WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos)
     {
-        print._make_wipe_tower(data, inst, pos);
+        FakeWipeTower own {}; // a copy's tower leaves the plate's walls alone
+        print._make_wipe_tower(data, inst == nullptr ? print.m_fake_wipe_tower : own, inst, pos);
     }
     static std::vector<GCode::LayerToPrint> layers(const PrintObject &object)
     {

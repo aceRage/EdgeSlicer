@@ -7,6 +7,7 @@
 #include "libslic3r/ExtruderAreas.hpp"
 #include "libslic3r/GCode/ConflictChecker.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/PresetBundle.hpp"
