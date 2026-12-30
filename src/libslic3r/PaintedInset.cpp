@@ -23,6 +23,7 @@
 #include <boost/log/trivial.hpp>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_sort.h>
 
 #include <algorithm>
 #include <array>
@@ -270,6 +271,61 @@ Polygons seen_from_above(const std::vector<SweepFace> &faces)
         Polygon triangle({ Point::new_scale(v[0].x(), v[0].y()), Point::new_scale(v[1].x(), v[1].y()), Point::new_scale(v[2].x(), v[2].y()) });
         triangle.make_counter_clockwise();
         out.push_back(std::move(triangle));
+    }
+    return out;
+}
+
+// The outlines of triangles that lie side by side. An edge that two of them share is there once each way, and both go: what the rest goes
+// around stays the same. A union of the triangles of a finely brushed top took minutes.
+Polygons outlines(const Polygons &triangles)
+{
+    struct Edge
+    {
+        Point from, to; // in this order
+        int   count;    // times this way less times the other way
+    };
+    const auto before = [](const Point &a, const Point &b) { return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y()); };
+    std::vector<Edge> edges;
+    edges.reserve(3 * triangles.size());
+    for (const Polygon &triangle : triangles)
+        for (size_t k = 0; k < triangle.size(); ++k) {
+            const Point &a = triangle.points[k], &b = triangle.points[(k + 1) % triangle.size()];
+            if (before(a, b))
+                edges.push_back({ a, b, 1 });
+            else if (a != b)
+                edges.push_back({ b, a, -1 });
+        }
+    tbb::parallel_sort(edges.begin(), edges.end(), [&before](const Edge &a, const Edge &b) { return a.from == b.from ? before(a.to, b.to) : before(a.from, b.from); });
+    std::vector<std::pair<Point, Point>> left;
+    for (size_t i = 0, j; i < edges.size(); i = j) {
+        int count = 0;
+        for (j = i; j < edges.size() && edges[j].from == edges[i].from && edges[j].to == edges[i].to; ++j)
+            count += edges[j].count;
+        const auto edge = count > 0 ? std::make_pair(edges[i].from, edges[i].to) : std::make_pair(edges[i].to, edges[i].from);
+        left.insert(left.end(), size_t(std::abs(count)), edge);
+    }
+    edges = {};
+    // As many edges end in a point as start there, so a walk along them always comes back to where it began.
+    std::sort(left.begin(), left.end(), [&before](const auto &a, const auto &b) { return a.first == b.first ? before(a.second, b.second) : before(a.first, b.first); });
+    const auto first_from = [&left, &before](const Point &p) {
+        return size_t(std::lower_bound(left.begin(), left.end(), p, [&before](const auto &edge, const Point &q) { return before(edge.first, q); }) - left.begin());
+    };
+    std::vector<size_t> used(left.size(), 0); // at the first edge from a point: how many of its edges are used
+    Polygons            out;
+    for (size_t i = 0; i < left.size(); ++i) {
+        const Point start = left[i].first;
+        const size_t group = first_from(start);
+        if (group + used[group] > i)
+            continue;
+        Polygon outline;
+        for (size_t at = group;;) {
+            const auto &[from, to] = left[at + used[at]++];
+            outline.points.push_back(from);
+            if (to == start)
+                break;
+            at = first_from(to);
+        }
+        out.push_back(std::move(outline));
     }
     return out;
 }
@@ -2214,7 +2270,7 @@ std::vector<PaintedTop> painted_open_tops(const PrintObject &object, const std::
         if (patch.facing != Facing::Level)
             continue;
         for (const auto &[i, painted] : tops_by_layer(patch, slice_z))
-            if (ExPolygons area = smoothed(painted); !area.empty())
+            if (ExPolygons area = smoothed(outlines(painted)); !area.empty())
                 out.back().tops.emplace(i, std::move(area));
     }
     return out;

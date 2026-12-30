@@ -21,6 +21,7 @@
 #include "test_data.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -93,16 +94,17 @@ void nt_faces(ModelVolume &volume, const NtFace &where, FacetsAnnotation ModelVo
 }
 
 // Part of the faces, by a state for each spot. In the coordinates of the object.
-void nt_where(ModelVolume &volume, const std::function<int(const Vec3d &)> &state, FacetsAnnotation ModelVolume::*layer = &ModelVolume::open_top_facets)
+void nt_where(ModelVolume &volume, const std::function<int(const Vec3d &)> &state, FacetsAnnotation ModelVolume::*layer = &ModelVolume::open_top_facets,
+              float finest = 0.1f)
 {
     const Transform3d m = volume.get_matrix();
-    TriangleSelector  selector(volume.mesh(), 0.1f);
+    TriangleSelector  selector(volume.mesh(), finest);
     selector.resample([&](const Vec3f &p) {
         TriangleSelector::SampledState s;
         s.leaf_area = 0.3f;    // finds a small spot in a large triangle
         s.state     = EnforcerBlockerType(state(m * p.cast<double>()));
         return s;
-    }, 0.1f);
+    }, finest);
     (volume.*layer).set(selector);
 }
 
@@ -856,4 +858,31 @@ TEST_CASE("No top layers: painting, slicing again and erasing", "[NoTopLayers]")
     CHECK_FALSE(s.object().is_step_done(posSlice));
     s.print.process();
     CHECK(Test::gcode(s.print) == never);
+}
+
+TEST_CASE("No top layers: a finely brushed round top is no burden", "[NoTopLayers][NoTopLayersFinePaint]")
+{
+    // The brush cuts the long narrow triangles of a round top into hundreds of thousands of splinters. A union of them took minutes.
+    const auto band = [](const Vec3d &p) {
+        const double turn = std::hypot(p.x(), p.y()) / 4. - std::atan2(p.y(), p.x()) / (2. * PI);
+        return p.z() > 4. - 1e-3 && turn - std::floor(turn) < 0.65 ? 1 : 0;
+    };
+    NtSliced s(nt_config(), make_cylinder(60., 4., 2. * PI / 720.),
+               [&band](Model &m) { nt_where(nt_part(m), band, &ModelVolume::open_top_facets, 0.05f); }, false);
+    const indexed_triangle_set painted = nt_part(s.model).open_top_facets.get_facets(nt_part(s.model), EnforcerBlockerType::OPEN_TOP);
+    REQUIRE(painted.indices.size() > 200000);
+    double mm2 = 0.;
+    for (const stl_triangle_vertex_indices &f : painted.indices) {
+        const Vec3d a = painted.vertices[f(0)].cast<double>(), b = painted.vertices[f(1)].cast<double>(), c = painted.vertices[f(2)].cast<double>();
+        mm2 += 0.5 * (b - a).cross(c - a).norm();
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    s.print.process();
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    CAPTURE(painted.indices.size(), seconds);
+    CHECK(seconds < 20.);
+    // The bands are 2.6 mm wide and come out as painted.
+    CHECK_THAT(nt_mm2(s.layer(s.count() - 1).open_tops), Catch::Matchers::WithinRel(mm2, 0.02));
+    CHECK(s.layer(s.count() - 2).open_tops.empty());
 }
