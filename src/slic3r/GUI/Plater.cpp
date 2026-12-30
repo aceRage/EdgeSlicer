@@ -13812,6 +13812,12 @@ struct Plater::priv
     DynamicPrintConfig full_config_with_fitted_tower(PartPlate *plate, unsigned int &return_state);
     // Print::apply() for a plate that was just selected: the caller validates it without update_background_process().
     Print::ApplyStatus apply_selected_plate(PartPlate *plate);
+    // Whether apply() left a sliced plate without its G-code (SlicedPlateCheck.hpp). Asked right after an apply().
+    bool sliced_plate_outdated(PartPlate *plate, Print::ApplyStatus applied) const;
+    void mark_plate_outdated(PartPlate *plate);
+    // Applies the project to a sliced plate, shown or not, and marks it when it is outdated: true then.
+    bool recheck_sliced_plate(int plate_index);
+    std::vector<int> plates_to_send(int plate_index);
     // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
     bool restart_background_process(unsigned int state);
     // returns bit mask of UpdateBackgroundProcessReturnState
@@ -18140,6 +18146,67 @@ Print::ApplyStatus Plater::priv::apply_selected_plate(PartPlate *plate)
     return background_process.apply(this->model, config);
 }
 
+bool Plater::priv::sliced_plate_outdated(PartPlate *plate, Print::ApplyStatus applied) const
+{
+    const Print *print     = printer_technology == ptFFF ? plate->fff_print() : nullptr;
+    const bool   gcode_done = print == nullptr || print->finished();
+    return SlicedPlate::outdated_after_apply(plate->is_slice_result_valid(), (applied & PrintBase::APPLY_STATUS_INVALIDATED) != 0, gcode_done,
+                                             q->only_gcode_mode() || q->using_exported_file());
+}
+
+void Plater::priv::mark_plate_outdated(PartPlate *plate)
+{
+    const bool group_dirty = partplate_list.is_filament_group_dirty();
+    plate->update_slice_result_valid_state(false);
+    // Slice all asked about the filament grouping before its first plate, for all of them.
+    if (m_slice_all)
+        partplate_list.set_filament_group_dirty(group_dirty);
+}
+
+bool Plater::priv::recheck_sliced_plate(int plate_index)
+{
+    PartPlate *plate = partplate_list.get_plate(plate_index);
+    if (plate == nullptr || !plate->is_slice_result_valid())
+        return false;
+    auto point_at_current_plate = [this]() {
+        partplate_list.update_slice_context_to_current_plate(background_process);
+        update_print_volume_state();
+    };
+    const bool         shown   = plate_index == partplate_list.get_curr_plate_index();
+    Print::ApplyStatus applied = Print::APPLY_STATUS_UNCHANGED;
+    if (shown) {
+        point_at_current_plate();
+        applied = apply_selected_plate(plate);
+        notify_filament_compatibility_after_apply();
+    } else {
+        ScopeGuard back(point_at_current_plate); // after the plate shown is the current one again
+        PartPlateList::CurrentPlateSwitch only_for_this(partplate_list, plate_index);
+        point_at_current_plate();
+        applied = apply_selected_plate(plate);
+    }
+    if (!sliced_plate_outdated(plate, applied))
+        return false;
+    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": plate " << plate_index + 1 << " changed since it was sliced";
+    mark_plate_outdated(plate);
+    if (shown && preview != nullptr) {
+        reset_gcode_toolpaths();
+        preview->reload_print();
+    }
+    main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, can_current_plate_be_sliced());
+    return true;
+}
+
+std::vector<int> Plater::priv::plates_to_send(int plate_index)
+{
+    if (plate_index != PLATE_ALL_IDX)
+        return {plate_index == PLATE_CURRENT_IDX ? partplate_list.get_curr_plate_index() : plate_index};
+    std::vector<int> plates;
+    for (int i = 0; i < partplate_list.get_plate_count(); ++i)
+        if (PartPlate *plate = partplate_list.get_plate(i); !plate->empty() && !plate->is_all_instances_unprintable())
+            plates.push_back(i);
+    return plates;
+}
+
 // Update background processing thread from the current config and Model.
 // Returns a bitmask of UpdateBackgroundProcessReturnState.
 unsigned int Plater::priv::update_background_process(bool force_validation, bool postpone_error_messages, bool switch_print)
@@ -21244,6 +21311,8 @@ void Plater::priv::on_action_print_plate(SimpleEvent&)
 
     PresetBundle& preset_bundle = *wxGetApp().preset_bundle;
     if (preset_bundle.use_bbl_network()) {
+        if (!q->confirm_sliced_plates_current(PLATE_CURRENT_IDX))
+            return;
         // BBS
         if (!m_select_machine_dlg)
             m_select_machine_dlg = new SelectMachineDialog(q);
@@ -21259,6 +21328,8 @@ void Plater::priv::on_action_print_plate(SimpleEvent&)
 
 void Plater::priv::on_action_send_to_multi_machine(SimpleEvent&)
 {
+    if (!q->confirm_sliced_plates_current(PLATE_CURRENT_IDX))
+        return;
     if (!m_send_multi_dlg)
         m_send_multi_dlg = new SendMultiMachinePage(q);
     m_send_multi_dlg->prepare(partplate_list.get_curr_plate_index());
@@ -21328,6 +21399,8 @@ int Plater::priv::update_print_required_data(Slic3r::DynamicPrintConfig config, 
 
 void Plater::priv::on_action_send_to_printer(bool isall)
 {
+    if (!q->confirm_sliced_plates_current(isall ? PLATE_ALL_IDX : PLATE_CURRENT_IDX))
+        return;
 	if (!m_send_to_sdcard_dlg) m_send_to_sdcard_dlg = new SendToPrinterDialog(q);
     if (isall) {
         m_send_to_sdcard_dlg->prepare(PLATE_ALL_IDX);
@@ -21356,6 +21429,8 @@ void Plater::priv::on_action_print_all(SimpleEvent&)
 
     PresetBundle& preset_bundle = *wxGetApp().preset_bundle;
     if (preset_bundle.use_bbl_network()) {
+        if (!q->confirm_sliced_plates_current(PLATE_ALL_IDX))
+            return;
         // BBS
         if (!m_select_machine_dlg)
             m_select_machine_dlg = new SelectMachineDialog(q);
@@ -27629,6 +27704,10 @@ void Plater::export_gcode(bool prefer_removable)
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
         return;
 
+    // The export slices what is not sliced, as before; it does not swap a slice the person has seen for a new one.
+    if (p->partplate_list.get_curr_plate()->is_slice_result_valid() && !confirm_sliced_plates_current(PLATE_CURRENT_IDX))
+        return;
+
     // If possible, remove accents from accented latin characters.
     // This function is useful for generating file names to be processed by legacy firmwares.
     fs::path default_output_file;
@@ -27732,6 +27811,10 @@ void Plater::export_gcode_3mf(bool export_all)
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
         return;
 
+    const int plates_to_export = export_all ? PLATE_ALL_IDX : PLATE_CURRENT_IDX;
+    if (!confirm_sliced_plates_current(plates_to_export))
+        return;
+
     //calc default_output_file, get default output file from background process
     fs::path default_output_file;
     AppConfig& appconfig = *wxGetApp().app_config;
@@ -27777,7 +27860,8 @@ void Plater::export_gcode_3mf(bool export_all)
         }
     }
 
-    if (!output_path.empty()) {
+    // Again after the file dialog: the printer's spools can change while it is open.
+    if (!output_path.empty() && confirm_sliced_plates_current(plates_to_export)) {
         //BBS do not set to removable media path
         bool path_on_removable_media = false;
         p->notification_manager->new_export_began(path_on_removable_media);
@@ -27987,6 +28071,11 @@ void Plater::send_to_bambu_connect(bool all_plates)
     PartPlateList &plates = get_partplate_list();
     if (!all_plates && p->process_completed_with_error == plates.get_curr_plate_index())
         return;
+    const SlicedPlate::Check checked = recheck_sliced_plates(all_plates ? PLATE_ALL_IDX : PLATE_CURRENT_IDX);
+    if (!checked.ready() && checked.verdict != SlicedPlate::Verdict::NotSliced) { // not sliced: the words below
+        show_info(this, sliced_plates_message(checked), _L("Send to Bambu Connect"));
+        return;
+    }
     const bool ready = all_plates ? plates.is_all_slice_result_ready_for_export() :
                                     plates.get_curr_plate()->is_slice_result_ready_for_export();
     if (!ready) {
@@ -29827,6 +29916,8 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
     DynamicPrintConfig* physical_printer_config = &Slic3r::GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config;
     if (! physical_printer_config || p->model.objects.empty())
         return;
+    if (!confirm_sliced_plates_current(plate_idx))
+        return;
 
     PrintHostJob upload_job;
 
@@ -29916,6 +30007,8 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         if (choice == wxID_CANCEL)
             return;
         if (choice == wxID_OK) {
+            if (!confirm_sliced_plates_current(plate_idx))
+                return;
             app_cfg->set("multiace", "host", mdlg.address());
             auto host = std::make_unique<MultiAce::Host>(mdlg.origin());
             // Called on the queue's thread once multiACE took the file.
@@ -30012,6 +30105,12 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         upload_job.upload_data.group       = dlg.group();
         upload_job.upload_data.storage     = dlg.storage();
         upload_job.unload_at_end           = dlg.unload_at_end();
+
+        // The page uploads the file named above: look again now that the dialog is closed.
+        if (!confirm_sliced_plates_current(plate_idx)) {
+            SSWCP::clear_pending_unload_at_end();
+            return;
+        }
 
         // This path does not upload through the print-host queue: the bundled Device page below
         // does the whole task-config-and-start conversation, and hands its script to the slicer
@@ -30312,6 +30411,9 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
                 return;
         }
 
+        // The dialogs can stay open for long.
+        if (!confirm_sliced_plates_current(plate_idx))
+            return;
         if (use_3mf) {
             // Process gcode
             const int result = send_gcode(plate_idx, nullptr);
@@ -32646,6 +32748,9 @@ PartPlateList& Plater::get_partplate_list()
 
 void Plater::apply_background_progress()
 {
+    // A sliced file that is open is printed as it is: there is no project to compare it with.
+    if (only_gcode_mode() || using_exported_file())
+        return;
     PartPlate* part_plate = p->partplate_list.get_curr_plate();
     int plate_index = p->partplate_list.get_curr_plate_index();
     bool result_valid = part_plate->is_slice_result_valid();
@@ -32654,7 +32759,7 @@ void Plater::apply_background_progress()
     p->notify_filament_compatibility_after_apply();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, after apply, invalidated= %3%, previous result_valid %4% ") % __LINE__ % plate_index % invalidated % result_valid;
-    if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
+    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || p->sliced_plate_outdated(part_plate, invalidated))
     {
         part_plate->update_slice_result_valid_state(false);
         //p->ready_to_slice = true;
@@ -32695,6 +32800,61 @@ bool Plater::check_gcode_file_missing(int plate_index)
     if (!p->background_process.running() && plate->drop_slice_without_gcode_file() && plate == p->partplate_list.get_curr_plate())
         p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, p->can_current_plate_be_sliced());
     return true;
+}
+
+SlicedPlate::Check Plater::recheck_sliced_plates(int plate_index)
+{
+    struct Project
+    {
+        Plater       &plater;
+        Plater::priv &p;
+        bool sliced_file_open() const { return plater.only_gcode_mode() || plater.using_exported_file(); }
+        bool slicing() const { return p.m_is_slicing || !p.background_process.can_switch_print(); }
+        bool sliced(int plate) const { return p.partplate_list.get_plate(plate)->is_slice_result_valid(); }
+        // The presets are the shown project's (project strip): a hidden one is checked when it is shown.
+        bool finds_outdated(int plate) { return plater.is_active_project() && p.recheck_sliced_plate(plate); }
+    } project{*this, *p};
+    return SlicedPlate::check(project, p->plates_to_send(plate_index));
+}
+
+SlicedPlate::Check Plater::outdated_since_opened(int plate_index)
+{
+    SlicedPlate::Check check;
+    if (only_gcode_mode() || using_exported_file())
+        return check;
+    for (int plate : p->plates_to_send(plate_index))
+        if (const PartPlate *part_plate = p->partplate_list.get_plate(plate); part_plate != nullptr && !part_plate->is_slice_result_valid())
+            check.plates.push_back(plate);
+    if (!check.plates.empty())
+        check.verdict = SlicedPlate::Verdict::Outdated;
+    return check;
+}
+
+wxString Plater::sliced_plates_message(const SlicedPlate::Check &check)
+{
+    const std::string plates = SlicedPlate::plate_numbers(check.plates);
+    switch (check.verdict) {
+    case SlicedPlate::Verdict::Ready: break;
+    case SlicedPlate::Verdict::Slicing:
+        return _L("The slicer is still working. Try again when it is done.");
+    case SlicedPlate::Verdict::NotSliced: return _L("Plate") + " " + from_u8(plates) + ": " + _L("Print file not found. Please slice again.");
+    case SlicedPlate::Verdict::Outdated:
+        return check.plates.size() == 1 ?
+                   // TRN %1% is the plate number.
+                   format_wxstr(_L("Plate %1% changed since it was sliced. Slice it again, then print or export it."), plates) :
+                   // TRN %1% is a list of plate numbers, like "2, 3".
+                   format_wxstr(_L("Plates %1% changed since they were sliced. Slice them again, then print or export them."), plates);
+    }
+    return wxString();
+}
+
+bool Plater::confirm_sliced_plates_current(int plate_index, wxWindow *parent)
+{
+    const SlicedPlate::Check check = recheck_sliced_plates(plate_index);
+    if (check.ready())
+        return true;
+    show_info(parent != nullptr ? parent : this, sliced_plates_message(check));
+    return false;
 }
 
 //BBS: select Plate
@@ -32768,15 +32928,17 @@ int Plater::select_plate(int plate_index, bool need_slice)
         bool model_fits, validate_err;
 
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, after apply, invalidated= %3%, previous result_valid %4% ")%__LINE__ %plate_index  %invalidated %result_valid;
+        // Marked here, whichever view is shown and whoever selects the plate: apply() does not say it a second time.
+        const bool outdated = p->sliced_plate_outdated(part_plate, invalidated);
+        if (outdated)
+            p->mark_plate_outdated(part_plate);
         if (result_valid)
         {
             if (is_preview_shown())
             {
                 if (need_slice) { //from preview's thumbnail
                     // A plate whose moves Low RAM mode released is still sliced: the preview re-reads them.
-                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || !gcode_result->has_slice_moves()){
-                        if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
-                            part_plate->update_slice_result_valid_state(false);
+                    if (outdated || !gcode_result->has_slice_moves()){
                         p->process_completed_with_error = -1;
                         p->m_slice_all = false;
                         reset_gcode_toolpaths();
@@ -32793,16 +32955,20 @@ int Plater::select_plate(int plate_index, bool need_slice)
                     }
                 }
                 else {// from multiple slice's next, or a plate picked by the phone or a command
-                    // The slice stays; only the messages of the plate that was left have to go.
+                    // The slice stays, unless something changed since; the messages of the plate that was left have to go.
                     validate_current_plate(model_fits, validate_err);
+                    if (outdated) {
+                        reset_gcode_toolpaths();
+                        p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, !p->m_slice_all && p->can_current_plate_be_sliced());
+                        refresh_print();
+                    }
                 }
             }
             else
             {
                 validate_current_plate(model_fits, validate_err);
-                if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
+                if (outdated)
                 {
-                    part_plate->update_slice_result_valid_state(false);
                     // BBS
                     //p->show_action_buttons(true);
                     //p->ready_to_slice = true;
@@ -33139,11 +33305,11 @@ int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModi
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: after apply, invalidated= %2%, previous result_valid %3% ")%__LINE__ % invalidated %result_valid;
             if (result_valid)
             {
-                if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
+                if (p->sliced_plate_outdated(part_plate, invalidated))
                 {
                     //bool model_fits, validate_err;
                     //validate_current_plate(model_fits, validate_err);
-                    part_plate->update_slice_result_valid_state(false);
+                    p->mark_plate_outdated(part_plate);
 
                     // BBS
                     //p->show_action_buttons(true);

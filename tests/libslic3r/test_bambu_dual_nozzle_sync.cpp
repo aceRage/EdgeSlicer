@@ -292,6 +292,20 @@ TEST_CASE("The pre-fill keeps a filament off the extruder that does not reach it
     }
 }
 
+TEST_CASE("A confirmed tray is used only on its printer and for its filament type", "[DualNozzleSync]")
+{
+    Confirmation c;
+    c.dev_id = "printer-a";
+    c.trays  = { { 0, { 0, 3 } } };
+    CHECK(confirmed_tray_fits(c, "printer-a", "PLA", "PLA"));
+    CHECK_FALSE(confirmed_tray_fits(c, "printer-b", "PLA", "PLA"));
+    CHECK_FALSE(confirmed_tray_fits(c, "printer-a", "PLA", "PETG"));
+    CHECK_FALSE(confirmed_tray_fits(c, "printer-a", "PLA", ""));
+    // Confirmed with no printer at hand: no tray of any printer was seen then.
+    c.dev_id.clear();
+    CHECK_FALSE(confirmed_tray_fits(c, "printer-a", "PLA", "PLA"));
+}
+
 TEST_CASE("Confirmation is remembered until something relevant changes", "[DualNozzleSync]")
 {
     const PrinterState s    = h2c_state();
