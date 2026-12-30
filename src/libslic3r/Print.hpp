@@ -1063,6 +1063,10 @@ private:
     // layers a bed slab of another nozzle took (their filaments).
     std::vector<std::pair<unsigned int, double>> m_bed_slab_thin_first_layers;
     std::vector<unsigned int>                    m_bed_slab_covered_filaments;
+    // Parts whose walls and other lines print with two nozzle sizes, where the wall nozzle prints layers thinner than it
+    // can lay well because the finer nozzle holds the slabs down (filaments 1-based).
+    struct ThinSharedLayers { unsigned int filament; double nozzle; unsigned int finer_filament; double finer_nozzle; };
+    std::vector<ThinSharedLayers>                m_thin_shared_layers;
     // The fill half of the merge: lifts each merge span's fill onto its group top at the merged height and drops
     // the swallowed steps' fill. Runs at the end of prepare_infill(), before combine_infill().
     void combine_adaptive_infill();

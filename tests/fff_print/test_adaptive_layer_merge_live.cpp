@@ -492,6 +492,22 @@ TEST_CASE("Adaptive layer merge: the ladder window widens only a clamp that hold
 
     // The cause: under the raw clamp the 49 layers above a 10 mm cube's bed contact have no cover at all, so the
     // ladder is empty. The widened window cuts them into 23 slabs of 0.4 and one of 0.6.
+    // A finer nozzle's limit in the same region (`ceiling`): the 0.4's 0.28 mm holds a 0.8 at 0.2 layers to the sliced
+    // layers, and nothing widens the window past it.
+    auto capped = [](AdaptiveLayerHeightRange clamp, double base, double ceiling) {
+        return adaptive_ladder_height_range(clamp, 0.8, 0.4, base, ceiling);
+    };
+    CHECK_THAT(capped({ 0.16, 0.56 }, 0.2, 0.28).max_height, WithinAbs(0.28, 1e-9));
+    CHECK(adaptive_layer_band_size(0.8, 0.4, 0.2, capped({ 0.16, 0.56 }, 0.2, 0.28)) == 1);
+    CHECK_THAT(capped({ 0.24, 0.56 }, 0.2, 0.28).max_height, WithinAbs(0.28, 1e-9));
+    // 0.1 layers: slabs of 0.2, and a single layer where a run is odd.
+    CHECK(adaptive_layer_band_size(0.8, 0.4, 0.1, capped({ 0.16, 0.56 }, 0.1, 0.28)) == 2);
+    CHECK_THAT(capped({ 0.16, 0.56 }, 0.1, 0.28).max_height, WithinAbs(0.28, 1e-9));
+    CHECK(capped({ 0.16, 0.56 }, 0.1, 0.28).contains(0.1));
+    // A 0.6 beside the 0.8 leaves the 0.4 slabs, and a limit above the nozzle's own changes nothing.
+    CHECK(adaptive_layer_band_size(0.8, 0.4, 0.2, capped({ 0.16, 0.56 }, 0.2, 0.42)) == 2);
+    CHECK_THAT(capped({ 0.24, 0.56 }, 0.2, 0.9).max_height, WithinAbs(0.8, 1e-9));
+
     const std::vector<double> stack(50, 0.2);
     CHECK(build_adaptive_layer_ladder_for_test(stack, { 0.24, 0.56 }).empty());
     const std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder_for_test(stack, { 0.24, 0.8 });
@@ -500,6 +516,99 @@ TEST_CASE("Adaptive layer merge: the ladder window widens only a clamp that hold
     CHECK(bands.back().top_idx == 49);
     for (size_t i = 1; i < bands.size(); ++i)
         CHECK(bands[i].bottom_idx == bands[i - 1].top_idx + 1);
+}
+
+// A 12 mm part on filament 2 whose `feature` prints with filament 1, `height` tall, beside a cube of filament 1. The
+// slicing warnings of the part go to `warnings`.
+static std::vector<GcodeLayer> slice_shared_part(const DynamicPrintConfig &config, const char *feature, double height,
+                                                 std::vector<std::string> *warnings = nullptr)
+{
+    Model model;
+    for (int filament = 1; filament <= 2; ++filament) {
+        ModelObject *object = model.add_object();
+        object->name        = filament == 1 ? "cube" : "part";
+        object->add_volume(TriangleMesh(its_make_cube(12., 12., height)))->config.set("extruder", filament);
+        object->add_instance()->set_offset(Vec3d(40. + 40. * filament, 60., 0.));
+        object->ensure_on_bed();
+        if (filament == 2)
+            object->volumes.front()->config.set(feature, 1);
+    }
+    Print print;
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    REQUIRE(print.uses_multiple_nozzle_diameters());
+    const std::string  gcode = Test::gcode(print);
+    const PrintObject *part  = object_named(print, "part");
+    REQUIRE(part != nullptr);
+    if (warnings != nullptr)
+        for (const PrintStateBase::Warning &w : part->step_state_with_warnings(posPerimeters).warnings)
+            warnings->push_back(w.message);
+    // No height of the part goes missing: what each layer prints reaches down to the last printed one.
+    double printed = 0.;
+    for (const Layer *layer : part->layers())
+        if (layer->has_extrusions()) {
+            CHECK_THAT(layer->print_z - layer->effective_print_height(), WithinAbs(printed, 1e-6));
+            printed = layer->print_z;
+        }
+    CHECK_THAT(printed, WithinAbs(part->layers().back()->print_z, 1e-6));
+    return parse_layers(gcode);
+}
+
+TEST_CASE("Adaptive layer merge live: no nozzle lays a slab taller than its own limit", "[AdaptiveLayerMergeLive]")
+{
+    // The part's inner walls are the 0.8's (0.16 to 0.56 mm), the named feature the 0.4's (0.08 to 0.28 mm). The 0.4 laid
+    // it 0.4 mm high, the 0.8's slab. Two heights: the top skin ends on a slab, or on a single layer above it.
+    for (const char *feature : { "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament", "top_surface_filament" })
+        for (const double height : { 5., 5.2 }) {
+            CAPTURE(feature, height);
+            const std::vector<GcodeLayer> layers = slice_shared_part(h3c_like_04_08(), feature, height);
+            REQUIRE(! layers.empty());
+            double   fine = 0., coarse = 0.;
+            for (const GcodeLayer &layer : layers) {
+                if (const auto it = layer.heights.find(0); it != layer.heights.end() && ! it->second.empty())
+                    fine = std::max(fine, *it->second.rbegin());
+                if (const auto it = layer.heights.find(1); it != layer.heights.end() && ! it->second.empty())
+                    coarse = std::max(coarse, *it->second.rbegin());
+            }
+            CHECK(fine > 0.);
+            CHECK(fine <= 0.28 + 1e-6);
+            CHECK(coarse > 0.);
+            CHECK(coarse <= 0.56 + 1e-6);
+        }
+}
+
+TEST_CASE("Adaptive layer merge live: a finer outer wall still lets the 0.8 merge up to that nozzle's limit", "[AdaptiveLayerMergeLive]")
+{
+    // 0.1 layers: the 0.8 needs 0.16, the 0.4 lays up to 0.28, so the part prints 0.2 slabs (it printed 0.3 and more).
+    std::vector<std::string>      warnings;
+    const std::vector<GcodeLayer> layers = slice_shared_part(two_nozzles("0.4,0.8", "0.1", "0.08,0.16", "0.28,0.56"),
+                                                             "outer_wall_filament", 5., &warnings);
+    size_t slabs = 0;
+    double tallest = 0.;
+    for (const GcodeLayer &layer : layers)
+        if (const auto it = layer.heights.find(1); it != layer.heights.end() && ! it->second.empty()) {
+            tallest = std::max(tallest, *it->second.rbegin());
+            slabs += std::abs(*it->second.rbegin() - 0.2) < 1e-6;
+        }
+    CHECK_THAT(tallest, WithinAbs(0.2, 1e-6));
+    CHECK(slabs >= 20);
+    for (const std::string &w : warnings)
+        CHECK(w.find("too thin for its") == std::string::npos);
+}
+
+TEST_CASE("Adaptive layer merge live: walls left too thin by a finer outer wall are named", "[AdaptiveLayerMergeLive]")
+{
+    // The 0.2 lays 0.14 at most, so at 0.1 layers the 0.8's inner walls print 0.1 layers, under its 0.16.
+    std::vector<std::string>      warnings;
+    const std::vector<GcodeLayer> layers = slice_shared_part(two_nozzles("0.2,0.8", "0.1", "0.04,0.16", "0.14,0.56"),
+                                                             "outer_wall_filament", 3., &warnings);
+    for (const GcodeLayer &layer : layers)
+        if (const auto it = layer.heights.find(0); it != layer.heights.end() && ! it->second.empty())
+            CHECK(*it->second.rbegin() <= 0.14 + 1e-6);
+    CHECK(std::count_if(warnings.begin(), warnings.end(), [](const std::string &w) {
+        return w.find("Object part: the walls of filament 2 print in 0.1 mm layers, too thin for its 0.8 mm nozzle") != std::string::npos;
+    }) == 1);
 }
 
 TEST_CASE("Adaptive layer merge live: a single-diameter plate plans nothing and prints every layer as sliced", "[AdaptiveLayerMergeLive]")
