@@ -713,6 +713,8 @@ static void place_blocks_by_object(const std::vector<double> &heights, const Ski
         { "skirt_distance", 3 },
         { "brim_type",      "no_brim" },
         { "gcode_comments", 1 },
+        // Relative E, which validate() wants reset at each layer.
+        { "layer_change_gcode", "G92 E0" },
     });
     for (const auto &[key, value] : settings)
         config.set_deserialize_strict(key, value);
@@ -803,6 +805,7 @@ TEST_CASE("By object keeps the head clear of per-object draft shields", "[SkirtB
                 { "brim_type",                 brim ? "outer_only" : "no_brim" },
                 { "brim_width",                6 },
                 { "extruder_clearance_radius", clearance },
+                { "layer_change_gcode",        "G92 E0" },
             }, print, model, false);
         };
         for (gap = clearance; gap < 120.; gap += 0.5) {
