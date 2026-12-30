@@ -32,7 +32,8 @@ enum class PainterGizmoType {
     FUZZY_SKIN,
     TEXTURE_DISPLACEMENT,
     PAINT_SPLIT,
-    INSET
+    INSET,
+    NO_TOP_LAYERS
 };
 
 class TriangleSelectorGUI : public TriangleSelector {
@@ -128,6 +129,8 @@ public:
     void set_live_brush_colors(bool live) { m_live_brush_colors = live; }
     // The states are the depth slots of the Inset tool, in the colors the color set has for them.
     void set_live_inset_colors(bool live) { m_live_inset_colors = live; }
+    // State 1 is the paint of the No top layers tool, in the color the color set has for it.
+    void set_live_open_top_color(bool live) { m_live_open_top_color = live; }
     ColorRGBA state_color(size_t idx) const;
     // Leaves the painted triangles out of render(), for a gizmo that draws something else in their place.
     void set_hide_painted(bool hide) { m_hide_painted = hide; }
@@ -188,6 +191,7 @@ protected:
     std::vector<ColorRGBA> m_ebt_colors;
     bool                   m_live_brush_colors { false };
     bool                   m_live_inset_colors { false };
+    bool                   m_live_open_top_color { false };
     bool                   m_hide_painted { false };
 
     bool                        m_filter_state = false;

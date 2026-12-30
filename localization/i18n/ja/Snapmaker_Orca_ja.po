@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -7606,6 +7606,9 @@ msgstr "ペイントしたファジー壁面を削除"
 msgid "Remove painted insets"
 msgstr "ペイントした沈め込みを削除"
 
+msgid "Remove No top layers paint"
+msgstr "トップ面なしのペイントを削除"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "カットの一部であるオブジェクトからコネクターを削除"
 
@@ -12622,14 +12625,97 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "%1% mmの線の速度"
 
+msgid "create new preset failed."
+msgstr "新しいプリセットの作成に失敗しました。"
+
+msgid "Save first layer result"
+msgstr "1層目の結果を保存"
+
+msgid "Test"
+msgstr "テスト"
+
+msgid "Best square"
+msgstr "最も良い四角形"
+
+msgid "Z offset"
+msgstr "Zオフセット"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"まず行を選びます。線の間が閉じていて、透けて見える隙間がなく、表面が荒れたり"
+"削れたりしていない、最も低い行です。その行の中で、盛り上がりや溝がなく平らな"
+"流量を選びます。2つの四角形が同じように見える場合は、はがしてみて、しっかり付"
+"いていたもののうち、より高く流量の少ない方を選びます。"
+
+msgid "Stock preset, save as"
+msgstr "標準プリセットのため別名で保存"
+
+msgid "Printer"
+msgstr "プリンター"
+
+msgid "Save the Z offset to"
+msgstr "Zオフセットの保存先"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+"フィラメント: このフィラメントを使う造形だけが変わります。プリンター: このプ"
+"リンターでの造形がすべて変わります。"
+
+msgid "Bottom surface flow ratio"
+msgstr "底面流量比"
+
+msgid "Undo"
+msgstr "元に戻す"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"保存できる1層目テストはまだありません。「キャリブレーション > 1層目 > テスト"
+"を開始」で開始し、先に造形してください。"
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% はもうありません。"
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%: %2%、変更なし"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%: %2% (現在は %3%)"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+"注意: %1% もこのテストの後に %2% から %3% に変わっています。2つのZオフセット"
+"は加算されます。"
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "%1% に保存しました"
+
+msgid "Your presets already print like this square."
+msgstr "現在のプリセットは、すでにこの四角形と同じ設定です。"
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "%1% を保存できませんでした。"
+
 msgid "Save max flowrate result"
 msgstr "最大流量の結果を保存"
 
 msgid "High flow"
 msgstr "ハイフロー"
-
-msgid "Test"
-msgstr "テスト"
 
 msgid "Save to filament"
 msgstr "フィラメントに保存"
@@ -12662,12 +12748,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "安全マージン"
-
-msgid "Stock preset, save as"
-msgstr "標準プリセットのため別名で保存"
-
-msgid "Undo"
-msgstr "元に戻す"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -12723,13 +12803,6 @@ msgstr ""
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr ""
 "%1% には積層ピッチ%2% mmの行がすでにあります: %3%。%4%に置き換えますか？"
-
-msgid "create new preset failed."
-msgstr "新しいプリセットの作成に失敗しました。"
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "%1% を保存できませんでした。"
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13209,9 +13282,6 @@ msgstr "色変更"
 msgctxt "Noun"
 msgid "Print"
 msgstr "造形"
-
-msgid "Printer"
-msgstr "プリンター"
 
 msgid "Total estimation"
 msgstr "予測合計"
@@ -13911,6 +13981,21 @@ msgstr ""
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr ""
 "モバイルハブが起動しませんでした。しばらくしてからもう一度お試しください。"
+
+msgid "Start test"
+msgstr "テストを開始"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr "Zオフセットと流量の異なる四角形を1枚のプレートに造形します"
+
+msgid "Save result"
+msgstr "結果を保存"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "最も良い四角形のZオフセットと流量を保存します"
+
+msgid "First layer"
+msgstr "1層目"
 
 msgid "Start a new window"
 msgstr "新規ウインドウ"
@@ -15487,6 +15572,9 @@ msgstr "ファジー壁面のペイント"
 
 msgid "Painted insets"
 msgstr "ペイントした沈め込み"
+
+msgid "No top layers"
+msgstr "トップ面なし"
 
 msgid "Color Pattern"
 msgstr "カラーパターン"
@@ -17276,6 +17364,16 @@ msgstr ""
 "キャリブレーション用の速度が指定されていません。デフォルトの最適速度を使いま"
 "す "
 
+msgid "First layer test"
+msgstr "1層目テスト"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+"テストが新しいプロジェクトの設定に合いません。もう一度開始して、現在の許容範"
+"囲を確認してください。"
+
 msgid "Import SLA archive"
 msgstr "SLAアーカイブをインポート"
 
@@ -17485,6 +17583,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "沈め込みを適用"
+
+msgid "No top layers paint is not part of this file."
+msgstr "トップ面なしのペイントはこのファイルに含まれません。"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Bambu Studio用のプロジェクトをエクスポートできませんでした。"
@@ -20913,13 +21014,17 @@ msgstr "他の層の速度"
 msgid "Overhang speed"
 msgstr "オーバーハング速度"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"オーバーハングを造形時の速度です。オーバーハングの角度が線幅に対する割合で表"
-"示します。0は減速無しで壁面の速度が使用されます。"
 
 msgid "Set speed for external and internal bridges"
 msgstr "外部および内部ブリッジの速度を設定"
@@ -23946,6 +24051,59 @@ msgstr "スカートは、左ノズルの到達範囲の端で短くしました
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "スカートは、右ノズルの到達範囲の端で短くしました。"
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "1層目テストは混合フィラメントでは造形できません。"
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"1層目テストは有効ではなくなりました。すべての四角形が同じ高さで造形されます。"
+"Zオフセットを造形するには、テストをもう一度開始してください。"
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+"1層目テストはオブジェクト順では造形できません。造形シーケンスを積層順にしてく"
+"ださい。"
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "1層目テストはスパイラルモードでは造形できません。"
+
+msgid "Start the first layer test again."
+msgstr "1層目テストをもう一度開始してください。"
+
+msgid "The first layer height changed."
+msgstr "1層目の高さが変わりました。"
+
+msgid "The first layer test cannot print on a raft."
+msgstr "1層目テストはラフトの上には造形できません。"
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "1層目テストの四角形の高さが1層分ではありません。"
+
+msgid "The first layer test must print with one filament."
+msgstr "1層目テストは1種類のフィラメントで造形する必要があります。"
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "1層目テストの四角形にZオフセットがありません。"
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"1層目テストの四角形のZオフセットが %1% mmです。この設定では %2%～%3% mmにでき"
+"ます。"
+
+msgid "The number strips of the first layer test must print first."
+msgstr "1層目テストの数字の帯は最初に造形する必要があります。"
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr "1層目テストの行は、高い行から低い行の順に造形する必要があります。"
+
 msgid "Honeycomb"
 msgstr "ハニカム"
 
@@ -26121,9 +26279,6 @@ msgstr ""
 "実際に使用されるトップ面の流量は、この値にフィラメントの流量比を掛け、設定さ"
 "れている場合はオブジェクトの流量比も掛けて計算されます。"
 
-msgid "Bottom surface flow ratio"
-msgstr "底面流量比"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -26475,54 +26630,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"壁面が上向きにカールしている可能性がある領域で造形を減速するには、このオプ"
-"ションを有効にします。例えば、Benchyの船首のような鋭角部のオーバーハングを造"
-"形する際に追加の減速が適用され、複数の層にわたって蓄積するカールを抑えられま"
-"す。\n"
-"\n"
-"プリンターの冷却が十分に強力であるか、造形速度が十分に遅く壁面のカールが起き"
-"ない場合を除き、通常はこのオプションを有効にすることをおすすめします。\n"
-"外壁速度が高い状態で造形している場合、造形速度の差が大きくなりエクストルー"
-"ダーが要求された流量変化に追随できなくなるため、減速時に壁面のアーティファク"
-"トが生じることがあります。\n"
-"これらのアーティファクトの根本原因は、多くの場合PAの調整がわずかにずれている"
-"ことであり、特にPAスムーズ時間が長い場合に顕著です。\n"
-"\n"
-"このオプションを有効にする際の推奨事項:\n"
-"1. Pressure Advanceのスムーズ時間を0.015 - 0.02に下げ、エクストルーダーが速度"
-"変化に素早く反応するようにします。\n"
-"2. 最小造形速度を上げて減速の幅を抑え、速い区間と遅い区間の差を小さくしま"
-"す。\n"
-"3. それでもアーティファクトが出る場合は、押出レートスムージング (ERS) を有効"
-"にして流量の遷移をさらに滑らかにします。\n"
-"\n"
-"注意: このオプションを有効にすると、オーバーハング壁面はオーバーハングとして"
-"扱われるため、オーバーハングする壁面がブリッジの一部であってもオーバーハング"
-"速度が適用されます。例えば、壁面が100%オーバーハングで下に支える壁がない場"
-"合、100%のオーバーハング速度が適用されます。"
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "mm/s 或は %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "外部"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"外から見えるブリッジ押出の速度です。\n"
-"\n"
-"また、「カールした壁面で減速」が無効の場合、またはクラシックオーバーハング"
-"モードが有効の場合は、支えが13%未満のオーバーハング壁面の造形速度にもなります"
-"（ブリッジの一部かオーバーハングかを問いません）。"
 
 msgid "Internal"
 msgstr "内部"
@@ -26566,43 +26763,31 @@ msgstr ""
 "オンにすると、プロセスの設定の代わりに、このフィラメントのオーバーハング減速"
 "のスイッチ、オーバーハング速度、ブリッジ速度が使用されます。"
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"オーバーハングが線幅の10%～25%の壁面の速度です。0は壁面速度を使用することを意"
-"味します。"
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"オーバーハングが線幅の25%～50%の壁面の速度です。0は壁面速度を使用することを意"
-"味します。"
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"オーバーハングが線幅の50%～75%の壁面の速度です。0は壁面速度を使用することを意"
-"味します。"
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"オーバーハングが線幅の75%～100%の壁面の速度です。0は壁面速度を使用することを"
-"意味します。"
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"下の層との重なりが0の、100%オーバーハング壁面の速度です。0はその部分でブリッ"
-"ジ速度を使用することを意味します（「カールした壁面で減速」が有効な場合は"
-"75%-100%の速度）。"
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -34528,9 +34713,6 @@ msgstr "偶奇"
 msgid "Close holes"
 msgstr "穴を閉じる"
 
-msgid "Z offset"
-msgstr "Zオフセット"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -40538,9 +40720,6 @@ msgstr "Wikiガイド: 体積速度キャリブレーション"
 msgid "Already printed?"
 msgstr "造形済みですか？"
 
-msgid "Save result"
-msgstr "結果を保存"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -40959,6 +41138,121 @@ msgid ""
 msgstr ""
 "2本の帯のアイロン流量テストが、ベッドのY方向に収まりません。奥行きのあるベッ"
 "ドのプリンターを使ってください。"
+
+msgid "Lowest"
+msgstr "最小"
+
+msgid "Highest"
+msgstr "最大"
+
+msgid "Step size"
+msgstr "刻み"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr "値ごとに四角形を1行造形します。値が低いほどプレートに近づきます。"
+
+msgid "First layer flow"
+msgstr "1層目の流量"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"値ごとに四角形を1列造形します。値は底面流量比です。四角形を埋める線だけが変わ"
+"り、周りの壁は変わりません。"
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "流量を戻しました。このテストの範囲は %1%～%2% です。"
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+"Zオフセットを %1% mmにしました。これより低いと、流量 %2% では隙間に対して樹脂"
+"が多すぎます。"
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Zオフセットを %1% mmにしました。設定済みのZオフセットを含めて、ノズルはプレー"
+"トから %2% mm以上離す必要があります。"
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+"Zオフセットを %1% mmにしました。このテストで下げられるのは、現在より最大 %2% "
+"mmまでです。"
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+"Zオフセットを %1% mmにしました。このテストで下げられるのは、現在より最大で1層"
+"目の高さの %2%%% までです。"
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr "Zオフセットを、このテストの上限である %1% mmにしました。"
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+"テストできません。設定済みのZオフセットにより、1層目はすでに %1% mmで造形され"
+"ます。"
+
+msgid "Enter a number in every field."
+msgstr "すべての欄に数値を入力してください。"
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr "最小値は最大値以下、刻みは0.01以上にしてください。"
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr ""
+"値はそれぞれ最大 %1% 個です。刻みを大きくするか、範囲を狭くしてください。"
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "四角形がプレートに収まりません。値の数を減らしてください。"
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "1層目 %1% mm、%2%%3% mm/s (現在の設定)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+"四角形 %1% 個、%2% x %3% mm、約 %4% 分、%5% g (加熱とスタートG-codeを除く)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+"ここで設定できる最小のZオフセット: %1% mm。0は現在の造形と同じ高さです。"
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+"プリンターとフィラメントには、合わせて %1% mmのZオフセットがすでにあります。"
+"テストの値はこれに加算されます。"
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr ""
+"プリンターのスタートG-codeも、一部のプレートでZをずらします。テストの値はそれ"
+"にも加算されます。"
 
 msgid "Choose a slot for the selected color"
 msgstr "選択した色のスロットを選んでください"
@@ -45903,6 +46197,52 @@ msgstr ""
 "フィラメント割り当てを手動にしてから（フィラメントのメニューの「造形先: 左ま"
 "たは右」でノズルを選択）、もう一度スライスしてください。"
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "スパイラル: トップ面なしのペイントは使用されません。"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "未適用 %1% か所 (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "水平な上面ではない %1% か所"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "くぼみの中 %1% か所"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "ソリッドで造形 %1% か所 (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "小さすぎる %1% か所"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "ほかのソリッド層の中 %1% か所"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "トップ面なし: %1%。"
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"トップ面のない部分にサポートが立っています (%1% か所)。そこでサポートをブロッ"
+"クしないと、土台が粗くなります。"
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -45979,6 +46319,9 @@ msgstr "継ぎ目"
 
 msgid "fuzzy skin"
 msgstr "ファジー壁面"
+
+msgid "no top layers"
+msgstr "トップ面なし"
 
 msgid "There is no painted inset to apply."
 msgstr "適用できるペイントした沈め込みがありません。"
@@ -56644,6 +56987,44 @@ msgstr "沈め込みを終了"
 msgid "Inset editing"
 msgstr "沈め込みの編集"
 
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"トップ面なし: あとで覆われる上面をペイントします。その面はトップ面を作らず、"
+"インフィルのまま開いた状態で造形されます。"
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "開いた状態で造形されるのは水平な上面だけです。"
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "斜面、側面、下面のペイントは無視されます。"
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"斜面、側面、下面のペイントは無視されます。\n"
+"幅が約6 mmまでの小さな部分は、周囲のソリッドインフィルが入り込むため、ソリッ"
+"ドのまま造形されます。"
+
+msgid "Erase No top layers paint"
+msgstr "トップ面なしのペイントを消去"
+
+msgid "Paint No top layers"
+msgstr "トップ面なしをペイント"
+
+msgid "Entering No top layers"
+msgstr "トップ面なしを開始"
+
+msgid "Leaving No top layers"
+msgstr "トップ面なしを終了"
+
+msgid "No top layers editing"
+msgstr "トップ面なしの編集"
+
 msgid "Entering Measure gizmo"
 msgstr "計測ギズモを開始"
 
@@ -59903,6 +60284,123 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "オーバーハングを造形時の速度です。オーバーハングの角度が線幅に対する割合で"
+#~ "表示します。0は減速無しで壁面の速度が使用されます。"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "壁面が上向きにカールしている可能性がある領域で造形を減速するには、このオプ"
+#~ "ションを有効にします。例えば、Benchyの船首のような鋭角部のオーバーハングを"
+#~ "造形する際に追加の減速が適用され、複数の層にわたって蓄積するカールを抑えら"
+#~ "れます。\n"
+#~ "\n"
+#~ "プリンターの冷却が十分に強力であるか、造形速度が十分に遅く壁面のカールが起"
+#~ "きない場合を除き、通常はこのオプションを有効にすることをおすすめします。\n"
+#~ "外壁速度が高い状態で造形している場合、造形速度の差が大きくなりエクストルー"
+#~ "ダーが要求された流量変化に追随できなくなるため、減速時に壁面のアーティファ"
+#~ "クトが生じることがあります。\n"
+#~ "これらのアーティファクトの根本原因は、多くの場合PAの調整がわずかにずれてい"
+#~ "ることであり、特にPAスムーズ時間が長い場合に顕著です。\n"
+#~ "\n"
+#~ "このオプションを有効にする際の推奨事項:\n"
+#~ "1. Pressure Advanceのスムーズ時間を0.015 - 0.02に下げ、エクストルーダーが"
+#~ "速度変化に素早く反応するようにします。\n"
+#~ "2. 最小造形速度を上げて減速の幅を抑え、速い区間と遅い区間の差を小さくしま"
+#~ "す。\n"
+#~ "3. それでもアーティファクトが出る場合は、押出レートスムージング (ERS) を有"
+#~ "効にして流量の遷移をさらに滑らかにします。\n"
+#~ "\n"
+#~ "注意: このオプションを有効にすると、オーバーハング壁面はオーバーハングとし"
+#~ "て扱われるため、オーバーハングする壁面がブリッジの一部であってもオーバーハ"
+#~ "ング速度が適用されます。例えば、壁面が100%オーバーハングで下に支える壁がな"
+#~ "い場合、100%のオーバーハング速度が適用されます。"
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "外から見えるブリッジ押出の速度です。\n"
+#~ "\n"
+#~ "また、「カールした壁面で減速」が無効の場合、またはクラシックオーバーハング"
+#~ "モードが有効の場合は、支えが13%未満のオーバーハング壁面の造形速度にもなり"
+#~ "ます（ブリッジの一部かオーバーハングかを問いません）。"
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "オーバーハングが線幅の10%～25%の壁面の速度です。0は壁面速度を使用すること"
+#~ "を意味します。"
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "オーバーハングが線幅の25%～50%の壁面の速度です。0は壁面速度を使用すること"
+#~ "を意味します。"
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "オーバーハングが線幅の50%～75%の壁面の速度です。0は壁面速度を使用すること"
+#~ "を意味します。"
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "オーバーハングが線幅の75%～100%の壁面の速度です。0は壁面速度を使用すること"
+#~ "を意味します。"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "下の層との重なりが0の、100%オーバーハング壁面の速度です。0はその部分でブ"
+#~ "リッジ速度を使用することを意味します（「カールした壁面で減速」が有効な場合"
+#~ "は75%-100%の速度）。"
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

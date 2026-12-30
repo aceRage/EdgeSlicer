@@ -1,12 +1,9 @@
 #include "MaxFlowResultDialog.hpp"
 
+#include "CalibPresetSave.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
-#include "MainFrame.hpp"
 #include "MsgDialog.hpp"
-#include "Plater.hpp"
-#include "SavePresetDialog.hpp"
-#include "Tab.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/ComboBox.hpp"
@@ -15,51 +12,21 @@
 #include "format.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
-#include "slic3r/Utils/NetworkAgent.hpp"
 
 #include <wx/datetime.h>
 #include <wx/sizer.h>
 
 #include <algorithm>
 
-#include <boost/algorithm/string/trim.hpp>
-
 namespace Slic3r { namespace GUI {
 
 namespace {
 
-wxString number(double value, int precision)
-{
-    wxString text = wxString::FromCDouble(value, precision);
-    if (text.Contains(".")) {
-        while (text.EndsWith("0"))
-            text.RemoveLast();
-        if (text.EndsWith("."))
-            text.RemoveLast();
-    }
-    return text;
-}
-
-bool read_number(const TextInput* field, double& value)
-{
-    wxString text = field->GetTextCtrl()->GetValue();
-    text.Replace(",", ".");
-    text.Trim().Trim(false);
-    return !text.empty() && text.ToCDouble(&value);
-}
+wxString number(double value, int precision) { return trimmed_number(value, precision); }
 
 wxString flow_text(double flow) { return number(flow, 1) + " " + from_u8(u8"mm³/s"); }
 
-// "Generic PLA @U1" -> "Generic PLA Max Flow @U1": the same filament on another printer needs a preset of its own.
-std::string calibrated_name(const Preset& stock)
-{
-    const size_t at = stock.name.find('@');
-    if (at == std::string::npos || at == 0)
-        return stock.name + " Max Flow";
-    std::string filament = stock.name.substr(0, at);
-    boost::trim(filament);
-    return filament + " Max Flow " + stock.name.substr(at);
-}
+std::string calibrated_name(const Preset& stock) { return calibrated_preset_name(stock, "Max Flow"); }
 
 } // namespace
 
@@ -346,45 +313,14 @@ void MaxFlowResultDialog::save()
     const auto change  = [test, height, found, set_max](DynamicPrintConfig& config) {
         save_filament_flow_row(config, test->flow_type, height, found.saved_flow, set_max, test->test.nozzle_diameter, test->test.line_width);
     };
-    PresetBundle&     bundle    = *wxGetApp().preset_bundle;
-    PresetCollection& filaments = bundle.filaments;
+    PresetCollection& filaments = wxGetApp().preset_bundle->filaments;
     m_undo.clear();
     std::string name = preset->name;
     if (preset->is_system || preset->is_external) {
-        // As the other calibrations save a stock filament: a new user preset, which takes the stock one's place.
-        const std::string stock    = preset->name;
         const std::string new_name = into_u8(m_name->GetTextCtrl()->GetValue().Trim().Trim(false));
-        if (const PresetNameCheck check = validate_preset_name(filaments, new_name, std::string(), PresetNameUse::Rename);
-            check.level != PresetNameCheck::Level::Ok) {
-            MessageDialog(this, preset_name_check_message(check, new_name), _L("Save max flowrate result"), wxICON_WARNING | wxOK).ShowModal();
+        if (!save_stock_preset_as(this, _L("Save max flowrate result"), Preset::TYPE_FILAMENT, preset->name, new_name, change))
             return;
-        }
-        Preset       copy      = *preset;
-        const Preset open      = filaments.get_edited_preset();
-        const auto   unsaved   = open.name == stock ? open.config.diff(copy.config) : t_config_option_keys();
-        change(copy.config);
-        filaments.save_current_preset(new_name, false, false, &copy, &bundle.printers.get_selected_preset_base());
-        Preset* created = filaments.find_preset(new_name, false, true);
-        if (created == nullptr) {
-            MessageDialog(this, _L("create new preset failed."), _L("Save max flowrate result"), wxICON_WARNING | wxOK).ShowModal();
-            return;
-        }
-        created->sync_info = "create";
-        if (wxGetApp().is_user_login())
-            created->user_id = wxGetApp().getAgent()->get_user_id();
-        created->save_info();
-        bundle.update_compatible(PresetSelectCompatibleType::Never);
-        wxGetApp().sidebar().update_presets_from_to(Preset::TYPE_FILAMENT, stock, new_name);
-        // Saving opened the new preset. Unsaved edits of the one that was open stay.
-        if (open.name != stock) {
-            filaments.select_preset_by_name(open.name, true);
-            filaments.get_edited_preset().config = open.config;
-        } else if (!unsaved.empty()) {
-            filaments.get_edited_preset().config.apply_only(open.config, unsaved);
-            change(filaments.get_edited_preset().config);
-        }
         name = new_name;
-        refresh_presets(true);
     } else {
         if (!filaments.update_user_preset(name, [this, &change](DynamicPrintConfig& config) {
                 m_undo.push_back(config);
@@ -423,21 +359,6 @@ void MaxFlowResultDialog::undo()
     update();
 }
 
-void MaxFlowResultDialog::refresh_presets(bool new_preset)
-{
-    if (Tab* tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT)) {
-        if (new_preset)
-            tab->load_current_preset();
-        else
-            tab->reload_config();
-        tab->update_dirty();
-        tab->update();
-    }
-    wxGetApp().sidebar().update_presets(Preset::TYPE_FILAMENT);
-    if (wxGetApp().mainframe != nullptr)
-        wxGetApp().mainframe->update_side_preset_ui();
-    if (wxGetApp().plater() != nullptr)
-        wxGetApp().plater()->update_project_dirty_from_presets();
-}
+void MaxFlowResultDialog::refresh_presets(bool new_preset) { refresh_saved_presets(Preset::TYPE_FILAMENT, new_preset); }
 
 }} // namespace Slic3r::GUI

@@ -34,6 +34,7 @@
 #include "libslic3r/PrintBase.hpp"
 
 #include "libslic3r/calib.hpp"
+#include "libslic3r/FirstLayerTest.hpp"
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 
@@ -535,6 +536,8 @@ public:
     void calib_input_shaping_damp(const Calib_Params& params);
     void Calib_Cornering(const Calib_Params& params);
     void calib_ironing_flow(const Calib_Params& params);
+    // filament: the slot, from 1. The ranges are checked again against the presets the new project has.
+    void calib_first_layer(const FirstLayerTestRange& z_offsets, const FirstLayerTestRange& flows, InfillPattern pattern, int filament);
 
     BuildVolume_Type get_build_volume_type() const;
 

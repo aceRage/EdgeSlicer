@@ -365,6 +365,10 @@ std::uint64_t instance_hash(const ModelObject &obj, const ModelInstance &inst, c
             H.str("inset");
             hash_paint(H, v->inset_facets);
         }
+        if (v->is_open_top_painted()) {
+            H.str("open_top");
+            hash_paint(H, v->open_top_facets);
+        }
     }
     return H.h;
 }

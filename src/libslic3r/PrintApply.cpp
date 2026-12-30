@@ -102,6 +102,8 @@ static inline void model_volume_list_copy_configs(ModelObject &model_object_dst,
         mv_dst.fuzzy_skin_facets.assign(mv_src.fuzzy_skin_facets);
         assert(mv_dst.inset_facets.id() == mv_src.inset_facets.id());
         mv_dst.inset_facets.assign(mv_src.inset_facets);
+        assert(mv_dst.open_top_facets.id() == mv_src.open_top_facets.id());
+        mv_dst.open_top_facets.assign(mv_src.open_top_facets);
         //FIXME what to do with the materials?
         // mv_dst.m_material_id = mv_src.m_material_id;
         ++ i_src;
@@ -2390,7 +2392,8 @@ Print::ApplyStatus Print::apply_with_map(const Model &model, DynamicPrintConfig 
                                           model_mmu_segmentation_data_changed(model_object, model_object_new) ||
                                           (model_object_new.is_mm_painted() && num_extruders_changed) ||
                                           model_fuzzy_skin_data_changed(model_object, model_object_new) ||
-                                          model_inset_data_changed(model_object, model_object_new);
+                                          model_inset_data_changed(model_object, model_object_new) ||
+                                          model_open_top_data_changed(model_object, model_object_new);
         bool supports_differ            = model_volume_list_changed(model_object, model_object_new, ModelVolumeType::SUPPORT_BLOCKER) ||
                                           model_volume_list_changed(model_object, model_object_new, ModelVolumeType::SUPPORT_ENFORCER);
         bool precise_seam_differ        = model_volume_list_changed(model_object, model_object_new, precise_seam_types);

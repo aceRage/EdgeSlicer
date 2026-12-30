@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -7686,6 +7686,9 @@ msgstr "Odebrat malovaný členitý povrch"
 msgid "Remove painted insets"
 msgstr "Odebrat malovaná zapuštění"
 
+msgid "Remove No top layers paint"
+msgstr "Odebrat malování Bez vrchních vrstev"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "Odstranění spojky z objektu, který je částí řezu"
 
@@ -12791,14 +12794,98 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "Rychlost při linii %1% mm"
 
+msgid "create new preset failed."
+msgstr "Vytvoření nové předvolby selhalo."
+
+msgid "Save first layer result"
+msgstr "Uložit výsledek testu první vrstvy"
+
+msgid "Test"
+msgstr "Test"
+
+msgid "Best square"
+msgstr "Nejlepší čtverec"
+
+msgid "Z offset"
+msgstr "Odsazení Z"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"Nejprve vyberte řádek: nejnižší, jehož linie jsou uzavřené, bez mezer, "
+"kterými je vidět, a bez hrubého nebo rozrytého povrchu. V tomto řádku "
+"vyberte průtok, při kterém je povrch rovný, bez hřebínků a rýh. Pokud dva "
+"čtverce vypadají stejně, odlepte je a zvolte ten vyšší s menším průtokem, "
+"který ještě dobře držel."
+
+msgid "Stock preset, save as"
+msgstr "Systémová předvolba, uložit jako"
+
+msgid "Printer"
+msgstr "Tiskárna"
+
+msgid "Save the Z offset to"
+msgstr "Uložit odsazení Z do"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+"Filament: změní se jen tisky s tímto filamentem. Tiskárna: změní se všechny "
+"tisky na této tiskárně."
+
+msgid "Bottom surface flow ratio"
+msgstr "Poměr průtoku spodní vrstvy"
+
+msgid "Undo"
+msgstr "Zpět"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"Zatím není uložit co: žádný test první vrstvy neexistuje. Spusťte ho přes "
+"Kalibrace > První vrstva > Spustit test a nejprve ho vytiskněte."
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% už neexistuje."
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%: %2%, beze změny"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%: %2% (nyní je %3%)"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+"Pozor: %1% se od tohoto testu také změnil, z %2% na %3%. Obě odsazení Z se "
+"sčítají."
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "Uloženo do %1%"
+
+msgid "Your presets already print like this square."
+msgstr "Vaše předvolby už tisknou jako tento čtverec."
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "%1% se nepodařilo uložit."
+
 msgid "Save max flowrate result"
 msgstr "Uložit výsledek testu maximálního průtoku"
 
 msgid "High flow"
 msgstr "Vysoký průtok"
-
-msgid "Test"
-msgstr "Test"
 
 msgid "Save to filament"
 msgstr "Uložit do filamentu"
@@ -12828,12 +12915,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "Bezpečnostní rezerva"
-
-msgid "Stock preset, save as"
-msgstr "Systémová předvolba, uložit jako"
-
-msgid "Undo"
-msgstr "Zpět"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -12888,13 +12969,6 @@ msgstr ""
 #, boost-format
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr "%1% už má řádek pro vrstvy %2% mm: %3%. Nahradit ho hodnotou %4%?"
-
-msgid "create new preset failed."
-msgstr "Vytvoření nové předvolby selhalo."
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "%1% se nepodařilo uložit."
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13378,9 +13452,6 @@ msgstr "Změna barvy"
 msgctxt "Noun"
 msgid "Print"
 msgstr "Tisk"
-
-msgid "Printer"
-msgstr "Tiskárna"
 
 msgid "Total estimation"
 msgstr "Celkový odhad"
@@ -14086,6 +14157,21 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "Mobilní hub se nespustil. Zkuste to prosím za chvíli znovu."
+
+msgid "Start test"
+msgstr "Spustit test"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr "Vytisknout na jedné podložce čtverce s různým odsazením Z a průtokem"
+
+msgid "Save result"
+msgstr "Uložit výsledek"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "Uložit odsazení Z a průtok nejlepšího čtverce"
+
+msgid "First layer"
+msgstr "První vrstva"
 
 msgid "Start a new window"
 msgstr "Začít nové okno"
@@ -15689,6 +15775,9 @@ msgstr "Malovaný členitý povrch"
 
 msgid "Painted insets"
 msgstr "Malovaná zapuštění"
+
+msgid "No top layers"
+msgstr "Bez vrchních vrstev"
 
 msgid "Color Pattern"
 msgstr "Barevný vzor"
@@ -17505,6 +17594,16 @@ msgstr ""
 "Nebyly zadány žádné rychlosti pro kalibraci. Použije se výchozí optimální "
 "rychlost "
 
+msgid "First layer test"
+msgstr "Test první vrstvy"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+"Test neodpovídá nastavení nového projektu. Spusťte ho znovu a uvidíte, co je "
+"teď povoleno."
+
 msgid "Import SLA archive"
 msgstr "Importovat SLA archiv"
 
@@ -17718,6 +17817,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Použít zapuštění"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Malování Bez vrchních vrstev není součástí tohoto souboru."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Projekt se nepodařilo exportovat pro Bambu Studio."
@@ -21208,14 +21310,17 @@ msgstr "Rychlost ostatních vrstev"
 msgid "Overhang speed"
 msgstr "Rychlost převisů"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"Toto je rychlost pro různé stupně převisů. Stupně převisů jsou vyjádřeny "
-"jako procento šířky extruze. 0 rychlost znamená žádné zpomalení pro používá "
-"s rozsahy stupňů převisů a rychlost stěny"
 
 msgid "Set speed for external and internal bridges"
 msgstr "Nastavit rychlost pro vnější a vnitřní mosty"
@@ -24310,6 +24415,59 @@ msgstr "Obrys zkrácen na okraji dosahu levé trysky."
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "Obrys zkrácen na okraji dosahu pravé trysky."
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "Test první vrstvy nelze tisknout s míchaným filamentem."
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"Test první vrstvy už není aktivní: všechny čtverce se vytisknou ve stejné "
+"výšce. Chcete-li tisknout odsazení Z, spusťte test znovu."
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+"Test první vrstvy nelze tisknout podle objektu. Nastavte tiskovou sekvenci "
+"podle vrstvy."
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "Test první vrstvy nelze tisknout v režimu spirálové vázy."
+
+msgid "Start the first layer test again."
+msgstr "Spusťte test první vrstvy znovu."
+
+msgid "The first layer height changed."
+msgstr "Výška první vrstvy se změnila."
+
+msgid "The first layer test cannot print on a raft."
+msgstr "Test první vrstvy nelze tisknout na raftu."
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "Čtverec testu první vrstvy není vysoký přesně jednu vrstvu."
+
+msgid "The first layer test must print with one filament."
+msgstr "Test první vrstvy se musí tisknout jedním filamentem."
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "Čtverec testu první vrstvy nemá odsazení Z."
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"Čtverec testu první vrstvy má odsazení Z %1% mm. S tímto nastavením může být "
+"%2% až %3% mm."
+
+msgid "The number strips of the first layer test must print first."
+msgstr "Pruhy s čísly testu první vrstvy se musí tisknout jako první."
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr "Řádky testu první vrstvy se musí tisknout od nejvyššího po nejnižší."
+
 msgid "Honeycomb"
 msgstr "Plástev"
 
@@ -26517,9 +26675,6 @@ msgstr ""
 "Skutečný průtok pro horní plochu se vypočítá vynásobením této hodnoty "
 "poměrem průtoku filamentu a případně poměrem průtoku objektu."
 
-msgid "Bottom surface flow ratio"
-msgstr "Poměr průtoku spodní vrstvy"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -26877,55 +27032,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"Zapněte tuto volbu, chcete-li zpomalit tisk v místech, kde se obvody mohly "
-"zkroutit nahoru. Například při tisku převisů na ostrých rozích, jako je příď "
-"trupu modelu Benchy, se použije dodatečné zpomalení, které omezí kroucení "
-"narůstající přes více vrstev.\n"
-"\n"
-"Obecně se doporučuje mít tuto volbu zapnutou, pokud není chlazení vaší "
-"tiskárny dostatečně výkonné nebo rychlost tisku natolik nízká, že ke "
-"kroucení obvodů nedochází. \n"
-"Při tisku s vysokou rychlostí vnějších obvodů může tento parametr při "
-"zpomalování způsobit artefakty na stěnách, a to kvůli potenciálně velkému "
-"rozdílu rychlostí tisku, kdy extruder nestíhá požadovanou změnu průtoku.\n"
-"Hlavní příčinou těchto artefaktů je nejspíš mírně nepřesné doladění PA, "
-"zejména v kombinaci s dlouhým časem vyhlazení PA.\n"
-"\n"
-"Doporučení při zapnutí této volby:\n"
-"1. Snižte čas vyhlazení předstihu tlaku na 0.015 - 0.02, aby extruder rychle "
-"reagoval na změny rychlosti.\n"
-"2. Zvyšte minimální rychlosti tisku, abyste omezili míru zpomalení a rozdíl "
-"mezi rychlými a pomalými úseky.\n"
-"3. Pokud se artefakty stále objevují, zapněte Vyhlazení rychlosti extruze "
-"(ERS), které přechody průtoku dále vyhladí.\n"
-"\n"
-"Poznámka: Je-li tato volba zapnutá, jsou obvody převisů považovány za "
-"převisy, takže se rychlost pro převisy použije i tehdy, když je převislý "
-"obvod součástí mostu. Například pokud jsou obvody ze 100% převislé a zespodu "
-"je žádná stěna nepodpírá, použije se rychlost pro 100% převis."
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "mm/s or %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "Vnější"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"Rychlost zvenku viditelných extruzí mostů.\n"
-"\n"
-"Pokud je navíc vypnuto Zpomalení pro zakroucené obvody nebo je zapnut "
-"klasický režim převisů, bude to i rychlost tisku převislých stěn podepřených "
-"z méně než 13%, ať už jsou součástí mostu, nebo převisu."
 
 msgid "Internal"
 msgstr "Vnitřní"
@@ -26970,43 +27166,31 @@ msgstr ""
 "Je-li zapnuto, použijí se místo hodnot procesu přepínač zpomalení u převisů, "
 "rychlosti převisů a rychlost mostů tohoto filamentu."
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"Rychlost pro stěny, jejichž převis je mezi 10% a 25% šířky extruze. 0 "
-"znamená použít rychlost stěny."
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"Rychlost pro stěny, jejichž převis je mezi 25% a 50% šířky extruze. 0 "
-"znamená použít rychlost stěny."
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Rychlost pro stěny, jejichž převis je mezi 50% a 75% šířky extruze. 0 "
-"znamená použít rychlost stěny."
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Rychlost pro stěny, jejichž převis je mezi 75% a 100% šířky extruze. 0 "
-"znamená použít rychlost stěny."
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"Rychlost stěny se 100% převisem, která se vůbec nepřekrývá se spodní "
-"vrstvou. 0 znamená použít zde rychlost mostů (se zapnutým Zpomalením pro "
-"zakroucené obvody rychlost pro 75%-100%)."
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -35152,9 +35336,6 @@ msgstr "Paritní vyplňování"
 msgid "Close holes"
 msgstr "Uzavírání děr"
 
-msgid "Z offset"
-msgstr "Odsazení Z"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -41279,9 +41460,6 @@ msgstr "Průvodce na wiki: kalibrace objemové rychlosti"
 msgid "Already printed?"
 msgstr "Už vytištěno?"
 
-msgid "Save result"
-msgstr "Uložit výsledek"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -41706,6 +41884,126 @@ msgid ""
 msgstr ""
 "Dvoupásový test průtoku žehlení se v ose Y na podložku nevejde. Použijte "
 "tiskárnu s hlubší podložkou."
+
+msgid "Lowest"
+msgstr "Nejnižší"
+
+msgid "Highest"
+msgstr "Nejvyšší"
+
+msgid "Step size"
+msgstr "Krok"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+"Jeden řádek čtverců pro každou hodnotu. Nižší hodnota tiskne blíž k podložce."
+
+msgid "First layer flow"
+msgstr "Průtok první vrstvy"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"Jeden sloupec čtverců pro každou hodnotu: Poměr průtoku spodní vrstvy. Mění "
+"linie, které čtverec vyplňují, ne stěnu kolem něj."
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "Průtok byl upraven: tento test jde od %1% do %2%."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+"Odsazení Z nastaveno na %1% mm: níže by se při průtoku %2% do mezery tlačilo "
+"příliš mnoho plastu."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Odsazení Z nastaveno na %1% mm: tryska musí zůstat alespoň %2% mm nad "
+"podložkou, včetně vašich odsazení Z."
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+"Odsazení Z nastaveno na %1% mm: test jde nejvýše o %2% mm níž než nyní."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+"Odsazení Z nastaveno na %1% mm: test jde nejvýše o %2% %% výšky první vrstvy "
+"níž než nyní."
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr ""
+"Odsazení Z nastaveno na %1% mm, nejvyšší hodnotu, kterou tento test tiskne."
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+"Test není možný: s vašimi odsazeními Z se první vrstva už tiskne ve výšce "
+"%1% mm."
+
+msgid "Enter a number in every field."
+msgstr "Do každého pole zadejte číslo."
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr ""
+"Nejnižší hodnota nesmí být větší než nejvyšší a krok musí být alespoň 0.01."
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr ""
+"Nejvýše %1% hodnot v každém řádku nastavení. Použijte větší krok nebo menší "
+"rozsah."
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "Čtverce se nevejdou na podložku. Použijte méně hodnot."
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "První vrstva %1% mm, %2%%3% mm/s (z vašeho nastavení)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+"%1% čtverců, %2% x %3% mm, asi %4% min a %5% g (bez nahřívání a začátku G-"
+"kódu)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+"Nejnižší zde povolené odsazení Z: %1% mm. 0 znamená, jak tiskárna tiskne "
+"nyní."
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+"Tiskárna a filament už mají dohromady odsazení Z %1% mm. Test se k němu "
+"přičítá."
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr ""
+"Začátek G-kódu tiskárny na některých podložkách také posouvá Z. Test se "
+"přičítá i k tomu."
 
 msgid "Choose a slot for the selected color"
 msgstr "Vyberte slot pro zvolenou barvu"
@@ -46729,6 +47027,52 @@ msgstr ""
 "Nastavte mapování filamentů na ruční: vyberte trysku v nabídce filamentu "
 "(Tisknout na: Levá nebo Pravá) a potom znovu slicujte."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Spirálová váza: malování Bez vrchních vrstev se nepoužije."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "nevytvořeno: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "mimo vodorovnou horní plochu: %1%"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "v kapse: %1%"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "vytištěno plně: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "příliš malé: %1%"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "v jiných plných vrstvách: %1%"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Bez vrchních vrstev: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Na oblastech bez vrchních vrstev stojí podpěry (%1%). Zablokujte tam "
+"podpěry, jinak počítejte s drsným základem."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -46804,6 +47148,9 @@ msgstr "šev"
 
 msgid "fuzzy skin"
 msgstr "členitý povrch"
+
+msgid "no top layers"
+msgstr "bez vrchních vrstev"
 
 msgid "There is no painted inset to apply."
 msgstr "Není tu žádné malované zapuštění, které by šlo použít."
@@ -57471,6 +57818,44 @@ msgstr "Opuštění Zapuštění"
 msgid "Inset editing"
 msgstr "Úprava zapuštění"
 
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Bez vrchních vrstev: namalujte horní plochu, která bude zakrytá. Vytiskne se "
+"otevřená, jako výplň, bez vrchního povrchu."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Otevřeně se tisknou jen vodorovné horní plochy."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Malování na šikmých, bočních a spodních plochách se ignoruje."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Malování na šikmých, bočních a spodních plochách se ignoruje.\n"
+"Místa do velikosti asi 6 mm se přesto vytisknou plná, protože do nich "
+"zasahuje plná výplň z okolí."
+
+msgid "Erase No top layers paint"
+msgstr "Vymazat malování Bez vrchních vrstev"
+
+msgid "Paint No top layers"
+msgstr "Malovat Bez vrchních vrstev"
+
+msgid "Entering No top layers"
+msgstr "Vstup do Bez vrchních vrstev"
+
+msgid "Leaving No top layers"
+msgstr "Opuštění Bez vrchních vrstev"
+
+msgid "No top layers editing"
+msgstr "Úprava Bez vrchních vrstev"
+
 msgid "Entering Measure gizmo"
 msgstr "Vstup do nástroje Měření"
 
@@ -60742,6 +61127,125 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "Toto je rychlost pro různé stupně převisů. Stupně převisů jsou vyjádřeny "
+#~ "jako procento šířky extruze. 0 rychlost znamená žádné zpomalení pro "
+#~ "používá s rozsahy stupňů převisů a rychlost stěny"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "Zapněte tuto volbu, chcete-li zpomalit tisk v místech, kde se obvody "
+#~ "mohly zkroutit nahoru. Například při tisku převisů na ostrých rozích, "
+#~ "jako je příď trupu modelu Benchy, se použije dodatečné zpomalení, které "
+#~ "omezí kroucení narůstající přes více vrstev.\n"
+#~ "\n"
+#~ "Obecně se doporučuje mít tuto volbu zapnutou, pokud není chlazení vaší "
+#~ "tiskárny dostatečně výkonné nebo rychlost tisku natolik nízká, že ke "
+#~ "kroucení obvodů nedochází. \n"
+#~ "Při tisku s vysokou rychlostí vnějších obvodů může tento parametr při "
+#~ "zpomalování způsobit artefakty na stěnách, a to kvůli potenciálně velkému "
+#~ "rozdílu rychlostí tisku, kdy extruder nestíhá požadovanou změnu průtoku.\n"
+#~ "Hlavní příčinou těchto artefaktů je nejspíš mírně nepřesné doladění PA, "
+#~ "zejména v kombinaci s dlouhým časem vyhlazení PA.\n"
+#~ "\n"
+#~ "Doporučení při zapnutí této volby:\n"
+#~ "1. Snižte čas vyhlazení předstihu tlaku na 0.015 - 0.02, aby extruder "
+#~ "rychle reagoval na změny rychlosti.\n"
+#~ "2. Zvyšte minimální rychlosti tisku, abyste omezili míru zpomalení a "
+#~ "rozdíl mezi rychlými a pomalými úseky.\n"
+#~ "3. Pokud se artefakty stále objevují, zapněte Vyhlazení rychlosti extruze "
+#~ "(ERS), které přechody průtoku dále vyhladí.\n"
+#~ "\n"
+#~ "Poznámka: Je-li tato volba zapnutá, jsou obvody převisů považovány za "
+#~ "převisy, takže se rychlost pro převisy použije i tehdy, když je převislý "
+#~ "obvod součástí mostu. Například pokud jsou obvody ze 100% převislé a "
+#~ "zespodu je žádná stěna nepodpírá, použije se rychlost pro 100% převis."
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "Rychlost zvenku viditelných extruzí mostů.\n"
+#~ "\n"
+#~ "Pokud je navíc vypnuto Zpomalení pro zakroucené obvody nebo je zapnut "
+#~ "klasický režim převisů, bude to i rychlost tisku převislých stěn "
+#~ "podepřených z méně než 13%, ať už jsou součástí mostu, nebo převisu."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Rychlost pro stěny, jejichž převis je mezi 10% a 25% šířky extruze. 0 "
+#~ "znamená použít rychlost stěny."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Rychlost pro stěny, jejichž převis je mezi 25% a 50% šířky extruze. 0 "
+#~ "znamená použít rychlost stěny."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Rychlost pro stěny, jejichž převis je mezi 50% a 75% šířky extruze. 0 "
+#~ "znamená použít rychlost stěny."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Rychlost pro stěny, jejichž převis je mezi 75% a 100% šířky extruze. 0 "
+#~ "znamená použít rychlost stěny."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "Rychlost stěny se 100% převisem, která se vůbec nepřekrývá se spodní "
+#~ "vrstvou. 0 znamená použít zde rychlost mostů (se zapnutým Zpomalením pro "
+#~ "zakroucené obvody rychlost pro 75%-100%)."
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

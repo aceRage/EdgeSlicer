@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -7525,6 +7525,9 @@ msgstr "칠한 퍼지 스킨 제거"
 msgid "Remove painted insets"
 msgstr "칠한 음각 제거"
 
+msgid "Remove No top layers paint"
+msgstr "상단 레이어 없음 칠 제거"
+
 msgid "Delete connector from object which is a part of cut"
 msgstr "잘라내기의 일부인 객체에서 커넥터 삭제"
 
@@ -12536,14 +12539,97 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "%1%mm 선에서의 속도"
 
+msgid "create new preset failed."
+msgstr "새 사전 설정을 생성하지 못했습니다."
+
+msgid "Save first layer result"
+msgstr "첫 레이어 결과 저장"
+
+msgid "Test"
+msgstr "테스트"
+
+msgid "Best square"
+msgstr "가장 좋은 사각형"
+
+msgid "Z offset"
+msgstr "Z 옵셋"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"먼저 행을 고르세요. 선 사이가 닫혀 있고 비쳐 보이는 틈이 없으며 표면이 거칠거"
+"나 긁히지 않은 가장 낮은 행입니다. 그 행에서 솟은 줄이나 홈 없이 평평한 압출"
+"량을 고르세요. 두 사각형이 비슷해 보이면 떼어 보고, 잘 붙어 있던 것 중 더 높"
+"고 압출량이 적은 쪽을 선택하세요."
+
+msgid "Stock preset, save as"
+msgstr "기본 사전 설정은 다른 이름으로 저장"
+
+msgid "Printer"
+msgstr "프린터"
+
+msgid "Save the Z offset to"
+msgstr "Z 옵셋 저장 위치"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+"필라멘트: 이 필라멘트를 쓰는 출력만 바뀝니다. 프린터: 이 프린터의 모든 출력"
+"이 바뀝니다."
+
+msgid "Bottom surface flow ratio"
+msgstr "하단 표면 압출량 비율"
+
+msgid "Undo"
+msgstr "실행 취소"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"저장할 첫 레이어 테스트가 아직 없습니다. 교정 > 첫 레이어 > 테스트 시작에서 "
+"테스트를 시작하고 먼저 출력하세요."
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1%이(가) 더 이상 없습니다."
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%: %2%, 변경 없음"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%: %2% (현재 %3%)"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+"주의: 이 테스트 이후 %1%의 값도 %2%에서 %3%(으)로 바뀌었습니다. 두 Z 옵셋은 "
+"서로 더해집니다."
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "%1%에 저장함"
+
+msgid "Your presets already print like this square."
+msgstr "현재 사전 설정이 이미 이 사각형과 같은 값으로 출력합니다."
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "%1%을(를) 저장할 수 없습니다."
+
 msgid "Save max flowrate result"
 msgstr "최대 압출량 결과 저장"
 
 msgid "High flow"
 msgstr "고유량"
-
-msgid "Test"
-msgstr "테스트"
 
 msgid "Save to filament"
 msgstr "필라멘트에 저장"
@@ -12575,12 +12661,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "안전 여유"
-
-msgid "Stock preset, save as"
-msgstr "기본 사전 설정은 다른 이름으로 저장"
-
-msgid "Undo"
-msgstr "실행 취소"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -12636,13 +12716,6 @@ msgstr ""
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr ""
 "%1%에는 %2%mm 레이어 행이 이미 있습니다: %3%. %4%(으)로 바꾸시겠습니까?"
-
-msgid "create new preset failed."
-msgstr "새 사전 설정을 생성하지 못했습니다."
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "%1%을(를) 저장할 수 없습니다."
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13122,9 +13195,6 @@ msgstr "색 변경"
 msgctxt "Noun"
 msgid "Print"
 msgstr "출력"
-
-msgid "Printer"
-msgstr "프린터"
 
 msgid "Total estimation"
 msgstr "추정치 합계"
@@ -13819,6 +13889,21 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "모바일 허브가 시작되지 않았습니다. 잠시 후 다시 시도하세요."
+
+msgid "Start test"
+msgstr "테스트 시작"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr "Z 옵셋과 압출량이 다른 사각형을 한 플레이트에 출력합니다"
+
+msgid "Save result"
+msgstr "결과 저장"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "가장 좋은 사각형의 Z 옵셋과 압출량을 저장합니다"
+
+msgid "First layer"
+msgstr "첫 레이어"
 
 msgid "Start a new window"
 msgstr "새 창에서 시작"
@@ -15373,6 +15458,9 @@ msgstr "퍼지 스킨 칠하기"
 
 msgid "Painted insets"
 msgstr "칠한 음각"
+
+msgid "No top layers"
+msgstr "상단 레이어 없음"
 
 msgid "Color Pattern"
 msgstr "색상 패턴"
@@ -17145,6 +17233,16 @@ msgstr "보정을 위해 가속도가 제공되지 않습니다. 기본 가속�
 msgid "No speeds provided for calibration. Use default optimal speed "
 msgstr "보정을 위한 속도가 제공되지 않습니다. 기본 최적 속도 사용 "
 
+msgid "First layer test"
+msgstr "첫 레이어 테스트"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+"테스트가 새 프로젝트의 설정에 맞지 않습니다. 다시 시작하여 지금 허용되는 범위"
+"를 확인하세요."
+
 msgid "Import SLA archive"
 msgstr "SLA 압축파일 가져오기"
 
@@ -17354,6 +17452,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "음각 적용"
+
+msgid "No top layers paint is not part of this file."
+msgstr "상단 레이어 없음 칠은 이 파일에 포함되지 않습니다."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Bambu Studio용 프로젝트를 내보내지 못했습니다."
@@ -20743,13 +20844,17 @@ msgstr "다른 레이어 속도"
 msgid "Overhang speed"
 msgstr "오버행 속도"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"다양한 오버행 각도에 대한 속도입니다. 오버행 정도는 선 너비의 백분율로 표시됩"
-"니다. 0 속도는 오버행 정도에 대한 감속이 없음을 의미하며 벽 속도가 사용됩니다"
 
 msgid "Set speed for external and internal bridges"
 msgstr "외부 및 내부 브릿지 속도 설정"
@@ -23769,6 +23874,60 @@ msgstr "스커트를 왼쪽 노즐의 도달 가장자리에서 줄였습니다.
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "스커트를 오른쪽 노즐의 도달 가장자리에서 줄였습니다."
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "첫 레이어 테스트는 혼합 필라멘트로 출력할 수 없습니다."
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"첫 레이어 테스트가 더 이상 활성 상태가 아니어서 모든 사각형이 같은 높이로 출"
+"력됩니다. Z 옵셋을 출력하려면 테스트를 다시 시작하세요."
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+"첫 레이어 테스트는 객체별로 출력할 수 없습니다. 출력 순서를 레이어별로 설정하"
+"세요."
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "첫 레이어 테스트는 나선형 꽃병 모드로 출력할 수 없습니다."
+
+msgid "Start the first layer test again."
+msgstr "첫 레이어 테스트를 다시 시작하세요."
+
+msgid "The first layer height changed."
+msgstr "첫 레이어 높이가 변경되었습니다."
+
+msgid "The first layer test cannot print on a raft."
+msgstr "첫 레이어 테스트는 라프트 위에 출력할 수 없습니다."
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "첫 레이어 테스트의 사각형 하나가 한 레이어 높이가 아닙니다."
+
+msgid "The first layer test must print with one filament."
+msgstr "첫 레이어 테스트는 한 가지 필라멘트로 출력해야 합니다."
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "첫 레이어 테스트의 사각형 하나에 Z 옵셋이 없습니다."
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"첫 레이어 테스트의 사각형 하나의 Z 옵셋이 %1%mm입니다. 이 설정에서는 %2%~"
+"%3%mm가 가능합니다."
+
+msgid "The number strips of the first layer test must print first."
+msgstr "첫 레이어 테스트의 숫자 띠를 먼저 출력해야 합니다."
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr ""
+"첫 레이어 테스트의 행은 가장 높은 것부터 가장 낮은 것 순으로 출력해야 합니다."
+
 msgid "Honeycomb"
 msgstr "벌집"
 
@@ -25922,9 +26081,6 @@ msgstr ""
 "사용되는 실제 상단 표면 압출량은 이 값에 필라멘트 압출량 비율을 곱하여 계산되"
 "며, 설정된 경우 객체의 압출량 비율을 곱합니다."
 
-msgid "Bottom surface flow ratio"
-msgstr "하단 표면 압출량 비율"
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -26273,51 +26429,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"둘레가 위로 말려 올라갔을 수 있는 영역에서 출력 속도를 늦추려면 이 옵션을 활"
-"성화하세요. 예를 들어 Benchy 선체 앞부분처럼 날카로운 모서리의 오버행을 출력"
-"할 때 추가 감속이 적용되어, 여러 레이어에 걸쳐 누적되는 말림이 줄어듭니다.\n"
-"\n"
-"프린터 냉각 성능이 충분히 강하거나 출력 속도가 충분히 느려 둘레 말림이 발생하"
-"지 않는 경우가 아니라면, 일반적으로 이 옵션을 켜 두는 것이 좋습니다. \n"
-"외벽 속도를 높게 설정하여 출력하는 경우, 감속할 때 출력 속도 차이가 커져 압출"
-"기가 요구되는 압출량 변화를 따라가지 못해 벽에 아티팩트가 생길 수 있습니다.\n"
-"이러한 아티팩트의 근본 원인은 대부분 PA(Pressure Advance) 조정이 약간 어긋난 "
-"것이며, 특히 PA 평활 시간이 긴 경우에 두드러집니다.\n"
-"\n"
-"이 옵션을 활성화할 때의 권장 사항:\n"
-"1. 압출기가 속도 변화에 빠르게 반응하도록 PA 평활 시간을 0.015 - 0.02로 줄이"
-"세요.\n"
-"2. 최소 출력 속도를 높여 감속 폭을 제한하고 빠른 구간과 느린 구간의 차이를 줄"
-"이세요.\n"
-"3. 그래도 아티팩트가 나타나면 유연한 압출량(ERS)을 활성화하여 압출량 전환을 "
-"더 부드럽게 하세요.\n"
-"\n"
-"참고: 이 옵션을 활성화하면 오버행 둘레가 오버행처럼 처리되어, 오버행 둘레가 "
-"브릿지의 일부인 경우에도 오버행 속도가 적용됩니다. 예를 들어 둘레가 100% 오버"
-"행이고 아래에서 받쳐 주는 벽이 없으면 100% 오버행 속도가 적용됩니다."
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "mm/s 또는 %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "외부"
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"외부에서 볼 수 있는 브릿지 돌출 속도입니다.\n"
-"\n"
-"또한, 구부러진 둘레에 대한 속도 저하가 비활성화되거나 클래식 오버행 모드가 활"
-"성화된 경우 브릿지의 일부이든 오버행이든 상관없이 오버행 벽의 출력 속도는 "
-"13% 미만으로 지원됩니다."
 
 msgid "Internal"
 msgstr "내부"
@@ -26361,43 +26562,31 @@ msgstr ""
 "켜면 프로세스 설정 대신 이 필라멘트의 오버행 감속 스위치, 오버행 속도, 브릿"
 "지 속도가 사용됩니다."
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"오버행이 선 너비의 10%에서 25% 사이인 벽의 속도입니다. 0은 벽 속도를 사용함"
-"을 의미합니다."
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"오버행이 선 너비의 25%에서 50% 사이인 벽의 속도입니다. 0은 벽 속도를 사용함"
-"을 의미합니다."
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"오버행이 선 너비의 50%에서 75% 사이인 벽의 속도입니다. 0은 벽 속도를 사용함"
-"을 의미합니다."
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"오버행이 선 너비의 75%에서 100% 사이인 벽의 속도입니다. 0은 벽 속도를 사용함"
-"을 의미합니다."
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"아래 레이어와 겹침이 0인 100% 오버행 벽의 속도입니다. 0은 여기에 브릿지 속도"
-"를 사용함을 의미합니다('구부러진 둘레에서 감속'을 사용하는 경우에는 75%-100% "
-"속도)."
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -34275,9 +34464,6 @@ msgstr "짝수-홀수"
 msgid "Close holes"
 msgstr "구멍 닫기"
 
-msgid "Z offset"
-msgstr "Z 옵셋"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -40222,9 +40408,6 @@ msgstr "위키 가이드: 압출 속도 교정"
 msgid "Already printed?"
 msgstr "이미 출력했나요?"
 
-msgid "Save result"
-msgstr "결과 저장"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -40642,6 +40825,120 @@ msgid ""
 msgstr ""
 "두 띠 다림질 압출량 테스트가 베드의 Y 방향에 맞지 않습니다. 베드가 더 깊은 프"
 "린터를 사용하세요."
+
+msgid "Lowest"
+msgstr "최소"
+
+msgid "Highest"
+msgstr "최대"
+
+msgid "Step size"
+msgstr "간격"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+"값마다 사각형 한 행을 출력합니다. 값이 낮을수록 플레이트에 더 가깝게 출력합니"
+"다."
+
+msgid "First layer flow"
+msgstr "첫 레이어 압출량"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"값마다 사각형 한 열을 출력합니다. 값은 하단 표면 압출량 비율입니다. 사각형을 "
+"채우는 선만 바뀌고 둘레 벽은 바뀌지 않습니다."
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "압출량을 되돌렸습니다. 이 테스트의 범위는 %1%~%2%입니다."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+"Z 옵셋을 %1%mm로 설정했습니다. 더 낮으면 압출량 %2%에서 틈에 비해 재료가 너"
+"무 많습니다."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Z 옵셋을 %1%mm로 설정했습니다. 기존 Z 옵셋을 포함해 노즐은 플레이트에서 최소 "
+"%2%mm 위에 있어야 합니다."
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+"Z 옵셋을 %1%mm로 설정했습니다. 이 테스트는 지금보다 최대 %2%mm까지만 낮아집니"
+"다."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+"Z 옵셋을 %1%mm로 설정했습니다. 이 테스트는 지금보다 첫 레이어 높이의 최대 %2%"
+"%%까지만 낮아집니다."
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr "Z 옵셋을 이 테스트의 최댓값인 %1%mm로 설정했습니다."
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+"테스트할 수 없습니다. 현재 Z 옵셋으로는 첫 레이어가 이미 %1%mm에서 출력됩니"
+"다."
+
+msgid "Enter a number in every field."
+msgstr "모든 칸에 숫자를 입력하세요."
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr "최솟값은 최댓값보다 클 수 없으며 간격은 0.01 이상이어야 합니다."
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr "값은 각각 최대 %1%개입니다. 간격을 늘리거나 범위를 줄이세요."
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "사각형이 플레이트에 들어가지 않습니다. 값의 수를 줄이세요."
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "첫 레이어 %1%mm, %2%%3%mm/s (현재 설정)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr "사각형 %1%개, %2% x %3%mm, 약 %4%분, %5%g (가열 및 시작 Gcode 제외)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr "여기서 허용되는 가장 낮은 Z 옵셋: %1%mm. 0은 지금 출력되는 높이입니다."
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+"프린터와 필라멘트에 이미 합계 %1%mm의 Z 옵셋이 있습니다. 테스트 값은 여기에 "
+"더해집니다."
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr ""
+"프린터의 시작 Gcode도 일부 플레이트에서 Z를 이동합니다. 테스트 값은 여기에도 "
+"더해집니다."
 
 msgid "Choose a slot for the selected color"
 msgstr "선택한 색상에 사용할 슬롯을 선택하세요"
@@ -45482,6 +45779,52 @@ msgstr ""
 "필라멘트 매핑을 수동으로 설정하세요. 필라멘트 메뉴에서 노즐을 선택한 다음(출"
 "력 위치: 왼쪽 또는 오른쪽) 다시 슬라이스하세요."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "나선형 꽃병 모드: 상단 레이어 없음 칠은 사용되지 않습니다."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "적용 안 됨 %1%개 (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "수평 윗면이 아님 %1%개"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "오목한 곳 안 %1%개"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "솔리드로 출력 %1%개 (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "너무 작음 %1%개"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "다른 솔리드 레이어 안 %1%개"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "상단 레이어 없음: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"상단 레이어가 없는 영역 위에 서포트가 서 있습니다(%1%개). 그곳의 서포트를 차"
+"단하지 않으면 바닥이 거칠어질 수 있습니다."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -45557,6 +45900,9 @@ msgstr "재봉선"
 
 msgid "fuzzy skin"
 msgstr "퍼지 스킨"
+
+msgid "no top layers"
+msgstr "상단 레이어 없음"
 
 msgid "There is no painted inset to apply."
 msgstr "적용할 칠한 음각이 없습니다."
@@ -56058,6 +56404,44 @@ msgstr "음각 나가기"
 msgid "Inset editing"
 msgstr "음각 편집"
 
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"상단 레이어 없음: 나중에 가려질 윗면을 칠합니다. 상단 표면 없이 채우기만 있"
+"는 열린 상태로 출력됩니다."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "수평인 윗면만 열린 상태로 출력됩니다."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "경사면, 옆면, 아랫면의 칠은 무시됩니다."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"경사면, 옆면, 아랫면의 칠은 무시됩니다.\n"
+"폭이 약 6mm 이하인 부분은 주변의 솔리드 채우기가 안쪽까지 들어오므로 여전히 "
+"솔리드로 출력됩니다."
+
+msgid "Erase No top layers paint"
+msgstr "상단 레이어 없음 칠 지우기"
+
+msgid "Paint No top layers"
+msgstr "상단 레이어 없음 칠하기"
+
+msgid "Entering No top layers"
+msgstr "상단 레이어 없음 진입"
+
+msgid "Leaving No top layers"
+msgstr "상단 레이어 없음 나가기"
+
+msgid "No top layers editing"
+msgstr "상단 레이어 없음 편집"
+
 msgid "Entering Measure gizmo"
 msgstr "측정 변형도구 진입"
 
@@ -59274,6 +59658,125 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "다양한 오버행 각도에 대한 속도입니다. 오버행 정도는 선 너비의 백분율로 표"
+#~ "시됩니다. 0 속도는 오버행 정도에 대한 감속이 없음을 의미하며 벽 속도가 사"
+#~ "용됩니다"
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "둘레가 위로 말려 올라갔을 수 있는 영역에서 출력 속도를 늦추려면 이 옵션을 "
+#~ "활성화하세요. 예를 들어 Benchy 선체 앞부분처럼 날카로운 모서리의 오버행을 "
+#~ "출력할 때 추가 감속이 적용되어, 여러 레이어에 걸쳐 누적되는 말림이 줄어듭"
+#~ "니다.\n"
+#~ "\n"
+#~ "프린터 냉각 성능이 충분히 강하거나 출력 속도가 충분히 느려 둘레 말림이 발"
+#~ "생하지 않는 경우가 아니라면, 일반적으로 이 옵션을 켜 두는 것이 좋습니"
+#~ "다. \n"
+#~ "외벽 속도를 높게 설정하여 출력하는 경우, 감속할 때 출력 속도 차이가 커져 "
+#~ "압출기가 요구되는 압출량 변화를 따라가지 못해 벽에 아티팩트가 생길 수 있습"
+#~ "니다.\n"
+#~ "이러한 아티팩트의 근본 원인은 대부분 PA(Pressure Advance) 조정이 약간 어긋"
+#~ "난 것이며, 특히 PA 평활 시간이 긴 경우에 두드러집니다.\n"
+#~ "\n"
+#~ "이 옵션을 활성화할 때의 권장 사항:\n"
+#~ "1. 압출기가 속도 변화에 빠르게 반응하도록 PA 평활 시간을 0.015 - 0.02로 줄"
+#~ "이세요.\n"
+#~ "2. 최소 출력 속도를 높여 감속 폭을 제한하고 빠른 구간과 느린 구간의 차이"
+#~ "를 줄이세요.\n"
+#~ "3. 그래도 아티팩트가 나타나면 유연한 압출량(ERS)을 활성화하여 압출량 전환"
+#~ "을 더 부드럽게 하세요.\n"
+#~ "\n"
+#~ "참고: 이 옵션을 활성화하면 오버행 둘레가 오버행처럼 처리되어, 오버행 둘레"
+#~ "가 브릿지의 일부인 경우에도 오버행 속도가 적용됩니다. 예를 들어 둘레가 "
+#~ "100% 오버행이고 아래에서 받쳐 주는 벽이 없으면 100% 오버행 속도가 적용됩니"
+#~ "다."
+
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "외부에서 볼 수 있는 브릿지 돌출 속도입니다.\n"
+#~ "\n"
+#~ "또한, 구부러진 둘레에 대한 속도 저하가 비활성화되거나 클래식 오버행 모드"
+#~ "가 활성화된 경우 브릿지의 일부이든 오버행이든 상관없이 오버행 벽의 출력 속"
+#~ "도는 13% 미만으로 지원됩니다."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "오버행이 선 너비의 10%에서 25% 사이인 벽의 속도입니다. 0은 벽 속도를 사용"
+#~ "함을 의미합니다."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "오버행이 선 너비의 25%에서 50% 사이인 벽의 속도입니다. 0은 벽 속도를 사용"
+#~ "함을 의미합니다."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "오버행이 선 너비의 50%에서 75% 사이인 벽의 속도입니다. 0은 벽 속도를 사용"
+#~ "함을 의미합니다."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "오버행이 선 너비의 75%에서 100% 사이인 벽의 속도입니다. 0은 벽 속도를 사용"
+#~ "함을 의미합니다."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "아래 레이어와 겹침이 0인 100% 오버행 벽의 속도입니다. 0은 여기에 브릿지 속"
+#~ "도를 사용함을 의미합니다('구부러진 둘레에서 감속'을 사용하는 경우에는 "
+#~ "75%-100% 속도)."
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

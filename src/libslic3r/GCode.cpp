@@ -46,6 +46,7 @@
 #include "GCode/ExtruderReachCheck.hpp"
 #include "HeadClearance.hpp"
 #include "CurvedTops.hpp"
+#include "FirstLayerTest.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -4810,8 +4811,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // (Mixed color sublayer: ToolOrdering lists every Ratio pass filament too, see collect_extruder_statistics.)
         this->set_extruders(tool_ordering.all_extruders());
         print_object_instances_ordering =
-            // By default, order object instances using a nearest neighbor search.
-            print.config().print_order == PrintOrder::Default ? chain_print_object_instances(print)
+            // By default, order object instances using a nearest neighbor search. The first layer calibration always prints
+            // in the object list's order: the strips, then from the highest squares to the lowest.
+            print.config().print_order == PrintOrder::Default && print.calib_mode() != CalibMode::Calib_First_Layer ?
+                                                                chain_print_object_instances(print)
                                                                 // Otherwise same order as the object list
                                                                 :
                                                                 sort_object_instances_by_model_order(print);
@@ -4850,6 +4853,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                     << " for filament " << initial_extruder_id;
         }
     }
+
+    this->prepare_first_layer_test(print, print_object_instances_ordering, initial_extruder_id);
 
     // Edge (consistent layer time): whether the mode acts in this export, from the filaments it prints with (stage 1:
     // one filament only). The CoolingBuffer, the layer time speed smoothing switch and the speed markers read it.
@@ -5622,7 +5627,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Layer_Number_Placeholder).c_str());
         // Orca: extra check for bbl printer
         if (is_bbl_printers) {
-            if (print.calib_params().mode == CalibMode::Calib_None) { // Don't support skipping in cali mode
+            // Don't support skipping in cali mode, except in the first layer calibration: a square that scrapes can be skipped.
+            if (print.calib_params().mode == CalibMode::Calib_None || print.calib_params().mode == CalibMode::Calib_First_Layer) {
                 // list all label_object_id with sorted order here
                 m_enable_exclude_object = true;
                 m_label_objects_ids.clear();
@@ -9192,6 +9198,10 @@ LayerResult GCode::process_layer(const Print& print,
         m_shared_pass_layer.active = true;
         m_shared_pass_layer.safe_z = reported_z + m_config.z_offset.value + z_hop;
         m_shared_pass_last_top     = reported_z + m_config.z_offset.value;
+    } else if (m_first_layer_test.on && m_layer_index == 1) {
+        // The first layer calibration: the way back from the last square, over the grid.
+        m_shared_pass_layer.active = true;
+        m_shared_pass_layer.safe_z = std::max(m_first_layer_test.safe_z, print_z + m_config.z_offset.value + 0.6);
     }
     m_object_layer_over_raft = false;
     // Mixed first slab (review S3): note the G-code layers a filament is still in its first layer phase on, for the
@@ -10751,6 +10761,8 @@ LayerResult GCode::process_layer(const Print& print,
             const SubLayerPlan& pass_plan = *pass_ref.bucket->plan;
             const double pass_z           = pass_plan.print_z + m_config.z_offset.value;
             const double saved_nominal_z  = m_nominal_z;
+            if (m_first_layer_test.on)
+                throw Slic3r::SlicingError(_(L("The first layer test cannot print with a mixed filament.")));
             const float  saved_last_layer_z = m_last_layer_z;
             // Ensure all travel/lift logic inside this pass references the micro-pass Z,
             // not the base layer nominal Z.
@@ -11550,7 +11562,7 @@ LayerResult GCode::process_layer(const Print& print,
         // Not in a copy's own turn (single_object_instance_idx set): the ordering names every copy of the object, so each
         // turn printed them all when the copies have prime towers of their own.
         std::vector<InstanceToPrint> instances_to_print;
-        bool                         has_prime_tower = single_object_instance_idx == size_t(-1) &&
+        bool                         has_prime_tower = single_object_instance_idx == size_t(-1) && !m_first_layer_test.on &&
                                this->prime_tower_takes_changes() && print.extruders().size() > 1 &&
                                ((print.config().print_sequence == PrintSequence::ByLayer &&
                                  print.config().print_order == PrintOrder::Default) ||
@@ -11622,7 +11634,10 @@ LayerResult GCode::process_layer(const Print& print,
                 if (m_config.reduce_crossing_wall)
                     m_avoid_crossing_perimeters.init_layer(*m_layer);
                 // Shared tool pass (S2): the instance prints at its own member Z, reached from the group top.
-                this->shared_pass_visit(layer_to_print.print_z());
+                if (m_first_layer_test.on)
+                    this->first_layer_test_visit(instance_to_print.print_object, layer_to_print.print_z());
+                else
+                    this->shared_pass_visit(layer_to_print.print_z());
 
                 // Orca #14333: the object's skirt group and brim print right before the object.
                 // Edge: after the object's config and layer are set, so the skirt and brim keep this
@@ -15482,6 +15497,27 @@ double GCode::first_layer_travel_acceleration_override() const
     return m_config.first_layer_travel_acceleration.get_abs_value(this->process_flow_value(m_config.travel_acceleration));
 }
 
+void GCode::first_layer_travel_limits(unsigned int &acceleration, double &jerk) const
+{
+    // Snapmaker #937 / #980: a first-layer travel acceleration / jerk overrides the initial layer value for
+    // travels. A percentage resolves over the effective (flow-variant) travel value, the one written on later
+    // layers, not over the raw first entry. 0 (the default) keeps the initial layer value, as before.
+    // Bambu Studio 2.9.1's initial_layer_travel_acceleration (H2D/H2C/H3C processes: 6000) wins when set.
+    const double first_layer_travel_accel = this->first_layer_travel_acceleration_override();
+    const double first_layer_accel = first_layer_travel_accel > 0 ? first_layer_travel_accel :
+                                                                    double(this->process_flow_value(m_config.initial_layer_acceleration));
+    if (this->process_flow_value(m_config.default_acceleration) > 0 && first_layer_accel > 0) {
+        acceleration = (unsigned int) floor(first_layer_accel + 0.5);
+    }
+    const double first_layer_travel_jerk = m_config.first_layer_travel_jerk.get_abs_value(
+        this->process_flow_value(m_config.travel_jerk));
+    const double first_layer_jerk = first_layer_travel_jerk > 0 ? first_layer_travel_jerk :
+                                                                  double(this->process_flow_value(m_config.initial_layer_jerk));
+    if (this->process_flow_value(m_config.default_jerk) > 0 && first_layer_jerk > 0) {
+        jerk = first_layer_jerk;
+    }
+}
+
 std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string comment, double z /* = DBL_MAX*/)
 {
     // Shared tool pass (S2): the first travel of a visit goes up to the group top, level, and down.
@@ -15507,23 +15543,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     double       jerk_to_set         = 0.0;
     unsigned int acceleration_to_set = 0;
     if (this->on_first_layer()) {
-        // Snapmaker #937 / #980: a first-layer travel acceleration / jerk overrides the initial layer value for
-        // travels. A percentage resolves over the effective (flow-variant) travel value, the one written on later
-        // layers, not over the raw first entry. 0 (the default) keeps the initial layer value, as before.
-        // Bambu Studio 2.9.1's initial_layer_travel_acceleration (H2D/H2C/H3C processes: 6000) wins when set.
-        const double first_layer_travel_accel = this->first_layer_travel_acceleration_override();
-        const double first_layer_accel = first_layer_travel_accel > 0 ? first_layer_travel_accel :
-                                                                        double(this->process_flow_value(m_config.initial_layer_acceleration));
-        if (this->process_flow_value(m_config.default_acceleration) > 0 && first_layer_accel > 0) {
-            acceleration_to_set = (unsigned int) floor(first_layer_accel + 0.5);
-        }
-        const double first_layer_travel_jerk = m_config.first_layer_travel_jerk.get_abs_value(
-            this->process_flow_value(m_config.travel_jerk));
-        const double first_layer_jerk = first_layer_travel_jerk > 0 ? first_layer_travel_jerk :
-                                                                      double(this->process_flow_value(m_config.initial_layer_jerk));
-        if (this->process_flow_value(m_config.default_jerk) > 0 && first_layer_jerk > 0) {
-            jerk_to_set = first_layer_jerk;
-        }
+        this->first_layer_travel_limits(acceleration_to_set, jerk_to_set);
     } else {
         // Orca: a travel shorter than the retraction threshold that leads into an external perimeter keeps the outer wall
         // acceleration / jerk, so the nozzle does not decelerate to travel limits just before the visible wall starts.
@@ -15725,6 +15745,16 @@ void GCode::shared_pass_visit(double member_print_z)
     m_shared_pass_layer.pending = true;
 }
 
+// Shared tool pass (S2) and the first layer calibration: on the first layer retract() skips the retraction when the bottom
+// is a Hilbert curve. Between two of the test's squares the nozzle always retracts.
+std::string GCode::shared_pass_retract(ExtrusionRole role)
+{
+    std::string gcode = this->retract(false, false, LiftType::NormalLift, role);
+    if (m_first_layer_test.on)
+        gcode += m_writer.retract();
+    return gcode;
+}
+
 // Shared tool pass (S2): retract and close the label block where the nozzle is, then straight up to the group top.
 // The Z move is forced (absolute): after a block the firmware skipped, the writer's Z need not be the nozzle's.
 std::string GCode::shared_pass_lift(ExtrusionRole role)
@@ -15732,9 +15762,9 @@ std::string GCode::shared_pass_lift(ExtrusionRole role)
     std::string gcode;
     if (! m_shared_pass_layer.active || m_writer.extruder() == nullptr)
         return gcode;
-    gcode += this->retract(false, false, LiftType::NormalLift, role);
+    gcode += this->shared_pass_retract(role);
     m_writer.add_object_end_labels(gcode);
-    gcode += m_writer.travel_to_z(m_shared_pass_layer.safe_z, "shared tool pass: up to the group top", true);
+    gcode += m_writer.travel_to_z(m_shared_pass_layer.safe_z, m_first_layer_test.on ? "first layer test: up to the safe height" : "shared tool pass: up to the group top", true);
     m_writer.cancel_pending_lift();
     m_nominal_z                 = m_shared_pass_layer.safe_z;
     m_need_change_layer_lift_z  = false;
@@ -15768,6 +15798,11 @@ std::string GCode::shared_pass_travel_to(const Point& point, ExtrusionRole role,
         acceleration_to_set = (unsigned int) floor(this->process_flow_value(m_config.travel_acceleration) + 0.5);
     if (this->process_flow_value(m_config.default_jerk) > 0 && this->process_flow_value(m_config.travel_jerk) > 0)
         jerk_to_set = this->process_flow_value(m_config.travel_jerk);
+    if (m_first_layer_test.on && this->on_first_layer()) {
+        acceleration_to_set = 0;
+        jerk_to_set         = 0.;
+        this->first_layer_travel_limits(acceleration_to_set, jerk_to_set);
+    }
     if (m_writer.get_gcode_flavor() == gcfKlipper) {
         gcode += m_writer.set_accel_and_jerk(acceleration_to_set, jerk_to_set);
     } else {
@@ -15776,10 +15811,10 @@ std::string GCode::shared_pass_travel_to(const Point& point, ExtrusionRole role,
     }
 
     // 1. Retract and wipe where the nozzle is, in the block being left.
-    gcode += this->retract(false, false, LiftType::NormalLift, role);
+    gcode += this->shared_pass_retract(role);
     // 2. The visit's own label block holds its up, level and down moves.
     m_writer.add_object_change_labels(gcode);
-    gcode += m_writer.travel_to_z(safe_z, "shared tool pass: up to the group top", true);
+    gcode += m_writer.travel_to_z(safe_z, m_first_layer_test.on ? "first layer test: up to the safe height" : "shared tool pass: up to the group top", true);
     // The group top is the hop: drop the one retract() asked for.
     m_writer.cancel_pending_lift();
     m_avoid_crossing_perimeters.reset_once_modifiers();
@@ -15788,7 +15823,7 @@ std::string GCode::shared_pass_travel_to(const Point& point, ExtrusionRole role,
     if (! m_last_pos_defined || m_last_pos != point)
         gcode += m_writer.travel_to_xyz(Vec3d(dest.x(), dest.y(), safe_z), comment);
     // 4. Straight down to the visit's Z.
-    gcode += m_writer.travel_to_z(target_z, "shared tool pass: down to the layer", true);
+    gcode += m_writer.travel_to_z(target_z, m_first_layer_test.on ? "first layer test: down to the square" : "shared tool pass: down to the layer", true);
     this->set_last_pos(point);
     return gcode;
 }
@@ -16185,6 +16220,104 @@ std::string GCode::apply_temp_retract_grid_object(const Print &print, const Prin
     // column's (shortest) retraction, which strings over every column. The unretract at the start of
     // this column gives everything back, and the pillar-to-pillar travels inside the column use L.
     return buf;
+}
+
+void GCode::prepare_first_layer_test(Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament)
+{
+    m_first_layer_test = FirstLayerTestPrint();
+    auto square_of = [](const PrintObject &object) {
+        return object.model_object() == nullptr ? std::pair<int, int>(-1, -1) : first_layer_test_square_from_name(object.model_object()->name);
+    };
+    std::vector<std::pair<const PrintObject*, int>> squares; // and their rows
+    for (const PrintObject *object : print.objects())
+        if (const std::pair<int, int> square = square_of(*object); square.first >= 0)
+            squares.emplace_back(object, square.first);
+    if (squares.empty())
+        return;
+    if (print.calib_mode() != CalibMode::Calib_First_Layer) {
+        // A project saved with the test on the plate, or a model added to it.
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                      _(L("The first layer test is no longer active: all its squares print at the same height. "
+                                          "Start the test again to print the Z offsets.")),
+                                      PrintStateBase::SlicingFirstLayerTestInactive);
+        return;
+    }
+
+    if (print.config().print_sequence == PrintSequence::ByObject || ordering.empty())
+        throw Slic3r::SlicingError(_(L("The first layer test cannot print by object. Set the print sequence to by layer.")));
+    if (print.config().spiral_mode.value)
+        throw Slic3r::SlicingError(_(L("The first layer test cannot print in spiral vase mode.")));
+
+    const Calib_Params &params = print.calib_params();
+    const double        height = print.config().initial_layer_print_height.value;
+    const std::string   start_again = _(L("Start the first layer test again."));
+    if (std::abs(height - params.first_layer_test_height) > EPSILON)
+        throw Slic3r::SlicingError(_(L("The first layer height changed.")) + " " + start_again);
+
+    double flow_max = 0.;
+    for (const auto &[object, row] : squares) {
+        if (object->has_raft())
+            throw Slic3r::SlicingError(_(L("The first layer test cannot print on a raft.")));
+        if (object->layers().size() != 1 || std::abs(object->layers().front()->print_z - height) > EPSILON ||
+            std::abs(object->layers().front()->height - height) > EPSILON || !object->support_layers().empty())
+            throw Slic3r::SlicingError(_(L("A square of the first layer test is not one layer high.")) + " " + start_again);
+        // Only the first filament's Z offset counts, and the squares of another one would not print in their row's turn.
+        if (const std::vector<unsigned int> used = object->object_extruders(); used.size() != 1 || used.front() != first_filament)
+            throw Slic3r::SlicingError(_(L("The first layer test must print with one filament.")) + " " + start_again);
+        for (size_t region = 0; region < object->num_printing_regions(); ++region)
+            flow_max = std::max(flow_max, object->printing_region(region).config().bottom_solid_infill_flow_ratio.value);
+    }
+
+    // The same limits as the dialog's, with what this print really uses.
+    const FirstLayerTestLimits limits = first_layer_test_limits(height, m_config.z_offset.value, flow_max);
+    double                     highest = 0.;
+    for (const auto &[object, row] : squares) {
+        if (size_t(row) >= params.first_layer_test_z_offsets.size())
+            throw Slic3r::SlicingError(_(L("A square of the first layer test has no Z offset.")) + " " + start_again);
+        const double dz = params.first_layer_test_z_offsets[size_t(row)];
+        if (!limits.allows(dz))
+            throw Slic3r::SlicingError(Slic3r::format(_(L("A square of the first layer test has a Z offset of %1% mm. With these settings "
+                                                          "it can be %2% to %3% mm.")),
+                                                      float_to_string_decimal_point(dz, 3), float_to_string_decimal_point(limits.lowest(), 2),
+                                                      float_to_string_decimal_point(limits.highest(), 2)) + " " + start_again);
+        m_first_layer_test.dz[object] = dz;
+        highest                       = std::max(highest, dz);
+    }
+
+    // The strip first (it primes the nozzle, and it takes the travel from wherever the start G-code ends), then downwards.
+    double previous = std::numeric_limits<double>::max();
+    for (const PrintInstance *instance : ordering) {
+        const auto it = m_first_layer_test.dz.find(instance->print_object);
+        if (it == m_first_layer_test.dz.end())
+            continue;
+        if (instance == ordering.front())
+            throw Slic3r::SlicingError(_(L("The number strips of the first layer test must print first.")) + " " + start_again);
+        if (it->second > previous + EPSILON)
+            throw Slic3r::SlicingError(_(L("The rows of the first layer test must print from the highest to the lowest.")) + " " + start_again);
+        previous = it->second;
+    }
+
+    double z_hop = 0.;
+    for (const double hop : m_config.z_hop.values)
+        z_hop = std::max(z_hop, hop);
+    m_first_layer_test.safe_z = first_layer_test_safe_z(height, m_config.z_offset.value, highest, z_hop);
+    m_first_layer_test.on     = true;
+}
+
+void GCode::first_layer_test_visit(const PrintObject &object, double print_z)
+{
+    if (m_layer_index == 0) {
+        if (!m_first_layer_test.entered) {
+            // A strip (checked), at the normal height: the usual travel from the start G-code's last position.
+            m_first_layer_test.entered = true;
+            return;
+        }
+        m_shared_pass_layer.active = true;
+        m_shared_pass_layer.safe_z = m_first_layer_test.safe_z;
+        if (const auto it = m_first_layer_test.dz.find(&object); it != m_first_layer_test.dz.end())
+            print_z += it->second;
+    }
+    this->shared_pass_visit(print_z);
 }
 
 std::string GCode::restore_temp_retract_grid_retraction(const Print &print)

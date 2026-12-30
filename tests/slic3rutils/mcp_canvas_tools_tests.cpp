@@ -14,6 +14,7 @@
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/PrintBase.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -326,11 +327,21 @@ TEST_CASE("canvas tools of the 3D view: each has one name", "[Mcp][McpCanvas]")
     CHECK(canvas_tool_name(int(GLGizmosManager::MmSegmentation)) == "color");
     CHECK(canvas_tool_name(int(GLGizmosManager::PaintSplit)) == "paint_split");
     CHECK(canvas_tool_name(int(GLGizmosManager::Inset)) == "inset");
+    CHECK(canvas_tool_name(int(GLGizmosManager::NoTopLayers)) == "no_top_layers");
     // Every name view_set offers is a tool's.
     for (const json& name : tool("view_set").input_schema["properties"]["gizmo"]["enum"]) {
         INFO(name.dump());
         CHECK((name == "none" || names.count(name.get<std::string>()) == 1));
     }
+}
+
+TEST_CASE("A slicing warning opens the tool it is about", "[NoTopLayers]")
+{
+    CHECK(GLGizmosManager::tool_for_slicing_warning(PrintStateBase::SlicingNoTopLayers) == GLGizmosManager::NoTopLayers);
+    CHECK(GLGizmosManager::tool_for_slicing_warning(PrintStateBase::SlicingDefaultNotification) == GLGizmosManager::Undefined);
+    CHECK(GLGizmosManager::tool_for_slicing_warning(PrintStateBase::SlicingPaintedInsets) == GLGizmosManager::Undefined);
+    // The tool shows its own paint, like the other paint tools.
+    CHECK(GLGizmosManager::owns_mesh_annotations(GLGizmosManager::NoTopLayers));
 }
 
 TEST_CASE("simulated pointer: nothing takes hold outside agent test mode", "[Mcp][McpCanvas][AgentTestMode]")
