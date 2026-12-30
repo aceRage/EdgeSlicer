@@ -505,6 +505,8 @@ public:
     // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
     // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
     bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
+    // The object lies on the bed only with such slabs: no other filament prints on its first layer.
+    bool lies_on_bed_slabs() const;
 
     // Size of an object: XYZ in scaled coordinates. The size might not be quite snug in XY plane.
     const Vec3crd&               size() const			{ return m_size; }
@@ -1063,6 +1065,16 @@ private:
     // layers a bed slab of another nozzle took (their filaments).
     std::vector<std::pair<unsigned int, double>> m_bed_slab_thin_first_layers;
     std::vector<unsigned int>                    m_bed_slab_covered_filaments;
+    // Parts whose walls and other lines print with two nozzle sizes, where the wall nozzle prints layers thinner than it
+    // can lay well because the finer nozzle holds the slabs down (filaments 1-based).
+    struct ThinSharedLayers { unsigned int filament; double nozzle; unsigned int finer_filament; double finer_nozzle; };
+    std::vector<ThinSharedLayers>                m_thin_shared_layers;
+    // The footprints of the bed slabs, kept from the bed up to layer `top_idx`. apply_bed_slab_claims() gives each to its
+    // region's slices on those layers and takes it from the others': after planning, and again whenever the slices are
+    // restored from the raw ones for the fills alone.
+    struct BedSlabClaim { size_t region_id; size_t top_idx; ExPolygons area; };
+    std::vector<BedSlabClaim>                    m_bed_slab_claims;
+    void apply_bed_slab_claims();
     // The fill half of the merge: lifts each merge span's fill onto its group top at the merged height and drops
     // the swallowed steps' fill. Runs at the end of prepare_infill(), before combine_infill().
     void combine_adaptive_infill();
@@ -1901,6 +1913,13 @@ public:
     StringObjectException validate(std::vector<StringObjectException> *warnings = nullptr, Polygons* collison_polygons = nullptr, std::vector<std::pair<Polygon, float>>* height_polygons = nullptr) const override;
     double              skirt_first_layer_height() const;
     Flow                brim_flow() const;
+    // The line one object's brim is laid with: brim_flow(), or the line of its bed slab when it has a slab_brim_region().
+    Flow                brim_flow(const PrintObject &object) const;
+    // Mixed first slab, printing by object: an object that lies on the bed with slabs only prints nothing on its first
+    // layers, and no other object's filament is loaded there to lay its brim (by layer, the first layer's filament does).
+    // Its brim then goes down with the slab, from the bed up to the slab's top. The region that prints the slab, on the
+    // slab's top layer; null for every other object, and with a brim filament of its own.
+    const LayerRegion  *slab_brim_region(const PrintObject &object, double *slab_height = nullptr) const;
     Flow                skirt_flow() const;
 
     std::vector<unsigned int> object_extruders() const;
