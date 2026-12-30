@@ -787,6 +787,7 @@ class PartPlateList : public ObjectBase
     Vec3d compute_origin_for_unprintable();
     //compute shape position
     Vec2d compute_shape_position(int index, int cols);
+    void set_current_plate_only(int index); // CurrentPlateSwitch
     //generate icon textures
     void generate_icon_textures();
     void release_icon_textures();
@@ -946,6 +947,22 @@ public:
 
     //select plate
     int select_plate(int index);
+
+    // Makes a plate the current one only while its Print is applied, and puts the plate that was current back: no undo
+    // step, no event, nothing in the windows. The caller points the background process and the print volume state at the
+    // plate, before and after.
+    class CurrentPlateSwitch
+    {
+    public:
+        CurrentPlateSwitch(PartPlateList &list, int index) : m_list(list), m_shown(list.m_current_plate) { m_list.set_current_plate_only(index); }
+        ~CurrentPlateSwitch() { m_list.set_current_plate_only(m_shown); }
+        CurrentPlateSwitch(const CurrentPlateSwitch &)            = delete;
+        CurrentPlateSwitch &operator=(const CurrentPlateSwitch &) = delete;
+
+    private:
+        PartPlateList &m_list;
+        const int      m_shown;
+    };
 
     //get the plate counts, not including the invalid plate
     int get_plate_count() const;

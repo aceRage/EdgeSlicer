@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -6494,6 +6494,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -14001,6 +14005,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Aligner sur l’axe Y"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Tourne les objets longs pour que leur grand côté suive l’axe Y, s’ils "
+"tiennent ainsi. Tant que vous n’avez rien choisi, l’option n’est active que "
+"sur les imprimantes à plateau mobile (i3) imprimant par couche, et ne tourne "
+"alors un objet que si cela améliore le placement."
+
 msgid "X-Ray"
 msgstr "Rayons X"
 
@@ -18676,6 +18690,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Modifié : %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Le découpage est encore en cours. Réessayez quand il sera terminé."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"La plaque %1% a changé depuis son découpage. Découpez-la à nouveau, puis "
+"imprimez-la ou exportez-la."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Les plaques %1% ont changé depuis leur découpage. Découpez-les à nouveau, "
+"puis imprimez-les ou exportez-les."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -21249,6 +21284,13 @@ msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Demande à l’imprimante comment elle associe les filaments à ses buses…"
 
 msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Un emplacement AMS choisi avant le découpage ne convient plus, les "
+"emplacements ont donc été réattribués. Veuillez les vérifier."
+
+msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
 "scattered surface."
 msgstr ""
@@ -22449,14 +22491,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool Plate/Plaque PLA"
 
+msgid "Smooth Cool Plate"
+msgstr "Plaque Cool plate lisse"
+
 msgid "Textured Cool Plate"
 msgstr "Plaque Cool plate texturée"
 
 msgid "Engineering Plate"
 msgstr "Plaque Engineering"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Plateau PEI lisse / Plateau haute température"
+msgid "Smooth PEI Plate"
+msgstr "Plaque PEI lisse"
+
+msgid "Smooth High Temp Plate"
+msgstr "Plaque lisse haute température"
 
 msgid "Textured PEI Plate"
 msgstr "Plaque PEI texturée"
@@ -22676,9 +22724,6 @@ msgstr "Non utilisé"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilateur de refroidissement auxiliaire (droite)"
-
-msgid "Smooth PEI Plate"
-msgstr "Plaque PEI lisse"
 
 #, c-format
 msgid "Tool %d"
@@ -25557,6 +25602,20 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " est trop proche d'une zone d'exclusion. Cela va entraîner des collisions.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"En impression par objet, la tête heurterait la jupe ou le paravent qui "
+"entoure le plateau : sa hauteur est de %1% mm quand l'objet suivant "
+"commence, et seuls %2% mm passent sous la tête. Réglez Type de jupe sur Par "
+"objet, abaissez la jupe ou désactivez le paravent, ou imprimez par couche."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26612,6 +26671,14 @@ msgstr ""
 "désactivez ses ailettes de bordure."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Plusieurs objets ou copies sont imprimés par objet : les pauses, les "
+"changements de filament et le G-code personnalisé définis à une hauteur sont "
+"omis. Imprimez par couche pour les utiliser."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26667,6 +26734,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% s’imprime sans tour d’amorçage : la jupe autour de la tour dépasserait "
+"du plateau. Éloignez l’objet du bord ou désactivez la jupe."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26694,6 +26769,14 @@ msgid ""
 msgstr ""
 "%1% s’imprime sans tour d’amorçage : la tour est ressortie plus grande que "
 "prévu et serait trop proche d’autres objets."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% s’imprime sans tour d’amorçage : des supports ou un radeau occupent sa "
+"place. Éloignez la tour de l’objet en la faisant glisser."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -27059,12 +27142,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Types de plateaux pris en charge par l'imprimante"
-
-msgid "Smooth Cool Plate"
-msgstr "Plaque Cool plate lisse"
-
-msgid "Smooth High Temp Plate"
-msgstr "Plaque lisse haute température"
 
 msgid "Default bed type"
 msgstr "Type de plaque par défaut"
@@ -41016,10 +41093,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Si cette option est activée, l’organisation tourne chaque objet long pour "
+"que son grand côté suive l’axe Y, s’il tient ainsi. Si elle n’est pas "
+"indiquée, les imprimantes i3 imprimant par couche ne tournent un objet que "
+"si cela améliore le placement, et rien n’est tourné dans les autres cas, "
+"comme dans l’interface graphique. Sans effet avec --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Éviter la région d’étalonnage de l’extrusion lors de l’arrangement"
@@ -46153,6 +46236,11 @@ msgstr "La connexion à ElegooLink fonctionne correctement."
 msgid "Could not connect to ElegooLink"
 msgstr "Impossible de se connecter à ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Impossible de calculer la somme de contrôle du fichier à envoyer."
 
@@ -48740,6 +48828,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"sa surface supérieure courbe est si proche du plateau d’impression qu’aucune "
+"couche courbe ne tient au-dessus de la première couche (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48831,22 +48927,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"sa surface supérieure courbe est si proche du plateau d’impression qu’aucune "
-"couche courbe ne tient au-dessus de la première couche (Z %1% mm)."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Partiellement courbé : la surface courbe descend trop près du plateau "
-"d’impression pour des couches courbes, qui doivent rester au-dessus de la "
-"première couche."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -48873,6 +48953,14 @@ msgstr ""
 "Partiellement courbé : sous Z %1% mm, des parties de l’objet à côté de la "
 "surface courbe se trouvent là où la tête d’impression passerait, les couches "
 "courbes commencent donc au-dessus d’elles."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Partiellement courbé : la surface courbe descend trop près du plateau "
+"d’impression pour des couches courbes, qui doivent rester au-dessus de la "
+"première couche."
 
 #, boost-format
 msgid ""
@@ -62665,6 +62753,10 @@ msgstr ""
 "l’objet n’a pas de paroi extérieure à intégrer - découpez d’abord la plaque"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "La buse %1% ne peut pas imprimer le filament %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "« %1% » : ce n’est pas un diamètre de buse en mm"
 
@@ -62745,10 +62837,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Le filament %1% est réglé pour s’imprimer sur %2%, mais ce rack a des buses "
 "%3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "La buse %1% ne peut pas imprimer le filament %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -63702,6 +63790,28 @@ msgstr ""
 #~ "elle. Les dispositions où cela entrerait en collision avec un objet déjà "
 #~ "imprimé sont rejetées. Sans effet avec le timelapse fluide, qui nécessite "
 #~ "une tour à chaque couche."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "un mouvement courbe aurait une hauteur non valide (les forçages "
+#~ "développeur ne peuvent pas changer cela)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "un mouvement courbe atteindrait Z %1% mm, sous la première couche (Z %2% "
+#~ "mm) (les forçages développeur ne peuvent pas changer cela)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% imprimé(s) en plein (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Plateau PEI lisse / Plateau haute température"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

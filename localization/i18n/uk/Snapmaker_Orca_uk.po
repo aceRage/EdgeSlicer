@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 12:41-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -6358,6 +6358,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "Середовище виконання WebView2"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13748,6 +13752,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Розташувати вздовж осі Y"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Повертати довгі об'єкти так, щоб їхня довга сторона йшла вздовж осі Y, якщо "
+"вони так вміщуються. Доки ви не зміните цей параметр, його ввімкнено лише "
+"для принтерів із рухомим столом (i3) під час пошарового друку, і тоді об'єкт "
+"повертається лише там, де це покращує розміщення."
+
 msgid "X-Ray"
 msgstr "Рентген"
 
@@ -18335,6 +18349,27 @@ msgstr ""
 msgid "Changed: %1%."
 msgstr "Змінено: %1%."
 
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Нарізання ще триває. Спробуйте знову, коли воно завершиться."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Пластина %1% змінилася після нарізання. Наріжте її знову, а потім друкуйте "
+"чи експортуйте."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Пластини %1% змінилися після нарізання. Наріжте їх знову, а потім друкуйте "
+"чи експортуйте."
+
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
 "Please solve the problem by moving it totally on or off the plate, and "
@@ -20840,6 +20875,13 @@ msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Запитуємо принтер, як він зіставляє філаменти зі своїми соплами..."
 
 msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Слот AMS, вибраний перед нарізанням, більше не підходить, тому слоти "
+"призначено заново. Перевірте їх."
+
+msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
 "scattered surface."
 msgstr ""
@@ -22015,14 +22057,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Холодна пластина"
 
+msgid "Smooth Cool Plate"
+msgstr "Гладка Холодна Пластина"
+
 msgid "Textured Cool Plate"
 msgstr "Текстурована Холодна Пластина"
 
 msgid "Engineering Plate"
 msgstr "Інженерна Пластина"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Гладка ПЕІ пластина / Високотемпературна пластина"
+msgid "Smooth PEI Plate"
+msgstr "Гладка PEI пластина"
+
+msgid "Smooth High Temp Plate"
+msgstr "Гладка Високотемпературна Пластина"
 
 msgid "Textured PEI Plate"
 msgstr "Текстурована PEI пластина"
@@ -22232,9 +22280,6 @@ msgstr "Не використовується"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Допоміжний вентилятор охолодження деталі (правий)"
-
-msgid "Smooth PEI Plate"
-msgstr "Гладка PEI пластина"
 
 #, c-format
 msgid "Tool %d"
@@ -25049,6 +25094,21 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " знаходиться надто близько до зони відчуження, що призведе до зіткнень.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Під час друку кожного об'єкта окремо голова зачепить спідницю або захисний "
+"екран навколо пластини: на початку наступного об'єкта їхня висота становить "
+"%1% мм, а під головою проходить лише %2% мм. Встановіть для параметра «Тип "
+"спідниці» значення «Роздільна», зменште висоту спідниці або вимкніть "
+"захисний екран чи друкуйте пошарово."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -26055,6 +26115,14 @@ msgstr ""
 "для ребер кайми: перемістіть об'єкт або вимкніть його ребра кайми."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Кілька об'єктів або копій друкуються по одному: паузи, зміни філаменту та G-"
+"код користувача, задані на певній висоті, пропускаються. Щоб використовувати "
+"їх, друкуйте пошарово."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26110,6 +26178,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% друкується без підготовчої вежі: спідниця навколо вежі вийшла б за межі "
+"пластини. Відсуньте об'єкт від краю або вимкніть спідницю."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26135,6 +26211,14 @@ msgid ""
 msgstr ""
 "%1% друкується без підготовчої вежі: вежа вийшла більшою за заплановану й "
 "була б занадто близько до інших об'єктів."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% друкується без підготовчої вежі: на її місці стоять підтримки або "
+"підкладка. Перетягніть вежу далі від об'єкта."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -26488,12 +26572,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Типи столу, які підтримує принтер."
-
-msgid "Smooth Cool Plate"
-msgstr "Гладка Холодна Пластина"
-
-msgid "Smooth High Temp Plate"
-msgstr "Гладка Високотемпературна Пластина"
 
 msgid "Default bed type"
 msgstr "Типовий тип столу"
@@ -39959,10 +40037,17 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Якщо ввімкнено, під час розставлення кожен довгий об'єкт повертається так, "
+"щоб його довга сторона йшла вздовж осі Y, якщо він так вміщується. Якщо "
+"параметр не вказано, на принтерах i3 під час пошарового друку об'єкт "
+"повертається лише там, де це покращує розміщення, а в інших випадках нічого "
+"не повертається, як і в графічному інтерфейсі. Не діє разом із --allow-"
+"rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Уникати області калібрування екструзії під час розташування моделей"
@@ -44923,6 +45008,11 @@ msgstr "З'єднання з ElegooLink працює коректно."
 msgid "Could not connect to ElegooLink"
 msgstr "Неможливо під'єднатися до ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Не вдалося обчислити контрольну суму файлу для відвантаження."
 
@@ -47506,6 +47596,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"його криволінійна верхня поверхня лежить так близько до друкарського столу, "
+"що над першим шаром (Z %1% мм) не вміщується жоден вигнутий шар."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47597,22 +47695,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"його криволінійна верхня поверхня лежить так близько до друкарського столу, "
-"що над першим шаром (Z %1% мм) не вміщується жоден вигнутий шар."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Частково вигнуто: криволінійна поверхня опускається надто близько до "
-"друкарського столу для вигнутих шарів, які мають залишатися вище першого "
-"шару."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -47638,6 +47720,14 @@ msgstr ""
 "Частково вигнуто: нижче Z %1% мм частини об'єкта біля криволінійної поверхні "
 "стоять там, де проходила б друкувальна головка, тому вигнуті шари "
 "починаються вище за них."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Частково вигнуто: криволінійна поверхня опускається надто близько до "
+"друкарського столу для вигнутих шарів, які мають залишатися вище першого "
+"шару."
 
 #, boost-format
 msgid ""
@@ -61034,6 +61124,10 @@ msgstr ""
 "об'єкт не має зовнішньої стінки для запікання - спершу наріжте пластину"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Сопло %1% не може друкувати філамент %2% (%3% мм %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "«%1%»: це не діаметр сопла в мм"
 
@@ -61110,10 +61204,6 @@ msgstr ""
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "Філамент %1% задано друкувати на %2%, але в тій стійці сопел: %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Сопло %1% не може друкувати філамент %2% (%3% мм %4%)."
 
 #, boost-format
 msgid ""
@@ -62027,6 +62117,28 @@ msgstr ""
 #~ "головці доводиться тягнутися до неї вниз. Компонування, за яких це "
 #~ "призвело б до зіткнення з уже надрукованим об'єктом, відхиляються. Не діє "
 #~ "з плавним таймлапсом, якому потрібна вежа на кожному шарі."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "криволінійне переміщення отримало б недійсну висоту (перевизначення "
+#~ "розробника не можуть це змінити)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "криволінійне переміщення досягло б Z %1% мм, нижче першого шару (Z %2% "
+#~ "мм) (перевизначення розробника не можуть це змінити)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "надруковано суцільним: %1% (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Гладка ПЕІ пластина / Високотемпературна пластина"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

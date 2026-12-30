@@ -1245,8 +1245,8 @@ struct FakeWipeTower
     float cone_angle;
     Vec2d plate_origin;
     std::map<float, Polylines> outer_wall;
-    // Walls outer_wall does not hold, for the conflict check: a Type 1 tower's wall without ribs, or every printed wall and
-    // brim loop of a Type 2 tower. Empty for a Type 1 tower with ribs, which has them in outer_wall.
+    // Walls outer_wall does not hold, for the conflict check: every printed wall and
+    // brim loop of a Type 2 tower, or of a Type 1 tower without ribs. Empty for a Type 1 tower with ribs, which has them in outer_wall.
     std::map<float, Polylines> conflict_wall;
 
     void set_fake_extrusion_data(Vec2f p, float w, float h, float lh, float d, float bd, Vec2d o)
@@ -1663,6 +1663,8 @@ struct ObjectTowerPlacement
     double               width      = 0.;
     double               depth      = 0.;
     double               brim_width = 0.;
+    // How far (mm) past the outline the skirt that goes round the tower reaches. 0: no skirt goes round it.
+    double               skirt_reach = 0.;
     // PR 5 (GUI): the estimated height (the copy's), and the centre of the copy's bounding box in plate coordinates,
     // which the object's prime_tower_offset_x/y are measured from.
     double               height     = 0.;
@@ -1695,12 +1697,21 @@ struct ObjectTowerPlan
     }
 };
 
+// A prime tower as the path conflict check sees it. instance: the copy it prints for, nullptr for the plate's tower.
+struct ConflictTower
+{
+    const FakeWipeTower *walls    = nullptr;
+    const PrintInstance *instance = nullptr;
+};
+
 struct ObjectWipeTower
 {
     const PrintInstance           *instance = nullptr;
     Vec2d                          pos { 0., 0. };
     std::unique_ptr<ToolOrdering>  tool_ordering;
     std::unique_ptr<WipeTowerData> data;
+    // Its walls, for the path conflict check.
+    FakeWipeTower                  walls {};
 };
 
 // The complete print tray with possibly multiple objects.
@@ -2081,6 +2092,11 @@ public:
     const WipeTowerData        &object_tower_statistics() const { return m_object_tower_statistics; }
     // Printed copies on the plate (what normalize_fdm_2 counts as objects).
     size_t                      printed_copies_count() const;
+    // The pauses, filament changes and custom G-code set at a height in the preview are printed: by layer, and by object
+    // when one copy is printed. With several copies printed one after the other every height comes once per copy, so they
+    // are left out; by_object_custom_gcodes_notice() says so (empty when nothing is left out).
+    bool                        custom_gcodes_at_height_apply() const;
+    std::string                 by_object_custom_gcodes_notice() const;
     // Re-run clearance with current instance / tower / z_offset / toolhead values and
     // copy the matching TCR into wipe_tower_data().final_purge. Safe when the tower
     // step was skipped (N2: drag object or tower, change clearance, change z_offset).
@@ -2116,6 +2132,8 @@ public:
     const PrintRegion&          get_print_region(size_t idx) const  { return *m_print_regions[idx]; }
     const ToolOrdering&         get_tool_ordering() const { return m_wipe_tower_data.tool_ordering; }
     const FakeWipeTower& get_fake_wipe_tower() const { return m_fake_wipe_tower; }
+    // The towers this print lays, for the path conflict check: the plate's, or one per object that has its own.
+    std::vector<ConflictTower> conflict_towers() const;
 
     //BBS: plate's origin related functions
     void set_plate_origin(Vec3d origin) { m_origin = origin; }
@@ -2295,7 +2313,7 @@ private:
     // - inst != nullptr: a tower for that printed copy alone (per-object prime towers). It plans from the copy's ordering
     //   in the by-object plan, keeps its tower-only layers in data.virtual_support_layers, and leaves the plate's fake
     //   tower and final purge alone. Nothing calls it this way yet.
-    void                _make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos);
+    void                _make_wipe_tower(WipeTowerData &data, FakeWipeTower &walls, const PrintInstance *inst, const Vec2d &pos);
     // Per-object prime towers: generate one tower per towered copy of the plan into m_object_wipe_towers (psWipeTower), and
     // raise the copies printed without a tower as a warning of the active step.
     void                make_object_wipe_towers();

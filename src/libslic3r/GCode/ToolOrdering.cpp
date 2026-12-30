@@ -500,6 +500,22 @@ static double calc_min_layer_height(const PrintConfig &config)
     return tower_min_layer_height(config);
 }
 
+// The filament changes at a height set in the preview (Model::plates_custom_gcodes): from each Z on, the filament that
+// prints the objects. Only on a plate whose objects print with one filament, on a printer with more than one.
+static std::vector<std::pair<double, unsigned int>> plate_filament_switches(const Print &print)
+{
+    const size_t num_physical = print.config().filament_diameter.size();
+    // BBS: replace model custom gcode with current plate custom gcode
+    const CustomGCode::Info custom_gcodes = print.model().get_curr_plate_custom_gcodes();
+    if (num_physical > 1 && print.object_extruders().size() == 1 && // the current Print's configuration is CustomGCode::MultiAsSingle
+        ! print.print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror never change the tool
+        custom_gcodes.mode == CustomGCode::MultiAsSingle && print.custom_gcodes_at_height_apply())
+        // Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
+        // There may be custom per-layer tool changes available at the model.
+        return custom_tool_changes(custom_gcodes, print.mixed_filament_manager().total_filaments(num_physical));
+    return {};
+}
+
 // For the use case when each object is printed separately
 // (print->config().print_sequence == PrintSequence::ByObject is true).
 ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extruder, bool prime_multi_material)
@@ -530,8 +546,9 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
     }
     double max_layer_height = calc_max_layer_height(object.print()->config(), object.config().layer_height);
 
-    // Collect extruders reuqired to print the layers.
-    this->collect_extruders(object, std::vector<std::pair<double, unsigned int>>());
+    // Collect extruders reuqired to print the layers. The only copy on the plate changes filament at a height as it does
+    // by layer.
+    this->collect_extruders(object, plate_filament_switches(*object.print()));
 
     // BBS
     // Reorder the extruders to minimize tool switches.
@@ -870,19 +887,7 @@ void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool p
 
 	// Use the extruder switches from Model::custom_gcode_per_print_z to override the extruder to print the object.
 	// Do it only if all the objects were configured to be printed with a single extruder.
-	std::vector<std::pair<double, unsigned int>> per_layer_extruder_switches;
-
-    // BBS
-	if (auto num_physical = unsigned(print.config().filament_diameter.size());
-		num_physical > 1 && print.object_extruders().size() == 1 && // the current Print's configuration is CustomGCode::MultiAsSingle
-		! print.print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror never change the tool
-        //BBS: replace model custom gcode with current plate custom gcode
-        print.model().get_curr_plate_custom_gcodes().mode == CustomGCode::MultiAsSingle) {
-		// Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
-		// There may be custom per-layer tool changes available at the model.
-        const size_t num_filaments = (m_mixed_mgr == nullptr) ? num_physical : m_mixed_mgr->total_filaments(num_physical);
-        per_layer_extruder_switches = custom_tool_changes(print.model().get_curr_plate_custom_gcodes(), num_filaments);
-	}
+	const std::vector<std::pair<double, unsigned int>> per_layer_extruder_switches = plate_filament_switches(print);
 
     // Collect extruders reuqired to print the layers.
     // The shared tool pass plans by what each object really prints: the filaments its collect_extruders() call adds.
@@ -1739,11 +1744,19 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // and maybe other problems. We will therefore go through layer_tools and detect and fix this.
     // So, if there is a non-object layer starting with different extruder than the last one ended with (or containing more than one extruder),
     // we'll mark it with has_wipe tower.
-    for (unsigned int i=0; i+1<m_layer_tools.size(); ++i) {
-        LayerTools& lt = m_layer_tools[i];
-        LayerTools& lt_next = m_layer_tools[i+1];
-        if (lt.extruders.empty() || lt_next.extruders.empty())
-            break;
+    // Only the layers that print are walked: a layer without a tool (the support's Z gap below a part, or between two
+    // slabs of a coarser support nozzle, where nothing else prints) keeps the tool of the layer before it. Such a layer
+    // used to end this pass, so above it a layer of support alone could change tools without a tower layer. The tower was
+    // then planned from a tool that was no longer loaded, and the object above printed with the support's tool.
+    // Nor does a layer without a tool get a tower layer here: the G-code skips it, and the tower would miss that layer.
+    std::vector<size_t> printing;
+    printing.reserve(m_layer_tools.size());
+    for (size_t i = 0; i < m_layer_tools.size(); ++ i)
+        if (! m_layer_tools[i].extruders.empty())
+            printing.push_back(i);
+    for (size_t i = 0; i + 1 < printing.size(); ++ i) {
+        const LayerTools &lt      = m_layer_tools[printing[i]];
+        LayerTools       &lt_next = m_layer_tools[printing[i + 1]];
         if (!lt_next.has_wipe_tower && (lt_next.extruders.front() != lt.extruders.back() || lt_next.extruders.size() > 1))
             lt_next.has_wipe_tower = true;
         // We should also check that the next wipe tower layer is no further than max_layer_height:
@@ -1751,12 +1764,12 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         // downwards). Above it no tower layer follows, the tower plans nothing there, and a layer
         // marked anyway waits for tower work that never comes (an i3 Bambu printer then took no
         // timelapse photo on it).
-        unsigned int j = i+1;
+        size_t j = i + 1;
         double last_wipe_tower_print_z = lt_next.print_z;
-        while (++j < m_layer_tools.size()-1 && !m_layer_tools[j].has_wipe_tower && m_layer_tools[j].wipe_tower_partitions > 0)
-            if (m_layer_tools[j+1].print_z - last_wipe_tower_print_z > max_layer_height + EPSILON) {
-                m_layer_tools[j].has_wipe_tower = true;
-                last_wipe_tower_print_z = m_layer_tools[j].print_z;
+        while (++ j + 1 < printing.size() && !m_layer_tools[printing[j]].has_wipe_tower && m_layer_tools[printing[j]].wipe_tower_partitions > 0)
+            if (m_layer_tools[printing[j + 1]].print_z - last_wipe_tower_print_z > max_layer_height + EPSILON) {
+                m_layer_tools[printing[j]].has_wipe_tower = true;
+                last_wipe_tower_print_z = m_layer_tools[printing[j]].print_z;
             }
     }
 
@@ -3501,8 +3514,8 @@ void ToolOrdering::mark_skirt_layers(const PrintConfig &config, coordf_t max_lay
 static CustomGCode::Info custom_gcode_per_print_z;
 void ToolOrdering::assign_custom_gcodes(const Print &print)
 {
-	// Only valid for non-sequential print.
-	assert(print.config().print_sequence == PrintSequence::ByLayer);
+	// Not for several copies printed one after the other.
+	assert(print.custom_gcodes_at_height_apply());
 
     custom_gcode_per_print_z = print.model().get_curr_plate_custom_gcodes();
 	if (custom_gcode_per_print_z.gcodes.empty())

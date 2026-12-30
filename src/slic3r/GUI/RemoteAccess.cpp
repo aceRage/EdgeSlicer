@@ -954,6 +954,8 @@ static std::string ensure_preview_loaded(int plate)
         return "this plate is not sliced";
     if (plates.get_curr_plate_index() != plate)
         plater->select_plate(plate, false);
+    if (!p->is_slice_result_valid())
+        return SlicedPlate::remote_refusal({ SlicedPlate::Verdict::Outdated, { plate } });
     // The G-code viewer's buffers are built by Preview::load_print_as_fff -> load_gcode_preview with
     // no render pass around it, and load_shells is a no-op until the preview canvas is initialised.
     if (!plater->get_preview_canvas3D()->ensure_gl_ready())

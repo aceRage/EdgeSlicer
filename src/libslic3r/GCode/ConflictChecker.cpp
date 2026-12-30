@@ -227,22 +227,21 @@ ConflictComputeOpt ConflictChecker::find_inter_of_lines(const LineWithIDs &lines
     return {};
 }
 
-ConflictResultOpt ConflictChecker::find_inter_of_lines_in_diff_objs(PrintObjectPtrs                      objs,
-                                                                    std::optional<const FakeWipeTower *> wtdptr) // find the first intersection point of lines in different objects
+ConflictResultOpt ConflictChecker::find_inter_of_lines_in_diff_objs(PrintObjectPtrs                   objs,
+                                                                    const std::vector<ConflictTower> &towers) // find the first intersection point of lines in different objects
 {
-    if (objs.empty() && !wtdptr) { return {}; }
+    if (objs.empty() && towers.empty()) { return {}; }
 
     // Orca #12122: instances of one object can collide with each other, so count instances, not objects.
     size_t total_instances = 0;
     for (auto obj : objs) total_instances += obj->instances().size();
-    if (total_instances <= 1 && !wtdptr) return {};
+    if (total_instances <= 1 && towers.empty()) return {};
 
     LinesBucketQueue conflictQueue;
 
-    if (wtdptr.has_value()) { // wipe tower at 0 by default
-        ExtrusionLayers wtels = wtdptr.value()->getTrueExtrusionLayersFromWipeTower();
-        conflictQueue.emplace_back_bucket(std::move(wtels), wtdptr.value(), {wtdptr.value()->plate_origin.x(), wtdptr.value()->plate_origin.y()});
-    }
+    for (const ConflictTower &tower : towers) // each its own bucket id
+        conflictQueue.emplace_back_bucket(tower.walls->getTrueExtrusionLayersFromWipeTower(), tower.walls,
+                                          { tower.walls->plate_origin.x(), tower.walls->plate_origin.y() });
     for (PrintObject *obj : objs) {
         auto layers = getAllLayersExtrusionPathsFromObject(obj);
         // Orca #12122: check for collisions between all instances; each one is its own bucket id.
@@ -287,15 +286,17 @@ ConflictResultOpt ConflictChecker::find_inter_of_lines_in_diff_objs(PrintObjectP
         const void *ptr1           = (*conflict)->_obj1;
         const void *ptr2           = (*conflict)->_obj2;
         float       conflictPrintZ = bottomZs[conflict - conflicts.begin()];
-        if (wtdptr.has_value()) {
-            const FakeWipeTower *wtdp = wtdptr.value();
-            if (ptr1 == wtdp || ptr2 == wtdp) {
-                if (ptr2 == wtdp) { std::swap(ptr1, ptr2); }
-                // ptr1 is now the wipe tower, ptr2 is a PrintInstance*
-                const PrintInstance *inst2 = reinterpret_cast<const PrintInstance *>(ptr2);
-                const PrintObject *obj2 = inst2->print_object;
-                return std::make_optional<ConflictResult>("WipeTower", obj2->model_object()->name, conflictPrintZ, nullptr, inst2);
-            }
+        const auto tower_of = [&towers](const void *ptr) {
+            return std::find_if(towers.begin(), towers.end(), [ptr](const ConflictTower &tower) { return tower.walls == ptr; });
+        };
+        if (tower_of(ptr2) != towers.end())
+            std::swap(ptr1, ptr2);
+        if (tower_of(ptr1) != towers.end()) {
+            // ptr1 is now a tower, ptr2 a PrintInstance* or another tower, which its copy then stands for.
+            const auto           other = tower_of(ptr2);
+            const PrintInstance *inst2 = other != towers.end() ? other->instance : reinterpret_cast<const PrintInstance *>(ptr2);
+            return std::make_optional<ConflictResult>("WipeTower", inst2 != nullptr ? inst2->print_object->model_object()->name : "WipeTower",
+                                                      conflictPrintZ, nullptr, inst2);
         }
         const PrintInstance *inst1 = reinterpret_cast<const PrintInstance *>(ptr1);
         const PrintInstance *inst2 = reinterpret_cast<const PrintInstance *>(ptr2);

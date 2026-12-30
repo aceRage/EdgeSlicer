@@ -2261,7 +2261,7 @@ int CLI::run(int argc, char **argv)
     ConfigOptionBool* allow_rotations_option = m_config.option<ConfigOptionBool>("allow_rotations");
     if (allow_rotations_option)
         allow_rotations = allow_rotations_option->value;
-    // Only an explicit --align-to-y-axis overrides the printer-structure default.
+    // Only an explicit --align-to-y-axis overrides the default (arrangement::resolve_align_to_y).
     std::optional<bool> align_to_y_axis;
     if (m_given_option_keys.count("align_to_y_axis") > 0)
         align_to_y_axis = m_config.opt_bool("align_to_y_axis");
@@ -5558,11 +5558,8 @@ int CLI::run(int argc, char **argv)
                     arrange_cfg.bed_shrink_x = BED_SHRINK_SEQ_PRINT;
                     arrange_cfg.bed_shrink_y = BED_SHRINK_SEQ_PRINT;
                 }
-                if (align_to_y_axis.has_value()) {
-                    arrange_cfg.align_to_y_axis = *align_to_y_axis;
-                } else if (auto printer_structure_opt = m_print_config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                    arrange_cfg.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-                }
+                arrange_cfg.align_to_y_axis = arrangement::resolve_align_to_y(align_to_y_axis, arrangement::is_bed_slinger(m_print_config),
+                                                                              arrange_cfg.is_seq_print, allow_rotations);
                 // Arrange towards the printer's preferred spot, as the application's Arrange does
                 // (ArrangeJob.cpp init_arrange_params). Left unset, align_center kept the bed's middle,
                 // whatever best_object_pos says (the H2D family's 0.3x0.5, the A1 mini's 0.7x0.5).
@@ -6007,11 +6004,8 @@ int CLI::run(int argc, char **argv)
                     arrange_cfg.bed_shrink_x = BED_SHRINK_SEQ_PRINT;
                     arrange_cfg.bed_shrink_y = BED_SHRINK_SEQ_PRINT;
                 }
-                if (align_to_y_axis.has_value()) {
-                    arrange_cfg.align_to_y_axis = *align_to_y_axis;
-                } else if (auto printer_structure_opt = m_print_config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                    arrange_cfg.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-                }
+                arrange_cfg.align_to_y_axis = arrangement::resolve_align_to_y(align_to_y_axis, arrangement::is_bed_slinger(m_print_config),
+                                                                              arrange_cfg.is_seq_print, allow_rotations);
                 // Arrange towards the printer's preferred spot, as the application's Arrange does
                 // (ArrangeJob.cpp init_arrange_params). Left unset, align_center kept the bed's middle,
                 // whatever best_object_pos says (the H2D family's 0.3x0.5, the A1 mini's 0.7x0.5).
@@ -7135,6 +7129,7 @@ int CLI::run(int argc, char **argv)
                                         if (status.message_type == PrintStateBase::SlicingPreciseSeamWarning || status.message_type == PrintStateBase::SlicingRackMixedDiameter || status.message_type == PrintStateBase::SlicingHeadCollision ||
                                             status.message_type == PrintStateBase::SlicingCurvedTopsHeadCheck ||
                                             status.message_type == PrintStateBase::SlicingByObjectGantryReach ||
+                                            status.message_type == PrintStateBase::SlicingByObjectCustomGcodes ||
                                             status.message_type == PrintStateBase::SlicingBrimCutToReach ||
                                             status.message_type == PrintStateBase::SlicingSkirtCutToReach ||
                                             status.message_type == PrintStateBase::SlicingInfillVibration) {
