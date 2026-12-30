@@ -190,6 +190,7 @@ add_executable(${_TEST_NAME}_tests
 	test_zero_nozzle_temperature.cpp
 	test_object_temperature_by_object.cpp
 	test_mixed_layer_height_tower.cpp
+	test_tower_estimate_footprint.cpp
 	test_wipe_tower2_blocks.cpp
 	test_region_print_order.cpp
 	test_adaptive_pa.cpp
