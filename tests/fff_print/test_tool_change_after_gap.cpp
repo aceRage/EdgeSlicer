@@ -233,8 +233,10 @@ TEST_CASE("A mushroom on tree support keeps its filament with four nozzle sizes"
         { "layer_height", "0.12" },
         { "initial_layer_print_height", "0.14" },
     });
+    // Widths made for the finest nozzle, as the reported project had them.
     if (! default_w)
         cfg.set_deserialize_strict({
+            { "line_width_nozzle_diameter", "0.2" },
             { "line_width", "0.22" }, { "support_line_width", "0.22" }, { "inner_wall_line_width", "0.22" }, { "support_top_z_distance", "0.1" },
         });
 
