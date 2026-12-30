@@ -47,7 +47,7 @@ std::vector<std::string> name_icons_from_key(std::string key, const std::string&
 void register_scene_tools(CommandCatalog& catalog);   // Scene (Y2): add_shape, add_volume, transform_objects, set_instance_count, delete_objects
 void register_height_range_tools(CommandCatalog& catalog); // Height ranges (Y4) + VLH profile (PR-14)
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice, get_gcode_layers, plate_arrange
-// Edge: what the Preview shows (PreviewTools.cpp): layer_command, get_gcode_text.
+// Edge: what the Preview shows (PreviewTools.cpp): layer_command, get_gcode_text, get_layer_shape.
 void register_preview_tools(CommandCatalog& catalog);
 void register_export_tools(CommandCatalog& catalog);  // Export (Y6): export_gcode → mcp/out only
 void register_painting_tools(CommandCatalog& catalog); // Painting (Y1): paint_facets, clear_painting, get_painting, apply_inset
