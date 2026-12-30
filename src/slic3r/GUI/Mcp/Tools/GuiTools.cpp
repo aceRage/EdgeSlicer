@@ -139,7 +139,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "(scrolled out), `[partly clipped]`, `[cut]` (longer than 1000 bytes). Text drawn by hand is not listed, nor are the G-code "
         "lines beside the Preview (get_gcode_text). canvas_state lists a tool's handles, web_read reads what is in a web page, and a message box the system draws cannot "
         "be read. An open popup menu is no window: menu_list reads it."
-        "  `max_nodes` (default 400, max "
+        "  `max_nodes` (default 600, max "
         "2000) bounds the reply; `omitted` says how much was left out. `widget_click` and `widget_set` take a ref. A "
         "combo box or choice shows its picked row as its value, `selected=N` (0-based index, for duplicate labels), and "
         "names its rows after `options:`, in order; a long list is cut after 12 rows and says how many more there are "
@@ -154,12 +154,12 @@ void register_gui_tools(CommandCatalog& catalog)
         object_schema({{"target", enum_prop({"all", "main", "dialog", "popup"}, "What to read; default all")},
                        {"query", prop("string", "Keep only elements matching this text or kind")},
                        {"menus", prop("boolean", "List the main menus; default true")},
-                       {"max_nodes", prop("integer", "Most elements to list; default 400, max 2000")}}),
+                       {"max_nodes", prop("integer", "Most elements to list; default 600, max 2000")}}),
         [](const json& args, ToolContext& ctx) {
             SnapshotOptions options;
             options.root          = arg_string(args, "target", "all");
             options.query         = arg_string(args, "query");
-            options.max_nodes     = std::clamp(arg_int(args, "max_nodes", 400), 1, 2000);
+            options.max_nodes     = std::clamp(arg_int(args, "max_nodes", 600), 1, 2000);
             options.include_menus = !(args.is_object() && args.contains("menus") && args["menus"].is_boolean() && !args["menus"].get<bool>());
             AutomationRuntime& runtime = ctx.runtime();
             return ToolResult::ok(ctx.run_ui([&runtime, options] { return runtime.inspector().snapshot(options); }));
