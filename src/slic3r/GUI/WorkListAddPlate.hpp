@@ -29,6 +29,7 @@ struct Result
     std::string message;        // the sentence the person sees
     std::string job_id;
     std::string where;          // "Any Snapmaker U1" / the printer
+    std::string problem;        // added to a pool no printer can take now (WorkListAdd::pool_problem)
 };
 
 struct Options

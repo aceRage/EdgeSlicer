@@ -49,6 +49,8 @@ namespace WorkListPage {
 //                                        dialog's acknowledgement)
 //   worklist_resume:<rev>:<printer id>   PR 7: resume a lane paused after a failed / doubtful print
 //   worklist_settings:<json>             PR 7: {rev, quiet_hours: {start_min, end_min} | null}
+//   worklist_add_address:<json>          {address} a Snapmaker's address on this network, typed in for a
+//                                        job whose printer is only connected through the account: __worklistDone
 //   worklist_edit also takes start ("manual" | "auto") and not_before from PR 7 on.
 //
 // Ids carry colons (sm:U1-1): for plate and add_files everything after the first separator is the
@@ -57,7 +59,8 @@ struct Message
 {
     enum class Kind { Invalid, Get, History, Pause, Plate, Move, Remove, Edit, AddFiles, Drag,
                       StartPreview, Start, HandOff, Export, Requeue, Printed,
-                      Rule, Resume, Settings }; // PR 7
+                      Rule, Resume, Settings, // PR 7
+                      AddAddress };
     Kind           kind { Kind::Invalid };
     long long      rev { -1 };
     bool           paused { false };
@@ -65,6 +68,7 @@ struct Message
     std::string    printer; // start_preview / start: the printer picked for a pool job ("" = the job's own)
     std::string    before;  // move
     nlohmann::json body;    // edit / start: the fields to send to the hub, rev included, id not
+    std::string    address; // add_address
 };
 
 Message parse_message(const std::string& raw);

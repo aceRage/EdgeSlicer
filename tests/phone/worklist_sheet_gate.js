@@ -22,6 +22,10 @@
 // PR 10: "Start while closed" is Off by default; turning it on asks first (Turn on stays off until
 // "I understand" is ticked) and sends the acknowledgement; Cancel sends nothing; off needs no dialog.
 //
+// A pool job whose printer is only connected through the account says so and offers "Enter address...":
+// the dialog sends the address once, shows a refusal in place, closes on success; a pool nothing is
+// known for has no such button. SHOT_DIR=<folder> saves pictures of the message and the dialog.
+//
 // Run: node tests/phone/worklist_sheet_gate.js     (skips, exit 0, when no Chromium is found)
 'use strict';
 const fs = require('fs');
@@ -59,6 +63,7 @@ const PRINTERS = [
 ];
 const NOZZLE_TEXT = 'U1 Lab has a 0.6 mm nozzle; the file needs 0.4 mm.';
 const FIL_NOTE = 'Filament not checked: U1 Lab does not report its loaded filament.';
+const ACCT_TEXT = 'Workshop U1 is connected only through the Snapmaker account. The Work List needs its address on your network.';
 const job = (id, state, printer, extra) => Object.assign({ id, title: 'Job ' + id, state, target: { printer },
     sliced_for: { printer_model: 'Snapmaker U1', nozzles: [0.4] }, start: 'manual' }, extra || {});
 const LIST = { rev: 7, paused: true, jobs: [
@@ -75,6 +80,10 @@ const LIST = { rev: 7, paused: true, jobs: [
         block: '', text: 'Next free: U1 Two.', candidates: [
             { id: 'sm:U1-GATE', name: 'U1 Lab', eligible: false, reason: 'printer_busy', text: 'busy', compat: { state: 'ok' } },
             { id: 'sm:U1-GATE2', name: 'U1 Two', eligible: true, reason: '', text: '', compat: { state: 'ok' } }] } }),
+    Object.assign(job('j-acct', 'queued', null), { target: { model: 'Snapmaker U1' }, compat: { pool: true, state: 'none', printer: '',
+        block: 'no_printer_of_model', text: ACCT_TEXT, needs_address: true, candidates: [] } }),
+    Object.assign(job('j-none', 'queued', null), { target: { model: 'Snapmaker J1' }, compat: { pool: true, state: 'none', printer: '',
+        block: 'no_printer_of_model', text: 'No Snapmaker J1 is set up on this PC.', needs_address: false, candidates: [] } }),
     job('j-auto', 'blocked', 'sm:U1-GATE2', { start: 'auto', not_before: 1800000000,
         auto_wait: { reason: 'plate_not_cleared', printer_name: 'U1 Two', text: 'Waiting for someone to confirm the plate of U1 Two is clear.' } }),
 ], plate_tokens: {}, settings: { stagger_s: 30, quiet_hours: null },
@@ -263,6 +272,36 @@ async function main() {
         await sleep(200);
         const pst = (await sentSince(n)).find(m => m.indexOf('worklist_start:') === 0);
         check('... and starts there, naming the printer', !!pst && JSON.parse(pst.slice(15)).printer === 'sm:U1-GATE2', pst);
+
+        // ---- a printer known only through the account ----
+        const shot = async name => {
+            if (!process.env.SHOT_DIR) return;
+            const r = await S('Page.captureScreenshot', { format: 'png' });
+            fs.writeFileSync(path.join(process.env.SHOT_DIR, name), Buffer.from(r.result.data, 'base64'));
+        };
+        const ac = await buttons('j-acct');
+        check('an account-only printer is named, not "not set up"', (await js(`document.querySelector('[data-job="j-acct"]').textContent`)).indexOf(ACCT_TEXT) >= 0);
+        check('... Start is dimmed and Enter address is offered', !!ac && ac.some(b => b.t.indexOf('Start') === 0 && b.d) && ac.some(b => b.t.indexOf('Enter address') === 0 && !b.d), JSON.stringify(ac));
+        const no = await buttons('j-none');
+        check('nothing known: no address button', !!no && !no.some(b => b.t.indexOf('Enter address') === 0), JSON.stringify(no));
+        await js(`document.querySelector('[data-job="j-acct"]').scrollIntoView({ block: 'center' }), 1`);
+        await shot('worklist_account_only.png');
+        n = (await js('window.__sent')).length;
+        await click('j-acct', 'Enter address');
+        check('Enter address opens its dialog, Add printer off', await js(`document.getElementById('addrdlg').open && document.getElementById('addr-go').disabled`));
+        const typeAddr = v => js(`(function(){ document.getElementById('addr-in').value = ${JSON.stringify(v)}; return 1; })()`);
+        await typeAddr('http://192.0.2.10/');
+        await js(`document.getElementById('addr-in').oninput(), document.getElementById('addr-go').click(), 1`);
+        check('... something that is no address is not sent', !(await sentSince(n)).some(m => m.indexOf('worklist_add_address:') === 0));
+        await typeAddr(' 192.0.2.10 ');
+        await js(`document.getElementById('addr-go').click(), document.getElementById('addr-go').click(), 1`);
+        let am = (await sentSince(n)).filter(m => m.indexOf('worklist_add_address:') === 0);
+        check('... an address is sent once', am.length === 1 && JSON.parse(am[0].slice(21)).address === '192.0.2.10', JSON.stringify(am));
+        await js(`window.__worklistDone({ action: 'address', ok: false, error: 'no Snapmaker answered at 192.0.2.10' }), 1`);
+        check('... a refusal stays in the dialog', await js(`document.getElementById('addrdlg').open && document.getElementById('addr-msg').textContent.indexOf('no Snapmaker answered') === 0 && !document.getElementById('addr-go').disabled`));
+        await shot('worklist_enter_address.png');
+        await js(`window.__worklistDone({ action: 'address', ok: true, message: 'Added Workshop U1.' }), 1`);
+        check('... success closes it and says so', await js(`!document.getElementById('addrdlg').open && document.getElementById('result-text').textContent === 'Added Workshop U1.'`));
 
         // ---- row actions ----
         n = (await js('window.__sent')).length;

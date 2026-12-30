@@ -125,6 +125,21 @@ long long read_rev(const Call& call)
     return j.is_object() && j.contains("rev") && j["rev"].is_number_integer() ? j["rev"].get<long long>() : -1;
 }
 
+std::string pool_problem(const Call& call, const std::string& job_id)
+{
+    if (job_id.empty()) return std::string();
+    std::pair<int, std::string> res { 503, "" };
+    try { res = call("GET", "", ""); } catch (...) {}
+    const json j = res.first == 200 ? parse(res.second) : json();
+    if (!j.is_object() || !j.contains("jobs") || !j["jobs"].is_array()) return std::string();
+    for (const json& row : j["jobs"]) {
+        if (!row.is_object() || !row.contains("id") || row["id"] != job_id || !row.contains("compat") || !row["compat"].is_object()) continue;
+        const json& c = row["compat"];
+        if (c.contains("state") && c["state"] == "none" && c.contains("text") && c["text"].is_string()) return c["text"].get<std::string>();
+    }
+    return std::string();
+}
+
 std::pair<int, std::string> post_job(const Call& call, const std::function<json(long long)>& make_body, long long& rev)
 {
     if (rev < 0) rev = read_rev(call);

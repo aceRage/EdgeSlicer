@@ -100,6 +100,9 @@ std::pair<int, std::string> post_job(const Call& call, const std::function<nlohm
 // The hub's answer as a sentence for the person: "Added to the Work List (Any Snapmaker U1)." /
 // the hub's own refusal / "The phone hub did not answer.". `where` names the target.
 std::string outcome_sentence(int status, const std::string& reply_body, const std::string& where);
+// After an add to a pool: why no printer can take job `job_id`, in the list's own words (its `compat`,
+// Store::list); "" when one can, now or later. One GET.
+std::string pool_problem(const Call& call, const std::string& job_id);
 // PR 11. The hub will not have this printer as a target (it does not know it, it is a kind that never is
 // one, or another model): the job may go to the pool instead. Any other refusal is the person's to read.
 bool printer_refused(int status, const std::string& reply_body);

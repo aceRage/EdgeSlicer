@@ -19,6 +19,7 @@
 #include <boost/nowide/fstream.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <ctime>
@@ -587,6 +588,47 @@ void merge_stream_devices()
         d.added_by = "streams";
         BOOST_LOG_TRIVIAL(info) << "[SnapmakerLan] the camera at " << ip << " is a " << d.model;
         store_device(d);
+    }
+}
+
+void remember(const Device& d, const std::string& source)
+{
+    if (d.id.empty() || d.id == d.ip || !is_local_address(d.ip))
+        return;
+    Device card   = d;
+    card.added_by = source;
+    try { store_device(card); } catch (...) {}
+}
+
+void search_network()
+{
+    try { start_discovery(); } catch (...) {}
+    try { merge_stream_devices(); } catch (...) {}
+}
+
+void search_in_background()
+{
+    static std::atomic<bool>      running { false };
+    static std::atomic<long long> last { 0 };
+    const long long now = now_ms();
+    if (last.load() != 0 && now - last.load() < 65000) // a little over the mDNS pass's own minute
+        return;
+    if (running.exchange(true))
+        return;
+    last = now;
+    try { merge_app_devices(); } catch (...) {}
+    // Gates and agent copies: nothing is asked over the network.
+    if (std::getenv("EDGESLICER_NO_DISCOVERY") != nullptr) {
+        running = false;
+        return;
+    }
+    try {
+        std::thread([]() {
+            search_network();
+            running = false;
+        }).detach();
+    } catch (...) {
+        running = false;
     }
 }
 

@@ -357,6 +357,25 @@ TEST_CASE("work list add: a printer the hub will not have sends the job to the p
     CHECK_FALSE(WLA::printer_refused(502, ""));
 }
 
+TEST_CASE("work list add: a job no printer can take says why", "[WorkList]")
+{
+    int  calls = 0;
+    json list  = { { "rev", 3 },
+                   { "jobs", json::array({ { { "id", "a" }, { "compat", { { "pool", true }, { "state", "none" }, { "text", "No printer." } } } },
+                                           { { "id", "b" }, { "compat", { { "pool", true }, { "state", "waiting" }, { "text", "Busy." } } } } }) } };
+    const WLA::Call hub = [&](const std::string&, const std::string&, const std::string&) {
+        ++calls;
+        return std::make_pair(200, list.dump());
+    };
+    CHECK(WLA::pool_problem(hub, "a") == "No printer.");
+    CHECK(WLA::pool_problem(hub, "b").empty()); // one can, later
+    CHECK(WLA::pool_problem(hub, "c").empty());
+    CHECK(calls == 3);
+    CHECK(WLA::pool_problem(hub, "").empty());
+    CHECK(calls == 3);
+    CHECK(WLA::pool_problem([](const std::string&, const std::string&, const std::string&) { return std::make_pair(503, std::string()); }, "a").empty());
+}
+
 TEST_CASE("work list add: one line for every sliced plate", "[WorkList]")
 {
     CHECK(WLA::all_plates_sentence(3, 3, "U1 left", "") == "3 sliced plates added to the Work List (U1 left).");

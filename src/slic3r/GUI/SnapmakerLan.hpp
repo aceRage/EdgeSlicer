@@ -171,6 +171,15 @@ void                start_discovery();
 // address answers as a Snapmaker is that printer, with the camera's alias as its name. Bambu
 // cameras are left alone - those printers arrive through the device manager.
 void                merge_stream_devices();
+// A printer the app has just asked who it is at `d.ip` (identify_at) and which answered as `d.id`: kept
+// as a LAN card, or moved to that address. "Remove printer" still holds, and the cloud is never an address.
+void                remember(const Device& d, const std::string& source);
+// The network half of the search the phone's printer list makes: the mDNS pass and the cameras.
+// Any thread but the GUI one.
+void                search_network();
+// The whole search (the Device tab's devices, then search_network() on a worker), for a view that shows
+// Snapmaker printers. GUI thread; returns at once. One at a time and at most once a minute.
+void                search_in_background();
 
 // ---- live state ----
 // (temperature, target) of extruder, extruder1, ... in a /printer/objects/query status object, in

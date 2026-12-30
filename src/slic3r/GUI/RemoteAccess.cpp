@@ -3544,8 +3544,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_snapmaker_devices()
     });
     ApiResponse r;
     if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
-    try { SnapmakerLan::start_discovery(); } catch (...) {}      // mDNS, at most once a minute
-    try { SnapmakerLan::merge_stream_devices(); } catch (...) {} // the Stream tab's cameras
+    SnapmakerLan::search_network(); // mDNS, at most once a minute, and the Stream tab's cameras
     nlohmann::json out;
     SnapmakerLan::list_json(out);
     // The PC-side MQTT connect: optional, and only interesting for the printers it knows.

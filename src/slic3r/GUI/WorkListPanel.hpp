@@ -46,6 +46,8 @@ private:
     // and the list is read again.
     void call(const std::string& action, const std::string& method, const std::string& sub, const nlohmann::json& body);
     void add_files(const std::string& printer_id);
+    // A Snapmaker's address on this network: it must answer there, then it is a printer like any other.
+    void add_address(const std::string& address);
     // PR 5: the confirm sheet for a Start (the job's own file read back and matched against the
     // printer: RemoteSend::preview_payload), answered with window.__worklistSheet(payload).
     void start_preview(const std::string& job_id, const std::string& printer, const nlohmann::json& overrides);

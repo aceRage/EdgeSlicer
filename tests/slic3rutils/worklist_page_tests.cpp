@@ -130,6 +130,18 @@ TEST_CASE("Work List page: garbage is refused", "[WorkList]")
     CHECK(parse_message("worklist_get" + std::string(70000, ' ')).kind == Kind::Invalid);
 }
 
+TEST_CASE("Work List page: a printer's address", "[WorkList]")
+{
+    const Message m = parse_message(R"(worklist_add_address:{"address":"192.0.2.10:7125"})");
+    CHECK(m.kind == Kind::AddAddress);
+    CHECK(m.address == "192.0.2.10:7125");
+    CHECK(parse_message(R"(worklist_add_address:{"address":"u1.local"})").kind == Kind::AddAddress);
+    for (const char* bad : { "worklist_add_address:", "worklist_add_address:192.0.2.10", R"(worklist_add_address:{"address":""})",
+                             R"(worklist_add_address:{"address":7})", R"(worklist_add_address:{"address":"http://192.0.2.10/x"})",
+                             R"(worklist_add_address:{"address":"192.0.2.10 x"})" })
+        CHECK(parse_message(bad).kind == Kind::Invalid);
+}
+
 TEST_CASE("Work List page: durations", "[WorkList]")
 {
     CHECK(parse_duration("1h 2m 3s") == 3723);

@@ -7,6 +7,7 @@
 #include "RemoteAccess.hpp"
 #include "RemoteHub.hpp"
 #include "RemoteSend.hpp"
+#include "SnapmakerLan.hpp"
 #include "AgentLaunch.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "slic3r/Utils/BambuConnect.hpp"
@@ -228,7 +229,12 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
     const std::string  raw = evt.GetString().ToUTF8().data();
     const WLP::Message m   = WLP::parse_message(raw);
     switch (m.kind) {
-    case WLP::Message::Kind::Get: get_list(); break;
+    case WLP::Message::Kind::Get:
+        // The Snapmaker printers on this network, as the phone's list looks for them: while the tab is open.
+        if (m_shown && !RemoteHub::no_hub()) SnapmakerLan::search_in_background();
+        get_list();
+        break;
+    case WLP::Message::Kind::AddAddress: add_address(m.address); break;
     case WLP::Message::Kind::History: get_history(); break;
     case WLP::Message::Kind::Pause: call("pause", "POST", "/pause", json{ { "paused", m.paused } }); break;
     case WLP::Message::Kind::Plate: call("plate", "POST", "/printers/" + encode_segment(m.id) + "/plate_clear", json::object()); break;
@@ -346,6 +352,32 @@ void WorkListPanel::call(const std::string& action, const std::string& method, c
             if (b.is_object() && b.contains("code")) answer["code"] = b["code"];
         }
         BOOST_LOG_TRIVIAL(info) << "WorkListPanel: " << action << " -> " << res.first;
+        RemoteAccess::post_to_app([this, alive, answer]() {
+            auto a = alive.lock();
+            if (!a || !*a) return;
+            RunPageScript("__worklistDone", answer);
+            get_list();
+        });
+    }).detach();
+}
+
+void WorkListPanel::add_address(const std::string& address)
+{
+    std::weak_ptr<bool> alive = m_alive;
+    std::thread([this, alive, address]() {
+        json answer = { { "action", "address" }, { "ok", false } };
+        if (RemoteHub::no_hub()) {
+            answer["error"] = "The Work List belongs to the main EdgeSlicer install; this copy can only show it.";
+        } else {
+            SnapmakerLan::Device d;
+            std::string          error;
+            bool                 ok = false;
+            try { ok = SnapmakerLan::add(address, 80, d, error); } catch (...) {}
+            answer["ok"] = ok;
+            if (ok) answer["message"] = "Added " + (d.name.empty() ? d.ip : d.name) + ". It appears here within a few seconds.";
+            else answer["error"] = error.empty() ? std::string("The printer could not be added.") : error;
+        }
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: printer address entered -> " << (answer["ok"].get<bool>() ? "added" : "refused");
         RemoteAccess::post_to_app([this, alive, answer]() {
             auto a = alive.lock();
             if (!a || !*a) return;

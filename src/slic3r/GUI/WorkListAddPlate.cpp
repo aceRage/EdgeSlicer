@@ -216,6 +216,7 @@ void add_plate(int plate, const Options& options, std::function<void(const Resul
     }
     // A Snapmaker's end-of-print unload is the printer preset's, unless a dialog asked.
     const DynamicPrintConfig& printer_config = bundle->printers.get_edited_preset().config;
+    if (is_snapmaker_toolchanger(printer_config)) SnapmakerLan::search_in_background(); // the printer may not be known yet
     if (is_snapmaker_toolchanger(printer_config) && !o.choice.options.contains("unload_at_end")) {
         const ConfigOptionBool* unload = printer_config.option<ConfigOptionBool>("unload_filaments_at_end");
         o.choice.options["unload_at_end"] = unload != nullptr && unload->value;
@@ -303,6 +304,10 @@ void add_plate(int plate, const Options& options, std::function<void(const Resul
             const json b = json::parse(res.second, nullptr, false);
             if (b.is_object() && b.contains("id") && b["id"].is_string()) r.job_id = b["id"].get<std::string>();
             if (!plan->note.empty()) r.message += " " + plan->note;
+            if (plan->to_pool) {
+                r.problem = WLA::pool_problem(hub_call, r.job_id);
+                if (!r.problem.empty()) r.message += " " + r.problem;
+            }
         }
         if (!RemoteAccess::post_to_app([plate, o, done, r]() { finish(plate, o, r, done); }))
             BOOST_LOG_TRIVIAL(warning) << "WorkList add: plate " << (plate + 1) << " -> " << r.status << " (the window was closing)";
@@ -333,7 +338,7 @@ void add_sliced_plates()
         finish(-1, Options(), r, {});
         return;
     }
-    struct Tally { size_t next { 0 }; int added { 0 }; std::string first_error, where; };
+    struct Tally { size_t next { 0 }; int added { 0 }; std::string first_error, where, problem; };
     auto tally = std::make_shared<Tally>();
     auto step  = std::make_shared<std::function<void()>>();
     // One plate at a time: each add reads the list's rev, so two at once would only race each other.
@@ -344,6 +349,7 @@ void add_sliced_plates()
             Result r;
             r.status  = tally->added > 0 ? 200 : 409;
             r.message = WLA::all_plates_sentence(tally->added, todo->size(), tally->where, tally->first_error);
+            if (tally->added > 0 && !tally->problem.empty()) r.message += " " + tally->problem;
             notify(r);
             BOOST_LOG_TRIVIAL(warning) << "WorkList add: all sliced plates: " << r.message;
             *step = nullptr; // break the cycle
@@ -357,6 +363,7 @@ void add_sliced_plates()
             if (r.status == 200) {
                 ++tally->added;
                 if (tally->where.empty()) tally->where = r.where;
+                if (tally->problem.empty()) tally->problem = r.problem;
             }
             else if (tally->first_error.empty()) tally->first_error = r.message;
             if (*step) (*step)();
