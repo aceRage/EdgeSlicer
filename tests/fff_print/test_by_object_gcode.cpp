@@ -305,3 +305,167 @@ TEST_CASE("By object the skirt round the plate is laid whatever filament the fir
     // Two loops round a plate of 90 x 10 mm.
     CHECK(skirt > 2. * 2. * (90. + 10.));
 }
+
+// ---- Tools that only later objects print with ----
+
+namespace {
+
+struct Tool
+{
+    int    temperature = 0;  // set last (M104 / M109)
+    int    reached     = 0;  // waited for last (M109), 0 once it was switched off
+    double extruded    = 0.;
+};
+
+struct Tools
+{
+    std::map<int, Tool> tools;
+    int                 current = 0;
+    void read(const std::string &raw)
+    {
+        const std::string line = raw.substr(std::min(raw.size(), raw.find_first_not_of(' ')));
+        if (const int tool = selected_tool(line); tool >= 0)
+            current = tool;
+        double value = 0.;
+        if (line.rfind("M104 ", 0) == 0 || line.rfind("M109 ", 0) == 0) {
+            double named = current;
+            word(line, 'T', named);
+            if (word(line, 'S', value)) {
+                Tool &tool       = tools[int(named)];
+                tool.temperature = int(value);
+                if (tool.temperature == 0)
+                    tool.reached = 0;
+                else if (line[3] == '9')
+                    tool.reached = tool.temperature;
+            }
+        }
+        if (is_move(line) && word(line, 'E', value) && value > 0.)
+            tools[current].extruded += value;
+    }
+};
+
+struct ToolChanger { const char *name, *vendor, *printer, *process, *filament; int tools; };
+
+DynamicPrintConfig shipped_config(const ToolChanger &m)
+{
+    PresetBundle &bundle = Test::vendor_bundle(m.vendor);
+    REQUIRE(bundle.printers.select_preset_by_name(m.printer, true));
+    REQUIRE(bundle.prints.select_preset_by_name(m.process, true));
+    REQUIRE(bundle.filaments.select_preset_by_name(m.filament, true));
+    bundle.filament_presets = { m.filament };
+    bundle.set_num_filaments((unsigned int) m.tools, std::vector<std::string>(size_t(m.tools), "#E01919"));
+    bundle.filament_presets.assign(size_t(m.tools), m.filament);
+    DynamicPrintConfig config = bundle.full_config_secure();
+    config.set_deserialize_strict({ { "print_sequence", "by object" }, { "enable_prime_tower", "0" }, { "enable_support", "0" }, { "brim_type", "no_brim" }, { "skirt_loops", "0" },
+                                    { "extruder_clearance_radius", "20" } });
+    for (int &temperature : config.option<ConfigOptionInts>("nozzle_temperature_initial_layer")->values)
+        temperature = 223;
+    return config;
+}
+
+size_t first_layer_change(const Sliced &sliced)
+{
+    const auto it = std::find_if(sliced.lines.begin(), sliced.lines.end(), [](const std::string &line) { return line.find("LAYER_CHANGE") != std::string::npos; });
+    REQUIRE(it != sliced.lines.end());
+    return size_t(it - sliced.lines.begin());
+}
+
+} // namespace
+
+TEST_CASE("By object, a tool that only a later object prints with is primed, waits switched off, and is heated for its first layer", "[GCode][ByObjectGcode]")
+{
+    const ToolChanger machine = GENERATE(values<ToolChanger>({
+        { "XL", "Prusa",     "Prusa XL 5T 0.4 nozzle",       "0.20mm Speed @Prusa XL 5T 0.4",               "Prusa Generic PLA @XL 5T", 5 },
+        { "J1", "Snapmaker", "Snapmaker J1 (0.4 nozzle)",    "0.20 Standard @Snapmaker J1 (0.4 nozzle)",    "PolyLite PLA @J1",         2 },
+    }));
+    CAPTURE(machine.name);
+    const Sliced sliced = slice_boxes(shipped_config(machine), { { 10., 2., { { 80., 100. } }, 1 }, { 10., 2., { { 190., 100. } }, 2 } });
+    REQUIRE(sliced.refused == "");
+
+    Tools        tools;
+    const size_t start = first_layer_change(sliced);
+    for (size_t i = 0; i < start; ++i)
+        tools.read(sliced.lines[i]);
+    // The start G-code primed both tools, and nothing else.
+    CHECK(tools.tools[0].extruded > 5.);
+    CHECK(tools.tools[1].extruded > 5.);
+    for (int unused = 2; unused < machine.tools; ++unused)
+        CHECK(tools.tools[unused].extruded == 0.);
+    // The first object's tool is ready, the later one's does not wait hot.
+    CHECK(tools.current == 0);
+    CHECK(tools.tools[0].reached == 223);
+    CHECK(tools.tools[1].temperature == 0);
+
+    // The second object starts with its tool at the first layer's temperature.
+    size_t i = start;
+    for (; i < sliced.lines.size(); ++i) {
+        if (tools.current == 1 && prints(sliced.lines[i]))
+            break;
+        tools.read(sliced.lines[i]);
+    }
+    REQUIRE(i < sliced.lines.size());
+    CHECK(tools.tools[1].temperature == 223);
+    CHECK(tools.tools[1].reached == 223);
+
+    // At the end no tool stays on.
+    for (; i < sliced.lines.size(); ++i)
+        tools.read(sliced.lines[i]);
+    for (const auto &[number, tool] : tools.tools) {
+        CAPTURE(number);
+        CHECK(tool.temperature == 0);
+    }
+}
+
+TEST_CASE("By object the start G-code is told of every filament the plate prints", "[GCode][ByObjectGcode]")
+{
+    const std::vector<Box> boxes{ { 10., 1., { { 60., 100. } }, 1 }, { 10., 1., { { 140., 100. } }, 2 } };
+    DynamicPrintConfig     config = two_filaments("by object");
+    config.set_deserialize_strict({ { "temperature_vitrification", "60,45" }, { "nozzle_temperature_initial_layer", "230,230" }, { "nozzle_temperature", "200,200" } });
+    config.set_key_value("machine_start_gcode", new ConfigOptionString("TEST_USED {is_extruder_used[0]} {is_extruder_used[1]} {is_extruder_used[2]} VITRIFICATION [min_vitrification_temperature]\n"));
+    config.set_key_value("change_filament_gcode", new ConfigOptionString("TEST_CHANGE [new_filament_temp]\nM109 S[new_filament_temp] T[next_extruder]\nT[next_extruder]\n"));
+
+    const auto count = [](const Sliced &sliced, const std::string &text) {
+        return std::count_if(sliced.lines.begin(), sliced.lines.end(), [&text](const std::string &line) { return line.find(text) != std::string::npos; });
+    };
+    SECTION("a hotend of its own for each filament") {
+        const Sliced sliced = slice_boxes(config, boxes);
+        CHECK(count(sliced, "TEST_USED true true false VITRIFICATION 45") == 1);
+        CHECK(count(sliced, "M104 S0 T1") == 1);
+        CHECK(count(sliced, "M104 S0 T0") == 0);
+        // The change to the next object is to its first layer.
+        CHECK(count(sliced, "TEST_CHANGE 230") == 1);
+        CHECK(count(sliced, "TEST_CHANGE 200") == 0);
+    }
+    SECTION("one hotend for both filaments: it is not switched off") {
+        config.set_deserialize_strict({ { "single_extruder_multi_material", "1" }, { "nozzle_diameter", "0.4" } });
+        const Sliced sliced = slice_boxes(config, boxes);
+        CHECK(count(sliced, "TEST_USED true true false VITRIFICATION 45") == 1);
+        CHECK(count(sliced, "M104 S0") == 0);
+        CHECK(count(sliced, "TEST_CHANGE 230") == 1);
+        CHECK(count(sliced, "TEST_CHANGE 200") == 0);
+        // Nor is it sent to the later layers' temperature for the next object's first layer.
+        bool changed = false;
+        for (const std::string &line : sliced.lines) {
+            changed = changed || line.rfind("TEST_CHANGE", 0) == 0;
+            if (changed && line.find("LAYER_CHANGE") != std::string::npos)
+                break;
+            double temperature = 0.;
+            if (changed && line.rfind("M104 ", 0) == 0 && word(line, 'S', temperature))
+                CHECK(temperature == 230.);
+        }
+    }
+    SECTION("both filaments on one heater: it is not switched off") {
+        config.set_deserialize_strict("physical_extruder_map", "0,0");
+        CHECK(count(slice_boxes(config, boxes), "M104 S0") == 0);
+    }
+    SECTION("a change that does not wait for the temperature: the tool stays on") {
+        config.set_key_value("change_filament_gcode", new ConfigOptionString("T[next_extruder]\n"));
+        CHECK(count(slice_boxes(config, boxes), "M104 S0") == 0);
+    }
+    SECTION("by layer nothing is switched off") {
+        config.set_deserialize_strict("print_sequence", "by layer");
+        const Sliced sliced = slice_boxes(config, boxes);
+        CHECK(count(sliced, "TEST_USED true true false VITRIFICATION 45") == 1);
+        CHECK(count(sliced, "M104 S0") == 0);
+    }
+}

@@ -69,7 +69,9 @@ public:
     // so the "last use" check stays print-wide-index-correct regardless of which object or
     // support layer we are on.
     std::string pre_toolchange(GCode &gcodegen, double print_z);
-    std::string post_toolchange(GCode &gcodegen);
+    // first_layer: the next extrusion is on the first layer, whatever layer was printed last (the change to the next
+    // object of a print by object).
+    std::string post_toolchange(GCode &gcodegen, bool first_layer = false);
     // Edge (U1 tower pre-cool): what fills the Type 2 tower's [tower_precool_gcode] for the current (outgoing) tool:
     // "M400" and "M104 S<max(precool target, standby)> T<tool> ;cooldown tower pre-cool" (no trailing newline), or
     // nothing. Call before the tool change, with the print_z pre_toolchange() will get.
@@ -79,7 +81,7 @@ private:
     // The temperature pre_toolchange() parks the current tool at: 0 on its last use, its idle_temperature, or its print
     // temperature + standby_temperature_delta; std::nullopt when it writes no line.
     std::optional<int> standby_temperature(GCode &gcodegen, double print_z) const;
-    int _get_temp(const GCode &gcodegen) const;
+    int _get_temp(const GCode &gcodegen, bool first_layer = false) const;
 };
 
 class Wipe {
@@ -455,6 +457,8 @@ public:
     // Orca #15144: defer_temp_wait (wait_for_temp_on_wipe_tower) raises the new filament's target ahead
     // of the tool change and leaves the blocking wait to the wipe tower.
     std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false);
+    // Print by object, after the start G-code: M104 S0 for the tools that only later objects print with.
+    std::string     switch_off_later_objects_tools(const std::vector<unsigned int> &printed, const std::vector<unsigned int> &first_object);
     // set_extruder() without the object pressure advance restore (object filament overrides PR 2).
     std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait);
     // Emit PA for this filament's active flow variant (Standard / High-Flow), not raw column = id.
