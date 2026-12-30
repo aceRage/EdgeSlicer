@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <set>
 #include <sstream>
 
 namespace Slic3r {
@@ -391,6 +392,23 @@ std::vector<std::vector<double>> reported_available_nozzle_sizes(const DualNozzl
         }
     }
     return out;
+}
+
+std::vector<size_t> extruders_of_used_filaments(const std::vector<int> &used_filaments, const std::vector<int> &filament_map, size_t extruders)
+{
+    std::set<size_t> out;
+    for (int filament : used_filaments) {
+        if (filament < 1 || extruders == 0)
+            continue;
+        const size_t f = size_t(filament - 1);
+        if (extruders == 1)
+            out.insert(0);
+        else if (f < filament_map.size() && filament_map[f] >= 1 && size_t(filament_map[f]) <= extruders)
+            out.insert(size_t(filament_map[f] - 1));
+        else if (f < extruders)
+            out.insert(f);
+    }
+    return { out.begin(), out.end() };
 }
 
 std::vector<NozzleSizeMismatch> rack_nozzle_size_mismatches(const std::vector<double> &sliced, const std::vector<std::vector<double>> &available,

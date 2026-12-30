@@ -91,6 +91,10 @@ struct NozzleSizeMismatch
     double sliced{ 0. };    // the size the job was sliced for
     double reported{ 0. };  // the size the printer reports
 };
+// The 0-based extruders the filaments a plate uses print on, each once, for `used_tools` below. `used_filaments` are filament
+// numbers (1-based, PartPlate::get_used_extruders()), `filament_map` the 1-based extruder per filament the plate was sliced
+// with. Without a map entry a filament prints on the tool of its own number (a toolchanger); one extruder prints them all.
+std::vector<size_t> extruders_of_used_filaments(const std::vector<int> &used_filaments, const std::vector<int> &filament_map, size_t extruders);
 // The tools of `used_tools` (0-based; empty = every tool) whose `sliced` size differs from `reported`. A reported
 // size of 0 (unknown) or a tool the printer did not report never mismatches.
 std::vector<NozzleSizeMismatch> nozzle_size_mismatches(const std::vector<double> &sliced, const std::vector<double> &reported,

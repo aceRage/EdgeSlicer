@@ -170,6 +170,38 @@ TEST_CASE("A Bambu report gives the mounted size per extruder and, with a rack, 
     CHECK(rack_nozzle_size_mismatches({ 0.4, 0.8 }, available, { 0 }).empty());
 }
 
+// The send check took the plate's filament numbers for extruder numbers.
+TEST_CASE("The size check before sending looks at the extruders the used filaments print on", "[NozzleOverride][Sync]")
+{
+    using Sizes = std::vector<std::vector<double>>;
+    const auto missing = [](const std::vector<double> &sliced, const Sizes &available, const std::vector<int> &filaments, const std::vector<int> &map) {
+        std::vector<size_t> out;
+        for (const NozzleSizeMismatch &m : rack_nozzle_size_mismatches(sliced, available, extruders_of_used_filaments(filaments, map, sliced.size())))
+            out.push_back(m.tool);
+        return out;
+    };
+    using Tools = std::vector<size_t>;
+
+    // H2C, left 0.4, right sliced for 0.8, which this printer has nowhere on the right.
+    const std::vector<double> sliced{ 0.4, 0.8 };
+    const Sizes               no_08{ { 0.4 }, { 0.4, 0.6 } };
+    // Filament 3 prints on the right: it was skipped as "extruder 3", and the job went out.
+    CHECK(missing(sliced, no_08, { 1, 3 }, { 1, 1, 2 }) == Tools{ 1 });
+    // Filament 1 on the right: extruder 1, the left one, was looked at instead.
+    CHECK(missing(sliced, no_08, { 1 }, { 2, 1 }) == Tools{ 1 });
+    // Filament 2 on the left: a good job was refused for the right extruder it does not use.
+    CHECK(missing(sliced, no_08, { 1, 2 }, { 1, 1 }).empty());
+
+    // H3C / P3C: one extruder prints every filament, also when filament 1 is not on the plate.
+    CHECK(missing({ 0.8 }, { { 0.4, 0.6 } }, { 2 }, {}) == Tools{ 0 });
+    CHECK(missing({ 0.4 }, { { 0.4, 0.6 } }, { 2, 5 }, {}).empty());
+
+    // A toolchanger (no map): each filament its own tool. A number without a tool names none.
+    CHECK(extruders_of_used_filaments({ 1, 4, 4 }, {}, 4) == Tools{ 0, 3 });
+    CHECK(extruders_of_used_filaments({ 0, 9 }, { 1 }, 4).empty());
+    CHECK(extruders_of_used_filaments({}, { 1, 2 }, 2).empty());
+}
+
 // ---- 2. Print::apply's resolution --------------------------------------------------------------------------------
 
 TEST_CASE("Without an override nothing is resolved", "[NozzleOverride][Identity]")

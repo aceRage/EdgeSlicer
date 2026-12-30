@@ -2082,9 +2082,9 @@ bool SelectMachineDialog::is_same_nozzle_diameters(float &tag_nozzle_diameter, f
 
     try
     {
-        auto extruders = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders();
-        for (auto i = 0; i < extruders.size(); i++) {
-            auto extruder = extruders[i] - 1;
+        for (const size_t used_extruder : extruders_of_used_filaments(wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders(),
+                                                                     sliced_filament_map(), opt_nozzle_diameters->size())) {
+            const int extruder = int(used_extruder);
             tag_nozzle_diameter = float(opt_nozzle_diameters->get_at(extruder));
             // Orca #12814 (upstream compares the used nozzle, not always the first): on a
             // two-extruder printer each used extruder is checked against its own nozzle.
@@ -2385,10 +2385,8 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
         const bool rack_printer = obj_->has_nozzle_rack();
         if (rack_printer) {
             const std::vector<double> sliced = wxGetApp().preset_bundle->effective_nozzle_diameters();
-            std::vector<size_t>       used;
-            for (int e : wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders())
-                if (e >= 1)
-                    used.push_back(size_t(e - 1));
+            const std::vector<size_t> used   = extruders_of_used_filaments(
+                wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders(), sliced_filament_map(), sliced.size());
             const auto missing = rack_nozzle_size_mismatches(sliced, reported_available_nozzle_sizes(DualNozzle::printer_state(obj_), sliced.size()), used);
             if (!missing.empty()) {
                 has_slice_warnings = true;
