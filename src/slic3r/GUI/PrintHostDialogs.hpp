@@ -127,7 +127,7 @@ protected:
     // Asks the picked device what is loaded and rebuilds the mapping table. Every host but
     // CrealityPrint: blocking, with a busy cursor and a short timeout - the same shape as the
     // devices dialog's Test button. CrealityPrint: on a worker (its /info + boxsInfo pair can take
-    // two deadlines), Upload/Print disabled until apply_device_status() paints the result.
+    // two deadlines, a K3's four), Upload/Print disabled until apply_device_status() paints the result.
     void refresh_device_status();
     void apply_device_status();
     void rebuild_mapping_rows();
@@ -169,6 +169,14 @@ protected:
     // "Upload and Print" pressed: true = start the print. May instead turn the send into an upload
     // only (post_upload_action None, true returned) or keep the dialog open (false).
     bool confirm_qidi_start();
+    // Creality K3: what the printer's answer says against starting this plate as it is mapped now, and
+    // those findings as lines of text. Empty for every other printer.
+    std::vector<PrintHostDevices::K3SendProblem> k3_problems() const;
+    wxString k3_problem_lines(const std::vector<PrintHostDevices::K3SendProblem>& problems) const;
+    // A K3's nozzles as it reported them, or that it did not.
+    wxString k3_nozzle_note() const;
+    // "Upload and Print" on a K3: false keeps the dialog open. The Upload button never comes here.
+    bool confirm_k3_start();
     // The lines naming each used filament with no Box slot, and each one whose slot holds another
     // material. Empty when there is nothing to say.
     wxString qidi_mapping_problems(bool& unmapped, bool& mismatched) const;

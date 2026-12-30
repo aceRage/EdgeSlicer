@@ -84,6 +84,14 @@ struct Slot
     std::string label() const;
 };
 
+// One of a K3's nozzles, in tool order, as the printer reported it.
+struct K3NozzleInfo
+{
+    double      diameter { -1.0 };   // mm; 0 = no nozzle fitted, -1 = the printer did not say
+    int         temperature { -1 };  // deg C, -1 = the printer did not say
+    std::string type;                // the filament in it, "" = none or unknown
+};
+
 struct Status
 {
     bool              probed { false }; // this host type has a status API this fork can speak
@@ -127,10 +135,10 @@ struct Status
     int               cfs_box_count { 0 };
     std::string       cfs_variant; // "CFS", "CFS-C", ... when the printer named one
     // Creality K3 / F039. k3_holders: no CFS, the four spool holders are shown read-only.
-    // nozzle_note: the four nozzles as the printer reported them.
+    // Neither cfs nor k3_holders: the printer did not say what feeds it.
     bool              k3 { false };
     bool              k3_holders { false };
-    std::string       nozzle_note;
+    std::vector<K3NozzleInfo> k3_nozzles; // empty = the printer did not say
 };
 
 // A slot's tile label as the send dialog's map shows it ("1A", "1B"... for a CANVAS or QIDI Box:
@@ -372,10 +380,52 @@ Status status_from_canvas(const CanvasQueryResult& result);
 
 // The half of the Creality probe that has no network in it: a boxsInfo body as slots.
 Status status_from_cfs(const std::string& boxs_info_json, bool skip_external = false);
-// K3 boxsInfo plus optional nozzleState / nozzleList JSON. CFS Nano or Hub maps
-// like a K2 CFS, without the external rack. No CFS: four holders, read-only.
+// K3: boxsInfo plus the nozzleState, nozzleList and nozzleFilament messages ("" = no answer). A CFS
+// Nano or Hub maps like a K2 CFS, without the external rack. No CFS: four holders, read-only. A
+// boxsInfo that is missing, empty or unclear claims neither.
 Status status_from_k3(const std::string& boxs_info_json, const std::string& nozzle_state_json = {},
-                      const std::string& nozzle_list_json = {});
+                      const std::string& nozzle_list_json = {}, const std::string& nozzle_filament_json = {});
+
+// One used filament of the plate about to go to a K3.
+struct K3SendFilament
+{
+    int    index { 0 };           // 0-based, the T number
+    double sliced_nozzle { 0.0 }; // mm, 0 = unknown
+    int    slot { -1 };           // the position in Status::slots it is mapped to, -1 = none
+};
+
+// Something wrong with starting a plate on a K3.
+struct K3SendProblem
+{
+    enum class Kind {
+        NoSlot,        // blocks: a CFS with loaded slots is there, and this filament has none
+        SlotNozzle,    // blocks: its slot feeds a nozzle of another size
+        NoSuchNozzle,  // blocks when every nozzle's size was read, else asks: none has the sliced size
+        ToolNozzle,    // asks: no CFS, and the nozzle of its own T number has another size
+        EmptySlot,     // asks: its slot reads as empty
+        NoLoadedSlots, // asks: the CFS reads as empty altogether (filament -1)
+    };
+    Kind   kind { Kind::NoSlot };
+    int    filament { -1 };       // K3SendFilament::index
+    double sliced_nozzle { 0.0 };
+    double nozzle { 0.0 };        // the printer's, where one nozzle is meant
+    bool   blocks { false };      // the print is not started; an upload always is allowed
+};
+
+// What to refuse or ask before a K3 starts a plate. Only what the printer positively reported counts:
+// an answer that is missing, empty or unreadable gives no problem. Empty for every other printer.
+std::vector<K3SendProblem> k3_send_problems(const Status& st, const std::vector<K3SendFilament>& filaments);
+
+// Whether the printer reported the size of at least one nozzle.
+bool k3_nozzle_sizes_known(const Status& st);
+
+// cfs_auto_match() for a K3: slots known to feed a nozzle of another size than the filament was
+// sliced for are left out, as CrealityPrint does. sliced_nozzle 0 = unknown, nothing is left out.
+int k3_auto_match(const std::string& type, const std::string& colour, double sliced_nozzle, const std::vector<Slot>& slots);
+
+// Whether this send feeds from the CFS. A K3 with one always does, and has no switch for it (as in
+// CrealityPrint); any other Creality printer follows the dialog's "Use CFS" switch.
+bool creality_use_cfs(const Status& st, bool has_switch, bool switch_on);
 
 // Material-first auto-match (research X3 / #610), with Creality's CFS-over-external ranking
 // when `cfs_order` is true: CFS type+colour > CFS type > ext type+colour > ext type.
