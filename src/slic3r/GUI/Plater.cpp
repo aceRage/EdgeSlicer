@@ -6197,9 +6197,9 @@ void Sidebar::update_printer_title()
     const bool cover = folded && p->m_printer_title_cover->GetBitmap().IsOk();
     p->m_printer_title_cover->Show(cover);
     p->m_printer_icon->Show(!cover);
-    for (wxWindow *w : {static_cast<wxWindow *>(p->m_panel_printer_title), static_cast<wxWindow *>(p->m_printer_chevron),
-                        static_cast<wxWindow *>(p->m_printer_icon), static_cast<wxWindow *>(p->m_printer_title_cover),
-                        static_cast<wxWindow *>(p->m_text_printer_settings)})
+    // Not the chevron: its tooltip says what a click does.
+    for (wxWindow *w : {static_cast<wxWindow *>(p->m_panel_printer_title), static_cast<wxWindow *>(p->m_printer_icon),
+                        static_cast<wxWindow *>(p->m_printer_title_cover), static_cast<wxWindow *>(p->m_text_printer_settings)})
         if (w->GetToolTipText() != tip)
             w->SetToolTip(tip);
     p->m_panel_printer_title->Layout();

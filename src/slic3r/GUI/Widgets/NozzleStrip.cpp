@@ -351,6 +351,7 @@ NozzleStrip::NozzleStrip(wxWindow *parent) : wxPanel(parent, wxID_ANY, wxDefault
     m_header  = new wxBoxSizer(wxHORIZONTAL);
     m_chevron = new ScalableButton(this, wxID_ANY, "chevron_down", wxEmptyString, wxDefaultSize, wxDefaultPosition,
                                    wxBU_EXACTFIT | wxNO_BORDER, false, 12);
+    m_chevron->SetToolTip(_L("Click to collapse / expand"));
     m_title = new wxStaticText(this, wxID_ANY, _L("Nozzles"));
     m_title->SetFont(Label::Body_12);
     // Takes the room between the title and the buttons and shortens itself there; empty while the section is open.
@@ -495,7 +496,7 @@ void NozzleStrip::update_summary()
     wxString tip = _L("Click to collapse / expand");
     if (m_collapsed && !m_summary_tooltip.empty())
         tip = m_summary_tooltip + "\n" + tip;
-    for (wxWindow *w : { static_cast<wxWindow *>(m_chevron), static_cast<wxWindow *>(m_title), static_cast<wxWindow *>(m_summary) })
+    for (wxWindow *w : { static_cast<wxWindow *>(m_title), static_cast<wxWindow *>(m_summary) })
         if (w->GetToolTipText() != tip)
             w->SetToolTip(tip);
 }
