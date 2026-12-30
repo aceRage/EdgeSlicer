@@ -15625,6 +15625,31 @@ double min_object_distance(const ConfigBase &cfg)
     return ret;
 }
 
+// What vase mode needs of every region. Its values are also taken out of what each nozzle's own process sets
+// (nozzle_region_values), which would put normal walls and infill back on the parts printed with another nozzle size.
+static void apply_vase_mode_region_values(DynamicPrintConfig &config)
+{
+    config.opt<ConfigOptionInt>("wall_loops", true)->value                = 1;
+    config.opt<ConfigOptionBool>("alternate_extra_wall", true)->value     = false;
+    config.opt<ConfigOptionInt>("top_shell_layers", true)->value          = 0;
+    config.opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
+
+    auto *per_nozzle = config.option<ConfigOptionStrings>("nozzle_region_values");
+    if (per_nozzle == nullptr)
+        return;
+    for (std::string &entry : per_nozzle->values) { // lines of "key = value"
+        std::istringstream lines(entry);
+        std::string        kept;
+        for (std::string line; std::getline(lines, line);) {
+            const std::string key = line.substr(0, line.find(" = "));
+            if (key == "wall_loops" || key == "alternate_extra_wall" || key == "top_shell_layers" || key == "sparse_infill_density")
+                continue;
+            kept += (kept.empty() ? "" : "\n") + line;
+        }
+        entry = std::move(kept);
+    }
+}
+
 void DynamicPrintConfig::normalize_fdm(int used_filaments)
 {
     if (this->has("extruder")) {
@@ -15670,12 +15695,7 @@ void DynamicPrintConfig::normalize_fdm(int used_filaments)
             auto* opt_n = this->opt<ConfigOptionBoolsNullable>("filament_retract_when_changing_layer", true);
             opt_n->values.assign(opt_n->values.size(), false);  // Set all values to false.
         }
-        {
-            this->opt<ConfigOptionInt>("wall_loops", true)->value       = 1;
-            this->opt<ConfigOptionBool>("alternate_extra_wall", true)->value = false;
-            this->opt<ConfigOptionInt>("top_shell_layers", true)->value = 0;
-            this->opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
-        }
+        apply_vase_mode_region_values(*this);
     }
 
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
@@ -15746,12 +15766,7 @@ void DynamicPrintConfig::normalize_fdm_1()
             auto* opt_n = this->opt<ConfigOptionBoolsNullable>("filament_retract_when_changing_layer", true);
             opt_n->values.assign(opt_n->values.size(), false);  // Set all values to false.
         }
-        {
-            this->opt<ConfigOptionInt>("wall_loops", true)->value       = 1;
-            this->opt<ConfigOptionBool>("alternate_extra_wall", true)->value = false;
-            this->opt<ConfigOptionInt>("top_shell_layers", true)->value = 0;
-            this->opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
-        }
+        apply_vase_mode_region_values(*this);
     }
 
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
