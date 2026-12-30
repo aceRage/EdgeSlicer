@@ -99,6 +99,8 @@ public:
 
     void SetDrawMode(bool is_sequential_print);
     void SetDrawMode(DrawMode mode) { m_draw_mode = mode; }
+    // Not while several copies are printed by object: none of what is set at a height is printed then.
+    bool can_add_to_layer() const { return m_draw_mode != dmSequentialFffPrint; }
     //BBS
     void SetExtraStyle(long style) { m_extra_style = style; }
     void SetManipulationMode(Mode mode) { m_mode = mode; }
@@ -163,7 +165,6 @@ public:
     static const std::string& custom_gcode_to_store(const std::string& in_field, const std::string& of_layer);
 
 protected:
-    bool can_add_to_layer() const { return m_draw_mode != dmSequentialFffPrint; }
     void add_custom_gcode(std::string custom_gcode);
     void add_code_as_tick(Type type, int selected_extruder = -1);
     void delete_tick(const TickCode& tick);
