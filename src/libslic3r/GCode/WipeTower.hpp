@@ -479,7 +479,7 @@ public:
     const Polygon &get_first_layer_wall() const { return m_first_layer_wall; }
     // Extruded outer walls (and brim loops) per print_z, in the tower frame (rib wall only).
     const std::map<float, Polylines> &get_outer_wall() const { return m_outer_wall; }
-    // The same for a wall without ribs, without its brim. The conflict checker reads it; the object brim does not.
+    // The same for a wall without ribs. The conflict checker reads it; the object brim does not.
     const std::map<float, Polylines> &get_plain_wall() const { return m_plain_wall; }
     // The outermost line on the bed, in the tower frame: the last brim loop, or the wall without a brim, of the lowest
     // layer that is printed. What the object brims keep to.

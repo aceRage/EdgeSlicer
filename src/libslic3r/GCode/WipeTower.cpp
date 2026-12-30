@@ -3902,7 +3902,7 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
             else
                 print_loop(generate_rectange_polygon(box.ld, box.ru), false);
             const Polygon loop = generate_rectange_polygon(box.ld, box.ru);
-            record_bed_outline(loop);
+            record_outer_wall(loop);
             if (m_enable_side_scrape)
                 record_scrape_wall(loop);
         }
