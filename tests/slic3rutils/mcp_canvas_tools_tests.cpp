@@ -14,6 +14,7 @@
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/PrintBase.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -264,6 +265,25 @@ TEST_CASE("the focus, Enter without leaving a field, and the Assembly View: in a
     CHECK(ctx.ui_calls == asked);
 }
 
+TEST_CASE("a press and a release sent apart: in agent test mode only", "[Mcp][McpReach][AgentTestMode]")
+{
+    const json slow{{"ref", "w1"}, {"button", "left_slow"}};
+    CHECK(validate_arguments(tool("widget_click").input_schema, slow).empty());
+    CHECK_FALSE(validate_arguments(tool("widget_click").input_schema, json{{"ref", "w1"}, {"button", "slow"}}).empty());
+    {
+        AgentTestMode::ScopedForTests off(false);
+        NoUi                          ctx;
+        CHECK(code_of("widget_click", slow, ctx) == "not_test_mode");
+        CHECK(ctx.ui_calls == 0);
+    }
+    AgentTestMode::ScopedForTests on;
+    NoUi                          ctx;
+    CHECK(code_of("widget_click", {{"ref", "w1"}, {"button", "left_slow"}, {"notches", 1}}, ctx) == "invalid_argument");
+    CHECK(code_of("widget_click", {{"ref", "n12.close"}, {"button", "left_slow"}}, ctx) == "invalid_argument");
+    CHECK(ctx.ui_calls == 0);
+    CHECK_THROWS_AS(code_of("widget_click", slow, ctx), std::logic_error); // goes on to the app, which a test has not
+}
+
 TEST_CASE("held modifiers: kept for the next command, forgotten with the pointer", "[Mcp][McpCanvas][McpKeys][AgentTestMode]")
 {
     const PointerGuard guard;
@@ -306,11 +326,22 @@ TEST_CASE("canvas tools of the 3D view: each has one name", "[Mcp][McpCanvas]")
     CHECK(canvas_tool_name(int(GLGizmosManager::FdmSupports)) == "supports");
     CHECK(canvas_tool_name(int(GLGizmosManager::MmSegmentation)) == "color");
     CHECK(canvas_tool_name(int(GLGizmosManager::PaintSplit)) == "paint_split");
+    CHECK(canvas_tool_name(int(GLGizmosManager::Inset)) == "inset");
+    CHECK(canvas_tool_name(int(GLGizmosManager::NoTopLayers)) == "no_top_layers");
     // Every name view_set offers is a tool's.
     for (const json& name : tool("view_set").input_schema["properties"]["gizmo"]["enum"]) {
         INFO(name.dump());
         CHECK((name == "none" || names.count(name.get<std::string>()) == 1));
     }
+}
+
+TEST_CASE("A slicing warning opens the tool it is about", "[NoTopLayers]")
+{
+    CHECK(GLGizmosManager::tool_for_slicing_warning(PrintStateBase::SlicingNoTopLayers) == GLGizmosManager::NoTopLayers);
+    CHECK(GLGizmosManager::tool_for_slicing_warning(PrintStateBase::SlicingDefaultNotification) == GLGizmosManager::Undefined);
+    CHECK(GLGizmosManager::tool_for_slicing_warning(PrintStateBase::SlicingPaintedInsets) == GLGizmosManager::Undefined);
+    // The tool shows its own paint, like the other paint tools.
+    CHECK(GLGizmosManager::owns_mesh_annotations(GLGizmosManager::NoTopLayers));
 }
 
 TEST_CASE("simulated pointer: nothing takes hold outside agent test mode", "[Mcp][McpCanvas][AgentTestMode]")

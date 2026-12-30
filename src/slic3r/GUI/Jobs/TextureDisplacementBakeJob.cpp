@@ -141,12 +141,14 @@ void TextureDisplacementBakeJob::finalize(bool canceled, std::exception_ptr &ept
         // nowhere near - it has moved by the relief depth. Nothing to do when the topology is intact:
         // triangle i is still triangle i, so the paint is already exactly right and carrying it at all
         // could only lose detail.
-        std::array<TriangleSelector::TriangleSplittingData, 4> before;
+        std::array<TriangleSelector::TriangleSplittingData, 6> before;
         if (topology_changed) {
             before[0] = volume->supported_facets.get_data();
             before[1] = volume->seam_facets.get_data();
             before[2] = volume->mmu_segmentation_facets.get_data();
             before[3] = volume->fuzzy_skin_facets.get_data();
+            before[4] = volume->inset_facets.get_data();
+            before[5] = volume->open_top_facets.get_data();
         }
 
         volume->set_mesh(std::move(m_result));
@@ -155,9 +157,10 @@ void TextureDisplacementBakeJob::finalize(bool canceled, std::exception_ptr &ept
         detach_mesh_recipes_after_texture_displacement(*volume);
 
         if (topology_changed) {
-            const std::array<FacetsAnnotation *, 4> target{ &volume->supported_facets, &volume->seam_facets,
+            const std::array<FacetsAnnotation *, 6> target{ &volume->supported_facets, &volume->seam_facets,
                                                             &volume->mmu_segmentation_facets,
-                                                            &volume->fuzzy_skin_facets };
+                                                            &volume->fuzzy_skin_facets, &volume->inset_facets,
+                                                            &volume->open_top_facets };
             for (size_t ch = 0; ch < target.size(); ++ch) {
                 const std::vector<uint8_t> state =
                     transfer_facet_paint(m_input.base_mesh, before[ch], volume->mesh().its);

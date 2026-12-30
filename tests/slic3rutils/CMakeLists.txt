@@ -8,9 +8,11 @@ add_executable(${_TEST_NAME}_tests
     mcp_setting_rules_tests.cpp
     message_dialog_style_tests.cpp
     mcp_reach_tools_tests.cpp
+    flush_volumes_by_colour_tests.cpp
     mcp_settings_pages_tests.cpp
     mcp_canvas_tools_tests.cpp
     mcp_preview_tools_tests.cpp
+    mcp_layer_shape_tests.cpp
     mcp_problem_tools_tests.cpp
     mcp_held_tests.cpp
     mcp_web_tools_tests.cpp
@@ -224,12 +226,13 @@ add_executable(${_TEST_NAME}_tests
     emboss_free_transform_tests.cpp
     dark_mode_background_tests.cpp
     labeled_static_box_tests.cpp
+    sizer_windows_tests.cpp
     job_worker_tests.cpp
     selection_local_displacement_tests.cpp
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
-    tab_drop_down_tests.cpp
+    tab_wrap_tests.cpp
     bambu_send_diagnosis_tests.cpp
     birdseye_camera_tests.cpp
     ams_match_tests.cpp

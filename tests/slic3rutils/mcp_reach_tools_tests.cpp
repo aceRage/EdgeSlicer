@@ -519,14 +519,46 @@ TEST_CASE("painting tools are registered", "[Mcp][Painting]")
                 R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "height_band", "z_min": 0, "z_max": 5})")
               .empty());
     CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "supports"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "inset", "slot": 4, "select": "all"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "none", "select": "painted_with", "painted_state": "inset", "painted_slot": 2})").empty());
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "inset", "slot": 5, "select": "all"})").empty());
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "inset", "slot": 0, "select": "all"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "open_top", "state": "open_top", "select": "all"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "open_top", "state": "none", "select": "painted_with", "painted_state": "open_top"})").empty());
+    CHECK(check("clear_painting", R"({"object": 0, "kind": "open_top"})").empty());
     CHECK(check("clear_painting", R"({"object": 0, "kind": "seam"})").empty());
     CHECK_FALSE(check("clear_painting", R"({"object": 0})").empty());
     CHECK(check("get_painting", R"({"object": 0})").empty());
     CHECK_FALSE(check("get_painting", "{}").empty());
+    CHECK(tool("apply_inset").listed);
+    CHECK_FALSE(tool("apply_inset").read_only);
+    CHECK(tool("apply_inset").guard == GuardClass::Mutate);
+    CHECK(check("apply_inset", R"({"object": 0})").empty());
+    CHECK(check("apply_inset", R"({"object": 0, "part": 1})").empty());
+    CHECK_FALSE(check("apply_inset", "{}").empty());
 }
 
 // Review fix (#1538 a, c): sizes, moves, turns, scale factors and copies have upper bounds; huge and infinite
 // numbers are refused by the schema before a handler runs.
+TEST_CASE("add_volume without a position takes the centre of the object's parts", "[Mcp][Scene]")
+{
+    Slic3r::Model        model;
+    Slic3r::ModelObject* object = model.add_object();
+    // One part from 0 to 20 mm, one from 40 to 60 in x, and a modifier far off that does not count.
+    object->add_volume(Slic3r::make_cube(20., 20., 10.), Slic3r::ModelVolumeType::MODEL_PART, false);
+    object->add_volume(Slic3r::make_cube(20., 20., 10.), Slic3r::ModelVolumeType::MODEL_PART, false)->set_offset(Slic3r::Vec3d(40., 0., 0.));
+    object->add_volume(Slic3r::make_cube(5., 5., 5.), Slic3r::ModelVolumeType::PARAMETER_MODIFIER, false)->set_offset(Slic3r::Vec3d(0., 0., 500.));
+    // Where the object stands on the plate and how it is turned makes no difference.
+    Slic3r::ModelInstance* instance = object->add_instance();
+    instance->set_offset(Slic3r::Vec3d(128., 100., 5.));
+    instance->set_rotation(Slic3r::Vec3d(0., 0., 0.5));
+
+    const Slic3r::Vec3d centre = object_parts_centre(*object);
+    CHECK(std::abs(centre.x() - 30.) < 1e-4);
+    CHECK(std::abs(centre.y() - 10.) < 1e-4);
+    CHECK(std::abs(centre.z() - 5.) < 1e-4);
+}
+
 TEST_CASE("scene edit tools refuse absurd sizes, moves and counts", "[Mcp][Scene]")
 {
     CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10000, 1, 1]})").empty());

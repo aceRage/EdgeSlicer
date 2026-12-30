@@ -13,6 +13,7 @@ class PrintConfig;
 class PrintObjectConfig;
 class PrintRegionConfig;
 class FacetsAnnotation;
+namespace PaintedInset { class SunkColour; }
 
 using ExPolygons = std::vector<ExPolygon>;
 
@@ -85,7 +86,9 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
                                                               // Airbrush P3 (item B): scales the along-the-wall run filters
                                                               // (0.1 / 0.2 / 0.5 mm at a 0.4 mm nozzle), see
                                                               // mm_segmentation_run_filter_scale(). 1 = today's values.
-                                                              float                                                            segmentation_run_filter_scale = 1.f);
+                                                              float                                                            segmentation_run_filter_scale = 1.f,
+                                                              // Painted insets that take the paint down with them. nullptr: none do.
+                                                              const PaintedInset::SunkColour                                  *sunk = nullptr);
 
 // ITEM 1 (.superpowers/sdd/2026-08-31-paint-depth/interclaim-absorb-report.md): given a thin,
 // fully-interior base island and the final per-colour claims on its layer (index 0 = base,
@@ -116,7 +119,9 @@ float interclaim_absorb_effective_claim_width(const ExPolygons &island, const st
                                                float min_claim_width, float eps);
 
 // Returns multi-material segmentation based on painting in multi-material segmentation gizmo
-std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback);
+std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback,
+                                                                             // The painted insets whose floors take the colour above them, if there are any.
+                                                                             const PaintedInset::SunkColour *sunk = nullptr);
 
 // Returns fuzzy skin segmentation based on painting in fuzzy skin segmentation gizmo
 std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback);

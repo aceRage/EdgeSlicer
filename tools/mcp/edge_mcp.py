@@ -2252,6 +2252,7 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("open_gcode_unc", "project_open", {"path": unc.replace(".3mf", ".gcode")}, "network_path"),
             ("layer_command_unshown", "layer_command", {"action": "add", "layer": 2, "type": "pause"}, "not_shown"),
             ("gcode_text_unsliced", "get_gcode_text", {}, "not_sliced"),
+            ("layer_shape_no_object", "get_layer_shape", {"object": 0, "layer": 1}, "no_such_object"),
             ("notification_gone", "widget_click", {"ref": "n999999999.close"}, "stale_ref"),
             ("open_stl_as_project", "project_open", {"path": str(out / "cube.stl")}, "unsupported_type"),
             ("open_missing", "project_open", {"path": str(out / "no_such_file.3mf")}, "no_such_file"),

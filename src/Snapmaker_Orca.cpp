@@ -64,6 +64,7 @@ using namespace nlohmann;
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/GCode/PostProcessor.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PaintedInsetPermanent.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Platform.hpp"
@@ -4044,7 +4045,11 @@ int CLI::run(int argc, char **argv)
     // the colours before it would pull dual-nozzle slices into that branch. Leaving the branch alone
     // keeps the 4x4 PrintConfig default; with another filament count prepare_flush_matrices reads
     // it as the G-code writer does, one 4x4 square whose first filaments x filaments entries every
-    // nozzle uses.
+    // nozzle uses. A matrix for fewer filaments than the project has is completed further down
+    // (complete_flush_volumes); the padded colours are not real ones, so it does not compute from them.
+    size_t known_filament_colors = 0;
+    if (const ConfigOptionStrings *filament_colors_option = m_print_config.option<ConfigOptionStrings>("filament_colour"))
+        known_filament_colors = filament_colors_option->values.size();
     if (filament_count > 0) {
         ConfigOptionStrings *filament_colors_option = m_print_config.option<ConfigOptionStrings>("filament_colour", true);
         std::vector<std::string> &filament_colors = filament_colors_option->values;
@@ -4309,6 +4314,15 @@ int CLI::run(int argc, char **argv)
         cli_mixed_num_physical = filament_count > 0 ? size_t(filament_count) : physical_colors.size();
         populate_cli_mixed_filament_manager(cli_mixed_filament_mgr, m_print_config, nullptr, physical_colors,
                                             cli_mixed_num_physical);
+
+        // The GUI makes the flushing volume table fit the filaments when it loads a project; here a table for fewer
+        // filaments is completed the same way, or the slice reads past its end at a filament change.
+        const FlushVolumesCompletion completion = complete_flush_volumes(
+            m_print_config, flush_volumes_by_colour(m_print_config, Slic3r::GUI::get_min_flush_volumes(m_print_config), known_filament_colors));
+        if (completion.completed())
+            boost::nowide::cout << "flushing volumes: the table covers " << completion.covered << " of " << completion.filaments
+                                << " filaments; completed " << completion.by_colour << " filament pairs by their colours and "
+                                << completion.by_default << " with the default volume" << std::endl;
 
         if (ConfigOptionFloats *flush_opt = m_print_config.option<ConfigOptionFloats>("flush_volumes_matrix")) {
             // One N x N matrix, or one per nozzle (Bambu Studio's 2 x N x N on an H2D / H2C): each block is
@@ -5201,7 +5215,7 @@ int CLI::run(int argc, char **argv)
                     model.delete_object(size_t(0));
                 }
             }
-        } else if (opt_key == "bake_fins") {
+        } else if (opt_key == "bake_fins" || opt_key == "apply_insets") {
             // Runs after orientation, below.
         } else if (opt_key == "repair") {
             // Models are repaired by default.
@@ -5300,6 +5314,39 @@ int CLI::run(int argc, char **argv)
         BOOST_LOG_TRIVIAL(info) << "bake_fins: " << baked << " object(s) baked";
         if (baked == 0)
             boost::nowide::cerr << "bake-fins: no object was baked (none has support fins, fin walls or brim fins on that fit)." << std::endl;
+    }
+
+    // --apply-insets: "Apply Inset" of the Inset tool for every painted object, with the command's settings. The rest of
+    // the command, an export or a slice, then has the pockets in the mesh.
+    if (m_config.opt_bool("apply_insets") && std::find(m_transforms.begin(), m_transforms.end(), "apply_insets") != m_transforms.end()) {
+        DynamicPrintConfig inset_config = m_print_config;
+        inset_config.apply(m_extra_config, true);
+        size_t applied = 0;
+        for (Model &model : m_models)
+            for (ModelObject *object : model.objects) {
+                if (!PaintedInset::can_make_permanent(*object))
+                    continue;
+                PaintedInset::Permanent result;
+                try {
+                    result = PaintedInset::make_permanent(*object, inset_config);
+                } catch (const std::exception &e) {
+                    result.error = e.what();
+                }
+                if (!result.ok()) {
+                    boost::nowide::cerr << "apply-insets: " << object->name << ": " << result.error << std::endl;
+                    record_exit_reson(outfile_dir, CLI_SLICING_ERROR, 0, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                    flush_and_exit(CLI_SLICING_ERROR);
+                }
+                for (const std::string &difference : result.differences)
+                    boost::nowide::cout << "apply-insets: " << object->name << ": " << difference << std::endl;
+                if (!result.warning.empty())
+                    boost::nowide::cerr << "apply-insets: " << object->name << ": " << result.warning << std::endl;
+                PaintedInset::apply_permanent(*object, result);
+                ++applied;
+                BOOST_LOG_TRIVIAL(info) << "apply_insets: " << object->name << ": " << result.made << " made";
+            }
+        if (applied == 0)
+            boost::nowide::cerr << "apply-insets: no object has a painted inset." << std::endl;
     }
 
     bool is_seq_print_for_curr_plate = false;

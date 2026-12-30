@@ -25,6 +25,8 @@
 #include "PaintDepth.hpp"
 #include "AdaptiveFlowTable.hpp"
 #include <algorithm>
+#include <functional>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <boost/preprocessor/facilities/empty.hpp>
@@ -980,6 +982,12 @@ double overhang_bridge_speed(const FilamentOverhangOverride &ovr, double process
 // The speed of overhang bucket `bucket` (0 = 1/4 .. 3 = 4/4) in mm/s; process_abs is the process bucket resolved
 // against the reference speed. 0 keeps the wall speed, as for the process buckets.
 double overhang_bucket_speed(const FilamentOverhangOverride &ovr, int bucket, double process_abs);
+// Orca #18556: the speed in mm/s of a fully overhanging wall that is not a straight line, 0 = overhang_totally_speed has
+// none for it and it prints as without the setting. process_abs is overhang_totally_speed resolved against the reference
+// speed. Like the other overhang speeds it is at most the reference speed, and with "Slow down for curled perimeters" at
+// most the 4/4 speed, so these walls don't print faster than the overhang before them. A filament override that sets its
+// own 100% speed (filament_overhang_totally_speed) wins: these walls then print as before the process had the setting.
+double overhang_curve_speed(const FilamentOverhangOverride &ovr, double process_abs, double ref_speed, bool slowdown_curled, double oh4_abs);
 // D6: the speed of the estimator's fully unsupported slot in mm/s (below 0.5 = the wall speed). Without the
 // override it is what the process uses there: the bridge speed, or with "Slow down for curled perimeters" the
 // 4/4 speed for every role but bridge infill. With it, walls take filament_overhang_totally_speed when that is set;
@@ -1797,6 +1805,32 @@ FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_
 // A diagonal entry above this (mm3) counts as non-zero; below it is float noise (Bambu files carry denormals).
 constexpr double FLUSH_MATRIX_DIAGONAL_EPSILON = 0.5;
 
+// Makes a flush_volumes_matrix that covers fewer than `filaments` filaments cover them all: every value stays on its
+// pair of filaments (and on its nozzle, in a list with one block per nozzle), a missing pair gets missing(from, to),
+// a new diagonal entry 0. Returns the filaments the list covered before. A list that covers `filaments` or more is
+// left exactly as it is, whatever its length.
+size_t fit_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments,
+                        const std::function<double(size_t from, size_t to)> &missing);
+
+// What complete_flush_volumes() did: nothing (completed() == false), or the pairs it added.
+struct FlushVolumesCompletion
+{
+    size_t covered   = 0;       // filaments the table covered before
+    size_t filaments = 0;       // filaments of the project
+    size_t by_default = 0;      // pairs that took the default volume
+    size_t by_colour  = 0;      // pairs by_colour() gave a volume for
+    bool   completed() const { return by_default + by_colour > 0; }
+};
+// The flush volume of a filament pair by its colours; none where it cannot be told (flush_volumes_by_colour()).
+using FlushVolumeByColour = std::function<std::optional<double>(size_t from, size_t to)>;
+// Every reader of flush_volumes_matrix (tool ordering, prime tower, G-code) needs a row and a column per filament.
+// The GUI keeps the table that size when it loads a project or a filament is added
+// (PresetBundle::update_multi_material_filament_presets()); a config that did not pass through it, such as a project
+// sliced on the command line, may carry a shorter one. This completes it (fit_flush_matrix) for the filaments of
+// `config`: a missing pair takes by_colour(), else the GUI's default, the pair's flush_volumes_vector volumes added
+// up. The table is not touched when it is long enough. Print::apply() calls it for every slice.
+FlushVolumesCompletion complete_flush_volumes(DynamicPrintConfig &config, const FlushVolumeByColour &by_colour = {});
+
 // Ultra (dual-nozzle): slice one nozzle's sub-matrix out of a packed multi-nozzle flush matrix.
 // extruder_id == size_t(-1) (or nozzle_nums == 1) returns the whole (single-nozzle) matrix unchanged.
 // With filament_nums given, a list of exactly filament_nums x filament_nums values is the one matrix every
@@ -2236,6 +2270,12 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,                seam_prefer_part_joints))
     ((ConfigOptionFloat,               slice_closing_radius))
     ((ConfigOptionEnum<SlicingMode>,   slicing_mode))
+    // EdgeSlicer: painted inset, see src/libslic3r/PaintedInset.hpp. Set in the Inset tool, no line on the process pages.
+    ((ConfigOptionFloat,               inset_depth))
+    ((ConfigOptionFloat,               inset_depth_2))
+    ((ConfigOptionFloat,               inset_depth_3))
+    ((ConfigOptionFloat,               inset_depth_4))
+    ((ConfigOptionBool,                inset_edge_wall))
     // EdgeSlicer: curved (non-planar) top surfaces, see src/libslic3r/CurvedTops.cpp.
     ((ConfigOptionBool,                curved_tops_enabled))
     ((ConfigOptionInt,                 curved_tops_layers))
@@ -2690,6 +2730,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloatsOrPercents,       overhang_2_4_speed))
     ((ConfigOptionFloatsOrPercents,       overhang_3_4_speed))
     ((ConfigOptionFloatsOrPercents,       overhang_4_4_speed))
+    ((ConfigOptionFloatsOrPercents,       overhang_totally_speed))
     ((ConfigOptionBool,                 only_one_wall_top))
 
     //SoftFever

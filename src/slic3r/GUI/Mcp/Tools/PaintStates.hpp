@@ -11,8 +11,9 @@
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
-enum class PaintKind { Supports, Seam, MultiMaterial, FuzzySkin };
-constexpr PaintKind kPaintKinds[] = {PaintKind::Supports, PaintKind::Seam, PaintKind::MultiMaterial, PaintKind::FuzzySkin};
+enum class PaintKind { Supports, Seam, MultiMaterial, FuzzySkin, Inset, OpenTop };
+constexpr PaintKind kPaintKinds[] = {PaintKind::Supports, PaintKind::Seam, PaintKind::MultiMaterial, PaintKind::FuzzySkin,
+                                      PaintKind::Inset, PaintKind::OpenTop};
 constexpr std::size_t k_max_paint_facets = 300000;
 
 const char*             paint_kind_name(PaintKind kind);

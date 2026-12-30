@@ -22,6 +22,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <unordered_set>
 
 namespace Slic3r {
@@ -389,6 +390,15 @@ public:
 		Ops::ProblemTarget       target;              // what its link jumps to
 		std::string              plate_key;           // PartPlate::plate_key() of the plate it was raised for, empty for none
 		std::vector<ShownButton> buttons;
+		// The daily tip in the slicing progress card, when it is drawn there. The page counts from 1.
+		struct Tip
+		{
+			std::string text; // with ImGui's bold markers
+			size_t      page { 0 };
+			size_t      pages { 0 };
+			bool        collapsed { false }; // the tip itself is folded away
+		};
+		std::optional<Tip>       tip;
 	};
 	// From the top of the screen down. Changes nothing.
 	std::vector<ShownNotification> shown_notifications() const;

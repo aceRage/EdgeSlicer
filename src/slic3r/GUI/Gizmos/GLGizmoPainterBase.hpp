@@ -31,7 +31,9 @@ enum class PainterGizmoType {
     MM_SEGMENTATION,
     FUZZY_SKIN,
     TEXTURE_DISPLACEMENT,
-    PAINT_SPLIT
+    PAINT_SPLIT,
+    INSET,
+    NO_TOP_LAYERS
 };
 
 class TriangleSelectorGUI : public TriangleSelector {
@@ -50,7 +52,11 @@ public:
     {
         m_update_render_data = true;
         m_paint_changed |= paint_changed;
+        if (paint_changed)
+            m_paint_revision = next_paint_revision();
     }
+    // Another number for each state of the paint, and for each selector.
+    size_t paint_revision() const { return m_paint_revision; }
 
     // BBS
     static ColorRGBA enforcers_color;
@@ -66,6 +72,8 @@ protected:
     bool m_update_render_data = false;
     // BBS
     bool m_paint_changed = true;
+    static size_t next_paint_revision();
+    size_t        m_paint_revision = next_paint_revision();
 
     static ColorRGBA get_seed_fill_color(const ColorRGBA &base_color);
 
@@ -119,7 +127,13 @@ public:
     void set_ebt_colors(const std::vector<ColorRGBA> ebt_colors) { m_ebt_colors = ebt_colors; }
     // Brush slots 1 and 2 follow the color set; extra Edge states keep m_ebt_colors.
     void set_live_brush_colors(bool live) { m_live_brush_colors = live; }
+    // The states are the depth slots of the Inset tool, in the colors the color set has for them.
+    void set_live_inset_colors(bool live) { m_live_inset_colors = live; }
+    // State 1 is the paint of the No top layers tool, in the color the color set has for it.
+    void set_live_open_top_color(bool live) { m_live_open_top_color = live; }
     ColorRGBA state_color(size_t idx) const;
+    // Leaves the painted triangles out of render(), for a gizmo that draws something else in their place.
+    void set_hide_painted(bool hide) { m_hide_painted = hide; }
     void set_filter_state(bool is_filter_state);
 
     constexpr static float GapAreaMin = 0.f;
@@ -176,6 +190,9 @@ protected:
 
     std::vector<ColorRGBA> m_ebt_colors;
     bool                   m_live_brush_colors { false };
+    bool                   m_live_inset_colors { false };
+    bool                   m_live_open_top_color { false };
+    bool                   m_hide_painted { false };
 
     bool                        m_filter_state = false;
 
@@ -351,6 +368,8 @@ protected:
     };
 
     ClippingPlaneDataWrapper get_clipping_plane_data() const;
+    // The mouse button of a stroke is down.
+    bool is_painting() const { return m_button_down != Button::None; }
 
     TriangleSelector::ClippingPlane get_clipping_plane_in_volume_coordinates(const Transform3d &trafo) const;
 

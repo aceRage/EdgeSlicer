@@ -376,13 +376,10 @@ void DropDown::render(wxDC &dc)
             pt.y += (rcContent.height - textSize.y) / 2;
             dc.SetFont(GetFont());
             const bool row_disabled = IsItemDisabled(i);
-            const bool row_coloured = text_colours && i < int(text_colours->size()) && (*text_colours)[i].IsOk();
             if (row_disabled)
                 dc.SetTextForeground(disabled_text);
-            else if (row_coloured)
-                dc.SetTextForeground(StateColor::darkModeColorFor((*text_colours)[i]));
             dc.DrawText(text, pt);
-            if (row_disabled || row_coloured)
+            if (row_disabled)
                 dc.SetTextForeground(normal_text);
         }
         rcContent.y += rowSize.y;
@@ -416,7 +413,10 @@ void DropDown::render(wxDC &dc)
 
 void DropDown::messureSize()
 {
-    if (!need_sync) return;
+    const int parent_width = GetParent() ? GetParent()->GetSize().x : -1;
+    // ORCA The parent can be resized without the items changing, e.g. with the sidebar.
+    if (!need_sync && parent_width == measured_parent_width) return;
+    measured_parent_width = parent_width;
     textSize = wxSize();
     iconSize = wxSize();
     actionIconWidth = 0;

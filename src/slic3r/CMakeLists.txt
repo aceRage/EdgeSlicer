@@ -170,6 +170,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Field.cpp
     GUI/FlowTableField.cpp
     GUI/FlowTableField.hpp
+    GUI/CalibPresetSave.cpp
+    GUI/CalibPresetSave.hpp
+    GUI/FirstLayerResultDialog.cpp
+    GUI/FirstLayerResultDialog.hpp
     GUI/MaxFlowResultDialog.cpp
     GUI/MaxFlowResultDialog.hpp
     GUI/Field.hpp
@@ -238,6 +242,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoFlatten.hpp
     GUI/Gizmos/GLGizmoFuzzySkin.cpp
     GUI/Gizmos/GLGizmoFuzzySkin.hpp
+    GUI/Gizmos/GLGizmoInset.cpp
+    GUI/Gizmos/GLGizmoInset.hpp
+    GUI/Gizmos/GLGizmoNoTopLayers.cpp
+    GUI/Gizmos/GLGizmoNoTopLayers.hpp
     #GUI/Gizmos/GLGizmoHollow.cpp
     #GUI/Gizmos/GLGizmoHollow.hpp
     GUI/Gizmos/GLGizmoMeasure.cpp
@@ -413,6 +421,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/BusyCursorJob.hpp
     GUI/Jobs/SliceBakeJob.cpp
     GUI/Jobs/SliceBakeJob.hpp
+    GUI/Jobs/InsetPermanentJob.cpp
+    GUI/Jobs/InsetPermanentJob.hpp
     GUI/Jobs/StabilizerBakeJob.cpp
     GUI/Jobs/StabilizerBakeJob.hpp
     GUI/Jobs/FinBakeJob.cpp
@@ -638,6 +648,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/AutomationRuntime.cpp
     GUI/Mcp/AutomationRuntime.hpp
     GUI/Mcp/AutomationRuntimePtr.hpp
+    GUI/Mcp/LayerShape.cpp
+    GUI/Mcp/LayerShape.hpp
     GUI/Mcp/McpEndpoint.cpp
     GUI/Mcp/McpEndpoint.hpp
     GUI/Mcp/McpTools.hpp
@@ -1032,6 +1044,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/StateHandler.hpp
     GUI/Widgets/StaticBox.cpp
     GUI/Widgets/StaticBox.hpp
+    GUI/Widgets/SizerWindows.hpp
     GUI/Widgets/StaticLine.cpp
     GUI/Widgets/StaticLine.hpp
     GUI/Widgets/StepCtrl.cpp
@@ -1040,8 +1053,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/SwitchButton.hpp
     GUI/Widgets/TabCtrl.cpp
     GUI/Widgets/TabCtrl.hpp
-    GUI/Widgets/TabDropDown.cpp
-    GUI/Widgets/TabDropDown.hpp
+    GUI/Widgets/TabWrap.cpp
+    GUI/Widgets/TabWrap.hpp
+    GUI/Widgets/TabWrapLayout.hpp
     GUI/Widgets/TempFinishOnce.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
@@ -1565,6 +1579,8 @@ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r_gui SKIP
+    GUI/Jobs/InsetPermanentJob.cpp                # short file-local names (state_of); kept apart so the batches stay as they were
+    GUI/Mcp/LayerShape.cpp                        # short file-local names (rounded, inside, box_json, ...)
     GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
     GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
     GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names

@@ -21,6 +21,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_parity_infill_retraction.cpp
 	test_bambu_parity_orca_package5.cpp
 	test_adaptive_flow_table.cpp
+	test_first_layer_test.cpp
 	test_max_flow_test.cpp
 	test_bambu_parity_overhang_overrides.cpp
 	test_bambu_ui_keys.cpp
@@ -122,6 +123,9 @@ add_executable(${_TEST_NAME}_tests
 	test_paint_transfer_cut.cpp
 	test_paint_transfer_boolean.cpp
 	test_repair_paint.cpp
+	test_inset_ghost.cpp
+	test_inset_paint.cpp
+	test_open_top_paint.cpp
 	test_cut_groove.cpp
 	test_cut.cpp
 	test_cut_mesh_caps.cpp

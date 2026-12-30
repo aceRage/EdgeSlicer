@@ -40,7 +40,7 @@ using nlohmann::json;
 
 namespace {
 
-// Edge: what widget_click {button:"wheel"} or {button:"focus"} and widget_key share: `queue` puts the input on its way, as a click is, and
+// Edge: what widget_click {button:"wheel"}, {button:"focus"} or {button:"left_slow"} and widget_key share: `queue` puts the input on its way, as a click is, and
 // the reply waits for what came of it, unless a dialog it opened keeps the handler.
 ToolResult send_and_read(ToolContext& ctx, const std::function<json(UiInspector&, const std::shared_ptr<SentInput>&)>& queue)
 {
@@ -134,9 +134,12 @@ void register_gui_tools(CommandCatalog& catalog)
         "a value of its own; it goes back to the global one); a row without an arrow has none listed. A list's rows follow it (at most 200 per list). A field that "
         "holds a secret shows no value. A 3D canvas lists the ImGui buttons, menus and sliders of its last frame by name, "
         "with a menu item's eye as `[checked]` or `[unchecked]`; canvas_click clicks one by its place, in the "
-        "canvas's own pixels. canvas_state lists a tool's handles, web_read reads what is in a web page, and a message box the system draws cannot "
+        "canvas's own pixels. The texts its panels and tooltips show are `imgui_text` lines (query imgui_text) among them, in reading "
+        "order, a wrapped text whole, with the marks `[warning]`, `[orange]`, `[red]`, `[grey]` for its colour, `[disabled]`, `[clipped]` "
+        "(scrolled out), `[partly clipped]`, `[cut]` (longer than 1000 bytes). Text drawn by hand is not listed, nor are the G-code "
+        "lines beside the Preview (get_gcode_text). canvas_state lists a tool's handles, web_read reads what is in a web page, and a message box the system draws cannot "
         "be read. An open popup menu is no window: menu_list reads it."
-        "  `max_nodes` (default 400, max "
+        "  `max_nodes` (default 600, max "
         "2000) bounds the reply; `omitted` says how much was left out. `widget_click` and `widget_set` take a ref. A "
         "combo box or choice shows its picked row as its value, `selected=N` (0-based index, for duplicate labels), and "
         "names its rows after `options:`, in order; a long list is cut after 12 rows and says how many more there are "
@@ -151,12 +154,12 @@ void register_gui_tools(CommandCatalog& catalog)
         object_schema({{"target", enum_prop({"all", "main", "dialog", "popup"}, "What to read; default all")},
                        {"query", prop("string", "Keep only elements matching this text or kind")},
                        {"menus", prop("boolean", "List the main menus; default true")},
-                       {"max_nodes", prop("integer", "Most elements to list; default 400, max 2000")}}),
+                       {"max_nodes", prop("integer", "Most elements to list; default 600, max 2000")}}),
         [](const json& args, ToolContext& ctx) {
             SnapshotOptions options;
             options.root          = arg_string(args, "target", "all");
             options.query         = arg_string(args, "query");
-            options.max_nodes     = std::clamp(arg_int(args, "max_nodes", 400), 1, 2000);
+            options.max_nodes     = std::clamp(arg_int(args, "max_nodes", 600), 1, 2000);
             options.include_menus = !(args.is_object() && args.contains("menus") && args["menus"].is_boolean() && !args["menus"].get<bool>());
             AutomationRuntime& runtime = ctx.runtime();
             return ToolResult::ok(ctx.run_ui([&runtime, options] { return runtime.inspector().snapshot(options); }));
@@ -311,7 +314,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "Clicks one element by its `ref` from widget_list, or a notification's button by its `ref` from app_state's notifications: a menu item, a button, a checkbox, switch or toggle, a "
         "notebook tab, or a static text / Label that listens for a mouse click (e.g. the Nozzles row's \"Settings ›\"), "
         "a `revert` arrow beside a setting, "
-        "or a combo box of the app's own kind or the sidebar's page list (its list opens, or closes; widget_set picks a row). "
+        "or a combo box of the app's own kind (its list opens, or closes; widget_set picks a row), or a `tab` of the sidebar's settings pages (its value says how many settings are changed there). "
         "The click happens inside the app: the element's own click event is handed to its handler. No "
         "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
         "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
@@ -340,15 +343,19 @@ void register_gui_tools(CommandCatalog& catalog)
         "`moved: false` when nothing did; the 3D view's wheel is canvas_click's, a web page's web_scroll. `button: \"focus\"` (agent test mode only) "
         "clicks nothing and puts the keyboard focus on the control, as Tab or a click there would (a button, a field, a list): the field that had it is left, which stores "
         "what was typed there, and an open drop-down list closes. The reply has `focused`, and `focus_on` when something else has it. Leaving a temperature field sends its value even when nothing was typed, at whatever call moves the focus on, and may open a "
-        "message there."
+        "message there. `button: \"left_slow\"` (agent test mode only) presses a button of the app's own kind, lets the events the press caused run, and only then "
+        "releases it, where a plain click does both in one go: the field that had the focus is left first, and a message it opens comes "
+        "between the two and takes the release (`released: false`, dialog_open: true). `acted` says whether the button's own click was raised all the same (left out while a dialog that click opened is up)."
         " A combo_button \"Edit preset\" (the pencil in the sidebar's printer box) opens the Printer settings "
         "window, \"Edit\" in a filament row's menu the Filament one: its pages are its TabCtrl selector, its rows take widget_set, and "
         "window_set {state: \"closed\"} closes it. The button \"Search in preset\" there opens the search field: widget_set types in it, and its "
-        "search_result rows are clicked. A notification's button (n12.link, n12.more, n12.minimize, n12.close; agent test mode only) does "
+        "search_result rows are clicked. The object list's search opens with `button: \"focus\"` on the text field above the list "
+        "(settings_page_select {region: \"objects\"} shows it): widget_set {commit: \"none\"} filters, a click on a search_result selects "
+        "the object, window_set {state: \"closed\"} closes the list, and so does another tab, but not going back to region global. A notification's button (n12.link, n12.more, n12.minimize, n12.close; agent test mode only) does "
         "what a click on it does: \"Jump to\" selects the object and opens the setting. One listed with `refused` (it opens a web page or a "
         "folder, stores a preference, starts an update, ...) is refused with refused_link; the ref is stale once the text changes.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7, or a notification button's from app_state, for example n12.link")},
-                       {"button", enum_prop({"left", "right", "wheel", "focus"}, "The mouse button, or focus to give the control the keyboard; default left")},
+                       {"button", enum_prop({"left", "right", "wheel", "focus", "left_slow"}, "The mouse button, focus to give the control the keyboard, or left_slow for a press and a later release; default left")},
                        {"notches", prop("integer", "Needed with button wheel: 1 to 50 up, -1 to -50 down")}},
                       {"ref"}),
         [](const json& args, ToolContext& ctx) {
@@ -370,6 +377,8 @@ void register_gui_tools(CommandCatalog& catalog)
                 fail("invalid_argument", "notches goes with button wheel");
             if (arg_string(args, "button", "left") == "focus")
                 return send_and_read(ctx, [ref](UiInspector& inspector, const std::shared_ptr<SentInput>& sent) { return inspector.take_focus(ref, sent); });
+            if (arg_string(args, "button", "left") == "left_slow")
+                return send_and_read(ctx, [ref](UiInspector& inspector, const std::shared_ptr<SentInput>& sent) { return inspector.press_then_release(ref, sent); });
             const bool         right   = arg_string(args, "button", "left") == "right";
             AutomationRuntime& runtime = ctx.runtime();
             return ToolResult::ok(ctx.run_ui([&runtime, ref, right] {
@@ -398,7 +407,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "stored). It happens inside the app: no pointer moves, no key is sent and nothing is focused. `value` by "
         "kind: a text field takes a string (or a number, written as text); a number field (spin) and a slider a "
         "whole number; a checkbox, switch, toggle or radio button true or false; a combo box, choice, list box, "
-        "radio group or page tabs (or the sidebar's page list) one of its rows, by its label as widget_list shows it or by its index from 0 (a label that "
+        "radio group or page tabs one of its rows, by its label as widget_list shows it or by its index from 0 (a label that "
         "several rows carry needs the index — widget_list shows `selected=N` for the current row; headings and the "
         "rows of a preset list that start the setup wizard are no choice). An editable combo also takes free text "
         "that is not a row (`typed: true` in the reply); secret fields stay refused. `commit`, for a text or number "

@@ -1,3 +1,4 @@
+#include "AABBTreeIndirect.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "AutoDrop.hpp"
 #include "Exception.hpp"
@@ -993,6 +994,9 @@ bool PrintObject::need_z_contouring() const
     // Resin wells win: their walls and floors stay in the layer.
     if (m_resin_wells.made > 0)
         return false;
+    // So do painted insets: the pocket is not in the mesh the contour follows.
+    if (this->has_painted_insets())
+        return false;
 
     size_t num_regions = this->num_printing_regions();
     bool   any_enabled = false;
@@ -1049,9 +1053,9 @@ void PrintObject::contour_z()
     // EdgeSlicer: curved tops share this step and its mesh (CurvedTops.cpp). With
     // curved_tops_enabled off (the default) this is exactly the ZAA-only step it was.
     const bool zaa         = this->need_z_contouring();
-    const bool curved_tops = m_config.curved_tops_enabled.value && !m_instances.empty() && m_resin_wells.made == 0;
+    const bool curved_tops = m_config.curved_tops_enabled.value && !m_instances.empty() && m_resin_wells.made == 0 && !this->has_painted_insets();
     if (!curved_tops && m_config.curved_tops_enabled.value)
-        // Resin wells turned them off: no guard was read, so none re-plans them.
+        // Resin wells or painted insets turned them off: no guard was read, so none re-plans them.
         this->set_curved_tops_guard_inputs_used({});
     if (!zaa && !curved_tops) {
         this->set_done(posContouring);
@@ -1175,6 +1179,7 @@ void PrintObject::detect_overhangs_for_lift()
                 }
             });
 
+        this->warn_no_top_layers();
         this->set_done(posDetectOverhangsForLift);
     }
 }
@@ -1588,6 +1593,7 @@ void PrintObject::generate_support_material()
 void PrintObject::estimate_curled_extrusions()
 {
     if (this->set_started(posEstimateCurledExtrusions)) {
+        this->warn_painted_insets();
         this->warn_resin_wells();
         const auto &regions = this->print()->m_print_regions;
         // The rule this step always had: curled lines exist only when some region has overhang speed on
@@ -2004,7 +2010,21 @@ bool PrintObject::invalidate_state_by_config_options(
                 return true;
         return false;
     }();
+    // Painted insets are cut into the slices too, and keep a wall of two lines.
+    const bool painted_insets = m_model_object->is_inset_painted();
     for (const t_config_option_key &opt_key : opt_keys) {
+        if (opt_key == "inset_depth" || opt_key == "inset_depth_2" || opt_key == "inset_depth_3" || opt_key == "inset_depth_4" ||
+            opt_key == "inset_edge_wall") {
+            // Without paint they do nothing.
+            if (painted_insets)
+                steps.emplace_back(posSlice);
+            continue;
+        }
+        if (painted_insets && (opt_key == "line_width" || opt_key == "outer_wall_line_width" || opt_key == "inner_wall_line_width" ||
+                               opt_key == "nozzle_outer_wall_line_width" || opt_key == "nozzle_inner_wall_line_width" ||
+                               opt_key == "wall_filament" || opt_key == "outer_wall_filament" || opt_key == "zaa_enabled" || opt_key == "offset_layers" ||
+                               opt_key == "curved_tops_enabled"))
+            steps.emplace_back(posSlice);
         if (opt_key == "resin_well_mode" ||
             (resin_wells && (opt_key == "resin_rim_layers" || opt_key == "resin_rim_wall_loops" || opt_key == "wall_loops" ||
                              opt_key == "wall_generator" || opt_key == "wall_filament" || opt_key == "outer_wall_filament" ||
@@ -2562,6 +2582,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_2_4_speed"
             || opt_key == "overhang_3_4_speed"
             || opt_key == "overhang_4_4_speed"
+            || opt_key == "overhang_totally_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
             || opt_key == "wave_bridge_speed"
@@ -2681,6 +2702,9 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
         if (m_config.curved_tops_enabled.value)
             invalidated |= this->invalidate_step(m_curved_tops_clipped ? posPerimeters : posContouring);
     }
+    // The line about the "No top layers" paint is counted from the infill and the supports.
+    if ((step == posSlice || step == posPerimeters || step == posPrepareInfill || step == posSupportMaterial) && m_model_object->is_open_top_painted())
+        invalidated |= Inherited::invalidate_step(posDetectOverhangsForLift);
 
     // Wipe tower depends on the ordering of extruders, which in turn depends on everything.
     // It also decides about what the flush_into_infill / wipe_into_object / flush_into_support features will do,
@@ -2993,6 +3017,9 @@ size_t PrintObject::spiral_vase_bottom_layers(const PrintRegionConfig &region_co
 
 void PrintObject::detect_surfaces_type()
 {
+    // Filled again below, by all the regions.
+    for (Layer *layer : m_layers)
+        layer->open_tops_made.clear();
     BOOST_LOG_TRIVIAL(info) << "Detecting solid surfaces..." << log_memory_info();
 
     // Interface shells: the intersecting parts are treated as self standing objects supporting each other.
@@ -3031,6 +3058,90 @@ void PrintObject::detect_surfaces_type()
     // bottom is printed as at an object-wide 0 mm gap - a plain bottom, not a bridge. Empty otherwise.
     const std::vector<Polygons>  zero_gap_bottoms         = this->support_group_zero_gap_bottom_areas();
 
+    // ORCA: Narrow-feature filtering belongs to the physical top, before modifier
+    // ownership splits it. Opening each region separately also rounds its
+    // artificial borders, leaving cracks when the regions are joined again.
+    // Filter each physical component once per relevant wall-width radius,
+    // then distribute it to its owning regions.
+    // Edge: not with interface shells, the user's or those of a bounded paint depth, where each region has tops of its own.
+    std::vector<std::vector<ExPolygons>> region_tops;
+    if (! interface_shells && ! spiral_mode && PrintObject::clip_multipart_objects &&
+        this->num_printing_regions() > 1 && m_layers.size() > 1) {
+        region_tops.resize(m_layers.size());
+        tbb::parallel_for(size_t(0), m_layers.size() - 1, [this, &region_tops](size_t layer_id) {
+            m_print->throw_if_canceled();
+            const Layer     &layer   = *m_layers[layer_id];
+            const Layer     &upper   = *m_layers[layer_id + 1];
+            const ExPolygons exposed = diff_ex(layer.lslices, upper.lslices, ApplySafetyOffset::Yes);
+            if (exposed.empty())
+                return;
+            std::vector<ExPolygons> &top_by_region = region_tops[layer_id];
+            top_by_region.resize(layer.regions().size());
+
+            struct Owner {
+                size_t      region_id;
+                float       radius;
+                BoundingBox box;
+            };
+            std::vector<Owner>                                owners;
+            std::vector<AABBTreeIndirect::BoundingBoxWrapper> boxes;
+            for (size_t region_id = 0; region_id < layer.regions().size(); ++ region_id) {
+                const LayerRegion *region = layer.regions()[region_id];
+                if (region->slices.empty() || region->region().config().counterbore_hole_bridging.value == chbFilled)
+                    continue;
+                const float radius = region->flow(frExternalPerimeter).scaled_width() / 10.f;
+                for (const Surface &surface : region->slices.surfaces) {
+                    const BoundingBox box = get_extents(surface.expolygon);
+                    boxes.emplace_back(owners.size(), box);
+                    owners.push_back({ region_id, radius, box });
+                }
+            }
+            using OwnerTree = AABBTreeIndirect::Tree<2, coord_t>;
+            OwnerTree tree;
+            tree.build_modify_input(boxes);
+            // Narrow the mask down the tree so each owner receives only local geometry.
+            // Final ownership is resolved once per region, even if it has many exposed components.
+            auto distribute = [&owners, &top_by_region](auto &&self, const OwnerTree &targets, size_t node_id, const Polygons &mask) -> void {
+                const OwnerTree::Node &node = targets.node(node_id);
+                const BoundingBox      box(node.bbox.min(), node.bbox.max());
+                const Polygons         local = ClipperUtils::clip_clipper_polygons_with_subject_bbox_keep_orientation(mask, box);
+                if (local.empty())
+                    return;
+                if (node.is_leaf())
+                    append(top_by_region[owners[node.idx].region_id], intersection_ex(local, Polygons{ box.polygon() }));
+                else {
+                    self(self, targets, OwnerTree::left_child_idx(node_id), local);
+                    self(self, targets, OwnerTree::right_child_idx(node_id), local);
+                }
+            };
+            for (const ExPolygon &component : exposed) {
+                const BoundingBox            box = get_extents(component);
+                const OwnerTree::BoundingBox query(box.min, box.max);
+                std::map<float, std::vector<AABBTreeIndirect::BoundingBoxWrapper>> by_radius;
+                AABBTreeIndirect::traverse(tree, AABBTreeIndirect::intersecting(query), [&owners, &by_radius](const OwnerTree::Node &node) {
+                    const Owner &owner = owners[node.idx];
+                    by_radius[owner.radius].emplace_back(node.idx, owner.box);
+                    return true;
+                });
+                for (auto &[radius, candidates] : by_radius) {
+                    const ExPolygons physical{ component };
+                    ExPolygons       mask = intersection_ex(opening_ex(physical, radius), physical);
+                    if (candidates.size() == 1) {
+                        append(top_by_region[owners[candidates.front().idx()].region_id], std::move(mask));
+                    } else {
+                        OwnerTree targets;
+                        targets.build_modify_input(candidates);
+                        distribute(distribute, targets, 0, to_polygons(mask));
+                    }
+                }
+            }
+            for (size_t region_id = 0; region_id < top_by_region.size(); ++ region_id)
+                if (! top_by_region[region_id].empty())
+                    top_by_region[region_id] = intersection_ex(top_by_region[region_id], to_expolygons(layer.regions()[region_id]->slices.surfaces));
+        });
+        m_print->throw_if_canceled();
+    }
+
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         // Ultra (over-support surfaces, Stage 5): per PART, i.e. per region. A part whose config
         // carries over_support_surfaces gets its own PrintRegion, so its bottoms are reclassified
@@ -3055,7 +3166,7 @@ void PrintObject::detect_surfaces_type()
         tbb::parallel_for(
             // Reserve the last vase bottom layer for the top surface if there is more than one.
             tbb::blocked_range<size_t>(0, spiral_mode && num_layers > 1 ? num_layers - 1 : num_layers),
-            [this, region_id, interface_shells, &surfaces_new, over_support_active, over_support_auto, over_support_bridgeable,
+            [this, region_id, interface_shells, &surfaces_new, &region_tops, over_support_active, over_support_auto, over_support_bridgeable,
              &over_support_enforcers, &over_support_blockers, &zero_gap_bottoms](const tbb::blocked_range<size_t>& range) {
                 // If we have soluble support material, don't bridge. The overhang will be squished against a soluble layer separating
                 // the support from the print.
@@ -3092,10 +3203,15 @@ void PrintObject::detect_surfaces_type()
                     // of current layer and upper one)
                     Surfaces top;
                     if (upper_layer) {
-                        ExPolygons upper_slices = interface_shells ?
-                            diff_ex(layerm_slices_surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
-                            diff_ex(layerm_slices_surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
-                        surfaces_append(top, opening_ex(upper_slices, offset), stTop);
+                        if (! region_tops.empty() && layerm->region().config().counterbore_hole_bridging.value != chbFilled) {
+                            if (! region_tops[idx_layer].empty())
+                                surfaces_append(top, std::move(region_tops[idx_layer][region_id]), stTop);
+                        } else {
+                            ExPolygons upper_slices = interface_shells ?
+                                diff_ex(layerm_slices_surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
+                                diff_ex(layerm_slices_surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
+                            surfaces_append(top, opening_ex(upper_slices, offset), stTop);
+                        }
                     } else {
                         // if no upper layer, all surfaces of this one are solid
                         // we clone surfaces because we're going to clear the slices collection
@@ -3322,6 +3438,13 @@ void PrintObject::detect_surfaces_type()
                         ExPolygons new_top = diff_ex(union_ex(T, grown), to_expolygons(bottom));
                         top.clear();
                         surfaces_append(top, std::move(new_top), stTop);
+                    }
+
+                    // "No top layers" paint: no top surface there, so nothing that is made for one.
+                    if (! layer->open_tops.empty() && ! top.empty()) {
+                        ExPolygons kept = layer->without_open_tops(union_ex(to_expolygons(top)), float(layerm->flow(frTopSolidInfill).scaled_width()), offset);
+                        top.clear();
+                        surfaces_append(top, std::move(kept), stTop);
                     }
 
         #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
@@ -3624,11 +3747,36 @@ void PrintObject::process_external_surfaces()
 	    BOOST_LOG_TRIVIAL(debug) << "Collecting surfaces covered with extrusions in parallel - end";
 	}
 
+    // Edge: in an object of several regions, the area of each layer that is in no region's fill area and under no wall.
+    // Taken once per layer before any region is processed. It is built from the walls and the fill areas, which
+    // make_perimeters() finished and nothing below writes, so the result does not depend on the order of the regions.
+    // Gap fill does not count: a top cut along a strip of it falls into blocks whose lines miss their corners.
+    std::vector<ExPolygons> unowned_areas(m_layers.size());
+    if (this->num_printing_regions() > 1) {
+        tbb::parallel_for(size_t(0), m_layers.size(), [this, &unowned_areas](size_t layer_idx) {
+            m_print->throw_if_canceled();
+            const Layer &layer = *m_layers[layer_idx];
+            // Only external surfaces are expanded and closed.
+            if (std::none_of(layer.regions().begin(), layer.regions().end(), [](const LayerRegion *layerm) {
+                    return std::any_of(layerm->fill_surfaces.surfaces.begin(), layerm->fill_surfaces.surfaces.end(),
+                                       [](const Surface &surface) { return surface.is_external(); });
+                }))
+                return;
+            Polygons occupied;
+            for (const LayerRegion *layerm : layer.regions()) {
+                polygons_append(occupied, to_polygons(layerm->fill_expolygons));
+                layerm->perimeters.polygons_covered_by_width(occupied, 0.f);
+            }
+            unowned_areas[layer_idx] = diff_ex(layer.lslices, union_(occupied));
+        });
+        m_print->throw_if_canceled();
+    }
+
 	for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id) {
         BOOST_LOG_TRIVIAL(debug) << "Processing external surfaces for region " << region_id << " in parallel - start";
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, m_layers.size()),
-            [this, &surfaces_covered, region_id](const tbb::blocked_range<size_t>& range) {
+            [this, &surfaces_covered, &unowned_areas, region_id](const tbb::blocked_range<size_t>& range) {
                 for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
                     m_print->throw_if_canceled();
                     // BOOST_LOG_TRIVIAL(trace) << "Processing external surface, layer" << m_layers[layer_idx]->print_z;
@@ -3636,7 +3784,8 @@ void PrintObject::process_external_surfaces()
                         // lower layer
                     	(layer_idx == 0) ? nullptr : m_layers[layer_idx - 1],
                         // lower layer polygons with density > 0%
-                    	(layer_idx == 0 || surfaces_covered.empty() || surfaces_covered[layer_idx - 1].empty()) ? nullptr : &surfaces_covered[layer_idx - 1]);
+                    	(layer_idx == 0 || surfaces_covered.empty() || surfaces_covered[layer_idx - 1].empty()) ? nullptr : &surfaces_covered[layer_idx - 1],
+                        unowned_areas[layer_idx]);
                 }
             }
         );
@@ -3655,6 +3804,8 @@ void PrintObject::discover_vertical_shells()
     {
         // Collected polygons, offsetted
         Polygons    top_surfaces;
+        // Tops of regions without top shell layers, only collected when the shells of all regions are planned as one.
+        Polygons    open_tops;
         Polygons    bottom_surfaces;
         Polygons    holes;
     };
@@ -3707,8 +3858,9 @@ void PrintObject::discover_vertical_shells()
                     for (size_t region_id = 0; region_id < num_regions; ++ region_id) {
                         LayerRegion &layerm               = *layer.m_regions[region_id];
                         float        top_bottom_expansion = float(layerm.flow(frSolidInfill).scaled_spacing()) * top_bottom_expansion_coeff;
-                        // Top surfaces.
-                        append(cache.top_surfaces, offset(layerm.slices.filter_by_type(stTop), top_bottom_expansion));
+                        // Top surfaces. A region without top shell layers has an open top: the regions below it build no shell for it.
+                        append(layerm.region().config().top_shell_layers.value > 0 ? cache.top_surfaces : cache.open_tops,
+                               offset(layerm.slices.filter_by_type(stTop), top_bottom_expansion));
 //                        append(cache.top_surfaces, offset(layerm.fill_surfaces.filter_by_type(stTop), top_bottom_expansion));
                         // Bottom surfaces.
                         append(cache.bottom_surfaces, offset(layerm.slices.filter_by_types(surfaces_bottom), top_bottom_expansion));
@@ -3871,12 +4023,16 @@ void PrintObject::discover_vertical_shells()
                         int i = int(idx_layer) + 1;
                         int itop = int(idx_layer) + n_top_layers;
                         bool at_least_one_top_projected = false;
+                        Polygons open_tops;
 	                    for (; i < int(cache_top_botom_regions.size()) &&
 	                         (i < itop || m_layers[i]->print_z - print_z < region_config.top_shell_thickness - EPSILON);
 	                        ++ i) {
                             at_least_one_top_projected = true;
 	                        const DiscoverVerticalShellsCacheEntry &cache = cache_top_botom_regions[i];
-                            combine_holes(cache.holes);
+                            // What ends below this layer in an open top is not missing here: it needs no shell.
+                            polygons_append(open_tops, to_polygons(m_layers[i - 1]->open_tops_made));
+                            polygons_append(open_tops, cache_top_botom_regions[i - 1].open_tops);
+                            combine_holes(open_tops.empty() ? cache.holes : union_(cache.holes, open_tops));
                             combine_shells(cache.top_surfaces);
 	                    }
                         if (!at_least_one_top_projected && i < int(cache_top_botom_regions.size())) {

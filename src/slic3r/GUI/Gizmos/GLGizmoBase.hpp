@@ -251,6 +251,8 @@ public:
     /// </summary>
     /// <returns>Text to be visible in mouse tooltip</returns>
     virtual std::string get_tooltip() const { return ""; }
+    // Shown over the tool's toolbar button.
+    virtual std::string get_toolbar_tooltip() const { return get_name(); }
 
     int get_count() { return ++count; }
     std::string get_gizmo_name() { return on_get_name(); }

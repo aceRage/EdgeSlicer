@@ -1396,6 +1396,119 @@ TEST_CASE("Airbrush P1: painted top islands too small to print never punch holes
 }
 
 // =============================================================================================
+// Slivers between painted colours on a top surface (Edge PR #1471, commit ed59777c93)
+// =============================================================================================
+
+namespace {
+
+// Extruder2 on the top of a 30 x 30 slab where painted() says so, 2 mm away from its edge. The outlines leave
+// thin slivers between the two colours' fills that belong to no region's fill area; only the closing of a
+// neighbouring top surface covers them.
+template<typename Painted> void paint_slab_top(ModelVolume &vol, const Painted &painted)
+{
+    const indexed_triangle_set &its   = vol.mesh().its;
+    const int                   depth = 3;   // 1 mm grid -> 0.125 mm leaves
+    const size_t                per   = size_t(1) << (2 * depth);
+    std::vector<int>            states(its.indices.size() * per, 0);
+    std::vector<ImageFillLeaf>  leaves;
+    const Vec3f                 o = bounding_box(its).min.cast<float>();
+    for (size_t t = 0; t < its.indices.size(); ++t) {
+        if (its_face_normal(its, int(t)).z() < 0.9f)
+            continue;
+        leaves.clear();
+        image_fill_subdivide(its.vertices[its.indices[t][0]], its.vertices[its.indices[t][1]], its.vertices[its.indices[t][2]], depth, leaves);
+        for (size_t l = 0; l < per; ++l) {
+            const Vec3f  c = leaves[l].centroid() - o;
+            const double x = c.x(), y = c.y();
+            if (x > 2. && y > 2. && x < 28. && y < 28. && painted(x, y))
+                states[t * per + l] = 2;
+        }
+    }
+    vol.mmu_segmentation_facets.set_data(image_fill_encode(its.indices.size(), depth, states));
+}
+
+bool painted_blobs(double x, double y, double scale, double phase)
+{
+    return std::sin(1.3 * scale * x + phase) * std::cos(1.1 * scale * y) + 0.5 * std::sin(scale * (0.7 * x + 1.9 * y)) > 0.1;
+}
+
+// Area (mm2) of the gaps between the fills of a layer, narrow enough for the closing in
+// LayerRegion::process_external_surfaces() to bridge, that neither a fill nor a wall covers. Gap fill does
+// not count as cover: a top that stops at a strip of it falls into blocks whose lines miss their corners.
+double narrow_gaps_between_fills(const Layer &layer)
+{
+    Polygons fills, walls;
+    float    closing_radius = 0.f;
+    for (const LayerRegion *region : layer.regions()) {
+        polygons_append(fills, to_polygons(region->fill_surfaces.surfaces));
+        region->perimeters.polygons_covered_by_width(walls, 0.f);
+        closing_radius = std::max(closing_radius, 0.55f * 0.65f * 1.05f * float(region->flow(frSolidInfill).scaled_spacing()));
+    }
+    append(walls, fills);
+    double area = 0.;
+    for (const ExPolygon &gap : opening_ex(diff_ex(closing_ex(union_ex(fills), closing_radius), union_(walls)), float(scale_(0.005))))
+        area += gap.area() * SCALING_FACTOR * SCALING_FACTOR;
+    return area;
+}
+
+} // namespace
+
+TEST_CASE("Painted colours on a top surface leave no unfilled slivers between them", "[Airbrush][MMSegmentation][edge1471]")
+{
+    const std::string scene = GENERATE(as<std::string>{}, "small blobs", "large blobs", "stripes");
+    const bool arachne = GENERATE(false, true);
+    Model        model;
+    ModelObject *obj = model.add_object();
+    obj->name        = "blob_slab";
+    ModelVolume *vol = obj->add_volume(TriangleMesh(grid_box(30, 30, 3, 1)));
+    obj->add_instance();
+    obj->ensure_on_bed();
+    paint_slab_top(*vol, [&scene](double x, double y) {
+        return scene == "stripes" ? std::fmod(x + 0.6 * y, 4.) < 2. :
+               scene == "small blobs" ? painted_blobs(x, y, 1., 0.) : painted_blobs(x, y, 0.7, 0.4);
+    });
+    DynamicPrintConfig config = speck_config(arachne ? PerimeterGeneratorType::Arachne : PerimeterGeneratorType::Classic);
+    config.set_deserialize_strict({ { "layer_height", 0.12 }, { "wall_loops", 3 }, { "top_shell_layers", 5 }, { "top_shell_thickness", 1. },
+                                    { "only_one_wall_top", true }, { "paint_depth_mode", "walls" }, { "sparse_infill_density", "15%" },
+                                    { "enable_prime_tower", false } });
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.objects().size() == 1);
+
+    double total = 0., worst = 0.;
+    size_t worst_layer = 0, painted_layers = 0, tops = 0, specks = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        size_t used = 0;
+        for (const LayerRegion *region : layer->regions())
+            used += !region->slices.surfaces.empty();
+        for (const LayerRegion *region : layer->regions())
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                if (surface.surface_type == stTop) {
+                    ++tops;
+                    specks += surface.expolygon.area() * SCALING_FACTOR * SCALING_FACTOR < 0.01;
+                }
+        painted_layers += used > 1;
+        const double area = narrow_gaps_between_fills(*layer);
+        total += area;
+        if (area > worst) {
+            worst       = area;
+            worst_layer = layer->id();
+        }
+    }
+    // Slivers are only possible where two colours share a layer.
+    CHECK(painted_layers > 0);
+    INFO((arachne ? "Arachne" : "classic") << " walls, " << scene << ": " << total << " mm2 of narrow gaps, worst layer " << worst_layer << " with " << worst);
+    // Up to 0.02 mm2 with the slivers covered, 0.12 - 0.38 mm2 with the closing clipped to each region's own fill area.
+    CHECK(total < 0.05);
+    // Covering them must not cut specks along the walls. The smallest real piece of a top is 0.07 mm2.
+    INFO(tops << " top surfaces, " << specks << " below 0.01 mm2");
+    REQUIRE(tops > 0);
+    CHECK(specks == 0);
+}
+
+// =============================================================================================
 // The owner's hand-test project (hidden: it writes a file and needs the shipped profiles)
 //   set AIRBRUSH_P1_OUT=C:\Dev\EdgeSlicerTest\airbrush1\airbrush_p1_test.3mf
 //   libslic3r_tests "[AirbrushP1Card]"
