@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:12-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -7605,6 +7605,9 @@ msgstr "ペイントしたファジー壁面を削除"
 
 msgid "Remove painted insets"
 msgstr "ペイントした沈め込みを削除"
+
+msgid "Remove No top layers paint"
+msgstr "トップ面なしのペイントを削除"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "カットの一部であるオブジェクトからコネクターを削除"
@@ -15570,6 +15573,9 @@ msgstr "ファジー壁面のペイント"
 msgid "Painted insets"
 msgstr "ペイントした沈め込み"
 
+msgid "No top layers"
+msgstr "トップ面なし"
+
 msgid "Color Pattern"
 msgstr "カラーパターン"
 
@@ -17577,6 +17583,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "沈め込みを適用"
+
+msgid "No top layers paint is not part of this file."
+msgstr "トップ面なしのペイントはこのファイルに含まれません。"
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Bambu Studio用のプロジェクトをエクスポートできませんでした。"
@@ -46175,6 +46184,52 @@ msgstr ""
 "フィラメント割り当てを手動にしてから（フィラメントのメニューの「造形先: 左ま"
 "たは右」でノズルを選択）、もう一度スライスしてください。"
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "スパイラル: トップ面なしのペイントは使用されません。"
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "未適用 %1% か所 (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "水平な上面ではない %1% か所"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "くぼみの中 %1% か所"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "ソリッドで造形 %1% か所 (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "小さすぎる %1% か所"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "ほかのソリッド層の中 %1% か所"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "トップ面なし: %1%。"
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"トップ面のない部分にサポートが立っています (%1% か所)。そこでサポートをブロッ"
+"クしないと、土台が粗くなります。"
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -46251,6 +46306,9 @@ msgstr "継ぎ目"
 
 msgid "fuzzy skin"
 msgstr "ファジー壁面"
+
+msgid "no top layers"
+msgstr "トップ面なし"
 
 msgid "There is no painted inset to apply."
 msgstr "適用できるペイントした沈め込みがありません。"
@@ -56915,6 +56973,44 @@ msgstr "沈め込みを終了"
 
 msgid "Inset editing"
 msgstr "沈め込みの編集"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"トップ面なし: あとで覆われる上面をペイントします。その面はトップ面を作らず、"
+"インフィルのまま開いた状態で造形されます。"
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "開いた状態で造形されるのは水平な上面だけです。"
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "斜面、側面、下面のペイントは無視されます。"
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"斜面、側面、下面のペイントは無視されます。\n"
+"幅が約6 mmまでの小さな部分は、周囲のソリッドインフィルが入り込むため、ソリッ"
+"ドのまま造形されます。"
+
+msgid "Erase No top layers paint"
+msgstr "トップ面なしのペイントを消去"
+
+msgid "Paint No top layers"
+msgstr "トップ面なしをペイント"
+
+msgid "Entering No top layers"
+msgstr "トップ面なしを開始"
+
+msgid "Leaving No top layers"
+msgstr "トップ面なしを終了"
+
+msgid "No top layers editing"
+msgstr "トップ面なしの編集"
 
 msgid "Entering Measure gizmo"
 msgstr "計測ギズモを開始"

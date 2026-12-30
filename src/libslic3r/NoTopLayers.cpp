@@ -12,8 +12,10 @@
 #include "Layer.hpp"
 #include "Model.hpp"
 #include "PaintedInset.hpp"
+#include "PaintedInsetSweep.hpp"
 #include "Print.hpp"
 #include "Surface.hpp"
+#include "TriangleSelector.hpp"
 #include "format.hpp"
 
 namespace Slic3r {
@@ -59,6 +61,25 @@ std::string NoTopLayersSummary::notice() const
         out += (out.empty() ? "" : " ") +
                Slic3r::format(_u8L("Supports stand on areas without top layers (%1%). Block supports there or expect a rough base."), support);
     return out;
+}
+
+bool NoTopLayers::painted_off_level(const TriangleSelector &selector, const indexed_triangle_set &its, const Transform3d &trafo)
+{
+    std::vector<int>             source;
+    const indexed_triangle_set   painted = selector.get_facets_strict(EnforcerBlockerType::OPEN_TOP, &source);
+    PaintedInset::PaintedSurface surface(its, trafo);
+    double                       mm2 = 0.;
+    for (size_t t = 0; t < painted.indices.size(); ++t) {
+        if (surface.face(source[t]).facing == PaintedInset::Facing::Level)
+            continue;
+        Vec3d v[3];
+        for (int k = 0; k < 3; ++k)
+            v[k] = trafo * painted.vertices[size_t(painted.indices[t][k])].cast<double>();
+        mm2 += 0.5 * (v[1] - v[0]).cross(v[2] - v[0]).norm();
+        if (mm2 > 1.)
+            return true;
+    }
+    return false;
 }
 
 namespace {

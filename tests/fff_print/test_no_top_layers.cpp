@@ -724,6 +724,56 @@ TEST_CASE("No top layers: paint that is not on a level top", "[NoTopLayers]")
     }
 }
 
+TEST_CASE("No top layers: the tool sees paint that does nothing", "[NoTopLayers]")
+{
+    // The block of 30 x 20 x 6 mm, as the tool holds its paint.
+    const TriangleMesh mesh = nt_block();
+    const auto off_level = [&mesh](const NtFace &where, const Transform3d &trafo = Transform3d::Identity()) {
+        TriangleSelector selector(mesh);
+        const indexed_triangle_set &its = mesh.its;
+        for (int f = 0; f < int(its.indices.size()); ++f) {
+            const Vec3d a = its.vertices[its.indices[f](0)].cast<double>(), b = its.vertices[its.indices[f](1)].cast<double>(),
+                        c = its.vertices[its.indices[f](2)].cast<double>();
+            if (where((a + b + c) / 3., (b - a).cross(c - a).normalized()))
+                selector.set_facet(f, EnforcerBlockerType::OPEN_TOP);
+        }
+        return NoTopLayers::painted_off_level(selector, its, trafo);
+    };
+    const auto turned = [](double degrees) { return Transform3d(Eigen::AngleAxisd(degrees * PI / 180., Vec3d::UnitX())); };
+    const NtFace nothing = [](const Vec3d &, const Vec3d &) { return false; };
+    const NtFace top     = nt_level(6.);
+    const NtFace side    = [](const Vec3d &, const Vec3d &n) { return n.x() > 0.99; };
+    const NtFace bottom  = [](const Vec3d &, const Vec3d &n) { return n.z() < -0.99; };
+
+    CHECK_FALSE(off_level(nothing));
+    CHECK_FALSE(off_level(top));
+    CHECK(off_level(side));
+    CHECK(off_level(bottom));
+    CHECK(off_level([&](const Vec3d &c, const Vec3d &n) { return top(c, n) || side(c, n); }));
+    // How the part stands on the plate decides, not how it was drawn.
+    CHECK(off_level(top, turned(10.)));
+    CHECK(off_level(top, turned(180.)));
+    CHECK_FALSE(off_level(bottom, turned(180.)));
+    CHECK_FALSE(off_level(top, turned(0.1)));
+    // A mirrored part has its triangles the other way round.
+    CHECK_FALSE(off_level(top, Transform3d(Eigen::Scaling(-1., 1., 1.))));
+
+    // What a stroke spills over an edge.
+    TriangleSelector spill(mesh, 0.1f);
+    const auto paint_side = [&spill](double size) {
+        spill.resample([size](const Vec3f &p) {
+            TriangleSelector::SampledState s;
+            s.leaf_area = 0.05f;
+            s.state     = EnforcerBlockerType(std::abs(p.x() - 30.f) < 1e-3f && p.z() > 6. - size && p.y() < size ? 1 : 0);
+            return s;
+        }, 0.1f);
+    };
+    paint_side(0.5);
+    CHECK_FALSE(NoTopLayers::painted_off_level(spill, mesh.its, Transform3d::Identity()));
+    paint_side(2.);
+    CHECK(NoTopLayers::painted_off_level(spill, mesh.its, Transform3d::Identity()));
+}
+
 TEST_CASE("No top layers: a face right on a slicing plane, a raft and changed outlines", "[NoTopLayers]")
 {
     SECTION("height")

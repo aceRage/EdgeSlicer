@@ -60,6 +60,7 @@ struct UIColors
     std::array<ColorRGBA, 2> measure_pair; // 1st and 2nd selection of measure and assembly
     std::array<ColorRGBA, 2> cut_pair;     // upper and lower part of cut
     std::array<ColorRGBA, 4> inset_slots;  // the depths of the Inset tool; each clearly lighter or darker than the others, also in the shades below
+    ColorRGBA                open_top;     // the No top layers tool, unlike the brushes and all the depths above
     libvgcode::Palette       ranges;       // color scales of the sliced preview
 };
 

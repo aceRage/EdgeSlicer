@@ -27913,6 +27913,16 @@ static void warn_painted_insets_left_out(Plater &plater, const std::set<const Mo
         });
 }
 
+// "No top layers" paint is EdgeSlicer's own as well. Bambu Studio prints those faces with a normal top.
+static void warn_open_tops_left_out(NotificationManager *notifications, const Model &model)
+{
+    if (!model.is_open_top_painted())
+        return;
+    // Not a plater warning: one the user closed would never show again.
+    notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                     _u8L("No top layers paint is not part of this file."));
+}
+
 static std::set<const ModelObject *> all_objects(const Model &model) { return { model.objects.begin(), model.objects.end() }; }
 
 void Plater::export_bambu_3mf()
@@ -27936,6 +27946,7 @@ void Plater::export_bambu_3mf()
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
     warn_painted_insets_left_out(*this, all_objects(p->model));
+    warn_open_tops_left_out(p->notification_manager.get(), p->model);
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -28112,6 +28123,7 @@ void Plater::export_and_open_in_bambu_studio()
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
     warn_painted_insets_left_out(*this, all_objects(p->model));
+    warn_open_tops_left_out(p->notification_manager.get(), p->model);
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.

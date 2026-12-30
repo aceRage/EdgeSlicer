@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:12-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -7731,6 +7731,9 @@ msgstr "Boyalı pütürlü yüzeyi çıkarın"
 
 msgid "Remove painted insets"
 msgstr "Boyanmış gömmeleri kaldır"
+
+msgid "Remove No top layers paint"
+msgstr "Üst katmansız boyamasını kaldır"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Kesilen parçanın parçası olan nesneden bağlayıcıyı sil"
@@ -15831,6 +15834,9 @@ msgstr "Pütürlü yüzey boyama"
 msgid "Painted insets"
 msgstr "Boyanmış gömmeler"
 
+msgid "No top layers"
+msgstr "Üst katmansız"
+
 msgid "Color Pattern"
 msgstr "Renk Deseni"
 
@@ -17866,6 +17872,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Gömmeyi uygula"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Üst katmansız boyaması bu dosyada yer almaz."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Proje Bambu Studio için dışa aktarılamadı."
@@ -47357,6 +47366,52 @@ msgstr ""
 "Filament eşlemesini elle yapılacak şekilde ayarlayın: filamentin menüsünden "
 "(Şurada yazdır: Sol veya Sağ) nozulu seçin, ardından yeniden dilimleyin."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Spiral vazo: Üst katmansız boyaması kullanılmaz."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% uygulanmadı (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% yatay üst yüzde değil"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% bir cebin içinde"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% katı yazdırıldı (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% çok küçük"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% diğer katı katmanlarda"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Üst katmansız: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Destekler üst katmanı olmayan alanların üzerinde duruyor (%1%). Orada "
+"destekleri engelleyin ya da pürüzlü bir taban bekleyin."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47432,6 +47487,9 @@ msgstr "dikiş"
 
 msgid "fuzzy skin"
 msgstr "pütürlü yüzey"
+
+msgid "no top layers"
+msgstr "üst katmansız"
 
 msgid "There is no painted inset to apply."
 msgstr "Uygulanacak boyanmış gömme yok."
@@ -58172,6 +58230,44 @@ msgstr "Gömme aracından çıkılıyor"
 
 msgid "Inset editing"
 msgstr "Gömme düzenleme"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Üst katmansız: üzeri kapanacak bir üst yüzü boyayın. Üst yüzey olmadan, "
+"dolgu olarak açık yazdırılır."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Yalnızca yatay üst yüzler açık yazdırılır."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Eğimlerdeki, yanlardaki ve alt yüzlerdeki boyama yok sayılır."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Eğimlerdeki, yanlardaki ve alt yüzlerdeki boyama yok sayılır.\n"
+"Yaklaşık 6 mm genişliğe kadar olan noktalar yine de katı yazdırılır, çünkü "
+"çevredeki katı dolgu içlerine uzanır."
+
+msgid "Erase No top layers paint"
+msgstr "Üst katmansız boyamasını sil"
+
+msgid "Paint No top layers"
+msgstr "Üst katmansız boya"
+
+msgid "Entering No top layers"
+msgstr "Üst katmansız aracına giriliyor"
+
+msgid "Leaving No top layers"
+msgstr "Üst katmansız aracından çıkılıyor"
+
+msgid "No top layers editing"
+msgstr "Üst katmansız düzenleme"
 
 msgid "Entering Measure gizmo"
 msgstr "Ölçüm aracına giriliyor"
