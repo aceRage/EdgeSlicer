@@ -37,14 +37,13 @@ constexpr const char *U1_MODEL = "Snapmaker U1";
 // Built once: it is read-only for every case below.
 struct SnapmakerTree
 {
-    std::string                  saved_data_dir;
     fs::path                     scratch;
     std::unique_ptr<PresetBundle> library;
     std::unique_ptr<PresetBundle> bundle;
 
     SnapmakerTree()
     {
-        saved_data_dir = data_dir();
+        const std::string saved_data_dir = data_dir();
         // Keep anything the loader writes (preset caches) out of the user's data directory.
         scratch = edge_test::snorca_tests_dir() / fs::unique_path("u1_profiles_%%%%%%%%");
         fs::create_directories(scratch);
@@ -56,10 +55,16 @@ struct SnapmakerTree
         bundle = std::make_unique<PresetBundle>();
         bundle->load_vendor_configs_from_json(profiles, PresetBundle::SM_BUNDLE, PresetBundle::LoadSystem,
                                               ForwardCompatibilitySubstitutionRule::EnableSilent, library.get());
+        // Put the data directory back now, not in the destructor: this object lives until the process exits.
+        // Until then every later test would run in the scratch folder and could save it as its own "previous"
+        // one, and at exit the run's folder is gone, so set_data_dir() throws out of a destructor.
+        try {
+            set_data_dir(saved_data_dir);
+        } catch (const std::exception &) {
+        }
     }
     ~SnapmakerTree()
     {
-        set_data_dir(saved_data_dir);
         boost::system::error_code ec;
         fs::remove_all(scratch, ec);
     }
