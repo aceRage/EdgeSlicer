@@ -2340,8 +2340,12 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             if (have_start) {
                 gcodegen.set_last_pos(route_start);
                 gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+                // With the wait at the tower the new tool is still cold on this route. On its first use nothing has
+                // retracted it yet, so the travel would.
+                gcodegen.writer().hold_retraction(WipeTower2::wait_for_temp_enabled(gcodegen.config()));
                 std::string travel = travel_to_tower_gap(gcodegen, route_start, start_wipe_pos, gap_entry_pos);
                 travel += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
+                gcodegen.writer().hold_retraction(false);
                 travel += tower_acceleration();
                 check_add_eol(travel);
                 toolchange_gcode_str += travel;

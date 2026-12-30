@@ -22,6 +22,7 @@ struct ToolWalkExtrusion
     double      z       = 0.; // the nozzle's Z
     double      x       = 0.;
     double      y       = 0.;
+    double      e       = 0.;    // less than 0: a retraction
     bool        travels = false; // false: an unretraction or a purge in place
     bool        priming = false; // between "; CP PRIMING START" and "; CP PRIMING END"
     // The temperature the tool is known to have reached: that of its last M109, or less after an M104 below it. -1: no
@@ -95,8 +96,8 @@ inline std::vector<ToolWalkExtrusion> walk_tools(const std::string &gcode, size_
             const bool has_x = tool_walk_word(command, 'X', now.x);
             const bool has_y = tool_walk_word(command, 'Y', now.y);
             tool_walk_word(command, 'Z', now.z);
-            double e = 0.;
-            if (tool_walk_word(command, 'E', e) && e > 0.) {
+            now.e = 0.;
+            if (tool_walk_word(command, 'E', now.e) && now.e != 0.) {
                 const auto it = reached.find(now.tool);
                 now.reached   = it == reached.end() ? -1 : it->second;
                 now.travels   = has_x || has_y;
@@ -116,7 +117,7 @@ inline std::string wrong_tool_report(const std::vector<ToolWalkExtrusion> &walk,
     for (const ToolWalkExtrusion &e : walk) {
         const int want = expected(e);
         // An unretraction still carries the role of what was printed before the tool change.
-        if (want < 0 || want == e.tool || ! e.travels)
+        if (want < 0 || want == e.tool || ! e.travels || e.e < 0.)
             continue;
         const std::string what = e.role + " with T" + std::to_string(e.tool) + " instead of T" + std::to_string(want);
         if (what != last)
@@ -126,8 +127,9 @@ inline std::string wrong_tool_report(const std::vector<ToolWalkExtrusion> &walk,
     return report.str();
 }
 
-// The extrusions of a tool that has not been waited for at needed(extrusion) degrees. Allowed: the first tool of the file
-// while no line has named its temperature, because some start G-codes heat it in a macro (PRINT_START TOOL_TEMP=...).
+// The extrusions and retractions of a tool that has not been waited for at needed(extrusion) degrees. Allowed: the first
+// tool of the file while no line has named its temperature, because some start G-codes heat it in a macro (PRINT_START
+// TOOL_TEMP=...).
 inline std::string cold_tool_report(const std::vector<ToolWalkExtrusion> &walk, const std::function<int(const ToolWalkExtrusion &)> &needed)
 {
     std::ostringstream report;

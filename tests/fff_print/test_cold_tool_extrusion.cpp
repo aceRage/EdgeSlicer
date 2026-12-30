@@ -116,7 +116,11 @@ std::string slice_three_cubes(const DynamicPrintConfig &cfg)
     return Test::gcode(print);
 }
 
-int needed_temperature(const Test::ToolWalkExtrusion &e) { return e.priming ? FIRST_LAYER_TEMPERATURE : PRINT_TEMPERATURE; }
+// A tool may pre-cool before the retraction of its change, but not below Klipper's default min_extrude_temp.
+int needed_temperature(const Test::ToolWalkExtrusion &e)
+{
+    return e.e < 0. ? 170 : e.priming ? FIRST_LAYER_TEMPERATURE : PRINT_TEMPERATURE;
+}
 
 bool primes(const std::vector<Test::ToolWalkExtrusion> &walk)
 {
@@ -185,6 +189,21 @@ TEST_CASE("Ooze prevention heats a parked tool before it prints, whatever the te
                         CHECK(most_waits_in_a_row(gcode) == 1);
                 }
             }
+}
+
+TEST_CASE("A tool that is waited for at the prime tower does not retract on its way there", "[OozePrevention][WaitForTemp][ToolWalk]")
+{
+    // The Creator 5 changes tools where the head is and goes in through the gap in the tower's wall. That travel retracted
+    // the new tool on its first use, before the wait beside the tower.
+    const Machine &m = MACHINES[1];
+    DynamicPrintConfig cfg = machine_config(m);
+    REQUIRE(cfg.opt_bool("wipe_tower_wall_gap"));
+    cfg.set_deserialize_strict({ { "wait_for_temp_on_wipe_tower", "1" } });
+    const std::string                          gcode = slice_three_cubes(cfg);
+    const std::vector<Test::ToolWalkExtrusion> walk  = Test::walk_tools(gcode, 3);
+    REQUIRE(gcode.find("_WAIT_FOR_TEMP_ON_WIPE_TOWER") != std::string::npos);
+    REQUIRE(count_tools(walk) == 3);
+    CHECK(Test::cold_tool_report(walk, needed_temperature) == "");
 }
 
 TEST_CASE("Priming waits for each tool when the printer's change G-code does not", "[OozePrevention][ToolWalk]")
