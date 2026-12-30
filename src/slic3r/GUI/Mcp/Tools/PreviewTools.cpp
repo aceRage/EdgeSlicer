@@ -158,15 +158,21 @@ SlicedCopy sliced_copy(const Print& print, const ModelObject& object, const Mode
 // The Print of a plate whose layers can be read, or a refusal. UI thread.
 const Print& sliced_print(Plater& plater, int index)
 {
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: app_wait, then call again");
     if (plater.is_slicing_any())
-        fail("slicing", "A slice is running, or the app is about to check the plate after a change: app_wait, then call again");
+        fail("slicing", "The app is about to check the plate after a change: call again in a second");
     PartPlate* plate = plater.get_partplate_list().get_plate(index);
     if (!plate->is_slice_result_valid()) {
         const GCodeProcessorResult* old = plate->get_slice_result();
         if (old != nullptr && (!old->moves.empty() || old->moves_released))
             fail("outdated", "Plate " + std::to_string(index) + " changed since it was sliced: call plate_slice again");
-        fail("not_sliced", "Plate " + std::to_string(index) + " is not sliced: call plate_slice first");
+        fail("not_sliced", "Plate " + std::to_string(index) + " is not sliced, or changed since: call plate_slice first");
     }
+    // The app checks only the current plate after a change: another one still counts as sliced, with its old shape.
+    const Ops::PlateProblems& noted = plate->problems();
+    if (index != plater.get_partplate_list().get_curr_plate_index() && noted.checked() && noted.revision() != plater.content_revision())
+        fail("outdated", "The project changed since plate " + std::to_string(index) + " was last checked, so its slice may be old: plate_select it, then call again");
     const Print* print  = plate->fff_print();
     bool         layers = false;
     if (print != nullptr && !print->slice_data_released() && print->is_step_done(psGCodeExport))
@@ -174,8 +180,8 @@ const Print& sliced_print(Plater& plater, int index)
             layers = layers || object->layer_count() != 0;
     if (!layers)
         fail("layers_unavailable", "The app has the G-code of plate " + std::to_string(index) +
-                                       " but not its layers (the project was opened with it, Low RAM mode freed them, or the app set the plate up anew "
-                                       "after the slice): get_gcode_text reads the G-code");
+                                       " but not its layers: Low RAM mode freed them, the project was opened with it, or something changed "
+                                       "after the slice (plate_slice makes new ones then). get_gcode_text reads the G-code");
     return *print;
 }
 
@@ -409,8 +415,8 @@ void register_preview_tools(CommandCatalog& catalog)
         "where the walls run and outside), `object_above` / `object_below` (whether the next layer and the one before cover it; null on the first layer), and "
         "`nearest_line`: role, distance to its middle, width, height, and `covers` when the place lies within it.\n"
         "The outline is the sliced shape after XY compensation, but on the first layers before elephant foot compensation. Lines are as planned: the "
-        "G-code still cuts the seam gap and joins points, so lengths differ a little. Refused: slicing, not_sliced, outdated (changed since the "
-        "slice), layers_unavailable (only the G-code is there), gcode_viewer, no_such_plate, no_such_object, no_such_instance, not_on_plate, no_such_layer.",
+        "G-code still cuts the seam gap and joins points, so lengths differ a little. Refused: slicing, not_sliced (or changed since), outdated (the "
+        "project changed since that plate was last checked), layers_unavailable (only the G-code is there), gcode_viewer, no_such_plate, no_such_object, no_such_instance, not_on_plate, no_such_layer.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}},
                        {"instance", {{"type", "integer"}, {"minimum", 0}, {"description", "Which copy of it, from 0 (default 0)."}}},
                        {"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list; default the current plate."}}},
