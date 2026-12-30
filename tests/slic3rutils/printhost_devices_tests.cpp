@@ -2770,6 +2770,53 @@ TEST_CASE("CrealityPrint: K3 blocks only on what the printer reported", "[Creali
     CHECK(k3_send_problems(k2, {k3_filament(0, 0.8, -1)}).empty());
 }
 
+TEST_CASE("CrealityPrint: K3 answers that are partly there", "[CrealityPrint]")
+{
+    using namespace Slic3r::CrealityPrintModel;
+    using namespace Slic3r::PrintHostDevices;
+
+    SECTION("only a K3 takes the CFS name from materialBoxName") {
+        const CfsParseResult k3 = parse_cfs_response(K3_CFS, true);
+        REQUIRE(k3.ok);
+        REQUIRE_FALSE(k3.slots.empty());
+        CHECK(k3.slots[0].variant == "CFS Nano");
+        const CfsParseResult other = parse_cfs_response(K3_CFS);
+        REQUIRE(other.ok);
+        REQUIRE_FALSE(other.slots.empty());
+        CHECK(other.slots[0].variant == "CFS");
+    }
+    SECTION("an inactive spool holder keeps its place") {
+        const CfsParseResult r = parse_k3_holder_response(R"({ "boxsInfo": { "materialBoxs": [
+            { "id": 1, "state": 0, "type": 1, "materials": [] },
+            { "id": 2, "state": 1, "type": 1, "materials": [
+                { "id": 1, "state": 1, "vendor": "Creality", "type": "PETG", "name": "PETG", "color": "#00FF00" } ]}
+        ]}})");
+        REQUIRE(r.ok);
+        REQUIRE(r.slots.size() == 4);
+        CHECK_FALSE(r.slots[0].loaded);
+        CHECK(r.slots[1].loaded);
+        CHECK(r.slots[1].filament_type == "PETG");
+    }
+    SECTION("no active spool holder is not a holder printer") {
+        const CfsParseResult r = parse_k3_holder_response(R"({ "boxsInfo": { "materialBoxs": [
+            { "id": 1, "state": 0, "type": 1, "materials": [] },
+            { "id": 2, "state": 0, "type": 1, "materials": [] }
+        ]}})");
+        CHECK_FALSE(r.ok);
+        CHECK(r.slots.empty());
+    }
+    SECTION("fewer than four nozzles listed: a missing size is asked about, not refused") {
+        const Status st = status_from_k3(K3_CFS, "", R"({ "nozzleList": { "nozzles": [
+            { "id": 1, "diameter": 0.4 }, { "id": 2, "diameter": 0.4 } ]} })", K3_ROUTES);
+        REQUIRE(st.cfs);
+        REQUIRE(k3_nozzle_sizes_known(st));
+        const auto problems = k3_send_problems(st, {k3_filament(0, 0.8, 0)});
+        REQUIRE(problems.size() == 1);
+        CHECK(problems[0].kind == K3SendProblem::Kind::NoSuchNozzle);
+        CHECK_FALSE(problems[0].blocks);
+    }
+}
+
 TEST_CASE("CrealityPrint: K3 auto-match keeps to slots of the sliced nozzle size", "[CrealityPrint]")
 {
     using namespace Slic3r::PrintHostDevices;
