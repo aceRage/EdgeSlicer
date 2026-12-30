@@ -325,7 +325,8 @@ json layer_shape_json(const LayerGeometry& layer, const LayerShapeQuery& query)
                 sum.length += unscale<double>(piece->length());
                 sum.narrow = std::min(sum.narrow, double(piece->width));
                 sum.wide   = std::max(sum.wide, double(piece->width));
-                sum.box.merge(get_extents(piece->polyline));
+                for (const Point& point : piece->polyline.points) // the box of a line along an axis has no area: get_extents() drops it
+                    sum.box.merge(point);
                 if (query.points)
                     for (const Point& point : piece->polyline.points)
                         if (points.empty() || points.back() != point) // a piece starts where the last one ended

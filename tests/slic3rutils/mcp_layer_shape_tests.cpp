@@ -179,6 +179,23 @@ TEST_CASE("get_layer_shape: a line is what the nozzle draws in one role", "[Mcp]
     CHECK(out["point_count"] == 4);
 }
 
+TEST_CASE("get_layer_shape: a line along an axis counts in the box", "[Mcp][McpLayerShape]")
+{
+    const ExPolygons    outline = ring_and_island();
+    const ExtrusionPath gap     = path(erGapFill, {mm(3, 1), mm(3, 2)});
+    const ExtrusionPath low     = path(erSolidInfill, {mm(1, 1), mm(8, 1)});
+    const ExtrusionPath high    = path(erSolidInfill, {mm(2, 6), mm(9, 6)});
+    LayerGeometry       layer;
+    layer.outline = &outline;
+    layer.lines   = {{erGapFill, {&gap}}, {erSolidInfill, {&low}}, {erSolidInfill, {&high}}};
+    LayerShapeQuery query;
+    query.lines = true;
+
+    const json lines = layer_shape_json(layer, query)["lines"];
+    check_box(lines["Gap infill"]["box"], 3, 1, 3, 2);
+    check_box(lines["Internal solid infill"]["box"], 1, 1, 9, 6);
+}
+
 TEST_CASE("get_layer_shape: what is at a place", "[Mcp][McpLayerShape]")
 {
     const ExPolygons outline = ring_and_island();

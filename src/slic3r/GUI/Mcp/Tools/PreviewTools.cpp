@@ -174,7 +174,8 @@ const Print& sliced_print(Plater& plater, int index)
             layers = layers || object->layer_count() != 0;
     if (!layers)
         fail("layers_unavailable", "The app has the G-code of plate " + std::to_string(index) +
-                                       " but not its layers: the project was opened with it, or Low RAM mode freed them. get_gcode_text reads the G-code");
+                                       " but not its layers (the project was opened with it, Low RAM mode freed them, or the app set the plate up anew "
+                                       "after the slice): get_gcode_text reads the G-code");
     return *print;
 }
 
