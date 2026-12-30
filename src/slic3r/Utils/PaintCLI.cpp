@@ -123,6 +123,14 @@ const std::vector<std::pair<EnforcerBlockerType, std::string>> &inset_states()
     return s;
 }
 
+const std::vector<std::pair<EnforcerBlockerType, std::string>> &open_top_states()
+{
+    static const std::vector<std::pair<EnforcerBlockerType, std::string>> s = {
+        {EnforcerBlockerType::OPEN_TOP, "OPEN_TOP"},
+    };
+    return s;
+}
+
 const std::vector<std::pair<EnforcerBlockerType, std::string>> &mmu_states()
 {
     static std::vector<std::pair<EnforcerBlockerType, std::string>> s = [] {
@@ -185,6 +193,7 @@ void inspect_to_json(const std::vector<Model> &models, const std::vector<std::st
                 paints["mmu_segmentation"] = inspect_layer(*mv, mv->mmu_segmentation_facets, mmu_states(), vol_painted);
                 paints["fuzzy_skin"]       = inspect_layer(*mv, mv->fuzzy_skin_facets, fuzzy_states(), vol_painted);
                 paints["inset"]            = inspect_layer(*mv, mv->inset_facets, inset_states(), vol_painted);
+                paints["open_top"]         = inspect_layer(*mv, mv->open_top_facets, open_top_states(), vol_painted);
                 vol["paints"]               = std::move(paints);
                 vol["painted_facets_total"] = vol_painted;
 

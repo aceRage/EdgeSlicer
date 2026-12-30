@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:32-0600\n"
+"POT-Creation-Date: 2026-12-30 01:27-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -7810,6 +7810,9 @@ msgstr "Remover textura difusa pintada"
 
 msgid "Remove painted insets"
 msgstr "Remover afundamentos pintados"
+
+msgid "Remove No top layers paint"
+msgstr "Remover a pintura Sem camadas de topo"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Excluir conector do objeto que é parte do corte"
@@ -15993,6 +15996,9 @@ msgstr "Textura difusa pintada"
 msgid "Painted insets"
 msgstr "Afundamentos pintados"
 
+msgid "No top layers"
+msgstr "Sem camadas de topo"
+
 msgid "Color Pattern"
 msgstr "Padrão de Cores"
 
@@ -18065,6 +18071,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Aplicar afundamento"
+
+msgid "No top layers paint is not part of this file."
+msgstr "A pintura Sem camadas de topo não faz parte deste arquivo."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Falha ao exportar o projeto para o Bambu Studio."
@@ -48181,6 +48190,52 @@ msgstr ""
 "Defina o mapa de filamentos como manual: escolha o bico no menu do filamento "
 "(Imprimir no bico: Esquerdo ou Direito) e fatie novamente."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Vaso espiral: a pintura Sem camadas de topo não é usada."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% sem fazer (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% fora de uma face superior horizontal"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% em uma cavidade"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% em sólido (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% de tamanho muito pequeno"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% em outras camadas sólidas"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Sem camadas de topo: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Há suportes sobre áreas sem camadas de topo (%1%). Bloqueie os suportes "
+"nesses locais ou espere uma base áspera."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -48256,6 +48311,9 @@ msgstr "costura"
 
 msgid "fuzzy skin"
 msgstr "textura difusa"
+
+msgid "no top layers"
+msgstr "sem camadas de topo"
 
 msgid "There is no painted inset to apply."
 msgstr "Não há afundamento pintado para aplicar."
@@ -59156,6 +59214,44 @@ msgstr "Saindo de Afundamento"
 
 msgid "Inset editing"
 msgstr "Edição de afundamento"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Sem camadas de topo: pinte uma face superior que será coberta. Ela é "
+"impressa aberta, como preenchimento, sem superfície superior."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Apenas faces superiores horizontais são impressas abertas."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "A pintura em inclinações, laterais e faces inferiores é ignorada."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"A pintura em inclinações, laterais e faces inferiores é ignorada.\n"
+"Áreas de até cerca de 6 mm de largura ainda são impressas sólidas, porque o "
+"preenchimento sólido ao redor chega até elas."
+
+msgid "Erase No top layers paint"
+msgstr "Apagar a pintura Sem camadas de topo"
+
+msgid "Paint No top layers"
+msgstr "Pintar Sem camadas de topo"
+
+msgid "Entering No top layers"
+msgstr "Entrando em Sem camadas de topo"
+
+msgid "Leaving No top layers"
+msgstr "Saindo de Sem camadas de topo"
+
+msgid "No top layers editing"
+msgstr "Edição de Sem camadas de topo"
 
 msgid "Entering Measure gizmo"
 msgstr "Entrando na ferramenta de Medida"

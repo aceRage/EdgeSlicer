@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:32-0600\n"
+"POT-Creation-Date: 2026-12-30 01:27-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -7524,6 +7524,9 @@ msgstr "칠한 퍼지 스킨 제거"
 
 msgid "Remove painted insets"
 msgstr "칠한 음각 제거"
+
+msgid "Remove No top layers paint"
+msgstr "상단 레이어 없음 칠 제거"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "잘라내기의 일부인 객체에서 커넥터 삭제"
@@ -15456,6 +15459,9 @@ msgstr "퍼지 스킨 칠하기"
 msgid "Painted insets"
 msgstr "칠한 음각"
 
+msgid "No top layers"
+msgstr "상단 레이어 없음"
+
 msgid "Color Pattern"
 msgstr "색상 패턴"
 
@@ -17446,6 +17452,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "음각 적용"
+
+msgid "No top layers paint is not part of this file."
+msgstr "상단 레이어 없음 칠은 이 파일에 포함되지 않습니다."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Bambu Studio용 프로젝트를 내보내지 못했습니다."
@@ -25246,8 +25255,8 @@ msgid ""
 "%1% prints without a prime tower: the skirt around the tower would leave the "
 "plate. Move the object away from the edge, or turn off the skirt."
 msgstr ""
-"%1%은(는) 프라임 타워 없이 출력됩니다: 타워를 둘러싼 스커트가 플레이트를 벗어"
-"납니다. 객체를 가장자리에서 멀리 옮기거나 스커트를 끄세요."
+"%1%은(는) 프라임 타워 없이 출력됩니다: 타워를 둘러싼 스커트가 플레이트를 "
+"벗어납니다. 객체를 가장자리에서 멀리 옮기거나 스커트를 끄세요."
 
 #, boost-format
 msgid ""
@@ -25281,8 +25290,8 @@ msgid ""
 "%1% prints without a prime tower: supports or a raft stand in its place. "
 "Drag the tower farther away from the object."
 msgstr ""
-"%1%은(는) 프라임 타워 없이 출력됩니다: 타워 자리에 서포트 또는 라프트가 있습"
-"니다. 타워를 객체에서 더 멀리 드래그하세요."
+"%1%은(는) 프라임 타워 없이 출력됩니다: 타워 자리에 서포트 또는 라프트가 "
+"있습니다. 타워를 객체에서 더 멀리 드래그하세요."
 
 #. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
 msgid ""
@@ -45783,6 +45792,52 @@ msgstr ""
 "필라멘트 매핑을 수동으로 설정하세요. 필라멘트 메뉴에서 노즐을 선택한 다음(출"
 "력 위치: 왼쪽 또는 오른쪽) 다시 슬라이스하세요."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "나선형 꽃병 모드: 상단 레이어 없음 칠은 사용되지 않습니다."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "적용 안 됨 %1%개 (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "수평 윗면이 아님 %1%개"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "오목한 곳 안 %1%개"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "솔리드로 출력 %1%개 (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "너무 작음 %1%개"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "다른 솔리드 레이어 안 %1%개"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "상단 레이어 없음: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"상단 레이어가 없는 영역 위에 서포트가 서 있습니다(%1%개). 그곳의 서포트를 차"
+"단하지 않으면 바닥이 거칠어질 수 있습니다."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -45858,6 +45913,9 @@ msgstr "재봉선"
 
 msgid "fuzzy skin"
 msgstr "퍼지 스킨"
+
+msgid "no top layers"
+msgstr "상단 레이어 없음"
 
 msgid "There is no painted inset to apply."
 msgstr "적용할 칠한 음각이 없습니다."
@@ -56358,6 +56416,44 @@ msgstr "음각 나가기"
 
 msgid "Inset editing"
 msgstr "음각 편집"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"상단 레이어 없음: 나중에 가려질 윗면을 칠합니다. 상단 표면 없이 채우기만 있"
+"는 열린 상태로 출력됩니다."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "수평인 윗면만 열린 상태로 출력됩니다."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "경사면, 옆면, 아랫면의 칠은 무시됩니다."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"경사면, 옆면, 아랫면의 칠은 무시됩니다.\n"
+"폭이 약 6mm 이하인 부분은 주변의 솔리드 채우기가 안쪽까지 들어오므로 여전히 "
+"솔리드로 출력됩니다."
+
+msgid "Erase No top layers paint"
+msgstr "상단 레이어 없음 칠 지우기"
+
+msgid "Paint No top layers"
+msgstr "상단 레이어 없음 칠하기"
+
+msgid "Entering No top layers"
+msgstr "상단 레이어 없음 진입"
+
+msgid "Leaving No top layers"
+msgstr "상단 레이어 없음 나가기"
+
+msgid "No top layers editing"
+msgstr "상단 레이어 없음 편집"
 
 msgid "Entering Measure gizmo"
 msgstr "측정 변형도구 진입"

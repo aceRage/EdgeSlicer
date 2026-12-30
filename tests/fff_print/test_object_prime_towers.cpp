@@ -1772,7 +1772,7 @@ namespace {
 const Machine CC{ "Elegoo", "Elegoo Centauri Carbon 0.4 nozzle", "0.20mm Standard @Elegoo CC 0.4 nozzle", "Elegoo PLA @ECC", { 128., 128. }, { 30., 200. }, false };
 
 // A 20 x 20 mm block: `base` mm in filament 1, then 1 mm with its halves in filaments 1 and 2. The first change of filament is
-// `base` mm up.
+// `base` mm up; with 0 every layer has both.
 ModelObject *add_two_colour_top(Model &model, const std::string &name, double base, const Vec2d &pos)
 {
     ModelObject *object = model.add_object();
@@ -1784,7 +1784,8 @@ ModelObject *add_two_colour_top(Model &model, const std::string &name, double ba
         volume->name        = "part" + std::to_string(object->volumes.size());
         volume->config.set("extruder", filament);
     };
-    part({ 20., 20., base }, { 0., 0., 0. }, 1);
+    if (base > 0.)
+        part({ 20., 20., base }, { 0., 0., 0. }, 1);
     part({ 10., 20., 1. }, { 0., 0., base }, 1);
     part({ 10., 20., 1. }, { 10., 0., base }, 2);
     place(object, pos);
@@ -1873,10 +1874,11 @@ TEST_CASE("Object towers: No sparse layers does not take the head down beside th
 
 TEST_CASE("Object towers: no notice when No sparse layers has nothing to leave out", "[ObjectTowers][NoSparseLayers]")
 {
-    // Both filaments on every layer.
+    // Both filaments on every layer, the first included (add_cube's bottom surface prints in the wall filament).
     Print print;
     Model model;
-    add_row(model, U1, { 2, 2 }, 110.);
+    for (int i = 0; i < 2; ++i)
+        add_two_colour_top(model, "block" + std::to_string(i), 0., Vec2d(U1.bed_center.x() - 55. + 110. * i, U1.bed_center.y()));
     DynamicPrintConfig cfg = machine_config(U1, true);
     cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" } });
     process(print, model, cfg, U1);

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:32-0600\n"
+"POT-Creation-Date: 2026-12-30 01:27-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -7814,6 +7814,9 @@ msgstr "Festett barázdált felület eltávolítása"
 
 msgid "Remove painted insets"
 msgstr "Festett süllyesztések eltávolítása"
+
+msgid "Remove No top layers paint"
+msgstr "Felső rétegek nélkül festés eltávolítása"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Csatlakozó törlése a vágás részét képező objektumból"
@@ -15951,6 +15954,9 @@ msgstr "Festett barázdált felület"
 msgid "Painted insets"
 msgstr "Festett süllyesztések"
 
+msgid "No top layers"
+msgstr "Felső rétegek nélkül"
+
 msgid "Color Pattern"
 msgstr "Színmintázat"
 
@@ -18016,6 +18022,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Süllyesztés alkalmazása"
+
+msgid "No top layers paint is not part of this file."
+msgstr "A Felső rétegek nélkül festés nem része ennek a fájlnak."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Nem sikerült a projekt exportálása Bambu Studio számára."
@@ -47889,6 +47898,52 @@ msgstr ""
 "Állítsd a filament-hozzárendelést manuálisra: válaszd ki a fúvókát a "
 "filament menüjében (Nyomtatás ezen: Bal vagy Jobb), majd szeletelj újra."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Spirál (váza): a Felső rétegek nélkül festés nem érvényesül."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "%1% nem készült el (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "%1% nem vízszintes felső lapon"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "%1% mélyedésben"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "%1% tömören nyomtatva (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "%1% túl kicsi"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "%1% más tömör rétegekben"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Felső rétegek nélkül: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Támaszok állnak felső rétegek nélküli területeken (%1%). Blokkold ott a "
+"támaszokat, vagy számíts durva alapra."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47965,6 +48020,9 @@ msgstr "varrat"
 
 msgid "fuzzy skin"
 msgstr "barázdált felület"
+
+msgid "no top layers"
+msgstr "felső rétegek nélkül"
 
 msgid "There is no painted inset to apply."
 msgstr "Nincs alkalmazható festett süllyesztés."
@@ -58851,6 +58909,45 @@ msgstr "Kilépés a Süllyesztés eszközből"
 
 msgid "Inset editing"
 msgstr "Süllyesztés szerkesztése"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Felső rétegek nélkül: fess be egy felső lapot, amelyet később eltakar "
+"valami. Nyitottan, kitöltésként nyomtatódik, felső felület nélkül."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Csak a vízszintes felső lapok nyomtatódnak nyitottan."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr ""
+"A lejtőkön, oldalakon és alsó lapokon lévő festés figyelmen kívül marad."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"A lejtőkön, oldalakon és alsó lapokon lévő festés figyelmen kívül marad.\n"
+"A legfeljebb kb. 6 mm széles foltok továbbra is tömören nyomtatódnak, mert a "
+"körülöttük lévő tömör kitöltés beléjük nyúlik."
+
+msgid "Erase No top layers paint"
+msgstr "Felső rétegek nélkül festés törlése"
+
+msgid "Paint No top layers"
+msgstr "Felső rétegek nélkül festése"
+
+msgid "Entering No top layers"
+msgstr "Belépés a Felső rétegek nélkül eszközbe"
+
+msgid "Leaving No top layers"
+msgstr "Kilépés a Felső rétegek nélkül eszközből"
+
+msgid "No top layers editing"
+msgstr "Felső rétegek nélkül szerkesztése"
 
 msgid "Entering Measure gizmo"
 msgstr "Belépés a mérés gizmóba"

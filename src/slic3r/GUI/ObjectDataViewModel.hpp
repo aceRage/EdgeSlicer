@@ -66,6 +66,7 @@ enum class InfoItemType
     //Sinking
     CutConnectors,
     Inset,          // painted insets
+    NoTopLayers,    // "No top layers" paint
     HeightPattern,  // one row per HeightColourPattern; the pattern id lives on the node
 };
 

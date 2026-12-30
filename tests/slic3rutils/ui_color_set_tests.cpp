@@ -7,6 +7,7 @@
 #include "libvgcode/include/ColorRange.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "slic3r/GUI/3DBed.hpp"
+#include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
@@ -330,5 +332,45 @@ TEST_CASE("The depths of the Inset tool are told apart by lightness and by every
                 }
             }
         }
+    }
+}
+
+TEST_CASE("The paint of the No top layers tool is told apart from the other paint by every eye", "[UiColorSet][NoTopLayers]")
+{
+    ColorSetGuard guard;
+    const std::array<const char*, 4> names{ "default", "deutan", "protan", "tritan" };
+    for (size_t set = 0; set < names.size(); ++set) {
+        set_ui_color_set(names[set]);
+        const UIColors& colors = ui_colors();
+        std::vector<ColorRGBA> others(colors.inset_slots.begin(), colors.inset_slots.end());
+        others.push_back(colors.enforcer);
+        others.push_back(colors.blocker);
+        others.push_back(GLVolume::NEUTRAL_COLOR); // the unpainted part
+        for (size_t eye = 0; eye < names.size(); ++eye) {
+            if (set != 0 && eye != 0 && eye != set)
+                continue;
+            const auto paint = lab_seen(colors.open_top, UIColorSet(eye));
+            for (size_t i = 0; i < others.size(); ++i) {
+                CAPTURE(names[set], names[eye], i);
+                const auto other = lab_seen(others[i], UIColorSet(eye));
+                CHECK(std::hypot(paint[0] - other[0], paint[1] - other[1], paint[2] - other[2]) > 20.);
+            }
+        }
+    }
+}
+
+TEST_CASE("The No top layers paint follows the color set", "[UiColorSet][NoTopLayers]")
+{
+    ColorSetGuard guard;
+    const TriangleMesh           mesh(its_make_cube(1., 1., 1.));
+    const std::vector<ColorRGBA> stored = { ColorRGBA(0.1f, 0.1f, 0.1f, 1.f), ColorRGBA(0.2f, 0.2f, 0.2f, 1.f) };
+    TriangleSelectorPatch        paint(mesh, stored);
+    CHECK(same_rgba(paint.state_color(1), stored[1]));
+    paint.set_live_open_top_color(true);
+    for (const char* name : { "default", "deutan", "protan", "tritan" }) {
+        set_ui_color_set(name);
+        CAPTURE(name);
+        CHECK(same_rgba(paint.state_color(1), ui_colors().open_top));
+        CHECK(same_rgba(paint.state_color(0), stored[0]));
     }
 }

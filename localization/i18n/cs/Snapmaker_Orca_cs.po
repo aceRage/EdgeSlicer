@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 22:32-0600\n"
+"POT-Creation-Date: 2026-12-30 01:27-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -7685,6 +7685,9 @@ msgstr "Odebrat malovaný členitý povrch"
 
 msgid "Remove painted insets"
 msgstr "Odebrat malovaná zapuštění"
+
+msgid "Remove No top layers paint"
+msgstr "Odebrat malování Bez vrchních vrstev"
 
 msgid "Delete connector from object which is a part of cut"
 msgstr "Odstranění spojky z objektu, který je částí řezu"
@@ -15773,6 +15776,9 @@ msgstr "Malovaný členitý povrch"
 msgid "Painted insets"
 msgstr "Malovaná zapuštění"
 
+msgid "No top layers"
+msgstr "Bez vrchních vrstev"
+
 msgid "Color Pattern"
 msgstr "Barevný vzor"
 
@@ -17811,6 +17817,9 @@ msgstr ""
 
 msgid "Apply Inset"
 msgstr "Použít zapuštění"
+
+msgid "No top layers paint is not part of this file."
+msgstr "Malování Bez vrchních vrstev není součástí tohoto souboru."
 
 msgid "Failed to export the project for Bambu Studio."
 msgstr "Projekt se nepodařilo exportovat pro Bambu Studio."
@@ -47031,6 +47040,52 @@ msgstr ""
 "Nastavte mapování filamentů na ruční: vyberte trysku v nabídce filamentu "
 "(Tisknout na: Levá nebo Pravá) a potom znovu slicujte."
 
+msgid "Spiral vase: No top layers paint is not used."
+msgstr "Spirálová váza: malování Bez vrchních vrstev se nepoužije."
+
+#. TRN %1% is a count of painted areas, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% not made (%2%)"
+msgstr "nevytvořeno: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% not a level top"
+msgstr "mimo vodorovnou horní plochu: %1%"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% in a pocket"
+msgstr "v kapse: %1%"
+
+#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#, boost-format
+msgid "%1% printed solid (%2%)"
+msgstr "vytištěno plně: %1% (%2%)"
+
+#. TRN %1% is a count of painted areas.
+#, boost-format
+msgid "%1% too small"
+msgstr "příliš malé: %1%"
+
+#. TRN %1% is a count of painted areas. They lie in the bottom shell, for instance.
+#, boost-format
+msgid "%1% in other solid layers"
+msgstr "v jiných plných vrstvách: %1%"
+
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#, boost-format
+msgid "No top layers: %1%."
+msgstr "Bez vrchních vrstev: %1%."
+
+#, boost-format
+msgid ""
+"Supports stand on areas without top layers (%1%). Block supports there or "
+"expect a rough base."
+msgstr ""
+"Na oblastech bez vrchních vrstev stojí podpěry (%1%). Zablokujte tam "
+"podpěry, jinak počítejte s drsným základem."
+
 #. TRN Painted insets: why painted areas were left out. %1% is a count.
 #, boost-format
 msgid "%1% where the part is too thin"
@@ -47106,6 +47161,9 @@ msgstr "šev"
 
 msgid "fuzzy skin"
 msgstr "členitý povrch"
+
+msgid "no top layers"
+msgstr "bez vrchních vrstev"
 
 msgid "There is no painted inset to apply."
 msgstr "Není tu žádné malované zapuštění, které by šlo použít."
@@ -57772,6 +57830,44 @@ msgstr "Opuštění Zapuštění"
 
 msgid "Inset editing"
 msgstr "Úprava zapuštění"
+
+msgid ""
+"No top layers: paint a top face that will be covered. It prints open, as "
+"infill, with no top skin."
+msgstr ""
+"Bez vrchních vrstev: namalujte horní plochu, která bude zakrytá. Vytiskne se "
+"otevřená, jako výplň, bez vrchního povrchu."
+
+#. TRN No top layers tool: which of the painted faces count.
+msgid "Only level tops print open."
+msgstr "Otevřeně se tisknou jen vodorovné horní plochy."
+
+msgid "Paint on slopes, sides and undersides is ignored."
+msgstr "Malování na šikmých, bočních a spodních plochách se ignoruje."
+
+msgid ""
+"Paint on slopes, sides and undersides is ignored.\n"
+"Spots up to about 6 mm across still print solid, because the solid infill "
+"around them reaches in."
+msgstr ""
+"Malování na šikmých, bočních a spodních plochách se ignoruje.\n"
+"Místa do velikosti asi 6 mm se přesto vytisknou plná, protože do nich "
+"zasahuje plná výplň z okolí."
+
+msgid "Erase No top layers paint"
+msgstr "Vymazat malování Bez vrchních vrstev"
+
+msgid "Paint No top layers"
+msgstr "Malovat Bez vrchních vrstev"
+
+msgid "Entering No top layers"
+msgstr "Vstup do Bez vrchních vrstev"
+
+msgid "Leaving No top layers"
+msgstr "Opuštění Bez vrchních vrstev"
+
+msgid "No top layers editing"
+msgstr "Úprava Bez vrchních vrstev"
 
 msgid "Entering Measure gizmo"
 msgstr "Vstup do nástroje Měření"

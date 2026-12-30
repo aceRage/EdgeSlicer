@@ -1684,6 +1684,48 @@ TEST_CASE("Curved tops: material beside a surface raises the cut instead of refu
     CHECK_NOTHROW(Test::gcode(print));
 }
 
+// "No top layers" paint (NoTopLayers.hpp) on the flat middle of a rounded top: no curved skin goes over it.
+TEST_CASE("Curved tops: a top painted to print open gets no curved skin", "[CurvedTops][NoTopLayers]")
+{
+    const ResourcesDirGuard resources;
+    const bool              painted = GENERATE(false, true);
+    CAPTURE(painted);
+    // The puck, cut off 0.4 mm below its apex. The flat spot has a radius of about 8.7 mm.
+    TriangleMesh mesh = make_capped_puck(15., 4., 1.2);
+    for (stl_vertex &v : mesh.its.vertices)
+        v.z() = std::min(v.z(), 4.8f);
+    Print print;
+    Model model;
+    Test::init_print(std::vector<TriangleMesh>{ TriangleMesh(mesh.its) }, print, model, puck_config(true, {}));
+    if (painted) {
+        ModelVolume     &volume = *model.objects.front()->volumes.front();
+        TriangleSelector selector(volume.mesh());
+        for (int f = 0; f < int(volume.mesh().its.indices.size()); ++f)
+            if (its_face_normal(volume.mesh().its, f).z() > 0.99999f)
+                selector.set_facet(f, EnforcerBlockerType::OPEN_TOP);
+        volume.open_top_facets.set(selector);
+    }
+    print.apply(model, puck_config(true, {}));
+    print.process();
+    const PrintObject &object = *print.objects().front();
+    INFO("refusal: " << curved_tops_unavailable_warning(object));
+    // Curved or solid lines within 5 mm of the middle, on the layers of the shell.
+    const Point middle = Point(0, 0);
+    size_t      skin   = 0;
+    for (const Layer *layer : object.layers())
+        if (layer->print_z > 3.9)
+            for (const LayerRegion *region : layer->regions()) {
+                const ExtrusionEntityCollection flat = region->fills.flatten();
+                for (const ExtrusionEntity *e : flat.entities)
+                    if (e->role() == erTopSolidInfill || e->role() == erSolidInfill)
+                        for (const Polyline &line : e->as_polylines())
+                            for (const Line &l : line.lines())
+                                skin += l.distance_to(middle) < scaled(5.) ? 1 : 0;
+            }
+    CHECK((skin == 0) == painted);
+    CHECK_NOTHROW(Test::gcode(print));
+}
+
 // C: a max angle above what curved tops uses is not silent. The summary says which value is used.
 TEST_CASE("Curved tops: a max angle above the cap is used as the cap and said", "[CurvedTops]")
 {
