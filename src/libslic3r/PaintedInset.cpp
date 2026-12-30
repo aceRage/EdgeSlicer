@@ -2269,10 +2269,13 @@ std::vector<PaintedTop> painted_open_tops(const PrintObject &object, const std::
         out.push_back({ patch.stroke, patch.facing == Facing::Level, patch.area, {} });
         if (patch.facing != Facing::Level)
             continue;
-        for (const auto &[i, painted] : tops_by_layer(patch, slice_z))
-            // The outline has a corner at every splinter of the paint. All the later steps would go through them.
-            if (ExPolygons area = expolygons_simplify(smoothed(outlines(painted)), scaled<double>(0.5 * SMOOTHING_MM)); !area.empty())
+        for (const auto &[i, painted] : tops_by_layer(patch, slice_z)) {
+            cancel();
+            // The outline has a corner at every splinter of the paint. The smoothing and all the later steps would go through them.
+            const ExPolygons rough = expolygons_simplify(union_ex(outlines(painted)), scaled<double>(0.1 * SMOOTHING_MM));
+            if (ExPolygons area = expolygons_simplify(smoothed(to_polygons(rough)), scaled<double>(0.5 * SMOOTHING_MM)); !area.empty())
                 out.back().tops.emplace(i, std::move(area));
+        }
     }
     return out;
 }
