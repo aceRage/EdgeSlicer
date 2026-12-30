@@ -1,0 +1,13 @@
+{
+    "bed_model": "creality_hi_buildplate_model.stl",
+    "bed_texture": "creality_k2_buildplate_texture.svg",
+    "default_bed_type": "Textured PEI Plate",
+    "default_materials": "HP-TPU @Creality K3 0.4 nozzle;CR-PETG @Creality K3 0.4 nozzle;Hyper PLA @Creality K3 0.4 nozzle;Hyper PETG @Creality K3 0.4 nozzle;CR-PLA @Creality K3 0.4 nozzle;CR-PLA Carbon @Creality K3 0.4 nozzle;CR-PLA Fluo @Creality K3 0.4 nozzle;CR-PLA Matte @Creality K3 0.4 nozzle;CR-Silk @Creality K3 0.4 nozzle;CR-TPU @Creality K3 0.4 nozzle;CR-Wood @Creality K3 0.4 nozzle;EN-PLA+ @Creality K3 0.4 nozzle;ENDER FAST PLA @Creality K3 0.4 nozzle;Ender-PLA @Creality K3 0.4 nozzle;Generic PCTG @Creality K3 0.4 nozzle;Generic PET @Creality K3 0.4 nozzle;Generic PETG @Creality K3 0.4 nozzle;Generic PETG-CF @Creality K3 0.4 nozzle;Generic PLA @Creality K3 0.4 nozzle;Generic PLA-CF @Creality K3 0.4 nozzle;Generic PLA-LW @Creality K3 0.4 nozzle;Generic PLA-Silk @Creality K3 0.4 nozzle;Generic Support for PLA @Creality K3 0.4 nozzle;Generic TPU @Creality K3 0.4 nozzle;Generic TPU 64D @Creality K3 0.4 nozzle;Generic TPU 80A @Creality K3 0.4 nozzle;Generic TPU 85A @Creality K3 0.4 nozzle;Generic TPU 90A @Creality K3 0.4 nozzle;Generic TPU 95A @Creality K3 0.4 nozzle;Hyper L-W PLA @Creality K3 0.4 nozzle;Hyper Marble @Creality K3 0.4 nozzle;Hyper PETG-GF @Creality K3 0.4 nozzle;Hyper PLA-CF @Creality K3 0.4 nozzle;Hyper Stardust @Creality K3 0.4 nozzle;Soleyin Ultra PLA @Creality K3 0.4 nozzle",
+    "family": "Creality",
+    "hotend_model": "",
+    "machine_tech": "FFF",
+    "model_id": "Creality_K3",
+    "name": "Creality K3",
+    "nozzle_diameter": "0.4;0.2;0.6;0.8",
+    "type": "machine_model"
+}
