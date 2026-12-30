@@ -1,13 +1,15 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
 
 // Walks a finished G-code file as the printer does and lists every extrusion with the tool that makes it, so a test can
-// compare that tool with the filament the feature was given. Reads both the ";TYPE:" / ";Z:" and the "; FEATURE: " /
+// compare that tool with the filament the feature was given, and the tool's temperature with the filament's. Reads both the ";TYPE:" / ";Z:" and the "; FEATURE: " /
 // "; Z_HEIGHT: " (Bambu Lab) tags. T numbers past the filaments (T255, T1000, ...) are printer commands, not tools.
 namespace Slic3r { namespace Test {
 
@@ -20,6 +22,11 @@ struct ToolWalkExtrusion
     double      z       = 0.; // the nozzle's Z
     double      x       = 0.;
     double      y       = 0.;
+    bool        travels = false; // false: an unretraction or a purge in place
+    bool        priming = false; // between "; CP PRIMING START" and "; CP PRIMING END"
+    // The temperature the tool is known to have reached: that of its last M109, or less after an M104 below it. -1: no
+    // M104 / M109 has named it. Their T is read as the tool, so not for Bambu Lab printers (a hotend there).
+    int         reached = -1;
 };
 
 inline bool tool_walk_word(const std::string &command, char letter, double &value)
@@ -37,11 +44,12 @@ inline bool tool_walk_word(const std::string &command, char letter, double &valu
     return false;
 }
 
-// Only moves in the plane that push filament are listed. Extrusion distances must be relative (every preset here is).
+// Extrusion distances must be relative (every preset here is).
 inline std::vector<ToolWalkExtrusion> walk_tools(const std::string &gcode, size_t filaments)
 {
     std::vector<ToolWalkExtrusion> out;
     ToolWalkExtrusion              now;
+    std::map<int, int>             reached;
     std::istringstream             stream(gcode);
     auto tag = [](const std::string &line, const char *a, const char *b, std::string &value) {
         for (const std::string &prefix : { std::string(a), std::string(b) })
@@ -64,19 +72,36 @@ inline std::vector<ToolWalkExtrusion> walk_tools(const std::string &gcode, size_
             now.layer_z = std::strtod(value.c_str(), nullptr);
             continue;
         }
+        if (line.rfind("; CP PRIMING START", 0) == 0 || line.rfind("; CP PRIMING END", 0) == 0)
+            now.priming = line.find("START") != std::string::npos;
         const std::string command = line.substr(0, line.find(';'));
         if (command.size() > 1 && command[0] == 'T' && command[1] >= '0' && command[1] <= '9') {
             const int tool = std::atoi(command.c_str() + 1);
             if (tool < int(filaments))
                 now.tool = tool;
+        } else if (command.rfind("M104 ", 0) == 0 || command.rfind("M109 ", 0) == 0) {
+            double     temperature = 0., tool = now.tool;
+            const bool set = tool_walk_word(command, 'S', temperature) || tool_walk_word(command, 'R', temperature);
+            tool_walk_word(command, 'T', tool);
+            if (set) {
+                const auto   it     = reached.find(int(tool));
+                // A start G-code's macro heated the tool that printed first: an M104 for the next layer keeps it hot.
+                const bool   macro  = ! out.empty() && out.front().tool == int(tool) && now.tool == int(tool);
+                const int    before = it != reached.end() ? it->second : macro ? int(temperature) : 0;
+                reached[int(tool)]  = command[3] == '9' ? int(temperature) : std::min(before, int(temperature));
+            }
         } else if (command.rfind("G1 ", 0) == 0 || command.rfind("G0 ", 0) == 0 || command.rfind("G2 ", 0) == 0 ||
                    command.rfind("G3 ", 0) == 0) {
             const bool has_x = tool_walk_word(command, 'X', now.x);
             const bool has_y = tool_walk_word(command, 'Y', now.y);
             tool_walk_word(command, 'Z', now.z);
             double e = 0.;
-            if ((has_x || has_y) && tool_walk_word(command, 'E', e) && e > 0.)
+            if (tool_walk_word(command, 'E', e) && e > 0.) {
+                const auto it = reached.find(now.tool);
+                now.reached   = it == reached.end() ? -1 : it->second;
+                now.travels   = has_x || has_y;
                 out.push_back(now);
+            }
         }
     }
     return out;
@@ -90,11 +115,33 @@ inline std::string wrong_tool_report(const std::vector<ToolWalkExtrusion> &walk,
     std::string        last;
     for (const ToolWalkExtrusion &e : walk) {
         const int want = expected(e);
-        if (want < 0 || want == e.tool)
+        // An unretraction still carries the role of what was printed before the tool change.
+        if (want < 0 || want == e.tool || ! e.travels)
             continue;
         const std::string what = e.role + " with T" + std::to_string(e.tool) + " instead of T" + std::to_string(want);
         if (what != last)
             report << what << " from line " << e.line << ", Z " << e.layer_z << "\n";
+        last = what;
+    }
+    return report.str();
+}
+
+// The extrusions of a tool that has not been waited for at needed(extrusion) degrees. Allowed: the first tool of the file
+// while no line has named its temperature, because some start G-codes heat it in a macro (PRINT_START TOOL_TEMP=...).
+inline std::string cold_tool_report(const std::vector<ToolWalkExtrusion> &walk, const std::function<int(const ToolWalkExtrusion &)> &needed)
+{
+    std::ostringstream report;
+    std::string        last;
+    int                first_tool = -1;
+    for (const ToolWalkExtrusion &e : walk) {
+        if (first_tool < 0)
+            first_tool = e.tool;
+        if (e.tool < 0 || e.reached >= needed(e) || (e.reached < 0 && e.tool == first_tool))
+            continue;
+        const std::string what = "T" + std::to_string(e.tool) + " reached " + (e.reached < 0 ? std::string("nothing") : std::to_string(e.reached)) +
+                                 " of " + std::to_string(needed(e)) + (e.priming ? " while priming" : "");
+        if (what != last)
+            report << what << " at line " << e.line << ", Z " << e.layer_z << "\n";
         last = what;
     }
     return report.str();

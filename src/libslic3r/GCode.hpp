@@ -69,7 +69,11 @@ public:
     // so the "last use" check stays print-wide-index-correct regardless of which object or
     // support layer we are on.
     std::string pre_toolchange(GCode &gcodegen, double print_z);
-    std::string post_toolchange(GCode &gcodegen);
+    // Heats the new tool to its print temperature and waits for it (tool_change_temprature_wait). change_gcode is the
+    // printer's own change G-code as written into the file: with standby_temperature_delta 0 nothing more is written when
+    // that already waited for the temperature. priming: the tool pushes filament right after the change, so it is waited
+    // for whatever tool_change_temprature_wait says, unless change_gcode waited.
+    std::string post_toolchange(GCode &gcodegen, const std::string &change_gcode, bool priming);
     // Edge (U1 tower pre-cool): what fills the Type 2 tower's [tower_precool_gcode] for the current (outgoing) tool:
     // "M400" and "M104 S<max(precool target, standby)> T<tool> ;cooldown tower pre-cool" (no trailing newline), or
     // nothing. Call before the tool change, with the print_z pre_toolchange() will get.
@@ -458,9 +462,11 @@ public:
     std::string     unretract(double extra = 0., double speed = 0.) { return m_writer.unlift() + m_writer.unretract(extra, speed); }
     // Orca #15144: defer_temp_wait (wait_for_temp_on_wipe_tower) raises the new filament's target ahead
     // of the tool change and leaves the blocking wait to the wipe tower.
-    std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false);
+    // priming: a change of the prime tower's priming lines (see OozePrevention::post_toolchange()).
+    std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false,
+                                 bool priming = false);
     // set_extruder() without the object pressure advance restore (object filament overrides PR 2).
-    std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait);
+    std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming);
     // Emit PA for this filament's active flow variant (Standard / High-Flow), not raw column = id.
     // reset_adaptive=false keeps the two set_extruder sites that historically skipped the reset.
     std::string     set_filament_pressure_advance(unsigned filament_id, bool reset_adaptive = true);
