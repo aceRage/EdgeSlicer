@@ -592,6 +592,13 @@ ImDrawData* ImGuiWrapper::end_frame()
             for (RecordedText& text : m_frame.texts)
                 text.window_name = named(text.window);
         }
+        // A window can be hidden for a frame (its first one, or a tooltip a later one replaces).
+        m_frame.texts.erase(std::remove_if(m_frame.texts.begin(), m_frame.texts.end(),
+                                           [](const RecordedText& text) {
+                                               const ImGuiWindow* window = ImGui::FindWindowByName(text.window.c_str());
+                                               return window != nullptr && window->Hidden;
+                                           }),
+                            m_frame.texts.end());
         std::swap(m_recorded[m_frame_owner], m_frame);
     }
     // The owner holds for one frame only: a frame whose drawer did not name itself (the Showcase view
@@ -601,6 +608,7 @@ ImDrawData* ImGuiWrapper::end_frame()
     m_frame.items.clear();
     m_frame.texts.clear();
     m_frame.window_names.clear();
+    m_frame.withheld.clear();
     m_last_string_id = 0;
     ImGui::Render();
     m_new_frame_open = false;
@@ -695,6 +703,14 @@ void ImGuiWrapper::name_window(const std::string& name)
         m_frame.window_names[window->RootWindow->Name] = name;
 }
 
+void ImGuiWrapper::withhold_window_text()
+{
+    if (!m_item_recording || ImGui::GetCurrentContext() == nullptr)
+        return;
+    if (const ImGuiWindow* window = ImGui::GetCurrentWindowRead())
+        m_frame.withheld.insert(window->RootWindow->Name);
+}
+
 void ImGuiWrapper::record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped, bool disabled)
 {
     // ImGui reports an item again when it re-submits it within a frame; keep the last rectangle.
@@ -739,15 +755,10 @@ void ImGuiWrapper::record_item_value(unsigned id, const char* kind, const char* 
         }
 }
 
-void ImGuiWrapper::record_text(const char* window, float x0, float y0, float x1, float y1, const char* text, const char* text_end)
+void ImGuiWrapper::record_text(RecordedText text)
 {
-    if (text == nullptr || text == text_end)
-        return;
-    RecordedText t;
-    t.window = window != nullptr ? window : "";
-    t.text.assign(text, text_end != nullptr ? text_end : text + strlen(text));
-    t.x = x0, t.y = y0, t.w = x1 - x0, t.h = y1 - y0;
-    m_frame.texts.push_back(std::move(t));
+    if (!text.text.empty() && m_frame.withheld.count(text.window.substr(0, text.window.find('/'))) == 0)
+        m_frame.texts.push_back(std::move(text));
 }
 
 void ImGuiWrapper::record_string_id(unsigned id, const char* str, const char* str_end)
@@ -3596,10 +3607,43 @@ void ImGuiTestEngineHook_ItemValue(ImGuiContext* ctx, ImGuiID id, const char* ki
         imgui->record_item_value(id, kind, value, int(flags));
 }
 
+// What the colour of a text says, for the colours the app's panels use for it.
+static const char* text_tone(const ImGuiContext& g)
+{
+    using Slic3r::GUI::ImGuiWrapper;
+    const ImVec4& color = g.Style.Colors[ImGuiCol_Text];
+    const auto    is    = [&color](const ImVec4& c) {
+        return std::abs(color.x - c.x) < 0.01f && std::abs(color.y - c.y) < 0.01f && std::abs(color.z - c.z) < 0.01f;
+    };
+    if (is(ImGuiWrapper::to_ImVec4(Slic3r::ColorRGB::WARNING())))
+        return "warning";
+    if (is(ImGuiWrapper::COL_ORANGE_LIGHT) || is(ImGuiWrapper::COL_ORANGE_DARK))
+        return "orange";
+    if (is(ImGuiWrapper::COL_RED))
+        return "red";
+    return is(g.Style.Colors[ImGuiCol_TextDisabled]) ? "grey" : "";
+}
+
 void ImGuiTestEngineHook_Text(ImGuiContext* ctx, const ImRect& bb, const char* text, const char* text_end)
 {
-    if (Slic3r::GUI::ImGuiWrapper* imgui = recorder(ctx))
-        imgui->record_text(ctx->CurrentWindow ? ctx->CurrentWindow->Name : nullptr, bb.Min.x, bb.Min.y, bb.Max.x, bb.Max.y, text, text_end);
+    Slic3r::GUI::ImGuiWrapper* imgui  = recorder(ctx);
+    const ImGuiWindow*         window = ctx->CurrentWindow;
+    if (imgui == nullptr || window == nullptr)
+        return;
+    Slic3r::GUI::ImGuiWrapper::RecordedText t;
+    t.window = window->Name;
+    t.text.assign(text, text_end);
+    t.tone = text_tone(*ctx);
+    t.x = bb.Min.x, t.y = bb.Min.y, t.w = bb.GetWidth(), t.h = bb.GetHeight();
+    t.line_h = ctx->FontSize;
+    // Two pixels of slack: sizes are rounded up.
+    ImRect seen = window->ClipRect;
+    t.clipped   = !seen.Contains(bb.GetCenter());
+    seen.Expand(2.f);
+    t.cut      = !seen.Contains(bb);
+    t.disabled = (ctx->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    t.tooltip  = (window->RootWindow->Flags & ImGuiWindowFlags_Tooltip) != 0;
+    imgui->record_text(std::move(t));
 }
 
 void ImGuiTestEngineHook_IdInfo(ImGuiContext*, ImGuiDataType, ImGuiID, const void*) {}

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 13:25-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -11244,13 +11244,86 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr ""
 
+msgid "create new preset failed."
+msgstr ""
+
+msgid "Save first layer result"
+msgstr ""
+
+msgid "Test"
+msgstr ""
+
+msgid "Best square"
+msgstr ""
+
+msgid "Z offset"
+msgstr ""
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+
+msgid "Stock preset, save as"
+msgstr ""
+
+msgid "Printer"
+msgstr ""
+
+msgid "Save the Z offset to"
+msgstr ""
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+
+msgid "Bottom surface flow ratio"
+msgstr ""
+
+msgid "Undo"
+msgstr ""
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% is not there any more."
+msgstr ""
+
+#, possible-boost-format
+msgid "%1%: %2%, no change"
+msgstr ""
+
+#, possible-boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+
+#, possible-boost-format
+msgid "Saved to %1%"
+msgstr ""
+
+msgid "Your presets already print like this square."
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% could not be saved."
+msgstr ""
+
 msgid "Save max flowrate result"
 msgstr ""
 
 msgid "High flow"
-msgstr ""
-
-msgid "Test"
 msgstr ""
 
 msgid "Save to filament"
@@ -11277,12 +11350,6 @@ msgid ""
 msgstr ""
 
 msgid "Safety margin"
-msgstr ""
-
-msgid "Stock preset, save as"
-msgstr ""
-
-msgid "Undo"
 msgstr ""
 
 msgid ""
@@ -11329,13 +11396,6 @@ msgstr ""
 
 #, possible-boost-format
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
-msgstr ""
-
-msgid "create new preset failed."
-msgstr ""
-
-#, possible-boost-format
-msgid "%1% could not be saved."
 msgstr ""
 
 #, possible-boost-format
@@ -11803,9 +11863,6 @@ msgstr ""
 
 msgctxt "Noun"
 msgid "Print"
-msgstr ""
-
-msgid "Printer"
 msgstr ""
 
 msgid "Total estimation"
@@ -12468,6 +12525,21 @@ msgid ""
 msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
+msgstr ""
+
+msgid "Start test"
+msgstr ""
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr ""
+
+msgid "Save result"
+msgstr ""
+
+msgid "Save the Z offset and flow of the best square"
+msgstr ""
+
+msgid "First layer"
 msgstr ""
 
 msgid "Start a new window"
@@ -15488,6 +15560,14 @@ msgid ""
 msgstr ""
 
 msgid "No speeds provided for calibration. Use default optimal speed "
+msgstr ""
+
+msgid "First layer test"
+msgstr ""
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
 msgstr ""
 
 msgid "Import SLA archive"
@@ -21275,6 +21355,53 @@ msgstr ""
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr ""
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr ""
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr ""
+
+msgid "Start the first layer test again."
+msgstr ""
+
+msgid "The first layer height changed."
+msgstr ""
+
+msgid "The first layer test cannot print on a raft."
+msgstr ""
+
+msgid "A square of the first layer test is not one layer high."
+msgstr ""
+
+msgid "The first layer test must print with one filament."
+msgstr ""
+
+msgid "A square of the first layer test has no Z offset."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+
+msgid "The number strips of the first layer test must print first."
+msgstr ""
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr ""
+
 msgid "Honeycomb"
 msgstr ""
 
@@ -22911,9 +23038,6 @@ msgid ""
 "\n"
 "The actual top surface flow used is calculated by multiplying this value "
 "with the filament flow ratio, and if set, the object's flow ratio."
-msgstr ""
-
-msgid "Bottom surface flow ratio"
 msgstr ""
 
 msgid ""
@@ -29396,9 +29520,6 @@ msgstr ""
 msgid "Close holes"
 msgstr ""
 
-msgid "Z offset"
-msgstr ""
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -34234,9 +34355,6 @@ msgstr ""
 msgid "Already printed?"
 msgstr ""
 
-msgid "Save result"
-msgstr ""
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -34574,6 +34692,102 @@ msgstr ""
 msgid ""
 "The two-band ironing flow test does not fit on the bed in Y. Use a printer "
 "with a deeper bed."
+msgstr ""
+
+msgid "Lowest"
+msgstr ""
+
+msgid "Highest"
+msgstr ""
+
+msgid "Step size"
+msgstr ""
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+
+msgid "First layer flow"
+msgstr ""
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+
+#, possible-boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+
+#, possible-boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+
+#, possible-boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+
+msgid "Enter a number in every field."
+msgstr ""
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr ""
+
+#, possible-boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr ""
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr ""
+
+#, possible-boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+
+#, possible-boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
 msgstr ""
 
 msgid "Choose a slot for the selected color"

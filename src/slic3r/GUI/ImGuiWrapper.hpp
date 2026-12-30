@@ -3,6 +3,7 @@
 
 #include <string>
 #include <map>
+#include <set>
 #include <vector>
 #include <cstdlib>
 #include <chrono>
@@ -73,13 +74,20 @@ public:
         bool        focused = false; // the text field typed keys went to when the frame ended
         bool        disabled = false; // drawn under ImGuiItemFlags_Disabled, so it takes no clicks
     };
-    // Text a frame draws with ImGui::Text() and the like; never an item.
+    // Text a frame draws with ImGui::Text() and the like, tooltips included; never an item. Text drawn
+    // straight into a draw list (AddText(), RenderText()) is not among them.
     struct RecordedText
     {
         std::string window;
         std::string window_name; // as RecordedItem::window_name
-        std::string text;
+        std::string text;        // whole, however ImGui wraps it
+        std::string tone;        // the meaning of its colour: warning, orange, red, grey; empty for any other
         float       x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+        float       line_h   = 0.f;   // height of one of its lines
+        bool        clipped  = false; // its centre is outside the visible part of its window
+        bool        cut      = false; // some of it is
+        bool        disabled = false; // drawn under ImGuiItemFlags_Disabled
+        bool        tooltip  = false; // in a tooltip
     };
 
 private:
@@ -111,6 +119,7 @@ private:
         std::vector<RecordedText> texts;
         // Root window's ImGui name -> name_window()'s name, applied to the items and texts when the frame ends
         std::map<std::string, std::string> window_names;
+        std::set<std::string>              withheld; // root windows whose texts are not recorded
     };
     bool                                 m_item_recording{ false };
     const void*                          m_frame_owner{ nullptr };
@@ -170,13 +179,15 @@ public:
     // Names the current root window and its child windows for automation, for a window ImGui names by an
     // id hash or an internal id (a popup, a slider).
     void name_window(const std::string& name);
+    // Leaves the texts the current root window draws from here on out of the record: they may hold a secret.
+    void withhold_window_text();
     // Names the item `id` drawn earlier this frame. Returns whether this frame recorded that item.
     bool record_item_name(unsigned id, const std::string& name, const char* kind, int checked = -1);
     // Called by the ImGui test-engine hooks; not for other use.
     void record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped, bool disabled);
     void record_item_info(unsigned id, const char* label, int flags);
     void record_item_value(unsigned id, const char* kind, const char* value, int flags);
-    void record_text(const char* window, float x0, float y0, float x1, float y1, const char* text, const char* text_end);
+    void record_text(RecordedText text);
     void record_string_id(unsigned id, const char* str, const char* str_end);
 
     float scaled(float x) const { return x * m_font_size; }

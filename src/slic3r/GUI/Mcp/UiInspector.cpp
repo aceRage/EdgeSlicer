@@ -1140,17 +1140,24 @@ std::vector<std::string> list_columns(wxWindow* list)
 
 // How many rows of one list a snapshot lists; the rest count as omitted.
 static constexpr std::size_t kMaxRowsPerList = 200;
+// The same for the texts of one ImGui window.
+static constexpr int kMaxTextsPerPanel = 200;
+
+static bool matches_query(const UiNode& node, const SnapshotOptions& o)
+{
+    if (o.query.empty())
+        return true;
+    const std::string q = inspector_lower(o.query);
+    return inspector_lower(node.label).find(q) != std::string::npos || inspector_lower(node.value).find(q) != std::string::npos ||
+           inspector_lower(node.name).find(q) != std::string::npos || inspector_lower(node.cls).find(q) != std::string::npos ||
+           inspector_lower(node.kind) == q || inspector_lower(node.option).find(q) != std::string::npos ||
+           inspector_lower(node.window).find(q) != std::string::npos;
+}
 
 bool UiInspector::push(UiNode node, UiTarget target, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& o)
 {
-    if (!o.query.empty()) {
-        const std::string q = inspector_lower(o.query);
-        if (inspector_lower(node.label).find(q) == std::string::npos && inspector_lower(node.value).find(q) == std::string::npos &&
-            inspector_lower(node.name).find(q) == std::string::npos && inspector_lower(node.cls).find(q) == std::string::npos &&
-            inspector_lower(node.kind) != q && inspector_lower(node.option).find(q) == std::string::npos &&
-            inspector_lower(node.window).find(q) == std::string::npos)
-            return false;
-    }
+    if (!matches_query(node, o))
+        return false;
     if (int(nodes.size()) >= o.max_nodes) {
         ++omitted;
         return false;
@@ -1386,7 +1393,7 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
         else if (holds_secret(w))
             node.note = "value withheld";
         else if (kind == "canvas")
-            node.note = "its ImGui buttons, menus and sliders follow; gizmos and plate icons are not listed yet";
+            node.note = "its ImGui buttons, menus, sliders and texts follow; gizmos and plate icons are not listed yet";
         else if (kind == "webview")
             node.note = "the page's elements are not listed yet";
         const wxPoint pos  = top || popup ? w->GetScreenPosition() : client_pos_in_tlw(w);
@@ -1560,13 +1567,16 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
         canvas.render();
     }
     const auto items = imgui->recorded_items(&canvas);
+    const auto texts = imgui->recorded_texts(&canvas);
     const float scale = canvas.get_scale() > 0.f ? canvas.get_scale() : 1.f;
 
     struct Entry
     {
         float y, x;
-        int   item;
+        int   item;      // of `items`, or -1
+        int   text = -1; // of `texts`
     };
+    float row_slack = 4.f; // how far apart the middles of things in one row may be
     std::vector<std::string>              windows;
     std::map<std::string, std::vector<Entry>> entries;
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -1577,12 +1587,24 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
             windows.push_back(items[i].window);
         entries[items[i].window].push_back({items[i].y + items[i].h / 2.f, items[i].x, int(i)});
     }
+    // A text stands in the row of its first line.
+    for (std::size_t i = 0; i < texts.size(); ++i) {
+        const ImGuiWrapper::RecordedText& text = texts[i];
+        if (bool cut = false; clean_imgui_text(text.text, cut).empty()) // an icon, or nothing
+            continue;
+        if (entries.find(text.window) == entries.end())
+            windows.push_back(text.window);
+        entries[text.window].push_back({text.y + std::min(text.h, text.line_h) / 2.f, text.x, -1, int(i)});
+        row_slack = std::max(row_slack, text.line_h / 2.f);
+    }
 
     auto window_label = [&](const std::string& window) {
         for (const Entry& e : entries[window]) {
-            const std::string& named = items[std::size_t(e.item)].window_name;
+            const std::string& named = e.item < 0 ? texts[std::size_t(e.text)].window_name : items[std::size_t(e.item)].window_name;
             if (!named.empty())
                 return named;
+            if (e.item < 0 && texts[std::size_t(e.text)].tooltip)
+                return std::string("tooltip");
         }
         return imgui_window_label(window);
     };
@@ -1602,11 +1624,39 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
         std::vector<Entry>& list = entries[window];
         std::stable_sort(list.begin(), list.end(), [](const Entry& a, const Entry& b) { return a.y < b.y; });
         for (auto row = list.begin(); row != list.end();) {
-            const auto end = std::find_if(row, list.end(), [&](const Entry& e) { return e.y - row->y > 4.f; });
+            const auto end = std::find_if(row, list.end(), [&](const Entry& e) { return e.y - row->y > row_slack; });
             std::stable_sort(row, end, [](const Entry& a, const Entry& b) { return a.x < b.x; });
             row = end;
         }
+        int texts_listed = 0;
         for (const Entry& e : list) {
+            if (e.item < 0) {
+                // Nothing to click, so no ref.
+                const ImGuiWrapper::RecordedText& text = texts[std::size_t(e.text)];
+                bool                              cut  = false;
+                UiNode                            node;
+                node.ref     = "-";
+                node.kind    = "imgui_text";
+                node.label   = clean_imgui_text(text.text, cut);
+                node.window  = window_label(window);
+                node.enabled = !text.disabled;
+                node.note    = text.tone;
+                for (const char* mark : {cut ? "cut" : "", text.clipped ? "clipped" : text.cut ? "partly clipped" : ""})
+                    if (*mark != 0)
+                        node.note += (node.note.empty() ? "" : ", ") + std::string(mark);
+                node.depth = depth + 1;
+                node.x     = int(std::lround(text.x / scale));
+                node.y     = int(std::lround(text.y / scale));
+                node.w     = int(std::lround(text.w / scale));
+                node.h     = int(std::lround(text.h / scale));
+                if (!matches_query(node, o))
+                    continue;
+                if (int(nodes.size()) >= o.max_nodes || texts_listed++ >= kMaxTextsPerPanel)
+                    ++omitted;
+                else
+                    nodes.push_back(std::move(node));
+                continue;
+            }
             const ImGuiWrapper::RecordedItem& item = items[std::size_t(e.item)];
             const std::string                 name = imgui_item_name(item);
             const std::string                 label = clean_imgui_label(item.label);

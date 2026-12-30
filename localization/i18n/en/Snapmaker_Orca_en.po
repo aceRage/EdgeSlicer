@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 13:25-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -11304,13 +11304,86 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr ""
 
+msgid "create new preset failed."
+msgstr ""
+
+msgid "Save first layer result"
+msgstr ""
+
+msgid "Test"
+msgstr ""
+
+msgid "Best square"
+msgstr ""
+
+msgid "Z offset"
+msgstr ""
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+
+msgid "Stock preset, save as"
+msgstr ""
+
+msgid "Printer"
+msgstr ""
+
+msgid "Save the Z offset to"
+msgstr ""
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+
+msgid "Bottom surface flow ratio"
+msgstr ""
+
+msgid "Undo"
+msgstr ""
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr ""
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr ""
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr ""
+
+msgid "Your presets already print like this square."
+msgstr ""
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr ""
+
 msgid "Save max flowrate result"
 msgstr ""
 
 msgid "High flow"
-msgstr ""
-
-msgid "Test"
 msgstr ""
 
 msgid "Save to filament"
@@ -11337,12 +11410,6 @@ msgid ""
 msgstr ""
 
 msgid "Safety margin"
-msgstr ""
-
-msgid "Stock preset, save as"
-msgstr ""
-
-msgid "Undo"
 msgstr ""
 
 msgid ""
@@ -11389,13 +11456,6 @@ msgstr ""
 
 #, boost-format
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
-msgstr ""
-
-msgid "create new preset failed."
-msgstr ""
-
-#, boost-format
-msgid "%1% could not be saved."
 msgstr ""
 
 #, boost-format
@@ -11863,9 +11923,6 @@ msgstr ""
 
 msgctxt "Noun"
 msgid "Print"
-msgstr ""
-
-msgid "Printer"
 msgstr ""
 
 msgid "Total estimation"
@@ -12530,6 +12587,21 @@ msgid ""
 msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
+msgstr ""
+
+msgid "Start test"
+msgstr ""
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr ""
+
+msgid "Save result"
+msgstr ""
+
+msgid "Save the Z offset and flow of the best square"
+msgstr ""
+
+msgid "First layer"
 msgstr ""
 
 msgid "Start a new window"
@@ -15587,6 +15659,14 @@ msgid ""
 msgstr ""
 
 msgid "No speeds provided for calibration. Use default optimal speed "
+msgstr ""
+
+msgid "First layer test"
+msgstr ""
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
 msgstr ""
 
 msgid "Import SLA archive"
@@ -18700,10 +18780,16 @@ msgstr ""
 msgid "Overhang speed"
 msgstr ""
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
 
 msgid "Set speed for external and internal bridges"
@@ -21423,6 +21509,53 @@ msgstr ""
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr ""
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr ""
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr ""
+
+msgid "Start the first layer test again."
+msgstr ""
+
+msgid "The first layer height changed."
+msgstr ""
+
+msgid "The first layer test cannot print on a raft."
+msgstr ""
+
+msgid "A square of the first layer test is not one layer high."
+msgstr ""
+
+msgid "The first layer test must print with one filament."
+msgstr ""
+
+msgid "A square of the first layer test has no Z offset."
+msgstr ""
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+
+msgid "The number strips of the first layer test must print first."
+msgstr ""
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr ""
+
 msgid "Honeycomb"
 msgstr ""
 
@@ -23090,9 +23223,6 @@ msgid ""
 "with the filament flow ratio, and if set, the object's flow ratio."
 msgstr ""
 
-msgid "Bottom surface flow ratio"
-msgstr ""
-
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
 "\n"
@@ -23362,23 +23492,95 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
 msgstr ""
 
 msgid "mm/s or %"
 msgstr ""
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr ""
 
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
 
 msgid "Internal"
@@ -23411,31 +23613,30 @@ msgid ""
 "bridge speed are used instead of the process ones."
 msgstr ""
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
 
 msgid ""
@@ -29620,9 +29821,6 @@ msgstr ""
 msgid "Close holes"
 msgstr ""
 
-msgid "Z offset"
-msgstr ""
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -34530,9 +34728,6 @@ msgstr ""
 msgid "Already printed?"
 msgstr ""
 
-msgid "Save result"
-msgstr ""
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -34870,6 +35065,102 @@ msgstr ""
 msgid ""
 "The two-band ironing flow test does not fit on the bed in Y. Use a printer "
 "with a deeper bed."
+msgstr ""
+
+msgid "Lowest"
+msgstr ""
+
+msgid "Highest"
+msgstr ""
+
+msgid "Step size"
+msgstr ""
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+
+msgid "First layer flow"
+msgstr ""
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr ""
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+
+msgid "Enter a number in every field."
+msgstr ""
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr ""
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr ""
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr ""
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
 msgstr ""
 
 msgid "Choose a slot for the selected color"

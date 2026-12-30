@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 13:25-0600\n"
+"POT-Creation-Date: 2026-12-29 21:16-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -13004,14 +13004,99 @@ msgstr ""
 msgid "Speed at %1% mm line"
 msgstr "Скорость при линии %1% мм"
 
+msgid "create new preset failed."
+msgstr "не удалось создать новый профиль."
+
+msgid "Save first layer result"
+msgstr "Сохранить результат теста первого слоя"
+
+msgid "Test"
+msgstr "Тест"
+
+msgid "Best square"
+msgstr "Лучший квадрат"
+
+msgid "Z offset"
+msgstr "Смещение координат оси Z"
+
+msgid ""
+"Pick the row first: the lowest one whose lines are closed, with no gaps you "
+"can see through and no rough or ploughed surface. In that row pick the flow "
+"that is flat, without ridges or grooves. If two squares look alike, peel "
+"them and take the higher, lower-flow one that still held well."
+msgstr ""
+"Сначала выберите ряд: самый низкий, в котором линии сомкнуты, нет просветов "
+"и поверхность не шероховатая и не вспаханная. В этом ряду выберите поток, "
+"при котором поверхность ровная, без гребней и бороздок. Если два квадрата "
+"похожи, отклейте их и возьмите тот, что выше и с меньшим потоком, если он "
+"ещё хорошо держался."
+
+msgid "Stock preset, save as"
+msgstr "Стандартный профиль, сохранить как"
+
+# ?????6
+msgid "Printer"
+msgstr "Профиль принтера"
+
+msgid "Save the Z offset to"
+msgstr "Сохранить смещение Z в"
+
+msgid ""
+"Filament: only prints with this filament change. Printer: every print on "
+"this printer changes."
+msgstr ""
+"Профиль прутка: меняется только печать этим прутком. Профиль принтера: "
+"меняется вся печать на этом принтере."
+
+msgid "Bottom surface flow ratio"
+msgstr "Коэффициент потока на нижней поверхности"
+
+msgid "Undo"
+msgstr "Отмена действия"
+
+msgid ""
+"There is no first layer test to save yet. Start one with Calibration > First "
+"layer > Start test and print it first."
+msgstr ""
+"Пока нет теста первого слоя для сохранения. Запустите его через «Калибровка "
+"> Первый слой > Начать тест» и сначала напечатайте."
+
+#, boost-format
+msgid "%1% is not there any more."
+msgstr "%1% больше нет."
+
+#, boost-format
+msgid "%1%: %2%, no change"
+msgstr "%1%: %2%, без изменений"
+
+#, boost-format
+msgid "%1%: %2% (it is %3% now)"
+msgstr "%1%: %2% (сейчас %3%)"
+
+#, boost-format
+msgid ""
+"Careful: %1% also changed since this test, from %2% to %3%. The two Z "
+"offsets add up."
+msgstr ""
+"Внимание: после этого теста значение в %1% тоже изменилось, с %2% на %3%. "
+"Оба смещения Z складываются."
+
+#, boost-format
+msgid "Saved to %1%"
+msgstr "Сохранено в %1%"
+
+msgid "Your presets already print like this square."
+msgstr "Ваши профили уже печатают так же, как этот квадрат."
+
+#, boost-format
+msgid "%1% could not be saved."
+msgstr "Не удалось сохранить %1%."
+
 msgid "Save max flowrate result"
 msgstr "Сохранить результат теста макс. объёмного расхода"
 
 msgid "High flow"
 msgstr "Высокий расход"
-
-msgid "Test"
-msgstr "Тест"
 
 msgid "Save to filament"
 msgstr "Сохранить в пруток"
@@ -13045,12 +13130,6 @@ msgstr ""
 
 msgid "Safety margin"
 msgstr "Запас надёжности"
-
-msgid "Stock preset, save as"
-msgstr "Стандартный профиль, сохранить как"
-
-msgid "Undo"
-msgstr "Отмена действия"
 
 msgid ""
 "There is no max flowrate test to save yet. Start one with Calibration > Max "
@@ -13107,13 +13186,6 @@ msgstr ""
 #, boost-format
 msgid "%1% already has a row for %2% mm layers: %3%. Replace it with %4%?"
 msgstr "Для %1% уже есть строка для слоёв %2% мм: %3%. Заменить её на %4%?"
-
-msgid "create new preset failed."
-msgstr "не удалось создать новый профиль."
-
-#, boost-format
-msgid "%1% could not be saved."
-msgstr "Не удалось сохранить %1%."
 
 #, boost-format
 msgid "Saved to %1%: at least %2% at %3% mm layers"
@@ -13601,10 +13673,6 @@ msgstr "Смена цвета"
 msgctxt "Noun"
 msgid "Print"
 msgstr "Печать"
-
-# ?????6
-msgid "Printer"
-msgstr "Профиль принтера"
 
 msgid "Total estimation"
 msgstr "Общая оценка"
@@ -14319,6 +14387,21 @@ msgstr ""
 
 msgid "The Mobile Hub did not start. Please try again in a moment."
 msgstr "Мобильный хаб не запустился. Повторите попытку через некоторое время."
+
+msgid "Start test"
+msgstr "Начать тест"
+
+msgid "Print squares with different Z offsets and flows on one plate"
+msgstr "Напечатать на одном столе квадраты с разными смещениями Z и потоками"
+
+msgid "Save result"
+msgstr "Сохранить результат"
+
+msgid "Save the Z offset and flow of the best square"
+msgstr "Сохранить смещение Z и поток лучшего квадрата"
+
+msgid "First layer"
+msgstr "Первый слой"
 
 msgid "Start a new window"
 msgstr "Открыть новое окно"
@@ -17761,6 +17844,16 @@ msgid "No speeds provided for calibration. Use default optimal speed "
 msgstr ""
 "Не заданы скорости для калибровки. Использовать оптимальную скорость по "
 "умолчанию "
+
+msgid "First layer test"
+msgstr "Тест первого слоя"
+
+msgid ""
+"The test does not suit the settings of the new project. Start it again to "
+"see what is allowed now."
+msgstr ""
+"Тест не подходит к настройкам нового проекта. Запустите его снова, чтобы "
+"увидеть, что допустимо сейчас."
 
 msgid "Import SLA archive"
 msgstr "Импорт SLA архива"
@@ -21542,16 +21635,17 @@ msgstr "Скорость печати других слоёв"
 msgid "Overhang speed"
 msgstr "Скорость печати нависаний"
 
+#, no-c-format, no-boost-format
 msgid ""
-"This is the speed for various overhang degrees. Overhang degrees are "
-"expressed as a percentage of line width. 0 speed means no slowing down for "
-"the overhang degree range and wall speed is used"
+"Wall speeds by how much of the line width overhangs the layer below. Each "
+"value is the speed reached at that overhang. In between, the speed changes "
+"gradually, starting from the normal wall speed at 10%. 0 means using the "
+"wall speed.\n"
+"\n"
+"Curved is a separate speed for fully overhanging walls that are not one "
+"straight line. The whole wall prints at it, and 0 leaves these walls at the "
+"speed they get without it."
 msgstr ""
-"Скорость печати нависаний разной степени свеса. Размер этого свеса "
-"выражается в процентах от ширины линии. Скорость 0 означает, что для данного "
-"диапазона нависаний замедление отсутствует и используется скорость "
-"периметра. Скорость для промежуточных значений рассчитывается с помощью "
-"линейной интерполяции."
 
 msgid "Set speed for external and internal bridges"
 msgstr "Скорость печати внешних и внутренних мостов."
@@ -24699,6 +24793,61 @@ msgstr "Юбка укорочена на границе досягаемости
 msgid "Skirt shortened at the edge of the right nozzle's reach."
 msgstr "Юбка укорочена на границе досягаемости правого сопла."
 
+msgid "The first layer test cannot print with a mixed filament."
+msgstr "Тест первого слоя нельзя печатать смешанным цветом."
+
+msgid ""
+"The first layer test is no longer active: all its squares print at the same "
+"height. Start the test again to print the Z offsets."
+msgstr ""
+"Тест первого слоя больше не активен: все квадраты печатаются на одной "
+"высоте. Запустите тест снова, чтобы напечатать смещения Z."
+
+msgid ""
+"The first layer test cannot print by object. Set the print sequence to by "
+"layer."
+msgstr ""
+"Тест первого слоя нельзя печатать по очереди. Выберите последовательность "
+"печати «Одновременно»."
+
+msgid "The first layer test cannot print in spiral vase mode."
+msgstr "Тест первого слоя нельзя печатать в режиме спиральной вазы."
+
+msgid "Start the first layer test again."
+msgstr "Запустите тест первого слоя снова."
+
+msgid "The first layer height changed."
+msgstr "Высота первого слоя изменилась."
+
+msgid "The first layer test cannot print on a raft."
+msgstr "Тест первого слоя нельзя печатать на подложке."
+
+msgid "A square of the first layer test is not one layer high."
+msgstr "Высота одного из квадратов теста первого слоя не равна одному слою."
+
+msgid "The first layer test must print with one filament."
+msgstr "Тест первого слоя нужно печатать одним прутком."
+
+msgid "A square of the first layer test has no Z offset."
+msgstr "У одного из квадратов теста первого слоя нет смещения Z."
+
+#, boost-format
+msgid ""
+"A square of the first layer test has a Z offset of %1% mm. With these "
+"settings it can be %2% to %3% mm."
+msgstr ""
+"Смещение Z одного из квадратов теста первого слоя — %1% мм. С этими "
+"настройками допустимо от %2% до %3% мм."
+
+msgid "The number strips of the first layer test must print first."
+msgstr "Полоски с числами теста первого слоя должны печататься первыми."
+
+msgid ""
+"The rows of the first layer test must print from the highest to the lowest."
+msgstr ""
+"Ряды теста первого слоя должны печататься от самого высокого к самому "
+"низкому."
+
 msgid "Honeycomb"
 msgstr "Соты"
 
@@ -26976,9 +27125,6 @@ msgstr ""
 "путем умножения введенного здесь значения на коэффициент потока прутка, и "
 "если он задан, на коэффициент потока модели."
 
-msgid "Bottom surface flow ratio"
-msgstr "Коэффициент потока на нижней поверхности"
-
 # ???1
 msgid ""
 "This factor affects the amount of material for bottom solid infill.\n"
@@ -27354,59 +27500,96 @@ msgid ""
 "Note: When this option is enabled, overhang perimeters are treated like "
 "overhangs, meaning the overhang speed is applied even if the overhanging "
 "perimeter is part of a bridge. For example, when the perimeters are 100% "
-"overhanging, with no wall supporting them from underneath, the 100% overhang "
-"speed will be applied."
+"overhanging, with no wall supporting them from underneath, the 87% overhang "
+"speed will be applied. If the Curved overhang speed is set, a 100% "
+"overhanging perimeter that is not a straight line prints at that speed "
+"instead, limited to the 87% overhang speed."
 msgstr ""
-"Включите эту опцию, чтобы замедлять печать там, где периметры могли "
-"загнуться вверх. Например, дополнительное замедление применяется при печати "
-"нависаний на острых углах, таких как нос корпуса Benchy, уменьшая загибание, "
-"которое накапливается от слоя к слою.\n"
-"\n"
-"Как правило, эту опцию рекомендуется держать включённой, если только "
-"охлаждение принтера не настолько мощное или скорость печати не настолько "
-"низкая, что загибания периметров не происходит. \n"
-"При печати с высокой скоростью внешнего периметра этот параметр при "
-"замедлении может вызывать артефакты на периметрах: из-за потенциально "
-"большого разброса скоростей печати экструдер не успевает за требуемым "
-"изменением потока.\n"
-"Основная причина таких артефактов — скорее всего, слегка неточная настройка "
-"PA, особенно в сочетании с большим временем сглаживания PA.\n"
-"\n"
-"Рекомендации при включении этой опции:\n"
-"1. Уменьшите время сглаживания Pressure Advance до 0.015 - 0.02, чтобы "
-"экструдер быстрее реагировал на изменения скорости.\n"
-"2. Увеличьте минимальные скорости печати, чтобы ограничить величину "
-"замедления и уменьшить разницу между быстрыми и медленными участками.\n"
-"3. Если артефакты остаются, включите сглаживание скорости экструзии (ERS), "
-"чтобы ещё больше сгладить переходы потока.\n"
-"\n"
-"Примечание: при включении этой опции нависающие периметры считаются "
-"нависаниями, то есть скорость нависания применяется, даже если нависающий "
-"периметр является частью моста. Например, когда периметры нависают на 100% и "
-"снизу их не поддерживает никакой периметр, будет применена скорость для 100% "
-"нависания."
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 25%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 25% of the line width overhangs the layer below. Up "
+"to 10% overhang walls keep their normal speed, and between 10% and 25% the "
+"speed changes gradually to this one. 0 means using the wall speed."
+msgstr ""
 
 msgid "mm/s or %"
 msgstr "мм/с или %"
 
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 50%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 50% of the line width overhangs the layer below. "
+"Between 25% and 50% the speed changes gradually from the 25% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 75%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 75% of the line width overhangs the layer below. "
+"Between 50% and 75% the speed changes gradually from the 50% speed to this "
+"one. 0 means using the wall speed."
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 87%"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the filament's 100% speed if the filament overrides the overhang "
+"speeds and has one set, otherwise this 87% speed with Slow down for curled "
+"perimeters on, or the external bridge speed with it off. Curved is a "
+"separate speed and not the end of this change."
+msgstr ""
+
+msgid "Fully overhanging curved wall speed"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Speed of walls that hang fully over the layer below and are not one straight "
+"line: they curve or turn a corner. The whole overhanging wall prints at this "
+"speed. A straight one is taken as the edge of a bridge and does not use it. "
+"Needs Detect overhang walls and Slow down for overhangs.\n"
+"\n"
+"It is limited to the reference wall speed, and with Slow down for curled "
+"perimeters enabled, to the 87% overhang speed. A 100% speed set in a "
+"filament that overrides the overhang speeds is used instead of this one. A "
+"value of 0 prints these walls at the external bridge speed, or with Slow "
+"down for curled perimeters enabled, at the 87% overhang speed, limited by "
+"the bridge speed. Values in % are relative to the reference wall speed."
+msgstr ""
+
 msgid "External"
 msgstr "Внешние"
 
-# ???
+#, no-c-format, no-boost-format
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
 "In addition, if Slow down for curled perimeters is disabled or Classic "
 "overhang mode is enabled, it will be the print speed of overhang walls that "
 "are supported by less than 13%, whether they are part of a bridge or an "
-"overhang."
+"overhang. A fully overhanging wall that is not straight prints at the Curved "
+"overhang speed instead, if that is set."
 msgstr ""
-"Скорость печати наружных периметров моста.\n"
-"\n"
-"Кроме того, если отключена опция «Замедляться на изогнутых периметрах» или "
-"включён «Классический режим» печати нависаний, то скорость печати будет "
-"какой же, что и для нависающих периметров, которые имеют поддержку менее "
-"13%, независимо от того, являются ли они частью моста или нависания."
 
 msgid "Internal"
 msgstr "Внутренние"
@@ -27451,43 +27634,31 @@ msgstr ""
 "Если включено, вместо настроек процесса используются переключатель "
 "замедления на нависаниях, скорости нависаний и скорость мостов этого прутка."
 
+#, no-c-format, no-boost-format
 msgid ""
-"Speed for walls whose overhang is between 10% and 25% of the line width. 0 "
-"means using the wall speed."
+"Wall speed reached when 87% of the line width overhangs the layer below. "
+"Between 75% and 87% the speed changes gradually from the 75% speed to this "
+"one. 0 means using the wall speed.\n"
+"\n"
+"Above 87% the speed changes gradually to the speed of a wall with nothing "
+"below it: the 100% speed below if it is set, otherwise this 87% speed with "
+"Slow down for curled perimeters on, or the bridge speed with it off."
 msgstr ""
-"Скорость для периметров, нависание которых составляет от 10% до 25% ширины "
-"линии. 0 означает использование скорости периметров."
 
-msgid ""
-"Speed for walls whose overhang is between 25% and 50% of the line width. 0 "
-"means using the wall speed."
+#, no-c-format, no-boost-format
+msgid "Overhang speed at 100%"
 msgstr ""
-"Скорость для периметров, нависание которых составляет от 25% до 50% ширины "
-"линии. 0 означает использование скорости периметров."
-
-msgid ""
-"Speed for walls whose overhang is between 50% and 75% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Скорость для периметров, нависание которых составляет от 50% до 75% ширины "
-"линии. 0 означает использование скорости периметров."
-
-msgid ""
-"Speed for walls whose overhang is between 75% and 100% of the line width. 0 "
-"means using the wall speed."
-msgstr ""
-"Скорость для периметров, нависание которых составляет от 75% до 100% ширины "
-"линии. 0 означает использование скорости периметров."
 
 #, no-c-format, no-boost-format
 msgid ""
-"Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
-"means using the bridge speed there (the 75%-100% speed with Slow down for "
-"curled perimeters)."
+"Wall speed reached when the whole line width overhangs the layer below. "
+"Between 87% and 100% the speed changes gradually from the 87% speed to this "
+"one.\n"
+"\n"
+"0 means using the process's Curved overhang speed for walls that are not one "
+"straight line, if that is set, and otherwise the bridge speed (the 87% "
+"overhang speed with Slow down for curled perimeters)."
 msgstr ""
-"Скорость периметра со 100% нависанием, у которого нет перекрытия с нижним "
-"слоем. 0 означает, что там используется скорость моста (скорость для "
-"75%-100% при включённой опции «Замедляться на изогнутых периметрах»)."
 
 msgid ""
 "Speed of bridge and completely overhang wall. A percentage internal bridge "
@@ -35955,9 +36126,6 @@ msgstr "Чётный-нечётный"
 msgid "Close holes"
 msgstr "Закрытие отверстий"
 
-msgid "Z offset"
-msgstr "Смещение координат оси Z"
-
 msgid ""
 "This value will be added (or subtracted) from all the Z coordinates in the "
 "output G-code. It is used to compensate for bad Z endstop position: for "
@@ -42289,9 +42457,6 @@ msgstr "Вики-руководство: калибровка объёмного
 msgid "Already printed?"
 msgstr "Уже напечатано?"
 
-msgid "Save result"
-msgstr "Сохранить результат"
-
 msgid ""
 "Please input valid values:\n"
 "start > 0\n"
@@ -42720,6 +42885,125 @@ msgid ""
 msgstr ""
 "Двухполосный тест потока разглаживания не помещается на стол по Y. "
 "Используйте принтер с более глубоким столом."
+
+msgid "Lowest"
+msgstr "Мин."
+
+msgid "Highest"
+msgstr "Макс."
+
+msgid "Step size"
+msgstr "Шаг"
+
+msgid "One row of squares for each value. Lower prints closer to the plate."
+msgstr ""
+"Один ряд квадратов на каждое значение. Чем меньше значение, тем ближе к "
+"столу идёт печать."
+
+msgid "First layer flow"
+msgstr "Поток первого слоя"
+
+msgid ""
+"One column of squares for each value: the Bottom surface flow ratio. It "
+"changes the lines that fill a square, not the wall around it."
+msgstr ""
+"Один столбец квадратов на каждое значение: это Коэффициент потока на нижней "
+"поверхности. Он меняет линии, заполняющие квадрат, но не стенку вокруг него."
+
+#, boost-format
+msgid "The flow was set back: this test goes from %1% to %2%."
+msgstr "Поток возвращён в пределы: этот тест охватывает от %1% до %2%."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: lower would press too much plastic into the gap at a "
+"flow of %2%."
+msgstr ""
+"Смещение Z установлено на %1% мм: ниже при потоке %2% в зазор попадёт "
+"слишком много пластика."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the nozzle must stay at least %2% mm above the "
+"plate, your Z offsets included."
+msgstr ""
+"Смещение Z установлено на %1% мм: сопло должно оставаться не ниже %2% мм над "
+"столом с учётом ваших смещений Z."
+
+#, boost-format
+msgid "Z offset set to %1% mm: the test goes at most %2% mm lower than now."
+msgstr ""
+"Смещение Z установлено на %1% мм: тест опускается не более чем на %2% мм "
+"ниже текущего."
+
+#, boost-format
+msgid ""
+"Z offset set to %1% mm: the test goes at most %2%%% of the first layer "
+"height lower than now."
+msgstr ""
+"Смещение Z установлено на %1% мм: тест опускается не более чем на %2%%% "
+"высоты первого слоя ниже текущего."
+
+#, boost-format
+msgid "Z offset set to %1% mm, the highest this test prints."
+msgstr "Смещение Z установлено на %1% мм — это максимум для этого теста."
+
+#, boost-format
+msgid ""
+"No test possible: with your Z offsets the first layer already prints at %1% "
+"mm."
+msgstr ""
+"Тест невозможен: с вашими смещениями Z первый слой уже печатается на высоте "
+"%1% мм."
+
+msgid "Enter a number in every field."
+msgstr "Введите число в каждое поле."
+
+msgid ""
+"The lowest value must not be above the highest, and the step size must be at "
+"least 0.01."
+msgstr ""
+"Минимум не должен превышать максимум, а шаг должен быть не меньше 0.01."
+
+#, boost-format
+msgid "At most %1% values each. Use a larger step or a smaller range."
+msgstr "Не более %1% значений для каждого. Увеличьте шаг или сузьте диапазон."
+
+msgid "The squares do not fit on the plate. Use fewer values."
+msgstr "Квадраты не помещаются на столе. Уменьшите количество значений."
+
+#, boost-format
+msgid "First layer %1% mm, %2%%3% mm/s (from your settings)"
+msgstr "Первый слой %1% мм, %2%%3% мм/с (из ваших настроек)"
+
+#, boost-format
+msgid ""
+"%1% squares, %2% x %3% mm, about %4% min and %5% g (without heating and "
+"start G-code)"
+msgstr ""
+"Квадратов: %1%, %2% x %3% мм, около %4% мин и %5% г (без нагрева и "
+"стартового G-кода)"
+
+#, boost-format
+msgid "Lowest Z offset allowed here: %1% mm. 0 is how the printer prints now."
+msgstr ""
+"Наименьшее допустимое здесь смещение Z: %1% мм. 0 — так, как принтер "
+"печатает сейчас."
+
+#, boost-format
+msgid ""
+"Your printer and filament already have a Z offset of %1% mm together. The "
+"test adds to it."
+msgstr ""
+"У принтера и прутка уже есть общее смещение Z %1% мм. Тест прибавляется к "
+"нему."
+
+msgid ""
+"The printer's start G-code also shifts Z on some plates. The test adds to "
+"that too."
+msgstr ""
+"Стартовый G-код принтера тоже сдвигает Z на некоторых пластинах. Тест "
+"прибавляется и к этому."
 
 msgid "Choose a slot for the selected color"
 msgstr "Укажите слот для выбранного цвета"
@@ -62091,6 +62375,131 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#~ msgid ""
+#~ "This is the speed for various overhang degrees. Overhang degrees are "
+#~ "expressed as a percentage of line width. 0 speed means no slowing down "
+#~ "for the overhang degree range and wall speed is used"
+#~ msgstr ""
+#~ "Скорость печати нависаний разной степени свеса. Размер этого свеса "
+#~ "выражается в процентах от ширины линии. Скорость 0 означает, что для "
+#~ "данного диапазона нависаний замедление отсутствует и используется "
+#~ "скорость периметра. Скорость для промежуточных значений рассчитывается с "
+#~ "помощью линейной интерполяции."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Enable this option to slow down printing in areas where perimeters may "
+#~ "have curled upwards. For example, additional slowdown will be applied "
+#~ "when printing overhangs on sharp corners like the front of the Benchy "
+#~ "hull, reducing curling which compounds over multiple layers.\n"
+#~ "\n"
+#~ "It is generally recommended to have this option switched on unless your "
+#~ "printer cooling is powerful enough or the print speed is slow enough that "
+#~ "perimeter curling does not happen. \n"
+#~ "If printing with a high external perimeter speed, this parameter may "
+#~ "introduce wall artifacts when slowing down, due to the potentially large "
+#~ "variance in print speeds causing the extruder to be unable to keep up "
+#~ "with the requested flow change.\n"
+#~ "Root cause of these artefacts is most likely PA tuning being slightly "
+#~ "off, especially when combined with a high PA smooth time.\n"
+#~ "\n"
+#~ "Recommendations when enabling this option:\n"
+#~ "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder "
+#~ "reacts quickly to the speed changes.\n"
+#~ "2. Increase the minimum print speeds to limit the magnitude of the "
+#~ "slowdown and reduce the variance between fast and slow segments.\n"
+#~ "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to "
+#~ "further smooth the flow transitions.\n"
+#~ "\n"
+#~ "Note: When this option is enabled, overhang perimeters are treated like "
+#~ "overhangs, meaning the overhang speed is applied even if the overhanging "
+#~ "perimeter is part of a bridge. For example, when the perimeters are 100% "
+#~ "overhanging, with no wall supporting them from underneath, the 100% "
+#~ "overhang speed will be applied."
+#~ msgstr ""
+#~ "Включите эту опцию, чтобы замедлять печать там, где периметры могли "
+#~ "загнуться вверх. Например, дополнительное замедление применяется при "
+#~ "печати нависаний на острых углах, таких как нос корпуса Benchy, уменьшая "
+#~ "загибание, которое накапливается от слоя к слою.\n"
+#~ "\n"
+#~ "Как правило, эту опцию рекомендуется держать включённой, если только "
+#~ "охлаждение принтера не настолько мощное или скорость печати не настолько "
+#~ "низкая, что загибания периметров не происходит. \n"
+#~ "При печати с высокой скоростью внешнего периметра этот параметр при "
+#~ "замедлении может вызывать артефакты на периметрах: из-за потенциально "
+#~ "большого разброса скоростей печати экструдер не успевает за требуемым "
+#~ "изменением потока.\n"
+#~ "Основная причина таких артефактов — скорее всего, слегка неточная "
+#~ "настройка PA, особенно в сочетании с большим временем сглаживания PA.\n"
+#~ "\n"
+#~ "Рекомендации при включении этой опции:\n"
+#~ "1. Уменьшите время сглаживания Pressure Advance до 0.015 - 0.02, чтобы "
+#~ "экструдер быстрее реагировал на изменения скорости.\n"
+#~ "2. Увеличьте минимальные скорости печати, чтобы ограничить величину "
+#~ "замедления и уменьшить разницу между быстрыми и медленными участками.\n"
+#~ "3. Если артефакты остаются, включите сглаживание скорости экструзии "
+#~ "(ERS), чтобы ещё больше сгладить переходы потока.\n"
+#~ "\n"
+#~ "Примечание: при включении этой опции нависающие периметры считаются "
+#~ "нависаниями, то есть скорость нависания применяется, даже если нависающий "
+#~ "периметр является частью моста. Например, когда периметры нависают на "
+#~ "100% и снизу их не поддерживает никакой периметр, будет применена "
+#~ "скорость для 100% нависания."
+
+# ???
+#~ msgid ""
+#~ "Speed of the externally visible bridge extrusions.\n"
+#~ "\n"
+#~ "In addition, if Slow down for curled perimeters is disabled or Classic "
+#~ "overhang mode is enabled, it will be the print speed of overhang walls "
+#~ "that are supported by less than 13%, whether they are part of a bridge or "
+#~ "an overhang."
+#~ msgstr ""
+#~ "Скорость печати наружных периметров моста.\n"
+#~ "\n"
+#~ "Кроме того, если отключена опция «Замедляться на изогнутых периметрах» "
+#~ "или включён «Классический режим» печати нависаний, то скорость печати "
+#~ "будет какой же, что и для нависающих периметров, которые имеют поддержку "
+#~ "менее 13%, независимо от того, являются ли они частью моста или нависания."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 10% and 25% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Скорость для периметров, нависание которых составляет от 10% до 25% "
+#~ "ширины линии. 0 означает использование скорости периметров."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 25% and 50% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Скорость для периметров, нависание которых составляет от 25% до 50% "
+#~ "ширины линии. 0 означает использование скорости периметров."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 50% and 75% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Скорость для периметров, нависание которых составляет от 50% до 75% "
+#~ "ширины линии. 0 означает использование скорости периметров."
+
+#~ msgid ""
+#~ "Speed for walls whose overhang is between 75% and 100% of the line width. "
+#~ "0 means using the wall speed."
+#~ msgstr ""
+#~ "Скорость для периметров, нависание которых составляет от 75% до 100% "
+#~ "ширины линии. 0 означает использование скорости периметров."
+
+#, no-c-format, no-boost-format
+#~ msgid ""
+#~ "Speed of 100% overhang wall which has 0 overlap with the lower layer. 0 "
+#~ "means using the bridge speed there (the 75%-100% speed with Slow down for "
+#~ "curled perimeters)."
+#~ msgstr ""
+#~ "Скорость периметра со 100% нависанием, у которого нет перекрытия с нижним "
+#~ "слоем. 0 означает, что там используется скорость моста (скорость для "
+#~ "75%-100% при включённой опции «Замедляться на изогнутых периметрах»)."
 
 #~ msgid ""
 #~ "Painted insets are not part of this file. Make them permanent and export "

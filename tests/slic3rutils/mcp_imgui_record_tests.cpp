@@ -1,10 +1,11 @@
 // Canvas ImGui names for widget_list (OrcaSlicer #18434, Edge cut): the recorder, the names Edge's
-// 3D view gives its buttons, menus and sliders, and the listed eye and disabled states.
+// 3D view gives its buttons, menus and sliders, the listed eye and disabled states, and the texts of its panels.
 // Test names contain no commas.
 
 #include <catch2/catch.hpp>
 
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/Mcp/ProblemText.hpp"
 #include "slic3r/GUI/Mcp/UiRefs.hpp"
 
 #include <imgui/imgui.h>
@@ -326,4 +327,161 @@ TEST_CASE("Mcp: the imgui recorder tells an input and what it shows but no passw
     CHECK(item("##hinted").kind == "input");
     CHECK(item("##hinted").value.empty()); // the hint is no value
     CHECK(item("Apply").kind.empty());
+}
+
+namespace {
+
+// Draws `panel` twice, as the first frame of a window is hidden, and gives the texts the second one recorded.
+template<class Draw> std::vector<ImGuiWrapper::RecordedText> recorded_texts_of(ImGuiWrapper& imgui, bool recording, Draw panel)
+{
+    int owner = 0;
+    imgui.set_item_recording(recording);
+    for (int frame = 0; frame < 2; ++frame) {
+        imgui.set_frame_owner(&owner);
+        begin_headless_frame();
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            ctx->TestEngineHookItems = recording;
+            ctx->TestEngine          = recording ? &imgui : nullptr;
+        }
+        panel();
+        imgui.end_frame();
+    }
+    const auto texts = imgui.recorded_texts(&owner);
+    imgui.set_item_recording(false);
+    return texts;
+}
+
+const ImGuiWrapper::RecordedText* find_text(const std::vector<ImGuiWrapper::RecordedText>& texts, const std::string& text)
+{
+    for (const ImGuiWrapper::RecordedText& t : texts)
+        if (t.text == text)
+            return &t;
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("Mcp: the texts of a panel are recorded whole with their colour and state", "[Mcp][Edge][McpPanelText]")
+{
+    ensure_wx_app();
+    ImGuiWrapper      imgui;
+    const std::string hint  = "A hint that is much longer than the panel is wide and so takes several lines of it";
+    const auto        texts = recorded_texts_of(imgui, true, [&] {
+        ImGui::SetNextWindowSize(ImVec2(300.f, 300.f));
+        imgui.begin(std::string("Inset"), ImGuiWindowFlags_NoTitleBar);
+        imgui.text(std::string("Prints 0.64 mm deep (4 layers)"));
+        imgui.text_wrapped(hint, 120.f);
+        imgui.warning_text("Too deep");
+        ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, "Orange");
+        ImGuiWrapper::text_colored(ImGuiWrapper::COL_RED, "Red");
+        ImGui::TextDisabled("%s", "Direct call");
+        imgui.disabled_begin(true);
+        imgui.text(std::string("Greyed out"));
+        imgui.disabled_end();
+        ImGui::Button("A button");
+        imgui.end();
+    });
+
+    REQUIRE(texts.size() == 7);
+    const ImGuiWrapper::RecordedText& plain = texts[0];
+    CHECK(plain.text == "Prints 0.64 mm deep (4 layers)");
+    CHECK(plain.window == "Inset");
+    CHECK(plain.tone.empty());
+    CHECK_FALSE(plain.disabled);
+    CHECK_FALSE(plain.clipped);
+    CHECK_FALSE(plain.cut);
+    CHECK_FALSE(plain.tooltip);
+    CHECK(plain.w > 0.f);
+
+    const ImGuiWrapper::RecordedText* wrapped = find_text(texts, hint);
+    REQUIRE(wrapped != nullptr);
+    CHECK(wrapped->h > 1.5f * wrapped->line_h);
+    CHECK(wrapped->y > plain.y);
+
+    const auto tone = [&texts](const char* text) {
+        INFO(text);
+        const ImGuiWrapper::RecordedText* found = find_text(texts, text);
+        REQUIRE(found != nullptr);
+        return found->tone;
+    };
+    CHECK(tone("Too deep") == "warning");
+    CHECK(tone("Orange") == "orange");
+    CHECK(tone("Red") == "red");
+    CHECK(tone("Direct call") == "grey");
+    CHECK(find_text(texts, "Greyed out")->disabled);
+}
+
+TEST_CASE("Mcp: a scrolled-out text is told apart and a collapsed panel has none", "[Mcp][Edge][McpPanelText]")
+{
+    ensure_wx_app();
+    ImGuiWrapper imgui;
+    const auto   texts = recorded_texts_of(imgui, true, [&] {
+        ImGui::SetNextWindowSize(ImVec2(120.f, 80.f));
+        imgui.begin(std::string("Small"), ImGuiWindowFlags_NoTitleBar);
+        ImGui::Text("Wider than the panel it is in and cut off at its edge");
+        ImGui::Dummy(ImVec2(10.f, 400.f));
+        ImGui::Text("Below");
+        imgui.end();
+        ImGui::SetNextWindowCollapsed(true);
+        ImGui::Begin("Collapsed");
+        ImGui::Text("Not drawn");
+        ImGui::End();
+    });
+    REQUIRE(texts.size() == 2);
+    CHECK(texts[0].cut);
+    CHECK(texts[1].text == "Below");
+    CHECK(texts[1].clipped);
+}
+
+TEST_CASE("Mcp: a shown tooltip is recorded and one that a later one replaced is not", "[Mcp][Edge][McpPanelText]")
+{
+    ensure_wx_app();
+    ImGuiWrapper imgui;
+    const auto   texts = recorded_texts_of(imgui, true, [&] {
+        imgui.tooltip("How deep the inset is", 200.f);
+        ImGui::SetTooltip("The later one");
+    });
+    CHECK(find_text(texts, "How deep the inset is") == nullptr);
+    const auto one = recorded_texts_of(imgui, true, [&] { imgui.tooltip("How deep the inset is", 200.f); });
+    REQUIRE(one.size() == 1);
+    CHECK(one[0].text == "How deep the inset is");
+    CHECK(one[0].tooltip);
+}
+
+TEST_CASE("Mcp: withheld texts and texts drawn without recording leave nothing behind", "[Mcp][Edge][McpPanelText]")
+{
+    ensure_wx_app();
+    ImGuiWrapper imgui;
+    const auto   panel = [&] {
+        ImGui::SetNextWindowSize(ImVec2(200.f, 200.f));
+        imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoTitleBar);
+        imgui.withhold_window_text();
+        ImGui::Text("; printhost_apikey = hush");
+        ImGui::BeginChild("lines", ImVec2(100.f, 50.f));
+        ImGui::Text("; more of it");
+        ImGui::EndChild();
+        imgui.end();
+        ImGui::SetNextWindowSize(ImVec2(200.f, 200.f));
+        imgui.begin(std::string("Legend"), ImGuiWindowFlags_NoTitleBar);
+        ImGui::Text("Outer wall");
+        imgui.end();
+    };
+    const auto texts = recorded_texts_of(imgui, true, panel);
+    REQUIRE(texts.size() == 1);
+    CHECK(texts[0].text == "Outer wall");
+    CHECK(recorded_texts_of(imgui, false, panel).empty());
+}
+
+TEST_CASE("Mcp: a panel text loses its icon glyphs and secrets but keeps its lines", "[Mcp][Edge][McpPanelText]")
+{
+    bool cut = true;
+    CHECK(clean_imgui_text(" \x02" "Bold\x03 and ## hashes\nsecond line\n", cut) == "Bold and ## hashes\nsecond line");
+    CHECK_FALSE(cut);
+    CHECK(clean_imgui_text("\xE0\xA0\x81", cut).empty());
+    CHECK(clean_imgui_text("Pin: a push-fit pin", cut) == "Pin: a push-fit pin");
+    CHECK(clean_imgui_text("Access code: 12345678", cut) == "Access code: [masked]");
+    CHECK(clean_imgui_text("See http://me:pw@host/a/b?key=1", cut) == "See http://host/[masked]");
+    const std::string shortened = clean_imgui_text(std::string(3000, 'a') , cut);
+    CHECK(cut);
+    CHECK(shortened.size() == kMaxProblemText);
 }
