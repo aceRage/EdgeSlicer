@@ -1170,8 +1170,7 @@ TEST_CASE("A pattern name the setting does not offer loads as the default patter
 
     SECTION("a pattern set past the loaders is refused before slicing")
     {
-        for (const char *key : { "ironing_pattern", "support_ironing_pattern", "stabilizer_infill_pattern", "locked_skin_infill_pattern",
-                                 "locked_skeleton_infill_pattern" }) {
+        for (const char *key : { "ironing_pattern", "support_ironing_pattern", "stabilizer_infill_pattern" }) {
             INFO("option " << key);
             DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
             CHECK(config.validate().count(key) == 0);

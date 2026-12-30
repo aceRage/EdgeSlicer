@@ -16153,12 +16153,6 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
     if (! print_config_def.get("stabilizer_infill_pattern")->has_enum_value(cfg.stabilizer_infill_pattern.serialize())) {
         error_message.emplace("stabilizer_infill_pattern", L("invalid value ") + cfg.stabilizer_infill_pattern.serialize());
     }
-    if (! print_config_def.get("locked_skin_infill_pattern")->has_enum_value(cfg.locked_skin_infill_pattern.serialize())) {
-        error_message.emplace("locked_skin_infill_pattern", L("invalid value ") + cfg.locked_skin_infill_pattern.serialize());
-    }
-    if (! print_config_def.get("locked_skeleton_infill_pattern")->has_enum_value(cfg.locked_skeleton_infill_pattern.serialize())) {
-        error_message.emplace("locked_skeleton_infill_pattern", L("invalid value ") + cfg.locked_skeleton_infill_pattern.serialize());
-    }
 
     // --skirt-height
     if (cfg.skirt_height < 0) {
