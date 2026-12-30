@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 11:58-0600\n"
+"POT-Creation-Date: 2026-12-30 13:20-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -22203,13 +22203,6 @@ msgid ""
 "of the model with one nozzle size, or change the layer or first layer height."
 msgstr ""
 
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-
 #, boost-format
 msgid ""
 "While the object %1% itself fits the build volume, it exceeds the maximum "
@@ -33572,6 +33565,14 @@ msgid ""
 "Object %1%: filament %2% starts just above the bed, inside the first slab of "
 "a larger nozzle. Its lowest layers there are printed by that slab. Start the "
 "part on the bed or above the slab."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
 msgstr ""
 
 #, boost-format

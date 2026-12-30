@@ -1913,7 +1913,7 @@ public:
     StringObjectException validate(std::vector<StringObjectException> *warnings = nullptr, Polygons* collison_polygons = nullptr, std::vector<std::pair<Polygon, float>>* height_polygons = nullptr) const override;
     double              skirt_first_layer_height() const;
     Flow                brim_flow() const;
-    // The line one object's brim is laid with: brim_flow(), or the line of its bed slab when it has a slab_brim_layer().
+    // The line one object's brim is laid with: brim_flow(), or the line of its bed slab when it has a slab_brim_region().
     Flow                brim_flow(const PrintObject &object) const;
     // Mixed first slab, printing by object: an object that lies on the bed with slabs only prints nothing on its first
     // layers, and no other object's filament is loaded there to lay its brim (by layer, the first layer's filament does).
