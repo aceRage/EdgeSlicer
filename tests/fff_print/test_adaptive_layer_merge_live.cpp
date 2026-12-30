@@ -592,11 +592,15 @@ TEST_CASE("Adaptive layer merge live: paint that begins just above the bed leave
 {
     // 0.1 layers, too thin for the 0.8: it prints a bed slab of 0.4. The sloped top is painted, so within that slab each
     // layer hands more of the ground from one nozzle to the other. A third to two thirds of it was laid by neither.
+    // Paint on the 0.4's ramp keeps a bare strip as wide as one step of the slope: there the 0.8 owns a single layer of
+    // 0.1, and it lays 0.16 at least. Every layer of such a slope has one, above the slab as well. One step of the flatter
+    // ramp is 7 % of its section, so that direction is held to 10 %; paint on the 0.8's ramp has no such strip.
     DynamicPrintConfig config = two_nozzles("0.4,0.8", "0.1", "0.08,0.16", "0.28,0.56");
     config.set_deserialize_strict({ { "sparse_infill_density", "100%" } });
     for (const auto &[base, paint] : std::vector<std::pair<int, int>>{ { 1, 2 }, { 2, 1 } })
         for (const float high : { 3.f, 1.5f }) {
             CAPTURE(base, paint, high);
+            const double limit = base == 1 ? 0.10 : 0.05;
             Model model;
             add_painted_ramp(model, 0.05f, high, base, paint);
             Print print;
@@ -610,7 +614,7 @@ TEST_CASE("Adaptive layer merge live: paint that begins just above the bed leave
             CHECK(std::any_of(ramp->layers().begin(), ramp->layers().end(), [](const Layer *layer) {
                 const AdaptiveMergePatch *patch = group_top_patch(*layer);
                 return patch != nullptr && patch->bottom_idx == 0; }));
-            CHECK(bare_share(*ramp, 0.4) < 0.05);
+            CHECK(bare_share(*ramp, 0.4) < limit);
             // No slab passes the 0.8's reach, and the 0.4 lays the sliced layers.
             for (const Layer *layer : ramp->layers())
                 if (const AdaptiveMergePatch *patch = group_top_patch(*layer); patch != nullptr)
@@ -620,7 +624,7 @@ TEST_CASE("Adaptive layer merge live: paint that begins just above the bed leave
             config.set_deserialize_strict({ { "bottom_shell_layers", "5" } });
             print.apply(model, config);
             print.process();
-            CHECK(bare_share(*object_named(print, "ramp"), 0.4) < 0.05);
+            CHECK(bare_share(*object_named(print, "ramp"), 0.4) < limit);
             config.set_deserialize_strict({ { "bottom_shell_layers", "3" } });
         }
 }
