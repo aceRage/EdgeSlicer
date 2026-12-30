@@ -191,6 +191,8 @@ enum class NotificationType
     FlushVolumesRepaired,
     // EdgeSlicer: the opened project used a setting that was removed; the hyperlink shows its replacement. Appended.
     RemovedSettingIgnored,
+    // EdgeSlicer: the opened project named a pattern its setting does not offer; the default pattern is used. Appended.
+    PatternReplaced,
 };
 
 class NotificationManager
