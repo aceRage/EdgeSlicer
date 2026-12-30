@@ -29,8 +29,6 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/JobRegistry.hpp
     Mcp/LayerCommandRules.cpp
     Mcp/LayerCommandRules.hpp
-    Mcp/LayerShape.cpp
-    Mcp/LayerShape.hpp
     Mcp/McpArguments.cpp
     Mcp/McpArguments.hpp
     Mcp/McpCore.cpp
