@@ -41,7 +41,7 @@ DualNozzleSync::PrinterState printer_state(MachineObject *obj);
 // so an H3C's nine-slot rack never reached "Sync from printer" (owner bug 2026-11-07). has_report stays false.
 DualNozzleSync::PrinterState nozzle_report_state(MachineObject *obj);
 // The nozzles obj reports, appended to s (no app needed; the part of nozzle_report_state() tests can run headless).
-void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj);
+void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj, bool known_sizes = false);
 
 // Per logical extruder (of `extruders`) the nozzle sizes obj reports, the mounted one first, on a printer with a nozzle rack
 // the rack's too; empty where it reported none. `physical_extruder_map`: the job's. No app needed.

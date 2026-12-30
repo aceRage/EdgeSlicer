@@ -576,6 +576,7 @@ TEST_CASE("the nozzle sizes a Bambu printer reports, by the job's extruders", "[
     auto extruder = [](int id, float diameter) {
         Extder e;
         e.id                      = id;
+        e.nozzle_id               = id;
         e.current_nozzle_type     = ntHardenedSteel;
         e.current_nozzle_diameter = diameter;
         return e;
@@ -608,6 +609,24 @@ TEST_CASE("the nozzle sizes a Bambu printer reports, by the job's extruders", "[
         obj.m_extder_data.extders = { extruder(0, 0.8f) };
         CHECK(sizes(obj, {}, 1) == Sizes{ { 0.8 } });
     }
+    SECTION("a size the report left out is not the 0.4 that stands in for it")
+    {
+        Nozzle unnamed            = nozzle(0, 0.4f);
+        unnamed.diameter_reported = false;
+        obj.m_extder_data.extders = { extruder(0, 0.4f), extruder(1, 0.6f) };
+        obj.m_nozzle_data.nozzles = { unnamed, nozzle(1, 0.6f) };
+        CHECK(sizes(obj, { 1, 0 }, 2) == Sizes{ { 0.6 }, {} });
+        obj.m_nozzle_data.nozzles.push_back(nozzle(0x10, 0.8f)); // with a rack
+        CHECK(sizes(obj, { 1, 0 }, 2) == Sizes{ { 0.6 }, { 0.8 } });
+    }
+    SECTION("a printer that names no nozzle type, as a P1")
+    {
+        obj.m_extder_data.extders                             = { extruder(0, 0.4f) };
+        obj.m_extder_data.extders.front().current_nozzle_type = ntUndefine;
+        obj.m_nozzle_data.nozzles                             = { nozzle(0, 0.4f) };
+        CHECK(sizes(obj, {}, 1) == Sizes{ {} });
+    }
+    SECTION("a printer that has not reported yet") { CHECK(sizes(obj, {}, 1) == Sizes{ {} }); }
     SECTION("nothing reported")
     {
         obj.m_nozzle_data.nozzles.clear();

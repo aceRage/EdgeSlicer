@@ -25,6 +25,7 @@
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -90,9 +91,12 @@ static std::string diameter_string(float d)
 }
 
 // The nozzles obj reports: mounted ones (pos 0/1) and rack slots (0x10 + n).
-void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj)
+// `known_sizes`: without the nozzles whose size the printer did not name.
+void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj, bool known_sizes)
 {
     for (const Nozzle &n : obj->m_nozzle_data.nozzles) {
+        if (known_sizes && !n.diameter_reported)
+            continue;
         DualNozzleSync::PrinterNozzle pn;
         pn.pos      = n.on_rack() ? (0x10 + (n.id & 0xF)) : (n.id & 0xF);
         // H3C: a rack nozzle names its rack position (addr_id, Bambu Studio DevNozzle::GetNozzlePosId), and one whose
@@ -186,12 +190,15 @@ std::vector<std::vector<double>> reported_nozzle_sizes(const MachineObject *obj,
     std::vector<std::vector<double>> out(extruders);
     if (obj == nullptr || extruders == 0)
         return out;
-    DualNozzleSync::PrinterState state;
-    state.physical_extruder_map = physical_extruder_map;
-    add_reported_nozzles(state, obj);
-    out = reported_available_nozzle_sizes(state, extruders);
+    const std::vector<Nozzle> &nozzles = obj->m_nozzle_data.nozzles;
+    if (obj->has_nozzle_rack()) {
+        DualNozzleSync::PrinterState state;
+        state.physical_extruder_map = physical_extruder_map;
+        add_reported_nozzles(state, obj, true);
+        return reported_available_nozzle_sizes(state, extruders);
+    }
     const std::vector<Extder> &extders = obj->m_extder_data.extders;
-    if (obj->has_nozzle_rack() || extders.empty() || extders.front().current_nozzle_type == ntUndefine)
+    if (extders.empty())
         return out;
     // Without a rack: the nozzle each extruder has now. Orca #12814: on a two-extruder printer each its own, not always the first.
     for (size_t e = 0; e < extruders; ++e) {
@@ -202,7 +209,11 @@ std::vector<std::vector<double>> reported_nozzle_sizes(const MachineObject *obj,
                 if (x.id == physical)
                     used = &x;
         }
-        if (NozzleInfo::diameter_known(used->current_nozzle_diameter))
+        // A nozzle without a type was not reported (P1), and a size the report left out reads 0.4.
+        const bool stand_in = std::any_of(nozzles.begin(), nozzles.end(), [used](const Nozzle &n) {
+            return n.id == used->nozzle_id && !n.diameter_reported;
+        });
+        if (used->current_nozzle_type != ntUndefine && !stand_in && NozzleInfo::diameter_known(used->current_nozzle_diameter))
             out[e] = { double(used->current_nozzle_diameter) };
     }
     return out;
