@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -6385,6 +6385,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13789,6 +13793,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Wyrównaj do osi Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Obraca długie obiekty tak, aby ich dłuższy bok biegł wzdłuż osi Y, jeśli się "
+"tak mieszczą. Dopóki nie ustawisz tego samodzielnie, opcja jest włączona "
+"tylko dla drukarek z ruchomym stołem (i3) drukujących według warstw i obraca "
+"obiekt tylko wtedy, gdy pozwala to lepiej go rozmieścić."
 
 msgid "X-Ray"
 msgstr "Prześwietlenie"
@@ -22043,14 +22057,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool Plate / PLA Plate"
 
+msgid "Smooth Cool Plate"
+msgstr "Gładka płyta Cool Plate"
+
 msgid "Textured Cool Plate"
 msgstr "Teksturowana płyta Cool Plate"
 
 msgid "Engineering Plate"
 msgstr "Płyta inżynieryjna"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Gładka płyta PEI / płyta wysokotemperaturowa"
+msgid "Smooth PEI Plate"
+msgstr "Gładka płyta PEI"
+
+msgid "Smooth High Temp Plate"
+msgstr "Gładka płyta wysokotemperaturowa"
 
 msgid "Textured PEI Plate"
 msgstr "Teksturowana płyta PEI"
@@ -22261,9 +22281,6 @@ msgstr "Nieużywane"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Pomocniczy wentylator chłodzący części (prawy)"
-
-msgid "Smooth PEI Plate"
-msgstr "Gładka płyta PEI"
 
 #, c-format
 msgid "Tool %d"
@@ -26552,12 +26569,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Rodzaje płyt roboczych obsługiwanych przez drukarkę"
-
-msgid "Smooth Cool Plate"
-msgstr "Gładka płyta Cool Plate"
-
-msgid "Smooth High Temp Plate"
-msgstr "Gładka płyta wysokotemperaturowa"
 
 msgid "Default bed type"
 msgstr "Domyślny typ stołu"
@@ -40122,10 +40133,17 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Jeśli włączone, rozmieszczanie obraca każdy długi obiekt tak, aby jego "
+"dłuższy bok biegł wzdłuż osi Y, jeśli się tak mieści. Gdy opcja nie jest "
+"podana, drukarki i3 drukujące według warstw obracają obiekt tylko wtedy, gdy "
+"pozwala to lepiej go rozmieścić, a w pozostałych przypadkach nic nie jest "
+"obracane, tak jak w interfejsie graficznym. Nie działa razem z --allow-"
+"rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Unikaj obszaru kalibracji ekstrudera podczas rozmieszczania"
@@ -45100,6 +45118,11 @@ msgstr "Połączenie z ElegooLink działa prawidłowo."
 msgid "Could not connect to ElegooLink"
 msgstr "Nie można połączyć się z ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nie udało się obliczyć sumy kontrolnej przesyłanego pliku."
 
@@ -47665,6 +47688,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"jego zakrzywiona górna powierzchnia leży tak blisko stołu drukarki, że nad "
+"pierwszą warstwą (Z %1% mm) nie mieści się żadna zakrzywiona warstwa."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47756,21 +47787,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"jego zakrzywiona górna powierzchnia leży tak blisko stołu drukarki, że nad "
-"pierwszą warstwą (Z %1% mm) nie mieści się żadna zakrzywiona warstwa."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Częściowo zakrzywione: zakrzywiona powierzchnia schodzi zbyt blisko stołu "
-"drukarki dla zakrzywionych warstw, które muszą pozostać nad pierwszą warstwą."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -47797,6 +47813,13 @@ msgstr ""
 "Częściowo zakrzywione: poniżej Z %1% mm części obiektu obok zakrzywionej "
 "powierzchni stoją tam, gdzie przechodziłaby głowica drukująca, więc "
 "zakrzywione warstwy zaczynają się powyżej nich."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Częściowo zakrzywione: zakrzywiona powierzchnia schodzi zbyt blisko stołu "
+"drukarki dla zakrzywionych warstw, które muszą pozostać nad pierwszą warstwą."
 
 #, boost-format
 msgid ""
@@ -61212,6 +61235,10 @@ msgstr ""
 "obiekt nie ma zewnętrznej ściany do wypieczenia - najpierw potnij płytę"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Dysza (%1%) nie może drukować filamentu %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "„%1%”: to nie jest średnica dyszy w mm"
 
@@ -61289,10 +61316,6 @@ msgstr ""
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% jest ustawiony do druku na %2%, ale ten stojak ma dysze: %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Dysza (%1%) nie może drukować filamentu %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62208,6 +62231,28 @@ msgstr ""
 #~ "a głowica będzie musiała po nią sięgnąć w dół. Układy, w których doszłoby "
 #~ "przy tym do kolizji z już wydrukowanym obiektem, są odrzucane. Nie działa "
 #~ "przy płynnym timelapse, który wymaga wieży na każdej warstwie."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "ruch zakrzywiony dostałby nieprawidłową wysokość (nadpisania "
+#~ "deweloperskie nie mogą tego zmienić)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "ruch zakrzywiony sięgnąłby Z %1% mm, poniżej pierwszej warstwy (Z %2% mm) "
+#~ "(nadpisania deweloperskie nie mogą tego zmienić)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "wydrukowane jako pełne: %1% (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Gładka płyta PEI / płyta wysokotemperaturowa"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

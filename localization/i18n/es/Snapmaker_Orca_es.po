@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -6442,6 +6442,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13944,6 +13948,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Alinear con el eje Y"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Gira los objetos largos para que su lado largo quede a lo largo del eje Y, "
+"si caben así. Mientras no lo cambie, solo está activado en impresoras de "
+"cama móvil (i3) que imprimen por capa, y entonces solo gira un objeto cuando "
+"así se aprovecha mejor el espacio."
 
 msgid "X-Ray"
 msgstr "Rayos X"
@@ -22295,14 +22309,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Bandeja Fría"
 
+msgid "Smooth Cool Plate"
+msgstr "Bandeja Fría Lisa"
+
 msgid "Textured Cool Plate"
 msgstr "Bandeja Fría Texturizada"
 
 msgid "Engineering Plate"
 msgstr "Bandeja de Ingeniería"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Bandeja PEI suave / Bandeja de Alta Temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Bandeja PEI lisa"
+
+msgid "Smooth High Temp Plate"
+msgstr "Bandeja Lisa de Alta Temperatura"
 
 msgid "Textured PEI Plate"
 msgstr "Bandeja PEI Texturizada"
@@ -22520,9 +22540,6 @@ msgstr "No se usa"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilador auxiliar de refrigeración de piezas (derecho)"
-
-msgid "Smooth PEI Plate"
-msgstr "Bandeja PEI lisa"
 
 #, c-format
 msgid "Tool %d"
@@ -26847,12 +26864,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipos de cama que admite la impresora"
-
-msgid "Smooth Cool Plate"
-msgstr "Bandeja Fría Lisa"
-
-msgid "Smooth High Temp Plate"
-msgstr "Bandeja Lisa de Alta Temperatura"
 
 msgid "Default bed type"
 msgstr "Tipo de cama predeterminado"
@@ -40662,10 +40673,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Si está activado, la organización gira cada objeto largo para que su lado "
+"largo quede a lo largo del eje Y, si cabe así. Si no se indica, las "
+"impresoras i3 que imprimen por capa solo giran un objeto cuando así se "
+"aprovecha mejor el espacio, y en los demás casos no se gira nada, igual que "
+"en la interfaz gráfica. No tiene efecto con --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -45754,6 +45771,11 @@ msgstr "La conexión con ElegooLink funciona correctamente."
 msgid "Could not connect to ElegooLink"
 msgstr "No se ha podido conectar a ElegooLink"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr ""
 "No se ha podido calcular la suma de comprobación del archivo que se va a "
@@ -48317,6 +48339,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"su superficie superior curva está tan cerca de la cama de impresión que no "
+"cabe ninguna capa curva por encima de la primera capa (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48411,22 +48441,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"su superficie superior curva está tan cerca de la cama de impresión que no "
-"cabe ninguna capa curva por encima de la primera capa (Z %1% mm)."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Curvado en parte: la superficie curva baja demasiado cerca de la cama de "
-"impresión para las capas curvas, que deben quedar por encima de la primera "
-"capa."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -48453,6 +48467,14 @@ msgstr ""
 "Curvado en parte: por debajo de Z %1% mm, hay partes del objeto junto a la "
 "superficie curva donde pasaría el cabezal de impresión, así que las capas "
 "curvas empiezan por encima de ellas."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Curvado en parte: la superficie curva baja demasiado cerca de la cama de "
+"impresión para las capas curvas, que deben quedar por encima de la primera "
+"capa."
 
 #, boost-format
 msgid ""
@@ -62126,6 +62148,10 @@ msgstr ""
 "el objeto no tiene perímetro externo que empotrar: lamine primero la bandeja"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "La boquilla %1% no puede imprimir el filamento %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": no es un diámetro de boquilla en mm"
 
@@ -62206,10 +62232,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "El filamento %1% está configurado para imprimirse en %2%, pero ese rack "
 "tiene %3% boquillas."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "La boquilla %1% no puede imprimir el filamento %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -63146,6 +63168,28 @@ msgstr ""
 #~ "del modelo y el cabezal tiene que bajar hasta ella. Se rechazan las "
 #~ "disposiciones en las que eso chocaría con un objeto ya impreso. No tiene "
 #~ "efecto con el timelapse suave, que necesita una torre en cada capa."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "un movimiento curvo tendría una altura no válida (las sobrescrituras de "
+#~ "desarrollador no pueden cambiarlo)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "un movimiento curvo llegaría a Z %1% mm, por debajo de la primera capa (Z "
+#~ "%2% mm) (las sobrescrituras de desarrollador no pueden cambiarlo)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% en sólido (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Bandeja PEI suave / Bandeja de Alta Temperatura"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

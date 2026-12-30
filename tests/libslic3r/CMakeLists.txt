@@ -44,6 +44,7 @@ add_executable(${_TEST_NAME}_tests
 	test_reload_from_disk_match.cpp
 	test_arrange_support_clearance.cpp
 	test_arrange_seq_print.cpp
+	test_arrange_align_y.cpp
 	test_arrange_scoring.cpp
 	test_arrange_compacted_tower.cpp
 	test_arrange_results.cpp

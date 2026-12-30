@@ -5086,16 +5086,6 @@ void Sidebar::update_presets(Preset::Type preset_type)
             printer_tab->on_preset_loaded();
         }
 
-        Preset& printer_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
-        GLCanvas3D* canvas = wxGetApp().plater()->get_current_canvas3D();
-        if (canvas) {
-            if (auto printer_structure_opt = printer_preset.config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                canvas->get_arrange_settings().align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-            }
-            else
-                canvas->get_arrange_settings().align_to_y_axis = false;
-        }
-
         break;
     }
 

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -6381,6 +6381,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "\"WebView2\" paleidimo terpė"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -13793,6 +13797,16 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "Išlygiuoti pagal Y ašį"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Pasuka ilgus objektus taip, kad ilgoji jų kraštinė eitų išilgai Y ašies, jei "
+"taip jie telpa. Kol patys nenustatote, tai įjungta tik spausdintuvams su "
+"judančiu pagrindu (i3), spausdinant pagal sluoksnį, ir tada objektas "
+"pasukamas tik ten, kur taip geriau išnaudojama vieta."
 
 msgid "X-Ray"
 msgstr "Rentgeno vaizdas"
@@ -22044,14 +22058,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Šalta plokštė"
 
+msgid "Smooth Cool Plate"
+msgstr "Glotni vėsi plokštė"
+
 msgid "Textured Cool Plate"
 msgstr "Tekstūruota vėsi plokštė"
 
 msgid "Engineering Plate"
 msgstr "Inžinerinė plokštė"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Lygi PEI plokštė / aukštos temperatūros plokštė"
+msgid "Smooth PEI Plate"
+msgstr "Glotni PEI plokštė"
+
+msgid "Smooth High Temp Plate"
+msgstr "Lygi aukštos temperatūros plokštė"
 
 msgid "Textured PEI Plate"
 msgstr "Tekstūruota PEI plokštė"
@@ -22264,9 +22284,6 @@ msgstr "Nenaudojama"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Pagalbinis dalies aušinimo ventiliatorius (dešinysis)"
-
-msgid "Smooth PEI Plate"
-msgstr "Glotni PEI plokštė"
 
 #, c-format
 msgid "Tool %d"
@@ -26545,12 +26562,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Spausdintuvo palaikomi pagrindo tipai"
-
-msgid "Smooth Cool Plate"
-msgstr "Glotni vėsi plokštė"
-
-msgid "Smooth High Temp Plate"
-msgstr "Lygi aukštos temperatūros plokštė"
 
 msgid "Default bed type"
 msgstr "Numatytasis pagrindo tipas"
@@ -39991,10 +40002,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Jei įjungta, išdėstymas pasuka kiekvieną ilgą objektą taip, kad ilgoji jo "
+"kraštinė eitų išilgai Y ašies, jei taip jis telpa. Jei nenurodyta, i3 "
+"spausdintuvai, spausdindami pagal sluoksnį, pasuka objektą tik ten, kur taip "
+"geriau išnaudojama vieta, o kitais atvejais niekas nesukama, kaip ir "
+"grafinėje sąsajoje. Su --allow-rotations neveikia."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Išdėstant vengti išspaudimo kalibravimo ploto"
@@ -44980,6 +44997,11 @@ msgstr "Ryšys su „ElegooLink“ veikia tinkamai."
 msgid "Could not connect to ElegooLink"
 msgstr "Nepavyko prisijungti prie „ElegooLink“"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nepavyko apskaičiuoti įkeliamo failo kontrolinės sumos."
 
@@ -47538,6 +47560,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"jo lenktas viršutinis paviršius yra taip arti spausdinimo pagrindo, kad virš "
+"pirmojo sluoksnio (Z %1% mm) netelpa joks lenktas sluoksnis."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47628,21 +47658,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"jo lenktas viršutinis paviršius yra taip arti spausdinimo pagrindo, kad virš "
-"pirmojo sluoksnio (Z %1% mm) netelpa joks lenktas sluoksnis."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Išlenkta iš dalies: lenktas paviršius nusileidžia per arti spausdinimo "
-"pagrindo lenktiems sluoksniams, kurie turi likti virš pirmojo sluoksnio."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -47669,6 +47684,13 @@ msgstr ""
 "Išlenkta iš dalies: žemiau Z %1% mm objekto dalys šalia lenkto paviršiaus "
 "stovi ten, kur praeitų spausdinimo galvutė, todėl lenkti sluoksniai "
 "prasideda virš jų."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Išlenkta iš dalies: lenktas paviršius nusileidžia per arti spausdinimo "
+"pagrindo lenktiems sluoksniams, kurie turi likti virš pirmojo sluoksnio."
 
 #, boost-format
 msgid ""
@@ -61130,6 +61152,10 @@ msgstr ""
 "susluoksniuokite plokštę"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Purkštukas „%1%“ negali spausdinti gijos %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "„%1%“: tai ne purkštuko skersmuo milimetrais"
 
@@ -61206,10 +61232,6 @@ msgstr ""
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "Gija %1% nustatyta spausdinti su %2%, bet tame stove purkštukų: %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Purkštukas „%1%“ negali spausdinti gijos %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62133,6 +62155,28 @@ msgstr ""
 #~ "spausdinimo galvutei reikia iki jo nusileisti. Išdėstymai, kuriuose tai "
 #~ "susidurtų su jau atspausdintu objektu, atmetami. Neveikia su glotniuoju "
 #~ "pakadriniu filmavimu, kuriam reikia bokšto kiekviename sluoksnyje."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "lenktas judesys gautų netinkamą aukštį (kūrėjo perrašymai to pakeisti "
+#~ "negali)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "lenktas judesys pasiektų Z %1% mm, žemiau pirmojo sluoksnio (Z %2% mm) "
+#~ "(kūrėjo perrašymai to pakeisti negali)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "išspausdinta vientisai: %1% (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Lygi PEI plokštė / aukštos temperatūros plokštė"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

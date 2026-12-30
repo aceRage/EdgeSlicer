@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:26-0600\n"
+"POT-Creation-Date: 2026-12-30 10:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -6501,6 +6501,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2-Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -14030,6 +14034,17 @@ msgstr ""
 
 msgid "Align to Y axis"
 msgstr "An Y-Achse ausrichten"
+
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Dreht lange Objekte so, dass ihre lange Seite entlang der Y-Achse liegt, "
+"wenn sie so auf die Platte passen. Solange Sie nichts einstellen, ist dies "
+"nur bei Druckern mit bewegtem Druckbett (i3) und Druck nach Ebene "
+"eingeschaltet und dreht ein Objekt nur, wenn es sich dadurch besser anordnen "
+"lässt."
 
 msgid "X-Ray"
 msgstr "Röntgenansicht"
@@ -22454,14 +22469,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Kalte Druckplatte"
 
+msgid "Smooth Cool Plate"
+msgstr "Glatte kalte Druckplatte"
+
 msgid "Textured Cool Plate"
 msgstr "Strukturierte kalte Druckplatte"
 
 msgid "Engineering Plate"
 msgstr "Technische Druckplatte"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Glatte PEI-Platte / Hochtemperaturplatte"
+msgid "Smooth PEI Plate"
+msgstr "Glatte PEI-Platte"
+
+msgid "Smooth High Temp Plate"
+msgstr "Glatte Hochtemperatur-Druckplatte"
 
 msgid "Textured PEI Plate"
 msgstr "Texturierte PEI-Platte"
@@ -22677,9 +22698,6 @@ msgstr "Nicht verwendet"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Hilfs-Bauteillüfter (rechts)"
-
-msgid "Smooth PEI Plate"
-msgstr "Glatte PEI-Platte"
 
 #, c-format
 msgid "Tool %d"
@@ -27042,12 +27060,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Vom Drucker unterstützte Druckbettypen"
-
-msgid "Smooth Cool Plate"
-msgstr "Glatte kalte Druckplatte"
-
-msgid "Smooth High Temp Plate"
-msgstr "Glatte Hochtemperatur-Druckplatte"
 
 msgid "Default bed type"
 msgstr "Standard Druckbett-Typ"
@@ -40848,10 +40860,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Wenn aktiviert, dreht die Anordnung jedes lange Objekt so, dass seine lange "
+"Seite entlang der Y-Achse liegt, wenn es so passt. Ohne Angabe drehen i3-"
+"Drucker beim Druck nach Ebene ein Objekt nur, wenn es sich dadurch besser "
+"anordnen lässt; sonst wird nichts gedreht, wie in der grafischen Oberfläche. "
+"Zusammen mit --allow-rotations ohne Wirkung."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Vermeiden Sie den Extrusionskalibrierungsbereich beim Anordnen"
@@ -45931,6 +45949,11 @@ msgstr "Verbindung zu ElegooLink funktioniert korrekt."
 msgid "Could not connect to ElegooLink"
 msgstr "Konnte keine Verbindung zu ElegooLink herstellen"
 
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
+
 msgid "Failed to calculate the upload file checksum."
 msgstr "Die Prüfsumme der hochzuladenden Datei konnte nicht berechnet werden."
 
@@ -48513,6 +48536,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"seine gekrümmte Oberseite liegt so dicht am Druckbett, dass über der ersten "
+"Schicht (Z %1% mm) keine gekrümmte Schicht Platz hat."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48606,22 +48637,6 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"its curved top surface lies so close to the print bed that no curved layer "
-"fits above the first layer (Z %1% mm)."
-msgstr ""
-"seine gekrümmte Oberseite liegt so dicht am Druckbett, dass über der ersten "
-"Schicht (Z %1% mm) keine gekrümmte Schicht Platz hat."
-
-msgid ""
-"Partly curved: the curved surface comes down too close to the print bed for "
-"curved layers, which must stay above the first layer."
-msgstr ""
-"Teilweise gekrümmt: Die gekrümmte Oberfläche reicht zu dicht an das "
-"Druckbett heran für gekrümmte Schichten, die über der ersten Schicht bleiben "
-"müssen."
-
-#, boost-format
-msgid ""
 "Curved tops on %1%: %2% surface(s), %3% curved layers; rise %4% mm of %5% mm "
 "allowed, steepest slope %6% of %7% degrees allowed; curved moves at most %8% "
 "mm/s. Print head data: %9%."
@@ -48647,6 +48662,14 @@ msgstr ""
 "Teilweise gekrümmt: Unterhalb von Z %1% mm stehen Teile des Objekts neben "
 "der gekrümmten Oberfläche dort, wo der Druckkopf vorbeifahren würde, daher "
 "beginnen die gekrümmten Schichten darüber."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Teilweise gekrümmt: Die gekrümmte Oberfläche reicht zu dicht an das "
+"Druckbett heran für gekrümmte Schichten, die über der ersten Schicht bleiben "
+"müssen."
 
 #, boost-format
 msgid ""
@@ -62426,6 +62449,10 @@ msgstr ""
 "das Objekt hat keine Außenwand zum Einbrennen - slicen Sie zuerst die Platte"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Die Düse „%1%“ kann Filament %2% nicht drucken (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": kein Düsendurchmesser in mm"
 
@@ -62504,10 +62531,6 @@ msgstr ""
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% soll auf %2% gedruckt werden, aber dieses Magazin hat %3% Düsen."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Die Düse „%1%“ kann Filament %2% nicht drucken (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -63447,6 +63470,28 @@ msgstr ""
 #~ "hinunterreichen muss. Anordnungen, bei denen das mit einem bereits "
 #~ "gedruckten Objekt kollidieren würde, werden abgelehnt. Hat keine Wirkung "
 #~ "beim Smooth-Zeitraffer, der auf jeder Schicht einen Turm benötigt."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "eine gekrümmte Bewegung bekäme eine ungültige Höhe (Entwickler-"
+#~ "Überschreibungen können das nicht ändern)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "eine gekrümmte Bewegung würde Z %1% mm erreichen, unterhalb der ersten "
+#~ "Schicht (Z %2% mm) (Entwickler-Überschreibungen können das nicht ändern)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% massiv gedruckt (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Glatte PEI-Platte / Hochtemperaturplatte"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "
