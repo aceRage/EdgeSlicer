@@ -1420,6 +1420,11 @@ PrintConfigDef::PrintConfigDef()
     // then clamped every extruder index >= filament_diameter.size() back to 0, so only
     // extruder 0 was ever reported as used.
     this->init_filament_option_keys();
+    // Every pattern option offers a part of InfillPattern. The others crash or print something else there, so a project or
+    // preset that names one gets the default pattern and the notice of replaced values.
+    for (auto &kvp : this->options)
+        if (kvp.second.enum_keys_map == &ConfigOptionEnum<InfillPattern>::get_enum_values())
+            kvp.second.enum_values_only = true;
     assign_printer_technology_to_unknown(this->options, ptFFF);
     this->init_sla_params();
     assign_printer_technology_to_unknown(this->options, ptSLA);
@@ -16122,6 +16127,22 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
     // --soild-fill-pattern
     if (!print_config_def.get("internal_solid_infill_pattern")->has_enum_value(cfg.internal_solid_infill_pattern.serialize())) {
         error_message.emplace("internal_solid_infill_pattern", L("invalid value ") + cfg.internal_solid_infill_pattern.serialize());
+    }
+
+    if (! print_config_def.get("ironing_pattern")->has_enum_value(cfg.ironing_pattern.serialize())) {
+        error_message.emplace("ironing_pattern", L("invalid value ") + cfg.ironing_pattern.serialize());
+    }
+    if (! print_config_def.get("support_ironing_pattern")->has_enum_value(cfg.support_ironing_pattern.serialize())) {
+        error_message.emplace("support_ironing_pattern", L("invalid value ") + cfg.support_ironing_pattern.serialize());
+    }
+    if (! print_config_def.get("stabilizer_infill_pattern")->has_enum_value(cfg.stabilizer_infill_pattern.serialize())) {
+        error_message.emplace("stabilizer_infill_pattern", L("invalid value ") + cfg.stabilizer_infill_pattern.serialize());
+    }
+    if (! print_config_def.get("locked_skin_infill_pattern")->has_enum_value(cfg.locked_skin_infill_pattern.serialize())) {
+        error_message.emplace("locked_skin_infill_pattern", L("invalid value ") + cfg.locked_skin_infill_pattern.serialize());
+    }
+    if (! print_config_def.get("locked_skeleton_infill_pattern")->has_enum_value(cfg.locked_skeleton_infill_pattern.serialize())) {
+        error_message.emplace("locked_skeleton_infill_pattern", L("invalid value ") + cfg.locked_skeleton_infill_pattern.serialize());
     }
 
     // --skirt-height

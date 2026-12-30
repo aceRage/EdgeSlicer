@@ -2242,6 +2242,10 @@ public:
     // Initialized by ConfigOptionEnum<xxx>::get_enum_values()
     const t_config_enum_values         *enum_keys_map   = nullptr;
 
+    // Only the names in enum_values are loaded, although enum_keys_map knows more: the enum is shared by several options,
+    // and this one can not use all of it (set for the infill patterns).
+    bool                                enum_values_only = false;
+
     bool has_enum_value(const std::string &value) const {
         for (const std::string &v : enum_values)
             if (v == value)
