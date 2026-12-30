@@ -2,6 +2,7 @@
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ProjectTask.hpp"
@@ -1070,6 +1071,34 @@ TEST_CASE("The estimated first layer time comment reports the first layer", "[GC
     REQUIRE(first_layer_time > 50.f);
     REQUIRE(get_time_dhms(first_layer_time) != get_time_dhms(start_gcode_time));
     CHECK(gcode.find(std::string("; estimated first layer printing time (normal mode) = ") + get_time_dhms(first_layer_time)) != std::string::npos);
+}
+
+// Orca #18658: with disable_m73, every pause but the last still got an M73 C line. The formatter that
+// writes the time to a pause as a fraction of a minute had no check. Edge has no Test::cube or
+// Test::multifilament_config, so this uses the 20 mm cube mesh and full_print_config.
+TEST_CASE("Disabling M73 leaves none in G-code with several pauses", "[GCodeProcessor][Regression]")
+{
+    const bool disable_m73 = GENERATE(false, true);
+    CAPTURE(disable_m73);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 },
+        { "machine_pause_gcode", "M601" }, { "disable_m73", disable_m73 },
+    });
+    Print print;
+    Model model;
+    init_print({ TestMesh::cube_20x20x20 }, print, model, config);
+    CustomGCode::Info &custom = model.plates_custom_gcodes[model.curr_plate_index];
+    custom.mode = CustomGCode::SingleExtruder;
+    for (const double z : { 5., 10., 15. })
+        custom.gcodes.push_back({ z, CustomGCode::PausePrint, 1, "", "" });
+    print.apply(model, print.full_print_config());
+    const std::string gcode = Test::gcode(print);
+
+    REQUIRE(gcode.find("\nM601\n") != std::string::npos);
+    // With M73 enabled, every pause but the last gets an M73 C with a fraction of a minute.
+    CHECK((gcode.find("\nM73 C0.") == std::string::npos) == disable_m73);
+    CHECK((gcode.find("\nM73 ") == std::string::npos) == disable_m73);
 }
 
 // Snapmaker #1083 / #1191: get_last_z_from_gcode used to treat every G0/G1/G2/G3 Z word as

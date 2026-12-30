@@ -35,14 +35,26 @@
 namespace Slic3r
 {
 
-bool wipe_tower_sparse_layers_skipped(const PrintConfig &config)
+bool wipe_tower_sparse_layers_skipped(const PrintConfig &config, bool object_tower)
 {
-    return config.wipe_tower_no_sparse_layers.value && config.timelapse_type.value != TimelapseType::tlSmooth;
+    return ! object_tower && config.wipe_tower_no_sparse_layers.value && config.timelapse_type.value != TimelapseType::tlSmooth;
 }
 
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes)
 {
     return layer_tool_changes.size() == 1 && layer_tool_changes.front().initial_tool == layer_tool_changes.front().new_tool;
+}
+
+bool wipe_tower_layer_drops_change(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes, int new_tool)
+{
+    bool kept = false;
+    for (const WipeTower::ToolChangeResult &tcr : layer_tool_changes)
+        if (tcr.new_tool == new_tool) {
+            if (tcr.initial_tool != new_tool)
+                return false;
+            kept = true;
+        }
+    return kept;
 }
 
 std::vector<float> compute_compacted_wipe_tower_z(const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes,
@@ -72,11 +84,11 @@ float last_emitted_wipe_tower_z_nonbbl(const std::vector<std::vector<WipeTower::
     return last;
 }
 
-bool wipe_tower_sparse_layers_combined(const PrintConfig &config)
+bool wipe_tower_sparse_layers_combined(const PrintConfig &config, bool object_tower)
 {
     // Edge: no wrapping (clumping) detection option in this tree, so smooth timelapse is the only
     // other feature that needs a tower on every layer.
-    return config.wipe_tower_sparse_layers_combination.value && ! wipe_tower_sparse_layers_skipped(config) &&
+    return config.wipe_tower_sparse_layers_combination.value && ! wipe_tower_sparse_layers_skipped(config, object_tower) &&
            config.timelapse_type.value != TimelapseType::tlSmooth;
 }
 
@@ -1953,6 +1965,12 @@ float WipeTower::calc_tower_feedrate(size_t tool, bool first_layer, float extrus
     if (m_handle_hotend_as_extruder)
         return std::min(volumetric * m_filpar[tool].feedrate_factor, m_machine_max_speed);
     return std::min(volumetric, m_max_speed);
+}
+
+void WipeTower::set_object_tower(const PrintConfig &config)
+{
+    m_sparse_layers_skipped  = wipe_tower_sparse_layers_skipped(config, true);
+    m_sparse_layers_combined = wipe_tower_sparse_layers_combined(config, true);
 }
 
 WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, const float prime_volume, size_t initial_tool, const float wipe_tower_height) :

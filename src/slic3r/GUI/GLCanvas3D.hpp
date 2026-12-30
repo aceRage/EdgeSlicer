@@ -20,6 +20,7 @@
 #include "GUI_ObjectLayers.hpp"
 #include "GLSelectionRectangle.hpp"
 #include "MeshUtils.hpp"
+#include "libslic3r/Arrange.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/ConnectedBodies.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -568,8 +569,8 @@ public:
         // EdgeSlicer: keep objects out of the strips only one nozzle reaches (H2D / H2C / X2D).
         bool  avoid_nozzle_reach_zones = false;
         //BBS: add more arrangeSettings
+        // "Align to Y axis" is not here: it depends on the printer, see GLCanvas3D::align_to_y_axis().
         bool is_seq_print        = false;
-        bool  align_to_y_axis    = false;
     };
 
     struct OrientSettings
@@ -829,6 +830,10 @@ public:
 
     void load_arrange_settings();
     ArrangeSettings& get_arrange_settings();
+    // EdgeSlicer: "Align to Y axis" for the selected printer, printing by layer or by object: the
+    // remembered choice, else the default. Read where it is used, so it always fits the printer.
+    arrangement::AlignToY align_to_y_axis(bool by_object, bool auto_rotate) const;
+    std::string           align_to_y_axis_key(bool by_object) const;
 
     class SequentialPrintClearance
     {

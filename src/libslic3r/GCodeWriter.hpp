@@ -65,6 +65,9 @@ public:
         {}
     Extruder*            extruder()             { return m_extruder; }
     const Extruder*      extruder()     const   { return m_extruder; }
+    // While the loaded tool is still heating up, retractions write nothing and leave its state alone (lifts still work):
+    // filament must not move in a cold nozzle, and Klipper stops the print when it is asked to.
+    void                 hold_retraction(bool hold) { m_hold_retraction = hold; }
 
     void                 apply_print_config(const PrintConfig &print_config);
     // Extruders are expected to be sorted in an increasing order.
@@ -299,6 +302,7 @@ public:
     // Returns whether this flavor supports separate print and travel acceleration.
     static bool supports_separate_travel_acceleration(GCodeFlavor flavor);
   private:
+    bool            m_hold_retraction = false; // see hold_retraction()
     // Per-nozzle process P4: see set_output_tools().
     std::vector<int> m_output_tools;
 	// Extruders are sorted by their ID, so that binary search is possible.

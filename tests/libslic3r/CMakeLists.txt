@@ -44,6 +44,7 @@ add_executable(${_TEST_NAME}_tests
 	test_reload_from_disk_match.cpp
 	test_arrange_support_clearance.cpp
 	test_arrange_seq_print.cpp
+	test_arrange_align_y.cpp
 	test_arrange_scoring.cpp
 	test_arrange_compacted_tower.cpp
 	test_arrange_results.cpp
@@ -204,6 +205,7 @@ add_executable(${_TEST_NAME}_tests
 	test_cli_amf_inch.cpp
 	test_cli_output.cpp
 	test_preset_compat_and_cli.cpp
+	test_preset_backup.cpp
 	test_preset_bundle_full_config.cpp
 	test_mixed_nozzle.cpp
 	test_nozzle_process.cpp
@@ -253,6 +255,7 @@ add_executable(${_TEST_NAME}_tests
 	test_preset_import_order.cpp
 	test_generic_filament_dupes.cpp
 	test_filament_id_inheritance.cpp
+	test_pom_filament_library.cpp
 	test_agent_test_mode_hosts.cpp
 	test_printer_identity_keys.cpp
 	test_filament_switch_variant.cpp
@@ -289,6 +292,7 @@ add_executable(${_TEST_NAME}_tests
 	test_marchingsquares.cpp
 	test_timeutils.cpp
 	test_utils.cpp
+	test_logging.cpp
 	test_instance_lock.cpp
 	TestMD5.cpp
 	test_nozzle_sync.cpp

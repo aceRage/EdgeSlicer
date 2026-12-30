@@ -238,6 +238,13 @@ bool any_rack_text(const ConfigBase &config)
     return false;
 }
 
+// Bambu's text: "The %s nozzle can not print %s." (it names the preset; the print config has its number, 0-based here, and type).
+std::string nozzle_type_misfit_message(const PrintConfig &config, NozzleVolumeType type, unsigned int filament)
+{
+    return Slic3r::format(_u8L("The %1% nozzle can not print filament %2% (%3% mm %4%)."), get_nozzle_volume_type_string(type), filament + 1,
+                          format_diameter_to_str(config.filament_diameter.get_at(filament)), config.filament_type.get_at(filament));
+}
+
 } // namespace
 
 // ToolSlots.hpp: a mixed filament resolves to its components' nozzle (nozzle_filament_of_impl above).
@@ -678,17 +685,20 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
             movers.push_back(f);
             continue;
         }
-        // Not pinned (it wants its extruder's own size): the first nozzle of that size, as before.
-        int same_type = -1, any = -1;
+        // Not pinned (it wants its extruder's own size): the first nozzle of that size, as before. One the filament's
+        // thickness does not fit (1.75 mm on a TPU285 nozzle, 2.85 mm on any other) only when there is no other.
+        int                   target = -1;
+        std::pair<bool, bool> best;
         for (size_t n = 0; n < nozzle_list.size(); ++n) {
             if (nozzle_list[n].extruder_id != now.extruder_id || !same_nozzle_diameter(size_of(n), want))
                 continue;
-            if (any < 0)
-                any = int(n);
-            if (same_type < 0 && nozzle_list[n].volume_type == now.volume_type)
-                same_type = int(n);
+            const std::pair<bool, bool> key(!nozzle_type_fits_filament(config, nozzle_list[n].volume_type, f + 1),
+                                            nozzle_list[n].volume_type != now.volume_type);
+            if (target < 0 || key < best) {
+                target = int(n);
+                best   = key;
+            }
         }
-        const int target = same_type >= 0 ? same_type : any;
         if (target >= 0) {
             filament_nozzle_map[f] = target;
             ++moved;
@@ -696,8 +706,9 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
     }
     // Rule S (owner 2026-11-22): the grouping does not know sizes, so it can leave two filaments pinned to the 0.6 on one 0.6
     // (they flush into each other on every change) while another 0.6 stands unused. A size-pinned filament goes to a nozzle
-    // of its size on its extruder that no other used filament is on: the same volume type first, then a free nozzle, then
-    // the lowest index. When all are taken it shares the first, as before. A mover not placed yet does not hold its nozzle.
+    // of its size on its extruder that no other used filament is on: one its thickness fits first (TPU285 for 2.85 mm, any
+    // other for 1.75 mm), then the same volume type, then a free nozzle, then the lowest index. When all are taken it shares
+    // the first, as before. A mover not placed yet does not hold its nozzle.
     for (size_t i = 0; i < movers.size(); ++i) {
         const unsigned int                  f    = movers[i];
         const MultiNozzleUtils::NozzleInfo &now  = nozzle_list[size_t(filament_nozzle_map[f])];
@@ -706,13 +717,14 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
         for (unsigned int g : used_filaments)
             if (g != f && on_list(g) && std::find(movers.begin() + i, movers.end(), g) == movers.end())
                 in_use[size_t(filament_nozzle_map[g])] = true;
-        int                               target = -1;
-        std::tuple<bool, bool, bool, int> best;
+        int                                     target = -1;
+        std::tuple<bool, bool, bool, bool, int> best;
         for (size_t n = 0; n < nozzle_list.size(); ++n) {
             if (nozzle_list[n].extruder_id != now.extruder_id || !same_nozzle_diameter(size_of(n), want))
                 continue;
-            const std::tuple<bool, bool, bool, int> key(nozzle_list[n].volume_type != now.volume_type, bool(in_use[n]),
-                                                        int(n) != filament_nozzle_map[f], int(n));
+            const std::tuple<bool, bool, bool, bool, int> key(!nozzle_type_fits_filament(config, nozzle_list[n].volume_type, f + 1),
+                                                              nozzle_list[n].volume_type != now.volume_type, bool(in_use[n]),
+                                                              int(n) != filament_nozzle_map[f], int(n));
             if (target < 0 || key < best) {
                 target = int(n);
                 best   = key;
@@ -735,7 +747,8 @@ std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNo
     if (full_config != nullptr)
         if (const std::string mismatch = grouped_extruder_mismatch(config, *full_config, group); !mismatch.empty())
             return mismatch;
-    if (!has_mixed_rack_diameters(config))
+    const bool mixed = has_mixed_rack_diameters(config), tpu285 = printer_has_tpu285_path(config);
+    if (!mixed && !tpu285)
         return {};
     const int layers = std::max(1, int(group.get_layer_count()));
     for (int layer = 0; layer < layers; ++layer) {
@@ -743,7 +756,11 @@ std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNo
         for (unsigned int f : group.get_used_filaments()) {
             const auto nozzle = group.get_nozzle_for_filament(int(f), layer_id);
             double     have   = 0.;
-            if (!nozzle || !parse_positive_number(nozzle->diameter, have))
+            if (!nozzle)
+                continue;
+            if (!nozzle_type_fits_filament(config, nozzle->volume_type, f + 1))
+                return nozzle_type_misfit_message(config, nozzle->volume_type, f);
+            if (!mixed || !parse_positive_number(nozzle->diameter, have))
                 continue;
             const double want = nozzle_diameter_for_filament(config, f + 1);
             if (!same_nozzle_diameter(have, want))
@@ -1075,37 +1092,69 @@ std::string validate_rack_nozzle_diameters(const PrintConfig &config, const std:
     return {};
 }
 
+bool printer_has_tpu285_path(const ConfigBase &config)
+{
+    // Bambu Studio 2.9.1 PartPlate::check_missing_tpu285_nozzle reads the two variant lists: the P3C's machine presets offer
+    // the TPU285 nozzle there, but ship a rack without one.
+    for (const char *key : { "extruder_variant_list", "printer_extruder_variant" })
+        if (const auto *variants = opt_of<ConfigOptionStrings>(config, key))
+            for (const std::string &text : variants->values)
+                if (text.find("TPU285") != std::string::npos)
+                    return true;
+    if (const auto *types = opt_of<ConfigOptionEnumsGeneric>(config, "default_nozzle_volume_type"))
+        if (std::find(types->values.begin(), types->values.end(), int(nvtTPU285)) != types->values.end())
+            return true;
+    for (const std::vector<RackNozzle> &rack : extruder_rack_nozzles(config))
+        if (std::any_of(rack.begin(), rack.end(), [](const RackNozzle &n) { return n.volume_type == nvtTPU285; }))
+            return true;
+    return false;
+}
+
+bool nozzle_type_fits_filament(const ConfigBase &config, NozzleVolumeType type, unsigned int filament_id)
+{
+    filament_id = nozzle_filament_of_impl(config, filament_id);
+    const std::vector<double> diameters = floats_of(config, "filament_diameter");
+    if (filament_id == 0 || filament_id > diameters.size() || !(diameters[filament_id - 1] > 0.))
+        return true;
+    const bool needs_285 = diameters[filament_id - 1] > 2.5;
+    return (type == nvtTPU285) == needs_285 || !printer_has_tpu285_path(config);
+}
+
+bool rack_size_fits_filament(const ConfigBase &config, const std::vector<RackNozzle> &rack, double diameter, unsigned int filament_id)
+{
+    return std::any_of(rack.begin(), rack.end(), [&](const RackNozzle &n) {
+        return same_nozzle_diameter(n.diameter, diameter) && nozzle_type_fits_filament(config, n.volume_type, filament_id);
+    });
+}
+
 std::string validate_tpu285_nozzles(const PrintConfig &config, const std::vector<unsigned int> &used_filaments)
 {
     // Bambu Studio 2.9.1 (FilamentGroup filament_diameter_matches_nozzle_volume, PartPlate::check_filament_printable /
     // check_missing_tpu285_nozzle): a 2.85 mm filament prints only on a TPU285 nozzle, a 1.75 mm one never on it. Only a
-    // printer that has the TPU285 path (the H3C) is checked; elsewhere a 2.85 mm filament is an ordinary filament.
-    const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
-    bool machine_has_tpu285 = std::any_of(config.default_nozzle_volume_type.values.begin(), config.default_nozzle_volume_type.values.end(),
-                                          [](int v) { return v == int(nvtTPU285); });
-    for (const std::vector<RackNozzle> &rack : racks)
-        machine_has_tpu285 |= std::any_of(rack.begin(), rack.end(), [](const RackNozzle &n) { return n.volume_type == nvtTPU285; });
-    if (!machine_has_tpu285)
+    // printer that has the TPU285 path (H3C, P3C) is checked; elsewhere a 2.85 mm filament is an ordinary filament.
+    if (!printer_has_tpu285_path(config))
         return {};
+    const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
     for (unsigned int f : used_filaments) {
         if (f >= config.filament_diameter.size())
             continue;
-        const double d = config.filament_diameter.get_at(f);
-        if (!(d > 0.))
-            continue;
-        const bool   needs_285 = d > 2.5;
-        const size_t e         = physical_extruder_for_filament(config, f + 1);
+        const size_t e = rack_pin_extruder(config, f + 1, physical_extruder_for_filament(config, f + 1));
+        // The nozzles the filament can print on: its rack slot when it is set to one, else those of the size it is sliced for.
         std::vector<NozzleVolumeType> types;
-        if (e < racks.size() && !racks[e].empty())
-            for (const RackNozzle &n : racks[e])
-                types.push_back(n.volume_type);
-        else
+        if (e < racks.size() && !racks[e].empty()) {
+            if (const int slot = filament_rack_slot_pin(config, f + 1); slot > 0 && size_t(slot) <= racks[e].size())
+                types.push_back(racks[e][size_t(slot - 1)].volume_type);
+            else {
+                const double size = nozzle_diameter_for_filament(config, f + 1);
+                for (const RackNozzle &n : racks[e])
+                    if (same_nozzle_diameter(n.diameter, size))
+                        types.push_back(n.volume_type);
+            }
+        } else
             types.push_back(extruder_volume_type(config, e));
-        if (std::any_of(types.begin(), types.end(), [needs_285](NozzleVolumeType t) { return (t == nvtTPU285) == needs_285; }))
+        if (types.empty() || std::any_of(types.begin(), types.end(), [&config, f](NozzleVolumeType t) { return nozzle_type_fits_filament(config, t, f + 1); }))
             continue;
-        // Bambu's text: "The %s nozzle can not print %s." (it names the preset; the print config has its number and type).
-        return Slic3r::format(_u8L("The %1% nozzle can not print filament %2% (%3% mm %4%)."), get_nozzle_volume_type_string(types.front()), f + 1,
-                              format_diameter_to_str(d), config.filament_type.get_at(f));
+        return nozzle_type_misfit_message(config, types.front(), f);
     }
     return {};
 }
