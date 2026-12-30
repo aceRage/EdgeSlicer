@@ -259,6 +259,13 @@ std::vector<int> set_filament_side_pin(std::vector<int> pins, size_t filament, s
 // The plate's manual filament map for the pins: each pinned filament on its side, every other one where the grouping put it
 // (`auto_map`, 1-based sides; left when unknown). Empty when nothing is pinned (the plate goes back to automatic grouping).
 std::vector<int> manual_filament_map_from_pins(const std::vector<int> &pins, const std::vector<int> &auto_map, size_t filaments);
+// Which side 0-based `filament` prints on, as far as it was set by hand before a slice: its own pin (filament_side_pin), else
+// the plate's manual map (`plate_map`, empty on an automatic plate). 1 = left, 2 = right, 0 = neither says: the grouping decides.
+int hand_set_filament_side(const std::vector<int> &pins, const std::vector<int> &plate_map, size_t filament);
+// The whole map (1-based sides) a plate's sides were set by hand to: hand_set_filament_side(), and for a filament without one
+// the project's saved map, else the left. Empty when nothing was set by hand (automatic grouping).
+std::vector<int> filament_map_from_hand_set_sides(const std::vector<int> &pins, const std::vector<int> &plate_map,
+                                                  const std::vector<int> &project_map, size_t filaments);
 // The slot whose process 1-based `filament_id` prints with: its pin, else the first slot of its extruder's rack with the size
 // it prints with (two slots of one size print alike). 0 when its extruder shows no slots or no slot has that size.
 int filament_rack_slot(const ConfigBase &config, unsigned int filament_id);

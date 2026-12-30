@@ -71,9 +71,9 @@ static std::vector<int> strip_filament_extruders(const NozzleStripInput &in)
         const std::vector<int>  sliced = plate != nullptr && plate->is_slice_result_valid() && plater != nullptr ? plater->get_global_filament_map() :
                                                                                                                    std::vector<int>();
         for (size_t f = 0; f < count; ++f) {
-            int side = pins != nullptr && f < pins->values.size() ? pins->values[f] : 0;
-            if (side != 1 && side != 2)
-                side = f < manual.size() ? manual[f] : f < sliced.size() ? sliced[f] : 0;
+            int side = hand_set_filament_side(pins != nullptr ? pins->values : std::vector<int>(), manual, f);
+            if (side == 0 && f >= manual.size() && f < sliced.size())
+                side = sliced[f];
             out[f] = side == 1 || side == 2 ? side - 1 : -1;
         }
         return out;

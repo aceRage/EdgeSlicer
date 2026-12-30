@@ -645,6 +645,67 @@ TEST_CASE("H2C/H2D side pins are per filament: pinning one never changes another
     CHECK(manual_filament_map_from_pins({ 0, 2 }, {}, 3) == std::vector<int>{ 1, 2, 1 });
 }
 
+TEST_CASE("The side a filament is set to: its own setting, then the plate's map, then the project's", "[NozzleRackSlots][Sides]")
+{
+    const std::vector<int> project{ 1, 1, 2, 2 };
+    CHECK(filament_map_from_hand_set_sides({ 0 }, {}, project, 4).empty()); // nothing set by hand: the grouping decides
+    CHECK(filament_map_from_hand_set_sides({}, {}, {}, 4).empty());
+    CHECK(filament_map_from_hand_set_sides({ 2, 0, 0, 0 }, {}, project, 4) == std::vector<int>{ 2, 1, 2, 2 });
+    CHECK(filament_map_from_hand_set_sides({ 0 }, { 2, 2, 1, 1 }, project, 4) == std::vector<int>{ 2, 2, 1, 1 });
+    CHECK(filament_map_from_hand_set_sides({ 0, 0, 2, 0 }, { 2, 2, 1, 1 }, project, 4) == std::vector<int>{ 2, 2, 2, 1 });
+    // A filament neither names: the project's map, and the left without one.
+    CHECK(filament_map_from_hand_set_sides({ 2 }, { 1, 2 }, { 1, 1, 2 }, 4) == std::vector<int>{ 2, 2, 2, 1 });
+    // Not a side: skipped.
+    CHECK(hand_set_filament_side({ 7 }, { 2 }, 0) == 2);
+    CHECK(hand_set_filament_side({ 0 }, { 0 }, 0) == 0);
+    CHECK(hand_set_filament_side({}, {}, 3) == 0);
+}
+
+TEST_CASE("H2C: a filament set to the right gets the right rack's choices while the project's map still has it on the left",
+          "[NozzleRackSlots][Sides][PresetBundle]")
+{
+    PresetBundle &b = h2c_bundle({ "", "0.4,0.4,0.6" });
+    // The filament menu's question: how many rack slots, and which sizes, does this filament's side have?
+    auto slots = [](const DynamicPrintConfig &full, unsigned int filament) { return rack_slot_count(full, nozzle_for_filament(full, filament)); };
+    auto *pins = b.project_config.option<ConfigOptionInts>("filament_side_pin", true);
+
+    for (size_t filaments : { size_t(3), size_t(1) }) { // one filament: by its number it would print on the left
+        CAPTURE(filaments);
+        b.set_num_filaments(unsigned(filaments));
+        b.project_config.option<ConfigOptionInts>("filament_map", true)->values = std::vector<int>(filaments, 1);
+        pins->values = { 0 };
+
+        // Nothing set by hand: the project's config as it is.
+        CHECK(b.hand_set_filament_sides({}).empty());
+        CHECK(b.full_config_for_hand_set_sides({}) == b.full_config());
+        CHECK(b.filament_nozzles_for_hand_set_sides({}) == b.filament_nozzles());
+        CHECK(slots(b.full_config_for_hand_set_sides({}), 1) == 0);
+
+        // Its own side setting.
+        pins->values = set_filament_side_pin(pins->values, 0, filaments, 2);
+        CHECK(slots(b.full_config(), 1) == 0); // the project's map alone: no menu (the fault)
+        const DynamicPrintConfig by_pin = b.full_config_for_hand_set_sides({});
+        CHECK(slots(by_pin, 1) == 3);
+        CHECK(filament_rack_pin_choices(by_pin, 1).size() == 2);
+        CHECK(b.filament_nozzles_for_hand_set_sides({})[0] == 1);
+
+        // The plate's manual map; a side setting goes before it.
+        pins->values = { 0 };
+        CHECK(slots(b.full_config_for_hand_set_sides(std::vector<int>(filaments, 2)), 1) == 3);
+        CHECK(b.filament_nozzles_for_hand_set_sides(std::vector<int>(filaments, 2)) == std::vector<size_t>(filaments, 1));
+        pins->values = set_filament_side_pin(pins->values, 0, filaments, 1);
+        CHECK(slots(b.full_config_for_hand_set_sides(std::vector<int>(filaments, 2)), 1) == 0);
+    }
+
+    // Side settings left over from an H2C project mean nothing on a one-extruder printer.
+    pins->values = { 2, 0, 0 };
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab X1 Carbon 0.4 nozzle", true));
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    CHECK(b.hand_set_filament_sides({ 2, 2, 2 }).empty());
+    pins->values = { 0 };
+    b.set_num_filaments(3);
+}
+
 // ---- Chip scope (owner hand test 2026-11-04, H2C 0.4 with a "0.8,0.4,0.4,0.4,0.4,0.6" rack, tests/h2c_mixedslice.3mf) ----------
 // The per-filament values were filled for the project's global filament map (the last sliced one, 1,2,2,2) while the plate's own
 // map (2,2,2,1) put filament 4 on the left 0.4: it kept the right 0.8's 0.82 mm walls, Print::validate refused it, and as the

@@ -3597,6 +3597,31 @@ DynamicPrintConfig PresetBundle::full_config_for_filament_map(const std::vector<
     return this->full_fff_config(&filament_map);
 }
 
+std::vector<int> PresetBundle::hand_set_filament_sides(const std::vector<int> &plate_map) const
+{
+    const DynamicPrintConfig &printer = this->printers.get_edited_preset().config;
+    const auto               *nozzles = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    // A project carried over to another printer may still hold side settings; they mean nothing there.
+    if (nozzles == nullptr || nozzles->values.size() != 2 || !is_bambu_grouping_machine(printer, 2))
+        return {};
+    static const std::vector<int> none;
+    const auto *pins = this->project_config.option<ConfigOptionInts>("filament_side_pin");
+    const auto *map  = this->project_config.option<ConfigOptionInts>("filament_map");
+    return filament_map_from_hand_set_sides(pins != nullptr ? pins->values : none, plate_map, map != nullptr ? map->values : none,
+                                            this->filament_presets.size());
+}
+
+DynamicPrintConfig PresetBundle::full_config_for_hand_set_sides(const std::vector<int> &plate_map) const
+{
+    const std::vector<int> sides = this->hand_set_filament_sides(plate_map);
+    if (sides.empty())
+        return this->full_config();
+    DynamicPrintConfig out = this->full_config_for_filament_map(sides);
+    // Manual, or a plate of one or two filaments would be read by filament number instead of by the map.
+    out.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+    return out;
+}
+
 DynamicPrintConfig PresetBundle::full_config_secure() const
 {
     DynamicPrintConfig config = this->full_config();
@@ -4058,6 +4083,17 @@ void PresetBundle::restore_nozzle_processes(AppConfig &config, const std::string
 bool PresetBundle::filament_nozzle_assignment_supported() const
 {
     return supports_filament_nozzle_assignment(this->printers.get_edited_preset().config);
+}
+
+std::vector<size_t> PresetBundle::filament_nozzles_for_hand_set_sides(const std::vector<int> &plate_map) const
+{
+    const std::vector<int> sides = this->hand_set_filament_sides(plate_map);
+    if (sides.empty())
+        return this->filament_nozzles();
+    std::vector<size_t> out(sides.size(), 0);
+    for (size_t f = 0; f < sides.size(); ++f)
+        out[f] = size_t(sides[f] - 1);
+    return out;
 }
 
 std::vector<size_t> PresetBundle::filament_nozzles() const

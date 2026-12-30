@@ -5506,6 +5506,13 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
     }
 }
 
+std::vector<int> Sidebar::current_plate_manual_map()
+{
+    Plater    *plater = wxGetApp().plater();
+    PartPlate *plate  = plater != nullptr ? plater->get_partplate_list().get_curr_plate() : nullptr;
+    return plate != nullptr ? plate->get_manual_filament_map() : std::vector<int>();
+}
+
 int Sidebar::filament_side(size_t filament) const
 {
     // The filament's own pin (filament_side_pin), not the plate's map: a manual map gives every filament a side, so reading it
@@ -5549,6 +5556,9 @@ void Sidebar::set_filament_side(size_t filament, int side)
     plate->update_slice_result_valid_state(false);
     p->plater->set_plater_dirty(true);
     update_filament_tool_buttons();
+    // The Process tab's note lists the filaments of each side.
+    if (auto *tab_print = dynamic_cast<TabPrint *>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+        tab_print->refresh_nozzle_header();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
 
@@ -32734,8 +32744,12 @@ int Plater::select_plate(int plate_index, bool need_slice)
             plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
-        // The nozzle strip shows the selected plate's filaments.
+        // The nozzle strip shows the selected plate's filaments, and so does the Process tab's note on a two-sided printer
+        // (each plate can have a manual map of its own). "Slice all" selects every plate in turn: the note waits.
         p->sidebar->request_nozzle_strip_refresh();
+        if (!p->m_slice_all && p->sidebar->filament_sides_supported())
+            if (auto *tab_print = dynamic_cast<TabPrint *>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+                tab_print->refresh_nozzle_header();
 
         PartPlate* part_plate = p->partplate_list.get_curr_plate();
         // Selecting a plate whose G-code file was deleted enables its Slice button again.

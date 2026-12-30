@@ -1269,6 +1269,31 @@ std::vector<int> manual_filament_map_from_pins(const std::vector<int> &pins, con
     return map;
 }
 
+int hand_set_filament_side(const std::vector<int> &pins, const std::vector<int> &plate_map, size_t filament)
+{
+    for (const std::vector<int> *sides : { &pins, &plate_map })
+        if (filament < sides->size() && ((*sides)[filament] == 1 || (*sides)[filament] == 2))
+            return (*sides)[filament];
+    return 0;
+}
+
+std::vector<int> filament_map_from_hand_set_sides(const std::vector<int> &pins, const std::vector<int> &plate_map,
+                                                  const std::vector<int> &project_map, size_t filaments)
+{
+    std::vector<int> map(filaments, 0);
+    bool             any = false;
+    for (size_t f = 0; f < filaments; ++f) {
+        map[f] = hand_set_filament_side(pins, plate_map, f);
+        any |= map[f] != 0;
+    }
+    if (!any)
+        return {};
+    for (size_t f = 0; f < filaments; ++f)
+        if (map[f] == 0)
+            map[f] = f < project_map.size() && (project_map[f] == 1 || project_map[f] == 2) ? project_map[f] : 1;
+    return map;
+}
+
 int filament_rack_slot(const ConfigBase &config, unsigned int filament_id)
 {
     filament_id = nozzle_filament_of_impl(config, filament_id);

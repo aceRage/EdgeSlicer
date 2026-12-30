@@ -487,6 +487,13 @@ public:
     // sliced map and can be stale. The slicing config of a plate with such a map (BackgroundSlicingProcess::apply). An empty
     // map or an SLA printer: full_config().
     DynamicPrintConfig          full_config_for_filament_map(const std::vector<int> &filament_map) const;
+    // The sides a plate's filaments were set to by hand (filament_map_from_hand_set_sides(): the filaments' own Left / Right
+    // settings, then `plate_map`, the plate's manual map), on Bambu's two-extruder machines. Empty on any other printer and
+    // when nothing was set by hand.
+    std::vector<int>            hand_set_filament_sides(const std::vector<int> &plate_map) const;
+    // full_config() with those sides as its manual filament map: what the menus and notes ask which nozzle a filament prints on.
+    // The project's own map is the last sliced one and may still have the filament on the other side.
+    DynamicPrintConfig          full_config_for_hand_set_sides(const std::vector<int> &plate_map) const;
     // full_config() with the some "useless" config removed.
     DynamicPrintConfig          full_config_secure() const;
 
@@ -919,6 +926,8 @@ public:
     bool                        filament_nozzle_assignment_supported() const;
     // The 0-based nozzle each filament prints on (its own index when unassigned, physical_extruder_for_filament).
     std::vector<size_t>         filament_nozzles() const;
+    // The same with the sides set by hand (hand_set_filament_sides()) on a plate whose manual map is `plate_map`.
+    std::vector<size_t>         filament_nozzles_for_hand_set_sides(const std::vector<int> &plate_map) const;
     // The 1-based tool filament `filament` (0-based) is assigned to, 0 = its own nozzle.
     int                         filament_assigned_nozzle(size_t filament) const;
     // Put 0-based filament `filament` on 1-based tool `tool` (0 = its own). Returns true when it changed.
