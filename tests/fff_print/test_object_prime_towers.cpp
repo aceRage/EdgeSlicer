@@ -1932,14 +1932,15 @@ TEST_CASE("One object printed by object is kept clear of a low prime tower", "[O
 
 namespace {
 
-// A 40 x 40 x 2 mm plate on a 10 x 10 mm foot 2 mm high, both halved in filaments 1 and 2.
+// A 40 x 40 x 2 mm plate on a 10 x 10 mm foot 4 mm high, both halved in filaments 1 and 2. (Not lower: organic supports
+// under an overhang 2 mm up fail at random, with or without a tower.)
 void add_table(Model &model, const std::string &name, const Vec2d &pos)
 {
     ModelObject *object = model.add_object();
     object->name        = name;
     for (int filament : { 1, 2 })
-        for (const auto &[half, z] : { std::pair<double, double>(5., 0.), std::pair<double, double>(20., 2.) }) {
-            TriangleMesh box = make_cube(half, 2. * half, 2.);
+        for (const auto &[half, z, height] : { std::make_tuple(5., 0., 4.), std::make_tuple(20., 4., 2.) }) {
+            TriangleMesh box = make_cube(half, 2. * half, height);
             box.translate(Vec3f(filament == 1 ? float(-half) : 0.f, float(-half), float(z)));
             ModelVolume *volume = object->add_volume(box);
             volume->name        = "part" + std::to_string(object->volumes.size());
