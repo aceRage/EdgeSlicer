@@ -163,10 +163,30 @@ void update_unselected_items_inflation(ArrangePolygons& unselected, const Dynami
         : (ap.is_extrusion_cali_object ? 0 : scale_(exclusion_gap)); });
 }
 
+AlignToY resolve_align_to_y(std::optional<bool> choice, bool bed_slinger, bool by_object, bool auto_rotate)
+{
+    if (auto_rotate)
+        return AlignToY::Off;
+    if (choice.has_value())
+        return *choice ? AlignToY::Prefer : AlignToY::Off;
+    return bed_slinger && !by_object ? AlignToY::IfBetter : AlignToY::Off;
+}
+
+std::string align_to_y_config_key(bool bed_slinger, const std::string &mode_postfix)
+{
+    return "align_to_y_axis" + mode_postfix + (bed_slinger ? "_i3" : "");
+}
+
+bool is_bed_slinger(const DynamicPrintConfig &printer_config)
+{
+    const auto *structure = printer_config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure");
+    return structure != nullptr && structure->value == PrinterStructure::psI3;
+}
+
 void update_selected_items_axis_align(ArrangePolygons& selected, const DynamicPrintConfig* print_cfg, const ArrangeParams& params)
 {
-    // now only need to consider "Align to x axis"
-    if (!params.align_to_y_axis)
+    // Auto-rotate tries its own angles.
+    if (params.align_to_y_axis == AlignToY::Off || params.allow_rotations)
         return;
 
     for (ArrangePolygon& ap : selected) {
@@ -256,14 +276,22 @@ void update_selected_items_axis_align(ArrangePolygons& selected, const DynamicPr
                 else {
                     angle = std::atan2(2 * b, (a - c)) / 2;
                     angle = PI / 2 - angle;
-                    // if the angle is close to PI or -PI, it means the object is vertical, then do not rotate
-                    if (std::abs(std::abs(angle) - PI) < 0.01)
-                        angle = 0;
-                    validResult = true;
+                    // Half a turn further is aligned as well: take the smaller turn. An object lying along X
+                    // stays at a quarter turn, whichever side of it rounding puts the angle.
+                    if (angle > PI / 2 + 0.01)
+                        angle -= PI;
+                    // An object already standing along Y is not turned.
+                    validResult = std::abs(angle) >= 0.01;
                 }
             }
         }
-        if (validResult) { ap.rotation += angle; }
+        if (validResult) {
+            ap.prefer_first_rotation = params.align_to_y_axis == AlignToY::Prefer;
+            if (ap.prefer_first_rotation)
+                ap.allowed_rotations = {angle, 0.};
+            else
+                ap.allowed_rotations = {0., angle};
+        }
     }
 }
 
@@ -1139,6 +1167,10 @@ static bool process_arrangeable(const ArrangePolygon &arrpoly,
     item.vitrify_temp = arrpoly.vitrify_temp;
     item.inflation(arrpoly.inflation);
     item.filament_temp_type = arrpoly.filament_temp_type;
+    if (arrpoly.allowed_rotations.size() > 1) {
+        item.allowed_rotations.assign(arrpoly.allowed_rotations.begin(), arrpoly.allowed_rotations.end());
+        item.prefer_first_rotation = arrpoly.prefer_first_rotation;
+    }
     return true;
 }
 
@@ -1203,7 +1235,9 @@ void arrange(ArrangePolygons &      arrangables,
         ArrangePolygon &arrangeable = arrangables[source[i]];
         Point tr = items[i].translation();
         arrangeable.translation = {coord_t(tr.x()), coord_t(tr.y())};
-        arrangeable.rotation    = items[i].rotation();
+        // An object that found no place keeps its angle, not the last one tried.
+        if (items[i].binId() >= 0 || items[i].allowed_rotations.empty())
+            arrangeable.rotation = items[i].rotation();
         arrangeable.bed_idx     = items[i].binId();
         arrangeable.itemid      = items[i].itemId();  // arrange order is useful for sequential printing
     }

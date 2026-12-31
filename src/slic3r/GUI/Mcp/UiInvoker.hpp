@@ -28,6 +28,7 @@ struct GuardState
 {
     bool           closing   = false; // the app is shutting down
     bool           suspended = false; // the main frame is being recreated (language change)
+    bool           starting  = false; // still opening the files of the command line (runs_while_starting())
     bool           modal     = false; // a modal dialog or an ImGui modal popup is open
     nlohmann::json dialogs   = nlohmann::json::array(); // the open dialogs where the guards describe them; replies read open_dialogs()
     std::uint64_t  top_dialog = 0;    // the topmost modal dialog's serial (ModalTracker::serial()), 0 for none
@@ -101,6 +102,17 @@ private:
     UiDispatcher&           m_dispatcher;
 };
 
+// Edge (mcp gaps 20): whether `command` runs while the app still opens the files it was started with. The endpoint serves
+// then only so that a question the load asks can be read and answered; the rest of the start-up is still to come, so
+// everything else is refused (code "starting"; "dialog_open" while a dialog is, as the start then waits for its answer).
+// With a dialog, menu or picker open (`modal`) also what works inside it runs.
+bool runs_while_starting(const std::string& command, bool modal);
+
+// What a refused call is told about whatever is innermost of `dialogs`, a snapshot like ModalTracker::snapshot(): a menu, a
+// picker or a dialog, and the commands that answer it.
+std::string open_dialog_message(const nlohmann::json& dialogs);
+// The details of that refusal: its code (menu_open, picker_open or dialog_open) and the dialogs.
+nlohmann::json open_dialog_details(const nlohmann::json& dialogs);
 // True when the topmost (last) of `dialogs`, a snapshot like ModalTracker::snapshot(), is native.
 // A native dialog can hold the UI thread: on macOS, file and folder pickers and message boxes pause
 // wx's pending events, and with them every closure posted to the UI thread, until they close.

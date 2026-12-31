@@ -2,10 +2,13 @@
 
 #include "ToolSlots.hpp"
 
+#include "format.hpp"
+#include "I18N.hpp"
 #include "LocalesUtils.hpp"
 #include "MixedFilament.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "NozzleOverride.hpp"
+#include "NozzleProcess.hpp"
 #include "Preset.hpp"
 #include "PrintConfig.hpp"
 
@@ -235,6 +238,13 @@ bool any_rack_text(const ConfigBase &config)
     return false;
 }
 
+// Bambu's text: "The %s nozzle can not print %s." (it names the preset; the print config has its number, 0-based here, and type).
+std::string nozzle_type_misfit_message(const PrintConfig &config, NozzleVolumeType type, unsigned int filament)
+{
+    return Slic3r::format(_u8L("The %1% nozzle can not print filament %2% (%3% mm %4%)."), get_nozzle_volume_type_string(type), filament + 1,
+                          format_diameter_to_str(config.filament_diameter.get_at(filament)), config.filament_type.get_at(filament));
+}
+
 } // namespace
 
 // ToolSlots.hpp: a mixed filament resolves to its components' nozzle (nozzle_filament_of_impl above).
@@ -449,18 +459,18 @@ std::string validate_rack_nozzle_text(const std::string &text, double extruder_d
         const std::string word  = trimmed(entry.substr(0, colon));
         double            d     = 0.;
         if (!parse_positive_number(word, d) || d > 3.)
-            return "\"" + entry + "\": not a nozzle diameter in mm";
+            return Slic3r::format(_u8L("\"%1%\": not a nozzle diameter in mm"), entry);
         if (colon != std::string::npos) {
             bool ok = false;
             parse_nozzle_volume(trimmed(entry.substr(colon + 1)), ok);
             if (!ok)
-                return "\"" + entry + "\": the flow type after \":\" must be standard, high_flow, tpu_high_flow, tpu285 or e3d_high_flow";
+                return Slic3r::format(_u8L("\"%1%\": the flow type after \":\" must be standard, high_flow, tpu_high_flow, tpu285 or e3d_high_flow"), entry);
         }
         any = true;
         has_own |= extruder_diameter > 0. && same_nozzle_diameter(d, extruder_diameter);
     }
     if (any && extruder_diameter > 0. && !has_own)
-        return "the extruder's own nozzle (" + format_nozzle_diameter_word(extruder_diameter) + " mm) is not in the rack";
+        return Slic3r::format(_u8L("the extruder's own nozzle (%1% mm) is not in the rack"), format_nozzle_diameter_word(extruder_diameter));
     return std::string();
 }
 
@@ -469,7 +479,7 @@ std::vector<double> filament_rack_pin_choices(const ConfigBase &config, unsigned
     const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
     const size_t                               e     = physical_extruder_of(config, filament_id);
     std::vector<double>                        out;
-    if (e >= racks.size())
+    if (e >= racks.size() || !printer_takes_rack_sizes(config))
         return out;
     for (const RackNozzle &nozzle : racks[e])
         if (std::none_of(out.begin(), out.end(), [&nozzle](double d) { return same_nozzle_diameter(d, nozzle.diameter); }))
@@ -505,16 +515,13 @@ double filament_rack_pin(const ConfigBase &config, unsigned int filament_id)
 {
     filament_id = nozzle_filament_of_impl(config, filament_id);
     // Per-nozzle process P9: a filament pinned to a rack slot prints with that slot's size.
-    if (const int slot = filament_rack_slot_pin(config, filament_id); slot > 0) {
+    if (const int slot = filament_rack_slot_in_effect(config, filament_id); slot > 0) {
         const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
         const size_t                               e     = pin_extruder_of(config, filament_id);
         if (e < racks.size() && size_t(slot) <= racks[e].size())
             return racks[e][size_t(slot - 1)].diameter;
     }
-    const std::vector<double> pins = floats_of(config, "filament_rack_nozzle_diameter");
-    if (filament_id == 0 || filament_id > pins.size())
-        return 0.;
-    return pins[filament_id - 1] > 0. ? pins[filament_id - 1] : 0.;
+    return filament_rack_size_in_effect(config, filament_id);
 }
 
 double nozzle_diameter_for_filament(const ConfigBase &config, unsigned int filament_id)
@@ -629,7 +636,7 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
 {
     // P9: filaments pinned to a rack slot print on that slot's nozzle, also in a rack of one size (each slot can carry its own
     // process, and keeping filaments on their own nozzles saves purging).
-    const bool slot_pins = has_filament_rack_slot_pins(config);
+    const bool slot_pins = has_filament_rack_slots_in_effect(config);
     const bool mixed     = has_mixed_rack_diameters(config);
     if (!mixed && !slot_pins)
         return 0;
@@ -648,7 +655,7 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
             continue;
         const int                           current = filament_nozzle_map[f];
         const MultiNozzleUtils::NozzleInfo &now     = nozzle_list[current];
-        if (const int slot = slot_pins ? filament_rack_slot_pin(config, f + 1) : 0; slot > 0) {
+        if (const int slot = slot_pins ? filament_rack_slot_in_effect(config, f + 1) : 0; slot > 0) {
             const int target = rack_slot_nozzle_index(config, nozzle_list, size_t(std::max(0, now.extruder_id)), slot);
             if (target >= 0) {
                 if (target != current) {
@@ -675,17 +682,20 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
             movers.push_back(f);
             continue;
         }
-        // Not pinned (it wants its extruder's own size): the first nozzle of that size, as before.
-        int same_type = -1, any = -1;
+        // Not pinned (it wants its extruder's own size): the first nozzle of that size, as before. One the filament's
+        // thickness does not fit (1.75 mm on a TPU285 nozzle, 2.85 mm on any other) only when there is no other.
+        int                   target = -1;
+        std::pair<bool, bool> best;
         for (size_t n = 0; n < nozzle_list.size(); ++n) {
             if (nozzle_list[n].extruder_id != now.extruder_id || !same_nozzle_diameter(size_of(n), want))
                 continue;
-            if (any < 0)
-                any = int(n);
-            if (same_type < 0 && nozzle_list[n].volume_type == now.volume_type)
-                same_type = int(n);
+            const std::pair<bool, bool> key(!nozzle_type_fits_filament(config, nozzle_list[n].volume_type, f + 1),
+                                            nozzle_list[n].volume_type != now.volume_type);
+            if (target < 0 || key < best) {
+                target = int(n);
+                best   = key;
+            }
         }
-        const int target = same_type >= 0 ? same_type : any;
         if (target >= 0) {
             filament_nozzle_map[f] = target;
             ++moved;
@@ -693,8 +703,9 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
     }
     // Rule S (owner 2026-11-22): the grouping does not know sizes, so it can leave two filaments pinned to the 0.6 on one 0.6
     // (they flush into each other on every change) while another 0.6 stands unused. A size-pinned filament goes to a nozzle
-    // of its size on its extruder that no other used filament is on: the same volume type first, then a free nozzle, then
-    // the lowest index. When all are taken it shares the first, as before. A mover not placed yet does not hold its nozzle.
+    // of its size on its extruder that no other used filament is on: one its thickness fits first (TPU285 for 2.85 mm, any
+    // other for 1.75 mm), then the same volume type, then a free nozzle, then the lowest index. When all are taken it shares
+    // the first, as before. A mover not placed yet does not hold its nozzle.
     for (size_t i = 0; i < movers.size(); ++i) {
         const unsigned int                  f    = movers[i];
         const MultiNozzleUtils::NozzleInfo &now  = nozzle_list[size_t(filament_nozzle_map[f])];
@@ -703,13 +714,14 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
         for (unsigned int g : used_filaments)
             if (g != f && on_list(g) && std::find(movers.begin() + i, movers.end(), g) == movers.end())
                 in_use[size_t(filament_nozzle_map[g])] = true;
-        int                               target = -1;
-        std::tuple<bool, bool, bool, int> best;
+        int                                     target = -1;
+        std::tuple<bool, bool, bool, bool, int> best;
         for (size_t n = 0; n < nozzle_list.size(); ++n) {
             if (nozzle_list[n].extruder_id != now.extruder_id || !same_nozzle_diameter(size_of(n), want))
                 continue;
-            const std::tuple<bool, bool, bool, int> key(nozzle_list[n].volume_type != now.volume_type, bool(in_use[n]),
-                                                        int(n) != filament_nozzle_map[f], int(n));
+            const std::tuple<bool, bool, bool, bool, int> key(!nozzle_type_fits_filament(config, nozzle_list[n].volume_type, f + 1),
+                                                              nozzle_list[n].volume_type != now.volume_type, bool(in_use[n]),
+                                                              int(n) != filament_nozzle_map[f], int(n));
             if (target < 0 || key < best) {
                 target = int(n);
                 best   = key;
@@ -725,9 +737,15 @@ int pin_rack_nozzle_diameters(const PrintConfig &config, const std::vector<Multi
     return moved;
 }
 
-std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group)
+std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNozzleUtils::LayeredNozzleGroupResult &group,
+                                        const ConfigBase *full_config)
 {
-    if (!has_mixed_rack_diameters(config))
+    // First: its message also says how to get the filament printed as it was cut.
+    if (full_config != nullptr)
+        if (const std::string mismatch = grouped_extruder_mismatch(config, *full_config, group); !mismatch.empty())
+            return mismatch;
+    const bool mixed = has_mixed_rack_diameters(config), tpu285 = printer_has_tpu285_path(config);
+    if (!mixed && !tpu285)
         return {};
     const int layers = std::max(1, int(group.get_layer_count()));
     for (int layer = 0; layer < layers; ++layer) {
@@ -735,13 +753,19 @@ std::string check_rack_nozzle_diameters(const PrintConfig &config, const MultiNo
         for (unsigned int f : group.get_used_filaments()) {
             const auto nozzle = group.get_nozzle_for_filament(int(f), layer_id);
             double     have   = 0.;
-            if (!nozzle || !parse_positive_number(nozzle->diameter, have))
+            if (!nozzle)
+                continue;
+            if (!nozzle_type_fits_filament(config, nozzle->volume_type, f + 1))
+                return nozzle_type_misfit_message(config, nozzle->volume_type, f);
+            if (!mixed || !parse_positive_number(nozzle->diameter, have))
                 continue;
             const double want = nozzle_diameter_for_filament(config, f + 1);
             if (!same_nozzle_diameter(have, want))
-                return "Filament " + std::to_string(f + 1) + " was sliced for a " + format_diameter_to_str(want) +
-                       " mm nozzle, but the nozzle grouping prints it with a " + format_diameter_to_str(have) + " mm rack nozzle" +
-                       (layer_id >= 0 ? " on layer " + std::to_string(layer_id + 1) : std::string()) + ".";
+                return layer_id >= 0 ?
+                    Slic3r::format(_u8L("Filament %1% was sliced for a %2% mm nozzle, but the nozzle grouping prints it with a %3% mm rack nozzle on layer %4%."),
+                                   f + 1, format_diameter_to_str(want), format_diameter_to_str(have), layer_id + 1) :
+                    Slic3r::format(_u8L("Filament %1% was sliced for a %2% mm nozzle, but the nozzle grouping prints it with a %3% mm rack nozzle."),
+                                   f + 1, format_diameter_to_str(want), format_diameter_to_str(have));
         }
     }
     return {};
@@ -791,10 +815,9 @@ bool rack_pins_follow_grouping(const ConfigBase &config)
 
 bool has_used_rack_pins(const ConfigBase &config, const std::vector<unsigned int> &used_filaments)
 {
-    const std::vector<double> sizes = floats_of(config, "filament_rack_nozzle_diameter");
     for (unsigned int f : used_filaments) {
         const unsigned int id = nozzle_filament_of_impl(config, f + 1);
-        if (filament_rack_slot_pin(config, id) > 0 || (id >= 1 && id <= sizes.size() && sizes[id - 1] > 0.))
+        if (filament_rack_slot_in_effect(config, id) > 0 || filament_rack_size_in_effect(config, id) > 0.)
             return true;
     }
     return false;
@@ -806,7 +829,7 @@ std::vector<bool> rack_pin_extruders(const ConfigBase &config, unsigned int fila
     const size_t extruders = floats_of(config, "nozzle_diameter").size();
     if (filament_id == 0 || extruders == 0)
         return {};
-    if (const int slot = filament_rack_slot_pin(config, filament_id); slot > 0) {
+    if (const int slot = filament_rack_slot_in_effect(config, filament_id); slot > 0) {
         // A slot is a position of one extruder's rack: the lowest extruder that shows that slot (R2: not the saved map's).
         std::vector<bool> out(extruders, false);
         for (size_t e = 0; e < extruders; ++e)
@@ -816,8 +839,7 @@ std::vector<bool> rack_pin_extruders(const ConfigBase &config, unsigned int fila
             }
         return out;
     }
-    const std::vector<double> pins = floats_of(config, "filament_rack_nozzle_diameter");
-    const double              pin  = filament_id <= pins.size() ? pins[filament_id - 1] : 0.;
+    const double pin = filament_rack_size_in_effect(config, filament_id);
     if (!(pin > 0.))
         return {};
     const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
@@ -836,13 +858,41 @@ size_t rack_pin_extruder(const ConfigBase &config, unsigned int filament_id, siz
 {
     if (!rack_pins_follow_grouping(config))
         return map_extruder;
+    const std::vector<bool> can = rack_pin_extruders(config, filament_id);
+    // The map decided before the cut is the one that prints.
+    if (map_extruder < can.size() && can[map_extruder] && automatic_map_before_cut(config, can.size()))
+        return map_extruder;
     // R2: the lowest extruder that can take the pin, whatever the saved map says (the only one for a FORCED pin; for a FREE
     // pin every candidate has the pinned size, and the grouping picks among them).
-    const std::vector<bool> can = rack_pin_extruders(config, filament_id);
     for (size_t e = 0; e < can.size(); ++e)
         if (can[e])
             return e;
     return map_extruder; // no pin, or no extruder can take it: validate_rack_nozzle_diameters refuses the slice
+}
+
+// The size 0-based `f` is pinned to; a slot pin reads it on its slot's extruder `e`. 0 when it has no pin.
+static double rack_pin_size(const ConfigBase &config, const std::vector<std::vector<RackNozzle>> &racks, unsigned int f, size_t e)
+{
+    const unsigned int id = nozzle_filament_of_impl(config, f + 1);
+    if (const int slot = filament_rack_slot_in_effect(config, id); slot > 0)
+        return e < racks.size() && size_t(slot) <= racks[e].size() ? racks[e][size_t(slot - 1)].diameter : 0.;
+    return filament_rack_size_in_effect(config, id);
+}
+
+std::map<unsigned int, double> rack_sizes_on_extruder(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
+                                                      const std::vector<int> &map, size_t extruder)
+{
+    std::map<unsigned int, double>             out;
+    const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
+    const std::vector<double>                  own   = effective_nozzle_diameters(config);
+    if (extruder >= own.size() || extruder >= racks.size() || racks[extruder].empty())
+        return out;
+    for (unsigned int f : used_filaments)
+        if (f < map.size() && map[f] == int(extruder) + 1) {
+            const double pin = rack_pin_size(config, racks, f, extruder);
+            out[f]           = pin > 0. ? pin : own[extruder];
+        }
+    return out;
 }
 
 std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
@@ -854,14 +904,6 @@ std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<u
     if (unprintable.size() < extruders)
         unprintable.resize(extruders);
     const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
-    // The size 0-based `f` is pinned to; a slot pin reads it on its slot's extruder `e`. 0 when it has no pin.
-    const auto pin_size = [&](unsigned int f, size_t e) {
-        const unsigned int id = nozzle_filament_of_impl(config, f + 1);
-        if (const int slot = filament_rack_slot_pin(config, id); slot > 0)
-            return e < racks.size() && size_t(slot) <= racks[e].size() ? racks[e][size_t(slot - 1)].diameter : 0.;
-        const std::vector<double> pins = floats_of(config, "filament_rack_nozzle_diameter");
-        return id >= 1 && id <= pins.size() && pins[id - 1] > 0. ? pins[id - 1] : 0.;
-    };
     // P: each pinned filament barred from the extruders that cannot take its pin.
     // pinned[f]: (forced: exactly one extruder can take it, that extruder, the pinned size).
     struct Pin
@@ -886,13 +928,12 @@ std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<u
                 unprintable[e].insert(int(f));
         }
         if (!any) {
-            if (const int slot = filament_rack_slot_pin(config, f + 1); slot > 0)
-                return "Filament " + std::to_string(f + 1) + " is pinned to rack slot " + std::to_string(slot) +
-                       ", but no extruder with that slot can print it.";
-            return "Filament " + std::to_string(f + 1) + " is pinned to a " + format_diameter_to_str(filament_rack_pin(config, f + 1)) +
-                   " mm rack nozzle, but no extruder that has one can print it.";
+            if (const int slot = filament_rack_slot_in_effect(config, f + 1); slot > 0)
+                return Slic3r::format(_u8L("Filament %1% is pinned to rack slot %2%, but no extruder with that slot can print it."), f + 1, slot);
+            return Slic3r::format(_u8L("Filament %1% is pinned to a %2% mm rack nozzle, but no extruder that has one can print it."), f + 1,
+                                  format_diameter_to_str(filament_rack_pin(config, f + 1)));
         }
-        pinned[f] = { candidates == 1, first, pin_size(f, first) };
+        pinned[f] = { candidates == 1, first, rack_pin_size(config, racks, f, first) };
     }
     // P2 (owner 2026-11-22): H2C firmware refuses a change between rack nozzles of two sizes during a print. An extruder that
     // FORCED pins put on exactly one size d keeps every other used filament that would print there with another size off it
@@ -925,18 +966,28 @@ std::string bar_rack_pin_extruders(const ConfigBase &config, const std::vector<u
     return {};
 }
 
-std::vector<int> rack_pin_filament_map(const ConfigBase &config, const std::vector<unsigned int> &used_filaments, std::vector<int> map)
+std::vector<int> rack_pin_filament_map(const ConfigBase &config, const std::vector<unsigned int> &used_filaments, std::vector<int> map,
+                                       const std::vector<std::set<int>> &out_of_reach)
 {
     // R1: a plate grouped on its own map (print by object) on an automatic map: every used filament the pin rules bar from its
     // map extruder goes to the lowest extruder they leave it. One function, so the reach check, the G-code and the grouping
     // read the same map.
     if (!rack_pins_follow_grouping(config) || !has_used_rack_pins(config, used_filaments))
         return map;
-    std::vector<std::set<int>> barred;
-    if (!bar_rack_pin_extruders(config, used_filaments, barred).empty())
-        return map; // the grouping refuses it
+    std::vector<std::set<int>> barred = out_of_reach;
+    if (!bar_rack_pin_extruders(config, used_filaments, barred).empty()) {
+        // A pinned filament's extruder does not reach what it prints: the pin still decides, and the reach check refuses the plate.
+        barred.clear();
+        if (!bar_rack_pin_extruders(config, used_filaments, barred).empty())
+            return map; // the grouping refuses it
+    }
+    // Without the reach. Cannot fail where the call above did not.
+    std::vector<std::set<int>> by_pins;
+    bar_rack_pin_extruders(config, used_filaments, by_pins);
     for (unsigned int f : used_filaments) {
-        if (f >= map.size() || map[f] < 1 || size_t(map[f]) > barred.size() || barred[size_t(map[f] - 1)].count(int(f)) == 0)
+        // Off its nozzle's reach only: the reach check refuses it, as without pins.
+        if (f >= map.size() || map[f] < 1 || size_t(map[f]) > barred.size() || barred[size_t(map[f] - 1)].count(int(f)) == 0 ||
+            by_pins[size_t(map[f] - 1)].count(int(f)) == 0)
             continue;
         for (size_t e = 0; e < barred.size(); ++e)
             if (barred[e].count(int(f)) == 0) {
@@ -945,6 +996,33 @@ std::vector<int> rack_pin_filament_map(const ConfigBase &config, const std::vect
             }
     }
     return map;
+}
+
+bool tied_to_rack_nozzle(const ConfigBase &config, unsigned int filament, size_t extruder)
+{
+    const std::vector<bool> can = rack_pin_extruders(config, filament + 1);
+    return extruder < can.size() && can[extruder] && std::count(can.begin(), can.end(), true) == 1;
+}
+
+std::vector<RackPinConflict> rack_pin_conflicts(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
+                                                const std::vector<int> &map)
+{
+    std::vector<RackPinConflict> out;
+    std::vector<std::set<int>>   barred;
+    if (!rack_pins_follow_grouping(config) || !has_used_rack_pins(config, used_filaments) ||
+        !bar_rack_pin_extruders(config, used_filaments, barred).empty())
+        return out;
+    for (size_t e = 0; e < barred.size(); ++e) {
+        const std::map<unsigned int, double> sizes = rack_sizes_on_extruder(config, used_filaments, map, e);
+        // The filament whose pin sets the extruder's size: P2 bars none of those.
+        const auto pinned = std::find_if(sizes.begin(), sizes.end(), [&](const auto &s) { return tied_to_rack_nozzle(config, s.first, e); });
+        if (pinned == sizes.end())
+            continue;
+        for (const auto &[f, size] : sizes)
+            if (barred[e].count(int(f)) != 0 && !same_nozzle_diameter(size, pinned->second))
+                out.push_back({ f, e, size, pinned->first, pinned->second });
+    }
+    return out;
 }
 
 std::string validate_rack_nozzle_diameters(const PrintConfig &config, const std::vector<unsigned int> &used_filaments)
@@ -956,8 +1034,8 @@ std::string validate_rack_nozzle_diameters(const PrintConfig &config, const std:
         const double own   = config.nozzle_diameter.get_at(e);
         const bool   found = std::any_of(racks[e].begin(), racks[e].end(), [own](const RackNozzle &n) { return same_nozzle_diameter(n.diameter, own); });
         if (!found)
-            return "Extruder " + std::to_string(e + 1) + ": its nozzle diameter " + format_diameter_to_str(own) +
-                   " mm is not one of its rack nozzle diameters.";
+            return Slic3r::format(_u8L("Extruder %1%: its nozzle diameter %2% mm is not one of its rack nozzle diameters."), e + 1,
+                                  format_diameter_to_str(own));
     }
     const bool follow_grouping = rack_pins_follow_grouping(config);
     // R4: a pin is never ignored silently, also on a hand-set map. Only on printers whose filaments are grouped onto nozzles
@@ -971,74 +1049,112 @@ std::string validate_rack_nozzle_diameters(const PrintConfig &config, const std:
             continue;
         const size_t saved = physical_extruder_for_filament(config, f + 1);
         // Rule P: on an automatic map the grouping can put the filament on any extruder that has the size; none has it.
-        if (follow_grouping && filament_rack_slot_pin(config, f + 1) <= 0) {
+        if (follow_grouping && filament_rack_slot_in_effect(config, f + 1) <= 0) {
             const std::vector<bool> can = rack_pin_extruders(config, f + 1);
             if (!can.empty() && std::none_of(can.begin(), can.end(), [](bool b) { return b; }))
-                return "Filament " + std::to_string(f + 1) + " asks for a " + format_diameter_to_str(pin) + " mm rack nozzle, but no extruder has one.";
+                return Slic3r::format(_u8L("Filament %1% asks for a %2% mm rack nozzle, but no extruder has one."), f + 1, format_diameter_to_str(pin));
         }
         const size_t e = rack_pin_extruder(config, f + 1, saved);
         if (e >= racks.size() || racks[e].empty()) {
             // R4: an extruder without a rack prints only its own nozzle size.
-            if (pins_matter && filament_rack_slot_pin(config, f + 1) <= 0 && e < nozzle_count &&
+            if (pins_matter && filament_rack_slot_in_effect(config, f + 1) <= 0 && e < nozzle_count &&
                 !same_nozzle_diameter(config.nozzle_diameter.get_at(e), pin)) {
-                const std::string name = nozzle_count == 2 && is_bambu_grouping_machine(config, 2) ? std::string(e == 0 ? "Left" : "Right") :
+                const std::string name = nozzle_count == 2 && is_bambu_grouping_machine(config, 2) ? (e == 0 ? _u8L("Left") : _u8L("Right")) :
                                                                                                      "T" + std::to_string(e + 1);
-                return "Filament " + std::to_string(f + 1) + " asks for a " + format_diameter_to_str(pin) + " mm rack nozzle, but the " + name +
-                       " extruder has none.";
+                return Slic3r::format(_u8L("Filament %1% asks for a %2% mm rack nozzle, but the %3% extruder has none."), f + 1,
+                                      format_diameter_to_str(pin), name);
             }
             continue;
         }
         const bool found = std::any_of(racks[e].begin(), racks[e].end(), [pin](const RackNozzle &n) { return same_nozzle_diameter(n.diameter, pin); });
         if (!found)
-            return "Filament " + std::to_string(f + 1) + " asks for a " + format_diameter_to_str(pin) + " mm rack nozzle, but extruder " +
-                   std::to_string(e + 1) + "'s rack has none.";
+            return Slic3r::format(_u8L("Filament %1% asks for a %2% mm rack nozzle, but extruder %3%'s rack has none."), f + 1,
+                                  format_diameter_to_str(pin), e + 1);
     }
     // P9: a slot pin past the end of its extruder's rack.
     for (unsigned int f : used_filaments) {
-        const int slot = filament_rack_slot_pin(config, f + 1);
+        const int slot = filament_rack_slot_in_effect(config, f + 1);
         if (slot <= 0)
             continue;
         const size_t e = rack_pin_extruder(config, f + 1, physical_extruder_for_filament(config, f + 1));
         if (e >= racks.size() || size_t(slot) > racks[e].size())
-            return "Filament " + std::to_string(f + 1) + " is set to print on " + rack_slot_name(config, e, slot) + ", but that rack has " +
-                   std::to_string(e < racks.size() ? racks[e].size() : 0) + " nozzles.";
+            return Slic3r::format(_u8L("Filament %1% is set to print on %2%, but that rack has %3% nozzles."), f + 1, rack_slot_name(config, e, slot),
+                                  e < racks.size() ? racks[e].size() : size_t(0));
     }
     if (std::string error = validate_tpu285_nozzles(config, used_filaments); !error.empty())
         return error;
     return {};
 }
 
+bool is_extruder_settings_key(const std::string &opt_key)
+{
+    return opt_key == "extruder_rack_nozzle_diameter" || opt_key == "extruder_rack_nozzle_override" ||
+           opt_key == "filament_rack_nozzle_diameter" || opt_key == "filament_rack_nozzle_slot";
+}
+
+bool printer_has_tpu285_path(const ConfigBase &config)
+{
+    // Bambu Studio 2.9.1 PartPlate::check_missing_tpu285_nozzle reads the two variant lists: the P3C's machine presets offer
+    // the TPU285 nozzle there, but ship a rack without one.
+    for (const char *key : { "extruder_variant_list", "printer_extruder_variant" })
+        if (const auto *variants = opt_of<ConfigOptionStrings>(config, key))
+            for (const std::string &text : variants->values)
+                if (text.find("TPU285") != std::string::npos)
+                    return true;
+    if (const auto *types = opt_of<ConfigOptionEnumsGeneric>(config, "default_nozzle_volume_type"))
+        if (std::find(types->values.begin(), types->values.end(), int(nvtTPU285)) != types->values.end())
+            return true;
+    for (const std::vector<RackNozzle> &rack : extruder_rack_nozzles(config))
+        if (std::any_of(rack.begin(), rack.end(), [](const RackNozzle &n) { return n.volume_type == nvtTPU285; }))
+            return true;
+    return false;
+}
+
+bool nozzle_type_fits_filament(const ConfigBase &config, NozzleVolumeType type, unsigned int filament_id)
+{
+    filament_id = nozzle_filament_of_impl(config, filament_id);
+    const std::vector<double> diameters = floats_of(config, "filament_diameter");
+    if (filament_id == 0 || filament_id > diameters.size() || !(diameters[filament_id - 1] > 0.))
+        return true;
+    const bool needs_285 = diameters[filament_id - 1] > 2.5;
+    return (type == nvtTPU285) == needs_285 || !printer_has_tpu285_path(config);
+}
+
+bool rack_size_fits_filament(const ConfigBase &config, const std::vector<RackNozzle> &rack, double diameter, unsigned int filament_id)
+{
+    return std::any_of(rack.begin(), rack.end(), [&](const RackNozzle &n) {
+        return same_nozzle_diameter(n.diameter, diameter) && nozzle_type_fits_filament(config, n.volume_type, filament_id);
+    });
+}
+
 std::string validate_tpu285_nozzles(const PrintConfig &config, const std::vector<unsigned int> &used_filaments)
 {
     // Bambu Studio 2.9.1 (FilamentGroup filament_diameter_matches_nozzle_volume, PartPlate::check_filament_printable /
     // check_missing_tpu285_nozzle): a 2.85 mm filament prints only on a TPU285 nozzle, a 1.75 mm one never on it. Only a
-    // printer that has the TPU285 path (the H3C) is checked; elsewhere a 2.85 mm filament is an ordinary filament.
-    const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
-    bool machine_has_tpu285 = std::any_of(config.default_nozzle_volume_type.values.begin(), config.default_nozzle_volume_type.values.end(),
-                                          [](int v) { return v == int(nvtTPU285); });
-    for (const std::vector<RackNozzle> &rack : racks)
-        machine_has_tpu285 |= std::any_of(rack.begin(), rack.end(), [](const RackNozzle &n) { return n.volume_type == nvtTPU285; });
-    if (!machine_has_tpu285)
+    // printer that has the TPU285 path (H3C, P3C) is checked; elsewhere a 2.85 mm filament is an ordinary filament.
+    if (!printer_has_tpu285_path(config))
         return {};
+    const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
     for (unsigned int f : used_filaments) {
         if (f >= config.filament_diameter.size())
             continue;
-        const double d = config.filament_diameter.get_at(f);
-        if (!(d > 0.))
-            continue;
-        const bool   needs_285 = d > 2.5;
-        const size_t e         = physical_extruder_for_filament(config, f + 1);
+        const size_t e = rack_pin_extruder(config, f + 1, physical_extruder_for_filament(config, f + 1));
+        // The nozzles the filament can print on: its rack slot when it is set to one, else those of the size it is sliced for.
         std::vector<NozzleVolumeType> types;
-        if (e < racks.size() && !racks[e].empty())
-            for (const RackNozzle &n : racks[e])
-                types.push_back(n.volume_type);
-        else
+        if (e < racks.size() && !racks[e].empty()) {
+            if (const int slot = filament_rack_slot_in_effect(config, f + 1); slot > 0 && size_t(slot) <= racks[e].size())
+                types.push_back(racks[e][size_t(slot - 1)].volume_type);
+            else {
+                const double size = nozzle_diameter_for_filament(config, f + 1);
+                for (const RackNozzle &n : racks[e])
+                    if (same_nozzle_diameter(n.diameter, size))
+                        types.push_back(n.volume_type);
+            }
+        } else
             types.push_back(extruder_volume_type(config, e));
-        if (std::any_of(types.begin(), types.end(), [needs_285](NozzleVolumeType t) { return (t == nvtTPU285) == needs_285; }))
+        if (types.empty() || std::any_of(types.begin(), types.end(), [&config, f](NozzleVolumeType t) { return nozzle_type_fits_filament(config, t, f + 1); }))
             continue;
-        // Bambu's text: "The %s nozzle can not print %s." (it names the preset; the print config has its number and type).
-        const std::string name = "filament " + std::to_string(f + 1) + " (" + format_diameter_to_str(d) + " mm " + config.filament_type.get_at(f) + ")";
-        return "The " + get_nozzle_volume_type_string(types.front()) + " nozzle can not print " + name + ".";
+        return nozzle_type_misfit_message(config, types.front(), f);
     }
     return {};
 }
@@ -1101,22 +1217,107 @@ std::string rack_slot_name(const ConfigBase &config, size_t extruder, int slot)
     return side + " slot " + std::to_string(slot);
 }
 
-int filament_rack_slot_pin(const ConfigBase &config, unsigned int filament_id)
+bool printer_has_nozzle_rack(const ConfigBase &printer)
 {
-    filament_id = nozzle_filament_of_impl(config, filament_id);
-    const std::vector<int> pins = ints_of(config, "filament_rack_nozzle_slot");
-    if (filament_id == 0 || filament_id > pins.size())
+    const bool declared = printer.option("extruder_max_nozzle_count") != nullptr;
+    for (size_t e = 0; e < floats_of(printer, "nozzle_diameter").size(); ++e)
+        // Without the key extruder_has_nozzle_rack() says "any": there the rack text has to declare it.
+        if (extruder_has_nozzle_rack(printer, e) && (declared || !trimmed(rack_text_of(printer, e)).empty()))
+            return true;
+    return false;
+}
+
+int saved_filament_rack_slot(const ConfigBase &project, unsigned int filament_id)
+{
+    filament_id = nozzle_filament_of_impl(project, filament_id);
+    const std::vector<int> slots = ints_of(project, "filament_rack_nozzle_slot");
+    if (filament_id == 0 || filament_id > slots.size())
         return 0;
-    return std::max(0, pins[filament_id - 1]);
+    return std::max(0, slots[filament_id - 1]);
 }
 
-bool has_filament_rack_slot_pins(const ConfigBase &config)
+bool has_saved_filament_rack_slots(const ConfigBase &project)
 {
-    const std::vector<int> pins = ints_of(config, "filament_rack_nozzle_slot");
-    return std::any_of(pins.begin(), pins.end(), [](int s) { return s > 0; });
+    const std::vector<int> slots = ints_of(project, "filament_rack_nozzle_slot");
+    return std::any_of(slots.begin(), slots.end(), [](int s) { return s > 0; });
 }
 
-std::vector<int> set_filament_rack_slot_pin(std::vector<int> pins, size_t filament, size_t filaments, int slot)
+int filament_rack_slot_in_effect(const ConfigBase &printer, const ConfigBase &project, unsigned int filament_id)
+{
+    const int saved = saved_filament_rack_slot(project, filament_id);
+    return saved > 0 && printer_has_nozzle_rack(printer) ? saved : 0;
+}
+
+int filament_rack_slot_in_effect(const ConfigBase &config, unsigned int filament_id)
+{
+    return filament_rack_slot_in_effect(config, config, filament_id);
+}
+
+bool has_filament_rack_slots_in_effect(const ConfigBase &config)
+{
+    return has_saved_filament_rack_slots(config) && printer_has_nozzle_rack(config);
+}
+
+bool printer_takes_rack_sizes(const ConfigBase &printer)
+{
+    if (printer_has_nozzle_rack(printer))
+        return true;
+    // A printer preset may list rack nozzles without the count. The project's list does not say it: it can come from another printer.
+    const auto *own = opt_of<ConfigOptionStrings>(printer, "extruder_rack_nozzle_diameter");
+    return own != nullptr && std::any_of(own->values.begin(), own->values.end(), [](const std::string &text) { return !trimmed(text).empty(); });
+}
+
+double saved_filament_rack_size(const ConfigBase &project, unsigned int filament_id)
+{
+    filament_id = nozzle_filament_of_impl(project, filament_id);
+    const std::vector<double> sizes = floats_of(project, "filament_rack_nozzle_diameter");
+    return filament_id >= 1 && filament_id <= sizes.size() && sizes[filament_id - 1] > 0. ? sizes[filament_id - 1] : 0.;
+}
+
+double filament_rack_size_in_effect(const ConfigBase &printer, const ConfigBase &project, unsigned int filament_id)
+{
+    const double saved = saved_filament_rack_size(project, filament_id);
+    return saved > 0. && printer_takes_rack_sizes(printer) ? saved : 0.;
+}
+
+double filament_rack_size_in_effect(const ConfigBase &config, unsigned int filament_id)
+{
+    return filament_rack_size_in_effect(config, config, filament_id);
+}
+
+bool has_saved_filament_rack_sizes(const ConfigBase &project)
+{
+    const std::vector<double> sizes = floats_of(project, "filament_rack_nozzle_diameter");
+    return std::any_of(sizes.begin(), sizes.end(), [](double d) { return d > 0.; });
+}
+
+std::vector<int> saved_filament_rack_choices(const ConfigBase &project)
+{
+    std::vector<int>          out   = ints_of(project, "filament_rack_nozzle_slot");
+    const std::vector<double> sizes = floats_of(project, "filament_rack_nozzle_diameter");
+    out.resize(std::max(out.size(), sizes.size()), 0);
+    for (size_t f = 0; f < out.size(); ++f)
+        out[f] = out[f] > 0 || (f < sizes.size() && sizes[f] > 0.) ? 1 : 0;
+    return out;
+}
+
+std::vector<unsigned int> rack_choices_given_up(const std::vector<int> &saved, const std::vector<PlateSides> &plates)
+{
+    std::vector<unsigned int> out;
+    for (size_t f = 0; f < saved.size(); ++f) {
+        if (saved[f] <= 0)
+            continue;
+        bool left = false, right = false;
+        for (const PlateSides &plate : plates)
+            if (f < plate.map.size() && std::find(plate.used.begin(), plate.used.end(), int(f)) != plate.used.end())
+                (plate.map[f] == 1 ? left : right) = true;
+        if (left && !right)
+            out.push_back(unsigned(f));
+    }
+    return out;
+}
+
+std::vector<int> store_filament_rack_slot(std::vector<int> pins, size_t filament, size_t filaments, int slot)
 {
     if (pins.size() < filaments)
         pins.resize(filaments, 0);
@@ -1153,6 +1354,31 @@ std::vector<int> manual_filament_map_from_pins(const std::vector<int> &pins, con
     return map;
 }
 
+int hand_set_filament_side(const std::vector<int> &pins, const std::vector<int> &plate_map, size_t filament)
+{
+    for (const std::vector<int> *sides : { &pins, &plate_map })
+        if (filament < sides->size() && ((*sides)[filament] == 1 || (*sides)[filament] == 2))
+            return (*sides)[filament];
+    return 0;
+}
+
+std::vector<int> filament_map_from_hand_set_sides(const std::vector<int> &pins, const std::vector<int> &plate_map,
+                                                  const std::vector<int> &project_map, size_t filaments)
+{
+    std::vector<int> map(filaments, 0);
+    bool             any = false;
+    for (size_t f = 0; f < filaments; ++f) {
+        map[f] = hand_set_filament_side(pins, plate_map, f);
+        any |= map[f] != 0;
+    }
+    if (!any)
+        return {};
+    for (size_t f = 0; f < filaments; ++f)
+        if (map[f] == 0)
+            map[f] = f < project_map.size() && (project_map[f] == 1 || project_map[f] == 2) ? project_map[f] : 1;
+    return map;
+}
+
 int filament_rack_slot(const ConfigBase &config, unsigned int filament_id)
 {
     filament_id = nozzle_filament_of_impl(config, filament_id);
@@ -1160,7 +1386,7 @@ int filament_rack_slot(const ConfigBase &config, unsigned int filament_id)
     const size_t                               e     = pin_extruder_of(config, filament_id);
     if (e >= racks.size() || rack_slot_count(config, e) == 0)
         return 0;
-    if (const int pin = filament_rack_slot_pin(config, filament_id); pin > 0 && size_t(pin) <= racks[e].size())
+    if (const int pin = filament_rack_slot_in_effect(config, filament_id); pin > 0 && size_t(pin) <= racks[e].size())
         return pin;
     // Unpinned: the first slot of the size it prints with. Two slots of one size print alike, so this only names the process.
     const double d = nozzle_diameter_for_filament(config, filament_id);
@@ -1187,7 +1413,7 @@ std::vector<int> split_rack_slots(const ConfigBase &config, size_t extruder)
     std::vector<bool> split(rack.size(), false);
     for (size_t k = 0; k < rack.size(); ++k)
         split[k] = rack[k].volume_type != base;
-    for (int pin : ints_of(config, "filament_rack_nozzle_slot"))
+    for (int pin : ints_of(config, "filament_rack_nozzle_slot")) // this printer has a rack: every saved slot is in effect
         if (pin > 0 && size_t(pin) <= rack.size())
             split[size_t(pin - 1)] = true;
     for (size_t k = 0; k < rack.size(); ++k)
@@ -1205,7 +1431,7 @@ int filament_split_rack_slot(const ConfigBase &config, unsigned int filament_id)
     const std::vector<int> slots = split_rack_slots(config, e);
     if (slots.empty())
         return 0;
-    if (const int pin = filament_rack_slot_pin(config, filament_id); pin > 0)
+    if (const int pin = filament_rack_slot_in_effect(config, filament_id); pin > 0)
         return std::find(slots.begin(), slots.end(), pin) != slots.end() ? pin : 0;
     // Unpinned: the slot of the nozzle type it needs, when that type is split off.
     const std::vector<std::vector<RackNozzle>> racks    = extruder_rack_nozzles(config);
@@ -1279,7 +1505,7 @@ std::vector<RackSlotUse> rack_slots_in_use(const ConfigBase &config, const std::
         const int    slot = filament_rack_slot(config, f + 1);
         if (slot <= 0 || e >= racks.size())
             continue;
-        const bool pinned = filament_rack_slot_pin(config, f + 1) > 0;
+        const bool pinned = filament_rack_slot_in_effect(config, f + 1) > 0;
         auto it = std::find_if(out.begin(), out.end(), [&](const RackSlotUse &u) { return u.extruder == e && u.slot == slot; });
         if (it == out.end()) {
             out.push_back({ e, slot, racks[e][size_t(slot - 1)].diameter, pinned, {} });
@@ -1328,12 +1554,13 @@ std::vector<std::string> rack_slot_send_problems(const ConfigBase &config, const
             names += (names.empty() ? "" : ", ") + rack_slot_name(config, e, u->slot);
         const std::string mm = format_diameter_to_str(d) + " mm";
         if (have == 0)
-            out.push_back(names + " needs a " + mm + " nozzle, but the printer reports none of that size on this extruder (it has " +
-                          sizes_text(available[e]) + " mm). Mount a " + mm + " nozzle, or change the slot's size.");
+            out.push_back(Slic3r::format(_u8L("%1% needs a %2% nozzle, but the printer reports none of that size on this extruder (it has %3% mm). "
+                                              "Mount a %2% nozzle, or change the slot's size."),
+                                         names, mm, sizes_text(available[e])));
         else
-            out.push_back(names + ": this job prints with " + std::to_string(want) + " separate " + mm + " nozzles, but the printer reports " +
-                          std::to_string(have) + " (it has " + sizes_text(available[e]) + " mm). Mount another " + mm +
-                          " nozzle, or pin those filaments to one slot.");
+            out.push_back(Slic3r::format(_u8L("%1%: this job prints with %2% separate %3% nozzles, but the printer reports %4% (it has %5% mm). "
+                                              "Mount another %3% nozzle, or pin those filaments to one slot."),
+                                         names, want, mm, have, sizes_text(available[e])));
     }
     return out;
 }
@@ -1423,7 +1650,7 @@ std::vector<FilamentNozzleVariant> parse_filament_nozzle_variants(const std::str
         const size_t colon = entry.find(':');
         if (colon == std::string::npos) {
             if (errors)
-                errors->push_back("\"" + entry + "\": no \"<nozzle>:\" before the values");
+                errors->push_back(Slic3r::format(_u8L("\"%1%\": no \"<nozzle>:\" before the values"), entry));
             continue;
         }
         FilamentNozzleVariant variant;
@@ -1466,7 +1693,7 @@ std::vector<FilamentNozzleVariant> parse_filament_nozzle_variants(const std::str
         }
         if (!selector_ok || selector_bad) {
             if (errors)
-                errors->push_back("\"" + entry.substr(0, colon) + "\": not a nozzle diameter, flow type or tool");
+                errors->push_back(Slic3r::format(_u8L("\"%1%\": not a nozzle diameter, flow type or tool"), entry.substr(0, colon)));
             continue;
         }
         const std::string pairs = entry.substr(colon + 1);
@@ -1482,7 +1709,7 @@ std::vector<FilamentNozzleVariant> parse_filament_nozzle_variants(const std::str
             const size_t eq = pair.find('=');
             if (eq == std::string::npos || trimmed(pair.substr(0, eq)).empty()) {
                 if (errors)
-                    errors->push_back("\"" + pair + "\": not key=value");
+                    errors->push_back(Slic3r::format(_u8L("\"%1%\": not key=value"), pair));
                 continue;
             }
             variant.values.emplace_back(trimmed(pair.substr(0, eq)), trimmed(pair.substr(eq + 1)));
@@ -1700,11 +1927,11 @@ bool is_filament_nozzle_size_key(const std::string &key)
 std::string validate_filament_nozzle_value(const std::string &key, const std::string &value)
 {
     if (!is_filament_nozzle_variant_key(key))
-        return "\"" + key + "\" is not a filament value that can differ per nozzle";
+        return Slic3r::format(_u8L("\"%1%\" is not a filament value that can differ per nozzle"), key);
     if (value.empty())
-        return "no value";
+        return _u8L("no value");
     if (value.find_first_of(",|:\n\r") != std::string::npos)
-        return "a value cannot contain , | or :";
+        return _u8L("a value cannot contain , | or :");
     const ConfigOptionDef *def = print_config_def.get(key);
     if (def->nullable && value == "nil")
         return std::string();
@@ -1718,12 +1945,12 @@ std::string validate_filament_nozzle_value(const std::string &key, const std::st
         }
     }
     if (!ok)
-        return "\"" + value + "\" is not a value of " + key;
+        return Slic3r::format(_u8L("\"%1%\" is not a value of %2%"), value, key);
     // The option's own bounds, where it has them.
     if (def->type == coFloats || def->type == coInts) {
         const double v = std::strtod(value.c_str(), nullptr);
         if (v < def->min || v > def->max)
-            return "\"" + value + "\" is outside " + format_nozzle_diameter_word(def->min) + " .. " + format_nozzle_diameter_word(def->max);
+            return Slic3r::format(_u8L("\"%1%\" is outside %2% .. %3%"), value, format_nozzle_diameter_word(def->min), format_nozzle_diameter_word(def->max));
     }
     return std::string();
 }

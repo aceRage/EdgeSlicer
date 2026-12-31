@@ -1,5 +1,6 @@
 #include "DualNozzleState.hpp"
 
+#include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "PartPlate.hpp"
 #include "DeviceManager.hpp"
@@ -10,14 +11,21 @@
 #include "libslic3r/LocalesUtils.hpp"
 #include "MainFrame.hpp"
 #include "NotificationManager.hpp"
+#include "NozzleInfo.hpp"
 #include "Plater.hpp"
 #include "RemoteAccess.hpp"
 #include "libslic3r/BambuExtruderMap.hpp"
+#include "libslic3r/BuildVolume.hpp"
+#include "libslic3r/FilamentMapDecision.hpp"
+#include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/ToolSlots.hpp"
 
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -56,11 +64,19 @@ std::vector<double> preset_nozzle_diameters()
     return {};
 }
 
+bool left_out_of_arrangement(const MachineObject *obj)
+{
+    if (!obj->is_pretend())
+        return false;
+    wxString on;
+    return !wxGetEnv("SNORCA_PRETEND_ARRANGE", &on) || on != "1";
+}
+
 MachineObject *selected_machine()
 {
     DeviceManager *dev = wxGetApp().getDeviceManager();
     MachineObject *obj = dev ? dev->get_selected_machine() : nullptr;
-    return (obj && obj->is_multi_extruders()) ? obj : nullptr;
+    return (obj && obj->is_multi_extruders() && !left_out_of_arrangement(obj)) ? obj : nullptr;
 }
 
 bool machine_matches_preset(MachineObject *obj)
@@ -82,9 +98,12 @@ static std::string diameter_string(float d)
 }
 
 // The nozzles obj reports: mounted ones (pos 0/1) and rack slots (0x10 + n).
-void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj)
+// `known_sizes`: without the nozzles whose size the printer did not name.
+void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj, bool known_sizes)
 {
     for (const Nozzle &n : obj->m_nozzle_data.nozzles) {
+        if (known_sizes && !n.diameter_reported)
+            continue;
         DualNozzleSync::PrinterNozzle pn;
         pn.pos      = n.on_rack() ? (0x10 + (n.id & 0xF)) : (n.id & 0xF);
         // H3C: a rack nozzle names its rack position (addr_id, Bambu Studio DevNozzle::GetNozzlePosId), and one whose
@@ -101,6 +120,7 @@ void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *
         pn.wear     = n.wear;
         pn.fila_id  = n.fila_id;
         pn.color    = n.color_m;
+        pn.size_reported = n.diameter_reported;
         s.nozzles.push_back(pn);
     }
 }
@@ -173,6 +193,102 @@ DualNozzleSync::PrinterState printer_state(MachineObject *obj)
     return s;
 }
 
+std::vector<std::vector<double>> reported_nozzle_sizes(const MachineObject *obj, const std::vector<int> &physical_extruder_map, size_t extruders)
+{
+    std::vector<std::vector<double>> out(extruders);
+    if (obj == nullptr || extruders == 0)
+        return out;
+    const std::vector<Nozzle> &nozzles = obj->m_nozzle_data.nozzles;
+    if (obj->has_nozzle_rack()) {
+        DualNozzleSync::PrinterState state;
+        state.physical_extruder_map = physical_extruder_map;
+        add_reported_nozzles(state, obj, true);
+        return reported_available_nozzle_sizes(state, extruders);
+    }
+    const std::vector<Extder> &extders = obj->m_extder_data.extders;
+    if (extders.empty())
+        return out;
+    // Without a rack: the nozzle each extruder has now. Orca #12814: on a two-extruder printer each its own, not always the first.
+    for (size_t e = 0; e < extruders; ++e) {
+        const Extder *used = &extders.front();
+        if (extders.size() > 1 && extruders > 1) {
+            const int physical = BambuExtruderMap::logical_to_physical(physical_extruder_map, int(e));
+            for (const Extder &x : extders)
+                if (x.id == physical)
+                    used = &x;
+        }
+        // A nozzle without a type was not reported (P1), and a size the report left out reads 0.4.
+        const bool stand_in = std::any_of(nozzles.begin(), nozzles.end(), [used](const Nozzle &n) {
+            return n.id == used->nozzle_id && !n.diameter_reported;
+        });
+        if (used->current_nozzle_type != ntUndefine && !stand_in && NozzleInfo::diameter_known(used->current_nozzle_diameter))
+            out[e] = { double(used->current_nozzle_diameter) };
+    }
+    return out;
+}
+
+SendNozzleCheck check_send_nozzles(const MachineObject *obj, PartPlate *plate)
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (obj == nullptr || plate == nullptr || bundle == nullptr)
+        return {};
+    // The sizes the job was sliced for are the project's, not the printer preset's.
+    std::vector<double>    sliced = bundle->effective_nozzle_diameters();
+    const std::vector<int> used   = plate->get_used_extruders();
+    // What the plate's G-code was made with (ToolOrdering writes the grouping into the plate's Print); the project's map is only
+    // the fallback, for a slice that came with the project.
+    std::vector<int> map;
+    if (sliced.size() == 2) {
+        if (const Print *print = plate->fff_print())
+            map = print->config().filament_map.values;
+        if (map.size() < bundle->filament_presets.size())
+            map = project_filament_map();
+    }
+    const auto                     sizes = reported_nozzle_sizes(obj, preset_physical_extruder_map(), sliced.size());
+    const bool                     rack  = obj->has_nozzle_rack();
+    const std::vector<size_t>      tools = extruders_of_used_filaments(used, map, sliced.size());
+    std::vector<std::string>       slot_problems;
+    if (rack) {
+        DynamicPrintConfig full = bundle->full_config_for_filament_map(map);
+        if (!map.empty()) // read as it was sliced, also with one or two filaments
+            full.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+        std::vector<unsigned int> filaments;
+        for (int f : used)
+            if (f >= 1)
+                filaments.push_back(unsigned(f - 1));
+        const std::vector<RackSlotUse> uses = rack_slots_in_use(full, filaments);
+        if (!uses.empty()) {
+            slot_problems = rack_slot_send_problems(full, uses, sizes);
+            if (sliced.size() == 1)
+                sliced.clear(); // one extruder (H3C): the slots say which size each filament prints with
+        }
+    }
+    const SendNozzleCheck check = Slic3r::check_send_nozzles(sliced, sizes, tools, rack, slot_problems);
+    if (check.level != SendNozzleCheck::Level::Ok)
+        BOOST_LOG_TRIVIAL(warning) << "send: nozzle sizes " << (check.level == SendNozzleCheck::Level::Refuse ? "refused" : "differ") << ": "
+                                   << describe_nozzle_size_mismatches(check.sizes) << (check.slots.empty() ? "" : ", rack slots");
+    return check;
+}
+
+std::vector<wxString> send_nozzle_texts(const SendNozzleCheck &check, bool rack_printer)
+{
+    std::vector<wxString> out;
+    if (!check.sizes.empty() && rack_printer) {
+        out.push_back(wxString::Format(_L("This job was sliced for nozzle sizes the printer does not have on that extruder: %s. "
+                                          "Change the nozzle sizes in the Prepare sidebar (or sync them from the printer) and slice again."),
+                                       from_u8(describe_nozzle_size_mismatches(check.sizes))));
+    } else if (!check.sizes.empty()) {
+        wxString text = _L("Your nozzle diameter in sliced file is not consistent with memorized nozzle. If you changed your nozzle lately, please go to Device > Printer Parts to change settings.");
+        for (const NozzleSizeMismatch &m : check.sizes)
+            text += "\n    " + wxString::Format(_L("nozzle in preset: %.1f %s"), m.sliced, "") + "\n    " +
+                    wxString::Format(_L("nozzle memorized: %.1f %s"), m.reported, "");
+        out.push_back(text + "\n");
+    }
+    for (const std::string &slot : check.slots)
+        out.push_back(from_u8(slot));
+    return out;
+}
+
 DualNozzleSync::PrinterState nozzle_report_state(MachineObject *obj)
 {
     DualNozzleSync::PrinterState s;
@@ -197,6 +313,31 @@ std::vector<int> project_filament_map()
     if (PresetBundle *pb = wxGetApp().preset_bundle)
         if (const auto *fm = pb->project_config.option<ConfigOptionInts>("filament_map"))
             return fm->values;
+    return {};
+}
+
+std::vector<std::set<int>> plate_filaments_to_keep_off(Plater *plater, PartPlate *plate)
+{
+    PresetBundle *pb = wxGetApp().preset_bundle;
+    if (plater == nullptr || plate == nullptr || pb == nullptr)
+        return {};
+    try {
+        DynamicPrintConfig config = pb->full_config();
+        config.apply(*plate->config());
+        const auto *height = config.option<ConfigOptionFloat>("printable_height");
+        // The plate's own Print may be slicing, or not have seen this plate yet; the model's flags are the shown plate's.
+        Model model = plater->model();
+        model.curr_plate_index = plate->get_index();
+        model.update_print_volume_state(BuildVolume(plate->get_shape(), height != nullptr ? height->value : 0.));
+        Print print;
+        print.is_BBL_printer() = true;
+        print.set_plate_index(plate->get_index());
+        print.set_plate_origin(plate->get_origin());
+        print.apply(model, config);
+        return filaments_to_keep_off(print);
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(warning) << "[DualNozzle] nozzle reach not known for the arrangement: " << e.what();
+    }
     return {};
 }
 
@@ -231,7 +372,7 @@ bool persist_synced_state(const DualNozzleSync::PrinterState &state)
     if (!pb || !state.has_report)
         return false;
     const std::vector<std::string> ams   = DualNozzleSync::extruder_ams_count_strings(state, 2);
-    const std::vector<std::string> stats = DualNozzleSync::extruder_nozzle_stats_strings(state, 2, preset_nozzle_diameters());
+    const std::vector<std::string> stats = DualNozzleSync::project_nozzle_stats_strings(state, 2, preset_nozzle_diameters());
     bool changed = false;
     auto *ams_opt = pb->project_config.option<ConfigOptionStrings>("extruder_ams_count", true);
     if (ams_opt && ams_opt->values != ams) {
@@ -329,8 +470,8 @@ bool allow_slice_start(Plater *plater, PartPlate *plate, bool explicit_request)
 
     const DualNozzleSync::PrinterState state  = gate_printer_state();
     const Confirmation                 stored = Confirmation::deserialize(plate->dual_nozzle_confirm());
-    const ConfirmReason reason      = needs_confirmation(stored, state, used, plate->get_manual_filament_map());
-    const bool          interactive = RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+    const ConfirmReason reason      = needs_confirmation(stored, state, used, plate->get_manual_filament_map(), preset_nozzle_diameters());
+    const bool          interactive = RemoteAccess::asks_for_arrangement();
     const int           idx         = plate->get_index();
     const bool          remote      = !interactive || s_remote_approved.erase(idx) > 0;
     const SliceTrigger  trigger     = remote ? SliceTrigger::Remote : (explicit_request ? SliceTrigger::User : SliceTrigger::Background);
@@ -384,6 +525,28 @@ bool allow_slice_start(Plater *plater, PartPlate *plate, bool explicit_request)
     return true;
 }
 
+// On a printer without a rack: a filament put on the left here loses the slot or size of the right rack it has on another
+// printer, as in the side menu. Left alone, that choice refused the slice after the switch back.
+static void forget_rack_choices_moved_left(PartPlateList &list)
+{
+    PresetBundle *pb = wxGetApp().preset_bundle;
+    if (!pb || printer_has_nozzle_rack(pb->printer_config_with_project_sizes()) ||
+        !(has_saved_filament_rack_slots(pb->project_config) || has_saved_filament_rack_sizes(pb->project_config)))
+        return;
+    std::vector<PlateSides> plates;
+    for (int i = 0; i < list.get_plate_count(); ++i)
+        if (PartPlate *plate = list.get_plate(i)) {
+            PlateSides sides;
+            sides.map = plate->get_manual_filament_map();
+            for (const ProjectFilament &f : plate_filaments(plate))
+                sides.used.push_back(f.index);
+            plates.push_back(std::move(sides));
+        }
+    for (unsigned int f : rack_choices_given_up(saved_filament_rack_choices(pb->project_config), plates))
+        if (pb->forget_filament_rack_choice(f))
+            BOOST_LOG_TRIVIAL(info) << "[DualNozzle] filament " << f + 1 << " is on the left extruder: its rack slot or size is forgotten";
+}
+
 bool confirm_before_slice(Plater *plater, bool slice_all)
 {
     const int requested = s_requested_plate;
@@ -403,7 +566,7 @@ bool confirm_before_slice(Plater *plater, bool slice_all)
     }
 
     DualNozzleSync::PrinterState state = gate_printer_state();
-    const bool interactive = RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+    const bool interactive = RemoteAccess::asks_for_arrangement();
 
     for (int idx : plates) {
         PartPlate *plate = list.get_plate(idx);
@@ -413,7 +576,7 @@ bool confirm_before_slice(Plater *plater, bool slice_all)
         if (used.empty())
             continue;
         const Confirmation  stored = Confirmation::deserialize(plate->dual_nozzle_confirm());
-        ConfirmReason reason = needs_confirmation(stored, state, used, plate->get_manual_filament_map());
+        ConfirmReason reason = needs_confirmation(stored, state, used, plate->get_manual_filament_map(), preset_nozzle_diameters());
         if (idx == requested)
             reason = ConfirmReason::UserRequested;
         if (reason == ConfirmReason::None) {
@@ -446,6 +609,7 @@ bool confirm_before_slice(Plater *plater, bool slice_all)
         const DualNozzleSync::PrinterState &st      = dlg.printer_state();
         const std::vector<int> old_map = plate->get_manual_filament_map();
         plate->set_manual_filament_map(arr.filament_map);
+        forget_rack_choices_moved_left(list);
 
         Confirmation c;
         c.synced       = st.has_report;
@@ -515,7 +679,7 @@ void Watcher::check()
         std::string dev, fp;
         if (!plate || !plate->is_slice_result_valid() || !plate->dual_nozzle_sliced_for(dev, fp))
             continue;
-        if (!other && !slice_invalidated_by(dev, fp, state))
+        if (!other && !slice_invalidated_by(dev, fp, state, preset_nozzle_diameters()))
             continue;
         plate->update_slice_result_valid_state(false);
         plate->clear_dual_nozzle_sliced_for();

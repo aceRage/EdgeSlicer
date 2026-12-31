@@ -223,7 +223,7 @@ ImportResult apply_import(DynamicPrintConfig &config, const ImportedKeys &keys)
     // 3. The filaments: a selected size other than the one the filament's extruder prints with becomes a rack pin.
     const std::vector<double> pins_now = floats(config, "filament_rack_nozzle_diameter");
     const bool                pinned   = std::any_of(pins_now.begin(), pins_now.end(), [](double d) { return d > 0.; }) ||
-                                has_filament_rack_slot_pins(config);
+                                has_saved_filament_rack_slots(config);
     if (keys.has_map && !pinned) {
         size_t filaments = keys.diameter_map.size();
         if (const auto *colours = dynamic_cast<const ConfigOptionStrings *>(config.option("filament_colour")))

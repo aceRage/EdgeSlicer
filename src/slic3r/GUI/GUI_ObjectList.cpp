@@ -2,6 +2,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "GUI_ObjectList.hpp"
+#include "CanvasInput.hpp"
 #include "SvgSplitDialog.hpp" // Load... of an .svg part
 #include "GUI_Factories.hpp"
 #include "SupportGroupsDialog.hpp"
@@ -752,13 +753,20 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
         else if (node->HasSinking())
             tooltip = _(L("Click the icon to shift this object to the bed"));
     }
-    else if (col->GetModelColumn() == (unsigned int)colName && (pt.x >= 2 * wxGetApp().em_unit() && pt.x <= 4 * wxGetApp().em_unit()))
+    // Object filament overrides PR 6: the spool badge follows the warning and cut icons, so the icon area is wider then.
+    else if (col->GetModelColumn() == (unsigned int)colName && pt.x >= 2 * wxGetApp().display_em_unit() &&
+             pt.x <= (node->has_filament_overrides() ? 8 : 4) * wxGetApp().display_em_unit())
     {
         if (const ItemType type = m_objects_model->GetItemType(item);
             type & (itObject | itVolume)) {
             int obj_idx = m_objects_model->GetObjectIdByItem(item);
             int vol_idx = type & itVolume ? m_objects_model->GetVolumeIdByItem(item) : -1;
             tooltip = get_mesh_errors_info(obj_idx, vol_idx).tooltip;
+            if (node->has_filament_overrides() && obj_idx >= 0 && size_t(obj_idx) < m_objects->size()) {
+                const wxString overrides = filament_overrides_tooltip((*m_objects)[obj_idx]);
+                if (!overrides.empty())
+                    tooltip = tooltip.empty() ? overrides : tooltip + "\n\n" + overrides;
+            }
         }
     }
 
@@ -812,7 +820,8 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
 
         static const char *keys[] = {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
-                                     "support_filament", "support_interface_filament", "brim_filament_id"};
+                                     "support_filament", "support_interface_filament", "brim_filament_id",
+                                     "obj_override_filament"};
         for (auto key : keys)
             if (object->config.has(key) && object->config.opt_int(key) > filaments_count)
                 object->config.erase(key);
@@ -930,6 +939,43 @@ void ObjectList::object_config_options_changed(const ObjectVolumeID& ov_id)
             m_objects_model->DeleteSettings(obj_item);
         }
     }
+    // Object filament overrides PR 6: the badge follows the object's own settings.
+    update_filament_overrides_badge(mo);
+}
+
+void ObjectList::update_filament_overrides_badge(const ModelObject* mo)
+{
+    if (mo == nullptr || m_objects_model == nullptr)
+        return;
+    const wxDataViewItem item = m_objects_model->GetObjectItem(mo);
+    if (!item.IsOk())
+        return;
+    m_objects_model->UpdateFilamentOverridesIcon(item, !object_filament_override_keys(mo->config.get()).empty());
+}
+
+wxString ObjectList::filament_overrides_tooltip(const ModelObject* mo)
+{
+    if (mo == nullptr)
+        return {};
+    const std::vector<std::pair<std::string, std::string>> keys = object_filament_override_keys(mo->config.get());
+    if (keys.empty())
+        return {};
+    wxString tooltip = _L("Filament overrides of this object (instead of the filament's values):");
+    for (const auto& [key, value] : keys) {
+        const ConfigOptionDef* def   = print_config_def.get(key);
+        wxString               label = from_u8(key);
+        wxString               shown = from_u8(value);
+        if (def != nullptr) {
+            label = _(def->full_label.empty() ? def->label : def->full_label);
+            const auto it = std::find(def->enum_values.begin(), def->enum_values.end(), value);
+            if (it != def->enum_values.end() && size_t(it - def->enum_values.begin()) < def->enum_labels.size())
+                shown = _(def->enum_labels[size_t(it - def->enum_values.begin())]);
+            else if (!def->sidetext.empty() && !value.empty() && value.back() != '%')
+                shown += " " + _(def->sidetext);
+        }
+        tooltip += "\n" + label + ": " + shown;
+    }
+    return tooltip;
 }
 
 void ObjectList::printable_state_changed(const std::vector<ObjectVolumeID>& ov_ids)
@@ -1005,7 +1051,8 @@ void ObjectList::update_filament_values_for_items_when_delete_filament(const siz
 
         static const char* keys[] = {"wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
-                                     "support_filament", "support_interface_filament", "brim_filament_id"};
+                                     "support_filament", "support_interface_filament", "brim_filament_id",
+                                     "obj_override_filament"};
         for (auto key : keys) {
             if (object->config.has(key)) {
                 if (object->config.opt_int(key) == filament_id + 1)
@@ -1643,7 +1690,7 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
         else if (col_num == colName)
         {
             if (is_windows10() && m_objects_model->HasWarningIcon(item) &&
-                mouse_pos.x > 2 * wxGetApp().em_unit() && mouse_pos.x < 4 * wxGetApp().em_unit())
+                mouse_pos.x > 2 * wxGetApp().display_em_unit() && mouse_pos.x < 4 * wxGetApp().display_em_unit())
                 fix_through_netfabb();
             else if (evt_context_menu)
                 show_context_menu(evt_context_menu); // show context menu for "Name" column too
@@ -2879,6 +2926,22 @@ void ObjectList::del_info_item(const int obj_idx, InfoItemType type)
         break;
     }
 
+    case InfoItemType::Inset: {
+        cnv->get_gizmos_manager().reset_all_states();
+        Plater::TakeSnapshot snapshot(plater, _u8L("Remove painted insets"));
+        for (ModelVolume* mv : (*m_objects)[obj_idx]->volumes)
+            mv->inset_facets.reset();
+        break;
+    }
+
+    case InfoItemType::NoTopLayers: {
+        cnv->get_gizmos_manager().reset_all_states();
+        Plater::TakeSnapshot snapshot(plater, _u8L("Remove No top layers paint"));
+        for (ModelVolume* mv : (*m_objects)[obj_idx]->volumes)
+            mv->open_top_facets.reset();
+        break;
+    }
+
     // BBS: remove Sinking
     case InfoItemType::HeightPattern: return;   // handled by height_pattern_remove()
     case InfoItemType::Undef : assert(false); break;
@@ -2909,6 +2972,13 @@ void ObjectList::del_settings_from_config(const wxDataViewItem& parent_item)
         m_config->set_key_value("extruder", new ConfigOptionInt(extruder));
     if (is_layer_settings)
         m_config->set_key_value("layer_height", new ConfigOptionFloat(layer_height));
+
+    // Object filament overrides PR 6: the object's own overrides are gone with its settings.
+    if (m_objects_model->GetItemType(parent_item) & itObject) {
+        const int obj_idx = m_objects_model->GetObjectIdByItem(parent_item);
+        if (obj_idx >= 0 && m_objects != nullptr && size_t(obj_idx) < m_objects->size())
+            update_filament_overrides_badge((*m_objects)[obj_idx]);
+    }
 
     changed_object();
 }
@@ -4215,10 +4285,14 @@ void ObjectList::part_selection_changed()
                     //case InfoItemType::CustomSeam:
                     case InfoItemType::MmSegmentation:
                     case InfoItemType::FuzzySkin:
+                    case InfoItemType::Inset:
+                    case InfoItemType::NoTopLayers:
                     {
                         GLGizmosManager::EType gizmo_type = info_type == InfoItemType::CustomSupports ? GLGizmosManager::EType::FdmSupports :
                                                             /*info_type == InfoItemType::CustomSeam ? GLGizmosManager::EType::Seam :*/
                                                             info_type == InfoItemType::FuzzySkin        ? GLGizmosManager::EType::FuzzySkin :
+                                                            info_type == InfoItemType::Inset            ? GLGizmosManager::EType::Inset :
+                                                            info_type == InfoItemType::NoTopLayers      ? GLGizmosManager::EType::NoTopLayers :
                                                             GLGizmosManager::EType::MmSegmentation;
                         GLGizmosManager& gizmos_mgr = wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager();
                         if (gizmos_mgr.get_current_type() != gizmo_type)
@@ -4351,6 +4425,12 @@ wxDataViewItem ObjectList::add_settings_item(wxDataViewItem parent_item, const D
     const bool is_object_settings = m_objects_model->GetItemType(parent_item) == itObject;
     const bool is_volume_settings = m_objects_model->GetItemType(parent_item) == itVolume;
     const bool is_layer_settings = m_objects_model->GetItemType(parent_item) == itLayer;
+    // Object filament overrides PR 6: the badge follows the object's own settings (added, loaded, undone).
+    if (is_object_settings) {
+        const int obj_idx = m_objects_model->GetObjectIdByItem(parent_item);
+        if (obj_idx >= 0 && m_objects != nullptr && size_t(obj_idx) < m_objects->size())
+            update_filament_overrides_badge((*m_objects)[obj_idx]);
+    }
     if (!is_object_settings) {
         ModelVolumeType volume_type = m_objects_model->GetVolumeType(parent_item);
         if (volume_type == ModelVolumeType::NEGATIVE_VOLUME || volume_type == ModelVolumeType::SUPPORT_BLOCKER || volume_type == ModelVolumeType::SUPPORT_ENFORCER || is_precise_seam(volume_type))
@@ -4449,6 +4529,29 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
                 Select(item_obj);
         }
     }
+
+    // Painted insets and "No top layers" paint: a row for each, a click on it opens the tool.
+    const auto update_paint_row = [&](InfoItemType type, bool painted) {
+        const wxDataViewItem item        = m_objects_model->GetInfoItemByType(item_obj, type);
+        const bool           should_show = printer_technology() == ptFFF && painted;
+        if (!item.IsOk() && should_show) {
+            m_objects_model->AddInfoChild(item_obj, type);
+            Expand(item_obj);
+        } else if (item.IsOk() && !should_show) {
+            const bool selected = selections ? selections->Index(item) != wxNOT_FOUND : IsSelected(item);
+            if (!selections && selected)
+                Unselect(item);
+            m_objects_model->Delete(item);
+            if (selections && selected) {
+                selections->Remove(item);
+                if (selections->Index(item_obj) == wxNOT_FOUND)
+                    selections->Add(item_obj);
+            } else if (selected)
+                Select(item_obj);
+        }
+    };
+    update_paint_row(InfoItemType::Inset, model_object->is_inset_painted());
+    update_paint_row(InfoItemType::NoTopLayers, model_object->is_open_top_painted());
 
     {
         bool shows = m_objects_model->IsSupportPainted(item_obj);
@@ -5806,7 +5909,7 @@ bool ObjectList::check_last_selection(wxString& msg_str)
     if (!m_last_selected_item)
         return true;
 
-    const bool is_shift_pressed = wxGetKeyState(WXK_SHIFT);
+    const bool is_shift_pressed = canvas_key_down(WXK_SHIFT);
 
     /* We can't mix Volumes, Layers and Objects/Instances.
      * So, show information about it
@@ -5842,12 +5945,12 @@ bool ObjectList::check_last_selection(wxString& msg_str)
                                    m_selection_mode & smVolume   ? _(L("Part")) : _(L("Layer"));
 
         if (m_selection_mode == smInstance) {
-            msg_str = wxString::Format(_(L("Selection conflicts")) + "\n\n" +
-                _(L("If the first selected item is an object, the second should also be an object.")) + "\n");
+            msg_str = _(L("Selection conflicts")) + "\n\n" +
+                _(L("If the first selected item is an object, the second should also be an object.")) + "\n";
         }
         else {
-            msg_str = wxString::Format(_(L("Selection conflicts")) + "\n\n" +
-                _(L("If the first selected item is a part, the second should be a part in the same object.")) + "\n");
+            msg_str = _(L("Selection conflicts")) + "\n\n" +
+                _(L("If the first selected item is a part, the second should be a part in the same object.")) + "\n";
         }
 
         // Unselect last selected item, if selection is without SHIFT
@@ -7378,7 +7481,7 @@ void ObjectList::bake_fins()
         const FinBakeResult planned = plan_fin_bake(*po, FinBakeOptions{});
         if (!planned.error.empty()) {
             wxGetApp().notification_manager()->push_plater_warning_notification(
-                (boost::format(_u8L("Could not bake the fins of \"%1%\": %2%.")) % name % planned.error).str());
+                (boost::format(_u8L("Could not bake the fins of \"%1%\": %2%.")) % name % _u8L(planned.error)).str());
             return;
         }
         ExPolygons part, fins;

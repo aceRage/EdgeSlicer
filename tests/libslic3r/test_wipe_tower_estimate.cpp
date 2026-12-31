@@ -67,24 +67,51 @@ static double printed_brim(double configured, WipeTowerType type)
     return WipeTower::estimate_brim_real_width(float(configured), 0.4f, 0.2f, type == WipeTowerType::Type2);
 }
 
-TEST_CASE("A rectangle wall tower is sized by the purge volume", "[WipeTowerEstimate]") {
+// The depth WipeTower2 plans for `changes` purges of `volume` mm3 each on a make_config() tower `width` mm wide, on a layer
+// `height` mm thick: whole rows, each the width less one structure line (0.5 mm) and two ramming lines (1 mm), behind one
+// structure line.
+static double type2_depth(int changes, float volume, float width, float height, float spacing = 1.f, float extra_flow = 1.f)
+{
+    WipeTower2::ChangeRows rows;
+    rows.ramming_line_width = 1.f;
+    rows.wipe_line_width    = 0.5f;
+    rows.extra_flow         = extra_flow;
+    rows.wipe_spacing       = spacing;
+    rows.wipe_volume        = volume;
+    return 0.5 + changes * double(WipeTower2::plan_change_depth(rows, width - 0.5f - 2.f, height).wiping_depth);
+}
+
+// The box around a rib tower's first-layer wall without the fillet: each diagonal rib reaches `extension` past the
+// corner of the body and is `rib_width` wide.
+static Vec2d rib_box(double width, double depth, double rib_width, double extension)
+{
+    const double diagonal = std::hypot(width, depth);
+    return { width + 2. * (rib_width / 2. * depth + extension * width) / diagonal,
+             depth + 2. * (rib_width / 2. * width + extension * depth) / diagonal };
+}
+
+TEST_CASE("A rectangle wall tower is sized by the purge rows", "[WipeTowerEstimate]") {
     const DynamicPrintConfig config = make_config();
-    // Three filaments purge twice per layer; a 5 mm object keeps the stability floor at the
-    // first min_depth_per_height entry (20 mm on this tree).
+    // Three filaments purge twice per layer: 100 mm3 is 1094 mm of line, 24 rows of 47.5 mm, 12 mm deep. A 5 mm object
+    // keeps the stability floor at the first min_depth_per_height entry (20 mm on this tree).
     const WipeTowerFootprint fp = estimate(config, 3, 0.2, 5.);
     CHECK_THAT(fp.width, WithinAbs(50., 1e-9));
-    CHECK_THAT(fp.depth, WithinAbs(20., 1e-9));
+    CHECK_THAT(fp.depth, WithinAbs(24.5, 1e-4));
+    CHECK_THAT(fp.depth, WithinAbs(type2_depth(2, 100.f, 50.f, 0.2f), 1e-4));
+    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(20., 1e-9));
     CHECK_THAT(fp.height, WithinAbs(5., 1e-9));
     CHECK_THAT(fp.brim_width, WithinAbs(printed_brim(3., WipeTowerType::Type2), 1e-6));
     // Thinner layers need more depth for the same volume.
-    CHECK_THAT(estimate(config, 3, 0.1, 5.).depth, WithinAbs(40., 1e-9));
+    CHECK_THAT(estimate(config, 3, 0.1, 5.).depth, WithinAbs(type2_depth(2, 100.f, 50.f, 0.1f), 1e-4));
+    CHECK(estimate(config, 3, 0.1, 5.).depth > fp.depth + 10.);
 }
 
 TEST_CASE("Each planner spaces its purge lines by its own option", "[WipeTowerEstimate]") {
     // Type2 reads wipe_tower_extra_spacing, Type1 prime_tower_infill_gap (Orca #10780, 150 % by default).
     DynamicPrintConfig config = make_config();
     config.set_key_value("wipe_tower_extra_flow", new ConfigOptionPercent(250.));
-    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(20., 1e-9));
+    // The extra flow lays fewer, wider rows.
+    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(type2_depth(2, 100.f, 50.f, 0.2f, 2.5f, 2.5f), 1e-4));
     const std::vector<WipeTower::PurgeEstimate> type1_purges{{100.f, 0}, {100.f, 0}, {100.f, 0}};
     const double type1_default_blocks = WipeTower::estimate_tower_blocks_depth(type1_purges, 50.f, 0.2f, 0.4f, 1.5f);
     CHECK_THAT(estimate(config, 3, 0.2, 5., WipeTowerType::Type1).depth,
@@ -97,10 +124,10 @@ TEST_CASE("Each planner spaces its purge lines by its own option", "[WipeTowerEs
                    WithinAbs(std::max(double(WipeTower::get_limit_depth_by_height(5.f)) + 0.5, type1_plain_blocks), 1e-6));
     }
     config.set_key_value("wipe_tower_extra_spacing", new ConfigOptionPercent(150.));
-    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(30., 1e-9));
+    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(type2_depth(2, 100.f, 50.f, 0.2f, 3.75f, 2.5f), 1e-4));
     // Type2 ignores the Type1 key; 150 % stretches the Type1 block stack.
     config.set_key_value("prime_tower_infill_gap", new ConfigOptionPercent(150.));
-    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(30., 1e-9));
+    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(type2_depth(2, 100.f, 50.f, 0.2f, 3.75f, 2.5f), 1e-4));
     const double type1_spaced_blocks = WipeTower::estimate_tower_blocks_depth(type1_purges, 50.f, 0.2f, 0.4f, 1.5f);
     CHECK_THAT(estimate(config, 3, 0.2, 5., WipeTowerType::Type1).depth,
                WithinAbs(std::max(double(WipeTower::get_limit_depth_by_height(5.f)) + 0.5, type1_spaced_blocks), 1e-6));
@@ -234,20 +261,38 @@ TEST_CASE("Both wall types agree on whether there is a tower at all", "[WipeTowe
 
 TEST_CASE("A rib wall squares the tower and caps the rib width", "[WipeTowerEstimate]") {
     DynamicPrintConfig config = make_config("rib");
-    const double body = std::sqrt(1000.);
+    config.set_key_value("wipe_tower_fillet_wall", new ConfigOptionBool(false));
+    // Two purges of 24 rows on the 50 mm wide tower are 24.5 mm deep: squared, 35 mm wide, where they take 34 rows each.
+    const double body = type2_depth(2, 100.f, 35.f, 0.2f);
+    REQUIRE_THAT(body, WithinAbs(34.5, 1e-4));
     WipeTowerFootprint fp = estimate(config, 3, 0.2, 5.);
-    CHECK_THAT(fp.depth, WithinAbs(8. / std::sqrt(2.) + body, 1e-5));
-    CHECK_THAT(fp.width, WithinAbs(fp.depth, 1e-9));
+    CHECK_THAT(fp.width, WithinAbs(rib_box(35., body, 8., 0.).x(), 1e-3));
+    CHECK_THAT(fp.depth, WithinAbs(rib_box(35., body, 8., 0.).y(), 1e-3));
     config.set_key_value("wipe_tower_extra_rib_length", new ConfigOptionFloat(4.));
-    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs((8. + 4.) / std::sqrt(2.) + body, 1e-5));
+    const WipeTowerFootprint longer = estimate(config, 3, 0.2, 5.);
+    CHECK_THAT(longer.width, WithinAbs(rib_box(35., body, 8., 2.).x(), 1e-3));
+    CHECK_THAT(longer.depth, WithinAbs(rib_box(35., body, 8., 2.).y(), 1e-3));
+    {
+        // The fillet rounds the rib corners with a 2 mm radius: 2 x (sqrt(2) - 1) mm less on every side.
+        DynamicPrintConfig fillet = config;
+        fillet.set_key_value("wipe_tower_fillet_wall", new ConfigOptionBool(true));
+        const WipeTowerFootprint rounded = estimate(fillet, 3, 0.2, 5.);
+        CHECK_THAT(longer.width - rounded.width, WithinAbs(4. * (std::sqrt(2.) - 1.), 0.02));
+        CHECK_THAT(longer.depth - rounded.depth, WithinAbs(4. * (std::sqrt(2.) - 1.), 0.02));
+    }
     config.set_key_value("wipe_tower_extra_rib_length", new ConfigOptionFloat(0.));
     config.set_key_value("prime_volume", new ConfigOptionFloat(5.));
-    // Orca #17953: the planner purges at least the minimal purge, so that goes too.
+    // Orca #17953: the estimate purges at least the minimal purge, so that goes too.
     config.set_key_value("filament_minimal_purge_on_wipe_tower", new ConfigOptionFloats({0.}));
-    // Body sqrt(5/0.2)=5 mm is under this tree's 20 mm floor, so the ribs stretch to the floor
+    // The 9 x 5 mm body is under this tree's 20 mm floor, so the ribs stretch to the floor's diagonal
     // and the 8 mm rib is capped at half the body.
-    const float floor = WipeTower::get_limit_depth_by_height(5.f, true);
-    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(floor + 2.5 / std::sqrt(2.), 1e-5));
+    const double floor = WipeTower::get_limit_depth_by_height(5.f, true);
+    const double small = type2_depth(1, 5.f, 9.f, 0.2f);
+    REQUIRE_THAT(small, WithinAbs(5., 1e-4));
+    const Vec2d expected = rib_box(9., small, small / 2., (floor * std::sqrt(2.) - std::hypot(9., small)) / 2.);
+    fp = estimate(config, 2, 0.2, 5.);
+    CHECK_THAT(fp.width, WithinAbs(expected.x(), 1e-3));
+    CHECK_THAT(fp.depth, WithinAbs(expected.y(), 1e-3));
 }
 
 TEST_CASE("Every wall type is read the same from a preset and a static config", "[WipeTowerEstimate]") {
@@ -263,7 +308,7 @@ TEST_CASE("Every wall type is read the same from a preset and a static config", 
     const WipeTowerFootprint from_static = estimate(static_config, 3, 0.2, 5.);
     CHECK(fp.depth > 0.);
     if (std::string(wall_type) == "rib")
-        CHECK_THAT(fp.width, WithinAbs(fp.depth, 1e-9));
+        CHECK_THAT(fp.width, WithinAbs(fp.depth, 1.)); // squared, up to the rounding of the rows
     else
         CHECK_THAT(fp.width, WithinAbs(50., 1e-9));
     CHECK_THAT(from_static.width, WithinAbs(fp.width, 1e-9));
@@ -292,12 +337,15 @@ TEST_CASE("A Type2 tower on two nozzles purges every filament and nothing for th
     DynamicPrintConfig config = make_config();
     config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4}));
     config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75}));
-    // Two purges of 100 mm3: 200 / (0.2 * 50).
+    // Two purges of 100 mm3: 200 / (0.2 * 50), more than the 12.5 mm the rows of the one change a layer makes take.
     for (const double change_length : {0., 10.}) {
         CAPTURE(change_length);
         config.set_key_value("filament_change_length", new ConfigOptionFloats({change_length, change_length}));
         CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(200. / 10., 1e-9));
     }
+    // In a cyclic order both filaments purge on every layer, in whole rows.
+    config.set_key_value("toolchange_ordering", new ConfigOptionEnum<ToolChangeOrderingType>(ToolChangeOrderingType::Cyclic));
+    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(type2_depth(2, 100.f, 50.f, 0.2f), 1e-4));
 }
 
 // Orca #17953: WipeTower2 purges at least the filament's minimal purge at every change, so a prime

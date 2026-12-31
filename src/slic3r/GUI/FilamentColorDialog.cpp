@@ -1072,8 +1072,8 @@ void FilamentColorDialog::BuildMakeUpUi(wxWindow* parent, wxSizer* sizer, int ma
     wxBoxSizer* kindRow = new wxBoxSizer(wxHORIZONTAL);
     kindRow->Add(makeLabel(_L("Type"), wxFONTWEIGHT_NORMAL), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
     const struct { const char* label; bool gradient; const char* tip; } kinds[] = {
-        { "Split", false, "The colours sit side by side across the filament, like slices of a pie." },
-        { "Gradient", true, "The colour changes along the length of the filament and repeats." } };
+        { L("Split"), false, L("The colours sit side by side across the filament, like slices of a pie.") },
+        { L("Gradient"), true, L("The colour changes along the length of the filament and repeats.") } };
     for (const auto& kind : kinds)
     {
         Button* button = new Button(parent, _L(kind.label), wxEmptyString, wxBORDER_NONE, 0, wxID_ANY);

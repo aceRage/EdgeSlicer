@@ -59,6 +59,22 @@ static const char* const SKIP_OBJECTS_MESSAGES[] = {
     L("The file EdgeSlicer sent for this print can't be read, so its objects can't be skipped from here."),
     L("Skipping objects isn't available for this print."),
     L("The printer didn't accept the command."),
+    // SkipObjectsFetch.hpp, FetchMsg
+    L("Reading the print file from the printer..."),
+    L("The print's file isn't on the printer's storage, so its objects can't be skipped from here."),
+    L("The print's file on the printer is larger than 200 MB, so it isn't read from here."),
+    L("Skipping objects on a print EdgeSlicer didn't send needs the printer on the local network: add it "
+      "on the PC by its IP address and access code."),
+    L("Reading the print's file from the printer needs the storage component of the PC's network "
+      "plug-in, which isn't installed."),
+    L("This printer's firmware doesn't let the PC read its storage, so objects can only be skipped on "
+      "prints sent from EdgeSlicer."),
+    L("The printer's storage is busy with another connection. Try again shortly."),
+    L("The printer took too long to send the print's file. Try again in a few minutes."),
+    L("The print's file couldn't be read from the printer. Try again in a few minutes."),
+    L("The print's file on the printer can't be read, so its objects can't be skipped from here."),
+    L("The file on the printer doesn't match the print that is running, so its objects can't be "
+      "skipped from here."),
 };
 
 wxString skip_objects_text(const std::string& english)

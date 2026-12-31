@@ -1072,8 +1072,8 @@ TEST_CASE("Key-mapped enum choices round-trip between stored value and combo row
         CHECK(enum_choice_value_at_index(def, -1) == -1);
         CHECK(enum_choice_value_at_index(def, int(def.enum_values.size())) == -1);
     }
-    // The helper names 19 options (17 plus gcode_flavor and bridge_pattern); a typo there would silently drop one from the mapping.
-    CHECK(mapped == 19);
+    // The helper names 20 options (17 plus gcode_flavor, bridge_pattern and cantilever_bridge_pattern); a typo there would silently drop one from the mapping.
+    CHECK(mapped == 20);
 
     SECTION("locked_*_infill_pattern: the first row is \"default\" (ipCount), not ipMonotonic")
     {
@@ -1109,6 +1109,73 @@ TEST_CASE("Key-mapped enum choices round-trip between stored value and combo row
             CHECK(enum_choice_index_of_value(*def, nvtTPU285) == 4);
             for (NozzleVolumeType t : { nvtStandard, nvtHighFlow, nvtHybrid, nvtTPUHighFlow, nvtTPU285, nvtE3DHighFlow })
                 CHECK(enum_choice_value_at_index(*def, enum_choice_index_of_value(*def, t)) == int(t));
+        }
+    }
+}
+
+// The pattern settings share one enum and each offers a part of it. The others crashed the slicer (ironing with "lightning")
+// or filled far too much, and came in with a project or preset from elsewhere.
+TEST_CASE("A pattern name the setting does not offer loads as the default pattern and is reported", "[Config][ConfigDefs][Pattern]")
+{
+    const std::set<std::string> expected{ "top_surface_pattern", "undertop_surface_pattern", "bottom_surface_pattern", "bridge_pattern",
+                                          "cantilever_bridge_pattern", "internal_solid_infill_pattern", "sparse_infill_pattern",
+                                          "locked_skin_infill_pattern", "locked_skeleton_infill_pattern", "ironing_pattern",
+                                          "support_ironing_pattern", "stabilizer_infill_pattern" };
+    std::set<std::string> checked;
+    for (const auto &[key, def] : print_config_def.options) {
+        if (! def.enum_values_only)
+            continue;
+        checked.insert(key);
+        INFO("option " << key);
+        REQUIRE(def.enum_keys_map != nullptr);
+        REQUIRE(def.default_value);
+        const std::string fallback = def.default_value->serialize();
+        CHECK(def.has_enum_value(fallback));
+        size_t refused = 0;
+        for (const auto &[name, value] : *def.enum_keys_map) {
+            INFO("pattern " << name);
+            const bool                offered = def.has_enum_value(name);
+            DynamicPrintConfig        config;
+            ConfigSubstitutionContext context(ForwardCompatibilitySubstitutionRule::Enable);
+            REQUIRE(config.set_deserialize_nothrow(key, name, context));
+            CHECK(config.opt_serialize(key) == (offered ? name : fallback));
+            CHECK(context.substitutions.size() == (offered ? 0 : 1));
+            if (offered)
+                continue;
+            ++ refused;
+            CHECK(context.substitutions.front().old_value == name);
+            CHECK(context.substitutions.front().new_value->serialize() == fallback);
+            // Typed on the command line it is an error, and what was set before stays.
+            DynamicPrintConfig strict;
+            strict.set_deserialize_strict(key, def.enum_values.back());
+            CHECK_THROWS_AS(strict.set_deserialize_strict(key, name), BadOptionValueException);
+            CHECK(strict.opt_serialize(key) == def.enum_values.back());
+        }
+        CHECK(refused > 0);
+    }
+    CHECK(checked == expected);
+
+    SECTION("Bambu Studio's \"zig-zag\" is still rectilinear, without a notice")
+    {
+        for (const char *key : { "ironing_pattern", "support_ironing_pattern", "internal_solid_infill_pattern", "sparse_infill_pattern",
+                                 "top_surface_pattern", "bottom_surface_pattern", "locked_skin_infill_pattern" }) {
+            INFO("option " << key);
+            DynamicPrintConfig        config;
+            ConfigSubstitutionContext context(ForwardCompatibilitySubstitutionRule::Enable);
+            config.set_deserialize(key, "zig-zag", context);
+            CHECK(config.opt_serialize(key) == "rectilinear");
+            CHECK(context.substitutions.empty());
+        }
+    }
+
+    SECTION("a pattern set past the loaders is refused before slicing")
+    {
+        for (const char *key : { "ironing_pattern", "support_ironing_pattern", "stabilizer_infill_pattern" }) {
+            INFO("option " << key);
+            DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+            CHECK(config.validate().count(key) == 0);
+            config.set_key_value(key, new ConfigOptionEnum<InfillPattern>(ipLightning));
+            CHECK(config.validate().count(key) == 1);
         }
     }
 }

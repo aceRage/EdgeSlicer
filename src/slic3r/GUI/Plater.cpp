@@ -1,5 +1,7 @@
 #include "Plater.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
+#include "slic3r/GUI/AgentPointer.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/StartupProfile.hpp"
 #include "AccountStatus.hpp"
@@ -145,6 +147,8 @@
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
 #include "libslic3r/NozzleStripModel.hpp"
+#include "libslic3r/PrinterSectionLayout.hpp"
+#include "libslic3r/SidebarLayout.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 
@@ -162,8 +166,11 @@
 #include "MainFrame.hpp"
 #include "FlowTypeHelper.hpp"
 #include "ExtruderSettingsDialog.hpp"
+#include "Widgets/FilamentSwatches.hpp"
 #include "Widgets/NozzleStrip.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
+#include "libslic3r/MaxFlowTest.hpp"
+#include "CalibPresetSave.hpp"
 // Ultra: needed to stop the LAN camera around the modal send flow (see ultra_pause_device_camera).
 #include "Monitor.hpp"
 #include "MediaPlayCtrl.h"
@@ -190,6 +197,7 @@
 #include "GcodeSyncDialog.hpp"
 #include "Jobs/OrientJob.hpp"
 #include "Jobs/ArrangeJob.hpp"
+#include "Jobs/InsetPermanentJob.hpp"
 #include "Jobs/FillBedJob.hpp"
 #include "ScaleToVolumeDialog.hpp"
 #include "Jobs/RotoptimizeJob.hpp"
@@ -236,6 +244,7 @@
 #include "BitmapCache.hpp"
 #include "ParamsDialog.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/RadioGroup.hpp"
 #include "PrintModePanel.hpp"
@@ -266,6 +275,9 @@
 #include "ZipCleanup.hpp"
 #include "WipeTowerDialog.hpp"
 #include "ObjColorDialog.hpp"
+#ifdef SLIC3R_TEXTURE_IMPORT
+#include "TextureImportDialog.hpp"
+#endif
 
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Platform.hpp"
@@ -820,6 +832,27 @@ static void collect_used_filament_slots_on_plate(
     }
 }
 
+#ifdef SLIC3R_TEXTURE_IMPORT
+static bool has_importable_texture(const Slic3r::TexturedMesh& textured_mesh)
+{
+    if (textured_mesh.vertices.empty() || textured_mesh.indices.empty())
+        return false;
+
+    if (!textured_mesh.precomputed_face_colors.empty())
+        return true;
+
+    return std::any_of(textured_mesh.textures.begin(), textured_mesh.textures.end(),
+        [](const Slic3r::TextureImage& texture) { return !texture.data.empty(); });
+}
+
+// A Texture-to-Multicolor dialog nobody can answer (phone-started import, MCP / hidden instance):
+// skip it and keep the geometry unpainted, like the colour import's headless rule below.
+static bool texture_import_dialog_allowed()
+{
+    return RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+}
+#endif // SLIC3R_TEXTURE_IMPORT
+
 wxDEFINE_EVENT(EVT_SCHEDULE_BACKGROUND_PROCESS,     SimpleEvent);
 wxDEFINE_EVENT(EVT_SLICING_UPDATE,                  SlicingStatusEvent);
 wxDEFINE_EVENT(EVT_SLICING_COMPLETED,               wxCommandEvent);
@@ -1228,6 +1261,12 @@ enum class ActionButtonType : int {
 int SidebarProps::TitlebarMargin() { return 8; }  // Use as side margins on titlebar. Has less margin on sides to create separation with its content
 int SidebarProps::ContentMargin()  { return 12; } // Use as side margins contents of title
 int SidebarProps::IconSpacing()    { return 10; } // Use on main elements
+int SidebarProps::RowHeight(const wxWindow *window)
+{
+    wxClientDC dc(const_cast<wxWindow *>(window));
+    dc.SetFont(::Label::Body_14);
+    return SidebarLayout::row_height(dc.GetTextExtent("Ag").y, window->FromDIP(SidebarLayout::ROW_TEXT_PAD), window->FromDIP(SidebarLayout::ROW_MIN_H));
+}
 int SidebarProps::ElementSpacing() { return 5; }  // Use if elements has relation between them like edit button for combo box etc.
 // CustomNotebook.h
 #pragma once
@@ -1287,6 +1326,13 @@ public:
     int GetSelection() const { return m_selectedIndex; }
     // Per-nozzle process P9: the strip of tab labels above the page, to size the notebook to its pages.
     int GetTabHeight() const { return m_tabHeight; }
+    // A single page needs neither its tab nor the outline: the line above it names it.
+    void SetPlain(bool plain)
+    {
+        m_plain = plain;
+        UpdateLayout();
+        Refresh();
+    }
 
     void SetSelection(size_t index)
     {
@@ -1318,6 +1364,8 @@ protected:
         dc.SetPen(*wxTRANSPARENT_PEN);
         dc.SetBrush(wxBrush(m_bgColor));
         dc.DrawRectangle(GetClientRect());
+        if (m_plain)
+            return;
 
         // 2. 绘制标签背景区域
         dc.SetPen(wxPen(m_dividerColor, 1));
@@ -1329,7 +1377,7 @@ protected:
         // 3. 绘制所有标签
         wxFont font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         auto height = dc.GetCharHeight();
         if (height > m_tabHeight - 2) {
@@ -1372,7 +1420,7 @@ protected:
     void OnLeftDown(wxMouseEvent& event)
     {
         wxPoint pos = event.GetPosition();
-        if (pos.y > m_tabHeight) {
+        if (m_plain || pos.y > m_tabHeight) {
             event.Skip();
             return;
         }
@@ -1408,7 +1456,7 @@ private:
         wxClientDC dc(const_cast<CustomNotebook*>(this));
         wxFont     font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         int textWidth, textHeight;
         dc.GetTextExtent(m_tabs[index].text, &textWidth, &textHeight);
@@ -1431,7 +1479,7 @@ private:
         wxClientDC dc(const_cast<CustomNotebook*>(this));
         wxFont     font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         int xPos = 0;
         for (size_t i = 0; i < m_tabs.size(); ++i) {
@@ -1474,7 +1522,10 @@ private:
     {
         if (m_selectedIndex != -1 && m_tabs[m_selectedIndex].page) {
             wxSize size = GetSize();
-            m_tabs[m_selectedIndex].page->SetSize(2, m_tabHeight + 1, size.x - 4, size.y - m_tabHeight - 4);
+            if (m_plain)
+                m_tabs[m_selectedIndex].page->SetSize(0, 0, size.x, size.y);
+            else
+                m_tabs[m_selectedIndex].page->SetSize(2, m_tabHeight + 1, size.x - 4, size.y - m_tabHeight - 4);
             m_tabs[m_selectedIndex].page->Layout();
         }
     }
@@ -1493,6 +1544,7 @@ private:
     int m_tabHeight;
     int m_tabPadding;
     int m_roundRadius;
+    bool m_plain{false};
 #ifdef _WIN32
     int m_textSize = 10;
 #else
@@ -1531,16 +1583,14 @@ struct Sidebar::priv
     wxComboBox* m_comboBox_print_preset;
     wxStaticLine* m_staticline1;
     StaticBox* m_panel_filament_title;
-    ScalableButton* m_filament_config_icon = nullptr;
     wxStaticText* m_staticText_filament_settings;
-    ScalableButton *  m_bpButton_add_filament;
-    ScalableButton *  m_bpButton_del_filament;
-    ScalableButton *  m_bpButton_ams_filament;
-    ScalableButton *  m_bpButton_set_filament;
+    ScalableButton *  m_bpButton_add_filament = nullptr;
+    ScalableButton *  m_bpButton_del_filament = nullptr;
     ScalableButton *  m_bpButton_sync_filament = nullptr;
+    ScalableButton *  m_bpButton_spool = nullptr;
     ScalableButton *  m_bpButton_add_filament_type = nullptr;
     int                         m_menu_filament_id = -1;
-    wxPanel* m_panel_filament_content;
+    wxPanel* m_panel_filament_content = nullptr;
     wxScrolledWindow* m_scrolledWindow_filament_content;
 
     // Mixed (virtual) filaments panel - collapsible like Printer/Filament sections
@@ -1568,7 +1618,6 @@ struct Sidebar::priv
     wxScrolledWindow* m_scrolled_filaments = nullptr;
     wxPanel*          m_panel_scrolled_filament_content = nullptr;
     // Color mix panel
-    StaticBox*      m_panel_physical_filaments_title = nullptr;
     StaticBox*      m_panel_color_mix_title   = nullptr;
     wxPanel*        m_panel_color_mix_content = nullptr;
     wxScrolledWindow* m_scrolled_color_mix    = nullptr;
@@ -1581,6 +1630,17 @@ struct Sidebar::priv
     ScalableButton* m_filament_icon = nullptr;
     Button * m_flushing_volume_btn = nullptr;
     Button*  m_btn_batch_match      = nullptr;              // Batch color-match mapping
+    // "Flushing volumes" and "Color Mixing Match" where the Filaments title has no room for their text.
+    ScalableButton* m_flushing_volume_icon = nullptr;
+    ScalableButton* m_batch_match_icon     = nullptr;
+    // The filaments' colours in the title while the section is folded.
+    FilamentSwatches* m_filament_swatches  = nullptr;
+    bool     m_filament_sync_available     = false; // the printer has a filament sync (update_filament_sync_button)
+    bool     m_filament_edit_shown         = true;  // show_SEMM_buttons
+    // "Apply All": the preset box and its button; the gaps above it and below the filament rows.
+    ComboBox* m_apply_all_combo  = nullptr;
+    Button*   m_apply_all_btn    = nullptr;
+    std::vector<wxSizerItem*> m_filament_gaps;
     TextInput* m_search_item = nullptr;
     StaticBox* m_search_bar = nullptr;
     Search::SearchObjectDialog* dia = nullptr;
@@ -1592,9 +1652,9 @@ struct Sidebar::priv
     ScalableButton* m_printer_setting = nullptr;
     wxStaticText* m_text_printer_settings = nullptr;
     wxPanel* m_panel_printer_content = nullptr;
-    // Section chevrons in the Printer / Filament Management title bars: down when the section is expanded, right when it is
-    // collapsed. The state is read from the content panel (collapsed = max height 0), so every path that folds or unfolds a
-    // section only has to call update_section_chevrons() afterwards.
+    // Section chevrons in the Printer / Filaments title bars: down when the section is expanded, right when it is collapsed. The
+    // state is read from the content panel (collapsed = hidden), so every path that folds or unfolds a section only has to call
+    // update_section_chevrons() afterwards.
     ScalableButton* m_printer_chevron = nullptr;
     ScalableButton* m_filament_chevron = nullptr;
     void update_section_chevrons()
@@ -1602,11 +1662,18 @@ struct Sidebar::priv
         auto flip = [](ScalableButton *chevron, wxWindow *content) {
             if (chevron == nullptr || content == nullptr)
                 return;
-            chevron->SetBitmap_(content->GetMaxHeight() == 0 ? "chevron_right" : "chevron_down");
+            chevron->SetBitmap_(!content->IsShown() ? "chevron_right" : "chevron_down");
         };
         flip(m_printer_chevron, m_panel_printer_content);
         flip(m_filament_chevron, m_panel_filament_content);
     }
+
+    // The printer's small picture in the title bar while the section is folded; the rows under the title bar and the sizer around them.
+    wxStaticBitmap* m_printer_title_cover = nullptr;
+    StaticBox*      m_bed_type_row = nullptr;
+    wxString        m_nozzle_summary; // "L 0.4 - R 6 x 0.4", for the folded section's tooltip
+    wxBoxSizer*     m_printer_rows = nullptr;
+    wxSizerItem*    m_printer_bottom_gap = nullptr;
 
     // nozzle notebook  and related controls
     CustomNotebook*                  m_nozzle_notebook{nullptr};
@@ -1750,8 +1817,8 @@ std::vector<int> get_min_flush_volumes(const DynamicPrintConfig& full_config)
     const ConfigOptionBools* long_retractions_when_cut_opt = full_config.option<ConfigOptionBools>("long_retractions_when_cut");
     bool machine_activated = false;
     if (long_retractions_when_cut_opt) {
-        machine_activated = long_retractions_when_cut_opt->values[0] == 1;
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get long_retractions_when_cut from config, value=%1%, activated=%2%")%long_retractions_when_cut_opt->values[0] %machine_activated;
+        machine_activated = !long_retractions_when_cut_opt->values.empty() && long_retractions_when_cut_opt->values[0] == 1;
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get long_retractions_when_cut from config, value=%1%, activated=%2%")%long_retractions_when_cut_opt->serialize() %machine_activated;
     }
 
     size_t filament_size = full_config.option<ConfigOptionFloats>("filament_diameter")->values.size();
@@ -1774,6 +1841,14 @@ std::vector<int> get_min_flush_volumes(const DynamicPrintConfig& full_config)
         filament_long_retractions_when_cut = filament_long_retractions_when_cut_opt->values;
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": get filament_long_retractions_when_cut from config, size=%1%, values=%2%")%filament_long_retractions_when_cut.size() %filament_long_retractions_when_cut_opt->serialize();
     }
+
+    // The command line may pass lists shorter than the filaments (a filament preset without the key).
+    if (printer_retraction_distance_when_cut.empty())
+        printer_retraction_distance_when_cut.push_back(18.);
+    if (filament_retraction_distance_when_cut.size() < filament_size)
+        filament_retraction_distance_when_cut.resize(filament_size, 18.);
+    if (filament_long_retractions_when_cut.size() < filament_size)
+        filament_long_retractions_when_cut.resize(filament_size, 0);
 
     for (size_t idx = 0; idx < filament_size; ++idx) {
         int extra_flush_volume = nozzle_volume_val;
@@ -2625,7 +2700,7 @@ static FilamentSyncTarget filament_sync_target_for_current_preset()
 }
 
 Sidebar::Sidebar(Plater *parent)
-    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(42 * wxGetApp().em_unit(), -1)), p(new priv(parent))
+    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(42 * wxGetApp().room_em_unit(), -1)), p(new priv(parent))
 {
     Slic3r::StartupPhase profile("Sidebar ctor");
     Choice::register_dynamic_list("support_filament", &dynamic_filament_list);
@@ -2643,6 +2718,8 @@ Sidebar::Sidebar(Plater *parent)
     // Orca #17655: physical filaments only (this list holds no mixed slots); 0 is "Default".
     Choice::register_dynamic_list("brim_filament_id", &dynamic_filament_list);
     Choice::register_dynamic_list("wipe_tower_filament", &dynamic_filament_list);
+    // Object filament overrides: physical filaments only (design 4.4); 0 is "Default" (every filament).
+    Choice::register_dynamic_list("obj_override_filament", &dynamic_filament_list);
 
     p->scrolled = new wxPanel(this);
     p->scrolled->SetBackgroundColour(*wxWHITE);
@@ -2692,7 +2769,12 @@ Sidebar::Sidebar(Plater *parent)
         p->m_printer_chevron->SetToolTip(_L("Click to collapse / expand"));
 
         p->m_printer_icon = new ScalableButton(p->m_panel_printer_title, wxID_ANY, "printer");
-        p->m_text_printer_settings = new Label(p->m_panel_printer_title, _L("Printer"), LB_PROPAGATE_MOUSE_EVENT);
+        p->m_printer_title_cover = new wxStaticBitmap(p->m_panel_printer_title, wxID_ANY, wxNullBitmap);
+        // The title bar's own grey behind a cover with a see-through background, as its label and buttons have it.
+        p->m_printer_title_cover->SetBackgroundColour(StaticBox::GetParentBackgroundColor(p->m_panel_printer_title));
+        p->m_printer_title_cover->Hide();
+        p->m_text_printer_settings = new Label(p->m_panel_printer_title, _L("Printer"),
+                                               LB_PROPAGATE_MOUSE_EVENT | wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
         p->m_text_printer_settings->SetToolTip(_L("Click to collapse / expand"));
 
         // Use ams_fila_sync icon (sync_nozzle_info.svg does not exist in resources)
@@ -2887,14 +2969,14 @@ Sidebar::Sidebar(Plater *parent)
         h_sizer_title->Add(p->m_printer_chevron, 0, wxALIGN_CENTRE | wxLEFT, FromDIP(SidebarProps::TitlebarMargin()));
         h_sizer_title->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
         h_sizer_title->Add(p->m_printer_icon, 0, wxALIGN_CENTRE, 0);
+        h_sizer_title->Add(p->m_printer_title_cover, 0, wxALIGN_CENTRE, 0);
         h_sizer_title->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
-        h_sizer_title->Add(p->m_text_printer_settings, 0, wxALIGN_CENTER);
-        h_sizer_title->AddStretchSpacer();
+        // Up to the buttons: a long printer name shortens itself there.
+        h_sizer_title->Add(p->m_text_printer_settings, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()));
         h_sizer_title->Add(p->m_printerinfo_syncbtn, 0, wxALIGN_CENTER);
         h_sizer_title->wxSizer::AddSpacer(FromDIP(10));
         h_sizer_title->Add(p->m_printer_setting, 0, wxALIGN_CENTER);
         h_sizer_title->AddSpacer(FromDIP(SidebarProps::TitlebarMargin()));
-        h_sizer_title->SetMinSize(-1, 3 * em);
 
         p->m_panel_printer_title->SetSizer(h_sizer_title);
         p->m_panel_printer_title->Layout();
@@ -2904,18 +2986,13 @@ Sidebar::Sidebar(Plater *parent)
         // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
         // close on mouse-down, so a leftover LEFT_UP would land on this title
         // and collapse the section.
-        auto toggle_printer_section = [this](wxMouseEvent &) {
-            if (p->m_panel_printer_content->GetMaxHeight() == 0)
-                p->m_panel_printer_content->SetMaxSize({-1, -1});
-            else
-                p->m_panel_printer_content->SetMaxSize({-1, 0});
-            p->update_section_chevrons();
-            m_scrolled_sizer->Layout();
-        };
-        p->m_panel_printer_title->Bind(wxEVT_LEFT_DOWN, toggle_printer_section);
-        p->m_panel_printer_title->Bind(wxEVT_LEFT_DCLICK, toggle_printer_section);
-        p->m_printer_chevron->Bind(wxEVT_LEFT_DOWN, toggle_printer_section);
-        p->m_printer_chevron->Bind(wxEVT_LEFT_DCLICK, toggle_printer_section);
+        auto toggle_printer_section = [this](auto &) { set_printer_section_collapsed(p->m_panel_printer_content->IsShown()); };
+        for (wxWindow *w : {static_cast<wxWindow *>(p->m_panel_printer_title), static_cast<wxWindow *>(p->m_printer_chevron),
+                            static_cast<wxWindow *>(p->m_printer_icon), static_cast<wxWindow *>(p->m_printer_title_cover)}) {
+            w->Bind(wxEVT_LEFT_DOWN, toggle_printer_section);
+            w->Bind(wxEVT_LEFT_DCLICK, toggle_printer_section);
+        }
+        p->m_printer_chevron->Bind(wxEVT_BUTTON, toggle_printer_section); // Space on the focused chevron
 
         // add spliter 2
         auto spliter_2 = new ::StaticLine(p->scrolled);
@@ -2934,19 +3011,19 @@ Sidebar::Sidebar(Plater *parent)
         p->panel_printer_preset = new StaticBox(p->m_panel_printer_content);
         p->panel_printer_preset->SetCornerRadius(8);
         p->panel_printer_preset->SetBorderColor(panel_bd_col);
-        p->panel_printer_preset->SetMinSize(PRINTER_PANEL_SIZE_SMALL);
         p->panel_printer_preset->Bind(wxEVT_LEFT_DOWN, [this](auto& evt) { p->combo_printer->wxEvtHandler::ProcessEvent(evt); });
 
         PlaterPresetComboBox* combo_printer = new PlaterPresetComboBox(p->panel_printer_preset, Preset::TYPE_PRINTER);
         combo_printer->SetWindowStyle(combo_printer->GetWindowStyle() & ~wxALIGN_MASK | wxALIGN_LEFT);
         combo_printer->SetBorderWidth(0);
         
-        ScalableBitmap bitmap_printer(p->panel_printer_preset, "printer_placeholder", 48);
-        p->image_printer = new wxStaticBitmap(p->panel_printer_preset, wxID_ANY, bitmap_printer.bmp(), wxDefaultPosition,
-                                                                 PRINTER_THUMBNAIL_SIZE, 0);
+        ScalableBitmap bitmap_printer(p->panel_printer_preset, "printer_placeholder", PrinterSection::CARD_COVER);
+        p->image_printer = new wxStaticBitmap(p->panel_printer_preset, wxID_ANY, bitmap_printer.bmp());
         p->image_printer->Bind(wxEVT_LEFT_DOWN, [this](auto& evt) { p->combo_printer->wxEvtHandler::ProcessEvent(evt); });
         
         p->combo_printer = combo_printer;
+        // While the section is folded, the title bar shows the name.
+        combo_printer->on_label_changed = [this]() { update_printer_title(); };
 
         // 绑定 combo 内部按钮的事件处理（按钮现在在 combo 内部）
         combo_printer->bind_edit_button_handler([this, combo_printer]() {
@@ -2984,58 +3061,39 @@ Sidebar::Sidebar(Plater *parent)
         machine_connecting_btn = nullptr;
 
         wxBoxSizer* vsizer_printer = new wxBoxSizer(wxVERTICAL);
-        wxBoxSizer* hsizer_printer = new wxBoxSizer(wxHORIZONTAL);
-
-        wxBoxSizer* vsizer = new wxBoxSizer(wxVERTICAL);
+        // The card, the bed type and the nozzles, one under the other between the same left and right edges. The gaps and sizes are
+        // set by apply_printer_section_sizes().
+        wxBoxSizer* rows   = p->m_printer_rows = new wxBoxSizer(wxVERTICAL);
         wxBoxSizer* hsizer = new wxBoxSizer(wxHORIZONTAL);
+        vsizer_printer->Add(rows, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(PrinterSection::SIDE_MARGIN));
+        p->m_printer_bottom_gap = vsizer_printer->AddSpacer(FromDIP(PrinterSection::ROW_GAP));
 
         // 简化后的布局：打印机图片 + combo_printer（内含所有按钮）
         combo_printer->SetWindowStyle(combo_printer->GetWindowStyle() & ~wxALIGN_MASK | wxALIGN_LEFT);
 
-        hsizer->Add(p->image_printer, 0, wxLEFT | wxALIGN_CENTER, FromDIP(4));
-        hsizer->Add(combo_printer, 1, wxALIGN_CENTRE | wxLEFT | wxRIGHT, FromDIP(6));
-        hsizer->AddSpacer(FromDIP(10));
+        hsizer->Add(p->image_printer, 0, wxLEFT | wxALIGN_CENTER, FromDIP(PrinterSection::ROW_GAP));
+        hsizer->Add(combo_printer, 1, wxALIGN_CENTRE | wxLEFT | wxRIGHT, FromDIP(PrinterSection::ROW_GAP));
         p->panel_printer_preset->SetSizer(hsizer);
-
-        hsizer_printer->Add(p->panel_printer_preset, 1, wxEXPAND, 0);
-        vsizer_printer->AddSpacer(FromDIP(4));
-        vsizer_printer->Add(hsizer_printer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(4));
-        vsizer_printer->AddSpacer(FromDIP(10));
+        rows->Add(p->panel_printer_preset, 0, wxEXPAND | wxTOP, FromDIP(PrinterSection::ROW_GAP));
 
         // EdgeSlicer print modes: "Print mode" under the printer row, only for a printer with print_mode_support. Made
         // hidden, with its spacing in its own item border, so every other printer's card keeps its layout.
         p->m_print_mode_panel = new PrintModePanel(p->m_panel_printer_content);
         p->m_print_mode_panel->Hide();
-        vsizer_printer->Add(p->m_print_mode_panel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(4));
-
-        /*vsizer_printer->AddSpacer(FromDIP(16));
-        hsizer_printer->Add(p->image_printer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(combo_printer, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(edit_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(FromDIP(8), 0, 0, 0, 0);
-        hsizer_printer->Add(connection_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(machine_connecting_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(FromDIP(8), 0, 0, 0, 0);
-
-        vsizer_printer->Add(hsizer_printer, 0, wxEXPAND, 0);*/
+        rows->Add(p->m_print_mode_panel, 0, wxEXPAND | wxTOP, FromDIP(PrinterSection::ROW_GAP));
 
         // Bed type selection
         // 创建一个像打印机选择那样的容器
-        p->panel_printer_preset = new StaticBox(p->m_panel_printer_content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                                wxTAB_TRAVERSAL | wxBORDER_NONE);
-        p->panel_printer_preset->SetCornerRadius(8);
-        StateColor panel_bd_col1(std::pair<wxColour, int>(wxColour(0x00AE42), StateColor::Pressed),
-                            std::pair<wxColour, int>(wxColour(0x00AE42), StateColor::Hovered),
-                            std::pair<wxColour, int>(wxColour(0xEEEEEE), StateColor::Normal));
-        // p->panel_printer_preset->SetBorderColor(panel_bd_col1);
-        // p->panel_printer_preset->SetMinSize(PRINTER_PANEL_SIZE_SMALL);
+        p->m_bed_type_row = new StaticBox(p->m_panel_printer_content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                          wxTAB_TRAVERSAL | wxBORDER_NONE);
+        p->m_bed_type_row->SetCornerRadius(0);
 
         // 创建Bed type选择控件
         wxBoxSizer* bed_type_sizer = new wxBoxSizer(wxHORIZONTAL);
-        wxStaticText* bed_type_title = new wxStaticText(p->panel_printer_preset, wxID_ANY, _L("Bed type"));
+        wxStaticText* bed_type_title = new wxStaticText(p->m_bed_type_row, wxID_ANY, _L("Bed type"));
         bed_type_title->Wrap(-1);
         bed_type_title->SetFont(Label::Body_14);
-        m_bed_type_list = new ComboBox(p->panel_printer_preset, wxID_ANY, wxString(""), wxDefaultPosition, {-1, FromDIP(30)}, 0, nullptr, wxCB_READONLY);
+        m_bed_type_list = new ComboBox(p->m_bed_type_row, wxID_ANY, wxString(""), wxDefaultPosition, {-1, ::Label::TextDIP(PrinterSection::CONTROL_H, this)}, 0, nullptr, wxCB_READONLY);
         const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
         if (bed_type_def && bed_type_def->enum_keys_map) {
             for (const auto& item : bed_type_def->enum_labels)
@@ -3079,13 +3137,10 @@ Sidebar::Sidebar(Plater *parent)
         on_bed_type_change(BedType(bed_type_value));
 
         // 布局Bed type控件
-        bed_type_sizer->Add(bed_type_title, 0, wxLEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
-        bed_type_sizer->Add(m_bed_type_list, 1, wxLEFT | wxRIGHT | wxEXPAND, FromDIP(0));
-        p->panel_printer_preset->SetSizer(bed_type_sizer);
-
-        // 添加到垂直布局
-        vsizer_printer->Add(p->panel_printer_preset, 0, wxEXPAND | wxALL, FromDIP(4));
-        vsizer_printer->AddSpacer(FromDIP(8));
+        bed_type_sizer->Add(bed_type_title, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(PrinterSection::LABEL_GAP));
+        bed_type_sizer->Add(m_bed_type_list, 1, wxEXPAND);
+        p->m_bed_type_row->SetSizer(bed_type_sizer);
+        rows->Add(p->m_bed_type_row, 0, wxEXPAND | wxTOP, FromDIP(PrinterSection::ROW_GAP));
 
         auto& project_config = wxGetApp().preset_bundle->project_config;
         BedType bed_type = (BedType)bed_type_value;
@@ -3095,10 +3150,20 @@ Sidebar::Sidebar(Plater *parent)
         p->m_panel_printer_content->Layout();
         scrolled_sizer->Add(p->m_panel_printer_content, 0, wxEXPAND, 0);
 
+        // Nozzle section (tests/design_bambu29_mixed_nozzle_compare.md 4.2): a line that folds it, and under it one tile per physical
+        // nozzle on printers with two or more nozzles, else the notebook with the Diameter / Flow boxes.
+        p->m_nozzle_strip = new NozzleStrip(p->m_panel_printer_content);
+        p->m_nozzle_strip->on_settings = [this]() { show_extruder_settings_dialog(); };
+        p->m_nozzle_strip->on_sync     = [this]() { sync_nozzles_from_strip(); };
+        p->m_nozzle_strip->on_toggle   = [this]() { set_nozzle_section_collapsed(!p->m_nozzle_strip->is_collapsed()); };
+        p->m_nozzle_strip->tiles()->on_click = [this](int index) { on_nozzle_tile_clicked(index); };
+        p->m_nozzle_strip->tiles()->on_height_changed = [this]() { relayout_printer_section(); };
+        rows->Add(p->m_nozzle_strip, 0, wxEXPAND);
+
         // 创建Nozzle notebook的容器
-        StaticBox* nozzle_container = new StaticBox(p->m_panel_printer_content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+        StaticBox* nozzle_container = new StaticBox(p->m_nozzle_strip, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                                     wxTAB_TRAVERSAL | wxBORDER_NONE);
-        nozzle_container->SetCornerRadius(8);
+        nozzle_container->SetCornerRadius(0);
         // nozzle_container->SetBorderColor(panel_bd_col);
 
         // 创建notebook
@@ -3108,24 +3173,13 @@ Sidebar::Sidebar(Plater *parent)
         wxBoxSizer* nozzle_sizer = new wxBoxSizer(wxVERTICAL);
         nozzle_sizer->Add(p->m_nozzle_notebook, 1, wxEXPAND | wxALL, FromDIP(0));
         nozzle_container->SetSizer(nozzle_sizer);
-        nozzle_container->SetMinSize(wxSize(-1, FromDIP(80)));
-
-        // 添加到主布局
-        vsizer_printer->Add(nozzle_container, 0, wxEXPAND | wxALL, FromDIP(4));
         p->m_nozzle_container = nozzle_container;
+        p->m_nozzle_strip->set_controls(nozzle_container);
 
-        // Nozzle strip (tests/design_bambu29_mixed_nozzle_compare.md 4.2): one tile per physical nozzle, replacing the notebook on
-        // printers with two or more nozzles. Its text lines up with the bed type title (box margin 4 + title margin 10 DIP).
-        p->m_nozzle_strip = new NozzleStrip(p->m_panel_printer_content);
-        p->m_nozzle_strip->on_settings = [this]() { show_extruder_settings_dialog(); };
-        p->m_nozzle_strip->on_sync     = [this]() { sync_nozzles_from_strip(); };
-        p->m_nozzle_strip->tiles()->on_click = [this](int index) { on_nozzle_tile_clicked(index); };
-        p->m_nozzle_strip->tiles()->on_height_changed = [this]() { relayout_printer_section(); };
-        p->m_nozzle_strip->Hide();
-        vsizer_printer->Add(p->m_nozzle_strip, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(14));
-
+        apply_printer_section_sizes();
         // Initialize nozzle settings
         update_nozzle_settings();
+        apply_printer_section_folds();
     }
     profile.mark("printer section (incl. update_nozzle_settings)");
 
@@ -3139,35 +3193,10 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_filament_title->SetBorderWidth(1);
     p->m_panel_filament_title->SetBorderColor(StateColor(std::pair<wxColour, int>(wxColour(206, 206, 206), StateColor::Normal)));
     p->m_panel_filament_title->SetToolTip(_L("Click to collapse / expand"));
-    // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
-    // close on mouse-down, so a leftover LEFT_UP would land on this title
-    // and collapse the section.
-    // Orca #14406: clicks right of the first visible title button (and in the gaps between the
-    // buttons) do not fold. The old test fell back to the AMS sync button's position even when it
-    // was hidden; a never-shown button sits at x = 0, so on printers with neither it nor
-    // "Flushing volumes" (U1 and other toolchangers / IDEX, non-Bambu) nothing folded at launch.
-    // Here the title row is AMS sync, Flushing volumes, Color Mixing Match (the add/delete buttons
-    // live in the Filaments row), so the first one shown marks the limit.
-    auto toggle_filament_section = [this](wxMouseEvent &e) {
-        if (!p || !p->m_panel_filament_content || !m_scrolled_sizer)
-            return;
-        for (wxWindow *btn : {static_cast<wxWindow *>(p->m_bpButton_ams_filament), static_cast<wxWindow *>(p->m_flushing_volume_btn),
-                              static_cast<wxWindow *>(p->m_btn_batch_match)}) {
-            if (btn != nullptr && btn->IsShown()) {
-                if (e.GetPosition().x > btn->GetPosition().x)
-                    return;
-                break;
-            }
-        }
-        if (p->m_panel_filament_content->GetMaxHeight() == 0)
-            p->m_panel_filament_content->SetMaxSize({-1, -1});
-        else
-            p->m_panel_filament_content->SetMaxSize({-1, 0});
-        p->update_section_chevrons();
-        m_scrolled_sizer->Layout();
-    };
-    p->m_panel_filament_title->Bind(wxEVT_LEFT_DOWN, toggle_filament_section);
-    p->m_panel_filament_title->Bind(wxEVT_LEFT_DCLICK, toggle_filament_section);
+    // One line: chevron, icon, "Filaments" (folded: the filaments' colours too), then the buttons. update_filament_title() says
+    // which of them show, and whether "Flushing volumes" and "Color Mixing Match" fit as text; the sizes are set by
+    // apply_filament_section_sizes().
+    auto toggle_filament_section = [this](auto &) { set_filament_section_collapsed(p->m_panel_filament_content->IsShown()); };
 
     wxBoxSizer* bSizer39;
     bSizer39 = new wxBoxSizer( wxHORIZONTAL );
@@ -3175,17 +3204,45 @@ Sidebar::Sidebar(Plater *parent)
                                                wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, false, 12);
     p->m_filament_chevron->SetCursor(wxCURSOR_HAND);
     p->m_filament_chevron->SetToolTip(_L("Click to collapse / expand"));
-    // The chevron sits left of every title button, so the handler's button-area test never excludes it.
-    p->m_filament_chevron->Bind(wxEVT_LEFT_DOWN, toggle_filament_section);
-    p->m_filament_chevron->Bind(wxEVT_LEFT_DCLICK, toggle_filament_section);
+    p->m_filament_chevron->Bind(wxEVT_BUTTON, toggle_filament_section); // Space on the focused chevron
     bSizer39->Add(p->m_filament_chevron, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::TitlebarMargin()));
-    p->m_filament_config_icon = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "filament_group");
-    bSizer39->Add(p->m_filament_config_icon, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::ElementSpacing()));
-    p->m_staticText_filament_settings = new Label(p->m_panel_filament_title, _L("Filament Management"), LB_PROPAGATE_MOUSE_EVENT);
+    p->m_filament_icon = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "filament");
+    bSizer39->Add(p->m_filament_icon, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::ElementSpacing()));
+    p->m_staticText_filament_settings = new Label(p->m_panel_filament_title, _L("Filaments"),
+                                                  LB_PROPAGATE_MOUSE_EVENT | wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
     p->m_staticText_filament_settings->SetToolTip(_L("Click to collapse / expand"));
-    bSizer39->Add( p->m_staticText_filament_settings, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::TitlebarMargin()));
-    bSizer39->Add(FromDIP(10), 0, 0, 0, 0);
-    bSizer39->SetMinSize(-1, FromDIP(30));
+    bSizer39->Add( p->m_staticText_filament_settings, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()));
+    p->m_filament_swatches = new FilamentSwatches(p->m_panel_filament_title);
+    p->m_filament_swatches->Hide();
+    bSizer39->Add(p->m_filament_swatches, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(SidebarLayout::LABEL_GAP));
+    // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
+    // close on mouse-down, so a leftover LEFT_UP would land on this title
+    // and collapse the section.
+    for (wxWindow *w : {static_cast<wxWindow *>(p->m_filament_chevron), static_cast<wxWindow *>(p->m_filament_icon),
+                        static_cast<wxWindow *>(p->m_filament_swatches)}) {
+        w->Bind(wxEVT_LEFT_DOWN, toggle_filament_section);
+        w->Bind(wxEVT_LEFT_DCLICK, toggle_filament_section);
+    }
+    // Orca #14406: clicks on the bar right of the first visible title button (in the gaps between the buttons) do not fold.
+    // The label passes its clicks on with its own coordinates; it ends left of the buttons.
+    auto toggle_from_bar = [this, toggle_filament_section](wxMouseEvent &e) {
+        for (const wxSizerItem *item : p->m_panel_filament_title->GetSizer()->GetChildren()) {
+            const wxWindow *win = item->GetWindow();
+            if (win == nullptr || !win->IsShown() || win == p->m_filament_chevron || win == p->m_filament_icon ||
+                win == p->m_staticText_filament_settings || win == p->m_filament_swatches)
+                continue;
+            if (e.GetPosition().x > win->GetPosition().x)
+                return;
+            break;
+        }
+        toggle_filament_section(e);
+    };
+    p->m_panel_filament_title->Bind(wxEVT_LEFT_DOWN, toggle_from_bar);
+    p->m_panel_filament_title->Bind(wxEVT_LEFT_DCLICK, toggle_from_bar);
+    p->m_panel_filament_title->Bind(wxEVT_SIZE, [this](wxSizeEvent &e) {
+        e.Skip();
+        update_filament_title();
+    });
 
     p->m_panel_filament_title->SetSizer( bSizer39 );
     p->m_panel_filament_title->Layout();
@@ -3197,7 +3254,19 @@ Sidebar::Sidebar(Plater *parent)
     spliter_2->SetLineColour("#CECECE");
     scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
 
-    bSizer39->AddStretchSpacer(1);
+    // The short form of a text button of this title: the same command.
+    auto add_icon_form = [this](Button *button, const std::string &icon, const wxString &tip) {
+        auto *form = new ScalableButton(p->m_panel_filament_title, wxID_ANY, icon);
+        form->SetToolTip(tip);
+        form->Bind(wxEVT_BUTTON, [button](wxCommandEvent &) {
+            wxCommandEvent click(wxEVT_BUTTON, button->GetId());
+            click.SetEventObject(button);
+            button->GetEventHandler()->ProcessEvent(click);
+        });
+        form->Hide();
+        p->m_panel_filament_title->GetSizer()->Add(form, 0, wxALIGN_CENTER_VERTICAL);
+        return form;
+    };
 
     // BBS
     // add wiping dialog
@@ -3233,16 +3302,18 @@ Sidebar::Sidebar(Plater *parent)
             }
         }));
 
-    bSizer39->Add(p->m_flushing_volume_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
-    bSizer39->Hide(p->m_flushing_volume_btn);
+    p->m_flushing_volume_btn->Hide();
+    bSizer39->Add(p->m_flushing_volume_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()));
+    p->m_flushing_volume_icon = add_icon_form(p->m_flushing_volume_btn, "flush_volumes", _L("Flushing volumes"));
 
     // Batch color-match mapping button
     p->m_btn_batch_match = new Button(p->m_panel_filament_title, _L("Color Mixing Match"));
     p->m_btn_batch_match->SetStyle(ButtonStyle::Confirm, ButtonType::Compact);
-    p->m_btn_batch_match->SetToolTip(_L("Automatically calculate the color mixing scheme that best matches the original model colors and complete color mapping.\n"
+    const wxString batch_match_tip = _L("Automatically calculate the color mixing scheme that best matches the original model colors and complete color mapping.\n"
                                         "Note:\n"
                                         "1. Color mixing match is based on the official recommended filaments. The matched colors may differ from the original model.\n"
-                                        "2. The order of the Color Mapping list may differ from that of the Color Mixing list."));
+                                        "2. The order of the Color Mapping list may differ from that of the Color Mixing list.");
+    p->m_btn_batch_match->SetToolTip(batch_match_tip);
     p->m_btn_batch_match->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         if (!wxGetApp().preset_bundle) return;
         // No loaded model → batch match has nothing to map. Surface as a confirmation
@@ -3703,42 +3774,8 @@ Sidebar::Sidebar(Plater *parent)
         // dismiss (otherwise the bar visibly aborts when the dialog leaves scope).
         set_progress(100);
     });
-    bSizer39->Add(p->m_btn_batch_match, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
-
-    ams_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "ams_fila_sync", wxEmptyString, wxDefaultSize, wxDefaultPosition,
-                                                 wxBU_EXACTFIT | wxNO_BORDER, false, 16); // ORCA match icon size with other icons as 16x16
-    ams_btn->SetToolTip(_L("Synchronize filament list from AMS"));
-    ams_btn->Bind(wxEVT_BUTTON, [this, scrolled_sizer](wxCommandEvent &e) {
-        sync_ams_list();
-    });
-    p->m_bpButton_ams_filament = ams_btn;
-
-    // The two text chips (Flushing volumes, Color Mixing Match) overflow the title row at the
-    // sidebar's default width and pushed the icons after them off the edge (2026-09-06). Icons go
-    // in front of the chips, right after the stretch spacer, so the chips absorb any overflow.
-    auto insert_before_chips = [this](wxSizer* sizer, wxWindow* win, int flags, int border) {
-        size_t idx = 0;
-        for (wxSizerItem* it : sizer->GetChildren()) { if (it->GetWindow() == p->m_flushing_volume_btn) break; ++idx; }
-        sizer->Insert(idx, win, 0, flags, border);
-    };
-    insert_before_chips(bSizer39, ams_btn, wxALIGN_CENTER | wxRIGHT, FromDIP(SidebarProps::IconSpacing()));
-    //bSizer39->Add(FromDIP(10), 0, 0, 0, 0 );
-
-    ScalableButton* set_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "settings");
-    set_btn->SetToolTip(_L("Manage filament presets"));
-    set_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
-        p->editing_filament = -1;
-        // wxGetApp().params_dialog()->Popup();
-        // wxGetApp().get_tab(Preset::TYPE_FILAMENT)->restore_last_select_item();
-        wxGetApp().run_wizard(ConfigWizard::RR_USER, ConfigWizard::SP_FILAMENTS);
-        });
-    p->m_bpButton_set_filament = set_btn;
-
-    // The gear now lives in the Filaments row beside the spool button (fix/filament-toolbar);
-    // the title row's copy stays constructed for the code that references it, but hidden.
-    bSizer39->Add(set_btn, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
-    bSizer39->Hide(set_btn);
-    bSizer39->AddSpacer(FromDIP(SidebarProps::TitlebarMargin()));
+    bSizer39->Add(p->m_btn_batch_match, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()));
+    p->m_batch_match_icon = add_icon_form(p->m_btn_batch_match, "color_match", _L("Color Mixing Match") + "\n" + batch_match_tip);
 
     // add filament content
     p->m_panel_filament_content = new wxPanel( p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
@@ -3770,12 +3807,13 @@ Sidebar::Sidebar(Plater *parent)
     p->combos_filament[0] = new PlaterPresetComboBox(p->m_panel_scrolled_filament_content, Preset::TYPE_FILAMENT);
     auto combo_and_btn_sizer = new wxBoxSizer(wxHORIZONTAL);
     // BBS:  filament double columns
-    combo_and_btn_sizer->AddSpacer(FromDIP(SidebarProps::ContentMargin()));
+    combo_and_btn_sizer->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
     if (p->combos_filament[0]->clr_picker) {
         p->combos_filament[0]->clr_picker->SetLabel("1");
         combo_and_btn_sizer->Add(p->combos_filament[0]->clr_picker, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT,FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
     }
-    combo_and_btn_sizer->Add(p->combos_filament[0], 1, wxALL | wxEXPAND, FromDIP(2))->SetMinSize({-1, FromDIP(30) });
+    combo_and_btn_sizer->Add(p->combos_filament[0], 1, wxALL | wxEXPAND, FromDIP(SidebarLayout::ITEM_BORDER));
+    p->combos_filament[0]->on_label_changed = [this]() { update_folded_filament_title(); };
 
     /*ScalableButton* edit_btn = new ScalableButton(p->m_panel_filament_content, wxID_ANY, "edit");
     edit_btn->SetBackgroundColour(wxColour(255, 255, 255));
@@ -3801,36 +3839,15 @@ Sidebar::Sidebar(Plater *parent)
     combo_and_btn_sizer->Add(combobox->tool_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2));
 
     combo_and_btn_sizer->Add(edit_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
-    combo_and_btn_sizer->AddSpacer(FromDIP(SidebarProps::ContentMargin()));
+    combo_and_btn_sizer->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
 
     p->combos_filament[0]->set_filament_idx(0);
     p->sizer_filaments->GetItem((size_t)0)->GetSizer()->Add(combo_and_btn_sizer, 1, wxEXPAND);
 
     //bSizer_filament_content->Add(p->sizer_filaments, 1, wxALIGN_CENTER | wxALL);
     wxSizer *sizer_filaments2 = new wxBoxSizer(wxVERTICAL);
-    // --- Filaments title bar (same level as Color Mix title) ---
-    p->m_panel_physical_filaments_title = new StaticBox(p->m_panel_filament_content, wxID_ANY, wxDefaultPosition,
-                                                        wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
-    p->m_panel_physical_filaments_title->SetBackgroundColor(title_bg);
-    p->m_panel_physical_filaments_title->SetBackgroundColor2(0xF1F1F1);
-    p->m_panel_physical_filaments_title->SetMinSize(wxSize(-1, FromDIP(30)));
-    p->m_panel_physical_filaments_title->SetMaxSize(wxSize(-1, FromDIP(30)));
-    p->m_filament_icon = new ScalableButton(p->m_panel_physical_filaments_title, wxID_ANY, "filament");
-    auto* physical_label = new Label(p->m_panel_physical_filaments_title, _L("Filaments"), LB_PROPAGATE_MOUSE_EVENT);
-    auto* h_physical_title = new wxBoxSizer(wxHORIZONTAL);
-    auto* white_left_f = new wxPanel(p->m_panel_physical_filaments_title, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(SidebarProps::ContentMargin()), -1));
-    white_left_f->SetBackgroundColour(*wxWHITE);
-    h_physical_title->Add(white_left_f, 0, wxEXPAND | wxTOP | wxBOTTOM, 0);
-    h_physical_title->Add(p->m_filament_icon, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::TitlebarMargin()));
-    h_physical_title->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
-    h_physical_title->Add(physical_label, 0, wxALIGN_CENTER_VERTICAL);
-    h_physical_title->AddStretchSpacer();
-
     // Add/Remove filaments: the entry point for adding new filament *types*.
-    // It has always lived in the "Filament Management" title bar above, where the
-    // wide "Color Mixing Match" button crowds it out; users look for it here, in
-    // the row that owns the filament slots, so it is repeated on this row too.
-    ScalableButton* add_type_btn = new ScalableButton(p->m_panel_physical_filaments_title, wxID_ANY, "settings");
+    ScalableButton* add_type_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "settings");
     add_type_btn->SetToolTip(_L("Manage filament presets"));
     add_type_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         p->editing_filament = -1;
@@ -3839,16 +3856,17 @@ Sidebar::Sidebar(Plater *parent)
     p->m_bpButton_add_filament_type = add_type_btn;
 
     // Spool Manager button (Ultra: Spoolman integration)
-    ScalableButton* spool_btn = new ScalableButton(p->m_panel_physical_filaments_title, wxID_ANY, "spool");
+    ScalableButton* spool_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "spool");
     spool_btn->SetToolTip(_L("Spool Manager"));
     spool_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         SpoolmanDialog dlg(this);
         dlg.ShowModal();
     });
+    p->m_bpButton_spool = spool_btn;
 
     // Sync filament button - vendor aware.  Tooltip and visibility are set by
     // update_filament_sync_button() on every printer-preset change.
-    ScalableButton* sync_filament_btn = new ScalableButton(p->m_panel_physical_filaments_title, wxID_ANY, "sync_filament");
+    ScalableButton* sync_filament_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "sync_filament");
     sync_filament_btn->SetToolTip(_L("Sync Filament Information"));
     sync_filament_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) {
         const FilamentSyncTarget target = filament_sync_target_for_current_preset();
@@ -3866,7 +3884,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_bpButton_sync_filament = sync_filament_btn;
 
     // Delete filament button — delegates to delete_filament for consistent remap behavior
-    ScalableButton* del_btn = new ScalableButton(p->m_panel_physical_filaments_title, wxID_ANY, "delete_filament");
+    ScalableButton* del_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "delete_filament");
     del_btn->SetToolTip(_L("Remove last filament"));
     del_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
         if (p->combos_filament.size() <= 1)
@@ -3876,7 +3894,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_bpButton_del_filament = del_btn;
 
     // Add filament button
-    ScalableButton* add_btn = new ScalableButton(p->m_panel_physical_filaments_title, wxID_ANY, "add_filament");
+    ScalableButton* add_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "add_filament");
     add_btn->SetToolTip(_L("Add one filament"));
     add_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e){
         PresetBundle* pb = wxGetApp().preset_bundle;
@@ -3899,35 +3917,19 @@ Sidebar::Sidebar(Plater *parent)
     });
     p->m_bpButton_add_filament = add_btn;
 
-    h_physical_title->Add(add_type_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
-    h_physical_title->Add(spool_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
-    h_physical_title->Add(sync_filament_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
-    h_physical_title->Add(del_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
-    h_physical_title->Add(add_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-    auto* white_right_f = new wxPanel(p->m_panel_physical_filaments_title, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(SidebarProps::ContentMargin()), -1));
-    white_right_f->SetBackgroundColour(*wxWHITE);
-    h_physical_title->Add(white_right_f, 0, wxEXPAND | wxTOP | wxBOTTOM, 0);
-    p->m_panel_physical_filaments_title->SetSizer(h_physical_title);
-    p->m_panel_physical_filaments_title->Layout();
-
-    if (p->combos_filament.size() <= 1)
-        h_physical_title->Hide(p->m_bpButton_del_filament);
+    for (ScalableButton *btn : {add_type_btn, spool_btn, sync_filament_btn, del_btn, add_btn})
+        bSizer39->Add(btn, 0, wxALIGN_CENTER_VERTICAL);
+    bSizer39->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
 
     update_filament_sync_button();
 
-    sizer_filaments2->AddSpacer(FromDIP(8));
-    sizer_filaments2->Add(p->m_panel_physical_filaments_title, 0, wxEXPAND, 0);
-    sizer_filaments2->AddSpacer(FromDIP(8));
+    p->m_filament_gaps.push_back(sizer_filaments2->AddSpacer(FromDIP(SidebarLayout::ROW_GAP)));
 
-    // Set-all-filaments row: pick one preset and apply it to every filament slot at once,
-    // boxed in a rounded rectangle for visual separation from the per-filament list.
+    // Set-all-filaments row: pick one preset and apply it to every filament slot at once.
     {
-        StaticBox* apply_all_box = new StaticBox(p->m_panel_filament_content, wxID_ANY);
-        apply_all_box->SetCornerRadius(FromDIP(6));
-        apply_all_box->SetBorderColor(StateColor(std::make_pair(0xCECECE, (int) StateColor::Normal)));
-        apply_all_box->SetBackgroundColor(StateColor(std::make_pair(*wxWHITE, (int) StateColor::Normal)));
-
-        ComboBox* all_combo = new ComboBox(apply_all_box, wxID_ANY, wxString(""), wxDefaultPosition, {-1, FromDIP(30)}, 0, nullptr, wxCB_READONLY);
+        ComboBox* all_combo = new ComboBox(p->m_panel_filament_content, wxID_ANY, wxString(""), wxDefaultPosition,
+                                           {-1, FromDIP(SidebarLayout::ROW_H)}, 0, nullptr, wxCB_READONLY);
+        p->m_apply_all_combo = all_combo;
         all_combo->SetToolTip(_L("Filament preset to apply to all filaments"));
 
         // A machine whose heads carry different nozzles is compatible with several nozzle variants of one
@@ -4005,7 +4007,8 @@ Sidebar::Sidebar(Plater *parent)
         // bed-type combo and indexes the bed-type enum with our selection index.
         all_combo->Bind(wxEVT_COMBOBOX, [](wxCommandEvent&) {});
 
-        Button* apply_all_btn = new Button(apply_all_box, _L("Apply All"));
+        Button* apply_all_btn = new Button(p->m_panel_filament_content, _L("Apply All"));
+        p->m_apply_all_btn = apply_all_btn;
         apply_all_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Compact);
         apply_all_btn->SetToolTip(_L("Set all filaments to the selected preset"));
         apply_all_btn->Bind(wxEVT_BUTTON, [this, all_combo, mixed_nozzles, filament_choices](wxCommandEvent&) {
@@ -4075,15 +4078,10 @@ Sidebar::Sidebar(Plater *parent)
         });
 
         auto* apply_all_sizer = new wxBoxSizer(wxHORIZONTAL);
-        apply_all_sizer->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
-        apply_all_sizer->Add(all_combo, 1, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM, FromDIP(4));
-        apply_all_sizer->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
-        apply_all_sizer->Add(apply_all_btn, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM, FromDIP(4));
-        apply_all_sizer->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
-        apply_all_box->SetSizer(apply_all_sizer);
-
-        sizer_filaments2->Add(apply_all_box, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarProps::ContentMargin()));
-        sizer_filaments2->AddSpacer(FromDIP(8));
+        apply_all_sizer->Add(all_combo, 1, wxALIGN_CENTER_VERTICAL);
+        apply_all_sizer->Add(apply_all_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()));
+        sizer_filaments2->Add(apply_all_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarLayout::SIDE_MARGIN));
+        p->m_filament_gaps.push_back(sizer_filaments2->AddSpacer(FromDIP(SidebarLayout::ROW_GAP - SidebarLayout::ITEM_BORDER)));
     }
 
     sizer_filaments2->Add(p->m_scrolled_filaments, 0, wxEXPAND, 0);
@@ -4093,13 +4091,16 @@ Sidebar::Sidebar(Plater *parent)
     p->filament_nozzle_summary->SetFont(Label::Body_12);
     p->filament_nozzle_summary->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#009688")));
     p->filament_nozzle_summary->Hide();
-    sizer_filaments2->Add(p->filament_nozzle_summary, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(SidebarProps::ContentMargin()));
-    sizer_filaments2->AddSpacer(FromDIP(8));
+    sizer_filaments2->Add(p->filament_nozzle_summary, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarLayout::SIDE_MARGIN));
+    p->m_filament_gaps.push_back(sizer_filaments2->AddSpacer(FromDIP(SidebarLayout::ROW_GAP - SidebarLayout::ITEM_BORDER)));
     // --- Color Mix Panel (inside filament content, same level as filaments) ---
     init_color_mix_panel(p->m_panel_filament_content, sizer_filaments2);
     p->m_panel_filament_content->SetSizer(sizer_filaments2);
+    apply_filament_section_sizes();
     p->m_panel_filament_content->Layout();
     scrolled_sizer->Add(p->m_panel_filament_content, 0, wxEXPAND, 0);
+    apply_filament_section_fold();
+    update_filament_title();
     }
     profile.mark("filament section (incl. color mix panel)");
 
@@ -4317,7 +4318,7 @@ Sidebar::Sidebar(Plater *parent)
     text_ctrl->SetHint(_L("Search plate, object and part."));
     text_ctrl->SetForegroundColour(wxColour("#262E30"));
     text_ctrl->SetFont(Label::Body_13);
-    text_ctrl->SetSize(wxSize(-1, FromDIP(16))); // Centers text vertically
+    text_ctrl->SetSize(wxSize(-1, Label::RoomDIP(16, this))); // Centers text vertically
 
     text_ctrl->Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& e) {
         if (p->dia->IsShown()) {
@@ -4435,6 +4436,9 @@ void Sidebar::attach_params_panel()
     // Every project tab switch lands here: the tab's filament list is sized again and its section laid out, whatever changed
     // while the tab was hidden (it may have been built or loaded while another tab was on screen).
     update_filament_list_height();
+    // The Printer and Filaments sections may have been folded in another tab.
+    apply_printer_section_folds();
+    apply_filament_section_fold();
 }
 
 void Sidebar::create_printer_preset()
@@ -4466,11 +4470,12 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
 
     // int em = wxGetApp().em_unit();
     if ((filament_idx % 2) == 0) // Dont add right column item. this one create equal spacing on left, right & middle
-        combo_and_btn_sizer->AddSpacer(FromDIP((filament_idx % 2) == 0 ? 12 : 3)); // Content Margin
+        combo_and_btn_sizer->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
 
     (*combo)->clr_picker->SetLabel(wxString::Format("%d", filament_idx + 1));
     combo_and_btn_sizer->Add((*combo)->clr_picker, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
-    combo_and_btn_sizer->Add(*combo, 1, wxALL | wxEXPAND, FromDIP(2))->SetMinSize({-1, FromDIP(30)});
+    combo_and_btn_sizer->Add(*combo, 1, wxALL | wxEXPAND, FromDIP(SidebarLayout::ITEM_BORDER));
+    (*combo)->on_label_changed = [this]() { update_folded_filament_title(); };
 
     /* BBS hide del_btn
     ScalableButton* del_btn = new ScalableButton(p->m_panel_filament_content, wxID_ANY, "delete_filament");
@@ -4515,7 +4520,8 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
 
     combo_and_btn_sizer->Add(edit_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
 
-    combo_and_btn_sizer->AddSpacer(FromDIP(SidebarProps::ContentMargin()));
+    combo_and_btn_sizer->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
+    size_filament_row(*combo);
 
     // BBS:  filament double columns
     auto side = filament_idx % 2;
@@ -4606,22 +4612,12 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
     update_filament_sync_button();
 
     if (preset_bundle.use_bbl_network()) {
-        ams_btn->Show();
         // Honors remember_print_action when the current printer still offers that action.
         p_mainframe->set_print_button_to_default(MainFrame::PrintSelectType::ePrintPlate);
         // A Bambu printer's Skip objects is on its own Device page (StatusPanel), not above a web page.
         if (p_mainframe->m_printer_view)
             p_mainframe->m_printer_view->set_skip_none();
     } else {
-        // AMS sync is not tied to the Bambu cloud: a machine reached over LAN reports
-        // its AMS just the same.  The old rule (use_bbl_network() only) hid the button
-        // for every LAN-mode Bambu printer, which is the fork's default Bambu mode.
-        bool ams_reachable = false;
-        if (is_bbl_vendor) {
-            if (DeviceManager *dev = wxGetApp().getDeviceManager())
-                ams_reachable = dev->get_selected_machine() != nullptr;
-        }
-        ams_btn->Show(ams_reachable);
         auto print_btn_type = MainFrame::PrintSelectType::eExportGcode;
 
         const auto& edit_preset = preset_bundle.printers.get_edited_preset();
@@ -4801,13 +4797,11 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
     }
 
     if (cfg.opt_bool("pellet_modded_printer")) {
-		p->m_staticText_filament_settings->SetLabel(_L("Pellet Configuration"));
+        p->m_staticText_filament_settings->SetLabelText(_L("Pellet Configuration"));
         p->m_filament_icon->SetBitmap_("pellets");
-        p->m_filament_config_icon->SetBitmap_("filament_group");
     } else {
-		p->m_staticText_filament_settings->SetLabel(_L("Filament Management"));
+        p->m_staticText_filament_settings->SetLabelText(_L("Filaments"));
         p->m_filament_icon->SetBitmap_("filament");
-        p->m_filament_config_icon->SetBitmap_("filament_group");
     }
 
     show_SEMM_buttons(/*cfg.opt_bool("single_extruder_multi_material")*/true);
@@ -4867,39 +4861,20 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         // printer's remembered one changed its slice settings, owner log 2026-11-08 "curr_bed_type").
         if (!p->plater->is_loading_project() && !ProjectSwapGuard::active()) {
             std::string printer_name = wxGetApp().preset_bundle->printers.get_selected_preset_name();
-            auto str_bed_type = wxGetApp().app_config->get_printer_setting(printer_name, "curr_bed_type");
-            
-            BedType bed_type_to_use;
-            bool is_first_time = str_bed_type.empty();
-            
-            if (!is_first_time) {
-                // This printer has saved bed type configuration
-                int bed_type_value = atoi(str_bed_type.c_str());
-                if (bed_type_value == 0)
-                    bed_type_value = 1;
-                bed_type_to_use = (BedType)bed_type_value;
-            } else {
-                // Orca: First time using this printer, get default bed type
-                bed_type_to_use = preset_bundle.printers.get_edited_preset().get_default_bed_type(&preset_bundle);
-                
-                // Orca: Save to app_config immediately to prevent bed type inheritance
-                wxGetApp().app_config->set("curr_bed_type", std::to_string(int(bed_type_to_use)));
-                wxGetApp().app_config->set_printer_setting(printer_name, "curr_bed_type", std::to_string(int(bed_type_to_use)));
-            }
-            
+            // The printer's own remembered type, or its default the first time it is used.
+            BedType bed_type_to_use = PlateBedTypes::remembered_bed_type(
+                *wxGetApp().app_config, printer_name, preset_bundle.printers.get_edited_preset().get_default_bed_type(&preset_bundle));
+
             // Orca: Update proj_config directly to avoid callback context issues
             if (is_snapmaker_u1 && !support_multi_bed_types) {
                 // Edge: Cool Plate is a U1 plate too; a remembered Cool Steel Plate maps to it.
-                if (bed_type_to_use != btPTE && bed_type_to_use != btPEI && bed_type_to_use != btGESP && bed_type_to_use != btPC) {
+                if (bed_type_to_use != btPTE && bed_type_to_use != btPEI && bed_type_to_use != btGESP && bed_type_to_use != btPC)
                     bed_type_to_use = bed_type_to_use == btSuperTack ? btPC : btPTE;
-                    wxGetApp().app_config->set("curr_bed_type", std::to_string(int(bed_type_to_use)));
-                    wxGetApp().app_config->set_printer_setting(printer_name, "curr_bed_type", std::to_string(int(bed_type_to_use)));
-                }
-            } else if (const BedType listed = listed_bed_type(bed_type_to_use); listed != bed_type_to_use) {
-                bed_type_to_use = listed;
-                wxGetApp().app_config->set("curr_bed_type", std::to_string(int(bed_type_to_use)));
-                wxGetApp().app_config->set_printer_setting(printer_name, "curr_bed_type", std::to_string(int(bed_type_to_use)));
-            }
+            } else
+                bed_type_to_use = listed_bed_type(bed_type_to_use);
+            // Saved at once, the app's own value too: the next printer must not inherit this one's plate, nor this one keep
+            // the previous printer's.
+            PlateBedTypes::remember_bed_type(*wxGetApp().app_config, printer_name, bed_type_to_use);
 
             wxGetApp().preset_bundle->project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type_to_use));
             int sel_idx = get_selection_index();
@@ -5066,16 +5041,6 @@ void Sidebar::update_presets(Preset::Type preset_type)
             printer_tab->on_preset_loaded();
         }
 
-        Preset& printer_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
-        GLCanvas3D* canvas = wxGetApp().plater()->get_current_canvas3D();
-        if (canvas) {
-            if (auto printer_structure_opt = printer_preset.config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                canvas->get_arrange_settings().align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-            }
-            else
-                canvas->get_arrange_settings().align_to_y_axis = false;
-        }
-
         break;
     }
 
@@ -5148,33 +5113,30 @@ void Sidebar::change_top_border_for_mode_sizer(bool increase_border)
 
 void Sidebar::msw_rescale()
 {
-    SetMinSize(wxSize(42 * wxGetApp().em_unit(), -1));
-    p->m_panel_printer_title->GetSizer()->SetMinSize(-1, 3 * wxGetApp().em_unit());
-    p->m_panel_filament_title->GetSizer()
-        ->SetMinSize(-1, 3 * wxGetApp().em_unit());
+    SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
     p->m_printer_icon->msw_rescale();
     if (p->m_printer_chevron) p->m_printer_chevron->msw_rescale();
     if (p->m_filament_chevron) p->m_filament_chevron->msw_rescale();
     p->m_printerinfo_syncbtn->msw_rescale();
     p->m_printer_setting->msw_rescale();
-    p->m_filament_icon->msw_rescale();
-    p->m_color_mix_icon->msw_rescale();
-    p->m_bpButton_add_filament->msw_rescale();
-    p->m_bpButton_del_filament->msw_rescale();
-    p->m_bpButton_ams_filament->msw_rescale();
-    p->m_bpButton_set_filament->msw_rescale();
-    if (p->m_bpButton_add_filament_type)
-        p->m_bpButton_add_filament_type->msw_rescale();
-    if (p->m_bpButton_sync_filament)
-        p->m_bpButton_sync_filament->msw_rescale();
+    for (ScalableButton *btn : {p->m_filament_icon, p->m_color_mix_icon, p->m_btn_add_color_mix, p->m_btn_del_color_mix,
+                                p->m_bpButton_add_filament, p->m_bpButton_del_filament, p->m_bpButton_add_filament_type,
+                                p->m_bpButton_spool, p->m_bpButton_sync_filament, p->m_flushing_volume_icon, p->m_batch_match_icon})
+        btn->msw_rescale();
     p->m_flushing_volume_btn->Rescale();
+    p->m_btn_batch_match->Rescale();
     if (p->m_nozzle_strip != nullptr)
         p->m_nozzle_strip->msw_rescale();
     if (p->m_print_mode_panel != nullptr)
         p->m_print_mode_panel->msw_rescale();
     //BBS
     m_bed_type_list->Rescale();
-    m_bed_type_list->SetMinSize({-1, 3 * wxGetApp().em_unit()});
+    for (ComboBox *combo : p->m_nozzle_diameter_lists)
+        combo->Rescale();
+    for (ComboBox *combo : p->m_nozzle_flow_lists)
+        combo->Rescale();
+    apply_printer_section_sizes();
+    update_printer_thumbnail();
 #if 0
     if (p->mode_sizer)
         p->mode_sizer->msw_rescale();
@@ -5187,8 +5149,14 @@ void Sidebar::msw_rescale()
     //                                                            } )
     //    combo->msw_rescale();
     p->combo_printer->msw_rescale();
+    size_nozzle_notebook();
     for (PlaterPresetComboBox* combo : p->combos_filament)
         combo->msw_rescale();
+    p->m_apply_all_combo->Rescale();
+    p->m_apply_all_btn->Rescale();
+    apply_filament_section_sizes();
+    update_filament_title();
+    update_color_mix_panel();
 
     // BBS
     //p->frequently_changed_parameters->msw_rescale();
@@ -5198,7 +5166,7 @@ void Sidebar::msw_rescale()
     //p->object_manipulation->msw_rescale();
     p->object_settings->msw_rescale();
     p->m_search_item->Rescale();
-    p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(16)));
+    p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, Label::RoomDIP(16, this)));
     p->m_search_bar->Layout();
 
     // BBS
@@ -5242,17 +5210,12 @@ void Sidebar::sys_color_changed()
     if (p->m_filament_chevron) p->m_filament_chevron->msw_rescale();
     p->m_printerinfo_syncbtn->msw_rescale();
     p->m_printer_setting->msw_rescale();
-    p->m_filament_icon->msw_rescale();
-    p->m_color_mix_icon->msw_rescale();
-    p->m_bpButton_add_filament->msw_rescale();
-    p->m_bpButton_del_filament->msw_rescale();
-    p->m_bpButton_ams_filament->msw_rescale();
-    p->m_bpButton_set_filament->msw_rescale();
-    if (p->m_bpButton_add_filament_type)
-        p->m_bpButton_add_filament_type->msw_rescale();
-    if (p->m_bpButton_sync_filament)
-        p->m_bpButton_sync_filament->msw_rescale();
+    for (ScalableButton *btn : {p->m_filament_icon, p->m_color_mix_icon, p->m_btn_add_color_mix, p->m_btn_del_color_mix,
+                                p->m_bpButton_add_filament, p->m_bpButton_del_filament, p->m_bpButton_add_filament_type,
+                                p->m_bpButton_spool, p->m_bpButton_sync_filament, p->m_flushing_volume_icon, p->m_batch_match_icon})
+        btn->msw_rescale();
     p->m_flushing_volume_btn->Rescale();
+    p->m_btn_batch_match->Rescale();
     if (p->m_nozzle_strip != nullptr)
         p->m_nozzle_strip->sys_color_changed();
     if (p->m_print_mode_panel != nullptr)
@@ -5277,6 +5240,8 @@ void Sidebar::sys_color_changed()
     p->combo_printer->sys_color_changed();
     for (PlaterPresetComboBox* combo : p->combos_filament)
         combo->sys_color_changed();
+    apply_filament_section_sizes(); // the combos went back to their own height
+    p->m_filament_swatches->Refresh();
 
     // BBS
     obj_list()->sys_color_changed();
@@ -5344,7 +5309,7 @@ void Sidebar::update_filament_nozzle_summary()
     p->filament_nozzle_summary->SetLabel(text);
     p->filament_nozzle_summary->SetToolTip(_L("Set from a filament's menu (the button beside it): Print on nozzle."));
     if (!text.empty() && p->m_panel_filament_content->GetClientSize().x > FromDIP(60))
-        p->filament_nozzle_summary->Wrap(p->m_panel_filament_content->GetClientSize().x - 2 * FromDIP(SidebarProps::ContentMargin()));
+        p->filament_nozzle_summary->Wrap(p->m_panel_filament_content->GetClientSize().x - 2 * FromDIP(SidebarLayout::SIDE_MARGIN));
     const bool show = !text.empty();
     if (p->filament_nozzle_summary->IsShown() != show || show) {
         p->filament_nozzle_summary->Show(show);
@@ -5355,7 +5320,7 @@ void Sidebar::update_filament_nozzle_summary()
 
 // Owner hand test 2026-11-06 (H3C): the badge sized itself to its label ("A", "S3", "0.6", "R.4", "T2"), so the filament combo
 // beside it changed width from row to row. One fixed size instead: as wide as the widest label any printer gives it (a two-digit
-// slot, a rack size of 0.25 on a side) and as tall as the filament combo (FromDIP(30), see the combo's sizer item).
+// slot, a rack size of 0.25 on a side) and as tall as the filament combo (SidebarProps::RowHeight).
 static bool apply_filament_badge_size(Button *btn)
 {
     if (btn == nullptr)
@@ -5366,7 +5331,7 @@ static bool apply_filament_badge_size(Button *btn)
     int            text  = 0;
     for (const char *sample : { "A", "S10", "T10", "L10", "R10", "0.25", "R.25", "L.25" })
         text = std::max(text, dc.GetTextExtent(wxString(sample) + caret).x);
-    const wxSize size(text + btn->FromDIP(2 * 6) + btn->FromDIP(2), btn->FromDIP(30)); // padding 6 DIP each side, border
+    const wxSize size(text + btn->FromDIP(2 * 6) + btn->FromDIP(2), SidebarProps::RowHeight(btn)); // padding 6 DIP each side, border
     if (btn->GetMinSize() == size)
         return false;
     btn->SetMinSize(size);
@@ -5398,14 +5363,14 @@ wxWindow *Sidebar::make_filament_tool_button(int filament_idx)
         if (bundle != nullptr && !bundle->filament_nozzle_assignment_supported() && filament_sides_supported()) {
             wxMenu menu;
             append_filament_side_menu(&menu, size_t(filament_idx));
-            tool_btn->PopupMenu(&menu);
+            popup_menu(tool_btn, &menu);
             return;
         }
         // A single extruder with a nozzle rack (H3C): Auto / size / slot.
         if (bundle != nullptr && filament_single_rack_supported()) {
             wxMenu menu;
             append_filament_rack_menu(&menu, size_t(filament_idx));
-            tool_btn->PopupMenu(&menu);
+            popup_menu(tool_btn, &menu);
             return;
         }
         if (bundle == nullptr || !bundle->filament_nozzle_assignment_supported())
@@ -5421,7 +5386,7 @@ wxWindow *Sidebar::make_filament_tool_button(int filament_idx)
                 wxGetApp().CallAfter([this, filament_idx, t]() { set_filament_nozzle(size_t(filament_idx), int(t + 1)); });
             }, id);
         }
-        tool_btn->PopupMenu(&menu);
+        popup_menu(tool_btn, &menu);
     };
     tool_btn->Bind(wxEVT_BUTTON, [popup](wxCommandEvent &) { wxGetApp().CallAfter(popup); });
     tool_btn->Bind(wxEVT_RIGHT_DOWN, [popup](wxMouseEvent &) { wxGetApp().CallAfter(popup); });
@@ -5464,11 +5429,13 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
     if (racks.empty())
         return;
     const int    slot   = bundle->filament_rack_slot_choice(filament);
-    const double pinned = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
-    const auto   add    = [menu](const wxString &label, bool checked, std::function<void()> action) {
+    const double pinned = bundle->filament_rack_size_choice(filament);
+    // `fits`: a size or slot whose nozzle does not take the filament's thickness (2.85 mm: only a TPU285 nozzle) is greyed.
+    const auto   add    = [menu](const wxString &label, bool checked, std::function<void()> action, bool fits = true) {
         const int id = wxWindow::NewControlId();
         menu->AppendCheckItem(id, label);
         menu->Check(id, checked);
+        menu->Enable(id, fits);
         menu->Bind(wxEVT_MENU, [action](wxCommandEvent &) { wxGetApp().CallAfter(action); }, id);
     };
     add(_L("Auto"), slot <= 0 && !(pinned > 0.), [this, filament]() {
@@ -5476,21 +5443,29 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
         set_filament_rack_slot(filament, 0);
         update_filament_tool_buttons();
     });
-    const std::vector<double> sizes = filament_rack_pin_choices(bundle->full_config(), unsigned(filament + 1));
+    const DynamicPrintConfig       full  = bundle->full_config();
+    const std::vector<RackNozzle> &rack  = racks.front();
+    const std::vector<double>      sizes = filament_rack_pin_choices(full, unsigned(filament + 1));
     for (double d : sizes)
         add(from_u8(format_nozzle_diameter_word(d)) + " mm", slot <= 0 && same_nozzle_diameter(pinned, d), [this, filament, d]() {
             set_filament_rack_pin(filament, d); // the size (clears a slot pin)
             update_filament_tool_buttons();
-        });
-    const std::vector<RackNozzle> &rack = racks.front();
+        }, rack_size_fits_filament(full, rack, d, unsigned(filament + 1)));
     for (size_t k = 1; k <= rack.size(); ++k) {
         const wxString label = wxString::Format(_L("Slot %d"), int(k)) + "  " + from_u8(format_nozzle_diameter_word(rack[k - 1].diameter)) +
                                " mm  " + from_u8(nozzle_flow_short(rack[k - 1].volume_type));
         add(label, slot == int(k), [this, filament, k]() {
             set_filament_rack_slot(filament, int(k));
             update_filament_tool_buttons();
-        });
+        }, nozzle_type_fits_filament(full, rack[k - 1].volume_type, unsigned(filament + 1)));
     }
+}
+
+std::vector<int> Sidebar::current_plate_manual_map()
+{
+    Plater    *plater = wxGetApp().plater();
+    PartPlate *plate  = plater != nullptr ? plater->get_partplate_list().get_curr_plate() : nullptr;
+    return plate != nullptr ? plate->get_manual_filament_map() : std::vector<int>();
 }
 
 int Sidebar::filament_side(size_t filament) const
@@ -5526,16 +5501,15 @@ void Sidebar::set_filament_side(size_t filament, int side)
     else if (map != old_map)
         plate->set_manual_filament_map(map);
     // A filament on the left has no rack pin.
-    if (side == 1) {
-        bundle->set_filament_rack_slot(filament, 0);
-        if (auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
-            filament < pins->values.size() && pins->values[filament] > 0.)
-            pins->values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), 0.);
-    }
+    if (side == 1)
+        bundle->forget_filament_rack_choice(filament);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " side " << (side == 1 ? "Left" : side == 2 ? "Right" : "Auto");
     plate->update_slice_result_valid_state(false);
     p->plater->set_plater_dirty(true);
     update_filament_tool_buttons();
+    // The Process tab's note lists the filaments of each side.
+    if (auto *tab_print = dynamic_cast<TabPrint *>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+        tab_print->refresh_nozzle_header();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
 
@@ -5609,7 +5583,7 @@ int Sidebar::filament_side_choice(size_t filament) const
     if (bundle == nullptr || side == 0 || choices.empty())
         return 0;
     // The size the filament is pinned to: its slot's, else its size pin, else the side's mounted size.
-    double size = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
+    double size = bundle->filament_rack_size_choice(filament);
     if (const int slot = bundle->filament_rack_slot_choice(filament); slot > 0) {
         const auto racks = extruder_rack_nozzles(bundle->printer_config_with_project_sizes());
         if (size_t(side - 1) < racks.size() && size_t(slot) <= racks[side - 1].size())
@@ -5632,9 +5606,12 @@ void Sidebar::apply_filament_side_choice(size_t filament, const SideChoice &choi
     PresetBundle *bundle = wxGetApp().preset_bundle;
     if (bundle == nullptr)
         return;
+    const bool same_side = choice.side > 0 && filament_side(filament) == choice.side;
     set_filament_side(filament, choice.side);
     if (choice.side > 0 && choice.size > 0.) {
         set_filament_rack_pin(filament, choice.size); // the size (clears a slot pin)
+    } else if (same_side && !printer_has_nozzle_rack(bundle->printer_config_with_project_sizes())) {
+        // The side it is on already, on a printer without a rack: the slot or size it has on another printer is not what was picked here.
     } else {
         // No size: neither a size nor a slot pin.
         bundle->set_filament_rack_slot(filament, 0);
@@ -5720,7 +5697,7 @@ void Sidebar::update_filament_tool_buttons()
         }
         if (rack_only && f < bundle->filament_presets.size()) {
             const int    slot  = bundle->filament_rack_slot_choice(f);
-            const double size  = filament_rack_pin(bundle->project_config, unsigned(f + 1));
+            const double size  = bundle->filament_rack_size_choice(f);
             wxString     label = slot > 0 ? wxString::Format("S%d", slot) : size > 0. ? from_u8(format_nozzle_diameter_word(size)) : wxString("A");
             wxString     what  = slot > 0 ? wxString::Format(_L("rack slot %d"), slot) :
                                  size > 0. ? wxString::Format(_L("a %s mm rack nozzle"), from_u8(format_nozzle_diameter_word(size))) : _L("Auto");
@@ -5801,11 +5778,13 @@ void Sidebar::set_filament_rack_pin(size_t filament, double diameter)
     auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
     std::vector<double> values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), diameter);
     // Per-nozzle process P9: a size pin replaces a slot pin (the slot would decide the size).
-    const bool slot_cleared = diameter > 0. && bundle->filament_rack_slot_choice(filament) > 0 && bundle->set_filament_rack_slot(filament, 0);
+    const bool slot_cleared = diameter > 0. && bundle->set_filament_rack_slot(filament, 0);
     if (values == pins->values && !slot_cleared)
         return;
     pins->values = std::move(values);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process: filament " << filament + 1 << " pinned to rack nozzle size " << diameter;
+    FlowType::update_filament_volume_types_for_nozzles();
+    update_filament_tool_buttons(); // the badge names the slot or size
     wxGetApp().plater()->update_project_dirty_from_presets();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
@@ -5825,6 +5804,8 @@ void Sidebar::set_filament_rack_slot(size_t filament, int slot)
     if (!bundle->set_filament_rack_slot(filament, slot))
         return;
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " pinned to rack slot " << slot;
+    FlowType::update_filament_volume_types_for_nozzles();
+    update_filament_tool_buttons(); // the badge names the slot or size
     // The Process tab's note and selector name what each slot prints.
     if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
         if (auto *tab_print = dynamic_cast<TabPrint *>(tab))
@@ -5943,6 +5924,7 @@ void Sidebar::on_nozzle_sizes_changed()
     bundle->remember_nozzle_diameter_override(*wxGetApp().app_config);
     // Owner bugs 2026-11-06: and the whole set (sizes, flow types, rack slots) for this printer, put back at the next start.
     bundle->remember_nozzle_rack(*wxGetApp().app_config);
+    FlowType::update_filament_volume_types_for_nozzles();
     // Per-nozzle process P8: the Process tab shows the Plate while the sizes change (a tool's profile depends on its size).
     // P9 (owner bug from P8): and the same tool again afterwards, when it still exists (its profile follows the new size).
     std::string shown_tool;
@@ -6119,7 +6101,7 @@ void Sidebar::relayout_params_section()
 
 void Sidebar::request_nozzle_strip_refresh()
 {
-    if (p->m_nozzle_strip == nullptr || !p->m_nozzle_strip->IsShown() || m_nozzle_strip_refresh_pending)
+    if (p->m_nozzle_strip == nullptr || m_nozzle_strip_refresh_pending)
         return;
     m_nozzle_strip_refresh_pending = true;
     wxGetApp().CallAfter([this]() {
@@ -6128,13 +6110,264 @@ void Sidebar::request_nozzle_strip_refresh()
     });
 }
 
+// "Right slot 3: 0.6 mm, High Flow"
+static wxString nozzle_tile_text(const NozzleStripInput &in, const NozzleStripTile &t)
+{
+    wxString name = nozzle_strip_extruder_name(in, t.extruder);
+    if (t.slot > 0)
+        name += " " + wxString::Format(_L("slot %d"), t.slot);
+    return name + ": " + (t.empty() ? _L("empty") : from_u8(format_diameter_to_str(t.diameter)) + " mm, " + nozzle_type_name(t.volume_type));
+}
+
+void Sidebar::update_nozzle_summary(const NozzleStripInput &in, const std::vector<NozzleStripTile> &tiles)
+{
+    const bool single  = tiles.size() == 1;
+    wxString   summary = from_u8(nozzle_strip_summary(tiles));
+    wxString   lines;
+    bool       warning = false;
+    if (single && !tiles.front().empty()) {
+        summary = from_u8(format_diameter_to_str(tiles.front().diameter)) + " mm, " + nozzle_type_name(tiles.front().volume_type);
+        lines   = summary;
+    }
+    for (const NozzleStripTile &t : tiles) {
+        const bool misfit = !t.usable && !t.empty();
+        warning |= misfit;
+        if (!single)
+            lines += (lines.empty() ? "" : "\n") + nozzle_tile_text(in, t);
+        if (misfit)
+            lines += "\n" + _L("No process fits this nozzle size");
+    }
+    p->m_nozzle_strip->set_title(p->m_nozzle_notebook->GetPageCount() == 1 && single ? _L("Nozzle") : _L("Nozzles"));
+    p->m_nozzle_strip->set_summary(summary, lines, warning);
+    p->m_nozzle_summary = summary;
+    update_printer_title();
+}
+
+void Sidebar::update_printer_title()
+{
+    if (p->m_text_printer_settings == nullptr || p->m_panel_printer_content == nullptr || p->combo_printer == nullptr)
+        return;
+    const bool folded = !p->m_panel_printer_content->IsShown();
+    wxString   tip    = _L("Click to collapse / expand");
+    if (folded) {
+        const wxString name = p->combo_printer->GetLabel();
+        wxString       info = name;
+        if (m_bed_type_list != nullptr && !m_bed_type_list->GetLabel().empty())
+            info += "\n" + _L("Bed type") + ": " + m_bed_type_list->GetLabel();
+        if (!p->m_nozzle_summary.empty())
+            info += "\n" + _L("Nozzles") + ": " + p->m_nozzle_summary;
+        tip = info + "\n" + tip;
+        p->m_text_printer_settings->SetLabelText(name.empty() ? _L("Printer") : name);
+    } else
+        p->m_text_printer_settings->SetLabelText(_L("Printer"));
+    const bool cover = folded && p->m_printer_title_cover->GetBitmap().IsOk();
+    p->m_printer_title_cover->Show(cover);
+    p->m_printer_icon->Show(!cover);
+    // Not the chevron: its tooltip says what a click does.
+    for (wxWindow *w : {static_cast<wxWindow *>(p->m_panel_printer_title), static_cast<wxWindow *>(p->m_printer_icon),
+                        static_cast<wxWindow *>(p->m_printer_title_cover), static_cast<wxWindow *>(p->m_text_printer_settings)})
+        if (w->GetToolTipText() != tip)
+            w->SetToolTip(tip);
+    p->m_panel_printer_title->Layout();
+}
+
+void Sidebar::set_printer_section_collapsed(bool collapsed)
+{
+    wxGetApp().app_config->set_bool("printer_section_collapsed", collapsed);
+    apply_printer_section_folds();
+}
+
+void Sidebar::set_nozzle_section_collapsed(bool collapsed)
+{
+    wxGetApp().app_config->set_bool("nozzle_section_collapsed", collapsed);
+    apply_printer_section_folds();
+}
+
+void Sidebar::apply_printer_section_folds()
+{
+    if (p->m_panel_printer_content == nullptr || p->m_nozzle_strip == nullptr)
+        return;
+    const AppConfig *config  = wxGetApp().app_config;
+    const bool       section = config->get_bool("printer_section_collapsed");
+    const bool       nozzles = config->get_bool("nozzle_section_collapsed");
+    if (section == !p->m_panel_printer_content->IsShown() && nozzles == p->m_nozzle_strip->is_collapsed())
+        return;
+    wxWindowUpdateLocker no_updates(p->scrolled);
+    // A control about to be hidden does not keep the keyboard.
+    if (wxWindow *focus = wxWindow::FindFocus(); section && focus != nullptr && p->m_panel_printer_content->IsDescendant(focus))
+        p->m_printer_chevron->SetFocus();
+    p->m_panel_printer_content->Show(!section);
+    p->m_nozzle_strip->set_collapsed(nozzles);
+    // The rows keep an old width while they are hidden: the tiles are laid out for the one they get now, so the sections below
+    // move once.
+    if (const int width = p->scrolled->GetClientSize().x - 2 * FromDIP(PrinterSection::SIDE_MARGIN); !section && width > FromDIP(2 * PrinterSection::TILE_MIN_W))
+        p->m_nozzle_strip->fit_width(width);
+    p->update_section_chevrons();
+    update_printer_title();
+    relayout_printer_section();
+}
+
+void Sidebar::apply_printer_section_sizes()
+{
+    using namespace PrinterSection;
+    const int row_h = SidebarProps::RowHeight(this);
+    p->m_panel_printer_title->GetSizer()->SetMinSize(-1, row_h);
+    p->m_text_printer_settings->SetMinSize(wxSize(FromDIP(20), -1));
+    p->panel_printer_preset->SetMinSize(wxSize(-1, std::max(::Label::TextDIP(CARD_H, this), FromDIP(CARD_COVER + 4))));
+    for (wxSizerItem *item : p->panel_printer_preset->GetSizer()->GetChildren())
+        item->SetBorder(FromDIP(ROW_GAP));
+    m_bed_type_list->SetMinSize(wxSize(-1, row_h));
+    if (wxSizerItem *rows = p->m_panel_printer_content->GetSizer()->GetItem(p->m_printer_rows))
+        rows->SetBorder(FromDIP(SIDE_MARGIN));
+    for (wxSizerItem *item : p->m_printer_rows->GetChildren())
+        item->SetBorder(FromDIP(ROW_GAP)); // above each row; the nozzle line has its space inside
+    p->m_printer_bottom_gap->AssignSpacer(0, FromDIP(ROW_GAP));
+    for (ComboBox *combo : p->m_nozzle_diameter_lists)
+        combo->SetMinSize(wxSize(-1, row_h));
+    for (ComboBox *combo : p->m_nozzle_flow_lists)
+        combo->SetMinSize(wxSize(-1, row_h));
+}
+
+// ---- The Filaments section: one title line, "Apply All", the filament rows and Color Mixing ----------------------------------
+
+void Sidebar::set_filament_section_collapsed(bool collapsed)
+{
+    wxGetApp().app_config->set_bool("filament_section_collapsed", collapsed);
+    apply_filament_section_fold();
+}
+
+void Sidebar::apply_filament_section_fold()
+{
+    if (p->m_panel_filament_content == nullptr)
+        return;
+    const bool collapsed = wxGetApp().app_config->get_bool("filament_section_collapsed");
+    if (collapsed == !p->m_panel_filament_content->IsShown())
+        return;
+    wxWindowUpdateLocker no_updates(p->scrolled);
+    // A control about to be hidden does not keep the keyboard.
+    if (wxWindow *focus = wxWindow::FindFocus(); collapsed && focus != nullptr && p->m_panel_filament_content->IsDescendant(focus))
+        p->m_filament_chevron->SetFocus();
+    p->m_panel_filament_content->Show(!collapsed);
+    p->update_section_chevrons();
+    update_filament_title();
+    update_filament_list_height(); // lays the sidebar out
+}
+
+void Sidebar::size_filament_row(PlaterPresetComboBox *combo)
+{
+    // The size too: the combo takes its current height as its minimum whenever its text or theme changes.
+    const int row_h = SidebarProps::RowHeight(this);
+    combo->SetMinSize(wxSize(combo->GetMinWidth(), row_h));
+    combo->SetSize(combo->GetSize().x, row_h);
+    if (combo->edit_btn != nullptr)
+        combo->edit_btn->SetMinSize(wxSize(-1, FromDIP(SidebarLayout::ICON_BTN)));
+}
+
+void Sidebar::apply_filament_section_sizes()
+{
+    using namespace SidebarLayout;
+    const int row_h = SidebarProps::RowHeight(this);
+    p->m_panel_filament_title->GetSizer()->SetMinSize(-1, row_h);
+    p->m_panel_color_mix_title->SetMinSize(wxSize(-1, row_h));
+    p->m_panel_color_mix_title->SetMaxSize(wxSize(-1, row_h));
+    for (ScalableButton *btn : {p->m_bpButton_add_filament, p->m_bpButton_del_filament, p->m_bpButton_add_filament_type, p->m_bpButton_spool,
+                                p->m_bpButton_sync_filament, p->m_flushing_volume_icon, p->m_batch_match_icon, p->m_btn_add_color_mix,
+                                p->m_btn_del_color_mix})
+        btn->SetMinSize(FromDIP(wxSize(ICON_BTN, ICON_BTN)));
+    for (Button *btn : {p->m_flushing_volume_btn, p->m_btn_batch_match, p->m_apply_all_btn})
+        btn->SetMinSize(wxSize(-1, ::Label::RoomDIP(TEXT_BTN_H, this)));
+    p->m_filament_swatches->SetMinSize(wxSize(0, FromDIP(SWATCH)));
+    p->m_apply_all_combo->SetMinSize(wxSize(-1, row_h));
+    for (size_t i = 0; i < p->m_filament_gaps.size(); ++i) // the filament rows bring a border of their own
+        p->m_filament_gaps[i]->AssignSpacer(0, FromDIP(i == 0 ? ROW_GAP : ROW_GAP - ITEM_BORDER));
+    for (PlaterPresetComboBox *combo : p->combos_filament)
+        size_filament_row(combo);
+}
+
+void Sidebar::update_folded_filament_title()
+{
+    if (p->m_panel_filament_content != nullptr && !p->m_panel_filament_content->IsShown())
+        update_filament_title();
+}
+
+void Sidebar::update_filament_title()
+{
+    if (p->m_filament_swatches == nullptr || p->m_bpButton_add_filament == nullptr || p->m_panel_filament_content == nullptr)
+        return;
+    using namespace SidebarLayout;
+    wxSizer   *sizer   = p->m_panel_filament_title->GetSizer();
+    wxStaticText *label = p->m_staticText_filament_settings;
+    const bool folded  = !p->m_panel_filament_content->IsShown();
+    const bool several = p->combos_filament.size() > 1;
+
+    wxString              tip = _L("Click to collapse / expand");
+    std::vector<wxBitmap> swatches;
+    if (folded) {
+        wxString names;
+        for (size_t i = 0; i < p->combos_filament.size(); ++i) {
+            const PlaterPresetComboBox *combo = p->combos_filament[i];
+            if (combo == nullptr || combo->clr_picker == nullptr)
+                continue;
+            swatches.push_back(combo->clr_picker->GetBitmap());
+            names += wxString::Format("%d: ", int(i + 1)) + combo->GetLabel() + "\n";
+        }
+        tip = names + tip;
+    }
+    p->m_filament_swatches->set_swatches(std::move(swatches));
+    p->m_filament_swatches->Show(folded);
+    // Not the chevron: its tooltip says what a click does.
+    for (wxWindow *w : {static_cast<wxWindow *>(p->m_panel_filament_title), static_cast<wxWindow *>(p->m_filament_icon),
+                        static_cast<wxWindow *>(label), static_cast<wxWindow *>(p->m_filament_swatches)})
+        if (w->GetToolTipText() != tip)
+            w->SetToolTip(tip);
+
+    // Folded, what edits the list goes with the list.
+    p->m_bpButton_add_filament_type->Show(!folded);
+    p->m_bpButton_spool->Show(!folded);
+    p->m_bpButton_sync_filament->Show(p->m_filament_sync_available);
+    p->m_bpButton_add_filament->Show(!folded && p->m_filament_edit_shown);
+    p->m_bpButton_del_filament->Show(!folded && p->m_filament_edit_shown && several);
+
+    // The word keeps its width beside the colours; else it takes what the buttons leave, up to them.
+    const int label_w = label->GetTextExtent(label->GetLabelText()).x + FromDIP(2);
+    label->SetMinSize(wxSize(folded ? label_w : FromDIP(20), -1));
+    sizer->GetItem(label)->SetProportion(folded ? 0 : 1);
+
+    // Which of the two text buttons fit with their text.
+    struct Form { Button *text; ScalableButton *icon; bool shown; };
+    const std::vector<Form> forms{ { p->m_flushing_volume_btn, p->m_flushing_volume_icon, p->m_filament_edit_shown && several },
+                                   { p->m_btn_batch_match, p->m_batch_match_icon, true } };
+    int room = p->m_panel_filament_title->GetClientSize().x - (folded ? p->m_filament_swatches->full_width() : label_w - FromDIP(20));
+    for (wxSizerItem *item : sizer->GetChildren()) {
+        const wxWindow *win  = item->GetWindow();
+        const bool      form = std::any_of(forms.begin(), forms.end(), [win](const Form &f) { return win == f.text || win == f.icon; });
+        if (!form && item->IsShown())
+            room -= item->CalcMin().x;
+    }
+    std::vector<ButtonWidths> widths;
+    for (const Form &f : forms)
+        if (f.shown)
+            widths.push_back({ sizer->GetItem(f.text)->CalcMin().x, sizer->GetItem(f.icon)->CalcMin().x });
+    const std::vector<bool> with_text = buttons_with_text(widths, room);
+    size_t                  at        = 0;
+    for (const Form &f : forms) {
+        const bool text = f.shown && with_text[at++];
+        f.text->Show(text);
+        f.icon->Show(f.shown && !text);
+    }
+    p->m_panel_filament_title->Layout();
+}
+
 void Sidebar::refresh_nozzle_strip()
 {
     PresetBundle *bundle = wxGetApp().preset_bundle;
-    if (bundle == nullptr || p->m_nozzle_strip == nullptr || !p->m_nozzle_strip->IsShown())
+    if (bundle == nullptr || p->m_nozzle_strip == nullptr)
         return;
     const NozzleStripInput             in     = current_nozzle_strip_input();
     const std::vector<NozzleStripTile> tiles  = current_nozzle_strip_tiles(in, true);
+    update_nozzle_summary(in, tiles);
+    if (!p->m_nozzle_strip->tiles_active())
+        return;
     const std::vector<std::string>     colors = p->plater != nullptr ? p->plater->get_extruder_colors_from_plater_config(nullptr, false) :
                                                                        std::vector<std::string>();
     std::vector<NozzleTileView>        views;
@@ -6154,12 +6387,7 @@ void Sidebar::refresh_nozzle_strip()
             }
             filaments += (filaments.empty() ? "" : ", ") + wxString::Format("%d", int(f + 1));
         }
-        // "Right slot 3: 0.6 mm, High Flow"
-        wxString name = nozzle_strip_extruder_name(in, t.extruder);
-        if (t.slot > 0)
-            name += " " + wxString::Format(_L("slot %d"), t.slot);
-        v.tooltip = t.empty() ? name + ": " + _L("empty") :
-                                name + ": " + from_u8(format_diameter_to_str(t.diameter)) + " mm, " + nozzle_type_name(t.volume_type);
+        v.tooltip = nozzle_tile_text(in, t);
         if (!filaments.empty())
             v.tooltip += "\n" + wxString::Format(_L("Filaments on this plate printing here: %s"), filaments);
         if (!t.usable && !t.empty())
@@ -6218,9 +6446,16 @@ void Sidebar::on_nozzle_tile_clicked(int index)
         menu.Append(id, _L("Sync from printer"));
         menu.Bind(wxEVT_MENU, [this](wxCommandEvent &) { wxGetApp().CallAfter([this]() { sync_nozzles_from_strip(); }); }, id);
     }
+    // The menu opens under its tile: asked for while a section is folded, the tiles are shown first.
+    if (!p->m_nozzle_strip->tiles()->IsShownOnScreen()) {
+        if (!p->m_panel_printer_content->IsShown())
+            set_printer_section_collapsed(false);
+        if (p->m_nozzle_strip->is_collapsed())
+            set_nozzle_section_collapsed(false);
+    }
     NozzleTileRow *row = p->m_nozzle_strip->tiles();
     const wxRect   r   = row->tile_rect(index);
-    row->PopupMenu(&menu, row->ScreenToClient(wxPoint(r.GetLeft(), r.GetBottom())));
+    popup_menu(row, &menu, row->ScreenToClient(wxPoint(r.GetLeft(), r.GetBottom())));
 }
 
 void Sidebar::edit_nozzle_tile(int index, double diameter, int volume_type)
@@ -6310,23 +6545,7 @@ void Sidebar::on_filaments_change(size_t num_filaments)
     // remove unused choices if any
     remove_unused_filament_combos(num_filaments);
 
-    auto sizer = p->m_panel_filament_title->GetSizer();
-    if (p->m_flushing_volume_btn != nullptr && sizer != nullptr) {
-        if (num_filaments > 1) {
-            sizer->Show(p->m_flushing_volume_btn);
-        } else {
-            sizer->Hide(p->m_flushing_volume_btn);
-        }
-    }
-    if (p->m_bpButton_del_filament != nullptr && p->m_panel_physical_filaments_title != nullptr) {
-        auto* inner_sizer = p->m_panel_physical_filaments_title->GetSizer();
-        if (inner_sizer) {
-            if (num_filaments > 1)
-                inner_sizer->Show(p->m_bpButton_del_filament);
-            else
-                inner_sizer->Hide(p->m_bpButton_del_filament);
-        }
-    }
+    update_filament_title();
 
     update_filament_list_height();
     wxWeakRef<Sidebar> weak_this(this);
@@ -8335,7 +8554,7 @@ void MixedFilamentConfigPanel::build_ui()
                 backing_choice->SetSelection(selection);
                 apply_changes();
             });
-            PopupMenu(&menu);
+            popup_menu(this, &menu);
         });
     };
 
@@ -8667,8 +8886,6 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
                                                wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
     p->m_panel_color_mix_title->SetBackgroundColor(wxColour(248, 248, 248));
     p->m_panel_color_mix_title->SetBackgroundColor2(0xF1F1F1);
-    p->m_panel_color_mix_title->SetMinSize(wxSize(-1, FromDIP(30)));
-    p->m_panel_color_mix_title->SetMaxSize(wxSize(-1, FromDIP(30)));
 
     p->m_color_mix_icon = new ScalableButton(p->m_panel_color_mix_title, wxID_ANY, "color_palette");
     auto* label = new Label(p->m_panel_color_mix_title, _L("Color Mixing"), LB_PROPAGATE_MOUSE_EVENT);
@@ -8677,7 +8894,7 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
     p->m_btn_add_color_mix = new ScalableButton(p->m_panel_color_mix_title, wxID_ANY, "add_filament");
 
     auto* h_title = new wxBoxSizer(wxHORIZONTAL);
-    auto* white_left_c = new wxPanel(p->m_panel_color_mix_title, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(SidebarProps::ContentMargin()), -1));
+    auto* white_left_c = new wxPanel(p->m_panel_color_mix_title, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(SidebarLayout::SIDE_MARGIN), -1));
     white_left_c->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
     h_title->Add(white_left_c, 0, wxEXPAND | wxTOP | wxBOTTOM, 0);
     h_title->Add(p->m_color_mix_icon, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::TitlebarMargin()));
@@ -8686,7 +8903,7 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
     h_title->AddStretchSpacer();
     h_title->Add(p->m_btn_del_color_mix, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
     h_title->Add(p->m_btn_add_color_mix, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-    auto* white_right_c = new wxPanel(p->m_panel_color_mix_title, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(SidebarProps::ContentMargin()), -1));
+    auto* white_right_c = new wxPanel(p->m_panel_color_mix_title, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(SidebarLayout::SIDE_MARGIN), -1));
     white_right_c->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
     h_title->Add(white_right_c, 0, wxEXPAND | wxTOP | wxBOTTOM, 0);
     p->m_panel_color_mix_title->SetSizer(h_title);
@@ -8962,7 +9179,7 @@ void Sidebar::update_color_mix_panel()
         name_btn->SetCursor(wxCursor(wxCURSOR_HAND));
         name_btn->SetMinSize(wxSize(0, -1)); // allow sizer to shrink below text width
 
-        int name_flags = wxEXPAND | (has_error ? (wxTOP | wxBOTTOM | wxRIGHT) : wxALL);
+        int name_flags = wxALIGN_CENTER_VERTICAL | wxRIGHT | (has_error ? 0 : wxLEFT);
         name_sizer->Add(name_btn, 1, name_flags, FromDIP(8));
         // Mixed color sublayer P2: a small tag naming how the row splits a layer (Ratio / Subdivide / Layers).
         if (sublayer_badge != MixedSublayerUi::Badge::Hidden) {
@@ -8990,8 +9207,9 @@ void Sidebar::update_color_mix_panel()
             name_sizer->Add(badge_lbl, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
         }
         name_panel->SetSizer(name_sizer);
-        name_panel->SetMinSize(wxSize(name_panel->FromDIP(100), name_panel->FromDIP(30)));
-        name_panel->SetMaxSize(wxSize(-1, name_panel->FromDIP(30)));
+        const int row_h = SidebarProps::RowHeight(name_panel);
+        name_panel->SetMinSize(wxSize(name_panel->FromDIP(100), row_h));
+        name_panel->SetMaxSize(wxSize(-1, row_h));
 
         // Use wxControl::Ellipsize on resize to match combo truncation behavior
         name_panel->Bind(wxEVT_SIZE, [lbl, name_btn, name_panel](wxSizeEvent& evt) {
@@ -9230,19 +9448,20 @@ void Sidebar::update_color_mix_panel()
             wxPoint pt{0, menu_btn->GetSize().GetHeight()};
             pt = menu_btn->ClientToScreen(pt);
             pt = wxGetApp().mainframe->ScreenToClient(pt);
-            wxGetApp().mainframe->PopupMenu(&menu, pt);
+            popup_menu(wxGetApp().mainframe, &menu, pt);
         });
 
         auto* cell = new wxBoxSizer(wxHORIZONTAL);
         // Match physical filament asymmetric layout: left column gets left spacer, right doesn't
         if (visible_idx % 2 == 0)
-            cell->AddSpacer(FromDIP(SidebarProps::ContentMargin()));
+            cell->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
         cell->Add(badge,    0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2));
-        cell->Add(name_panel, 1, wxEXPAND | wxALL, FromDIP(2));
+        cell->Add(name_panel, 1, wxEXPAND | wxALL, FromDIP(SidebarLayout::ITEM_BORDER));
+        menu_btn->SetMinSize(wxSize(-1, FromDIP(SidebarLayout::ICON_BTN)));
         cell->Add(menu_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2));
-        cell->AddSpacer(FromDIP(SidebarProps::ContentMargin()));
+        cell->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
 
-        (visible_idx % 2 == 0 ? col0 : col1)->Add(cell, 0, wxEXPAND | wxBOTTOM, FromDIP(4));
+        (visible_idx % 2 == 0 ? col0 : col1)->Add(cell, 0, wxEXPAND);
 
         ++visible_idx;
     }
@@ -9253,7 +9472,7 @@ void Sidebar::update_color_mix_panel()
 
     // Wrap grid in vertical sizer for padding, then set as panel sizer (matches physical structure)
     auto* wrapper = new wxBoxSizer(wxVERTICAL);
-    wrapper->Add(grid_sizer, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(8));
+    wrapper->Add(grid_sizer, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(SidebarLayout::ROW_GAP - SidebarLayout::ITEM_BORDER));
     p->m_panel_color_mix_content->SetSizer(wrapper);
     p->m_panel_color_mix_content->Layout();
 
@@ -9762,7 +9981,7 @@ void Sidebar::update_mixed_filament_panel(bool sync_manager)
 #if 0 // DEAD CODE — Mixed Filaments panel UI, disabled. DO NOT add or modify code here.
       //    All active Mixed Filament operations now live in:
       //      - init_color_mix_panel()  (Color Mixing panel with Add/Delete buttons)
-      //      - Filament Management title bar (Batch Match, Flushing volumes, AMS sync, Settings)
+      //      - Filaments title bar (Batch Match, Flushing volumes, sync, Settings)
     
     // Reset the max size in case it was collapsed
     p->m_panel_mixed_filaments_content->SetMaxSize({-1, -1});
@@ -10460,23 +10679,7 @@ void Sidebar::on_filaments_delete(size_t filament_id)
         }
     }
 
-    auto sizer = p->m_panel_filament_title->GetSizer();
-    if (p->m_flushing_volume_btn != nullptr && sizer != nullptr) {
-        if (p->combos_filament.size() > 1)
-            sizer->Show(p->m_flushing_volume_btn);
-        else
-            sizer->Hide(p->m_flushing_volume_btn);
-    }
-
-    if (p->m_bpButton_del_filament != nullptr && p->m_panel_physical_filaments_title != nullptr) {
-        auto* inner_sizer = p->m_panel_physical_filaments_title->GetSizer();
-        if (inner_sizer) {
-            if (p->combos_filament.size() > 1)
-                inner_sizer->Show(p->m_bpButton_del_filament);
-            else
-                inner_sizer->Hide(p->m_bpButton_del_filament);
-        }
-    }
+    update_filament_title();
 
     for (size_t idx = filament_id; idx < p->combos_filament.size(); ++idx) {
         p->combos_filament[idx]->update();
@@ -11300,6 +11503,7 @@ void Sidebar::on_bed_type_change(BedType bed_type)
     }
     if (sel_idx >= 0 && sel_idx < int(m_bed_type_list->GetCount()))
         m_bed_type_list->SetSelection(sel_idx);
+    update_printer_title();
 }
 
 std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject* obj)
@@ -11361,7 +11565,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
 static void remember_ams_snapshot(const std::string &dev_id, MachineObject *obj, const std::map<int, DynamicPrintConfig> &trays)
 {
     AppConfig *cfg = wxGetApp().app_config;
-    if (cfg == nullptr || obj == nullptr || dev_id.empty() || trays.empty() || !obj->is_connected())
+    if (cfg == nullptr || obj == nullptr || obj->is_pretend() || dev_id.empty() || trays.empty() || !obj->is_connected())
         return;
     BambuConnectStatus::Snapshot snap;
     snap.saved_at      = std::time(nullptr);
@@ -11418,9 +11622,6 @@ void Sidebar::sync_ams_list()
         return;
     }
     std::string ams_filament_ids = wxGetApp().app_config->get("ams_filament_ids", p->ams_list_device);
-    std::vector<std::string> list2;
-    if (!ams_filament_ids.empty())
-        boost::algorithm::split(list2, ams_filament_ids, boost::algorithm::is_any_of(","));
     struct SyncAmsDialog : MessageDialog {
         SyncAmsDialog(wxWindow * parent, bool first): MessageDialog(parent,
             first
@@ -11439,14 +11640,7 @@ void Sidebar::sync_ams_list()
     } dlg(this, ams_filament_ids.empty());
     auto res = dlg.ShowModal();
     if (res == wxID_CANCEL) return;
-    list2.resize(list.size());
-    auto iter = list.begin();
-    for (int i = 0; i < list.size(); ++i, ++iter) {
-        auto & ams = iter->second;
-        auto filament_id = ams.opt_string("filament_id", 0u);
-        ams.set_key_value("filament_changed", new ConfigOptionBool{res == wxID_YES || list2[i] != filament_id});
-        list2[i] = filament_id;
-    }
+    wxGetApp().preset_bundle->mark_ams_changes(ams_filament_ids, res == wxID_YES);
 
     // BBS:Record consumables information before synchronization
     std::vector<string> color_before_sync;
@@ -11459,7 +11653,8 @@ void Sidebar::sync_ams_list()
     }
 
     unsigned int unknowns = 0;
-    auto n = wxGetApp().preset_bundle->sync_ams_list(unknowns);
+    std::vector<PresetBundle::AmsStandIn> stand_ins;
+    auto n = wxGetApp().preset_bundle->sync_ams_list(unknowns, &stand_ins);
     if (n == 0) {
         MessageDialog dlg(this,
             _L("There are no compatible filaments, and sync is not performed."),
@@ -11467,11 +11662,19 @@ void Sidebar::sync_ams_list()
         dlg.ShowModal();
         return;
     }
-    ams_filament_ids = boost::algorithm::join(list2, ",");
-    wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, ams_filament_ids);
+    if (obj == nullptr || !obj->is_pretend())
+        wxGetApp().app_config ->set("ams_filament_ids", p->ams_list_device, wxGetApp().preset_bundle->ams_sync_record());
     if (unknowns > 0) {
-        MessageDialog dlg(this,
-            _L("There are some unknown filaments mapped to generic preset. Please update EdgeSlicer or restart EdgeSlicer to check if there is an update to system presets."),
+        wxString text = _L("There are some unknown filaments mapped to generic preset. Please update EdgeSlicer or restart EdgeSlicer to check if there is an update to system presets.");
+        wxString wrong_material;
+        text += "\n";
+        for (const PresetBundle::AmsStandIn &s : stand_ins) {
+            const wxString line = "\n" + from_u8(s.slot) + " (" + (s.filament_type.empty() ? wxString("?") : from_u8(s.filament_type)) + "): " + from_u8(s.preset);
+            (s.same_material ? text : wrong_material) += line;
+        }
+        if (!wrong_material.empty())
+            text += "\n\n" + _L("No preset of their material was found for these slots. Choose the right filament for them before you slice:") + wrong_material;
+        MessageDialog dlg(this, text,
             _L("Sync filaments with AMS"), wxOK);
         dlg.ShowModal();
     }
@@ -11482,8 +11685,7 @@ void Sidebar::sync_ams_list()
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
     update_dynamic_filament_list();
     // Expand filament list
-    p->m_panel_filament_content->SetMaxSize({-1, -1});
-    p->update_section_chevrons();
+    set_filament_section_collapsed(false);
     update_filament_list_height();
     if (!snapshot_as_of.empty())
         wxGetApp().plater()->get_notification_manager()->push_notification(
@@ -11534,6 +11736,10 @@ int Sidebar::load_ams_snapshot(const std::string &preferred_dev_id, wxString &as
         return 0;
 
     pb->filament_ams_list = snap.trays;
+    for (auto &entry : pb->filament_ams_list)
+        if (auto *ids = entry.second.option<ConfigOptionStrings>("filament_id"))
+            for (std::string &id : ids->values)
+                id = pb->bambu_filament_id(id);
     p->ams_list_device    = dev_id;
     for (auto c : p->combos_filament)
         c->update();
@@ -11563,38 +11769,30 @@ int Sidebar::load_ams_snapshot(const std::string &preferred_dev_id, wxString &as
 
 void Sidebar::update_filament_sync_button()
 {
-    if (!p->m_bpButton_sync_filament || !p->m_panel_physical_filaments_title)
-        return;
-    wxSizer *sizer = p->m_panel_physical_filaments_title->GetSizer();
-    if (!sizer)
+    if (!p->m_bpButton_sync_filament)
         return;
 
-    switch (filament_sync_target_for_current_preset()) {
+    const FilamentSyncTarget target = filament_sync_target_for_current_preset();
+    switch (target) {
     case FilamentSyncTarget::BambuAms:
         p->m_bpButton_sync_filament->SetToolTip(_L("Synchronize filament list from AMS"));
-        sizer->Show(p->m_bpButton_sync_filament);
         break;
     case FilamentSyncTarget::SnapmakerDialog:
         p->m_bpButton_sync_filament->SetToolTip(_L("Sync Filament Information"));
-        sizer->Show(p->m_bpButton_sync_filament);
         break;
     case FilamentSyncTarget::ElegooCanvas:
         p->m_bpButton_sync_filament->SetToolTip(_L("Sync filaments from CANVAS"));
-        sizer->Show(p->m_bpButton_sync_filament);
         break;
     case FilamentSyncTarget::CrealityCFS:
         p->m_bpButton_sync_filament->SetToolTip(_L("Sync filaments from CFS"));
-        sizer->Show(p->m_bpButton_sync_filament);
         break;
     case FilamentSyncTarget::MultiAce:
         p->m_bpButton_sync_filament->SetToolTip(_L("Read from multiACE: fill the filaments from the spools loaded on the printer"));
-        sizer->Show(p->m_bpButton_sync_filament);
         break;
-    default:
-        sizer->Hide(p->m_bpButton_sync_filament);
-        break;
+    default: break;
     }
-    p->m_panel_physical_filaments_title->Layout();
+    p->m_filament_sync_available = target != FilamentSyncTarget::None;
+    update_filament_title();
 }
 
 void Sidebar::show_sync_filament_dialog()
@@ -11864,16 +12062,11 @@ void Sidebar::show_cfs_sync_dialog()
             const std::string base = CrealityPrintModel::normalize_filament_type(c.filament_type);
             fd.m_type              = base;
             fd.m_vendor            = c.vendor;
-            const std::string id   = CrealityPrintModel::match_filament_preset(refs, c.vendor, c.brand_name, base);
+            // The matched preset itself, not its filament_id: several Creality filaments share one id.
+            const CrealityPrintModel::FilamentPresetRef *match = CrealityPrintModel::match_filament_preset_ref(refs, c.vendor, c.brand_name, base);
             fd.m_name              = c.brand_name.empty() ? (c.vendor.empty() ? base : c.vendor + " " + base) : c.brand_name;
-            if (!id.empty()) {
-                for (const auto &r : refs) {
-                    if (r.filament_id == id || r.name == id) {
-                        fd.m_name = extract_base_filament_name(r.name);
-                        break;
-                    }
-                }
-            }
+            if (match != nullptr)
+                fd.m_name = extract_base_filament_name(match->name);
             if (!c.color_hex.empty())
                 fd.m_color = FilamentColor::FromColors({c.color_hex}, FilamentColorMode::Segment);
         }
@@ -12195,12 +12388,9 @@ void Sidebar::finish_filament_sync(size_t num_filaments, const std::string& slot
 
 void Sidebar::show_SEMM_buttons(bool bshow)
 {
-    if(p->m_bpButton_add_filament)
-        p->m_bpButton_add_filament->Show(bshow);
-    if (p->m_bpButton_del_filament && p->combos_filament.size() > 1) // ORCA add filament count as condition to prevent showing Flushing volumes and Del Filament icon visible while only 1 filament exist
-        p->m_bpButton_del_filament->Show(bshow);
-    if (p->m_flushing_volume_btn && p->combos_filament.size() > 1) // ORCA add filament count as condition to prevent showing Flushing volumes and Del Filament icon visible while only 1 filament exist
-        p->m_flushing_volume_btn->Show(bshow);
+    // Flushing volumes and the remove button also need two filaments (update_filament_title).
+    p->m_filament_edit_shown = bshow;
+    update_filament_title();
     Layout();
 }
 
@@ -12226,6 +12416,23 @@ void Sidebar::sync_nozzle_flow_combos()
     }
 }
 
+void Sidebar::size_nozzle_notebook()
+{
+    if (p->m_nozzle_notebook == nullptr || p->m_nozzle_container == nullptr || p->m_nozzle_notebook->GetPageCount() == 0)
+        return;
+    int page_h = 0;
+    for (size_t k = 0; k < p->m_nozzle_notebook->GetPageCount(); ++k)
+        if (wxWindow *page = p->m_nozzle_notebook->GetPage(k))
+            page_h = std::max(page_h, page->GetSizer() != nullptr ? page->GetSizer()->CalcMin().y : page->GetBestSize().y);
+    const int need = p->m_nozzle_notebook->GetPageCount() == 1 ? page_h : p->m_nozzle_notebook->GetTabHeight() + 1 + page_h + 4 + FromDIP(4);
+    p->m_nozzle_notebook->SetMinSize(wxSize(-1, need));
+    p->m_nozzle_notebook->InvalidateBestSize();
+    p->m_nozzle_container->SetMinSize(wxSize(-1, need));
+    p->m_nozzle_container->InvalidateBestSize();
+    p->m_nozzle_container->Layout();
+    p->m_nozzle_strip->InvalidateBestSize();
+}
+
 void Sidebar::update_nozzle_settings(bool switch_machine)
 {
     if (!p->m_nozzle_notebook)
@@ -12235,6 +12442,11 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     auto* nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(
         wxGetApp().preset_bundle->printers.get_edited_preset().config.option("nozzle_diameter"));
     size_t new_nozzle_count = nozzle_diameter ? nozzle_diameter->values.size() : 1;
+
+    auto focus_printer_combo = [this]() {
+        if (p->m_panel_printer_content == nullptr || p->m_panel_printer_content->IsShown()) // not into the folded section
+            p->combo_printer->SetFocus();
+    };
 
     // Snapmaker #769: record focus before DeleteAllPages destroys the focused control, and keep the
     // notebook from repainting page by page while it is rebuilt (this now also runs after every printer
@@ -12256,20 +12468,16 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             p->m_nozzle_diameter_lists.clear();
             p->m_nozzle_edit_btns.clear();
             p->m_nozzle_flow_lists.clear();
-            p->m_nozzle_container->Hide();
-            p->m_nozzle_strip->Show();
+            p->m_nozzle_strip->use_tiles(true);
             refresh_nozzle_strip();
             relayout_printer_section();
             if (switch_machine)
-                p->combo_printer->SetFocus();
+                focus_printer_combo();
             else if (focus_was_in_notebook)
                 p->combo_printer->GetParent()->SetFocus();
             return;
         }
-        if (p->m_nozzle_strip->IsShown()) {
-            p->m_nozzle_strip->Hide();
-            p->m_nozzle_container->Show();
-        }
+        p->m_nozzle_strip->use_tiles(false);
     }
 
     wxWindowUpdateLocker noUpdates(p->m_nozzle_notebook);
@@ -12283,6 +12491,11 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     p->m_nozzle_diameter_lists.clear();
     p->m_nozzle_edit_btns.clear();
     p->m_nozzle_flow_lists.clear();
+    // One nozzle: the section's line names it. With several, the boxes keep some distance to the notebook's outline.
+    p->m_nozzle_notebook->SetPlain(new_nozzle_count == 1);
+    const int page_margin = new_nozzle_count == 1 ? 0 : FromDIP(PrinterSection::LABEL_GAP);
+    const int label_gap   = FromDIP(PrinterSection::LABEL_GAP);
+    const int box_h       = SidebarProps::RowHeight(this);
 
     // Recreate pages for new nozzle count
     // Create tabs for each nozzle
@@ -12306,7 +12519,7 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
         
         diameter_label->SetFont(Label::Body_14);
 
-        ComboBox* diameter_combo = new ComboBox(nozzle_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, {-1, FromDIP(32)}, 0,
+        ComboBox* diameter_combo = new ComboBox(nozzle_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, {-1, box_h}, 0,
                                                 nullptr, wxCB_READONLY);
         
 
@@ -12491,16 +12704,15 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
 
         p->m_nozzle_diameter_lists.push_back(diameter_combo);
 
-        diameter_sizer->AddSpacer(15);
-        diameter_sizer->Add(diameter_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
-        diameter_sizer->AddSpacer(10);
-        diameter_sizer->Add(diameter_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
+        diameter_sizer->AddSpacer(page_margin);
+        diameter_sizer->Add(diameter_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
+        diameter_sizer->Add(diameter_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
 
         wxStaticText* flow_label = new wxStaticText(nozzle_panel, wxID_ANY, _L("Flow"));
         flow_label->SetForegroundColour(is_dark ? wxColor(194, 194, 194) : wxColor(0, 0, 0));
         flow_label->SetFont(Label::Body_14);
 
-        ComboBox* flow_combo = new ComboBox(nozzle_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, {-1, FromDIP(32)}, 0,
+        ComboBox* flow_combo = new ComboBox(nozzle_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, {-1, box_h}, 0,
                                             nullptr, wxCB_READONLY);
         const bool supports_high_flow = GUI::FlowType::printer_supports_high_flow();
         flow_combo->AppendString(_L("Standard"));
@@ -12510,15 +12722,14 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             flow_combo->Enable(false);
         const std::vector<std::string> nozzle_flows = GUI::FlowType::nozzle_volume_types();
         flow_combo->SetSelection(i < nozzle_flows.size() && nozzle_flows[i] == FLOW_MODE_HIGH_FLOW ? 1 : 0);
-        flow_combo->Bind(wxEVT_COMBOBOX, [flow_combo, i](wxCommandEvent&) {
+        flow_combo->Bind(wxEVT_COMBOBOX, [this, flow_combo, i](wxCommandEvent&) {
             GUI::FlowType::set_nozzle_volume_type(i, flow_combo->GetSelection() == 1 ? FLOW_MODE_HIGH_FLOW : FLOW_MODE_STANDARD);
+            request_nozzle_strip_refresh(); // the summary names the flow type
         });
         p->m_nozzle_flow_lists.push_back(flow_combo);
 
-        diameter_sizer->AddSpacer(10);
-        diameter_sizer->Add(flow_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
-        diameter_sizer->AddSpacer(10);
-        diameter_sizer->Add(flow_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
+        diameter_sizer->Add(flow_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
+        diameter_sizer->Add(flow_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, page_margin);
 
         tab_sizer->Add(diameter_sizer, 1, wxEXPAND | wxALIGN_CENTER_VERTICAL);
 
@@ -12564,15 +12775,14 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             rack_sync->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
             rack_sync->SetToolTip(_L("Read the rack's nozzles from the connected printer (the Device page's state; nothing is sent)."));
             rack_sync->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { wxGetApp().CallAfter([this]() { sync_nozzle_sizes_from_bambu_printer(); }); });
-            rack_sizer->AddSpacer(15);
-            rack_sizer->Add(rack_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
-            rack_sizer->AddSpacer(10);
+            rack_sizer->AddSpacer(page_margin);
+            rack_sizer->Add(rack_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
             rack_sizer->Add(rack_value, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
             rack_sizer->Add(rack_edit, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-            rack_sizer->Add(rack_sync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
+            rack_sizer->Add(rack_sync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, page_margin);
             // As tall as the Diameter row.
-            rack_sizer->SetMinSize(wxSize(-1, FromDIP(32)));
-            panel_sizer->Add(rack_sizer, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(4));
+            rack_sizer->SetMinSize(wxSize(-1, box_h));
+            panel_sizer->Add(rack_sizer, 0, wxEXPAND | wxTOP, FromDIP(PrinterSection::ROW_GAP));
         }
 
         nozzle_panel->SetSizer(panel_sizer);
@@ -12611,34 +12821,13 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     // Per-nozzle process P9 (owner hand test 2026-11-02): the notebook sized its pages to a fixed 80 px container, which crushed
     // the Rack row under Right Nozzle. Size the notebook and its container to the tallest page (tab strip + page + the 4 px
     // UpdateLayout keeps), then lay the printer section and the sidebar out again.
-    {
-        int page_h = 0;
-        for (size_t k = 0; k < p->m_nozzle_notebook->GetPageCount(); ++k)
-            if (wxWindow *page = p->m_nozzle_notebook->GetPage(k))
-                page_h = std::max(page_h, page->GetSizer() != nullptr ? page->GetSizer()->CalcMin().y : page->GetBestSize().y);
-        const int need = p->m_nozzle_notebook->GetTabHeight() + 1 + page_h + 4 + FromDIP(4);
-        p->m_nozzle_notebook->SetMinSize(wxSize(-1, need));
-        if (wxWindow *container = p->m_nozzle_notebook->GetParent()) {
-            container->SetMinSize(wxSize(-1, std::max(FromDIP(80), need)));
-            container->InvalidateBestSize();
-            container->Layout();
-        }
-        p->m_nozzle_notebook->InvalidateBestSize();
-        if (p->m_panel_printer_content != nullptr) {
-            p->m_panel_printer_content->InvalidateBestSize();
-            p->m_panel_printer_content->Layout();
-        }
-        if (p->scrolled != nullptr) {
-            p->scrolled->Layout();
-            if (auto *sw = dynamic_cast<wxScrolledWindow *>(p->scrolled))
-                sw->FitInside();
-        }
-        Layout();
-    }
+    size_nozzle_notebook();
+    refresh_nozzle_strip(); // the summary
+    relayout_printer_section();
     p->m_nozzle_notebook->Layout();
 
     if (switch_machine) {
-        p->combo_printer->SetFocus();
+        focus_printer_combo();
     } else if (focus_was_in_notebook) {
         // The focused control was destroyed by the rebuild.
         p->combo_printer->GetParent()->SetFocus();
@@ -12816,6 +13005,16 @@ void Sidebar::update_printer_thumbnail()
     auto& preset_bundle = wxGetApp().preset_bundle;
     Preset & selected_preset = preset_bundle->printers.get_edited_preset();
 
+    // The card's picture, and the smaller one of the folded section's title bar.
+    auto show_covers = [this](const std::function<wxBitmap(int)> &cover) {
+        const wxBitmap card  = cover(PrinterSection::CARD_COVER);
+        const wxBitmap title = cover(PrinterSection::TITLE_COVER);
+        p->image_printer->SetBitmap(card);
+        p->m_printer_title_cover->SetBitmap(title);
+        p->panel_printer_preset->Layout();
+        update_printer_title();
+    };
+
     auto        inherit    = selected_preset.inherits();
     std::string model_name = inherit == "" ? selected_preset.name : inherit;
 
@@ -12823,7 +13022,7 @@ void Sidebar::update_printer_thumbnail()
     if (model_name.find("Snapmaker") != std::string::npos) {
         std::string png_name = model_name.substr(0, model_name.find_last_of("(") - 1) + "_cover.png";
         try {
-            p->image_printer->SetBitmap(create_scaled_bitmap(png_name, this, 48));
+            show_covers([this, &png_name](int size) { return create_scaled_bitmap(png_name, this, size); });
             return;
         } catch (std::exception&) {}
     }
@@ -12841,19 +13040,19 @@ void Sidebar::update_printer_thumbnail()
             vendor_dir = model.substr(0, model.find_first_of(" "));
         const boost::filesystem::path cover = boost::filesystem::path(resources_dir()) / "profiles" / vendor_dir / (model + "_cover.png");
         wxImage img;
-        if (boost::filesystem::exists(cover) && img.LoadFile(wxString::FromUTF8(cover.string()), wxBITMAP_TYPE_PNG)) {
-            const int box = FromDIP(48);
-            const int w = img.GetWidth(), h = img.GetHeight();
-            if (w > 0 && h > 0) {
+        if (boost::filesystem::exists(cover) && img.LoadFile(wxString::FromUTF8(cover.string()), wxBITMAP_TYPE_PNG) &&
+            img.GetWidth() > 0 && img.GetHeight() > 0) {
+            show_covers([this, &img](int size) {
+                const int    box   = FromDIP(size);
+                const int    w     = img.GetWidth(), h = img.GetHeight();
                 const double scale = std::min(double(box) / w, double(box) / h);
-                img.Rescale(std::max(1, int(w * scale)), std::max(1, int(h * scale)), wxIMAGE_QUALITY_HIGH);
-                p->image_printer->SetBitmap(wxBitmap(img));
-                return;
-            }
+                return wxBitmap(img.Scale(std::max(1, int(w * scale)), std::max(1, int(h * scale)), wxIMAGE_QUALITY_HIGH));
+            });
+            return;
         }
     }
 
-    p->image_printer->SetBitmap(create_scaled_bitmap("printer_placeholder", this, 48));
+    show_covers([this](int size) { return create_scaled_bitmap("printer_placeholder", this, size); });
 }
 
 void Sidebar::auto_calc_flushing_volumes(const int modify_id)
@@ -13107,6 +13306,24 @@ enum ExportingStatus{
 };
 
 
+// The sidebar has a thin grip above its first section instead of a caption: drag it to undock the sidebar or to dock it on the
+// other side.
+class DockArt : public wxAuiDefaultDockArt
+{
+public:
+    void DrawGripper(wxDC &dc, wxWindow *window, const wxRect &rect, wxAuiPaneInfo &) override
+    {
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#F1F1F1"))));
+        dc.DrawRectangle(rect);
+        const int dot  = window->FromDIP(2);
+        const int step = window->FromDIP(6);
+        dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#ACACAC"))));
+        for (int i = -2; i <= 2; ++i)
+            dc.DrawRectangle(rect.x + rect.width / 2 + i * step - dot / 2, rect.y + (rect.height - dot) / 2, dot, dot);
+    }
+};
+
 // TODO: listen on dark ui change
 class FloatFrame : public wxAuiFloatingFrame
 {
@@ -13120,6 +13337,9 @@ public:
                                  wxFRAME_FLOAT_ON_PARENT | wxCLIP_CHILDREN)
     {
         wxGetApp().UpdateFrameDarkUI(this);
+        // The title bar of this window moves it: no grip as well.
+        if (wxAuiManager *inner = wxAuiManager::GetManager(this))
+            inner->GetArtProvider()->SetMetric(wxAUI_DOCKART_GRIPPER_SIZE, 0);
         // Bound handlers run before wxAuiFloatingFrame's own, which closes the pane.
         Bind(wxEVT_CLOSE_WINDOW, [this, pane_window = pane.window](wxCloseEvent& evt) {
             wxAuiManager*  mgr     = GetOwnerManager();
@@ -13373,6 +13593,9 @@ struct Plater::priv
     // asked for ended (Operations/RunStatus.hpp). Bookkeeping only: nothing here changes what slices or when.
     static constexpr size_t       kKeepSliceRuns = 1024;
     uint64_t                      project_revision {0};  // bumped by every change a slice result depends on
+    // The same without the snapshots that change nothing in the project (a selection), so that a plate that is not
+    // current stays known as checked while someone only clicks around.
+    uint64_t                      content_revision {0};
     uint64_t                      slice_request_seq {0}; // Slice plate / Slice all requests
     uint64_t                      slice_run_seq {0};     // background runs, and requests refused before one
     uint64_t                      slice_cancel_seq {0};  // cancel_slicing() calls
@@ -13380,16 +13603,24 @@ struct Plater::priv
     std::deque<uint64_t>          interrupted_slice_requests; // requests another request came in on while slicing
     // Inside on_action_slice_plate / on_action_slice_all, or Slice all moving to its next plate.
     bool                          in_slice_request {false};
+    // The Print::validate() error in the 3D view, by which sync_validation_error_notification() closes it. Empty = none.
     std::string                   last_validation_error;
+    std::string                   last_validation_plate; // PartPlate::plate_key() of the plate that outcome is about
     void begin_slice_request();
     void note_run_started();
-    void note_run_rejected(const std::string& error);
-    void note_request_refused(const std::string& reason)
+    void note_run_rejected(const std::string& error, const Ops::ProblemTarget& target = {});
+    void note_request_refused(const std::string& reason, const Ops::ProblemTarget& target = {})
     {
         if (in_slice_request)
-            note_run_rejected(reason);
+            note_run_rejected(reason, target);
     }
-    void note_process_completed(bool cancelled, bool success, const std::string& error);
+    void note_process_completed(bool cancelled, bool success, const std::string& error, const Ops::ProblemTarget& target);
+    // Notes on the current plate what a validation found, as its notifications say it.
+    void note_validation(const StringObjectException& error, const std::vector<StringObjectException>& warnings);
+    // Notes on the current plate one of the app's own checks beside the validation; an empty text clears it.
+    void note_plate_check(const char* name, bool error, const std::string& text);
+    // Why `plate` cannot be sliced as configured, once it is known that it cannot.
+    Ops::PlateProblem plate_blocker(int plate) const;
     // Orca #11407: auto slice after changes
     bool auto_reslice_pending {false};
     bool auto_reslice_after_cancel {false};
@@ -13592,6 +13823,8 @@ struct Plater::priv
     // with, so it stays hidden then. With the file's settings loaded it shows them, as for a .gcode.3mf.
     bool gcode_preview_without_settings() const { return q->m_only_gcode && !q->m_gcode_settings_loaded; }
     void reset_window_layout();
+    // The grip above the sidebar in place of a caption; a saved window layout brings the caption back.
+    void apply_sidebar_grip();
     Sidebar::DockingState get_sidebar_docking_state();
 
     bool is_view3D_layers_editing_enabled() const { return (current_panel == view3D) && view3D->get_canvas3d()->is_layers_editing_enabled(); }
@@ -13636,6 +13869,31 @@ struct Plater::priv
     std::vector<size_t> load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi = false,
                                    bool* config_loaded_out = nullptr);
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false);
+
+#ifdef SLIC3R_TEXTURE_IMPORT
+    using LoadProgressCallback = std::function<bool(int, const wxString&)>;
+
+    // Texture-to-Multicolor (SM v2.5.0-alpha): FBX arrives with Model::texture_mesh set.
+    struct TextureImportResult {
+        Slic3r::PaintedMesh                  painted;
+        std::vector<Slic3r::FilamentMatch>   matches;
+        std::vector<std::array<float, 4>>    new_filament_colors;
+        std::vector<std::string>             new_filament_preset_names;
+        std::vector<TextureNewMixedFilament> new_mixed_filaments;
+        std::vector<TextureFilamentEntry>    filament_entries;
+        size_t                               existing_filament_count = 0;
+        bool                                 skipped = false;
+        bool                                 fallback_to_geometry_only = false;
+        wxString                             fallback_warning;
+    };
+
+    bool run_textured_mesh_import_dialog(Slic3r::Model& loaded_model, TextureImportResult& result,
+                                         std::function<bool()> cancel_callback = {},
+                                         std::function<bool(int)> progress_callback = {});
+    void apply_textured_mesh_import_result(Slic3r::Model& loaded_model, const std::vector<size_t>& obj_idxs,
+                                           const TextureImportResult& result,
+                                           LoadProgressCallback progress_callback = {}, bool update_scene = true);
+#endif // SLIC3R_TEXTURE_IMPORT
 
     fs::path get_export_file_path(GUI::FileType file_type);
     wxString get_export_file(GUI::FileType file_type, bool as_copy = false);
@@ -13708,6 +13966,7 @@ struct Plater::priv
 
     void process_validation_warning(StringObjectException const &warning) const;
     void process_validation_warnings(const std::vector<StringObjectException> &warnings) const;
+    void sync_validation_error_notification(const StringObjectException &error);
     void notify_filament_compatibility_after_apply();
     bool has_incompatible_mixed_filament_in_use() const;
     bool can_current_plate_be_sliced() const;
@@ -13743,6 +14002,16 @@ struct Plater::priv
     };
     // returns bit mask of UpdateBackgroundProcessReturnState
     unsigned int update_background_process(bool force_validation = false, bool postpone_error_messages = false, bool switch_print = true);
+    // The project's full config, after the plate's prime tower was put where it fits (adds REFRESH_SCENE when it moved).
+    DynamicPrintConfig full_config_with_fitted_tower(PartPlate *plate, unsigned int &return_state);
+    // Print::apply() for a plate that was just selected: the caller validates it without update_background_process().
+    Print::ApplyStatus apply_selected_plate(PartPlate *plate);
+    // Whether apply() left a sliced plate without its G-code (SlicedPlateCheck.hpp). Asked right after an apply().
+    bool sliced_plate_outdated(PartPlate *plate, Print::ApplyStatus applied) const;
+    void mark_plate_outdated(PartPlate *plate);
+    // Applies the project to a sliced plate, shown or not, and marks it when it is outdated: true then.
+    bool recheck_sliced_plate(int plate_index);
+    std::vector<int> plates_to_send(int plate_index);
     // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
     bool restart_background_process(unsigned int state);
     // returns bit mask of UpdateBackgroundProcessReturnState
@@ -14053,6 +14322,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     m_is_dark = wxGetApp().dark_mode();
 
     m_aui_mgr.SetManagedWindow(q);
+    m_aui_mgr.SetArtProvider(new DockArt());
     m_aui_mgr.SetDockSizeConstraint(1, 1);
     //m_aui_mgr.GetArtProvider()->SetMetric(wxAUI_DOCKART_PANE_BORDER_SIZE, 0);
     //m_aui_mgr.GetArtProvider()->SetMetric(wxAUI_DOCKART_SASH_SIZE, 2);
@@ -14168,7 +14438,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                    .TopDockable(false)
                                    .BottomDockable(false)
                                    .Floatable(true)
-                                   .BestSize(wxSize(42 * wxGetApp().em_unit(), 90 * wxGetApp().em_unit())));
+                                   .BestSize(wxSize(42 * wxGetApp().room_em_unit(), 90 * wxGetApp().room_em_unit())));
 
     // UV editor pane for GLGizmoTextureDisplacement's LSCM unwrap preview - a resizable/dockable
     // sibling of "sidebar"/"main" like everything else registered on this same AUI manager, not a
@@ -14184,7 +14454,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                             .Caption(_L("UV Editor"))
                                             .Right()
                                             .Hide()
-                                            .BestSize(wxSize(40 * wxGetApp().em_unit(), 40 * wxGetApp().em_unit())));
+                                            .BestSize(wxSize(40 * wxGetApp().room_em_unit(), 40 * wxGetApp().room_em_unit())));
     // Closing the pane with its own X has to reach the gizmo, or its next update would simply show the pane again.
     q->Bind(wxEVT_AUI_PANE_CLOSE, [this](wxAuiManagerEvent &evt) {
         evt.Skip();
@@ -14209,6 +14479,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         wxString   layout = wxString::FromUTF8(cfg->get("window_layout"));
         if (!layout.empty()) {
             m_aui_mgr.LoadPerspective(layout, false);
+            // The docks are made again from `best_size` when the sidebar is shown below.
+            const int saved_text_size = TextSize::parse(cfg->get(TextSize::LAYOUT_KEY));
+            sidebar.BestSize(TextSize::layout_width(sidebar.best_size.GetWidth(), saved_text_size, TextSize::percent()),
+                             sidebar.best_size.GetHeight());
 
             // The UV editor is a transient, gizmo-driven pane (see show_uv_editor()); a saved layout
             // from a session that happened to close with it open would otherwise restore it visible on
@@ -14219,6 +14493,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
             sidebar_layout.is_collapsed = !sidebar.IsShown();
         }
+        apply_sidebar_grip();
 
         // Keep tracking the current sidebar size, by storing it using `best_size`, which will be stored
         // in the config and re-applied when the app is opened again.
@@ -14393,6 +14668,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
             }
             set_plater_dirty(true);
             ++project_revision;
+            ++content_revision;
 
             preview->on_tick_changed(tick_event_type);
 
@@ -14892,8 +15168,15 @@ void Plater::priv::update_sidebar(bool force_update) {
 void Plater::priv::reset_window_layout()
 {
     m_aui_mgr.LoadPerspective(m_default_window_layout, false);
+    apply_sidebar_grip();
     sidebar_layout.is_collapsed = false;
     update_sidebar(true);
+}
+
+void Plater::priv::apply_sidebar_grip()
+{
+    m_aui_mgr.GetArtProvider()->SetMetric(wxAUI_DOCKART_GRIPPER_SIZE, q->FromDIP(::Slic3r::SidebarLayout::GRIP_H));
+    m_aui_mgr.GetPane(this->sidebar).CaptionVisible(false).Gripper(true).GripperTop(true);
 }
 
 Sidebar::DockingState Plater::priv::get_sidebar_docking_state() {
@@ -15055,6 +15338,449 @@ static void notify_bambu_mixed_import(NotificationManager *notifications, const 
                                          return true;
                                      });
 }
+
+// A pattern the setting does not offer was replaced while loading (ConfigOptionDef::enum_values_only). Said here for the
+// loads that show no list of replaced values: Bambu Studio projects and models taken without their settings.
+static void notify_replaced_patterns(NotificationManager *notifications, const ConfigSubstitutions &substitutions)
+{
+    if (notifications == nullptr)
+        return;
+    std::set<std::string> lines;
+    for (const ConfigSubstitution &s : substitutions)
+        if (s.opt_def != nullptr && s.opt_def->enum_values_only && s.new_value != nullptr)
+            lines.insert(into_u8(_(s.opt_def->label)) + ": " +
+                         format(_L("%1% was replaced with %2%"), "\"" + s.old_value + "\"", "\"" + s.new_value->serialize() + "\""));
+    notifications->close_notification_of_type(NotificationType::PatternReplaced); // of the project before
+    if (lines.empty())
+        return;
+    std::string text = _u8L("Some values have been replaced. Please check them:");
+    for (const std::string &line : lines)
+        text += "\n" + line;
+    notifications->push_notification(NotificationType::PatternReplaced, NotificationManager::NotificationLevel::WarningNotificationLevel, text);
+}
+
+// The minimum layer time pause was replaced by consistent layer time: says so when the project used it (its values were
+// ignored), and drops what it said about the project before.
+static void notify_removed_min_layer_time_pause(NotificationManager *notifications, bool used)
+{
+    if (notifications == nullptr)
+        return;
+    notifications->close_notification_of_type(NotificationType::RemovedSettingIgnored);
+    if (!used)
+        return;
+    notifications->push_notification(NotificationType::RemovedSettingIgnored, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                     _u8L("This project uses \"Minimum layer time (pause)\". That setting was removed and is ignored. "
+                                          "Use \"Consistent layer time\" instead (Process > Speed > Layer time control)."),
+                                     _u8L("Show setting"), [](wxEvtHandler *) {
+                                         wxGetApp().sidebar().jump_to_option("consistent_layer_time", Preset::TYPE_PRINT, L"");
+                                         return true;
+                                     });
+}
+
+#ifdef SLIC3R_TEXTURE_IMPORT
+// Both callers (load_files and reload_from_disk) open the dialog only through here.
+// Returns false only when the user cancelled the import; result.skipped / fallback_to_geometry_only
+// mean "keep the geometry, unpainted".
+bool Plater::priv::run_textured_mesh_import_dialog(Slic3r::Model& loaded_model, TextureImportResult& result,
+                                                   std::function<bool()> cancel_callback,
+                                                   std::function<bool(int)> progress_callback)
+{
+    if (!loaded_model.texture_mesh || !has_importable_texture(*loaded_model.texture_mesh)) return false;
+
+    if (loaded_model.objects.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: skipping dialog because the loaded model has no geometry objects";
+        loaded_model.texture_mesh.reset();
+        result.skipped = true;
+        return true;
+    }
+
+    // Nobody is at the PC (phone-started import, MCP or hidden instance): the modal dialog would
+    // block on a window no one can answer. Import the geometry unpainted instead.
+    if (!texture_import_dialog_allowed()) {
+        BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: no interactive user, texture dialog skipped, geometry imported unpainted";
+        RemoteAccess::get().note_attention("texture import skipped (no interactive user): geometry imported unpainted", "auto");
+        loaded_model.texture_mesh.reset();
+        result.skipped = true;
+        return true;
+    }
+
+    const wxString fallback_warning = _L("Texture import failed. The model appears to contain texture data, but the texture import process could not be completed. The model will be imported as geometry only.");
+
+    BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: opening texture import dialog";
+
+    std::vector<TextureFilamentEntry> filament_entries;
+    {
+        auto& preset_bundle = *wxGetApp().preset_bundle;
+        auto& project_config = preset_bundle.project_config;
+        auto* colours_opt = project_config.option<ConfigOptionStrings>("filament_colour");
+        auto* type_opt = project_config.option<ConfigOptionStrings>("filament_type");
+        const size_t total = preset_bundle.filament_presets.size();
+        filament_entries.reserve(total);
+        for (size_t i = 0; i < total; ++i) {
+            TextureFilamentEntry entry;
+            entry.kind = TextureFilamentKind::ExistingPhysical;
+            entry.dialog_index = (int)filament_entries.size();
+            entry.project_config_index = i;
+            entry.color_hex = (colours_opt && i < colours_opt->values.size()) ? colours_opt->values[i] : "#808080";
+            entry.type = (type_opt && i < type_opt->values.size()) ? type_opt->values[i] : "";
+
+            std::string name;
+            if (i < preset_bundle.filament_presets.size()) {
+                auto* preset = preset_bundle.filaments.find_preset(preset_bundle.filament_presets[i]);
+                if (preset) {
+                    name = preset->label(false);
+                    entry.preset_name = preset->name;
+                }
+            }
+            if (name.empty())
+                name = into_u8(wxString::Format(_L("Filament %d"), int(i + 1)));
+            entry.name = name;
+            filament_entries.push_back(std::move(entry));
+        }
+
+        // Edge MixedFilamentManager: iterate mixed_filaments() (not SM legacy_rows).
+        size_t mixed_row_index = 0;
+        for (const Slic3r::MixedFilament& mf : preset_bundle.mixed_filaments.mixed_filaments()) {
+            if (mf.deleted || !mf.enabled)
+                continue;
+            TextureFilamentEntry entry;
+            entry.kind = TextureFilamentKind::ExistingMixed;
+            entry.dialog_index = (int)filament_entries.size();
+            entry.project_config_index = total + mixed_row_index;
+            entry.stable_id = mf.stable_id;
+            entry.color_hex = mf.display_color;
+
+            if (!mf.gradient_component_ids.empty()) {
+                const std::vector<unsigned int> ids = MixedFilamentManager::decode_gradient_component_ids(mf.gradient_component_ids, 0);
+                std::vector<int> weights;
+                {
+                    std::string token;
+                    for (const char c : mf.gradient_component_weights) {
+                        if (c >= '0' && c <= '9') {
+                            token.push_back(c);
+                            continue;
+                        }
+                        if (!token.empty()) {
+                            weights.emplace_back(std::max(0, std::atoi(token.c_str())));
+                            token.clear();
+                        }
+                    }
+                    if (!token.empty())
+                        weights.emplace_back(std::max(0, std::atoi(token.c_str())));
+                    if (weights.size() != ids.size())
+                        weights.assign(ids.size(), int(100 / std::max<size_t>(ids.size(), 1)));
+                }
+                for (size_t k = 0; k < ids.size(); ++k) {
+                    entry.mixed_components.push_back(ids[k]);
+                    entry.mixed_ratios.push_back(k < weights.size() ? weights[k] : 0);
+                }
+            } else if (!mf.manual_pattern.empty()) {
+                std::map<unsigned int, int> counts;
+                int total_tokens = 0;
+                for (const std::string& group : MixedFilamentManager::split_pattern_groups(mf.manual_pattern)) {
+                    for (const std::string& token : MixedFilamentManager::split_pattern_group_to_tokens(group, total)) {
+                        const unsigned int id = MixedFilamentManager::physical_filament_from_token(token, mf, total);
+                        if (id >= 1 && id <= total) {
+                            ++counts[id];
+                            ++total_tokens;
+                        }
+                    }
+                }
+                for (const auto& [id, count] : counts) {
+                    entry.mixed_components.push_back(id);
+                    entry.mixed_ratios.push_back(total_tokens > 0
+                        ? int((count * 100 + total_tokens / 2) / total_tokens) : 0);
+                }
+            } else {
+                entry.mixed_components.push_back(mf.component_a);
+                entry.mixed_components.push_back(mf.component_b);
+                entry.mixed_ratios.push_back(100 - std::clamp(mf.mix_b_percent, 0, 100));
+                entry.mixed_ratios.push_back(std::clamp(mf.mix_b_percent, 0, 100));
+            }
+
+            entry.name = into_u8(wxString::Format(_L("Mixed Filament %d"), int(total + mixed_row_index + 1)));
+            filament_entries.push_back(std::move(entry));
+            ++mixed_row_index;
+        }
+    }
+
+    TextureImportDialog dlg(q, *loaded_model.texture_mesh, filament_entries,
+                            std::move(cancel_callback), std::move(progress_callback));
+    if (dlg.ShowModal() != wxID_OK) {
+        if (dlg.was_skipped()) {
+            BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: user skipped texture matching";
+            result.skipped = true;
+            loaded_model.texture_mesh.reset();
+            return true;
+        }
+        if (dlg.fallback_to_geometry_only()) {
+            BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: texture import failed, falling back to geometry-only import";
+            result.fallback_to_geometry_only = true;
+            result.fallback_warning = fallback_warning;
+            loaded_model.texture_mesh.reset();
+            return true;
+        }
+        BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: user cancelled";
+        loaded_model.texture_mesh.reset();
+        return false;
+    }
+
+    auto painted = dlg.get_painted_mesh();
+    auto final_matches = dlg.get_matches();
+
+    if (painted.face_colors.empty() || final_matches.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: no painting result";
+        result.fallback_to_geometry_only = true;
+        result.fallback_warning = fallback_warning;
+        loaded_model.texture_mesh.reset();
+        return true;
+    }
+
+    result.painted = std::move(painted);
+    result.matches = std::move(final_matches);
+    result.new_filament_colors = dlg.get_new_filament_colors();
+    result.new_filament_preset_names = dlg.get_new_filament_preset_names();
+    result.new_mixed_filaments = dlg.get_new_mixed_filaments();
+    result.filament_entries = dlg.get_filament_entries();
+    result.existing_filament_count = dlg.get_existing_filament_count();
+    result.skipped = dlg.was_skipped();
+    return true;
+}
+
+void Plater::priv::apply_textured_mesh_import_result(Slic3r::Model& loaded_model, const std::vector<size_t>& obj_idxs,
+                                                     const TextureImportResult& result,
+                                                     LoadProgressCallback progress_callback, bool update_scene)
+{
+    auto update_apply_progress = [&progress_callback](int percent, const wxString& message) {
+        return !progress_callback || progress_callback(std::clamp(percent, 0, 100), message);
+    };
+
+    const auto& painted = result.painted;
+    const auto& final_matches = result.matches;
+
+    if (painted.face_colors.empty() || final_matches.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: no painting result";
+        loaded_model.texture_mesh.reset();
+        return;
+    }
+
+    if (!update_apply_progress(0, _L("Applying texture colors...")))
+        return;
+
+    const auto& entries = result.filament_entries;
+    std::vector<int> filament_index_remap(entries.size(), -1);
+
+    for (const auto& entry : entries) {
+        if (entry.dialog_index < 0 || entry.dialog_index >= (int)filament_index_remap.size())
+            continue;
+        if (entry.kind == TextureFilamentKind::ExistingPhysical)
+            filament_index_remap[entry.dialog_index] = (int)entry.project_config_index;
+    }
+
+    PresetBundle* texture_pb = wxGetApp().preset_bundle;
+    for (const auto& entry : entries) {
+        if (entry.kind != TextureFilamentKind::NewPhysical)
+            continue;
+        wxColour new_col(entry.color_hex);
+        // Edge Sidebar::add_custom_filament takes colour only (no preset_name overload yet).
+        if (texture_pb) {
+            const size_t before = texture_pb->filament_presets.size();
+            sidebar->add_custom_filament(new_col);
+            const size_t after = texture_pb->filament_presets.size();
+            if (after > before && entry.dialog_index >= 0 && entry.dialog_index < (int)filament_index_remap.size()) {
+                filament_index_remap[entry.dialog_index] = (int)(after - 1);
+                continue;
+            }
+        }
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: physical filament creation refused for dialog="
+                                   << entry.dialog_index << " color=" << entry.color_hex;
+    }
+
+    size_t new_mixed_count = 0;
+    bool mixed_creation_failed = false;
+    if (texture_pb && !result.new_mixed_filaments.empty()) {
+        auto& mgr = texture_pb->mixed_filaments;
+
+        std::vector<int> physical_id_1based(entries.size(), -1);
+        for (size_t i = 0; i < entries.size(); ++i)
+            if (filament_index_remap[i] >= 0)
+                physical_id_1based[i] = filament_index_remap[i] + 1;
+
+        std::vector<MixedFilamentBatchEntry> batch_entries;
+        std::vector<int> batch_dialog_indices;
+        for (const auto& mixed : result.new_mixed_filaments) {
+            std::vector<unsigned int> comp_ids;
+            std::vector<int> weights;
+            bool component_missing = false;
+            for (size_t k = 0; k < mixed.component_dialog_indices.size(); ++k) {
+                const int di = mixed.component_dialog_indices[k];
+                const int w = k < mixed.ratios.size() ? mixed.ratios[k] : 0;
+                if (w <= 0)
+                    continue;
+                if (di < 0 || di >= (int)physical_id_1based.size() || physical_id_1based[di] < 1) {
+                    component_missing = true;
+                    break;
+                }
+                comp_ids.push_back(static_cast<unsigned int>(physical_id_1based[di]));
+                weights.push_back(w);
+            }
+            if (component_missing || comp_ids.size() < 2) {
+                mixed_creation_failed = true;
+                continue;
+            }
+
+            MixedFilamentBatchEntry batch_entry;
+            batch_entry.component_a = comp_ids[0];
+            batch_entry.component_b = comp_ids[1];
+            const int total = std::accumulate(weights.begin(), weights.end(), 0);
+            batch_entry.mix_b_percent = comp_ids.size() == 2 && total > 0
+                                            ? (weights[1] * 100 + total / 2) / total : 50;
+            batch_entry.display_color = mixed.color_hex;
+            if (comp_ids.size() > 2) {
+                batch_entry.gradient_component_ids = MixedFilamentManager::encode_gradient_component_ids(comp_ids);
+                std::ostringstream weight_stream;
+                for (size_t k = 0; k < weights.size(); ++k) {
+                    if (k > 0)
+                        weight_stream << '/';
+                    weight_stream << weights[k];
+                }
+                batch_entry.gradient_component_weights = weight_stream.str();
+                batch_entry.distribution_mode = static_cast<int>(Slic3r::MixedFilament::LayerCycle);
+            }
+            batch_entries.push_back(std::move(batch_entry));
+            batch_dialog_indices.push_back(mixed.dialog_index);
+        }
+
+        std::vector<unsigned int> assigned_ids;
+        if (!batch_entries.empty()) {
+            if (auto* co = texture_pb->project_config.option<ConfigOptionStrings>("filament_colour"))
+                mgr.add_batch_custom_filaments(batch_entries, co->values, &assigned_ids);
+            if (auto* opt = texture_pb->project_config.option<ConfigOptionString>("mixed_filament_definitions"))
+                opt->value = mgr.serialize_custom_entries();
+        }
+        for (size_t i = 0; i < assigned_ids.size() && i < batch_dialog_indices.size(); ++i) {
+            const int di = batch_dialog_indices[i];
+            if (assigned_ids[i] == 0)
+                mixed_creation_failed = true;
+            if (di >= 0 && di < (int)filament_index_remap.size())
+                filament_index_remap[di] = assigned_ids[i] > 0 ? static_cast<int>(assigned_ids[i]) - 1 : -1;
+        }
+        new_mixed_count = assigned_ids.size();
+    }
+
+    // Resolve ExistingMixed by stable_id (Edge has no filament_id_from_stable_id).
+    if (texture_pb) {
+        auto& mgr = texture_pb->mixed_filaments;
+        const size_t final_physical = texture_pb->filament_presets.size();
+        for (const auto& entry : entries) {
+            if (entry.kind != TextureFilamentKind::ExistingMixed || entry.stable_id == 0)
+                continue;
+            if (entry.dialog_index < 0 || entry.dialog_index >= (int)filament_index_remap.size())
+                continue;
+            int remapped = -1;
+            const auto& mixed = mgr.mixed_filaments();
+            for (size_t mi = 0; mi < mixed.size(); ++mi) {
+                if (mixed[mi].deleted || !mixed[mi].enabled)
+                    continue;
+                if (mixed[mi].stable_id != entry.stable_id)
+                    continue;
+                remapped = (int)mgr.filament_id_from_mixed_index(mi, final_physical) - 1;
+                break;
+            }
+            filament_index_remap[entry.dialog_index] = remapped;
+        }
+    }
+
+    if (new_mixed_count > 0 && q) {
+        q->post_slice_state_change_update();
+        q->on_filaments_change(sidebar->combos_filament().size());
+        sidebar->update_color_mix_panel();
+    }
+
+    if (mixed_creation_failed) {
+        MessageDialog dlg(q,
+            wxString::Format(_L("Some mixed filaments could not be created (a project can hold up to %d filaments, physical and mixed together). The affected rows keep their original mapping."),
+                             int(MAXIMUM_FILAMENT_NUMBER)),
+            _L("Texture Import Warning"), wxOK | wxICON_WARNING);
+        dlg.ShowModal();
+    }
+
+    std::vector<Slic3r::FilamentMatch> remapped_matches = final_matches;
+    for (auto& m : remapped_matches) {
+        if (m.filament_index < 0)
+            continue;
+        if (m.filament_index < (int)filament_index_remap.size() && filament_index_remap[m.filament_index] >= 0)
+            m.filament_index = filament_index_remap[m.filament_index];
+        else
+            m.filament_index = -1;
+    }
+
+    int min_used_filament_1based = -1;
+    {
+        std::map<std::array<std::size_t, 3>, int> color_to_filament;
+        for (const auto& m : remapped_matches) {
+            if (m.cluster_index >= 0 && m.cluster_index < (int)painted.cluster_colors.size() && m.filament_index >= 0)
+                color_to_filament[painted.cluster_colors[m.cluster_index]] = m.filament_index + 1;
+        }
+        for (const auto& face_color : painted.face_colors) {
+            auto it = color_to_filament.find(face_color);
+            if (it == color_to_filament.end())
+                continue;
+            if (min_used_filament_1based < 0 || it->second < min_used_filament_1based)
+                min_used_filament_1based = it->second;
+        }
+    }
+
+    if (!update_apply_progress(25, _L("Applying texture colors...")))
+        return;
+
+    for (size_t obj_order = 0; obj_order < obj_idxs.size(); ++obj_order) {
+        size_t idx = obj_idxs[obj_order];
+        if (idx >= loaded_model.objects.size()) continue;
+        ModelObject* obj = loaded_model.objects[idx];
+        if (!obj) continue;
+
+        ModelVolume* target = nullptr;
+        int part_count = 0;
+        for (ModelVolume* vol : obj->volumes) {
+            if (vol && vol->is_model_part()) {
+                ++part_count;
+                if (!target) target = vol;
+            }
+        }
+        if (!target) continue;
+        if (part_count > 1) {
+            BOOST_LOG_TRIVIAL(warning)
+                << "handle_textured_mesh_import: object has " << part_count
+                << " model parts; painting only applied to the first part.";
+        }
+        if (Slic3r::apply_painted_mesh_to_volume(painted, remapped_matches, *target)
+            && min_used_filament_1based > 0) {
+            target->config.set("extruder", min_used_filament_1based);
+            obj->config.set("extruder", min_used_filament_1based);
+            if (update_scene) {
+                if (auto* obj_list = wxGetApp().obj_list()) {
+                    obj_list->update_objects_list_filament_column(std::max<size_t>(
+                        wxGetApp().filaments_cnt(), (size_t)min_used_filament_1based));
+                    obj_list->update_info_items(idx);
+                }
+            }
+        }
+        obj->ensure_on_bed();
+        const int object_percent = 25 + (int)(60 * (obj_order + 1) / std::max<size_t>(obj_idxs.size(), 1));
+        if (!update_apply_progress(object_percent, _L("Applying texture colors...")))
+            return;
+    }
+
+    loaded_model.texture_mesh.reset();
+    if (update_scene) {
+        if (!update_apply_progress(90, _L("Updating 3D view...")))
+            return;
+        update();
+    }
+    update_apply_progress(100, _L("Texture colors applied."));
+}
+#endif // SLIC3R_TEXTURE_IMPORT
 
 // BBS: backup & restore
 std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
@@ -15236,6 +15962,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // became EdgeSlicer mixed rows (P1, bbs_3mf.cpp) and whether its mixed color sublayer key is on.
                     if (from_bambu_studio && load_config)
                         notify_bambu_mixed_import(notification_manager.get(), config_loaded, config_substitutions.substitutions);
+                    if (load_config || config_substitutions.had_min_layer_time_pause)
+                        notify_removed_min_layer_time_pause(notification_manager.get(), config_substitutions.had_min_layer_time_pause);
+                    static const ConfigSubstitutions none_replaced;
+                    const bool lists_replaced_values = load_config && !config_loaded.empty() && !is_bambu_studio_project;
+                    if (load_config || !config_substitutions.empty())
+                        notify_replaced_patterns(notification_manager.get(), lists_replaced_values ? none_replaced : config_substitutions.substitutions);
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
                                                    project_presets.size() % (en_3mf_file_type == En3mfType::From_BBS) % file_version.to_string();
@@ -15621,7 +16353,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format("%1%: %2%")%it->first %it->second;
                             //
                             NotificationManager *notify_manager = q->get_notification_manager();
-                            std::string error_message = L("Invalid values found in the 3mf:");
+                            std::string error_message = _u8L("Invalid values found in the 3mf:");
                             error_message += "\n";
                             bool any_entry = false;
                             for (std::map<std::string, std::string>::iterator it=validity.begin(); it!=validity.end(); ++it) {
@@ -15646,7 +16378,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             }
                             if (any_entry && wxGetApp().app_config->get("skip_settings_mapping_warnings") != "true") {
                                 error_message += "\n";
-                                error_message += L("Please correct them in the param tabs");
+                                error_message += _u8L("Please correct them in the param tabs");
                                 notify_manager->bbl_show_3mf_warn_notification(error_message);
                             }
                         }
@@ -15755,7 +16487,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 if (is_bbl_preset) {
                                     AppConfig* app_config = wxGetApp().app_config;
                                     if (app_config)
-                                        app_config->set("curr_bed_type", std::to_string(int(bed_type)));
+                                        PlateBedTypes::remember_bed_type(*app_config, preset_bundle->printers.get_selected_preset_name(), bed_type);
                                 }
                                 q->on_bed_type_change(bed_type);
                             }
@@ -16055,7 +16787,17 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             return empty_result;
         }
 
-        if (load_model) {
+        // Model-load prompts (orientation, unit conversion, multipart detection). For a single-file
+        // textured import (Texture-to-Multicolor, Snapmaker defer_load_prompts) they run after the
+        // texture dialog instead (see the one_by_one branch): the painted mesh replaces the volume
+        // in the file's original units there, and converting afterwards keeps both in one frame.
+        // Every other path runs them here, unchanged.
+#ifdef SLIC3R_TEXTURE_IMPORT
+        const bool defer_load_prompts = load_model && one_by_one && model.texture_mesh && has_importable_texture(*model.texture_mesh);
+#else
+        const bool defer_load_prompts = false;
+#endif
+        auto run_model_load_prompts = [&]() {
             // The model should now be initialized
             auto convert_from_imperial_units = [](Model &model, bool only_small_volumes) { model.convert_from_imperial_units(only_small_volumes); };
 
@@ -16135,7 +16877,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     model.convert_multipart_object(filaments_cnt);
                 }
             }
-        }
+        };
+        if (load_model && !defer_load_prompts)
+            run_model_load_prompts();
         // else if ((wxGetApp().get_mode() == comSimple) && (type_3mf || type_any_amf) && model_has_advanced_features(model)) {
         //    MessageDialog msg_dlg(q, _L("This file cannot be loaded in a simple mode. Do you want to switch to an advanced mode?")+"\n",
         //        _L("Detected advanced data"), wxICON_WARNING | wxYES | wxNO);
@@ -16214,6 +16958,41 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 q->model().load_from(model);
                 load_auxiliary_files();
             }
+#ifdef SLIC3R_TEXTURE_IMPORT
+            // Texture-to-Multicolor: FBX (Assimp) sets model.texture_mesh. Run the import dialog
+            // before objects are handed to the plater. glTF/OBJ keep ObjColorDialog above.
+            if (model.texture_mesh && has_importable_texture(*model.texture_mesh)) {
+                TextureImportResult texture_import_result;
+                auto cancel_cb = [&dlg]() { return dlg.WasCancelled(); };
+                auto progress_cb = [&dlg, &progress_percent](int percent) {
+                    progress_percent = std::clamp(percent, 0, 100);
+                    return dlg.Update(progress_percent, _L("Matching textures to filaments"));
+                };
+                if (!run_textured_mesh_import_dialog(model, texture_import_result, cancel_cb, progress_cb)) {
+                    q->skip_thumbnail_invalid = false;
+                    return empty_result;
+                }
+                if (texture_import_result.fallback_to_geometry_only && !texture_import_result.fallback_warning.empty()) {
+                    MessageDialog(q, texture_import_result.fallback_warning,
+                                  _L("Texture Import Warning"),
+                                  wxOK | wxICON_WARNING).ShowModal();
+                }
+                if (!texture_import_result.painted.face_colors.empty()) {
+                    std::vector<size_t> texture_object_idxs(model.objects.size());
+                    std::iota(texture_object_idxs.begin(), texture_object_idxs.end(), 0);
+                    auto apply_progress_cb = [&dlg](int percent, const wxString& msg) {
+                        dlg.Update(std::clamp(percent, 0, 100), msg);
+                        return true;
+                    };
+                    apply_textured_mesh_import_result(model, texture_object_idxs, texture_import_result,
+                                                      apply_progress_cb, false);
+                }
+            }
+#endif // SLIC3R_TEXTURE_IMPORT
+            if (defer_load_prompts)
+                // Same prompts as the non-textured path, but after the texture dialog so the
+                // painted mesh and the unit conversion never meet in different unit frames.
+                run_model_load_prompts();
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", before load_model_objects, count %1%")%model.objects.size();
             auto loaded_idxs = load_model_objects(model.objects, is_project_file);
             obj_idxs.insert(obj_idxs.end(), loaded_idxs.begin(), loaded_idxs.end());
@@ -16959,6 +17738,7 @@ void Plater::priv::delete_all_objects_from_model()
 void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
 {
     ++project_revision;
+    ++content_revision;
     // As in Orca: the snapshot and load_current_presets() below can flip the aggregate dirty state
     // back and forth before it settles; coalesce those into one ProjectDirtyChanged.
     EDGE_LIFECYCLE_ONLY(ProjectDirtyStateManager::NotificationSuppressor dirty_notify_suppressor(dirty_state);)
@@ -16985,6 +17765,8 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     // The nozzle-HRC toast manages its own lifecycle (its type is not part of
     // the slicing warning sweep) and must not outlive the project it described.
     notification_manager->close_notification_of_type(NotificationType::NozzleHrcWarning);
+    // Nor must the validation error, whose "Jump to" names an object of that project.
+    sync_validation_error_notification({});
 
     set_project_filename("");
     m_opened_from_zip = false;
@@ -17073,8 +17855,13 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
         if (!sidebar_layout.is_collapsed && !sidebar.IsShown()) {
             sidebar.Show();
         }
+        // Saved with a caption, as earlier versions know it.
+        sidebar.CaptionVisible(true).Gripper(false).GripperTop(false);
         auto layout = m_aui_mgr.SavePerspective();
+        apply_sidebar_grip();
         wxGetApp().app_config->set("window_layout", layout.utf8_string());
+        if (!TextSize::is_default() || wxGetApp().app_config->has(TextSize::LAYOUT_KEY))
+            wxGetApp().app_config->set(TextSize::LAYOUT_KEY, std::to_string(TextSize::percent()));
     }
 }
 
@@ -17362,14 +18149,14 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
             if (!opt.empty()) {
                 if (iter != objects.end())
 				    wxGetApp().params_panel()->switch_to_object();
-                wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
+                jump_to_setting(opt);
 		    }
 		    return false;
 	    } : std::function<bool(wxEvtHandler *)>();
         auto hypertext = (mo || mi || !warning.opt_key.empty()) ? _u8L("Jump to") : "";
         if (mo) hypertext += std::string(" [") + mo->name + "]";
         if (mi) hypertext += std::string(" [") + mi->get_object()->name + "]";
-        if (!warning.opt_key.empty()) hypertext += std::string(" (") + warning.opt_key + ")";
+        if (!warning.opt_key.empty()) hypertext += jump_to_setting_name(warning.opt_key);
 
         // BBS disable support enforcer
         //if (text == "_SUPPORTS_OFF") {
@@ -17392,7 +18179,7 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
         notification_manager->push_notification(
             NotificationType::ValidateWarning,
             NotificationManager::NotificationLevel::WarningNotificationLevel,
-            _u8L("WARNING:") + "\n" + text, hypertext, action_fn
+            _u8L("WARNING:") + "\n" + text, hypertext, action_fn, 0, problem_target(warning)
         );
     }
 }
@@ -17404,6 +18191,20 @@ void Plater::priv::process_validation_warnings(const std::vector<StringObjectExc
     for (const StringObjectException &warning : warnings)
         if (!warning.string.empty())
             process_validation_warning(warning);
+}
+
+// Shows the error Print::validate() ended with (without a text: none) in place of the one it ended with before. As the
+// app's own checks (filament temperatures, flow ratio, cold plate) it closes only its own message, by the text it was
+// raised with. Call it before their sync_*_notification(), which raise theirs again should the texts be the same.
+void Plater::priv::sync_validation_error_notification(const StringObjectException &error)
+{
+    if (!last_validation_error.empty() && last_validation_error != error.string)
+        notification_manager->close_validate_error_notification(last_validation_error);
+    last_validation_error = error.string;
+    if (const PartPlate *plate = partplate_list.get_curr_plate(); plate != nullptr)
+        last_validation_plate = plate->plate_key();
+    if (!error.string.empty())
+        notification_manager->push_validate_error_notification(error);
 }
 
 void Plater::priv::notify_filament_compatibility_after_apply()
@@ -17463,8 +18264,10 @@ void Plater::priv::notify_filament_compatibility_after_apply()
             NotificationType::FilamentIncompatibleMixed,
             NotificationManager::NotificationLevel::ErrorNotificationLevel,
             into_u8(_L("Mixed filaments contain incompatible material types. Please correct the mixed filaments settings before slicing.")));
+        note_plate_check("mixed_filaments", true, into_u8(_L("Mixed filaments contain incompatible material types. Please correct the mixed filaments settings before slicing.")));
     } else {
         notification_manager->close_notification_of_type(NotificationType::FilamentIncompatibleMixed);
+        note_plate_check("mixed_filaments", true, {});
     }
 
 }
@@ -17551,6 +18354,95 @@ bool Plater::priv::can_current_plate_be_sliced() const
 }
 
 
+// The project's full config for a Print::apply() that is validated afterwards, with the plate's prime tower put where it
+// fits first. A filament change added in the preview (or by a command) gives the plate a tower without a scene reload, and
+// the reload was the only place that corrected its position: the first slice failed with "Prime Tower is partially outside
+// the printable area", the reload after it moved the tower, and the second slice worked.
+DynamicPrintConfig Plater::priv::full_config_with_fitted_tower(PartPlate *plate, unsigned int &return_state)
+{
+    PresetBundle      *bundle = wxGetApp().preset_bundle;
+    DynamicPrintConfig config = bundle->full_config();
+    if (plate != nullptr && partplate_list.settle_wipe_tower(plate->get_index(), config)) {
+        return_state |= UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE;
+        config = bundle->full_config(); // with the new position
+    }
+    return config;
+}
+
+Print::ApplyStatus Plater::priv::apply_selected_plate(PartPlate *plate)
+{
+    unsigned int             state  = 0;
+    const DynamicPrintConfig config = full_config_with_fitted_tower(plate, state);
+    // Selecting a plate can come from the canvas' own mouse handling: draw the moved tower afterwards.
+    if (state & UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE)
+        q->CallAfter([this]() {
+            if (q->is_active_project() && !q->is_shutting_down())
+                view3D->reload_scene(false);
+        });
+    return background_process.apply(this->model, config);
+}
+
+bool Plater::priv::sliced_plate_outdated(PartPlate *plate, Print::ApplyStatus applied) const
+{
+    const Print *print     = printer_technology == ptFFF ? plate->fff_print() : nullptr;
+    const bool   gcode_done = print == nullptr || print->finished();
+    return SlicedPlate::outdated_after_apply(plate->is_slice_result_valid(), (applied & PrintBase::APPLY_STATUS_INVALIDATED) != 0, gcode_done,
+                                             q->only_gcode_mode() || q->using_exported_file());
+}
+
+void Plater::priv::mark_plate_outdated(PartPlate *plate)
+{
+    const bool group_dirty = partplate_list.is_filament_group_dirty();
+    plate->update_slice_result_valid_state(false);
+    // Slice all asked about the filament grouping before its first plate, for all of them.
+    if (m_slice_all)
+        partplate_list.set_filament_group_dirty(group_dirty);
+}
+
+bool Plater::priv::recheck_sliced_plate(int plate_index)
+{
+    PartPlate *plate = partplate_list.get_plate(plate_index);
+    if (plate == nullptr || !plate->is_slice_result_valid())
+        return false;
+    auto point_at_current_plate = [this]() {
+        partplate_list.update_slice_context_to_current_plate(background_process);
+        update_print_volume_state();
+    };
+    const bool         shown   = plate_index == partplate_list.get_curr_plate_index();
+    Print::ApplyStatus applied = Print::APPLY_STATUS_UNCHANGED;
+    if (shown) {
+        point_at_current_plate();
+        applied = apply_selected_plate(plate);
+        notify_filament_compatibility_after_apply();
+    } else {
+        ScopeGuard back(point_at_current_plate); // after the plate shown is the current one again
+        PartPlateList::CurrentPlateSwitch only_for_this(partplate_list, plate_index);
+        point_at_current_plate();
+        applied = apply_selected_plate(plate);
+    }
+    if (!sliced_plate_outdated(plate, applied))
+        return false;
+    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": plate " << plate_index + 1 << " changed since it was sliced";
+    mark_plate_outdated(plate);
+    if (shown && preview != nullptr) {
+        reset_gcode_toolpaths();
+        preview->reload_print();
+    }
+    main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, can_current_plate_be_sliced());
+    return true;
+}
+
+std::vector<int> Plater::priv::plates_to_send(int plate_index)
+{
+    if (plate_index != PLATE_ALL_IDX)
+        return {plate_index == PLATE_CURRENT_IDX ? partplate_list.get_curr_plate_index() : plate_index};
+    std::vector<int> plates;
+    for (int i = 0; i < partplate_list.get_plate_count(); ++i)
+        if (PartPlate *plate = partplate_list.get_plate(i); !plate->empty() && !plate->is_all_instances_unprintable())
+            plates.push_back(i);
+    return plates;
+}
+
 // Update background processing thread from the current config and Model.
 // Returns a bitmask of UpdateBackgroundProcessReturnState.
 unsigned int Plater::priv::update_background_process(bool force_validation, bool postpone_error_messages, bool switch_print)
@@ -17586,7 +18478,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         this->partplate_list.update_slice_context_to_current_plate(background_process);
         this->preview->update_gcode_result(partplate_list.get_current_slice_result());
     }
-    Print::ApplyStatus invalidated = background_process.apply(this->model, wxGetApp().preset_bundle->full_config());
+    // Not always the plate shown: with switch_print off this is the plate being sliced.
+    Print::ApplyStatus invalidated = background_process.apply(this->model, full_config_with_fitted_tower(background_process.get_current_plate(), return_state));
     notify_filament_compatibility_after_apply();
 
     // Per-object prime towers (PR 5): re-plan the current plate's towers for the 3D view while nothing slices (the plan
@@ -17633,7 +18526,12 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         }
     }
 
-    if ((invalidated != Print::APPLY_STATUS_UNCHANGED || force_validation) && ! background_process.empty()) {
+    // Undo and redo can make another plate current whose own Print is as it was: the message shown is not about it.
+    const PartPlate *validated_plate = partplate_list.get_curr_plate();
+    const bool       other_plate     = validated_plate != nullptr && validated_plate == background_process.get_current_plate() &&
+                                       validated_plate->plate_key() != last_validation_plate;
+
+    if ((invalidated != Print::APPLY_STATUS_UNCHANGED || force_validation || other_plate) && ! background_process.empty()) {
         // The delayed error message is no more valid.
         delayed_error_message.clear();
         // The state of the Print changed, and it is non-zero. Let's validate it and give the user feedback on errors.
@@ -17647,7 +18545,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         // update string by type
         q->post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%")%err.string%warnings.size();
-        last_validation_error = err.string;
+        sync_validation_error_notification(err);
+        note_validation(err, warnings);
 
         if (err.string.empty()) {
             // Pass the warnings from validation and either show notifications,
@@ -17663,13 +18562,10 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
             if (filament_ok && cold_ok) {
                 this->partplate_list.get_curr_plate()->update_apply_result_invalid(false);
                 notification_manager->set_all_slicing_errors_gray(true);
-                notification_manager->close_notification_of_type(NotificationType::ValidateError);
             }
             else {
                 return_state |= UPDATE_BACKGROUND_PROCESS_INVALID;
             }
-            // flow_ratio_zero sync MUST run after the blanket close_notification_of_type
-            // (ValidateError) above - otherwise our banner gets closed immediately.
             // Its return value gates UPDATE_BACKGROUND_PROCESS_INVALID so that
             // restart_background_process() refuses to start the slice when the
             // plate is blocked (Preview-tab switch / reslice path).
@@ -17688,8 +18584,6 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         else {
             this->partplate_list.get_curr_plate()->update_apply_result_invalid(true);
             // The print is not valid.
-            // Show error as notification.
-            notification_manager->push_validate_error_notification(err);
             //also update the warnings
             process_validation_warnings(warnings);
             q->sync_filament_temp_mixing_notification();
@@ -17714,8 +18608,15 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
 
     //actualizate warnings
     if (invalidated != Print::APPLY_STATUS_UNCHANGED || background_process.empty()) {
+        PartPlate* checked_plate = partplate_list.get_curr_plate();
+        if (checked_plate != nullptr)
+            checked_plate->problems().clear_slice_error(); // the error was about the state before this change
         if (background_process.empty()) {
+            // Nothing is validated on an empty plate, so nothing below would take the last error away.
+            sync_validation_error_notification({});
             process_validation_warning({});
+            if (checked_plate != nullptr)
+                checked_plate->problems().clear(content_revision);
             q->sync_filament_temp_mixing_notification();
             q->sync_flow_ratio_zero_notification();
             q->sync_cold_plate_notification();
@@ -17747,8 +18648,10 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         this->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, false);
 
         process_completed_with_error = partplate_list.get_curr_plate_index();
-        if (in_slice_request)
-            note_run_rejected(delayed_error_message.empty() ? last_validation_error : delayed_error_message);
+        if (in_slice_request) {
+            const Ops::PlateProblem blocker = plate_blocker(partplate_list.get_curr_plate_index());
+            note_run_rejected(blocker.text, blocker.target);
+        }
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: set to process_completed_with_error, return_state=%2%")%__LINE__%return_state;
     }
     else
@@ -18223,6 +19126,71 @@ void Plater::ultra_auto_assemble()
     notify(NotificationManager::NotificationLevel::RegularNotificationLevel, msg);
 }
 
+// What the grouping matches filaments to: the spools loaded in the selected printer, per nozzle, and its AMS slots. Empty
+// when no multi-nozzle printer that fits the profile is selected, or it has no spools.
+struct GroupingSpools
+{
+    std::vector<std::vector<DynamicPrintConfig>> filaments;
+    std::vector<std::string>                     ams_count;
+};
+static GroupingSpools grouping_spools(DynamicPrintConfig full_config, size_t profile_nozzles)
+{
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+    if (!obj || !obj->is_multi_extruders())
+        return {};
+    int ec = 0;
+    if (!full_config.support_different_extruders(ec))
+        return {};
+    // The edited printer preset first: a Print only carries the map after its first apply, and a default [0] there would
+    // silently turn the conversion off.
+    std::vector<int> physical_extruder_map;
+    if (const auto* pem = full_config.option<ConfigOptionInts>("physical_extruder_map"))
+        physical_extruder_map = pem->values;
+    if (auto* pem = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("physical_extruder_map"))
+        physical_extruder_map = pem->values;
+    GroupingSpools spools;
+    spools.filaments = ultra_build_extruder_filament_info_from_ams(obj, physical_extruder_map, &spools.ams_count);
+    // "A live AMS" means an AMS with filaments in it: a machine whose AMS list is present but
+    // empty (fresh LAN connection, no spool data yet) produced one empty list per nozzle,
+    // which passed the size check and sent match mode an empty machine list - a hard
+    // "Empty ams filament in For-Match mode" slice error on the H2C (2026-09-06).
+    size_t loaded = 0;
+    for (const auto& v : spools.filaments)
+        loaded += v.size();
+    if (spools.filaments.empty())
+        return {};
+    if (spools.filaments.size() != profile_nozzles || loaded == 0) {
+        BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice SKIPPED: device nozzles=" << spools.filaments.size()
+                                   << " != profile nozzles=" << profile_nozzles << " (wrong device type for this profile)";
+        return {};
+    }
+    std::string acs;
+    for (const auto& s : spools.ams_count)
+        acs += "[" + s + "]";
+    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice (config-bypass): match mode, " << spools.filaments.size()
+                               << " nozzles, " << loaded << " loaded filaments, ams_count=" << acs;
+    return spools;
+}
+
+void Plater::set_grouping_spools(Print &print, const DynamicPrintConfig &full_config)
+{
+    DynamicPrintConfig sized = full_config;
+    apply_nozzle_diameter_override(sized);
+    const auto  *diameters = sized.option<ConfigOptionFloats>("nozzle_diameter");
+    const size_t nozzles   = diameters != nullptr ? diameters->values.size() : 0;
+    if (!print.is_BBL_printer() || !automatic_map_before_cut(sized, nozzles))
+        return;
+    GroupingSpools spools = grouping_spools(std::move(sized), nozzles);
+    const bool     match  = !spools.filaments.empty();
+    if (print.get_ultra_ams_count() != spools.ams_count)
+        print.set_ultra_ams_count(match ? spools.ams_count : std::vector<std::string>());
+    if (print.get_ultra_force_match_mode() != match)
+        print.set_ultra_force_match_mode(match);
+    if (match)
+        print.set_extruder_filament_info(spools.filaments);
+}
+
 // Restart background processing thread based on a bitmask of UpdateBackgroundProcessReturnState.
 bool Plater::priv::restart_background_process(unsigned int state)
 {
@@ -18237,33 +19205,18 @@ bool Plater::priv::restart_background_process(unsigned int state)
     // matching multi-nozzle printer is selected, carry the live AMS filaments + slot budget + a force-match
     // flag on the Print; the grouping reads them. Any other case clears the flag so a re-slice reverts to
     // flush. The gcode filament_map write (Phase 6, proven safe) still happens.
+    // Not for a plate whose map apply() decided: it was decided with the spools of that moment (set_grouping_spools()).
     if (this->printer_technology == ptFFF && !this->background_process.empty()) {
-        if (Slic3r::Print* print = this->background_process.fff_print()) {
+        if (Slic3r::Print* print = this->background_process.fff_print(); print != nullptr && !print->filament_map_decided()) {
             print->set_ultra_force_match_mode(false);
             print->set_ultra_ams_count({});
-            DeviceManager* dev = wxGetApp().getDeviceManager();
-            MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
-            if (obj && obj->is_multi_extruders() && print->is_BBL_printer()) {
-                int ec = 0;
-                bool dual_nozzle_profile = const_cast<DynamicPrintConfig&>(print->full_print_config()).support_different_extruders(ec);
-                std::vector<std::string> ams_count;
-                // The edited printer preset, not print->config(): the Print only carries the map after
-                // its first apply, and a default [0] there would silently turn the conversion off.
-                std::vector<int> physical_extruder_map = print->config().physical_extruder_map.values;
-                if (auto* pem = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("physical_extruder_map"))
-                    physical_extruder_map = pem->values;
-                auto infos = ultra_build_extruder_filament_info_from_ams(obj, physical_extruder_map, &ams_count);
-                const size_t profile_nozzles = print->config().nozzle_diameter.values.size();
-                // "A live AMS" means an AMS with filaments in it: a machine whose AMS list is present but
-                // empty (fresh LAN connection, no spool data yet) produced one empty list per nozzle,
-                // which passed the size check and sent match mode an empty machine list - a hard
-                // "Empty ams filament in For-Match mode" slice error on the H2C (2026-09-06).
-                size_t loaded = 0; for (auto& v : infos) loaded += v.size();
-                if (dual_nozzle_profile && !infos.empty() && infos.size() == profile_nozzles && loaded > 0) {
+            if (print->is_BBL_printer()) {
+                const GroupingSpools spools = grouping_spools(print->full_print_config(), print->config().nozzle_diameter.values.size());
+                if (!spools.filaments.empty()) {
                     // Upstream Orca #17195: a changed inventory takes back the grouping steps, so a plate sliced
                     // before the spools changed is grouped again. Installed here, after apply(), where this fork
                     // reads the live AMS; an unchanged inventory or a first one leaves the slice alone.
-                    print->set_extruder_filament_info(infos);
+                    print->set_extruder_filament_info(spools.filaments);
                     if (print->install_pending_extruder_filament_info()) {
                         this->background_process.get_current_plate()->update_slice_result_valid_state(false);
                         if (preview != nullptr) {
@@ -18271,19 +19224,21 @@ bool Plater::priv::restart_background_process(unsigned int state)
                             preview->reload_print();
                         }
                     }
-                    print->set_ultra_ams_count(ams_count);
+                    print->set_ultra_ams_count(spools.ams_count);
                     print->set_ultra_force_match_mode(true);
-                    int total = 0; for (auto& v : infos) total += (int)v.size();
-                    std::string acs; for (auto& s : ams_count) acs += "[" + s + "]";
-                    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice (config-bypass): match mode, " << infos.size()
-                                               << " nozzles, " << total << " loaded filaments, ams_count=" << acs;
-                } else if (dual_nozzle_profile && !infos.empty()) {
-                    BOOST_LOG_TRIVIAL(warning) << "[Ultra P10] AMS-aware slice SKIPPED: device nozzles=" << infos.size()
-                                               << " != profile nozzles=" << profile_nozzles << " (wrong device type for this profile)";
                 }
             }
         }
     }
+
+    // Slicing or exporting a plate whose G-code file was deleted makes the G-code again.
+    if ((state & (UPDATE_BACKGROUND_PROCESS_FORCE_RESTART | UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT)) != 0 &&
+        (state & UPDATE_BACKGROUND_PROCESS_INVALID) == 0 && !this->background_process.running())
+        if (PartPlate *cur_plate = this->background_process.get_current_plate(); cur_plate != nullptr && cur_plate->drop_slice_without_gcode_file())
+            if (preview != nullptr) {
+                reset_gcode_toolpaths();
+                preview->reload_print();
+            }
 
     if ( ! this->background_process.empty() &&
          (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID) == 0 &&
@@ -18303,6 +19258,13 @@ bool Plater::priv::restart_background_process(unsigned int state)
             if (!DualNozzle::allow_slice_start(q, this->background_process.get_current_plate(), explicit_request)) {
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: held back by the filament arrangement gate, state=%2%")%__LINE__%state;
                 note_request_refused("The slice was held back: the filament arrangement of this plate was not confirmed");
+                // An export or upload that needed this slice ends here. Left scheduled, it would run with a later slice.
+                if ((state & UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT) != 0 && !this->background_process.running()) {
+                    this->background_process.reset_export();
+                    notification_manager->stop_delayed_notifications_of_type(NotificationType::ExportOngoing);
+                    notification_manager->close_notification_of_type(NotificationType::ExportOngoing);
+                    exporting_status = ExportingStatus::NOT_EXPORTING;
+                }
                 return false;
             }
             if (DualNozzle::preset_is_dual_nozzle_bambu())
@@ -18516,6 +19478,8 @@ bool Plater::priv::replace_volume_with_stl(int object_idx, int volume_idx, const
     new_volume->seam_facets.assign(old_volume->seam_facets);
     new_volume->mmu_segmentation_facets.assign(old_volume->mmu_segmentation_facets);
     new_volume->fuzzy_skin_facets.assign(old_volume->fuzzy_skin_facets);
+    new_volume->inset_facets.assign(old_volume->inset_facets);
+    new_volume->open_top_facets.assign(old_volume->open_top_facets);
     std::swap(old_model_object->volumes[volume_idx], old_model_object->volumes.back());
     old_model_object->delete_volume(old_model_object->volumes.size() - 1);
     if (!sinking)
@@ -18841,6 +19805,28 @@ void Plater::priv::reload_from_disk()
                 new_model = Model::read_from_file(path, nullptr, nullptr, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel, &plate_data, &project_presets, nullptr, nullptr, nullptr, nullptr, nullptr, 0, obj_color_fun);
             }
 
+
+#ifdef SLIC3R_TEXTURE_IMPORT
+            // Texture-to-Multicolor on reload: the same dialog (and the same headless rule, inside
+            // run_textured_mesh_import_dialog) as on import.
+            if (new_model.texture_mesh && has_importable_texture(*new_model.texture_mesh)) {
+                TextureImportResult texture_import_result;
+                if (!run_textured_mesh_import_dialog(new_model, texture_import_result, [] { return false; }, {})) {
+                    return;
+                }
+                if (texture_import_result.fallback_to_geometry_only && !texture_import_result.fallback_warning.empty()) {
+                    MessageDialog(q, texture_import_result.fallback_warning,
+                                  _L("Texture Import Warning"),
+                                  wxOK | wxICON_WARNING).ShowModal();
+                }
+                if (!texture_import_result.painted.face_colors.empty()) {
+                    std::vector<size_t> texture_object_idxs(new_model.objects.size());
+                    std::iota(texture_object_idxs.begin(), texture_object_idxs.end(), 0);
+                    apply_textured_mesh_import_result(new_model, texture_object_idxs, texture_import_result,
+                                                      nullptr, false);
+                }
+            }
+#endif // SLIC3R_TEXTURE_IMPORT
 
             for (ModelObject* model_object : new_model.objects)
             {
@@ -19493,6 +20479,7 @@ void Plater::priv::on_select_bed_type(wxCommandEvent &evt)
     // index (out-of-bounds crash for other, longer combos).
     if (combo != sidebar->get_bed_type_combox())
         return;
+    sidebar->update_printer_title();
     int selection = combo->GetSelection();
     const std::vector<std::string>& combo_values = sidebar->get_bed_type_combo_enum_values();
     std::string bed_type_name = (combo_values.size() > (size_t)selection)
@@ -20116,6 +21103,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     this->background_process.reset_export();
     // This bool stops showing export finished notification even when process_completed_with_error is false
     bool has_error = false;
+    Ops::ProblemTarget error_target; // the objects the error's notification names
     EDGE_LIFECYCLE_ONLY(std::string lifecycle_error_msg;)
     if (evt.error()) {
         auto message = evt.format_error_message();
@@ -20136,6 +21124,8 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
                 const PrintObject *print_object = this->background_process.m_fff_print->get_object(ObjectID(oid));
                 if (print_object) { ptrs.push_back(print_object->model_object()); }
             }
+            for (const ModelObject *object : ptrs)
+                error_target.objects.push_back(object->id().id);
             notification_manager->push_slicing_error_notification(message.first, ptrs);
         }
         if (evt.invalidate_plater())
@@ -20148,6 +21138,9 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
 #endif
             process_completed_with_error = partplate_list.get_curr_plate_index();;
         }
+        if (!evt.export_failed())
+            if (PartPlate *failed_plate = partplate_list.get_curr_plate(); failed_plate != nullptr)
+                failed_plate->problems().set_slice_error({true, message.first, error_target});
         has_error = true;
         is_finished = true;
     }
@@ -20290,7 +21283,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         }
     }
 
-    note_process_completed(evt.cancelled(), evt.success(), evt.error() ? evt.format_error_message().first : std::string());
+    note_process_completed(evt.cancelled(), evt.success(), evt.error() ? evt.format_error_message().first : std::string(), error_target);
     exporting_status = ExportingStatus::NOT_EXPORTING;
 
 
@@ -20555,6 +21548,8 @@ void Plater::priv::on_action_print_plate(SimpleEvent&)
 
     PresetBundle& preset_bundle = *wxGetApp().preset_bundle;
     if (preset_bundle.use_bbl_network()) {
+        if (!q->confirm_sliced_plates_current(PLATE_CURRENT_IDX))
+            return;
         // BBS
         if (!m_select_machine_dlg)
             m_select_machine_dlg = new SelectMachineDialog(q);
@@ -20570,6 +21565,8 @@ void Plater::priv::on_action_print_plate(SimpleEvent&)
 
 void Plater::priv::on_action_send_to_multi_machine(SimpleEvent&)
 {
+    if (!q->confirm_sliced_plates_current(PLATE_CURRENT_IDX))
+        return;
     if (!m_send_multi_dlg)
         m_send_multi_dlg = new SendMultiMachinePage(q);
     m_send_multi_dlg->prepare(partplate_list.get_curr_plate_index());
@@ -20609,7 +21606,9 @@ void Plater::priv::on_tab_selection_changing(wxBookCtrlEvent& e)
     int old_sel = e.GetOldSelection();
     if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->use_bbl_device_tab() && new_sel == MainFrame::tpMonitor &&
         wxGetApp().app_config->get("use_new_connect") != "true") {
-        if (!wxGetApp().getAgent()) {
+        // A test copy never has the network plug-in; its pretend printer (PretendPrinter.hpp) needs none.
+        const DeviceManager* dev = wxGetApp().getDeviceManager();
+        if (!wxGetApp().getAgent() && !(dev && dev->pretend_printer())) {
             e.Veto();
             BOOST_LOG_TRIVIAL(info) << boost::format("skipped tab switch from %1% to %2%, lack of network plugins") % old_sel % new_sel;
             if (q) {
@@ -20637,6 +21636,8 @@ int Plater::priv::update_print_required_data(Slic3r::DynamicPrintConfig config, 
 
 void Plater::priv::on_action_send_to_printer(bool isall)
 {
+    if (!q->confirm_sliced_plates_current(isall ? PLATE_ALL_IDX : PLATE_CURRENT_IDX))
+        return;
 	if (!m_send_to_sdcard_dlg) m_send_to_sdcard_dlg = new SendToPrinterDialog(q);
     if (isall) {
         m_send_to_sdcard_dlg->prepare(PLATE_ALL_IDX);
@@ -20665,6 +21666,8 @@ void Plater::priv::on_action_print_all(SimpleEvent&)
 
     PresetBundle& preset_bundle = *wxGetApp().preset_bundle;
     if (preset_bundle.use_bbl_network()) {
+        if (!q->confirm_sliced_plates_current(PLATE_ALL_IDX))
+            return;
         // BBS
         if (!m_select_machine_dlg)
             m_select_machine_dlg = new SelectMachineDialog(q);
@@ -21005,6 +22008,22 @@ void Plater::priv::show_right_click_menu(Vec2d mouse_position, wxMenu *menu)
     // specified (even though the position is sane).
     position = wxDefaultPosition;
 #endif
+    // Edge: agent test mode: the menu waits for an answer, so it opens once the canvas command that clicked is done
+    // (AgentPointer.hpp). The menus are the plater's own and stay.
+    if (AgentPointer::input_active()) {
+        const char *name = menu == menus.plate_menu()                      ? "plate" :
+                           menu == menus.default_menu()                    ? "empty_space" :
+                           get_selection().is_single_full_object() ||
+                           get_selection().is_single_full_instance()       ? "object" :
+                           get_selection().is_single_volume_or_modifier()  ? "part" :
+                                                                             "multi_selection";
+        const wxWeakRef<Plater> plater(q);
+        if (AgentPointer::defer_menu(name, [plater, mouse_position, menu] {
+                if (plater.get() != nullptr)
+                    plater->p->show_right_click_menu(mouse_position, menu);
+            }))
+            return;
+    }
     GLCanvas3D &canvas = *q->canvas3D();
     canvas.apply_retina_scale(mouse_position);
     canvas.set_popup_menu_position(mouse_position);
@@ -22025,6 +23044,8 @@ void Plater::priv::sync_model_wipe_tower_from_config()
 void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRedo::SnapshotType snapshot_type)
 {
     ++project_revision;
+    if (snapshot_modifies_project(snapshot_type) && (snapshot_name.empty() || snapshot_name.back() != '!'))
+        ++content_revision;
     if (m_prevent_snapshots > 0)
         return;
     assert(m_prevent_snapshots >= 0);
@@ -22180,6 +23201,7 @@ bool Plater::priv::up_to_date(bool saved, bool backup)
 void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator it_snapshot)
 {
     ++project_revision;
+    ++content_revision;
     // Make sure that no updating function calls take_snapshot until we are done.
     SuppressSnapshots snapshot_supressor(q);
 
@@ -22354,6 +23376,8 @@ void Plater::priv::update_after_undo_redo(const UndoRedo::Snapshot& snapshot, bo
         this->view3D->get_canvas3d()->get_gizmos_manager().update_after_undo_redo(snapshot);
 
     wxGetApp().obj_list()->update_after_undo_redo();
+    // The objects' own settings may have come back or gone: the Process page's fields and mark that depend on them.
+    wxGetApp().params_panel()->notify_object_config_changed();
 
     if (wxGetApp().get_mode() == comSimple && model_has_advanced_features(this->model)) {
         // If the user jumped to a snapshot that require user interface with advanced features, switch to the advanced mode without asking.
@@ -22535,6 +23559,9 @@ void Plater::reset_project_dirty_after_save()
     get_notification_manager()->close_notification_of_type(NotificationType::ProjectValuesReset);
     // A new project, or the repaired flushing volumes are saved: the repair notice has done its job.
     get_notification_manager()->close_notification_of_type(NotificationType::FlushVolumesRepaired);
+    // Saved without the removed setting, or a new project.
+    get_notification_manager()->close_notification_of_type(NotificationType::RemovedSettingIgnored);
+    get_notification_manager()->close_notification_of_type(NotificationType::PatternReplaced);
 }
 void Plater::reset_project_dirty_initial_presets() { p->reset_project_dirty_initial_presets(); }
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
@@ -24040,6 +25067,8 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
                            (infill_flow.mm3_per_mm() * (cur_flowrate + (pass == 2 ? 0.035 : 0.05)) / cur_flowrate);
     else
         max_infill_speed = filament_max_volumetric_speed / (infill_flow.mm3_per_mm() * (pass == 1 ? 1.2 : 1));
+    if (filament_max_volumetric_speed <= 0.) // 0 = no limit
+        max_infill_speed = std::numeric_limits<double>::max();
     double internal_solid_speed = std::floor(std::min(print_config->opt_float("internal_solid_infill_speed", 0), max_infill_speed));
     double top_surface_speed = std::floor(std::min(print_config->opt_float("top_surface_speed", 0), max_infill_speed));
 
@@ -24060,6 +25089,7 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
         _obj->config.set_key_value("detect_thin_wall", new ConfigOptionBool(true));
         _obj->config.set_key_value("filter_out_gap_fill", new ConfigOptionFloat(0));
         _obj->config.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+        _obj->config.set_key_value("fill_multiline", new ConfigOptionInt(1));
         _obj->config.set_key_value("top_surface_line_width", new ConfigOptionFloatOrPercent(nozzle_diameter * 1.2f, false));
         _obj->config.set_key_value("internal_solid_infill_line_width", new ConfigOptionFloatOrPercent(nozzle_diameter * 1.2f, false));
         _obj->config.set_key_value("top_surface_pattern", new ConfigOptionEnum<InfillPattern>(ipArchimedeanChords));
@@ -24242,8 +25272,13 @@ void Plater::calib_temp(const Calib_Params& params) {
 
 void Plater::calib_max_vol_speed(const Calib_Params& params)
 {
+    // Edge: the test prints with filament slot 1. With another preset open in the Filament tab, the limits were lifted on that
+    // one, and the wall printed at slot 1's own Max volumetric speed instead of the flow the test names.
+    if (!calib_bind_filament_tab_to_slot_1())
+        return;
     const auto calib_vol_speed_name = wxString::Format(L"Max volumetric speed test");
-    new_project(false, false, calib_vol_speed_name);
+    if (new_project(false, false, calib_vol_speed_name) == wxID_CANCEL)
+        return;
     wxGetApp().mainframe->select_tab(size_t(MainFrame::tp3DEditor));
     if (params.mode != CalibMode::Calib_Vol_speed_Tower)
         return;
@@ -24266,40 +25301,13 @@ void Plater::calib_max_vol_speed(const Calib_Params& params)
     if (scale_obj < 1.0)
         obj->scale(scale_obj, 1, 1);
 
-    const ConfigOptionFloats* nozzle_diameter_config = printer_config->option<ConfigOptionFloats>("nozzle_diameter");
-    assert(nozzle_diameter_config->values.size() > 0);
-    double nozzle_diameter = nozzle_diameter_config->values[0];
-    double line_width = nozzle_diameter * 1.75;
-    double layer_height = nozzle_diameter * 0.8;
-
-    auto max_lh = printer_config->option<ConfigOptionFloats>("max_layer_height");
-    if (max_lh->values[0] < layer_height)
-        max_lh->values[0] = { layer_height };
-
-    // Orca #13658: never lower the filament's own limit.
-    const double filament_max_volumetric_speed = calib_filament_flow_values(*filament_config, plater_calib_filament_volume_type()).max_volumetric_speed;
-    filament_config->set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats { std::max(filament_max_volumetric_speed, 200.0) });
-    calib_lift_filament_speed_limits(*filament_config);
-    calib_lift_filament_flow_limits(*filament_config);
-    filament_config->set_key_value("slow_down_layer_time", new ConfigOptionFloats{0.0});
-    printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
-    obj_cfg.set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
-    obj_cfg.set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
-    obj_cfg.set_key_value("wall_loops", new ConfigOptionInt(1));
-    obj_cfg.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
-    obj_cfg.set_key_value("top_shell_layers", new ConfigOptionInt(0));
-    obj_cfg.set_key_value("bottom_shell_layers", new ConfigOptionInt(0));
-    obj_cfg.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
-    obj_cfg.set_key_value("overhang_reverse", new ConfigOptionBool(false));
-    obj_cfg.set_key_value("outer_wall_line_width", new ConfigOptionFloatOrPercent(line_width, false));
-    obj_cfg.set_key_value("layer_height", new ConfigOptionFloat(layer_height));
-    obj_cfg.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterAndInner));
-    obj_cfg.set_key_value("brim_width", new ConfigOptionFloat(5.0));
-    obj_cfg.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
-    print_config->set_key_value("spiral_mode", new ConfigOptionBool(true));
-    apply_max_vol_speed_spiral_starting_flow(*print_config);
-    print_config->set_key_value("max_volumetric_extrusion_rate_slope", new ConfigOptionFloats { 0 });
+    // Edge: the numbers and settings of the test are in MaxFlowTest, which the dialog and "Save result" read too.
+    const FilamentVolumeType flow_type = plater_calib_filament_volume_type();
+    const MaxFlowTest        test      = plan_max_flow_test(*printer_config, *print_config, *filament_config, flow_type, params.start, params.end,
+                                                            params.step, params.max_flow_layer_height);
+    DynamicPrintConfig       object_settings;
+    apply_max_flow_test_config(test, *print_config, *filament_config, *printer_config, object_settings, flow_type);
+    obj_cfg.apply(object_settings);
 
     changed_objects({ 0 });
     wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
@@ -24311,20 +25319,26 @@ void Plater::calib_max_vol_speed(const Calib_Params& params)
 
     //  cut upper
     auto obj_bb = obj->bounding_box_exact();
-    auto height = (params.end - params.start + 1) / params.step;
-    if (height < obj_bb.size().z()) {
-        cut_horizontal(0, 0, height, ModelObjectCutAttribute::KeepLower);
+    if (test.height < obj_bb.size().z()) {
+        cut_horizontal(0, 0, test.height, ModelObjectCutAttribute::KeepLower);
     }
 
     auto new_params = params;
-    auto mm3_per_mm = Flow(line_width, layer_height, nozzle_diameter).mm3_per_mm() *
-                      calib_filament_flow_values(*filament_config, plater_calib_filament_volume_type()).flow_ratio;
-    new_params.end = params.end / mm3_per_mm;
-    new_params.start = params.start / mm3_per_mm;
-    new_params.step = params.step / mm3_per_mm;
+    new_params.end = params.end / test.mm3_per_mm;
+    new_params.start = params.start / test.mm3_per_mm;
+    new_params.step = params.step / test.mm3_per_mm;
 
 
     p->background_process.fff_print()->set_calib_params(new_params);
+
+    // Remembered, so the result can be saved after the print (Calibration > Max flowrate > Save result).
+    MaxFlowTestRecord record;
+    record.test            = test;
+    record.time            = std::int64_t(std::time(nullptr));
+    record.filament_preset = wxGetApp().preset_bundle->filaments.get_edited_preset().name;
+    record.printer_preset  = wxGetApp().preset_bundle->printers.get_edited_preset().name;
+    record.flow_type       = flow_type;
+    add_max_flow_test_record(max_flow_test_records_file(), record);
 }
 
 void Plater::calib_retraction(const Calib_Params& params)
@@ -24385,12 +25399,9 @@ void Plater::calib_retraction(const Calib_Params& params)
     p->background_process.fff_print()->set_calib_params(params);
 }
 
-void Plater::calib_temp_retraction(const Calib_Params& params)
+bool Plater::calib_bind_filament_tab_to_slot_1()
 {
-    if (params.mode != CalibMode::Calib_Temp_Retract_Grid)
-        return;
-
-    // F19/F21/F22 (Russ): the grid prints with filament slot 1 and its defaults came from slot 1's preset.
+    // F19/F21/F22 (Russ): a calibration prints with filament slot 1, and changes the preset the Filament tab edits.
     // The Filament tab may be editing another slot k. Bind it to slot 1 the way Sidebar::edit_filament() /
     // PlaterPresetComboBox::switch_to_tab() do, without opening the tab:
     // - unsaved edits of slot k are resolved for slot k first with Save / Discard / Cancel, never Transfer
@@ -24411,7 +25422,7 @@ void Plater::calib_temp_retraction(const Calib_Params& params)
         bool slots_touched = false;
         if (bound_idx != 0 && filament_tab->current_preset_is_dirty()) {
             if (!filament_tab->may_discard_current_dirty_preset(nullptr, "", true))
-                return; // Cancel: the tab keeps editing slot k with its edits; calibration aborted
+                return false; // Cancel: the tab keeps editing slot k with its edits; calibration aborted
             if (filament_tab->current_preset_is_dirty()) {
                 // Discarded (may_discard_current_dirty_preset() leaves that to the caller).
                 bundle->filaments.discard_current_changes();
@@ -24445,8 +25456,19 @@ void Plater::calib_temp_retraction(const Calib_Params& params)
             bundle->export_selections(*wxGetApp().app_config);
         }
         if (!switched)
-            return; // the switch to slot 1 was refused: calibration aborted, no project, no overrides
+            return false; // the switch to slot 1 was refused: calibration aborted, no project, no overrides
     }
+    return true;
+}
+
+void Plater::calib_temp_retraction(const Calib_Params& params)
+{
+    if (params.mode != CalibMode::Calib_Temp_Retract_Grid)
+        return;
+
+    // F19/F21/F22 (Russ): the grid prints with filament slot 1 and its defaults came from slot 1's preset.
+    if (!calib_bind_filament_tab_to_slot_1())
+        return;
 
     const auto calib_name = wxString::Format(L"Stringing temp × retraction");
     // F23: "Creating a new project" can be cancelled; then there is no project to set up.
@@ -24515,6 +25537,57 @@ void Plater::calib_temp_retraction(const Calib_Params& params)
     wxGetApp().get_tab(Preset::TYPE_PRINTER)->reload_config();
 
     p->background_process.fff_print()->set_calib_params(params);
+}
+
+void Plater::calib_first_layer(const FirstLayerTestRange& z_offsets, const FirstLayerTestRange& flows, InfillPattern pattern, int filament)
+{
+    if (new_project(false, false, _L("First layer test")) == wxID_CANCEL)
+        return;
+    wxGetApp().mainframe->select_tab(size_t(MainFrame::tp3DEditor));
+
+    PresetBundle&             bundle  = *wxGetApp().preset_bundle;
+    DynamicPrintConfig&       process = bundle.prints.get_edited_preset().config;
+    const DynamicPrintConfig& printer = bundle.printers.get_edited_preset().config;
+    const Preset&             slot    = calibration_filament(bundle, filament - 1);
+    // Starting the project may have dropped unsaved edits the dialog still saw.
+    const FirstLayerTestSetup  setup  = first_layer_test_setup(printer, process, slot.config);
+    const FirstLayerTest       test   = plan_first_layer_test(setup, z_offsets, flows, pattern, filament);
+    const FirstLayerTestLayout layout = first_layer_test_layout(test, first_layer_test_printable(printer));
+    if (!test.valid() || !layout.fits()) {
+        MessageDialog(this, _L("The test does not suit the settings of the new project. Start it again to see what is allowed now."), _L("First layer test"),
+                      wxICON_WARNING | wxOK).ShowModal();
+        return;
+    }
+
+    apply_first_layer_test_process(process);
+    make_first_layer_test(model(), test, layout);
+    PartPlate*          plate  = get_partplate_list().get_curr_plate();
+    const Vec3d         origin = plate != nullptr ? plate->get_origin() : Vec3d(Vec3d::Zero());
+    std::vector<size_t> object_idxs;
+    for (size_t i = 0; i < model().objects.size(); ++i) {
+        ModelInstance* instance = model().objects[i]->instances.front();
+        instance->set_offset(instance->get_offset() + origin);
+        sidebar().obj_list()->add_object_to_list(i, i + 1 == model().objects.size());
+        object_idxs.push_back(i);
+    }
+    changed_objects(object_idxs);
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update_dirty();
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
+
+    p->background_process.fff_print()->set_calib_params(first_layer_test_calib_params(test));
+
+    // Remembered, so the result can be saved after the print (Calibration > First layer > Save result).
+    FirstLayerTestRecord record;
+    record.time            = std::int64_t(std::time(nullptr));
+    record.printer_preset  = bundle.printers.get_edited_preset().name;
+    record.process_preset  = bundle.prints.get_edited_preset().name;
+    record.filament_preset = slot.name;
+    record.setup           = setup;
+    record.z_offsets       = test.z_offsets;
+    record.flows           = test.flows;
+    record.pattern         = ConfigOptionEnum<InfillPattern>(test.pattern).serialize();
+    record.plate           = bundle.project_config.opt_serialize("curr_bed_type");
+    add_first_layer_test_record(first_layer_test_records_file(), record);
 }
 
 void Plater::calib_VFA(const Calib_Params& params)
@@ -24997,9 +26070,9 @@ void Plater::load_gcode(const wxString& filename)
     {
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": file does not exist: " << filename;
         MessageDialog(this,
-            _L("The selected file") + ":\n" + filename + "\n" + _L("does not exist."),
+            format_wxstr(_L("The selected file:\n%1%\ndoes not exist."), filename),
             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"),
-            wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
+            wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
         return;
     }
 
@@ -25022,7 +26095,15 @@ void Plater::load_gcode(const wxString& filename)
     }
 
     // BSS: create a new project when load_gcode, force close previous one
-    if (file_config) {
+    if (m_skip_close_confirm) {
+        // load_gcode_unprompted(): nothing to ask. What close_with_confirm() does once answered, as in load_project().
+        m_skip_close_confirm = false;
+        model().set_backup_path("");
+        up_to_date(true, false);
+        up_to_date(true, true);
+        if (new_project(true, true) != wxID_YES)
+            return;
+    } else if (file_config) {
         auto check = [](bool yes_or_no) {
             return yes_or_no || wxGetApp().check_and_save_current_preset_changes(_L("Load project"), _L("Some presets are modified."));
         };
@@ -25148,9 +26229,9 @@ void Plater::load_gcode(const wxString& filename)
 
     if (p->preview->get_canvas3d()->get_gcode_layers_zs().empty()) {
         unload_file_settings();
-        MessageDialog(this, _L("The selected file") + ":\n" + filename + "\n" + _L("does not contain valid G-code."),
-            wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
-        set_project_filename(DEFAULT_PROJECT_NAME);
+        MessageDialog(this, format_wxstr(_L("The selected file:\n%1%\ndoes not contain valid G-code."), filename),
+            wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxOK | wxICON_WARNING | wxCENTRE).ShowModal();
+        set_project_filename(_L(DEFAULT_PROJECT_NAME));
     } else {
         set_project_filename(filename);
     }
@@ -25159,6 +26240,16 @@ void Plater::load_gcode(const wxString& filename)
     if (m_only_gcode) {
         p->view3D->get_canvas3d()->remove_raycasters_for_picking(SceneRaycaster::EType::Bed);
     }
+}
+
+bool Plater::load_gcode_unprompted(const wxString& filename)
+{
+    if (p->get_current_canvas3D() == nullptr || !p->get_current_canvas3D()->is_initialized())
+        return false; // load_gcode() would put it off, past this call
+    m_skip_close_confirm = true;
+    ScopeGuard sg([this]() { m_skip_close_confirm = false; });
+    load_gcode(filename);
+    return m_only_gcode && m_last_loaded_gcode == filename && !p->preview->get_canvas3d()->get_gcode_layers_zs().empty();
 }
 
 void Plater::reload_gcode_from_disk()
@@ -25969,7 +27060,11 @@ static bool ask_import_project_mode(const std::string &label, custom_models::Pro
 
 bool Plater::load_files(const wxArrayString& filenames, bool from_url)
 {
+#ifdef SLIC3R_TEXTURE_IMPORT
+    const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|glb|gltf|drc|fbx)", std::regex::icase);
+#else
     const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|glb|gltf|drc)", std::regex::icase);
+#endif
     const std::regex pattern_gcode_drop(".*[.](gcode|g)", std::regex::icase);
 
     std::vector<fs::path> normal_paths;
@@ -26849,6 +27944,10 @@ void Plater::export_gcode(bool prefer_removable)
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
         return;
 
+    // The export slices what is not sliced, as before; it does not swap a slice the person has seen for a new one.
+    if (p->partplate_list.get_curr_plate()->is_slice_result_valid() && !confirm_sliced_plates_current(PLATE_CURRENT_IDX))
+        return;
+
     // If possible, remove accents from accented latin characters.
     // This function is useful for generating file names to be processed by legacy firmwares.
     fs::path default_output_file;
@@ -26952,6 +28051,10 @@ void Plater::export_gcode_3mf(bool export_all)
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
         return;
 
+    const int plates_to_export = export_all ? PLATE_ALL_IDX : PLATE_CURRENT_IDX;
+    if (!confirm_sliced_plates_current(plates_to_export))
+        return;
+
     //calc default_output_file, get default output file from background process
     fs::path default_output_file;
     AppConfig& appconfig = *wxGetApp().app_config;
@@ -26997,7 +28100,8 @@ void Plater::export_gcode_3mf(bool export_all)
         }
     }
 
-    if (!output_path.empty()) {
+    // Again after the file dialog: the printer's spools can change while it is open.
+    if (!output_path.empty() && confirm_sliced_plates_current(plates_to_export)) {
         //BBS do not set to removable media path
         bool path_on_removable_media = false;
         p->notification_manager->new_export_began(path_on_removable_media);
@@ -27118,6 +28222,40 @@ static void warn_live_brim_fins_dropped(NotificationManager *notifications, cons
         format(_u8L("The brim fins of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them."), list));
 }
 
+// Painted insets are made by the slicer, so no other program and no mesh has them (tests/design_painted_inset.md, section 6).
+static void warn_painted_insets_left_out(Plater &plater, const std::set<const ModelObject *> &exported)
+{
+    InsetPermanentJob::Request request;
+    for (const ModelObject *object : exported)
+        if (object->is_inset_painted())
+            request.objects.push_back(object->id());
+    if (request.objects.empty())
+        return;
+    // Not a plater warning: one the user closed would never show again.
+    plater.get_notification_manager()->push_notification(
+        NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+        _u8L("Painted insets are not part of this file. Apply them and export again to include them."), _u8L("Apply Inset"),
+        [&plater, request](wxEvtHandler *) {
+            if (!plater.get_ui_job_worker().is_idle())
+                return false;
+            // The user can have done something else since: only the objects that still have paint.
+            wxGetApp().CallAfter([&plater, request]() { make_insets_permanent(plater, request); });
+            return true;
+        });
+}
+
+// "No top layers" paint is EdgeSlicer's own as well. Bambu Studio prints those faces with a normal top.
+static void warn_open_tops_left_out(NotificationManager *notifications, const Model &model)
+{
+    if (!model.is_open_top_painted())
+        return;
+    // Not a plater warning: one the user closed would never show again.
+    notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                     _u8L("No top layers paint is not part of this file."));
+}
+
+static std::set<const ModelObject *> all_objects(const Model &model) { return { model.objects.begin(), model.objects.end() }; }
+
 void Plater::export_bambu_3mf()
 {
     wxString path = p->get_export_file(FT_3MF);
@@ -27138,6 +28276,8 @@ void Plater::export_bambu_3mf()
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
+    warn_painted_insets_left_out(*this, all_objects(p->model));
+    warn_open_tops_left_out(p->notification_manager.get(), p->model);
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -27171,6 +28311,11 @@ void Plater::send_to_bambu_connect(bool all_plates)
     PartPlateList &plates = get_partplate_list();
     if (!all_plates && p->process_completed_with_error == plates.get_curr_plate_index())
         return;
+    const SlicedPlate::Check checked = recheck_sliced_plates(all_plates ? PLATE_ALL_IDX : PLATE_CURRENT_IDX);
+    if (!checked.ready() && checked.verdict != SlicedPlate::Verdict::NotSliced) { // not sliced: the words below
+        show_info(this, sliced_plates_message(checked), _L("Send to Bambu Connect"));
+        return;
+    }
     const bool ready = all_plates ? plates.is_all_slice_result_ready_for_export() :
                                     plates.get_curr_plate()->is_slice_result_ready_for_export();
     if (!ready) {
@@ -27232,7 +28377,10 @@ void Plater::send_to_bambu_connect(bool all_plates)
     boost::system::error_code ec;
     if (ret < 0 || !fs::exists(output_path, ec)) {
         EDGE_LIFECYCLE_ONLY(bambu_connect_finished(false, "export failed");)
-        show_error(this, _L("Failed to export the sliced file for Bambu Connect."));
+        wxString message = _L("Failed to export the sliced file for Bambu Connect.");
+        if (!p->last_export_error.empty())
+            message += wxString(wxT("\n")) + from_u8(p->last_export_error);
+        show_error(this, message);
         return;
     }
 
@@ -27310,6 +28458,8 @@ void Plater::export_and_open_in_bambu_studio()
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
     warn_live_anchors_dropped(p->notification_manager.get(), p->model);
     warn_live_brim_fins_dropped(p->notification_manager.get(), p->model);
+    warn_painted_insets_left_out(*this, all_objects(p->model));
+    warn_open_tops_left_out(p->notification_manager.get(), p->model);
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.
@@ -27596,11 +28746,13 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
     // A file that could not be written (a name the file system refuses, a full disk) used to be
     // reported as nothing at all; collect them and say so once.
     std::vector<std::string> failed_files;
+    std::set<const ModelObject *> exported;
     auto store = [&failed_files, draco, drc_bits](const std::string &file, TriangleMesh &mesh) {
         if (!(draco ? Slic3r::store_drc(file.c_str(), &mesh, drc_bits) : Slic3r::store_stl(file.c_str(), &mesh, true)))
             failed_files.push_back(file);
     };
-    auto report_failed = [this, &failed_files, draco]() {
+    auto report_failed = [this, &failed_files, &exported, draco]() {
+        warn_painted_insets_left_out(*this, exported);
         if (failed_files.empty())
             return;
         wxString files;
@@ -27614,6 +28766,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
         if (selection.is_single_full_object()) {
             const auto obj_idx = selection.get_object_idx();
             const ModelObject* model_object = p->model.objects[obj_idx];
+            exported.insert(model_object);
             if (selection.get_mode() == Selection::Instance)
                 mesh = mesh_to_export(*model_object, (model_object->instances.size() > 1) ? -1 : selection.get_instance_idx());
             else {
@@ -27628,6 +28781,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
             const std::set<std::pair<int, int>>& instances_idxs = p->get_selection().get_selected_object_instances();
             for (const std::pair<int, int>& i : instances_idxs) {
                 ModelObject* object = p->model.objects[i.first];
+                exported.insert(object);
                 mesh.merge(mesh_to_export(*object, i.second));
             }
         }
@@ -27635,6 +28789,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
             const std::set<std::pair<int, int>> &instances_idxs = p->get_selection().get_selected_object_instances();
             for (const std::pair<int, int> &i : instances_idxs) {
                 ModelObject *object = p->model.objects[i.first];
+                exported.insert(object);
                 auto mesh = mesh_to_export(*object, i.second);
                 mesh.translate(-object->origin_translation.cast<float>());
 
@@ -27646,10 +28801,12 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
     }
     else if (!multi_stls) {
         for (const ModelObject* o : p->model.objects) {
+            exported.insert(o);
             mesh.merge(mesh_to_export(*o, -1));
         }
     } else {
         for (const ModelObject* o : p->model.objects) {
+            exported.insert(o);
             auto mesh = mesh_to_export(*o, -1);
             mesh.translate(-o->origin_translation.cast<float>());
             store(stl_export_file_path(path_u8, o->name, extension), mesh);
@@ -27752,6 +28909,8 @@ void Plater::export_stl_part()
 
     if (!Slic3r::store_stl(into_u8(out_path).c_str(), &mesh, true))
         show_error(this, _L("The following STL files could not be written:") + "\n" + out_path);
+    else if (model_volume->is_inset_painted())
+        warn_painted_insets_left_out(*this, { model_object });
 }
 
 // "Export outline as DXF": the 2D shape an SVG or text part is embossed from, in the plane of the
@@ -27913,6 +29072,11 @@ void Plater::export_step(bool selection_only)
         summary += " " + (boost::format(_u8L("%1% part(s) have holes in their mesh and were written as surfaces, not solids.")) %
                           report.open_parts).str();
     p->notification_manager->push_exporting_finished_notification(path.string(), path.parent_path().string(), false);
+    std::set<const ModelObject *> exported;
+    for (const StepExportItem &item : items)
+        if (item.object != nullptr)
+            exported.insert(item.object);
+    warn_painted_insets_left_out(*this, exported);
     if (report.warnings.empty())
         p->notification_manager->push_notification(summary);
     else {
@@ -28054,6 +29218,7 @@ void publish(Model &model, SaveStrategy strategy) {
 int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy strategy, int export_plate_idx, Export3mfProgressFn proFn, BambuExport::Report* bambu_report)
 {
     int ret = 0;
+    p->last_export_error.clear();
     //if (p->model.objects.empty()) {
     //    MessageDialog dialog(nullptr, _L("No objects to export."), _L("Save project"), wxYES);
     //    if (dialog.ShowModal() == wxYES)
@@ -28092,6 +29257,28 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
                 plate_indices.push_back(i);
         else
             plate_indices.push_back(export_plate_idx == PLATE_CURRENT_IDX ? p->partplate_list.get_curr_plate_index() : export_plate_idx);
+        // A sliced file without its G-code is no sliced file: the G-code is a temporary file, which can be gone. "All plates"
+        // takes the plates that are sliced; a plate asked for by its index has to be.
+        std::string missing;
+        bool        any_gcode = false;
+        for (int idx = 0; idx < p->partplate_list.get_plate_count(); ++idx) {
+            const bool sliced = p->partplate_list.get_plate(idx)->is_slice_result_valid();
+            const bool lost   = check_gcode_file_missing(idx);
+            if (std::find(plate_indices.begin(), plate_indices.end(), idx) == plate_indices.end())
+                continue;
+            if (lost || (!sliced && export_plate_idx != PLATE_ALL_IDX))
+                missing += (missing.empty() ? "" : "\n") + _u8L("Plate") + " " + std::to_string(idx + 1) + ": " +
+                           _u8L("Print file not found. Please slice again.");
+            else if (sliced)
+                any_gcode = true;
+        }
+        if (!any_gcode && missing.empty())
+            missing = _u8L("Print file not found. Please slice again.");
+        if (!missing.empty()) {
+            p->last_export_error = missing;
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": not exported, a plate has no G-code file: " << missing;
+            return -1;
+        }
         bool any_sliced = false, all_zeroed = true;
         for (int idx : plate_indices) {
             PartPlate *plate = p->partplate_list.get_plate(idx);
@@ -28426,7 +29613,8 @@ bool Plater::reslice()
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
     {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": process_completed_with_error, return directly");
-        p->note_request_refused(plate_validation_error(p->partplate_list.get_curr_plate_index()));
+        const Ops::PlateProblem blocker = p->plate_blocker(p->partplate_list.get_curr_plate_index());
+        p->note_request_refused(blocker.text, blocker.target);
         reset_gcode_toolpaths();
         return true;
     }
@@ -28968,6 +30156,8 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
     DynamicPrintConfig* physical_printer_config = &Slic3r::GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config;
     if (! physical_printer_config || p->model.objects.empty())
         return;
+    if (!confirm_sliced_plates_current(plate_idx))
+        return;
 
     PrintHostJob upload_job;
 
@@ -29057,6 +30247,8 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         if (choice == wxID_CANCEL)
             return;
         if (choice == wxID_OK) {
+            if (!confirm_sliced_plates_current(plate_idx))
+                return;
             app_cfg->set("multiace", "host", mdlg.address());
             auto host = std::make_unique<MultiAce::Host>(mdlg.origin());
             // Called on the queue's thread once multiACE took the file.
@@ -29165,6 +30357,12 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         upload_job.upload_data.group       = dlg.group();
         upload_job.upload_data.storage     = dlg.storage();
         upload_job.unload_at_end           = dlg.unload_at_end();
+
+        // The page uploads the file named above: look again now that the dialog is closed.
+        if (!confirm_sliced_plates_current(plate_idx)) {
+            SSWCP::clear_pending_unload_at_end();
+            return;
+        }
 
         // This path does not upload through the print-host queue: the bundled Device page below
         // does the whole task-config-and-start conversation, and hands its script to the slicer
@@ -29465,6 +30663,9 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
                 return;
         }
 
+        // The dialogs can stay open for long.
+        if (!confirm_sliced_plates_current(plate_idx))
+            return;
         if (use_3mf) {
             // Process gcode
             const int result = send_gcode(plate_idx, nullptr);
@@ -29842,6 +31043,11 @@ void Plater::on_filaments_change(size_t num_filaments)
     // only update elements in plater
     update_filament_colors_in_full_config();
 
+    // A plate's manual filament_map made before this filament was added must cover it (the slice's manual
+    // grouping reads one value per used filament). Grow only: a deleted filament's entry is erased in on_filament_deleted.
+    if (const auto *nozzles = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter"))
+        get_partplate_list().fit_filament_maps(num_filaments, nozzles->values.size());
+
     const size_t old_num_filaments = sidebar().combos_filament().size();
     const bool auto_generate_before = MixedFilamentManager::auto_generate_enabled();
     const bool allow_auto_gradients = p->confirm_auto_generated_gradients(this, num_filaments);
@@ -30217,6 +31423,7 @@ bool Plater::sync_filament_temp_mixing_notification()
         // Filament temp mixing is compatible — only clear our own notification,
         // do NOT touch m_apply_invalid. Bed type mismatch or other validation
         // errors must not be cleared by the filament temp mixing system.
+        p->note_plate_check("filament_temperatures", false, {});
         slicing_allowed = true;
         break;
     case FilamentTempMixingState::AllowedWarning: {
@@ -30231,6 +31438,7 @@ bool Plater::sync_filament_temp_mixing_notification()
             NotificationManager::NotificationLevel::WarningNotificationLevel,
             tr_u8("WARNING:") + "\n" + warning_body);
         p->filament_temp_mixing_last_warning_text = warning_body;
+        p->note_plate_check("filament_temperatures", false, warning_body);
         slicing_allowed = true;
         break;
     }
@@ -30240,6 +31448,7 @@ bool Plater::sync_filament_temp_mixing_notification()
         err.string = filament_temp_mixing_error_text(detail);
         nm->push_validate_error_notification(err);
         p->filament_temp_mixing_last_error_text = err.string;
+        p->note_plate_check("filament_temperatures", true, err.string);
         // Blocking is enforced through get_enable_slice_status() / find_next_sliceable_plate_for_slice_all()
         // which independently check is_plate_blocked_by_filament_temp_mixing().
         // Do NOT set m_apply_invalid - that flag belongs to the background validation system.
@@ -30364,6 +31573,7 @@ bool Plater::sync_flow_ratio_zero_notification()
     //    independently by get_enable_slice_status() / find_next_sliceable_plate_for_slice_all()
     //    via is_plate_blocked_by_flow_ratio_zero(), so we do NOT touch m_apply_invalid
     //    (that flag belongs to the background validation system).
+    p->note_plate_check("flow_ratio", true, blocked ? flow_ratio_zero_error_text(detail) : std::string());
     if (blocked) {
         StringObjectException err;
         err.type   = STRING_EXCEPT_FLOW_RATIO_ZERO;
@@ -30492,6 +31702,7 @@ bool Plater::sync_cold_plate_notification()
         p->cold_plate_last_serious_warning_text.clear();
     }
 
+    p->note_plate_check("cold_plate", false, {});
     switch (state)
     {
     case ColdPlateCompatState::Compatible:
@@ -30502,6 +31713,7 @@ bool Plater::sync_cold_plate_notification()
         const std::string text = cold_plate_serious_warning_text(compat.tpu_slots_1_based);
         get_notification_manager()->push_slicing_serious_warning_notification(text, std::vector<ModelObject const*>());
         p->cold_plate_last_serious_warning_text = text;
+        p->note_plate_check("cold_plate", false, text);
         slicing_allowed = true;
         break;
     }
@@ -30512,6 +31724,7 @@ bool Plater::sync_cold_plate_notification()
         err.string = cold_plate_error_text(compat.unsupported_slots_1_based);
         get_notification_manager()->push_validate_error_notification(err);
         p->cold_plate_last_error_text = err.string;
+        p->note_plate_check("cold_plate", true, err.string);
         slicing_allowed = false;
         break;
     }
@@ -30815,6 +32028,7 @@ void Plater::notify_filament_usage_changed()
 void Plater::on_config_change(const DynamicPrintConfig &config)
 {
     ++p->project_revision;
+    ++p->content_revision; // always: p->config, which the diff below looks at, has only some of the keys
     bool update_scheduled = false;
     bool bed_shape_changed = false;
     bool print_sequence_changed = false;
@@ -31306,11 +32520,13 @@ void Plater::clear_before_change_mesh(int obj_idx)
     // may be different and they would make no sense.
     bool paint_removed = false;
     for (ModelVolume* mv : mo->volumes) {
-        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty();
+        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty() || !mv->inset_facets.empty() || !mv->open_top_facets.empty();
         mv->supported_facets.reset();
         mv->seam_facets.reset();
         mv->mmu_segmentation_facets.reset();
         mv->fuzzy_skin_facets.reset();
+        mv->inset_facets.reset();
+        mv->open_top_facets.reset();
     }
     if (paint_removed) {
         // snapshot_time is captured by copy so the lambda knows where to undo/redo to.
@@ -31730,6 +32946,8 @@ void Plater::msw_rescale()
     p->view3D->get_canvas3d()->msw_rescale();
 
     p->sidebar->msw_rescale();
+    p->apply_sidebar_grip();
+    p->m_aui_mgr.Update();
 
     p->menus.msw_rescale();
 
@@ -31784,6 +33002,9 @@ PartPlateList& Plater::get_partplate_list()
 
 void Plater::apply_background_progress()
 {
+    // A sliced file that is open is printed as it is: there is no project to compare it with.
+    if (only_gcode_mode() || using_exported_file())
+        return;
     PartPlate* part_plate = p->partplate_list.get_curr_plate();
     int plate_index = p->partplate_list.get_curr_plate_index();
     bool result_valid = part_plate->is_slice_result_valid();
@@ -31792,7 +33013,7 @@ void Plater::apply_background_progress()
     p->notify_filament_compatibility_after_apply();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, after apply, invalidated= %3%, previous result_valid %4% ") % __LINE__ % plate_index % invalidated % result_valid;
-    if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
+    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || p->sliced_plate_outdated(part_plate, invalidated))
     {
         part_plate->update_slice_result_valid_state(false);
         //p->ready_to_slice = true;
@@ -31824,6 +33045,72 @@ void Plater::apply_background_progress()
     }
 }
 
+bool Plater::check_gcode_file_missing(int plate_index)
+{
+    PartPlate *plate = p->partplate_list.get_plate(plate_index);
+    if (plate == nullptr || !plate->gcode_file_missing())
+        return false;
+    // Taking back a finished export cancels what the background process does, on whichever plate.
+    if (!p->background_process.running() && plate->drop_slice_without_gcode_file() && plate == p->partplate_list.get_curr_plate())
+        p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, p->can_current_plate_be_sliced());
+    return true;
+}
+
+SlicedPlate::Check Plater::recheck_sliced_plates(int plate_index)
+{
+    struct Project
+    {
+        Plater       &plater;
+        Plater::priv &p;
+        bool sliced_file_open() const { return plater.only_gcode_mode() || plater.using_exported_file(); }
+        bool slicing() const { return p.m_is_slicing || !p.background_process.can_switch_print(); }
+        bool sliced(int plate) const { return p.partplate_list.get_plate(plate)->is_slice_result_valid(); }
+        // The presets are the shown project's (project strip): a hidden one is checked when it is shown.
+        bool finds_outdated(int plate) { return plater.is_active_project() && p.recheck_sliced_plate(plate); }
+    } project{*this, *p};
+    return SlicedPlate::check(project, p->plates_to_send(plate_index));
+}
+
+SlicedPlate::Check Plater::outdated_since_opened(int plate_index)
+{
+    SlicedPlate::Check check;
+    if (only_gcode_mode() || using_exported_file())
+        return check;
+    for (int plate : p->plates_to_send(plate_index))
+        if (const PartPlate *part_plate = p->partplate_list.get_plate(plate); part_plate != nullptr && !part_plate->is_slice_result_valid())
+            check.plates.push_back(plate);
+    if (!check.plates.empty())
+        check.verdict = SlicedPlate::Verdict::Outdated;
+    return check;
+}
+
+wxString Plater::sliced_plates_message(const SlicedPlate::Check &check)
+{
+    const std::string plates = SlicedPlate::plate_numbers(check.plates);
+    switch (check.verdict) {
+    case SlicedPlate::Verdict::Ready: break;
+    case SlicedPlate::Verdict::Slicing:
+        return _L("The slicer is still working. Try again when it is done.");
+    case SlicedPlate::Verdict::NotSliced: return _L("Plate") + " " + from_u8(plates) + ": " + _L("Print file not found. Please slice again.");
+    case SlicedPlate::Verdict::Outdated:
+        return check.plates.size() == 1 ?
+                   // TRN %1% is the plate number.
+                   format_wxstr(_L("Plate %1% changed since it was sliced. Slice it again, then print or export it."), plates) :
+                   // TRN %1% is a list of plate numbers, like "2, 3".
+                   format_wxstr(_L("Plates %1% changed since they were sliced. Slice them again, then print or export them."), plates);
+    }
+    return wxString();
+}
+
+bool Plater::confirm_sliced_plates_current(int plate_index, wxWindow *parent)
+{
+    const SlicedPlate::Check check = recheck_sliced_plates(plate_index);
+    if (check.ready())
+        return true;
+    show_info(parent != nullptr ? parent : this, sliced_plates_message(check));
+    return false;
+}
+
 //BBS: select Plate
 // Preferences > Slicing > Memory use while slicing, as it is now (a slice reads it again when it starts).
 static bool low_ram_mode_from_config()
@@ -31844,7 +33131,15 @@ int Plater::select_plate(int plate_index, bool need_slice)
         p->project_revision = revision;
     }
     PartPlate* const plate_left = p->partplate_list.get_curr_plate();
-    ret = p->partplate_list.select_plate(plate_index);
+    // Whatever changed so far was checked for the plate that was current, unless a check is still to come.
+    if (plate_left != nullptr && !is_background_process_update_scheduled())
+        plate_left->problems().confirm(p->content_revision);
+    {
+        // The list takes a snapshot of its own when the plate is another one: no change either.
+        const uint64_t revision = p->project_revision;
+        ret                     = p->partplate_list.select_plate(plate_index);
+        p->project_revision     = revision;
+    }
     if (!ret) {
         if (is_view3D_shown())
             wxGetApp().plater()->canvas3D()->render();
@@ -31863,10 +33158,17 @@ int Plater::select_plate(int plate_index, bool need_slice)
             plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
-        // The nozzle strip shows the selected plate's filaments.
+        // The nozzle strip shows the selected plate's filaments, and so does the Process tab's note on a two-sided printer
+        // (each plate can have a manual map of its own). "Slice all" selects every plate in turn: the note waits.
         p->sidebar->request_nozzle_strip_refresh();
+        if (!p->m_slice_all && p->sidebar->filament_sides_supported())
+            if (auto *tab_print = dynamic_cast<TabPrint *>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+                tab_print->refresh_nozzle_header();
 
         PartPlate* part_plate = p->partplate_list.get_curr_plate();
+        // Selecting a plate whose G-code file was deleted enables its Slice button again.
+        if (!p->background_process.running())
+            part_plate->drop_slice_without_gcode_file();
         bool result_valid = part_plate->is_slice_result_valid();
         PrintBase* print = nullptr;
         GCodeResult* gcode_result = nullptr;
@@ -31875,20 +33177,22 @@ int Plater::select_plate(int plate_index, bool need_slice)
         part_plate->get_print(&print, &gcode_result, NULL);
 
         //always apply the current plate's print
-        invalidated = p->background_process.apply(this->model(), wxGetApp().preset_bundle->full_config());
+        invalidated = p->apply_selected_plate(part_plate);
         p->notify_filament_compatibility_after_apply();
         bool model_fits, validate_err;
 
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, after apply, invalidated= %3%, previous result_valid %4% ")%__LINE__ %plate_index  %invalidated %result_valid;
+        // Marked here, whichever view is shown and whoever selects the plate: apply() does not say it a second time.
+        const bool outdated = p->sliced_plate_outdated(part_plate, invalidated);
+        if (outdated)
+            p->mark_plate_outdated(part_plate);
         if (result_valid)
         {
             if (is_preview_shown())
             {
                 if (need_slice) { //from preview's thumbnail
                     // A plate whose moves Low RAM mode released is still sliced: the preview re-reads them.
-                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || !gcode_result->has_slice_moves()){
-                        if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
-                            part_plate->update_slice_result_valid_state(false);
+                    if (outdated || !gcode_result->has_slice_moves()){
                         p->process_completed_with_error = -1;
                         p->m_slice_all = false;
                         reset_gcode_toolpaths();
@@ -31904,16 +33208,21 @@ int Plater::select_plate(int plate_index, bool need_slice)
                         p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, false, true);
                     }
                 }
-                else {// from multiple slice's next
-                    //do nothing
+                else {// from multiple slice's next, or a plate picked by the phone or a command
+                    // The slice stays, unless something changed since; the messages of the plate that was left have to go.
+                    validate_current_plate(model_fits, validate_err);
+                    if (outdated) {
+                        reset_gcode_toolpaths();
+                        p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, !p->m_slice_all && p->can_current_plate_be_sliced());
+                        refresh_print();
+                    }
                 }
             }
             else
             {
                 validate_current_plate(model_fits, validate_err);
-                if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
+                if (outdated)
                 {
-                    part_plate->update_slice_result_valid_state(false);
                     // BBS
                     //p->show_action_buttons(true);
                     //p->ready_to_slice = true;
@@ -32066,21 +33375,12 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
         // update string by type
         post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%, model_fits %3%")%err.string%warnings.size() %model_fits;
-        p->last_validation_error = err.string;
+        p->sync_validation_error_notification(err);
+        p->note_validation(err, warnings);
 
         if (err.string.empty()) {
-            // Print::validate() passed, but GUI-layer blockers (filament temp
-            // mixing, cold plate incompatibility) may still be active. Their
-            // ValidateError notifications must survive this close-all — gate it.
-            const int curr_plate_idx = p->partplate_list.get_curr_plate_index();
-            const bool blocked_by_mixing = is_plate_blocked_by_filament_temp_mixing(curr_plate_idx);
-            const bool blocked_by_cold    = is_plate_blocked_by_cold_plate(curr_plate_idx);
-
             p->partplate_list.get_curr_plate()->update_apply_result_invalid(false);
             p->notification_manager->set_all_slicing_errors_gray(true);
-            if (!blocked_by_mixing && !blocked_by_cold) {
-                p->notification_manager->close_notification_of_type(NotificationType::ValidateError);
-            }
 
             // Pass the warnings from validation and either show notifications,
             // or hide the old ones.
@@ -32092,8 +33392,6 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
         else {
             // The print is not valid.
             p->partplate_list.get_curr_plate()->update_apply_result_invalid(true);
-            // Show error as notification.
-            p->notification_manager->push_validate_error_notification(err);
             p->process_validation_warnings(warnings);
             //model_fits = false;
             validate_error = true;
@@ -32118,6 +33416,28 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
     part_plate->update_slice_ready_status(model_fits);
 
     return;
+}
+
+void Plater::change_current_plate_bed_type(BedType type)
+{
+    PartPlate* curr_plate = p->partplate_list.get_curr_plate();
+    if (curr_plate->get_bed_type(true) != type) {
+        curr_plate->set_bed_type(type);
+        update_project_dirty_from_presets();
+        set_plater_dirty(true);
+    }
+}
+
+bool Plater::set_current_plate_bed_type_for_agent(BedType type)
+{
+    if (!Slic3r::AgentTestMode::enabled() || p->partplate_list.get_curr_plate() == nullptr)
+        return false;
+    // As OK in the Plate Settings dialog, with nothing else changed there.
+    take_snapshot(_u8L("Plate Settings"));
+    change_current_plate_bed_type(type);
+    update();
+    wxGetApp().obj_list()->update_selections();
+    return true;
 }
 
 void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
@@ -32151,13 +33471,8 @@ void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
     dlg.Bind(EVT_SET_BED_TYPE_CONFIRM, [this, plate_index, &dlg](wxCommandEvent& e) {
         take_snapshot(_u8L("Plate Settings"));
         PartPlate* curr_plate = p->partplate_list.get_curr_plate();
-        BedType old_bed_type = curr_plate->get_bed_type(true);
         auto bt_sel = BedType(dlg.get_bed_type_choice());
-        if (old_bed_type != bt_sel) {
-            curr_plate->set_bed_type(bt_sel);
-            update_project_dirty_from_presets();
-            set_plater_dirty(true);
-        }
+        change_current_plate_bed_type(bt_sel);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format("select bed type %1% for plate %2% at plate side") % bt_sel % plate_index;
 
         if (dlg.get_first_layer_print_seq_choice() != 0)
@@ -32236,7 +33551,7 @@ int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModi
 
             part_plate->get_print(&print, &gcode_result, NULL);
             //always apply the current plate's print
-            invalidated = p->background_process.apply(this->model(), wxGetApp().preset_bundle->full_config());
+            invalidated = p->apply_selected_plate(part_plate);
             p->notify_filament_compatibility_after_apply();
             bool model_fits, validate_err;
             validate_current_plate(model_fits, validate_err);
@@ -32244,11 +33559,11 @@ int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModi
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: after apply, invalidated= %2%, previous result_valid %3% ")%__LINE__ % invalidated %result_valid;
             if (result_valid)
             {
-                if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
+                if (p->sliced_plate_outdated(part_plate, invalidated))
                 {
                     //bool model_fits, validate_err;
                     //validate_current_plate(model_fits, validate_err);
-                    part_plate->update_slice_result_valid_state(false);
+                    p->mark_plate_outdated(part_plate);
 
                     // BBS
                     //p->show_action_buttons(true);
@@ -32530,12 +33845,32 @@ void Plater::request_slice(bool all_plates)
         p->on_action_slice_plate(evt);
 }
 
+bool Plater::set_plate_filament_map_for_agent(int plate, const std::vector<int>& map)
+{
+    if (!Slic3r::AgentTestMode::enabled() || plate < 0 || plate >= p->partplate_list.get_plate_count())
+        return false;
+    PartPlate* target = p->partplate_list.get_plate(plate);
+    if (target == nullptr)
+        return false;
+    // As Sidebar::set_filament_side ends.
+    if (map.empty())
+        target->clear_manual_filament_map();
+    else
+        target->set_manual_filament_map(map);
+    target->update_slice_result_valid_state(false);
+    set_plater_dirty(true);
+    p->sidebar->update_filament_tool_buttons();
+    on_config_change(wxGetApp().preset_bundle->full_config());
+    return true;
+}
+
 bool Plater::is_slicing_any() const
 {
     return p->m_is_slicing || p->background_process.running() || is_background_process_update_scheduled() || p->auto_reslice_pending;
 }
 
 uint64_t Plater::project_revision() const { return p->project_revision; }
+uint64_t Plater::content_revision() const { return p->content_revision; }
 uint64_t Plater::slice_request_seq() const { return p->slice_request_seq; }
 
 bool Plater::slice_request_interrupted(uint64_t request_seq) const
@@ -32547,12 +33882,41 @@ bool Plater::slice_request_interrupted(uint64_t request_seq) const
 uint64_t Plater::slice_run_seq() const { return p->slice_run_seq; }
 uint64_t Plater::slice_cancel_seq() const { return p->slice_cancel_seq; }
 
-std::string Plater::plate_validation_error(int plate) const
+std::optional<Ops::PlateProblem> Plater::plate_validation_error(int plate) const
 {
     if (p->process_completed_with_error != plate)
-        return {};
-    const std::string& error = p->delayed_error_message.empty() ? p->last_validation_error : p->delayed_error_message;
-    return error.empty() ? std::string("The plate cannot be sliced as configured") : error;
+        return std::nullopt;
+    return p->plate_blocker(plate);
+}
+
+Ops::PlateProblem Plater::priv::plate_blocker(int plate) const
+{
+    if (!delayed_error_message.empty())
+        return {true, delayed_error_message};
+    if (plate >= 0 && plate < partplate_list.get_plate_count())
+        if (std::optional<Ops::PlateProblem> blocker = partplate_list.get_plate(plate)->problems().blocker())
+            return *blocker;
+    return {true, last_validation_error.empty() ? std::string("The plate cannot be sliced as configured") : last_validation_error};
+}
+
+void Plater::priv::note_validation(const StringObjectException& error, const std::vector<StringObjectException>& warnings)
+{
+    PartPlate* plate = partplate_list.get_curr_plate();
+    if (plate == nullptr)
+        return;
+    std::vector<Ops::PlateProblem> noted;
+    for (const StringObjectException& warning : warnings) {
+        StringObjectException processed = warning; // the text as process_validation_warning() shows it
+        q->post_process_string_object_exception(processed);
+        noted.push_back({false, processed.string, problem_target(warning)});
+    }
+    plate->problems().set_validation({true, error.string, problem_target(error)}, std::move(noted), content_revision);
+}
+
+void Plater::priv::note_plate_check(const char* name, bool error, const std::string& text)
+{
+    if (PartPlate* plate = partplate_list.get_curr_plate(); plate != nullptr)
+        plate->problems().set_check(name, {error, text, {}});
 }
 
 std::optional<Plater::SliceRun> Plater::slice_run(uint64_t seq) const
@@ -32587,12 +33951,14 @@ void Plater::priv::note_run_started()
     run.request_seq_at_start = slice_request_seq;
     run.for_request          = in_slice_request;
     run.plate                = partplate_list.get_curr_plate_index();
+    if (PartPlate* plate = partplate_list.get_curr_plate(); plate != nullptr)
+        plate->problems().clear_slice_error();
     slice_runs.push_back(run);
     while (slice_runs.size() > kKeepSliceRuns)
         slice_runs.pop_front();
 }
 
-void Plater::priv::note_run_rejected(const std::string& error)
+void Plater::priv::note_run_rejected(const std::string& error, const Ops::ProblemTarget& target)
 {
     Plater::SliceRun run;
     run.seq                   = ++slice_run_seq;
@@ -32603,12 +33969,13 @@ void Plater::priv::note_run_rejected(const std::string& error)
     run.request_seq_at_start  = slice_request_seq;
     run.for_request           = true;
     run.plate                 = partplate_list.get_curr_plate_index();
+    run.target                = target;
     slice_runs.push_back(run);
     while (slice_runs.size() > kKeepSliceRuns)
         slice_runs.pop_front();
 }
 
-void Plater::priv::note_process_completed(bool cancelled, bool success, const std::string& error)
+void Plater::priv::note_process_completed(bool cancelled, bool success, const std::string& error, const Ops::ProblemTarget& target)
 {
     for (auto it = slice_runs.rbegin(); it != slice_runs.rend(); ++it)
         if (!it->finished) {
@@ -32616,6 +33983,7 @@ void Plater::priv::note_process_completed(bool cancelled, bool success, const st
             it->cancelled             = cancelled;
             it->ok                    = success && !cancelled && error.empty();
             it->error                 = error;
+            it->target                = target;
             it->revision_at_finish    = project_revision;
             it->request_seq_at_finish = slice_request_seq;
             break;
@@ -33193,7 +34561,7 @@ void Plater::apply_image_fill(const wxString &image_path)
     // correct, if coarser, result).
     const ImageFillResult res = image_fill_apply(*volume, params, model().image_assets, colors, ids);
     if (!res.ok) {
-        show_error(this, from_u8(res.error.empty() ? "The image could not be applied." : res.error));
+        show_error(this, res.error.empty() ? _L("The image could not be applied.") : _(res.error));
         return;
     }
 
@@ -33368,7 +34736,7 @@ bool Plater::PopupMenu(wxMenu *menu, const wxPoint& pos)
     SuppressBackgroundProcessingUpdate sbpu;
     // When tracking a pop-up menu, postpone error messages from the slicing result.
     m_tracking_popup_menu = true;
-    bool out = wxGetApp().mainframe->PopupMenu(menu, pos);
+    bool out = popup_menu(wxGetApp().mainframe, menu, pos);
     m_tracking_popup_menu = false;
     if (! m_tracking_popup_menu_error_message.empty()) {
         // Don't know whether the CallAfter is necessary, but it should not hurt.

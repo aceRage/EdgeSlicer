@@ -3124,7 +3124,7 @@ ModelVolumeType type_from_string(const std::string &s)
         std::string out = buffer;
 
         for (const std::string &key : config.keys())
-            if (key != "compatible_printers")
+            if (key != "compatible_printers" && !is_printer_identity_key(key))
                 out += "; " + key + " = " + config.opt_serialize(key) + "\n";
 
         if (!out.empty()) {

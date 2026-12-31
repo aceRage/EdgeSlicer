@@ -125,7 +125,7 @@ StartupSoundDialog::StartupSoundDialog(wxWindow *parent, Target target)
 
     m_preview = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(520), FromDIP(220)),
                                wxTE_MULTILINE | wxTE_READONLY | wxHSCROLL);
-    m_preview->SetFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE)));
+    m_preview->SetFont(Label::ScaledFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE))));
     v_sizer->Add(m_preview, 1, wxEXPAND | wxLEFT | wxRIGHT, gap);
 
     auto *dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
@@ -260,7 +260,7 @@ void StartupSoundDialog::update_preview()
         const StartupSound::Options opt = read_options();
         const StartupSound::Result  r   = StartupSound::midi_to_steps(m_midi, opt);
         if (!r.error.empty()) {
-            summary = from_u8(r.error);
+            summary = _(r.error);
         } else {
             m_block = StartupSound::steps_to_gcode(r.steps, m_file_name);
             summary = wxString::Format(_L("%d lines, %.1f s (at %.1f ms per unit)."), int(r.steps.size()), r.duration_s, opt.ms_per_unit);

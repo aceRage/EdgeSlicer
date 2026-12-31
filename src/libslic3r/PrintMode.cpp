@@ -89,6 +89,17 @@ const ConfigOptionPoints *print_mode_exclude_area(const PrintModeState &state, c
     return area != nullptr && area->values.size() >= 4 ? area : nullptr;
 }
 
+bool bed_exclude_area_moves_project(const ConfigBase &config, const Pointfs &project_exclude_area)
+{
+    const auto *own = config.option<ConfigOptionPoints>("bed_exclude_area");
+    if (own == nullptr || own->values.empty() || own->values == project_exclude_area)
+        return false;
+    // A sliced project carries the mode's area as its bed_exclude_area (apply_print_mode_to_config()).
+    if (const ConfigOptionPoints *mode_area = print_mode_exclude_area(resolve_print_mode(config), config))
+        return own->values.size() >= 3 && project_exclude_area != mode_area->values;
+    return true;
+}
+
 std::string print_mode_fan_repeat_line(const std::string &line, const std::string &fan_name)
 {
     if (fan_name.empty())

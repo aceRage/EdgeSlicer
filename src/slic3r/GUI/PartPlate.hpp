@@ -27,6 +27,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include "libslic3r/ExtruderAreas.hpp"
 #include "libslic3r/PlatePrintHistory.hpp"
+#include "Operations/PlateProblems.hpp"
 
 class GLUquadric;
 typedef class GLUquadric GLUquadricObject;
@@ -324,11 +325,21 @@ public:
     // The printer changed to another filament routing layout (PresetBundle::update_filament_routing_for_printer): the plate's
     // map, manual grouping and dual-nozzle confirmation were made for the old printer's extruders. Returns whether any was set.
     bool reset_filament_routing();
+    // Keeps this plate's filament_map usable after a filament was added or the printer changed: a map shorter than
+    // filament_count gets the new filaments on extruder 1 (BambuStudio PartPlate::on_filament_added), and a value
+    // outside 1..extruder_count (an H2C map on a P3C) becomes 1. The mode is kept. Returns whether the map changed.
+    bool fit_filament_map(size_t filament_count, size_t extruder_count);
     // Empty unless this plate is in manual grouping.
     std::vector<int> get_manual_filament_map() const;
     // DualNozzleSync::Confirmation JSON (saved in the project; empty = never confirmed).
     const std::string& dual_nozzle_confirm() const { return m_dual_nozzle_confirm; }
     void set_dual_nozzle_confirm(const std::string& json) { m_dual_nozzle_confirm = json; }
+
+    // What the app told the person about this plate (MCP commands). Kept beside the print history, for the same reason.
+    Ops::PlateProblems&       problems();
+    const Ops::PlateProblems& problems() const;
+    // Names this plate for as long as the project is open, through moves and undo.
+    const std::string& plate_key() const { return m_history_key; }
 
     // ---- print history (PlatePrintHistory.hpp) ----
     // When, where and on which machine this plate was sent. Persisted per plate in the project 3MF.
@@ -590,6 +601,14 @@ public:
     // the result has its moves afterwards (or never released them).
     bool reload_released_moves();
 
+    // The G-code of a sliced plate is a temporary file, which a temp cleaner can delete while the plate stays sliced.
+    // Both look at the disk: call them when the user (or a command) acts on the plate, never per frame or UI update.
+    bool gcode_file_missing() const;
+    // Turns a plate whose G-code file is missing unsliced, so that slicing it makes the file again. A plate that has
+    // nothing to slice from (a loaded .gcode.3mf) stays as it is. Call only while nothing is processing this plate.
+    // True if the plate was turned unsliced.
+    bool drop_slice_without_gcode_file();
+
     void update_slicing_percent(float percent)
     {
         m_slice_percent = percent;
@@ -758,6 +777,8 @@ class PartPlateList : public ObjectBase
     // Every plate's print history, by PartPlate::m_history_key. Not part of the undo snapshot and
     // not cleared by undo/redo's reset(false): only a new or reloaded project empties it.
     std::map<std::string, PlateHistory::History> m_print_histories;
+    // Every plate's problems, by the same key and emptied with them. Not saved.
+    std::map<std::string, Ops::PlateProblems> m_plate_problems;
 
     void init();
     //compute the origin for printable plate with index i
@@ -766,6 +787,7 @@ class PartPlateList : public ObjectBase
     Vec3d compute_origin_for_unprintable();
     //compute shape position
     Vec2d compute_shape_position(int index, int cols);
+    void set_current_plate_only(int index); // CurrentPlateSwitch
     //generate icon textures
     void generate_icon_textures();
     void release_icon_textures();
@@ -779,6 +801,17 @@ class PartPlateList : public ObjectBase
     friend class PartPlate;
 
 public:
+    // Puts the prime tower of a plate where it fits: when the plate prints one, and the position project_config stores for
+    // it does not hold the tower the plate needs now, a position that does is stored there. A tower that fits stays where
+    // it is, and one no position holds is left for Print::validate to refuse. full_config is the project's full config
+    // (it carries the same position). Returns true when the stored position changed. Reads and writes nothing else.
+    bool fit_wipe_tower_to_plate(int plate_id, const DynamicPrintConfig &full_config, DynamicPrintConfig &project_config,
+                                 WipeTowerRelocation *relocation = nullptr);
+    // The same for the open project, with the notice for a tower that had to be placed elsewhere. For the scene, and
+    // before every Print::apply() that is validated: a filament change added in the preview gives a plate a tower without
+    // a scene reload, and the check then met the position no tower had used yet.
+    bool settle_wipe_tower(int plate_id, const DynamicPrintConfig &full_config);
+
     class BedTextureInfo {
     public:
         class TexturePart {
@@ -914,6 +947,22 @@ public:
 
     //select plate
     int select_plate(int index);
+
+    // Makes a plate the current one only while its Print is applied, and puts the plate that was current back: no undo
+    // step, no event, nothing in the windows. The caller points the background process and the print volume state at the
+    // plate, before and after.
+    class CurrentPlateSwitch
+    {
+    public:
+        CurrentPlateSwitch(PartPlateList &list, int index) : m_list(list), m_shown(list.m_current_plate) { m_list.set_current_plate_only(index); }
+        ~CurrentPlateSwitch() { m_list.set_current_plate_only(m_shown); }
+        CurrentPlateSwitch(const CurrentPlateSwitch &)            = delete;
+        CurrentPlateSwitch &operator=(const CurrentPlateSwitch &) = delete;
+
+    private:
+        PartPlateList &m_list;
+        const int      m_shown;
+    };
 
     //get the plate counts, not including the invalid plate
     int get_plate_count() const;
@@ -1072,6 +1121,8 @@ public:
     void set_filament_count(int filament_count);
     void on_filament_deleted(int filament_count, int filament_id);
     void on_filament_added(int filament_count);
+    // PartPlate::fit_filament_map on every plate; a plate whose map changed loses its slice result.
+    void fit_filament_maps(size_t filament_count, size_t extruder_count);
 
     BedTextureInfo bed_texture_info[btCount];
     BedTextureInfo cali_texture_info;

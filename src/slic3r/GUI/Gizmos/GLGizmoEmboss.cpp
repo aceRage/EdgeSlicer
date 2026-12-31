@@ -1,4 +1,5 @@
 #include "GLGizmoEmboss.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
@@ -834,8 +835,12 @@ void GLGizmoEmboss::on_render() {
         glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
         // while one of them is dragged, only that one is drawn
         const bool is_handle_dragging = m_handles.is_handle_dragging();
-        if (!is_handle_dragging)
+        if (!is_handle_dragging) {
+            // the color set can change while the gizmo is open, see update_handles_visibility()
+            if (m_handles.is_visible())
+                m_rotate_gizmo.set_highlight_color(axis_color(2));
             m_rotate_gizmo.render();
+        }
         if (!m_dragging || is_handle_dragging)
             m_handles.render();
     }
@@ -1105,7 +1110,7 @@ void GLGizmoEmboss::update_handles_visibility()
                          selection.volumes_count() == 1 && selection.get_mode() == Selection::Volume;
     m_handles.set_visible(visible);
     // Together with the handles the in-plane ring is the blue Z ring of the three.
-    m_rotate_gizmo.set_highlight_color(visible ? AXES_COLOR[2] : ColorRGBA(.6f, .6f, .6f, .3f));
+    m_rotate_gizmo.set_highlight_color(visible ? axis_color(2) : ColorRGBA(.6f, .6f, .6f, .3f));
 }
 
 void GLGizmoEmboss::on_handles_drag_finished(const EmbossTransformHandles::Result &result)
@@ -4209,7 +4214,7 @@ bool GLGizmoEmboss::choose_font_by_wxdialog()
         wxString message = GUI::format_wxstr(
             _L("Font \"%1%\" can't be used. Please select another."),
             emboss_style.name);
-        wxString      title = "Selected font is NOT True-type.";
+        wxString      title = _L("Selected font is NOT True-type.");
         MessageDialog not_loaded_font_message(nullptr, message, title, wxOK);
         not_loaded_font_message.ShowModal();
         return choose_font_by_wxdialog();
@@ -4246,10 +4251,10 @@ bool GLGizmoEmboss::choose_true_type_file()
     wxArrayString input_files;
     wxString      fontDir      = wxEmptyString;
     wxString      selectedFile = wxEmptyString;
-    wxFileDialog  dialog(nullptr, "Choose one or more files (TTF, TTC):",
+    wxFileDialog  dialog(nullptr, _L("Choose one or more files (TTF, TTC):"),
                         fontDir, selectedFile, file_wildcards(FT_FONTS),
                         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-    if (dialog.ShowModal() == wxID_OK) dialog.GetPaths(input_files);
+    if (dialog.ShowModal() == wxID_OK) AgentPicker::picked_paths(dialog, input_files);
     if (input_files.IsEmpty()) return false;
     size_t index = m_style_manager.get_fonts().size();
     // use first valid font

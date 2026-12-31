@@ -86,6 +86,7 @@ public:
 
     bool skip() const { return (this->flags & SKIP) != 0; }
     void set_skip() { this->flags |= SKIP; }
+    void clear_skip() { this->flags &= ~SKIP; }
 
     bool is_seed_candidate() const { return (this->flags & NO_SEED) == 0 && ! this->skip(); }
     void set_no_seed(bool set) { if (set) this->flags |= NO_SEED; else this->flags &= ~NO_SEED; }
@@ -1156,12 +1157,32 @@ struct OpenPolyline {
     void reverse() {
         std::swap(start, end);
         std::reverse(points.begin(), points.end());
+        turned_length = length - turned_length;
+    }
+    // Take over the length of another polyline, whose points were just attached to this one, and mark it as consumed.
+    void consume(OpenPolyline &other, bool other_reversed) {
+        length        += other.length;
+        turned_length += other_reversed ? other.length - other.turned_length : other.turned_length;
+        other.points.clear();
+        other.length        = 0.;
+        other.turned_length = 0.;
+        other.consumed      = true;
     }
     IntersectionReference   start;
     IntersectionReference   end;
     Points                  points;
     double                  length;
+    // Length of the pieces of this polyline that run against the orientation of the triangles they were cut from.
+    double                  turned_length { 0. };
     bool                    consumed;
+};
+
+// A closed loop patched from pieces that disagree about its orientation.
+struct PatchedLoop {
+    // Index into the output loops.
+    size_t                  loop_idx;
+    // Share of the loop's length running against the orientation of the triangles it was cut from, 0 to 1.
+    double                  turned_ratio;
 };
 
 // called by make_loops() to connect sliced triangles into closed loops and open polylines by the triangle connectivity.
@@ -1280,6 +1301,34 @@ static void chain_lines_by_triangle_connectivity(IntersectionLines &lines, const
     }
 }
 
+// called by make_loops() to drop lines that repeat another line, as a triangle stored twice produces them. Such a repeated line
+// only gets in the way when open polylines are being connected. Returns false if there were none.
+static bool remove_repeated_lines(IntersectionLines &lines)
+{
+    std::vector<const IntersectionLine*> sorted;
+    sorted.reserve(lines.size());
+    for (const IntersectionLine &line : lines)
+        sorted.emplace_back(&line);
+    auto key = [](const IntersectionLine *l) { return std::make_tuple(l->a.x(), l->a.y(), l->b.x(), l->b.y()); };
+    // Keep the first one of equal lines, thus compare the addresses as well.
+    std::sort(sorted.begin(), sorted.end(), [key](const IntersectionLine *l, const IntersectionLine *r) {
+        return std::make_pair(key(l), l) < std::make_pair(key(r), r);
+    });
+    std::vector<bool> repeated(lines.size(), false);
+    bool              found = false;
+    for (size_t i = 1; i < sorted.size(); ++ i)
+        if (key(sorted[i - 1]) == key(sorted[i]))
+            found = repeated[sorted[i] - lines.data()] = true;
+    if (found) {
+        size_t j = 0;
+        for (size_t i = 0; i < lines.size(); ++ i)
+            if (! repeated[i])
+                lines[j ++] = lines[i];
+        lines.erase(lines.begin() + j, lines.end());
+    }
+    return found;
+}
+
 std::vector<OpenPolyline*> open_polylines_sorted(std::vector<OpenPolyline> &open_polylines, bool update_lengths)
 {
     std::vector<OpenPolyline*> out;
@@ -1294,9 +1343,23 @@ std::vector<OpenPolyline*> open_polylines_sorted(std::vector<OpenPolyline> &open
     return out;
 }
 
+// Store a polyline which was just closed as a loop. If it was patched from pieces of opposite orientation, let
+// orient_patched_loops() know about it.
+static void close_open_polyline(OpenPolyline &opl, Polygons &loops, std::vector<PatchedLoop> &patched_loops)
+{
+    if (opl.points.size() >= 3) {
+        if (opl.turned_length > 0. && opl.length > 0.)
+            patched_loops.push_back({ loops.size(), opl.turned_length / opl.length });
+        loops.emplace_back(std::move(opl.points));
+    }
+    opl.points.clear();
+    opl.consumed = true;
+}
+
 // called by make_loops() to connect remaining open polylines across shared triangle edges and vertices.
 // Depending on "try_connect_reversed", it may or may not connect segments crossing triangles of opposite orientation.
-static void chain_open_polylines_exact(std::vector<OpenPolyline> &open_polylines, Polygons &loops, bool try_connect_reversed)
+static void chain_open_polylines_exact(std::vector<OpenPolyline> &open_polylines, Polygons &loops,
+                                       std::vector<PatchedLoop> &patched_loops, bool try_connect_reversed)
 {
     // Store the end points of open_polylines into vectors sorted
     struct OpenPolylineEnd {
@@ -1305,20 +1368,24 @@ static void chain_open_polylines_exact(std::vector<OpenPolyline> &open_polylines
         // Is it the start or end point?
         bool             start;
         const IntersectionReference& ipref() const { return start ? polyline->start : polyline->end; }
+        IntersectionReference&       ipref() { return start ? polyline->start : polyline->end; }
+        // Is it known which vertex or edge this end lies on?
+        bool has_id() const { const IntersectionReference &r = ipref(); return r.point_id != -1 || r.edge_id != -1; }
         // Return a unique ID for the intersection point.
-        // Return a positive id for a point, or a negative id for an edge.
-        int id() const { const IntersectionReference &r = ipref(); return (r.point_id >= 0) ? r.point_id : - r.edge_id; }
+        // Return a zero or positive id for a point, or a negative id for an edge.
+        int id() const { const IntersectionReference &r = ipref(); return (r.point_id >= 0) ? r.point_id : - r.edge_id - 1; }
         bool operator==(const OpenPolylineEnd &rhs) const { return this->polyline == rhs.polyline && this->start == rhs.start; }
     };
     auto by_id_lower = [](const OpenPolylineEnd &ope1, const OpenPolylineEnd &ope2) { return ope1.id() < ope2.id(); };
     std::vector<OpenPolylineEnd> by_id;
     by_id.reserve(2 * open_polylines.size());
-    for (OpenPolyline &opl : open_polylines) {
-        if (opl.start.point_id != -1 || opl.start.edge_id != -1)
-            by_id.emplace_back(OpenPolylineEnd(&opl, true));
-        if (try_connect_reversed && (opl.end.point_id != -1 || opl.end.edge_id != -1))
-            by_id.emplace_back(OpenPolylineEnd(&opl, false));
-    }
+    for (OpenPolyline &opl : open_polylines)
+        if (! opl.consumed) {
+            if (OpenPolylineEnd start(&opl, true); start.has_id())
+                by_id.emplace_back(start);
+            if (OpenPolylineEnd end(&opl, false); try_connect_reversed && end.has_id())
+                by_id.emplace_back(end);
+        }
     std::sort(by_id.begin(), by_id.end(), by_id_lower);
     // Find an iterator to by_id_lower for the particular end of OpenPolyline (by comparing the OpenPolyline pointer and the start attribute).
     auto find_polyline_end = [&by_id, by_id_lower](const OpenPolylineEnd &end) -> std::vector<OpenPolylineEnd>::iterator {
@@ -1335,12 +1402,27 @@ static void chain_open_polylines_exact(std::vector<OpenPolyline> &open_polylines
             continue;
         opl->consumed = true;
         OpenPolylineEnd end(opl, false);
+        // If the polylines may be connected by mixing their orientations, extend this one at both its ends.
+        bool try_other_end = try_connect_reversed;
         for (;;) {
             // find a line starting where last one finishes
-            auto it_next_start = std::lower_bound(by_id.begin(), by_id.end(), end, by_id_lower);
+            auto it_next_start = end.has_id() ? std::lower_bound(by_id.begin(), by_id.end(), end, by_id_lower) : by_id.end();
             for (; it_next_start != by_id.end() && it_next_start->id() == end.id(); ++ it_next_start)
                 if (! it_next_start->polyline->consumed)
                     goto found;
+            if (try_other_end) {
+                // Nothing continues at this end, continue at the other one.
+                try_other_end = false;
+                auto it_start = find_polyline_end(OpenPolylineEnd(opl, true));
+                auto it_end   = find_polyline_end(end);
+                opl->reverse();
+                // The end points stay where they are in the sorted array, but what was the start is now the end and vice versa.
+                if (it_start != by_id.end())
+                    it_start->start = false;
+                if (it_end != by_id.end())
+                    it_end->start = true;
+                continue;
+            }
             // The current loop could not be closed. Unmark the segment.
             opl->consumed = false;
             break;
@@ -1353,21 +1435,27 @@ static void chain_open_polylines_exact(std::vector<OpenPolyline> &open_polylines
                 auto it = it_next_start->polyline->points.rbegin();
                 std::copy(++ it, it_next_start->polyline->points.rend(), back_inserter(opl->points));
             }
-            opl->length += it_next_start->polyline->length;
             // Mark the next polyline as consumed.
-            it_next_start->polyline->points.clear();
-            it_next_start->polyline->length = 0.;
-            it_next_start->polyline->consumed = true;
+            opl->consume(*it_next_start->polyline, ! it_next_start->start);
+            // The other end of the next polyline becomes the end of the current one.
+            OpenPolylineEnd next_end(it_next_start->polyline, ! it_next_start->start);
             if (try_connect_reversed) {
                 // Running in a mode, where the polylines may be connected by mixing their orientations.
                 // Update the end point lookup structure after the end point of the current polyline was extended.
                 auto it_end      = find_polyline_end(end);
-                auto it_next_end = find_polyline_end(OpenPolylineEnd(it_next_start->polyline, !it_next_start->start));
+                auto it_next_end = find_polyline_end(next_end);
+                assert(it_end != by_id.end());
                 // Swap the end points of the current and next polyline, but keep the polyline ptr and the start flag.
-                std::swap(opl->end, it_next_end->start ? it_next_end->polyline->start : it_next_end->polyline->end);
+                std::swap(opl->end, next_end.ipref());
                 // Swap the positions of OpenPolylineEnd structures in the sorted array to match their respective end point positions.
-                std::swap(*it_end, *it_next_end);
-            }
+                if (it_next_end == by_id.end())
+                    // The new end has no ID, it is not stored in the sorted array.
+                    *it_end = next_end;
+                else
+                    std::swap(*it_end, *it_next_end);
+            } else
+                // The end points are not stored in the sorted array.
+                opl->end = next_end.ipref();
             // Check whether we closed this loop.
             if ((opl->start.edge_id  != -1 && opl->start.edge_id  == opl->end.edge_id) ||
                 (opl->start.point_id != -1 && opl->start.point_id == opl->end.point_id)) {
@@ -1376,15 +1464,7 @@ static void chain_open_polylines_exact(std::vector<OpenPolyline> &open_polylines
                 //assert(opl->points.front().edge_id  == opl->points.back().edge_id);
                 // Remove the duplicate last point.
                 opl->points.pop_back();
-                if (opl->points.size() >= 3) {
-                    if (try_connect_reversed && area(opl->points) < 0)
-                        // The closed polygon is patched from pieces with messed up orientation, therefore
-                        // the orientation of the patched up polygon is not known.
-                        // Orient the patched up polygons CCW. This heuristic may close some holes and cavities.
-                        std::reverse(opl->points.begin(), opl->points.end());
-                    loops.emplace_back(std::move(opl->points));
-                }
-                opl->points.clear();
+                close_open_polyline(*opl, loops, patched_loops);
                 break;
             }
             // Continue with the current loop.
@@ -1395,13 +1475,15 @@ static void chain_open_polylines_exact(std::vector<OpenPolyline> &open_polylines
 // called by make_loops() to connect remaining open polylines across shared triangle edges and vertices, 
 // possibly closing small gaps.
 // Depending on "try_connect_reversed", it may or may not connect segments crossing triangles of opposite orientation.
-static void chain_open_polylines_close_gaps(std::vector<OpenPolyline> &open_polylines, Polygons &loops, double max_gap, bool try_connect_reversed)
+// "last_round" is set for the largest max_gap: a polyline without another one to connect to is then closed, however short it is.
+static void chain_open_polylines_close_gaps(std::vector<OpenPolyline> &open_polylines, Polygons &loops,
+                                            std::vector<PatchedLoop> &patched_loops, double max_gap, bool last_round, bool try_connect_reversed)
 {
     const coord_t max_gap_scaled = (coord_t)scale_(max_gap);
 
     // Sort the open polylines by their length, so the new loops will be seeded from longer chains.
-    // Update the polyline lengths, return only not yet consumed polylines.
-    std::vector<OpenPolyline*> sorted_by_length = open_polylines_sorted(open_polylines, true);
+    // Return only not yet consumed polylines.
+    std::vector<OpenPolyline*> sorted_by_length = open_polylines_sorted(open_polylines, false);
 
     // Store the end points of open_polylines into ClosestPointInRadiusLookup<OpenPolylineEnd>.
     struct OpenPolylineEnd {
@@ -1431,18 +1513,23 @@ static void chain_open_polylines_close_gaps(std::vector<OpenPolyline> &open_poly
             // The end point of this polyline will be modified, thus the following entry will become invalid. Remove it.
             closest_end_point_lookup.erase(end);
         opl->consumed = true;
-        size_t n_segments_joined = 1;
+        // If the polylines may be connected by mixing their orientations, extend this one at both its ends.
+        bool try_other_end = try_connect_reversed;
         for (;;) {
             // Find a line starting where last one finishes, only return non-consumed open polylines (OpenPolylineEndAccessor returns null for consumed).
             std::pair<const OpenPolylineEnd*, double> next_start_and_dist = closest_end_point_lookup.find(end.point());
             const OpenPolylineEnd *next_start = next_start_and_dist.first;
             // Check whether we closed this loop.
             double current_loop_closing_distance2 = (opl->points.back() - opl->points.front()).cast<double>().squaredNorm();
-            bool   loop_closed = current_loop_closing_distance2 < coordf_t(max_gap_scaled) * coordf_t(max_gap_scaled);
-            if (next_start != nullptr && loop_closed && current_loop_closing_distance2 < next_start_and_dist.second) {
+            // Always connect to the nearest end: do not close the loop if another polyline is closer than the start of this one.
+            // A single line is no loop, it has to wait for a polyline to connect to.
+            bool   loop_closed = opl->points.size() > 2 &&
+                current_loop_closing_distance2 < coordf_t(max_gap_scaled) * coordf_t(max_gap_scaled) &&
+                (next_start == nullptr || current_loop_closing_distance2 <= next_start_and_dist.second);
+            if (loop_closed && (next_start != nullptr || ! last_round)) {
                 // Heuristics to decide, whether to close the loop, or connect another polyline.
                 // One should avoid closing loops shorter than max_gap_scaled.
-                loop_closed = sqrt(current_loop_closing_distance2) < 0.3 * length(opl->points);
+                loop_closed = sqrt(current_loop_closing_distance2) < 0.3 * opl->length;
             }
             if (loop_closed) {
                 // Remove the start point of the current polyline from the lookup.
@@ -1455,17 +1542,19 @@ static void chain_open_polylines_close_gaps(std::vector<OpenPolyline> &open_poly
                 } else {
                     // The end points are different, keep both of them.
                 }
-                if (opl->points.size() >= 3) {
-                    if (try_connect_reversed && n_segments_joined > 1 && area(opl->points) < 0)
-                        // The closed polygon is patched from pieces with messed up orientation, therefore
-                        // the orientation of the patched up polygon is not known.
-                        // Orient the patched up polygons CCW. This heuristic may close some holes and cavities.
-                        std::reverse(opl->points.begin(), opl->points.end());
-                    loops.emplace_back(std::move(opl->points));
-                }
-                opl->points.clear();
-                opl->consumed = true;
+                close_open_polyline(*opl, loops, patched_loops);
                 break;
+            }
+            if (next_start == nullptr && try_other_end) {
+                // Nothing continues at this end, continue at the other one.
+                try_other_end = false;
+                // Move the start point in the lookup, which does not see it as long as the polyline is marked as consumed.
+                opl->consumed = false;
+                closest_end_point_lookup.erase(OpenPolylineEnd(opl, true));
+                opl->reverse();
+                closest_end_point_lookup.insert(OpenPolylineEnd(opl, true));
+                opl->consumed = true;
+                continue;
             }
             if (next_start == nullptr) {
                 // The current loop could not be closed. Unmark the segment.
@@ -1487,15 +1576,50 @@ static void chain_open_polylines_close_gaps(std::vector<OpenPolyline> &open_poly
                     ++ it;
                 std::copy(it, next_start->polyline->points.rend(), back_inserter(opl->points));
             }
-            ++ n_segments_joined;
             // Remove the end points of the consumed polyline segment from the lookup.
-            OpenPolyline *opl2 = next_start->polyline;
+            OpenPolyline *opl2          = next_start->polyline;
+            const bool    opl2_reversed = ! next_start->start;
             closest_end_point_lookup.erase(OpenPolylineEnd(opl2, true));
             if (try_connect_reversed)
                 closest_end_point_lookup.erase(OpenPolylineEnd(opl2, false));
-            opl2->points.clear();
-            opl2->consumed = true;
+            opl->consume(*opl2, opl2_reversed);
             // Continue with the current loop.
+        }
+    }
+}
+
+// called by make_loops() to decide whether loops patched from pieces of opposite orientation are contours (CCW) or holes (CW).
+static void orient_patched_loops(Polygons &loops, std::vector<PatchedLoop> &patched_loops)
+{
+    if (patched_loops.empty())
+        return;
+
+    std::vector<double>      areas;
+    std::vector<BoundingBox> bboxes;
+    areas.reserve(loops.size());
+    bboxes.reserve(loops.size());
+    for (const Polygon &loop : loops) {
+        areas.emplace_back(loop.area());
+        bboxes.emplace_back(get_extents(loop));
+    }
+    // From the largest to the smallest one, so that everything around a loop has its orientation already.
+    std::stable_sort(patched_loops.begin(), patched_loops.end(), [&areas](const PatchedLoop &l, const PatchedLoop &r) {
+        return std::abs(areas[l.loop_idx]) > std::abs(areas[r.loop_idx]);
+    });
+    for (const PatchedLoop &patched : patched_loops) {
+        double &area = areas[patched.loop_idx];
+        // How many times is this loop surrounded by material? A loop that only touches another one is outside of it.
+        const Point &pt      = loops[patched.loop_idx].points.front();
+        int          winding = 0;
+        for (size_t i = 0; i < loops.size(); ++ i)
+            if (i != patched.loop_idx && std::abs(areas[i]) > std::abs(area) && bboxes[i].contains(pt) && contains(loops[i], pt, false))
+                winding += areas[i] > 0. ? 1 : -1;
+        // There are no holes outside of the material. Inside of it follow the triangles if most of them agree,
+        // otherwise a loop inside the material is a hole.
+        bool ccw = winding <= 0 || (patched.turned_ratio < 0.25 ? area > 0. : patched.turned_ratio > 0.75 && area < 0.);
+        if (ccw != (area > 0.)) {
+            loops[patched.loop_idx].reverse();
+            area = - area;
         }
     }
 }
@@ -1534,6 +1658,18 @@ static Polygons make_loops(
 
     std::vector<OpenPolyline> open_polylines;
     chain_lines_by_triangle_connectivity(lines, coplanar_edges, loops, open_polylines);
+    if (open_polylines.empty())
+        // The usual case, the mesh has no faults at this height.
+        return loops;
+
+    if (remove_repeated_lines(lines)) {
+        // Start again without the repeated lines.
+        for (IntersectionLine &line : lines)
+            line.clear_skip();
+        loops.clear();
+        open_polylines.clear();
+        chain_lines_by_triangle_connectivity(lines, coplanar_edges, loops, open_polylines);
+    }
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
         {
@@ -1546,11 +1682,14 @@ static Polygons make_loops(
         }
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 
+    // Loops patched from pieces that disagree about the orientation of the loop.
+    std::vector<PatchedLoop> patched_loops;
+
     // Now process the open polylines.
     // Do it in two rounds, first try to connect in the same direction only,
     // then try to connect the open polylines in reversed order as well.
-    chain_open_polylines_exact(open_polylines, loops, false);
-    chain_open_polylines_exact(open_polylines, loops, true);
+    chain_open_polylines_exact(open_polylines, loops, patched_loops, false);
+    chain_open_polylines_exact(open_polylines, loops, patched_loops, true);
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     {
@@ -1568,19 +1707,20 @@ static Polygons make_loops(
     }
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 
-    // Try to close gaps.
+    // Try to close gaps, the smallest ones first: ends that touch have to be connected, whatever the orientation of their
+    // triangles, before anything is connected across a real gap.
     // Do it in two rounds, first try to connect in the same direction only,
     // then try to connect the open polylines in reversed order as well.
-#if 0
-    for (double max_gap : { EPSILON, 0.001, 0.1, 1., 2. }) {
-        chain_open_polylines_close_gaps(open_polylines, *loops, max_gap, false);
-        chain_open_polylines_close_gaps(open_polylines, *loops, max_gap, true);
+    const double max_gaps[] = { EPSILON, 0.001, 0.01, 0.1, 0.5, 1., 2. }; //mm
+    for (double max_gap : max_gaps) {
+        if (std::all_of(open_polylines.begin(), open_polylines.end(), [](const OpenPolyline &opl) { return opl.consumed; }))
+            break;
+        const bool last_round = max_gap == *std::prev(std::end(max_gaps));
+        chain_open_polylines_close_gaps(open_polylines, loops, patched_loops, max_gap, last_round, false);
+        chain_open_polylines_close_gaps(open_polylines, loops, patched_loops, max_gap, last_round, true);
     }
-#else
-    const double max_gap = 2.; //mm
-    chain_open_polylines_close_gaps(open_polylines, loops, max_gap, false);
-    chain_open_polylines_close_gaps(open_polylines, loops, max_gap, true);
-#endif
+
+    orient_patched_loops(loops, patched_loops);
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     {
@@ -1959,7 +2099,7 @@ static inline bool is_identity(const Transform3d &trafo)
     return trafo.matrix() == Transform3d::Identity().matrix();
 }
 
-static std::vector<stl_vertex> transform_mesh_vertices_for_slicing(const indexed_triangle_set &mesh, const Transform3d &trafo)
+std::vector<stl_vertex> transform_mesh_vertices_for_slicing(const indexed_triangle_set &mesh, const Transform3d &trafo)
 {
     // Copy and scale vertices in XY, don't scale in Z.
     // Possibly apply the transformation.

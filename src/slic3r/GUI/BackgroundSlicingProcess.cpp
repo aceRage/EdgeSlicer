@@ -105,7 +105,7 @@ std::pair<std::string, std::vector<size_t>> SlicingProcessCompletedEvent::format
     } catch (std::exception &ex) {
         error = ex.what();
     } catch (...) {
-        error = "Unknown C++ exception.";
+        error = _u8L("Unknown C++ exception.");
     }
     return std::make_pair(std::move(error), std::vector<size_t>{monospace});
 }
@@ -250,6 +250,9 @@ void BackgroundSlicingProcess::process_fff()
 		wxQueueEvent(this->owner(), evt.Clone());
 
 		m_temp_output_path = this->get_current_plate()->get_tmp_gcode_path();
+		// Only a plate with nothing to slice from gets here without its file (PartPlate::drop_slice_without_gcode_file()).
+		if (! boost::filesystem::exists(m_temp_output_path))
+			throw Slic3r::ExportError(_u8L("Print file not found. Please slice again."));
 		if (! m_export_path.empty()) {
 			BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: export gcode from %2% directly to %3%")%__LINE__%m_temp_output_path %m_export_path;
 		}
@@ -784,6 +787,11 @@ Print::ApplyStatus BackgroundSlicingProcess::apply(const Model &model, const Dyn
 		if (!(plater && plater->only_gcode_mode()))
 			CostOverrides::apply(new_config, *CostOverrides::global(), &GUI::wxGetApp().preset_bundle->filaments,
 			                    &GUI::wxGetApp().preset_bundle->printers);
+	}
+	if (m_print->technology() == ptFFF) {
+		const auto plater = this->owner();
+		if (plater && !plater->only_gcode_mode())
+			plater->set_grouping_spools(*m_fff_print, new_config);
 	}
 	Print::ApplyStatus invalidated = m_print->apply(model, new_config);
 
