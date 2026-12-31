@@ -47,6 +47,8 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <wx/button.h>
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -630,7 +632,7 @@ void register_reach_tools(CommandCatalog& catalog)
         "undo step); null or \"Default Plate\" makes it follow the project again. Refused with one_bed_type on a printer without a choice.\n"
         "- filament_colour, alone in its call and in agent test mode only: the colour of one filament slot, as its colour swatch in the "
         "sidebar sets it: {slot, colours, gradient}. `slot` counts from 0; `colours` is one \"#RRGGBB\" or up to 4, side by side in equal "
-        "parts; with `gradient` true 2 to 5 that follow each other along the filament. No undo step, as in the app. "
+        "parts; with `gradient` true 2 to 5 that follow each other along the filament. No undo step, as in the app, and a slice made earlier is dropped. "
         "`recalculates_flush_volumes` true: the app's automatic calculation is on and writes new flush volumes right after the "
         "reply (project_get_settings reads them). Refused with no_such_slot. A colour of a filament's own list, unequal parts, rotation and glow are "
         "set in the dialog the swatch opens (widget_click).\n"
