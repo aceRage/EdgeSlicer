@@ -97,6 +97,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
 .sheet-msg.err { color: var(--err-fg); }
 .jerr { color: var(--err-fg); font-size: 12px; }
 .jok { color: var(--ok-fg); font-size: 12px; }
+.jwarn { color: var(--warn-fg); font-size: 12px; }
+.chip.ck-warn { color: var(--warn-fg); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>
 </head>
@@ -130,6 +132,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     <div id="start-job" class="lmeta"></div>
     <label for="start-printer">Printer</label>
     <select id="start-printer"></select>
+    <div id="start-compat" class="sheet-msg" role="status"></div>
     <div id="start-sheet"></div>
     <div id="start-msg" class="sheet-msg" role="status"></div>
     <label class="tick" for="start-plate"><input type="checkbox" id="start-plate"> The plate is clear</label>
@@ -196,7 +199,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         manual_start: 'Waiting for Start.',
         dispatch_busy: 'Another job is being sent.',
         stagger: 'Waiting a moment after the last start.',
-        cooldown: 'Waiting a minute after the last print finished.'
+        cooldown: 'Waiting a minute after the last print finished.',
+        nozzle_not_checked: 'Nozzle not checked: the file does not say which nozzle it was sliced for.'
     };
     // What the hub says when a Start is refused, beyond the block reasons (PR 5).
     var START_CODES = {
@@ -205,7 +209,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         dispatch_off: 'Starting from the Work List is switched off on this PC.',
         plate_not_confirmed: 'Tick \u201cThe plate is clear\u201d first.',
         stale: 'The Work List changed meanwhile. Look again and press Start.',
-        read_only: 'This copy cannot start jobs: the Work List belongs to the main EdgeSlicer install.'
+        read_only: 'This copy cannot start jobs: the Work List belongs to the main EdgeSlicer install.',
+        printer_required: 'Pick the printer this job should start on.'
     };
     var STATES = { queued: 'Queued', blocked: 'Blocked', ready: 'Ready', sending: 'Sending', printing: 'Printing', done: 'Done',
                    failed: 'Failed', cancelled: 'Cancelled', handed_off: 'Handed off', unknown: 'Unknown: check the printer' };
@@ -301,6 +306,44 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         });
     }
     function jobPrinter(j) { return j.target && j.target.printer ? printerById(j.target.printer) : null; }
+    // ---- compatibility (PR 6) ----
+    // The hub checks each waiting job against its printer (or every printer of a pool's model):
+    // model, nozzle, the filament loaded. "Not checked" is said, never taken for a pass.
+    function compatHard(c) {
+        if (!c) return '';
+        if (c.pool) return (c.state === 'mismatch' || c.state === 'none') ? (c.text || REASONS[c.block] || '') : '';
+        return c.state === 'mismatch' && (c.block === 'model_mismatch' || c.block === 'nozzle_mismatch') ? (c.text || REASONS[c.block] || '') : '';
+    }
+    function compatBadges(c, into) {
+        var notes = c.notes || [];
+        function note(prefix) { for (var i = 0; i < notes.length; i++) if (notes[i].indexOf(prefix) === 0) return notes[i]; return ''; }
+        [['nozzle', 'Nozzle not checked', 'Nozzle not checked'], ['filament', 'Filament not checked', 'Filament not checked']].forEach(function(k) {
+            if (c[k[0]] !== 'not_checked' || c.state === 'unknown') return;
+            var b = el('span', 'chip ck-warn', k[1]); b.title = note(k[2]) || k[1]; into.appendChild(b);
+        });
+        if (c.colour === 'mismatch') { var b = el('span', 'chip ck-warn', 'Colour differs'); b.title = note('Colour differs') || 'A colour differs from the loaded filament.'; into.appendChild(b); }
+        else if (c.colour === 'not_checked' && c.filament === 'ok') { var b2 = el('span', 'chip ck-warn', 'Colour not checked'); b2.title = note('Colour not checked') || ''; into.appendChild(b2); }
+    }
+    function compatLines(j, into) {
+        var c = j.compat;
+        if (!c) return;
+        if (c.pool) {
+            into.appendChild(el('div', c.state === 'ok' ? 'jline' : (c.state === 'waiting' ? 'jwarn' : 'reason'), c.text || ''));
+            var best = (c.candidates || []).filter(function(x) { return x.id === c.printer; })[0];
+            if (best && best.compat && best.compat.state !== 'ok') { var bl = el('div', 'jline'); compatBadges(best.compat, bl); if (bl.childNodes.length) into.appendChild(bl); }
+            return;
+        }
+        if (c.state === 'ok') { into.appendChild(el('div', 'jok', 'Fits this printer: model, nozzle and filament checked.')); return; }
+        if (c.text && c.state !== 'warning') into.appendChild(el('div', c.state === 'mismatch' ? 'reason' : 'jwarn', c.text));
+        var line = el('div', 'jline'); compatBadges(c, line);
+        if (line.childNodes.length) into.appendChild(line);
+    }
+    // The block line, unless the compatibility line already says it in more words.
+    function blockLine(j, into) {
+        if (j.state !== 'blocked' || !j.block_reason) return;
+        if (j.compat && j.compat.state === 'mismatch' && j.compat.block === j.block_reason) return;
+        into.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+    }
     function jobActions(j) {
         var box = el('div', 'jacts');
         if (READONLY) return box;
@@ -310,7 +353,9 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             // PR 5: a person's Start, after the confirm sheet. Never for a printer that can only be
             // handed off (a Bambu printer without a LAN route).
             var st = el('button', 'primary', 'Start\u2026');
+            var hard = compatHard(j.compat);
             if (jp && !jp.can_send) { st.disabled = true; st.title = 'This printer cannot be started from the Work List. Use Hand off or Export.'; }
+            else if (hard) { st.disabled = true; st.title = hard; }
             else if (j.hold) { st.disabled = true; st.title = 'Release the hold first.'; }
             else st.title = 'Check the printer and the filament, confirm the plate is clear, then start this job.';
             st.onclick = function() { openStart(j); };
@@ -369,8 +414,28 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         var ok = !!(starting && sheet && sheet.can_send !== false && $('start-plate').checked && $('start-printer').value);
         $('start-go').disabled = !ok;
     }
+    // What the hub's check says about the picked printer: the job's own, or the pool candidate's.
+    function sheetCompat(j, printer) {
+        var c = j.compat;
+        if (!c) return null;
+        if (!c.pool) return c;
+        var x = (c.candidates || []).filter(function(k) { return k.id === printer; })[0];
+        return x ? x.compat : null;
+    }
+    function showSheetCompat() {
+        var box = $('start-compat'), c = starting ? sheetCompat(starting, $('start-printer').value) : null;
+        box.textContent = ''; box.className = 'sheet-msg';
+        if (!c) return;
+        if (c.state === 'ok') { box.textContent = 'Model, nozzle and filament checked.'; return; }
+        var parts = [];
+        if (c.text) parts.push(c.text);
+        (c.notes || []).forEach(function(n) { if (n !== c.text) parts.push(n); });
+        box.textContent = parts.join(' ');
+        if (c.state === 'mismatch') box.className = 'sheet-msg err';
+    }
     function askSheet() {
         sheet = null; sheetChoice = {}; $('start-sheet').textContent = ''; updateGo();
+        showSheetCompat();
         var printer = $('start-printer').value;
         if (!printer) { sheetMsg('No printer of this model can be started from here.', true); return; }
         sheetMsg('Reading the printer\u2026', false);
@@ -381,9 +446,14 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         starting = j;
         $('start-job').textContent = (j.title || j.id) + (j.estimated_time_s ? ' \u00b7 ' + fmtTime(j.estimated_time_s) : '');
         var sel = $('start-printer'); sel.textContent = '';
+        var cands = j.compat && j.compat.pool ? (j.compat.candidates || []) : [];
         startPrinters(j).forEach(function(p) {
-            var o = el('option', '', (p.name || p.id) + ' \u00b7 ' + rowState(p)); o.value = p.id; sel.appendChild(o);
+            // A pool's candidates say why one cannot take the job now (busy, another nozzle ...).
+            var cd = cands.filter(function(x) { return x.id === p.id; })[0];
+            var o = el('option', '', (p.name || p.id) + ' \u00b7 ' + (cd && !cd.eligible && cd.text ? cd.text : rowState(p))); o.value = p.id; sel.appendChild(o);
         });
+        // The printer the hub resolved the pool to (the first free, compatible one).
+        if (j.compat && j.compat.pool && j.compat.printer) sel.value = j.compat.printer;
         sel.disabled = !!(j.target && j.target.printer);
         $('start-plate').checked = false;
         $('start').showModal();
@@ -497,7 +567,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         if (j.estimated_time_s) line.appendChild(el('span', '', fmtTime(j.estimated_time_s)));
         filamentChips(j, line);
         li.appendChild(line);
-        if (j.state === 'blocked' && j.block_reason) li.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+        blockLine(j, li);
+        compatLines(j, li);
         attemptLines(j, li);
         if (j.note) li.appendChild(el('div', 'jline', j.note));
         li.appendChild(jobActions(j));
@@ -565,7 +636,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             var tf = el('td'); filamentChips(j, tf); tr.appendChild(tf);
             tr.appendChild(el('td', '', fmtTime(j.estimated_time_s)));
             var ts = el('td'); ts.appendChild(stateChip(j));
-            if (j.state === 'blocked' && j.block_reason) ts.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+            blockLine(j, ts);
+            compatLines(j, ts);
             attemptLines(j, ts);
             tr.appendChild(ts);
             var ta = el('td'); ta.appendChild(jobActions(j)); tr.appendChild(ta);

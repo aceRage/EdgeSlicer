@@ -1,4 +1,4 @@
-"""Work List PR 5 end to end: a person's Start, against fake printers only.
+"""Work List PR 5 + PR 6 end to end: a person's Start and the compatibility checks, against fake printers only.
 
 An installed EdgeSlicer is started hidden on a scratch data dir (gate_common's Instance: it brings
 its own hub up). Three printers are known to that hub, all on loopback or documentation addresses:
@@ -18,6 +18,11 @@ Rows:
       completes the print -> the job is Done and in History
   S4  Bambu P1S dry run: Start with dry_run -> the job state never changes; the row's dry_run
       result arrives (ok or a refusal) and nothing is sent anywhere
+  S5  PR 6 blocked: a U1 job needing ABS (the fake has PLA / PETG / TPU) -> the list's compat says
+      filament_mismatch in words, Start is refused as filament_mismatch, nothing uploaded; the fake
+      reports a 0.6 mm nozzle -> a 0.4 mm job is nozzle_mismatch, Start refused, nothing uploaded
+  S6  PR 6 pool: an "Any Snapmaker U1" job -> the list's compat resolves it to the U1; Start without a
+      printer -> printer_required with the U1 suggested; Start on the U1 -> Printing -> Done
 Nothing here contacts a real printer.
 
 usage: python tests/phone/test_worklist_start_e2e.py --exe=<install>/EdgeSlicer.exe [--work=<scratch dir>]
@@ -146,15 +151,15 @@ class Hub:
         _, l = self.get()
         return next((j for j in l.get("jobs", []) if j.get("id") == jid), None)
 
-    def add(self, path, model, printer):
+    def add(self, path, model, printer, ftype="PLA", pool=False):
         t0 = time.time()
         while True:  # the printer row appears after the hub's first poll of it
             st, a = self.post("/jobs", {"rev": self.rev(), "file": path, "job": {
-                "title": "E2E " + printer, "sliced_for": {"printer_model": model, "nozzles": [0.4]},
-                "target": {"printer": printer}, "start": "manual",
+                "title": "E2E " + (model if pool else printer), "sliced_for": {"printer_model": model, "nozzles": [0.4]},
+                "target": {"model": model} if pool else {"printer": printer}, "start": "manual",
                 # What the panel's add carries from the slice: the plate's filament, so the send
                 # can map it (the mock CC1's tray 0 holds green PLA).
-                "filaments": [{"index": 0, "type": "PLA", "colour": "#1E7A3C", "grams": 3.0}]}})
+                "filaments": [{"index": 0, "type": ftype, "colour": "#1E7A3C", "grams": 3.0}]}})
             if a.get("code") not in ("unknown_printer", "stale") or time.time() - t0 > 60:
                 break
             time.sleep(5)
@@ -170,6 +175,18 @@ class Hub:
             if r.get("code") not in ("status_unknown", "printer_offline", "stale") or time.time() - t0 > 90:
                 return st, r
             time.sleep(5)
+
+    def wait_compat(self, jid, pred, timeout):
+        """The job's list row until its `compat` (PR 6, worked out at read time) says what we wait for."""
+        t0 = time.time()
+        c = None
+        while time.time() - t0 < timeout:
+            j = self.job(jid)
+            c = (j or {}).get("compat")
+            if c is not None and pred(c):
+                return c
+            time.sleep(3)
+        return c
 
     def wait_state(self, jid, states, timeout):
         t0 = time.time()
@@ -286,7 +303,8 @@ def main():
 
         L.row("S3", "CC1 Start -> Printing -> Done")
         j3 = hub.add(cc_gcode, "Elegoo Centauri Carbon", CC1)
-        st, r = hub.start(j3, inst.pid)
+        # The confirm sheet's mapping (CANVAS position 0, the green PLA tray), as the page sends it.
+        st, r = hub.start(j3, inst.pid, mapping="0:0")
         L.check(st == 200 and r.get("delivered") is True, "Start is delivered (%s %s %s)" % (st, r.get("code", ""), r.get("error", "")))
         j = hub.wait_state(j3, ("printing", "failed", "unknown"), 240)
         L.check((j or {}).get("state") == "printing", "the job is Printing (%s %s)" % ((j or {}).get("state"), ((j or {}).get("attempt") or {}).get("error", "")))
@@ -297,6 +315,45 @@ def main():
         g.http(mk + "/mock/print?state=complete")  # the file name stays shown, as on the printer
         L.check(wait_history(hub, j3, 90), "the job is Done and in History")
         L.check(hub.job(j3) is None, "... and gone from the list")
+
+        L.row("S5", "PR 6: a blocked job (filament, then nozzle)")
+        g.http(ctl + "/fake/state?state=standby")
+        j5 = hub.add(u1_gcode, "Snapmaker U1", U1, ftype="ABS")
+        c = hub.wait_compat(j5, lambda c: c.get("state") == "mismatch", 60)
+        L.check((c or {}).get("block") == "filament_mismatch" and "ABS" in (c or {}).get("text", ""),
+                "the list says filament_mismatch in words (%s)" % c)
+        before = g.http(ctl + "/fake/files")[1].get("uploads", 0)
+        st, r = hub.start(j5, inst.pid)
+        L.check(st == 409 and r.get("code") == "filament_mismatch" and "ABS" in r.get("error", ""),
+                "Start is refused as filament_mismatch (%s %s %s)" % (st, r.get("code"), r.get("error")))
+        L.check(g.http(ctl + "/fake/files")[1].get("uploads", 0) == before, "nothing was uploaded")
+        hub.post("/jobs/%s/remove" % j5, {"rev": hub.rev()})
+        g.http(ctl + "/fake/nozzle?d=0.6")
+        j5b = hub.add(u1_gcode, "Snapmaker U1", U1)
+        c = hub.wait_compat(j5b, lambda c: c.get("block") == "nozzle_mismatch", 60)
+        L.check((c or {}).get("block") == "nozzle_mismatch" and "0.6 mm" in (c or {}).get("text", ""),
+                "a 0.6 mm nozzle: the list says nozzle_mismatch (%s)" % c)
+        st, r = hub.start(j5b, inst.pid)
+        L.check(st == 409 and r.get("code") == "nozzle_mismatch", "Start is refused as nozzle_mismatch (%s %s)" % (st, r.get("code")))
+        L.check(g.http(ctl + "/fake/files")[1].get("uploads", 0) == before, "nothing was uploaded")
+        hub.post("/jobs/%s/remove" % j5b, {"rev": hub.rev()})
+        g.http(ctl + "/fake/nozzle?d=0.4")
+
+        L.row("S6", "PR 6: an \"Any Snapmaker U1\" pool job")
+        j6 = hub.add(u1_gcode, "Snapmaker U1", U1, pool=True)
+        c = hub.wait_compat(j6, lambda c: c.get("printer") == U1, 60)
+        L.check(bool((c or {}).get("pool")) and (c or {}).get("printer") == U1, "the list resolves the pool to the U1 (%s)" % c)
+        st, r = hub.start(j6, inst.pid)
+        L.check(r.get("code") == "printer_required" and r.get("suggested") == U1,
+                "Start without a printer: printer_required, the U1 suggested (%s %s %s)" % (st, r.get("code"), r.get("suggested")))
+        st, r = hub.start(j6, inst.pid, printer=U1, mapping="0:0")  # the sheet's mapping, as the page sends it
+        L.check(st == 200 and r.get("delivered") is True, "Start on the U1 is delivered (%s %s %s)" % (st, r.get("code", ""), r.get("error", "")))
+        j = hub.wait_state(j6, ("printing", "failed", "unknown"), 180)
+        L.check((j or {}).get("state") == "printing", "the pool job is Printing on the U1 (%s %s)" % ((j or {}).get("state"), ((j or {}).get("attempt") or {}).get("error", "")))
+        sent = (g.http(ctl + "/fake/files")[1].get("started") or [""])[-1]
+        time.sleep(25)
+        g.http(ctl + "/fake/state?" + urllib.parse.urlencode({"state": "complete", "file": sent}))
+        L.check(wait_history(hub, j6, 90), "the pool job is Done and in History")
     finally:
         inst.stop()
         for p in (fake, mock):

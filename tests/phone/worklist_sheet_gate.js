@@ -13,6 +13,9 @@
 // the message carries plate_clear and never dry_run / force; a sheet that cannot send keeps Start
 // off; a refused start shows its reason; printer-supplied text is never markup; Queue again,
 // It printed and Export send the right messages; no redraw while the sheet is open.
+// PR 6: a nozzle mismatch dims Start and says why in words; "not checked" shows as a badge and
+// leaves Start on; a pool job's sheet preselects the printer the hub resolved it to and labels a
+// busy candidate.
 //
 // Run: node tests/phone/worklist_sheet_gate.js     (skips, exit 0, when no Chromium is found)
 'use strict';
@@ -46,7 +49,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const PRINTERS = [
     { id: 'sm:U1-GATE', name: 'U1 Lab', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true },
     { id: '01P00AGATE01', name: 'P1S cloud', model: 'Bambu Lab P1S', kind: 'bambu', online: true, state: 'idle', can_send: false },
+    { id: 'sm:U1-GATE2', name: 'U1 Two', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true },
 ];
+const NOZZLE_TEXT = 'U1 Lab has a 0.6 mm nozzle; the file needs 0.4 mm.';
+const FIL_NOTE = 'Filament not checked: U1 Lab does not report its loaded filament.';
 const job = (id, state, printer, extra) => Object.assign({ id, title: 'Job ' + id, state, target: { printer },
     sliced_for: { printer_model: 'Snapmaker U1', nozzles: [0.4] }, start: 'manual' }, extra || {});
 const LIST = { rev: 7, paused: true, jobs: [
@@ -54,6 +60,14 @@ const LIST = { rev: 7, paused: true, jobs: [
     job('j-bbl', 'queued', '01P00AGATE01', { sliced_for: { printer_model: 'Bambu Lab P1S', nozzles: [0.4] } }),
     job('j-fail', 'failed', 'sm:U1-GATE', { attempt: { id: 'a1', printer: 'sm:U1-GATE', error: 'the printer refused the print start' } }),
     job('j-unk', 'unknown', 'sm:U1-GATE'),
+    job('j-noz', 'queued', 'sm:U1-GATE', { compat: { state: 'mismatch', block: 'nozzle_mismatch', text: NOZZLE_TEXT, notes: [],
+        model: 'ok', nozzle: 'mismatch', filament: 'ok', colour: 'ok' } }),
+    job('j-fil', 'queued', 'sm:U1-GATE', { compat: { state: 'not_checked', block: '', text: FIL_NOTE, notes: [FIL_NOTE],
+        model: 'ok', nozzle: 'ok', filament: 'not_checked', colour: 'ok' } }),
+    Object.assign(job('j-pool', 'queued', null), { target: { model: 'Snapmaker U1' }, compat: { pool: true, state: 'ok', printer: 'sm:U1-GATE2',
+        block: '', text: 'Next free: U1 Two.', candidates: [
+            { id: 'sm:U1-GATE', name: 'U1 Lab', eligible: false, reason: 'printer_busy', text: 'busy', compat: { state: 'ok' } },
+            { id: 'sm:U1-GATE2', name: 'U1 Two', eligible: true, reason: '', text: '', compat: { state: 'ok' } }] } }),
 ], plate_tokens: {} };
 
 const SHIM = `(function(){
@@ -190,6 +204,30 @@ async function main() {
         check('... and says why', (await js(`document.getElementById('start-msg').textContent`)).indexOf('Toolhead 2 is empty') >= 0);
         await js(`document.getElementById('start-cancel').click(), 1`);
         check('Cancel closes it', !(await js(`document.getElementById('start').open`)));
+
+        // ---- PR 6: compatibility ----
+        const noz = await buttons('j-noz');
+        check('a nozzle mismatch dims Start', !!noz && noz.some(b => b.t.indexOf('Start') === 0 && b.d), JSON.stringify(noz));
+        check('... and says why in words', (await js(`document.querySelector('[data-job="j-noz"]').textContent`)).indexOf(NOZZLE_TEXT) >= 0);
+        const fil = await buttons('j-fil');
+        check('"filament not checked" leaves Start on', !!fil && fil.some(b => b.t.indexOf('Start') === 0 && !b.d), JSON.stringify(fil));
+        check('... and shows a Filament not checked badge', await js(`Array.prototype.some.call(document.querySelectorAll('[data-job="j-fil"] .chip'), function(c) { return c.textContent === 'Filament not checked'; })`));
+        check('a pool job says which printer is next', (await js(`document.querySelector('[data-job="j-pool"]').textContent`)).indexOf('Next free: U1 Two.') >= 0);
+        await js(`window.__sheetMode = 'ok', 1`);
+        n = (await js('window.__sent')).length;
+        await click('j-pool', 'Start');
+        await sleep(300);
+        check('the pool sheet preselects the resolved printer', (await js(`document.getElementById('start-printer').value`)) === 'sm:U1-GATE2');
+        check('... and labels the busy one', await js(`Array.prototype.some.call(document.querySelectorAll('#start-printer option'), function(o) { return o.value === 'sm:U1-GATE' && o.textContent.indexOf('busy') >= 0; })`));
+        s = await sentSince(n);
+        const pprev = s.find(m => m.indexOf('worklist_start_preview:') === 0);
+        check('... and previews on the resolved printer', !!pprev && JSON.parse(pprev.slice(23)).printer === 'sm:U1-GATE2', pprev);
+        await js(`document.getElementById('start-plate').click(), 1`);
+        n = (await js('window.__sent')).length;
+        await js(`document.getElementById('start-go').click(), 1`);
+        await sleep(200);
+        const pst = (await sentSince(n)).find(m => m.indexOf('worklist_start:') === 0);
+        check('... and starts there, naming the printer', !!pst && JSON.parse(pst.slice(15)).printer === 'sm:U1-GATE2', pst);
 
         // ---- row actions ----
         n = (await js('window.__sent')).length;

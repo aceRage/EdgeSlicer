@@ -31,7 +31,8 @@ and has a control port of its own, so a test can change how the "printer" behave
   GET /fake/stats                   {"mode":..., "requests": {path: count}}
   GET /fake/files                   {"files": {name: size}, "started": [names], "uploads": n, "deleted": [names]}
   GET /fake/add?name=a.gcode&size=n put a file there without an upload
-  GET /fake/reset                   forget every file and start, state standby
+  GET /fake/reset                   forget every file and start, state standby (the nozzle stays)
+  GET /fake/nozzle?d=0.6            the nozzle diameter every toolhead reports (default 0.4)
 
 Nothing here ever talks to a real printer: both ports bind to 127.0.0.1 only.
 
@@ -48,7 +49,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 LOCK = threading.Lock()
 STATE = {"mode": "normal", "delay": 0.0, "state": "printing", "requests": {},
-         "files": {}, "started": [], "uploads": 0, "current": "", "deleted": [], "strict": False}
+         "files": {}, "started": [], "uploads": 0, "current": "", "deleted": [], "strict": False,
+         "nozzle": 0.4}
 ARGS = None
 # server.files.metadata for the job a fresh fake prints (fake_job.gcode): body 100000..900000 of a
 # 1 MB file and a 3600 s slicer estimate, so at file_position 300000 the hub should say 25 % and
@@ -116,7 +118,7 @@ def query_status(state):
     }
     for i, (t, target) in enumerate(temps):
         status["extruder" if i == 0 else "extruder%d" % i] = {
-            "temperature": t, "target": target, "nozzle_diameter": 0.4}
+            "temperature": t, "target": target, "nozzle_diameter": STATE["nozzle"]}
     return {"result": {"eventtime": time.time(), "status": status}}
 
 
@@ -292,6 +294,13 @@ class Control(BaseHTTPRequestHandler):
                 if "file" in q:
                     STATE["current"] = q["file"]
             return reply(self, 200, {"state": STATE["state"], "file": STATE["current"]})
+        if u.path == "/fake/nozzle":
+            with LOCK:
+                try:
+                    STATE["nozzle"] = float(q.get("d", "0.4"))
+                except ValueError:
+                    return reply(self, 400, {"error": "d must be a number"})
+            return reply(self, 200, {"nozzle": STATE["nozzle"]})
         if u.path == "/fake/strict":
             with LOCK:
                 STATE["strict"] = q.get("on", "1") == "1"

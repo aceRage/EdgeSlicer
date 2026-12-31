@@ -77,6 +77,8 @@ enum class Block {
     DispatchBusy,       // another dispatch is running on this hub
     Stagger,            // too soon after the last start
     Cooldown,           // the printer turned finished less than FINISHED_COOLDOWN_S ago
+    // PR 6
+    NozzleNotChecked,   // the file does not say which nozzle it was sliced for (automatic starts only)
 };
 
 const char* block_name(Block b);
@@ -103,6 +105,13 @@ struct Printer
     std::string job;          // the printer's last / current job name
     std::string job_id;       // the printer's own job id, "" / "0" = none
     std::vector<double> nozzles; // diameter per extruder, empty = the printer does not say
+    // PR 6: `nozzles` is the set of diameters the printer has, in no particular extruder order (a
+    // Bambu row: left / right and the H2C rack). Compared as a set; the send's own check
+    // (BambuReprint::evaluate) still compares each extruder before anything is sent.
+    bool        nozzles_unordered { false };
+    // `nozzles` are a U1's toolheads: any tool of the G-code can print from any of them (the send's
+    // mapping says which), so the check goes filament by filament (WorkListCompat), never by position.
+    bool        nozzles_by_toolhead { false };
     bool        bambu_lan_route { false }; // a Bambu row with a usable LAN route (design 4.1)
 };
 
@@ -173,6 +182,11 @@ struct Filament
     // a mapping names; the tool is what the printer's toolhead map and the nozzle checks need.
     int         tool { -1 };
     int         gcode_tool() const { return tool >= 0 ? tool : index; }
+    // What it was sliced for on that tool, read from the queued file (WorkListPage::sliced_nozzle /
+    // sliced_flow): the nozzle diameter (0 = not known) and the flow type ("standard" | "high_flow",
+    // "" = not known). A U1 toolhead is checked against these, not against the toolhead of the same number.
+    double      nozzle { 0 };
+    std::string flow;
 };
 
 struct Attempt
@@ -229,19 +243,34 @@ bool is_pool(const Job& j);
 // D8: same printer model and nozzle diameter(s). A printer that reports no nozzles matches on the
 // model alone (D9, "Nozzle not checked").
 bool model_matches(const std::string& job_model, const std::string& printer_model);
-bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer);
+// Section 5's checks for one job on one printer. NotChecked = there is nothing to compare with.
+enum class Check { Ok, Mismatch, NotChecked };
+const char* check_name(Check c); // ok | mismatch | not_checked
+// PR 6. The file's nozzle diameter(s) against the printer's:
+//   * the printer does not say, or the file does not say -> NotChecked (never a pass, never a
+//     mismatch: a person's Start is allowed with "Nozzle not checked", an automatic one is not
+//     when the file does not say);
+//   * `unordered` (Bambu): every diameter the file needs is one the printer has -> Ok, else Mismatch;
+//   * as many diameters on both sides -> compared extruder by extruder;
+//   * otherwise (a one-nozzle file on a four-toolhead U1): Ok when both sides are one and the same
+//     diameter, Mismatch when the file needs a diameter the printer does not have at all, else
+//     NotChecked (it depends on which toolhead the mapping picks).
+Check nozzle_check(const std::vector<double>& job, const std::vector<double>& printer, bool unordered = false);
+// nozzle_check(...) != Mismatch.
+bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer, bool unordered = false);
 bool lane_includes(const Job& j, const Printer& p); // printer lane, or the matching model pool
 
 // ---- the start decision (design 4.2) -----------------------------------------------------------------
 enum class Trigger { Auto, Manual };
 
-// Section 5's checks for one job on one printer, computed by the caller (the filament matching is
-// PR 6). NotChecked = the printer reports nothing to compare with.
-enum class Check { Ok, Mismatch, NotChecked };
+// Section 5's checks for one job on one printer, computed by the caller (WorkListCompat.hpp, PR 6).
+// `colour` is the colour policy's verdict (Ok when the job ignores colour or every colour matches):
+// only an automatic start is held by it (D9: a person's Start shows the mapping sheet).
 struct Compat
 {
     Check nozzle { Check::NotChecked };
     Check filament { Check::NotChecked };
+    Check colour { Check::Ok };
 };
 
 struct Rule // per printer, set at the PC (D13)
