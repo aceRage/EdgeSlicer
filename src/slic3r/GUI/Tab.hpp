@@ -95,6 +95,7 @@ class Page: public std::enable_shared_from_this<Page>// : public wxScrolledWindo
     wxWeakRef<wxWindow> m_view_footer_customize;
     void            update_view_footer(const ViewFilter& filter);
     void            ensure_view_footer();
+    void            fit_view_footer();
 public:
 	//BBS: GUI refactor
     Page(wxWindow* parent, const wxString& title, int iconID, wxPanel* tab_owner);
