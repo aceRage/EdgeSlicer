@@ -4,6 +4,11 @@
 #include <algorithm>
 #include <cctype>
 
+// Marks a text for translation without GUI/I18N.hpp (wx). The text stays English here; the PC app translates it where it shows it.
+#ifndef L
+#define L(s) s
+#endif
+
 namespace Slic3r {
 namespace GUI {
 
@@ -26,7 +31,7 @@ RemoteFileGridModel::RemoteFileGridModel(std::shared_ptr<pstore::IPrinterFiles> 
 {
     if (!m_files) {
         m_status  = FileGridStatus::NotSupported;
-        m_message = m_not_supported_reason.empty() ? std::string("This printer has no file storage the Storage tab can read.") :
+        m_message = m_not_supported_reason.empty() ? std::string(L("This printer has no file storage the Storage tab can read.")) :
                                                      m_not_supported_reason;
     }
 }

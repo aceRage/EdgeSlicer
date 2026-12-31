@@ -68,6 +68,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/calib_dlg.cpp
     GUI/calib_dlg.hpp
     GUI/Calibration.cpp
+    GUI/CalibrationButton.hpp
     GUI/Calibration.hpp
     GUI/CalibrationPanel.cpp
     GUI/CalibrationPanel.hpp
@@ -91,6 +92,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/CameraPopup.hpp
     GUI/CameraUtils.cpp
     GUI/CameraUtils.hpp
+    GUI/AgentMenu.cpp
+    GUI/AgentMenu.hpp
+    GUI/AgentPicker.cpp
+    GUI/AgentPicker.hpp
+    GUI/AgentPointer.cpp
+    GUI/AgentPointer.hpp
+    GUI/AgentRegions.hpp
+    GUI/CanvasInput.hpp
     GUI/ApplyTransformDialog.cpp
     GUI/ApplyTransformDialog.hpp
     GUI/CloneDialog.cpp
@@ -162,6 +171,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/Field.cpp
     GUI/FlowTableField.cpp
     GUI/FlowTableField.hpp
+    GUI/CalibPresetSave.cpp
+    GUI/CalibPresetSave.hpp
+    GUI/FirstLayerResultDialog.cpp
+    GUI/FirstLayerResultDialog.hpp
+    GUI/MaxFlowResultDialog.cpp
+    GUI/MaxFlowResultDialog.hpp
     GUI/Field.hpp
     GUI/FilamentColorUtils.cpp
     GUI/FilamentColorUtils.hpp
@@ -228,6 +243,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoFlatten.hpp
     GUI/Gizmos/GLGizmoFuzzySkin.cpp
     GUI/Gizmos/GLGizmoFuzzySkin.hpp
+    GUI/Gizmos/GLGizmoInset.cpp
+    GUI/Gizmos/GLGizmoInset.hpp
+    GUI/Gizmos/GLGizmoNoTopLayers.cpp
+    GUI/Gizmos/GLGizmoNoTopLayers.hpp
     #GUI/Gizmos/GLGizmoHollow.cpp
     #GUI/Gizmos/GLGizmoHollow.hpp
     GUI/Gizmos/GLGizmoMeasure.cpp
@@ -389,6 +408,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/IMSlider.hpp
     GUI/IMToolbar.cpp
     GUI/IMToolbar.hpp
+    GUI/PlateButtons.hpp
     GUI/InstanceCheck.cpp
     GUI/InstanceCheck.hpp
     GUI/Jobs/ArrangeJob.cpp
@@ -402,6 +422,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/BusyCursorJob.hpp
     GUI/Jobs/SliceBakeJob.cpp
     GUI/Jobs/SliceBakeJob.hpp
+    GUI/Jobs/InsetPermanentJob.cpp
+    GUI/Jobs/InsetPermanentJob.hpp
     GUI/Jobs/StabilizerBakeJob.cpp
     GUI/Jobs/StabilizerBakeJob.hpp
     GUI/Jobs/FinBakeJob.cpp
@@ -553,6 +575,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsDialog.cpp
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
+    GUI/SettingsPageIcons.hpp
+    GUI/SettingsPageTabs.cpp
+    GUI/SettingsPageTabs.hpp
+    GUI/SettingsPageStrip.hpp
     GUI/SettingsViewSelector.cpp
     GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
@@ -627,16 +653,24 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/AutomationRuntime.cpp
     GUI/Mcp/AutomationRuntime.hpp
     GUI/Mcp/AutomationRuntimePtr.hpp
+    GUI/Mcp/LayerShape.cpp
+    GUI/Mcp/LayerShape.hpp
     GUI/Mcp/McpEndpoint.cpp
     GUI/Mcp/McpEndpoint.hpp
     GUI/Mcp/McpTools.hpp
+    GUI/Mcp/MenuWalk.cpp
+    GUI/Mcp/MenuWalk.hpp
     GUI/Mcp/ModalTracker.cpp
     GUI/Mcp/ModalTracker.hpp
     GUI/Mcp/Tools/AppTools.cpp
     GUI/Mcp/Tools/GuiTools.cpp
+    GUI/Mcp/Tools/HeldTools.cpp
     GUI/Mcp/Tools/ObjectTools.cpp
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp
+    GUI/Mcp/Tools/PreviewTools.cpp
+    GUI/Mcp/Tools/PretendPrinterTools.cpp
+    GUI/Mcp/Tools/PrivateHubTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
     GUI/Mcp/Tools/ReachTools.cpp
     GUI/Mcp/Tools/SampleTools.cpp
@@ -646,6 +680,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PaintingTools.cpp
     GUI/Mcp/McpReachKeys.cpp
     GUI/Mcp/Tools/ViewTools.cpp
+    GUI/Mcp/Tools/WebTools.cpp
+    GUI/Mcp/Tools/CanvasTools.cpp
+    GUI/Mcp/Tools/PaintStates.hpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp
     GUI/Mcp/UiRefs.cpp
@@ -921,6 +958,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/TabButton.hpp
     GUI/Tab.cpp
     GUI/Tab.hpp
+    GUI/TabCustomView.cpp
+    GUI/CustomViewDialog.cpp
+    GUI/CustomViewDialog.hpp
     GUI/TaskManager.cpp
     GUI/TaskManager.hpp
     GUI/TextLines.cpp
@@ -996,6 +1036,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ScrolledWindow.hpp
     GUI/Widgets/SegmentedToggle.cpp
     GUI/Widgets/SegmentedToggle.hpp
+    GUI/Widgets/FilamentSwatches.cpp
+    GUI/Widgets/FilamentSwatches.hpp
     GUI/Widgets/NozzleStrip.cpp
     GUI/Widgets/NozzleStrip.hpp
     GUI/Widgets/SideButton.cpp
@@ -1012,6 +1054,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/StateHandler.hpp
     GUI/Widgets/StaticBox.cpp
     GUI/Widgets/StaticBox.hpp
+    GUI/Widgets/SizerWindows.hpp
     GUI/Widgets/StaticLine.cpp
     GUI/Widgets/StaticLine.hpp
     GUI/Widgets/StepCtrl.cpp
@@ -1020,12 +1063,18 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/SwitchButton.hpp
     GUI/Widgets/TabCtrl.cpp
     GUI/Widgets/TabCtrl.hpp
+    GUI/Widgets/TabWrap.cpp
+    GUI/Widgets/TabWrap.hpp
+    GUI/Widgets/TabWrapLayout.hpp
+    GUI/Widgets/TabRailLayout.hpp
+    GUI/Widgets/TempFinishOnce.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
     GUI/Widgets/ToolTempList.cpp
     GUI/Widgets/ToolTempList.hpp
     GUI/Widgets/TextInput.cpp
     GUI/Widgets/TextInput.hpp
+    GUI/Widgets/TextSize.hpp
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp
@@ -1180,6 +1229,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkListAuto.cpp
     Utils/WorkListAuto.hpp
     Utils/HubHandover.hpp
+    Utils/PrivateHubRules.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp
     Utils/DevicePageLoad.hpp
@@ -1321,17 +1371,28 @@ set(SLIC3R_GUI_SOURCES
     Utils/MultiAceDevice.hpp
     GUI/SkipObjects.cpp
     GUI/SkipObjects.hpp
+    GUI/SlicedPlateCheck.hpp
     GUI/SkipObjectsDesk.cpp
     GUI/SkipObjectsDesk.hpp
     GUI/SkipObjectsDialog.cpp
     GUI/SkipObjectsDialog.hpp
     GUI/SkipObjectsFetch.cpp
     GUI/SkipObjectsFetch.hpp
+    GUI/PretendPrinter.cpp
+    GUI/PretendPrinter.hpp
     GUI/SkipObjectsSample.cpp
     GUI/SkipObjectsSample.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)
+
+# Texture-to-Multicolor dialog: only with the Assimp FBX import (see the top-level CMakeLists).
+if (SLIC3R_TEXTURE_IMPORT)
+    list(APPEND SLIC3R_GUI_SOURCES
+            GUI/TextureImportDialog.cpp
+            GUI/TextureImportDialog.hpp
+        )
+endif ()
 
 if (WIN32)
     list(APPEND SLIC3R_GUI_SOURCES
@@ -1537,17 +1598,23 @@ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r_gui SKIP
+    GUI/Jobs/InsetPermanentJob.cpp                # short file-local names (state_of); kept apart so the batches stay as they were
+    GUI/Mcp/LayerShape.cpp                        # short file-local names (rounded, inside, box_json, ...)
     GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
     GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
     GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names
+    GUI/Mcp/Tools/HeldTools.cpp                   # short file-local names (refuse, given_paths, ...)
     GUI/Mcp/Tools/ObjectTools.cpp                 # short file-local names (objects_json, selected_objects)
     GUI/Mcp/Tools/PlateTools.cpp                  # short file-local names (plate_json, filament_density, pause)
     GUI/Mcp/Tools/PresetTools.cpp                 # short file-local names (preset_type, selection_json, unsaved_edits)
+    GUI/Mcp/Tools/PreviewTools.cpp                # short file-local names (commands_json, sliced_plate, ...)
     GUI/Mcp/Tools/ProjectTools.cpp                # includes windows.h for GetDriveTypeW; short file-local names
     GUI/Mcp/Tools/ReachTools.cpp                  # short file-local names (tab_name, page_json, plate_index)
     GUI/Mcp/Tools/SceneTools.cpp                  # short file-local names (objects_arg, make_shape_mesh, ...)
     GUI/Mcp/Tools/HeightRangeTools.cpp            # short file-local names (ranges_json, find_range, ...)
     GUI/Mcp/Tools/ExportTools.cpp                 # short file-local names (mcp_out_dir, plate_for_export, ...)
+    GUI/Mcp/Tools/CanvasTools.cpp                 # short file-local names (Run, Resolved, handles_json, ...)
+    GUI/Mcp/Tools/WebTools.cpp                    # short file-local names (view_json, page_secret, Pending, ...)
     GUI/Mcp/Tools/PaintingTools.cpp               # short file-local names (paint_all, paint_height_band, ...)
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash
@@ -1570,6 +1637,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/ImageToObjectDialog.cpp                   # file-local preview helpers, as ImageTraceDialog.cpp
     GUI/Gizmos/GLGizmoSVG.cpp                     # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/GLCanvas3D.cpp                            # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
+    GUI/SettingsPageTabs.cpp                      # short file-local names (themed, colours); kept apart so the batches stay as they were
     GUI/ImGuiWrapper.cpp                          # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/IMSlider.cpp                              # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     plugin/PythonInterpreter.cpp
@@ -1644,6 +1712,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/SupportGroupsDialog.cpp                   # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/TabButton.cpp                             # TAB_BUTTON_* colours clash
     GUI/WipeTowerDialog.cpp                       # #define style leaks into neighbours
+    GUI/TextureImportDialog.cpp                   # large Texture-to-Multicolor dialog; keep out of unity batches
     GUI/QuadRemeshDialog.cpp                      # CFG_* constants also in RemeshDialog.cpp / FillBedDialog.cpp
     GUI/ScaleToVolumeDialog.cpp                   # CFG_SECTION / mm_str() also in FillBedDialog.cpp
     GUI/filamentsync/PlaterPreview.cpp            # g_* style constants also in filamentsync/FilamentColorMapBox.cpp

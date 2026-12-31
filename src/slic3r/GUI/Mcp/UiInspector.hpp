@@ -6,13 +6,17 @@
 // it ports: what a window is (kind_of, label_of, value_of, checked_of), the rows of lists, the walk, the main menus,
 // the list of top-level windows, and one action, click(), for a menu item, button, toggle or tab by its ref. Not
 // ported, and absent rather than stubbed: every other action (input, key, mouse, reveal, popup menu capture), the
-// canvas' own items (toolbars, gizmos, ImGui, plate icons) and the elements of web pages. A canvas and a web view
-// are each listed as one node.
+// canvas' GL toolbars, gizmos and plate icons, and the elements of web pages. A web view is listed as one node
+// (Edge: Tools/WebTools.cpp reads what is in it).
+// The 3D canvas is one node plus the ImGui items its last frame recorded (buttons, menus, sliders), listed by
+// name; widget_click refuses those items, and widget_set types into the inputs among them (canvas_field_set).
 //
-// Reading changes nothing the app shows or holds, with one exception a person causes too by opening a menu:
-// listing the main menus runs their update handlers first (update_menu_ui()), so each item is listed in the state
-// it would show.
+// Reading changes nothing the app shows or holds, with two exceptions a person causes too: listing the main menus
+// runs their update handlers first (update_menu_ui()), so each item is listed in the state it would show, and
+// listing a shown 3D canvas draws one frame so the ImGui items match what is on screen (not while any canvas is
+// inside render(), e.g. from a nested event loop: then its last published frame is listed).
 
+#include "KeyRules.hpp"
 #include "UiRefs.hpp"
 
 #include <nlohmann/json.hpp>
@@ -26,35 +30,46 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+class DropDown;
 class wxAuiToolBar;
 class wxMenu;
 class wxMenuItem;
+class wxNonOwnedWindow;
 class wxTopLevelWindow;
 
-namespace Slic3r { namespace GUI { namespace Mcp {
+namespace Slic3r { namespace GUI {
+
+class GLCanvas3D;
+struct AgentRegion;
+
+namespace Mcp {
 
 class ModalTracker;
 
-// What a ref stands for. Upstream's other kinds (toolbar item, gizmo, ImGui item, plate icon, web element) come
-// with the slices that list them.
+// What a ref stands for. Upstream's other kinds (toolbar item, gizmo, plate icon, web element) come
+// with the slices that list them. ImGuiItem is listed so widget_list can name canvas controls; the canvas commands
+// work it (imgui_target()).
 struct UiTarget
 {
-    enum class Kind { Window, MenuItem, Row, Tool };
+    enum class Kind { Window, MenuItem, Row, Tool, ImGuiItem, Region };
     Kind                kind = Kind::Window;
-    wxWeakRef<wxWindow> window;       // Window: the window; MenuItem: the frame; Row: the list; Tool: the toolbar
+    wxWeakRef<wxWindow> window;       // Window: the window; MenuItem: the frame; Row: the list; Tool: the toolbar; ImGuiItem: the canvas
     int                 tool_id = -1; // Tool: the button's id in its toolbar
     int                 menu_id = -1; // MenuItem
     std::string         menu_path;    // "File>Export>Export G-code"
-    std::string         name;         // Window: the text of the notebook page `page`
+    std::string         name;         // Window: the text of the notebook page `page`; ImGuiItem: the recorded name; Region: "kind:label", or "kind:option:label"
     int                 page = -1;    // Window: a page of the notebook `window`
+    GLCanvas3D*         canvas = nullptr; // ImGuiItem
+    unsigned            imgui_id = 0;     // ImGuiItem
     // Row: the labels from the top of the list down to the row, and which of the rows with those labels.
     std::vector<std::string> row_path;
-    int                      row_twin = 0;
+    int                      row_twin = 0; // Region: which of the parts with that kind and label
     // How to find it again in another session: {class, label?, name?, within?}, {option}, {menu}, {tab, within?}
     // or {row, within?}.
     nlohmann::json locator;
@@ -74,10 +89,18 @@ struct ListRow
     int                      index   = -1;   // the position of a row of any other list
 };
 
+// Input on its way to a control (UiInspector::turn_wheel(), press_key()): it runs after the call that asked for it
+// returns to the event loop, and leaves its answer here. UI thread only.
+struct SentInput
+{
+    bool           done = false;
+    nlohmann::json result = nlohmann::json::object();
+};
+
 struct SnapshotOptions
 {
     std::string root = "all"; // all | main | dialog | popup
-    int         max_nodes = 400;
+    int         max_nodes = 600;
     bool        include_menus = true;
     bool        visible_only  = true;
     std::string query; // case-insensitive substring filter on label/value/name/class/option, or a kind
@@ -111,6 +134,11 @@ public:
     // a stale ref, an element that is hidden, disabled or hidden from automation, and any other kind.
     nlohmann::json click(const std::string& ref);
 
+    // A right-click on what `ref` stands for: a window, or a part of one that paints itself (AgentRegions.hpp). Its own
+    // handlers get the press, the release and, when they take neither, the request for a context menu, queued as a click
+    // is. A menu it opens is held (ModalTracker). Throws as click() does.
+    nlohmann::json right_click(const std::string& ref);
+
     // Gives the control `ref` stands for a value, inside the app, the way a person's edit does: the control gets
     // the value and its own change events are handed to its handlers, queued to run right after the call returns
     // (a change may open a dialog). Nothing is focused and no key is sent. Supported: a text field (wxTextCtrl, our
@@ -118,18 +146,44 @@ public:
     // button, a RadioGroup, a combo box, choice or list box (one of its rows, by label or by index; an editable
     // combo also takes free text that is not a row — secrets stay refused), and a slider.
     // `commit`, for a text field: "focus" (the field is left, which is when our setting fields store the value),
-    // "enter" (Enter, then left) or "none" (the text only). Throws ToolFailure as click() does, and for a value
+    // "enter" (Enter, then left), "enter_stay" (Enter, and the field is not left) or "none" (the text only). Throws ToolFailure as click() does, and for a value
     // the control cannot take (invalid_arguments, with the rows of a list), a read-only field (read_only), a
     // field that holds a secret and any other control (unsupported, with its class).
     nlohmann::json set_value(const std::string& ref, const nlohmann::json& value, const std::string& commit = "focus");
+
+    // Turns the mouse wheel over what `ref` stands for: `notches` away from the hand (scrolls up) or, negative, towards
+    // it. Queued, as a click is. The control under the middle of its visible part gets the wheel message the system
+    // sends, in this process, and passes on what it does not use to the windows above it, as with a real wheel. `sent`
+    // then holds what scrolled (`scrolled`: class, before, after) and the control's value before and after. Throws as
+    // right_click() does.
+    nlohmann::json turn_wheel(const std::string& ref, int notches, const std::shared_ptr<SentInput>& sent);
+    // Presses a key on what `ref` stands for, `repeat` times with one release: the control's own key handlers get it, as
+    // if it had the keyboard. Which keys on which kind: widget_key_refusal(). The window's shortcuts and a dialog's
+    // default button are not reached. Queued, with its answer in `sent`. Throws as click() does.
+    nlohmann::json press_key(const std::string& ref, const KeyPress& key, int repeat, const std::shared_ptr<SentInput>& sent);
+    // Edge (mcp gaps 21): puts the keyboard focus on what `ref` stands for, as a person's Tab or click there would, and
+    // so takes it from the control that has it: that one's own handlers run, and an open drop-down list closes. Queued,
+    // with its answer in `sent`: `focused`, and `focus_on` when another window ended up with it. Throws as click() does,
+    // and for a control that takes no focus (unsupported).
+    nlohmann::json take_focus(const std::string& ref, const std::shared_ptr<SentInput>& sent);
+    // Edge (mcp gaps 22): presses the button `ref` stands for and releases it only after the events the press caused have
+    // run, as with a real mouse, where click() does both in one go: the control that had the focus is left, and a message
+    // that opens over it comes between the two and takes the release. Our own Button and SideButton only (unsupported).
+    // Queued, with its answer in `sent`: `pressed`, then `released` and `acted` (its click was raised). Throws as click() does.
+    nlohmann::json press_then_release(const std::string& ref, const std::shared_ptr<SentInput>& sent);
+    // The canvas and the ImGui id of an item in the 3D view, or nothing for a ref of any other kind or a stale one.
+    std::optional<std::pair<GLCanvas3D*, unsigned>> imgui_target(const std::string& ref) const;
 
     // The top-level window a ref from windows() or snapshot() stands for. Throws ToolFailure for a stale
     // ref (stale_ref), a ref of anything but a top-level window (unsupported) and a window hidden from
     // automation (hidden).
     wxTopLevelWindow* top_level(const std::string& ref);
+    // top_level(), or the open popup (a drop-down list) the ref names.
+    wxNonOwnedWindow* window_or_popup(const std::string& ref);
 
 private:
     void walk(wxWindow* window, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
+    void add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
     std::vector<wxWindow*> snapshot_roots(const SnapshotOptions& options);
     void add_menus(wxMenu* menu, const std::string& path, wxWindow* frame, int depth, std::vector<UiNode>& nodes, std::size_t& omitted,
                    const SnapshotOptions& options);
@@ -138,6 +192,7 @@ private:
     // What a ref stands for, for an action on it. Throws for a stale ref (stale_ref) and, while a modal dialog is
     // open, for anything outside that dialog (dialog_open).
     const UiTarget& input_target(const std::string& ref);
+    nlohmann::json  click_region(const UiTarget& target, bool right);
 
     ModalTracker&             m_modals;
     std::function<uint64_t()> m_ui_generation;
@@ -158,11 +213,26 @@ std::vector<wxWindow*> popups_of(wxWindow* top);
 // Whether a person could see `w` in its window (Shown): every window above it, up to its top-level window or
 // popup, lets some of it through. A window or popup itself is Visible. Says nothing of IsShownOnScreen().
 Shown shown_of(wxWindow* w);
+// Throws unless `w` may be worked from here: a control on the Bambu Device tab, or in a popup or dialog opened from it, gives
+// a printer its command, so it takes one only in agent test mode and while the pretend printer is selected.
+void refuse_real_device(wxWindow* w);
 // The same for a rectangle in screen coordinates that `parent` draws or holds.
 Shown shown_in(wxWindow* parent, const wxRect& on_screen);
 // Scrolls the panels above `w` that scroll so `w` lies inside them, by their own scrolling (no pointer, no key).
 // Whether any moved.
 bool scroll_into_view(wxWindow* w);
+// The same for a part of `w`, in its client coordinates: `w` may be taller than the panel shows.
+bool scroll_into_view(wxWindow* w, const wxRect& part);
+// What a ref to a part of a self-painted window keeps of it: with the setting it belongs to, for two rows of one page can
+// have one label.
+std::string region_name(const AgentRegion& region);
+// The parts of an open drop-down list, for widget_list and widget_click: each row it has now (`row`, checked when it is the
+// picked one; `heading` for a group's title), then the favourite star of a row that has one (`favorite_star`, checked when it
+// is a favourite). A row scrolled out of the list has its click point outside the window.
+std::vector<AgentRegion> drop_down_regions(const ::DropDown& list);
+// Picks a row of a combo box, choice or list as a person does by a click on it in the open list. Nothing for a row it
+// does not have.
+void pick_row(wxWindow* w, int index);
 
 // A button of a toolbar that draws its own items (the title bar's File, Account, Calibration...).
 struct ToolbarItem
@@ -188,6 +258,8 @@ bool holds_secret(wxWindow* w);
 // Whether a text field called `label`, editing the setting `option`, holds a secret by what it is called: a
 // password, an access code, an API key, a token, a serial number.
 bool secret_by_name(const std::string& label, const std::string& option);
+// The same for a text field of a panel in the 3D view (ImGuiWrapper::RecordedItem): drawn as a password, or called one.
+bool secret_input(const std::string& kind, const std::string& name, const std::string& label);
 // 1/0 for a control with an on/off state, 2 for a checkbox that shows neither, -1 for one without.
 int checked_of(wxWindow* w);
 std::string label_of(wxWindow* w);
@@ -204,8 +276,11 @@ struct SelectorChoices
 {
     std::vector<std::string> options;
     int                      selected = -1;
+    std::vector<int>         changes; // the sidebar's settings pages: how many settings are changed on each
 };
 std::optional<SelectorChoices> selector_choices(wxWindow* w);
+// What widget_list says about it: its options and, of settings pages, how many settings are changed on those with any.
+std::string selector_note(const SelectorChoices& choices);
 
 // The rows of a control a person picks one of from a list: a combo box (wxComboBox, our ComboBox and the preset
 // lists), a choice, a list box. Nothing for any other window.

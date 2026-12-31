@@ -290,7 +290,12 @@ option(EDGE_PYTHON_PLUGINS "Embed CPython 3.12 and the Python plugin runtime (Ph
 # feature - libslic3r entry points, dialog and menu items - compiles out and the menu
 # entry is not shown. See deps/QuadriFlow/QuadriFlow.cmake.
 option(SLIC3R_QUAD_REMESH       "Build the QuadriFlow-backed quad remesher" ON)
-option(BUILD_TESTS       "Build unit tests" OFF)
+# Texture-to-Multicolor (FBX import through Assimp, Snapmaker Orca 2.5.0). Optional for the same
+# reason as QuadriFlow: Assimp is a deps/ library that not every deps prefix has yet (VM, Mac, CI,
+# Flatpak). Without the package the importer, the dialog, the .fbx file type and the [assimp]
+# tests all compile out, and the rest of the build is unchanged. See deps/Assimp/Assimp.cmake.
+option(SLIC3R_TEXTURE_IMPORT    "Build the Assimp-backed FBX texture import (Texture-to-Multicolor)" ON)
+option(BUILD_TESTS      "Build unit tests" OFF)
 option(ORCA_TOOLS       "Build Orca tools" OFF)
 
 if (IS_CROSS_COMPILE)
@@ -859,12 +864,9 @@ endif ()
 set(L10N_DIR "${SLIC3R_RESOURCES_DIR}/i18n")
 set(BBL_L18N_DIR "${CMAKE_CURRENT_SOURCE_DIR}/localization/i18n")
 add_custom_target(gettext_make_pot
-    COMMAND xgettext --keyword=L --keyword=_L --keyword=_u8L --keyword=L_CONTEXT:1,2c --keyword=_L_PLURAL:1,2 --add-comments=TRN --from-code=UTF-8 --no-location --debug --boost
-        -f "${BBL_L18N_DIR}/list.txt"
-        -o "${BBL_L18N_DIR}/Snapmaker_Orca.pot"
-	COMMAND hintsToPot ${SLIC3R_RESOURCES_DIR} ${BBL_L18N_DIR}
+    COMMAND python3 scripts/i18n_catalog.py update
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-    COMMENT "Generate pot file from strings in the source tree"
+    COMMENT "Bring the pot file and the localization po files up to date with the source tree"
 )
 add_custom_target(gettext_merge_po_with_pot
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
@@ -936,6 +938,20 @@ if (SLIC3R_QUAD_REMESH)
     else ()
         message(STATUS "QuadriFlow found - building the quad remesher")
     endif ()
+endif ()
+
+# Texture-to-Multicolor: in only when the deps prefix has Assimp. Everything downstream keys off
+# SLIC3R_TEXTURE_IMPORT (libslic3r sources, the PUBLIC define, the GUI dialog, the tests).
+if (SLIC3R_TEXTURE_IMPORT)
+    find_package(assimp CONFIG QUIET)
+    if (TARGET assimp::assimp)
+        message(STATUS "Texture import: IN - Assimp ${assimp_VERSION} found, building FBX import and the Texture-to-Multicolor dialog")
+    else ()
+        set(SLIC3R_TEXTURE_IMPORT OFF)
+        message(STATUS "Texture import: OUT - Assimp not found in the deps prefix (build deps/Assimp to enable FBX import and Texture-to-Multicolor)")
+    endif ()
+else ()
+    message(STATUS "Texture import: OUT - disabled with -DSLIC3R_TEXTURE_IMPORT=OFF")
 endif ()
 
 find_path(SPNAV_INCLUDE_DIR spnav.h)

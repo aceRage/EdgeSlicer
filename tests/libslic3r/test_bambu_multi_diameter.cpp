@@ -146,6 +146,7 @@ DynamicPrintConfig h3c_config(bool pin_filament_2)
     DynamicPrintConfig cfg = base_config({ 0.4 });
     cfg.set_key_value("printer_model", new ConfigOptionString("Bambu Lab H3C"));
     cfg.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+    cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable({ 9 }));
     cfg.set_key_value("extruder_rack_nozzle_override", new ConfigOptionStrings({ "0.4,0.8,0.4" }));
     cfg.set_key_value("filament_rack_nozzle_diameter",
                       new ConfigOptionFloats(pin_filament_2 ? std::vector<double>{ 0., 0.8, 0. } : std::vector<double>{ 0. }));
@@ -382,6 +383,7 @@ TEST_CASE("Bambu multi-diameter import sets up the project's nozzles", "[3mf][Ba
 
     SECTION("apply_import: rack, extruder size and pins") {
         DynamicPrintConfig cfg = base_config({ 0.4 });
+        cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable({ 9 }));
         cfg.set_key_value("printer_variant", new ConfigOptionString("0.2"));
         const BambuMultiDiameter::ImportResult r = BambuMultiDiameter::apply_import(cfg, BambuMultiDiameter::read_keys(bambu_project));
         CHECK(r.rack_set);
@@ -437,6 +439,7 @@ TEST_CASE("Loading a Bambu Studio multi-diameter project", "[3mf][BambuMultiDiam
     Model model;
     build_model(model);
     DynamicPrintConfig cfg = base_config({ 0.4 });
+    cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable({ 9 }));
     cfg.set_key_value("printer_variant", new ConfigOptionString("0.2"));
     PlateDataPtrs     plates = { unsliced_plate() };
     const std::string edge   = temp_file("edge_project.3mf");

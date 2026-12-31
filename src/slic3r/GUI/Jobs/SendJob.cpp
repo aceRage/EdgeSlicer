@@ -1,4 +1,5 @@
 #include "SendJob.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/MTUtils.hpp"
 #include "libslic3r/Model.hpp"
@@ -16,23 +17,23 @@
 namespace Slic3r {
 namespace GUI {
 
-static auto check_gcode_failed_str = _u8L("Abnormal print file data. Please slice again.");
-static auto printjob_cancel_str         = _u8L("Task canceled.");
-static auto timeout_to_upload_str       = _u8L("Upload task timed out. Please check the network status and try again.");
-static auto failed_in_cloud_service_str = _u8L("Cloud service connection failed. Please try again.");
-static auto file_is_not_exists_str      = _u8L("Print file not found. Please slice again.");
-static auto file_over_size_str = _u8L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.");
-static auto print_canceled_str    = _u8L("Task canceled.");
-static auto send_print_failed_str = _u8L("Failed to send the print job. Please try again.");
-static auto upload_ftp_failed_str = _u8L("Failed to upload file to ftp. Please try again.");
+static auto check_gcode_failed_str = L("Abnormal print file data. Please slice again.");
+static auto printjob_cancel_str         = L("Task canceled.");
+static auto timeout_to_upload_str       = L("Upload task timed out. Please check the network status and try again.");
+static auto failed_in_cloud_service_str = L("Cloud service connection failed. Please try again.");
+static auto file_is_not_exists_str      = L("Print file not found. Please slice again.");
+static auto file_over_size_str = L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.");
+static auto print_canceled_str    = L("Task canceled.");
+static auto send_print_failed_str = L("Failed to send the print job. Please try again.");
+static auto upload_ftp_failed_str = L("Failed to upload file to ftp. Please try again.");
 
-static auto desc_network_error     = _u8L("Check the current status of the bambu server by clicking on the link above.");
-static auto desc_file_too_large    = _u8L("The size of the print file is too large. Please adjust the file size and try again.");
-static auto desc_fail_not_exist    = _u8L("Print file not found, please slice it again and send it for printing.");
-static auto desc_upload_ftp_failed = _u8L("Failed to upload print file to FTP. Please check the network status and try again.");
+static auto desc_network_error     = L("Check the current status of the bambu server by clicking on the link above.");
+static auto desc_file_too_large    = L("The size of the print file is too large. Please adjust the file size and try again.");
+static auto desc_fail_not_exist    = L("Print file not found, please slice it again and send it for printing.");
+static auto desc_upload_ftp_failed = L("Failed to upload print file to FTP. Please check the network status and try again.");
 
-static auto sending_over_lan_str   = _u8L("Sending print job over LAN");
-static auto sending_over_cloud_str = _u8L("Sending print job through cloud service");
+static auto sending_over_lan_str   = L("Sending print job over LAN");
+static auto sending_over_cloud_str = L("Sending print job through cloud service");
 
 SendJob::SendJob(std::string dev_id)
 : m_plater{wxGetApp().plater()},
@@ -121,6 +122,10 @@ void SendJob::process(Ctl &ctl)
         msg = _u8L("Sending print job through cloud service");
     }
 
+    if (Slic3r::AgentTestMode::refuse("send to a printer")) {
+        ctl.update_status(0, Slic3r::AgentTestMode::refusal("send to a printer"));
+        return;
+    }
     ctl.call_on_main_thread([this] { prepare(); }).wait();
     ctl.update_status(0, msg);
     // A status-only printer prints through Bambu Connect; EdgeSlicer only reads its status.
@@ -157,19 +162,19 @@ void SendJob::process(Ctl &ctl)
         }
         if (plate == nullptr) {
             BOOST_LOG_TRIVIAL(error) << "can not find plate with valid gcode file when sending to print, plate_index="<< job_data.plate_idx;
-            ctl.update_status(curr_percent, check_gcode_failed_str);
+            ctl.update_status(curr_percent, _u8L(check_gcode_failed_str));
             return;
         }
     }
 
     /* check gcode is valid */
     if (!plate->is_valid_gcode_file()) {
-        ctl.update_status(curr_percent, check_gcode_failed_str);
+        ctl.update_status(curr_percent, _u8L(check_gcode_failed_str));
         return;
     }
 
     if (ctl.was_canceled()) {
-        ctl.update_status(curr_percent, printjob_cancel_str);
+        ctl.update_status(curr_percent, _u8L(printjob_cancel_str));
         return;
     }
 
@@ -262,16 +267,16 @@ void SendJob::process(Ctl &ctl)
                                 // The raw error stays in the panel's details.
                                 m_plater->update_print_error_info(code, bambu_storage_unavailable_message(), info);
                             } else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
-                                m_plater->update_print_error_info(code, desc_file_too_large, info);
+                                m_plater->update_print_error_info(code, _u8L(desc_file_too_large), info);
                             }
                             else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST) {
-                                m_plater->update_print_error_info(code, desc_fail_not_exist, info);
+                                m_plater->update_print_error_info(code, _u8L(desc_fail_not_exist), info);
                             }
                             else if (code == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || code == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
-                                m_plater->update_print_error_info(code, desc_upload_ftp_failed, info);
+                                m_plater->update_print_error_info(code, _u8L(desc_upload_ftp_failed), info);
                             }
                             else {
-                                m_plater->update_print_error_info(code, desc_network_error, info);
+                                m_plater->update_print_error_info(code, _u8L(desc_network_error), info);
                             }
                         }
                         else {
@@ -354,7 +359,7 @@ void SendJob::process(Ctl &ctl)
     }
 
     if (ctl.was_canceled()) {
-        ctl.update_status(curr_percent, printjob_cancel_str);
+        ctl.update_status(curr_percent, _u8L(printjob_cancel_str));
         return;
     }
 
@@ -371,25 +376,25 @@ void SendJob::process(Ctl &ctl)
             BOOST_LOG_TRIVIAL(error) << "send_job: " << text.full();
         }
         else if (result == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || result == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST) {
-            msg_text = file_is_not_exists_str;
+            msg_text = _u8L(file_is_not_exists_str);
         }
         else if (result == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE || result == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE) {
-            msg_text = file_over_size_str;
+            msg_text = _u8L(file_over_size_str);
         }
         else if (result == BAMBU_NETWORK_ERR_PRINT_WR_CHECK_MD5_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SP_CHECK_MD5_FAILED) {
-            msg_text = failed_in_cloud_service_str;
+            msg_text = _u8L(failed_in_cloud_service_str);
         }
         else if (result == BAMBU_NETWORK_ERR_PRINT_WR_GET_NOTIFICATION_TIMEOUT || result == BAMBU_NETWORK_ERR_PRINT_SP_GET_NOTIFICATION_TIMEOUT) {
-            msg_text = timeout_to_upload_str;
+            msg_text = _u8L(timeout_to_upload_str);
         }
         else if (result == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
-            msg_text = upload_ftp_failed_str;
+            msg_text = _u8L(upload_ftp_failed_str);
         }
         else if (result == BAMBU_NETWORK_ERR_CANCELED) {
-            msg_text = print_canceled_str;
+            msg_text = _u8L(print_canceled_str);
         }
         else {
-            msg_text = send_print_failed_str;
+            msg_text = _u8L(send_print_failed_str);
         }
 
         if (result != BAMBU_NETWORK_ERR_CANCELED) {

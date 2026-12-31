@@ -147,8 +147,8 @@ void GLGizmoRotate::on_render()
     const double grabber_radius = (double)m_radius * (1.0 + (double)GrabberOffset);
     m_grabbers.front().center = Vec3d(::cos(m_angle) * grabber_radius, ::sin(m_angle) * grabber_radius, 0.0);
     m_grabbers.front().angles.z() = m_angle;
-    m_grabbers.front().color = AXES_COLOR[m_axis];
-    m_grabbers.front().hover_color = AXES_HOVER_COLOR[m_axis];
+    m_grabbers.front().color = axis_color(m_axis);
+    m_grabbers.front().hover_color = axis_hover_color(m_axis);
 
     glsafe(::glEnable(GL_DEPTH_TEST));
 
@@ -612,6 +612,9 @@ GLGizmoRotate3D::GLGizmoRotate3D(GLCanvas3D& parent, const std::string& icon_fil
 
 bool GLGizmoRotate3D::on_mouse(const wxMouseEvent &mouse_event)
 {
+    // The grabber first: it turns this event's position into the angle applied below. Read before it, the angle is
+    // that of the event before, and the drag's last one is lost.
+    const bool used = use_grabbers(mouse_event);
     if (mouse_event.Dragging() && m_dragging) {
         // Apply new temporary rotations
         TransformationType transformation_type;
@@ -630,7 +633,7 @@ bool GLGizmoRotate3D::on_mouse(const wxMouseEvent &mouse_event)
             transformation_type.set_independent();
         m_parent.get_selection().rotate(get_rotation(), transformation_type);
     }
-    return use_grabbers(mouse_event);
+    return used;
 }
 
 bool GLGizmoRotate3D::on_init()
@@ -639,7 +642,7 @@ bool GLGizmoRotate3D::on_init()
         if (!g.init()) return false;
 
     for (unsigned int i = 0; i < 3; ++i)
-        m_gizmos[i].set_highlight_color(AXES_COLOR[i]);
+        m_gizmos[i].set_highlight_color(axis_color(i));
 
     m_shortcut_key = WXK_CONTROL_R;
 
@@ -736,6 +739,10 @@ void GLGizmoRotate3D::on_dragging(const UpdateData &data)
 void GLGizmoRotate3D::on_render()
 {
     glsafe(::glClear(GL_DEPTH_BUFFER_BIT));
+
+    // the axis colors can change with the color set
+    for (unsigned int i = 0; i < 3; ++i)
+        m_gizmos[i].set_highlight_color(axis_color(i));
 
     if (m_hover_id == -1 || m_hover_id == 0)
         m_gizmos[X].render();

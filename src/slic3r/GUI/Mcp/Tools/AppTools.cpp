@@ -2,7 +2,7 @@
 // job_cancel and app_quit.
 // Edge, the MCP port: the first four from OrcaSlicer's Tools/AppTools.cpp (#17819); app_quit is ours. app_state
 // reports what EdgeSlicer has behind it; the fields upstream fills from parts not ported (the recorder, Python, the
-// camera and view state, notifications, print host uploads) are left out, and `agent_test_mode` is ours.
+// camera state, print host uploads) are left out, and `agent_test_mode` is ours.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/JobRegistry.hpp"
@@ -25,6 +25,7 @@
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Notebook.hpp"
+#include "slic3r/GUI/NotificationManager.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/ProjectStrip.hpp"
@@ -172,6 +173,73 @@ json memory_state()
     return out;
 }
 
+const char* level_name(NotificationManager::NotificationLevel level)
+{
+    using Level = NotificationManager::NotificationLevel;
+    switch (level) {
+    case Level::ErrorNotificationLevel:          return "error";
+    case Level::SeriousWarningNotificationLevel: return "serious_warning";
+    case Level::WarningNotificationLevel:        return "warning";
+    case Level::ProgressBarNotificationLevel:    return "progress";
+    case Level::HintNotificationLevel:           return "hint";
+    default:                                     return "info";
+    }
+}
+
+constexpr size_t kMaxNotifications = 40;
+
+// The notifications over the 3D view, from the top down: `notifications`, and `notifications_left_out` past the cap.
+// Read as they are drawn; nothing is closed, refreshed or timed anew by it. UI thread.
+json notifications_json(Plater& plater)
+{
+    json                       out  = json::array();
+    size_t                     left = 0;
+    const NotificationManager* manager = plater.get_notification_manager();
+    if (manager == nullptr)
+        return {{"notifications", std::move(out)}};
+    const ObjectLookup lookup = object_lookup(plater);
+    PartPlateList&     plates = plater.get_partplate_list();
+    for (const NotificationManager::ShownNotification& shown : manager->shown_notifications()) {
+        if (out.size() >= kMaxNotifications) {
+            ++left;
+            continue;
+        }
+        bool       cut  = false;
+        const auto text = reply_text(shown.text, kMaxProblemText, &cut);
+        json       one{{"type", NotificationManager::type_name(shown.type)}, {"level", level_name(shown.level)}};
+        if (shown.withheld)
+            one["text_withheld"] = true;
+        else
+            one["text"] = text;
+        if (cut)
+            one["cut"] = true;
+        if (shown.gray)
+            one["gray"] = true;
+        if (shown.collapsed)
+            one["collapsed"] = true;
+        if (!shown.plate_key.empty())
+            for (int i = 0; i < plates.get_plate_count(); ++i)
+                if (plates.get_plate(i)->plate_key() == shown.plate_key)
+                    one["plate"] = i;
+        one.update(target_json(shown.target, lookup));
+        json buttons = json::array();
+        for (const NotificationManager::ShownButton& button : shown.buttons) {
+            json b{{"ref", "n" + std::to_string(shown.serial) + "." + button.id}, {"label", reply_text(button.label, 200)}};
+            if (!button.refused.empty())
+                b["refused"] = button.refused;
+            buttons.push_back(std::move(b));
+        }
+        one["buttons"] = std::move(buttons);
+        if (shown.tip && Slic3r::AgentTestMode::enabled())
+            one["tip"] = tip_json(shown.tip->text, shown.tip->page, shown.tip->pages, shown.tip->collapsed);
+        out.push_back(std::move(one));
+    }
+    json reply{{"notifications", std::move(out)}};
+    if (left > 0)
+        reply["notifications_left_out"] = left;
+    return reply;
+}
+
 // The app as an agent sees it. UI thread.
 json app_state(AutomationRuntime& runtime)
 {
@@ -184,6 +252,8 @@ json app_state(AutomationRuntime& runtime)
                {"mcp", endpoint != nullptr ? endpoint->describe() : json{{"serving", false}}},
                {"agent_test_mode", {{"on", AgentTestMode::enabled()}, {"refused", AgentTestMode::refused_count()}}},
                {"jobs", runtime.jobs().list()}};
+    if (runtime.starting())
+        state["starting"] = true;
     // The Bambu network plug-in as the app found it; agent test mode never loads it.
     state["network_plugin"] = {{"loaded", app.getAgent() != nullptr}};
     // The folder Help > Show Configuration Folder opens: the presets, the app configuration and the logs.
@@ -209,9 +279,14 @@ json app_state(AutomationRuntime& runtime)
         json filaments = json::array();
         for (const std::string& name : bundle->filament_presets)
             filaments.push_back(name);
+        // Edge: mixed (virtual) filaments count against the project's 64 too; `filament_total` is what the
+        // filament list shows (physical + enabled mixed), as the Texture-to-Multicolor dialog adds both.
+        const size_t mixed = bundle->mixed_filaments.enabled_count();
         state["presets"] = {{"printer", bundle->printers.get_selected_preset_name()},
                             {"process", bundle->prints.get_selected_preset_name()},
-                            {"filaments", std::move(filaments)}};
+                            {"filaments", std::move(filaments)},
+                            {"mixed_filaments", mixed},
+                            {"filament_total", bundle->mixed_filaments.total_filaments(bundle->filament_presets.size())}};
     }
 
     PartPlateList& plates = plater->get_partplate_list();
@@ -220,6 +295,7 @@ json app_state(AutomationRuntime& runtime)
     state["slicing"]      = plater->is_background_process_slicing();
     state["view"]         = view_state();
     state["memory"]       = memory_state();
+    state.update(notifications_json(*plater));
     return state;
 }
 
@@ -254,7 +330,8 @@ json app_quit(AutomationRuntime& runtime, bool discard)
     MainFrame* frame = wxGetApp().mainframe;
     if (frame == nullptr)
         throw ToolFailure("The main window is not up yet");
-    if (runtime.modals().any_open() || any_modal_dialog_showing())
+    // A held menu or file picker is no obstacle: it is dismissed below, once the rest lets the app go.
+    if (runtime.modals().any_real_dialog() || (runtime.modals().holds() == 0 && any_modal_dialog_showing()))
         throw ToolFailure("A modal dialog is open; close it before quitting", {{"code", "dialog_open"}, {"dialogs", runtime.modals().snapshot()}});
     Plater* plater = wxGetApp().plater();
     if (plater != nullptr && plater->get_view3D_canvas3D() != nullptr &&
@@ -268,8 +345,15 @@ json app_quit(AutomationRuntime& runtime, bool discard)
     if (dirty && !discard)
         throw ToolFailure("The window has unsaved changes or more than one open project; pass discard: true to drop them",
                           {{"code", "unsaved_changes"}});
+    runtime.modals().release_holds();
     auto* timer = new wxTimer();
-    timer->Bind(wxEVT_TIMER, [timer](wxTimerEvent&) {
+    timer->Bind(wxEVT_TIMER, [timer, &runtime, tries = 0](wxTimerEvent&) mutable {
+        // What opened the menu or picker has to return before its window goes; it may open another one first.
+        if (runtime.modals().holds() > 0 && ++tries < 40) {
+            runtime.modals().release_holds();
+            timer->StartOnce(250);
+            return;
+        }
         wxGetApp().CallAfter([timer] { delete timer; });
         // A close that may not be vetoed asks nothing (MainFrame's close handler): every prompt it could show is
         // ruled out above, or was waived by `discard`. A dialog that opened since stops it: closing the main
@@ -288,14 +372,22 @@ void register_app_tools(CommandCatalog& catalog)
     catalog.add(inspect_tool(
         "app_state", L("Get app state"),
         "Snapshot of EdgeSlicer. Call it first and whenever you are unsure what the app is doing. The app: version, "
-        "platform, whether it is ready, the main window (title, size, maximized, minimized, shown), the MCP endpoint (mcp), "
+        "platform, whether it is ready (`starting`: it still opens the file it was started with; a dialog listed then is what it "
+        "waits for), the main window (title, size, maximized, minimized, shown), the MCP endpoint (mcp), "
         "`agent_test_mode` (on, and `refused`: how many operations it has refused since start: sends, printer control, "
         "requests to other hosts, discovery, program launches), `network_plugin` (loaded: never in agent test mode) and "
         "`config_folder` (presets, app configuration and logs). The project: current tab (index and title), name, path "
-        "and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, "
+        "and unsaved changes, selected printer/process/filament presets (with `mixed_filaments` and `filament_total`, physical plus mixed), plates (count, current), object count, "
         "whether it is slicing, and `view`: the tab, the camera (type, zoom, forward direction) and on the Preview the "
         "shown layers [first, last, count] with z [bottom, top] in mm. What is going on: open modal dialogs, outermost first, each with its id, title, class "
-        "and whether it is shown; and running jobs. `memory`: the process's private bytes and heap live bytes (MB, Windows; "
+        "and whether it is shown; and running jobs. `notifications`: the messages over the 3D view (Prepare and Preview), from the top down: "
+        "type, level (error, serious_warning, warning, info, hint, progress), text (up to 1000 bytes, cut: true when longer; "
+        "text_withheld for an upload, a download or a printer's access code), gray (about a state that has changed since), collapsed "
+        "(the app draws two lines and \"More\"), plate (index, for a check's or slice's message), objects, setting and nozzle as in "
+        "plate_list's problems, and buttons: ref, label, and `refused` with the reason when an agent may not press it. widget_click "
+        "takes such a ref. The slicing card (while slicing, complete, cancelled) also has `tip` in agent test mode: the daily tip's text "
+        "(headline, line break, tip), page and pages, or collapsed: true when it is folded away; none in streamer mode. "
+        "At most 40 (notifications_left_out). `memory`: the process's private bytes and heap live bytes (MB, Windows; "
         "0 elsewhere) and per open project its meshes (count, triangles, MB), the plates holding G-code moves, and per "
         "canvas (prepare, preview, assemble, showcase) the GLVolumes, triangles, geometry still in CPU memory and on the "
         "GPU, raycasters (count, MB) and the G-code preview's vertices and CPU/GPU MB.",
@@ -306,7 +398,8 @@ void register_app_tools(CommandCatalog& catalog)
 
     NativeCommand wait = inspect_tool(
         "app_wait", L("Wait for a condition"),
-        "Block until a condition holds or `timeout_s` passes (max 50). `for: \"ready\"` (startup finished), \"idle\" (no dialog, "
+        "Block until a condition holds or `timeout_s` passes (max 50). `for: \"ready\"` (startup finished; when it never is, "
+        "app_state may list a dialog the file it was started with opened), \"idle\" (no dialog, "
         "no running job, nothing slicing or arranging), \"dialog\" / \"no_dialog\", or \"job\" with a job id an earlier call "
         "returned, whose result is then the reply. On timeout the reply is `{satisfied: false}`, or for a job "
         "`{status: \"running\", job, note}`: call it again.",

@@ -50,6 +50,7 @@ void IMToolbar::del_all_item()
         m_items[i] = nullptr;
     }
     m_items.clear();
+    m_item_plates.clear();
 }
 
 void IMToolbar::del_stats_item()

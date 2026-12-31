@@ -664,7 +664,7 @@ void ThemesPage::load(const std::string& id)
         if (Theme::read(id, m_spec, m_dir, builtin, error))
             m_installed = !builtin;
         else {
-            MessageDialog(this, _L("The theme could not be read:") + "\n" + from_u8(error), _L("Theme"), wxOK | wxICON_WARNING).ShowModal();
+            MessageDialog(this, _L("The theme could not be read:") + "\n" + _(error), _L("Theme"), wxOK | wxICON_WARNING).ShowModal();
             m_id.clear();
             m_dir.clear();
             m_spec = ThemePack::Spec{};
@@ -1020,7 +1020,7 @@ void ThemesPage::on_install()
             return;
     }
     if (id.empty()) {
-        MessageDialog(this, _L("The theme could not be installed:") + "\n" + from_u8(error), _L("Theme"), wxOK | wxICON_WARNING).ShowModal();
+        MessageDialog(this, _L("The theme could not be installed:") + "\n" + _(error), _L("Theme"), wxOK | wxICON_WARNING).ShowModal();
         return;
     }
     wxGetApp().app_config->set("ui_theme", id);
@@ -1042,7 +1042,7 @@ void ThemesPage::on_delete()
         return;
     std::string error;
     if (!Theme::remove(m_id, error)) {
-        MessageDialog(this, _L("The theme could not be deleted:") + "\n" + from_u8(error), _L("Theme"), wxOK | wxICON_WARNING).ShowModal();
+        MessageDialog(this, _L("The theme could not be deleted:") + "\n" + _(error), _L("Theme"), wxOK | wxICON_WARNING).ShowModal();
         return;
     }
     // A shipped theme with the same folder name shows again; otherwise go back to Default.
@@ -1160,7 +1160,7 @@ bool ThemesPage::save(bool as_new)
 
     std::string error;
     if (!Theme::save(id, spec, m_dir, m_imports, error)) {
-        MessageDialog(this, _L("The theme could not be saved:") + "\n" + from_u8(error), _L("Theme"), wxOK | wxICON_WARNING).ShowModal();
+        MessageDialog(this, _L("The theme could not be saved:") + "\n" + _(error), _L("Theme"), wxOK | wxICON_WARNING).ShowModal();
         return false;
     }
     ++g_save_serial; // a new change, asked about again

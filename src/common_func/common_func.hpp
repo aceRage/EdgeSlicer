@@ -24,7 +24,7 @@
 // "the directory this fork started out in".
 #define SLIC3R_LEGACY_APP_KEY "Snapmaker_Orca"
 #define SLIC3R_VERSION "01.10.01.50"
-#define Snapmaker_VERSION "2.4.9.14" // the one version number; version.inc reads it back for CMake/CPack
+#define Snapmaker_VERSION "2.4.9.15" // the one version number; version.inc reads it back for CMake/CPack
 #define MIN_FIRM_VER "2.0.0"
 #ifndef GIT_COMMIT_HASH
 #define GIT_COMMIT_HASH "0000000" // 0000000 means uninitialized
@@ -60,8 +60,12 @@ namespace common
 	void read_mcp_from_command_line(int argc, char** argv);
 	// --mcp or --mcp-port was on the command line.
 	bool mcp_requested();
+	// --private-hub was on the command line. mcp_launch_refusal() has judged it (PrivateHubGuard.hpp).
+	bool private_hub_requested();
 	// The --mcp-port value, 0 when it was not given.
 	int mcp_port();
+	// The --mcp-instance name, "" when it was not given: which of several copies on one data folder this is.
+	std::string mcp_instance();
 
 	// EdgeSlicer relaunching itself (GUI_App::request_relaunch) starts the new process with
 	// "--relaunch-after <pid of the old one>". Call this first thing in main(): it waits until

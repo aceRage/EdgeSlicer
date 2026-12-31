@@ -1,6 +1,8 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/AsciiCtype.hpp"
 #include "DeviceManager.hpp"
+#include "PretendPrinter.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "AccountStatus.hpp"
 #include "FilamentCommands.hpp"
 #include "PrintErrorCommands.hpp"
@@ -520,6 +522,8 @@ std::string MachineObject::get_access_code() const
 void MachineObject::set_access_code(std::string code, bool only_refresh)
 {
     this->access_code = code;
+    if (m_pretend)
+        return; // never saved
     if (only_refresh) {
         AppConfig* config = GUI::wxGetApp().app_config;
         // Ultra: never key an access code on an empty dev_id. A machine object whose serial is
@@ -535,6 +539,8 @@ void MachineObject::set_access_code(std::string code, bool only_refresh)
 void MachineObject::erase_user_access_code()
 {
     this->user_access_code = "";
+    if (m_pretend)
+        return;
     AppConfig* config = GUI::wxGetApp().app_config;
     if (config && !dev_id.empty()) {
         GUI::wxGetApp().app_config->erase("user_access_code", dev_id);
@@ -545,6 +551,8 @@ void MachineObject::erase_user_access_code()
 void MachineObject::set_user_access_code(std::string code, bool only_refresh)
 {
     this->user_access_code = code;
+    if (m_pretend)
+        return; // never saved
     if (only_refresh && !code.empty()) {
         AppConfig* config = GUI::wxGetApp().app_config;
         // Ultra: same as set_access_code - an empty dev_id is not a printer. This is what put
@@ -558,6 +566,8 @@ void MachineObject::set_user_access_code(std::string code, bool only_refresh)
 
 std::string MachineObject::get_user_access_code() const
 {
+    if (m_pretend)
+        return user_access_code;
     AppConfig* config = GUI::wxGetApp().app_config;
     if (config) {
         return GUI::wxGetApp().app_config->get("user_access_code", dev_id);
@@ -1499,7 +1509,9 @@ bool MachineObject::check_pa_result_validation(PACalibResult& result)
 
 bool MachineObject::is_axis_at_home(std::string axis)
 {
-    if (home_flag < 0)
+    // Not known. As Bambu Studio, that includes 0: a printer that never fills this field in could otherwise not be
+    // moved at all, now that a move waits for its axis to be at home.
+    if (home_flag <= 0)
         return true;
 
     if (axis == "X") {
@@ -1924,9 +1936,49 @@ int MachineObject::command_ams_drying_stop()
     return this->publish_json(j.dump());
 }
 
-int MachineObject::command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray, int cooling_temp)
+std::vector<GUI::AmsDrying::LoadedSlot> MachineObject::ams_loaded_slots(const std::string& ams_id) const
 {
-    const json j = GUI::AmsDrying::build_start(std::to_string(MachineObject::m_sequence_id++), ams_id, filament_type, temp, hours, rotate_tray, cooling_temp);
+    std::vector<GUI::AmsDrying::LoadedSlot> loaded;
+    const auto it = amsList.find(ams_id);
+    if (it == amsList.end() || !it->second)
+        return loaded;
+    const Ams& ams = *it->second;
+    // By the printer's own bits as well: a slot it has not described yet still holds what it holds.
+    std::set<int> slots;
+    const int     id = std::atoi(ams_id.c_str());
+    for (int slot = 0; slot < (ams.type == GUI::AmsTypes::N3S ? 1 : 4); ++slot)
+        if (!ams.is_rack() && hex_bit_set(tray_exist_bits, GUI::AmsTypes::tray_bit(ams.type, id, slot)))
+            slots.insert(slot);
+    for (const auto& kv : ams.trayList)
+        if (kv.second && kv.second->is_exists)
+            slots.insert(std::atoi(kv.first.c_str()));
+    for (int slot : slots) {
+        const auto tray = ams.trayList.find(std::to_string(slot));
+        loaded.push_back({ BambuExtruderMap::ams_list_entry(ams_id, std::to_string(slot), ams.is_rack()).tray_name,
+                           tray != ams.trayList.end() && tray->second ? tray->second->get_filament_type() : std::string() });
+    }
+    return loaded;
+}
+
+bool MachineObject::ams_feeds_print(const std::string& ams_id)
+{
+    bool feeds = m_ams_id == ams_id;
+    for (const Extder& e : m_extder_data.extders)
+        feeds = feeds || (e.snow.ams_id == ams_id && GUI::AmsDual::slot_is_loaded(e.snow.ams_id, e.snow.slot_id));
+    return feeds && is_in_printing();
+}
+
+int MachineObject::command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray)
+{
+    const std::string id = std::to_string(ams_id);
+    const auto        it = amsList.find(id);
+    const json        j  = it == amsList.end() || !it->second ? json() :
+        GUI::AmsDrying::start_command(std::to_string(MachineObject::m_sequence_id++), ams_id, it->second->type, filament_type, temp, hours,
+                                      rotate_tray, ams_feeds_print(id), ams_loaded_slots(id));
+    if (j.is_null()) {
+        BOOST_LOG_TRIVIAL(warning) << "command_ams_filament_drying_start: refused for ams " << ams_id << ", " << temp << " C";
+        return -1;
+    }
     BOOST_LOG_TRIVIAL(info) << "command_ams_filament_drying_start: " << j.dump();
     return this->publish_json(j.dump());
 }
@@ -3120,6 +3172,10 @@ void MachineObject::set_print_state(std::string status)
 
 int MachineObject::connect(bool is_anonymous, bool use_openssl, bool session_up)
 {
+    if (m_pretend) {
+        AgentTestMode::refuse("connecting to the pretend printer");
+        return -1;
+    }
     if (dev_ip.empty()) return -1;
     std::string username;
     std::string password;
@@ -3158,6 +3214,8 @@ int MachineObject::disconnect()
 
 bool MachineObject::is_connected()
 {
+    if (m_pretend)
+        return true;
     std::chrono::system_clock::time_point curr_time = std::chrono::system_clock::now();
     auto diff = std::chrono::duration_cast<std::chrono::milliseconds>(curr_time - last_update_time);
     if (diff.count() > DISCONNECT_TIMEOUT) {
@@ -3369,8 +3427,27 @@ std::string MachineObject::command_blocker(const std::string& ns, const std::str
     return std::string();
 }
 
+bool MachineObject::make_pretend()
+{
+    if (!AgentTestMode::enabled())
+        return false;
+    m_agent   = nullptr;
+    m_pretend = true;
+    return true;
+}
+
+int MachineObject::refuse_pretend_command(const std::string& json_str) const
+{
+    const std::string kind = GUI::PretendPrinter::command_log().note(json_str, is_secured_mode() && payload_needs_signature(json_str));
+    AgentTestMode::refuse(("a command to the pretend printer: " + kind).c_str());
+    return -1;
+}
+
 int MachineObject::publish_json(std::string json_str, int qos, int flag)
 {
+    // Before anything else: the two ways out below it refuse as well.
+    if (m_pretend)
+        return refuse_pretend_command(json_str);
     // A status-only printer (bound to a Bambu account, printing through Bambu Connect) is sent the
     // two status requests and nothing else (Utils/BambuConnectStatus.hpp).
     if (const AppConfig *cfg = Slic3r::GUI::wxGetApp().app_config;
@@ -3470,6 +3547,8 @@ std::string MachineObject::command_get_auto_nozzle_mapping(const std::string& re
 
 int MachineObject::cloud_publish_json(std::string json_str, int qos, int flag)
 {
+    if (m_pretend)
+        return refuse_pretend_command(json_str);
     int result = -1;
     if (m_agent)
         result = m_agent->send_message(dev_id, json_str, qos, flag);
@@ -3479,6 +3558,8 @@ int MachineObject::cloud_publish_json(std::string json_str, int qos, int flag)
 
 int MachineObject::local_publish_json(std::string json_str, int qos, int flag)
 {
+    if (m_pretend)
+        return refuse_pretend_command(json_str);
     int result = -1;
     if (m_agent) {
         result = m_agent->send_message_to_printer(dev_id, json_str, qos, flag);
@@ -3583,15 +3664,25 @@ void MachineObject::note_unsigned_refusal(const std::string& command, int err_co
     show_secured_mode_message(true);
 }
 
+// The filament id of a slot as the printer reports it, or the one it stands for (PresetBundle::bambu_filament_id).
+static std::string reported_filament_id(const std::string& tray_info_idx)
+{
+    // No app, or a plain wxApp, in the unit tests: keep the reported id.
+    const GUI::GUI_App* app = dynamic_cast<const GUI::GUI_App*>(wxTheApp);
+    return app != nullptr && app->preset_bundle != nullptr ? app->preset_bundle->bambu_filament_id(tray_info_idx) : tray_info_idx;
+}
+
 std::string MachineObject::setting_id_to_type(std::string setting_id, std::string tray_type)
 {
     std::string type;
-    // No app in the unit tests (parse_ams_report runs headless there): keep the reported type.
-    PresetBundle* preset_bundle = wxTheApp ? GUI::wxGetApp().preset_bundle : nullptr;
+    // No app, or a plain wxApp, in the unit tests (parse_ams_report runs headless there): keep the reported type.
+    const GUI::GUI_App* app           = dynamic_cast<const GUI::GUI_App*>(wxTheApp);
+    PresetBundle*       preset_bundle = app ? app->preset_bundle : nullptr;
     if (preset_bundle) {
         for (auto it = preset_bundle->filaments.begin(); it != preset_bundle->filaments.end(); it++) {
 
-            if (it->filament_id.compare(setting_id) == 0 && it->is_system) {
+            // Bambu's own presets only: other vendors use some of its ids for filaments of another type.
+            if (it->filament_id.compare(setting_id) == 0 && it->is_system && it->vendor != nullptr && it->vendor->id == "BBL") {
                 std::string display_filament_type;
                 it->config.get_filament_type(display_filament_type);
                 type = display_filament_type;
@@ -3875,7 +3966,7 @@ void MachineObject::parse_ams_report(const json& jj, bool key_field_only)
                         else
                             curr_tray->tag_uid = "0";
                         if (tray_it->contains("tray_info_idx") && tray_it->contains("tray_type")) {
-                            curr_tray->setting_id       = (*tray_it)["tray_info_idx"].get<std::string>();
+                            curr_tray->setting_id       = reported_filament_id((*tray_it)["tray_info_idx"].get<std::string>());
                             //std::string type            = (*tray_it)["tray_type"].get<std::string>();
                             std::string type = setting_id_to_type(curr_tray->setting_id, (*tray_it)["tray_type"].get<std::string>());
                             if (curr_tray->setting_id == "GFS00") {
@@ -5448,7 +5539,7 @@ int MachineObject::parse_json(std::string payload, bool key_field_only)
                             vt_tray.nozzle_temp_max = std::to_string(jj["nozzle_temp_max"].get<int>());
                             vt_tray.nozzle_temp_min = std::to_string(jj["nozzle_temp_min"].get<int>());
                             vt_tray.color = jj["tray_color"].get<std::string>();
-                            vt_tray.setting_id = jj["tray_info_idx"].get<std::string>();
+                            vt_tray.setting_id = reported_filament_id(jj["tray_info_idx"].get<std::string>());
                             //vt_tray.type = jj["tray_type"].get<std::string>();
                             vt_tray.type = setting_id_to_type(vt_tray.setting_id, jj["tray_type"].get<std::string>());
                             // delay update
@@ -5474,7 +5565,7 @@ int MachineObject::parse_json(std::string payload, bool key_field_only)
                                         }
                                     }*/
 
-                                    tray_it->second->setting_id = jj["tray_info_idx"].get<std::string>();
+                                    tray_it->second->setting_id = reported_filament_id(jj["tray_info_idx"].get<std::string>());
                                     tray_it->second->type = setting_id_to_type(tray_it->second->setting_id, jj["tray_type"].get<std::string>());
                                     // delay update
                                     tray_it->second->set_hold_count();
@@ -6343,7 +6434,7 @@ AmsTray MachineObject::parse_vt_tray(json vtray)
         else
             vt_tray.tag_uid = "0";
         if (vtray.contains("tray_info_idx") && vtray.contains("tray_type")) {
-            vt_tray.setting_id = vtray["tray_info_idx"].get<std::string>();
+            vt_tray.setting_id = reported_filament_id(vtray["tray_info_idx"].get<std::string>());
             //std::string type = vtray["tray_type"].get<std::string>();
             std::string type = setting_id_to_type(vt_tray.setting_id, vtray["tray_type"].get<std::string>());
             if (vt_tray.setting_id == "GFS00") {
@@ -6669,7 +6760,7 @@ void MachineObject::parse_new_info(json print)
                 // Bambu Studio DevNozzleSystemParser: bit <id> of "exist" says whether the nozzle is there (IsEmpty otherwise).
                 if (nozzle.contains("exist") && nozzle["exist"].is_number_integer() && nozzle_obj.id >= 0 && nozzle_obj.id < 31)
                     nozzle_obj.exist = ((nozzle["exist"].get<long long>() >> nozzle_obj.id) & 1) != 0;
-                if (nozzle_obj.diameter == 0.0f) {nozzle_obj.diameter = 0.4f;}
+                if (nozzle_obj.diameter == 0.0f) {nozzle_obj.diameter = 0.4f; nozzle_obj.diameter_reported = false;}
                 m_nozzle_data.nozzles.push_back(nozzle_obj);
             }
         }
@@ -6994,6 +7085,15 @@ bool MachineObject::slot_reported(int ams_id, int slot_id) const
         if (t.id == std::to_string(ams_id))
             return true;
     return false;
+}
+
+bool MachineObject::slot_has_spool(int ams_id, int slot_id) const
+{
+    auto it = amsList.find(std::to_string(ams_id));
+    if (it == amsList.end() || !it->second)
+        return GUI::AmsTypes::is_rack_virtual_slot(ams_id); // 254 and 255 are in that range too
+    auto tray = it->second->trayList.find(std::to_string(slot_id));
+    return it->second->is_exists && tray != it->second->trayList.end() && tray->second && tray->second->is_exists;
 }
 
 std::vector<std::pair<int, int>> MachineObject::rack_bound_slots() const
@@ -7378,6 +7478,8 @@ DeviceManager::DeviceManager(NetworkAgent* agent)
 
 void DeviceManager::update_local_machine(const MachineObject& m)
 {
+    if (m.is_pretend())
+        return; // never saved
     AppConfig* config = GUI::wxGetApp().app_config;
     if (config) {
         if (m.is_lan_mode_printer()) {
@@ -7428,6 +7530,52 @@ DeviceManager::~DeviceManager()
         }
     }
     userMachineList.clear();
+
+    for (MachineObject* obj : m_retired_pretend)
+        delete obj;
+    m_retired_pretend.clear();
+}
+
+MachineObject* DeviceManager::add_pretend_printer(const std::string& dev_id, const std::string& name, const std::string& ip, const std::string& printer_type)
+{
+    if (!AgentTestMode::enabled() || dev_id.empty())
+        return nullptr;
+    remove_pretend_printer();
+    if (localMachineList.count(dev_id) > 0 || userMachineList.count(dev_id) > 0)
+        return nullptr; // a real printer's place is never taken
+    auto obj = std::make_unique<MachineObject>(nullptr, name, dev_id, ip);
+    if (!obj->make_pretend())
+        return nullptr;
+    obj->printer_type        = printer_type;
+    obj->dev_connection_type = "lan";
+    obj->bind_state          = "free";
+    obj->bind_sec_link       = "secure";
+    obj->m_is_online         = true;
+    obj->last_alive          = Slic3r::Utils::get_current_time_utc();
+    obj->set_access_code("pretend", false); // the lists only offer a LAN printer that has one
+    return localMachineList.emplace(dev_id, obj.release()).first->second;
+}
+
+MachineObject* DeviceManager::pretend_printer() const
+{
+    for (const auto& entry : localMachineList)
+        if (entry.second != nullptr && entry.second->is_pretend())
+            return entry.second;
+    return nullptr;
+}
+
+bool DeviceManager::remove_pretend_printer()
+{
+    MachineObject* obj = pretend_printer();
+    if (obj == nullptr)
+        return false;
+    localMachineList.erase(obj->dev_id);
+    if (selected_machine == obj->dev_id)
+        selected_machine.clear();
+    if (local_selected_machine == obj->dev_id)
+        local_selected_machine.clear();
+    m_retired_pretend.push_back(obj);
+    return true;
 }
 
 

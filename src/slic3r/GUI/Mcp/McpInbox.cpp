@@ -4,6 +4,8 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
 
+#include <atomic>
+#include <ctime>
 #include <iterator>
 #include <string>
 
@@ -93,6 +95,38 @@ size_t InboxCopies::size() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_copies.size();
+}
+
+fs::path copy_into_inbox(const fs::path& data_dir, const fs::path& source, std::string& error)
+{
+    static std::atomic<unsigned> counter{0};
+    char                         stamp[32] = {0};
+    const std::time_t            now       = std::time(nullptr);
+    std::tm                      local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local);
+    boost::system::error_code ec;
+    const fs::path            inbox = data_dir / "mcp" / "in";
+    fs::create_directories(inbox, ec);
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const fs::path dir = inbox / (std::string(stamp) + "-" + std::to_string(++counter));
+        if (!fs::create_directory(dir, ec) || ec)
+            continue;
+        const fs::path copy = dir / source.filename();
+        fs::copy_file(source, copy, ec);
+        if (!ec)
+            return copy;
+        error = ec.message();
+        boost::system::error_code ig;
+        fs::remove(dir, ig); // the folder just made for it, if it is empty
+        return {};
+    }
+    error = "could not make a folder for the copy under the data folder";
+    return {};
 }
 
 InboxCopies& inbox_copies()

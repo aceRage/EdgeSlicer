@@ -142,6 +142,10 @@ void AppConfig::set_defaults()
         if (get("drop_project_action").empty())
             set_bool("drop_project_action", true);
 
+        // Color set for the preview heatmap, painting, measure, cut, axes and grabbers.
+        if (get("ui_color_set").empty())
+            set("ui_color_set", "default");
+
 #ifdef _WIN32
         if (get("associate_3mf").empty())
             set_bool("associate_3mf", false);
@@ -278,6 +282,9 @@ void AppConfig::set_defaults()
     // near or off the edge of the 3D view (GLGizmoMove3D::view_anchor()).
     if (get("move_arrows_follow_view").empty())
         set_bool("move_arrows_follow_view", true);
+
+    if (get(SETTING_SETTINGS_PAGES).empty())
+        set(SETTING_SETTINGS_PAGES, OPTION_SETTINGS_PAGES_TABS);
 
 //#ifdef SUPPORT_SHOW_HINTS
     if (get("show_hints").empty())

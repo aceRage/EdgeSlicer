@@ -1,6 +1,8 @@
 #include "HeightColourPattern.hpp"
 
 #include "libslic3r.h"
+#include "format.hpp"
+#include "I18N.hpp"
 #include "Model.hpp"
 #include "PrintConfig.hpp"
 
@@ -69,60 +71,60 @@ HeightPatternExpansion expand_height_colour_pattern(const HeightColourPattern &p
 {
     HeightPatternExpansion out;
     if (p.sequence.empty()) {
-        out.error = "The filament sequence is empty.";
+        out.error = L("The filament sequence is empty.");
         return out;
     }
     for (int f : p.sequence) {
         if (f < 1) {
-            out.error = "Filament ids start at 1.";
+            out.error = L("Filament ids start at 1.");
             return out;
         }
         if (max_filament > 0 && f > max_filament) {
-            out.error = "Filament " + std::to_string(f) + " is not in the project (" + std::to_string(max_filament) + " filaments).";
+            out.error = Slic3r::format(_u8L("Filament %1% is not in the project (%2% filaments)."), f, max_filament);
             return out;
         }
     }
     if (max_filament > 0 && p.gap_mode == int(HeightPatternGapMode::Fixed) && p.gap_filament > max_filament) {
-        out.error = "Filament " + std::to_string(p.gap_filament) + " is not in the project (" + std::to_string(max_filament) + " filaments).";
+        out.error = Slic3r::format(_u8L("Filament %1% is not in the project (%2% filaments)."), p.gap_filament, max_filament);
         return out;
     }
     if (!(p.band_h > 0.)) {
-        out.error = "The band height must be above zero.";
+        out.error = L("The band height must be above zero.");
         return out;
     }
     if (p.gap_h < 0. || p.seq_gap_h < 0. || p.start_z < 0.) {
-        out.error = "Start and gap cannot be negative.";
+        out.error = L("Start and gap cannot be negative.");
         return out;
     }
     if (p.repeat < 0) {
-        out.error = "The repeat count cannot be negative.";
+        out.error = L("The repeat count cannot be negative.");
         return out;
     }
     const auto gap_mode = HeightPatternGapMode(p.gap_mode);
     if (gap_mode == HeightPatternGapMode::Fixed && p.gap_filament < 1) {
-        out.error = "The gap filament must be set.";
+        out.error = L("The gap filament must be set.");
         return out;
     }
     if (p.seq_gap_mode < 0 || p.seq_gap_mode > 2) {
-        out.error = "Unknown sequence gap mode.";
+        out.error = L("Unknown sequence gap mode.");
         return out;
     }
     if (p.seq_gap_h > 0. && p.seq_gap_mode == int(HeightPatternGapMode::Fixed) && p.seq_gap_filament < 1) {
-        out.error = "The sequence gap filament must be set.";
+        out.error = L("The sequence gap filament must be set.");
         return out;
     }
     if (max_filament > 0 && p.seq_gap_h > 0. && p.seq_gap_mode == int(HeightPatternGapMode::Fixed) && p.seq_gap_filament > max_filament) {
-        out.error = "Filament " + std::to_string(p.seq_gap_filament) + " is not in the project (" + std::to_string(max_filament) + " filaments).";
+        out.error = Slic3r::format(_u8L("Filament %1% is not in the project (%2% filaments)."), p.seq_gap_filament, max_filament);
         return out;
     }
     if (!(layer_height > 0.)) {
-        out.error = "The layer height must be above zero.";
+        out.error = L("The layer height must be above zero.");
         return out;
     }
 
     const double top = layer_tops.empty() ? object_height : layer_tops.back();
     if (!(top > 0.)) {
-        out.error = "The object has no height.";
+        out.error = L("The object has no height.");
         return out;
     }
     const std::vector<double> &grid = p.snap_to_layers ? layer_tops : std::vector<double>();
@@ -321,7 +323,7 @@ HeightPatternApplyResult apply_height_colour_pattern(ModelObject               &
             }
     }
     if (!clashing.empty() && !replace_overlaps) {
-        result.error = "The pattern overlaps existing height ranges.";
+        result.error = L("The pattern overlaps existing height ranges.");
         return result;
     }
 

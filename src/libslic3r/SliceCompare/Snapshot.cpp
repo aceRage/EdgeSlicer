@@ -1,6 +1,8 @@
 #include "Snapshot.hpp"
 #include "libslic3r/AsciiCtype.hpp"
+#include "libslic3r/format.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/I18N.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include <cmath>
 #include <cctype>
@@ -153,7 +155,7 @@ FileLoadResult load_snapshot_from_gcode_file(const std::string& path)
 {
     FileLoadResult out;
     if (!std::filesystem::exists(path)) {
-        out.error = "File not found: " + path;
+        out.error = Slic3r::format(_u8L("File not found: %1%"), path);
         return out;
     }
 
@@ -166,7 +168,7 @@ FileLoadResult load_snapshot_from_gcode_file(const std::string& path)
     Snapshot snap = build_snapshot(result, std::move(config), label, path);
 
     if (snap.layers.empty()) {
-        out.error = "No extrusion moves found in: " + path;
+        out.error = Slic3r::format(_u8L("No extrusion moves found in: %1%"), path);
         return out;
     }
     out.snapshot = std::move(snap);
@@ -180,7 +182,7 @@ FileLoadResult load_snapshot_from_3mf(const std::string& original_path)
     mz_zip_archive archive;
     mz_zip_zero_struct(&archive);
     if (!open_zip_reader(&archive, original_path)) {
-        out.error = "Unable to open 3mf archive: " + original_path;
+        out.error = Slic3r::format(_u8L("Unable to open 3mf archive: %1%"), original_path);
         return out;
     }
 
@@ -205,7 +207,7 @@ FileLoadResult load_snapshot_from_3mf(const std::string& original_path)
 
     if (!found) {
         close_zip_reader(&archive);
-        out.error = "No plate gcode found in 3mf: " + original_path;
+        out.error = Slic3r::format(_u8L("No plate gcode found in 3mf: %1%"), original_path);
         return out;
     }
 
@@ -219,7 +221,7 @@ FileLoadResult load_snapshot_from_3mf(const std::string& original_path)
     close_zip_reader(&archive);
 
     if (!extracted) {
-        out.error = "Failed to extract " + found_name + " from " + original_path;
+        out.error = Slic3r::format(_u8L("Failed to extract %1% from %2%"), found_name, original_path);
         return out;
     }
 
@@ -246,9 +248,9 @@ FileLoadResult load_snapshot_from_file(const std::string& path)
             return load_snapshot_from_3mf(path);
         return load_snapshot_from_gcode_file(path);
     } catch (const std::exception& e) {
-        out.error = std::string("Exception while loading ") + path + ": " + e.what();
+        out.error = Slic3r::format(_u8L("Exception while loading %1%: %2%"), path, e.what());
     } catch (...) {
-        out.error = "Unknown exception while loading " + path;
+        out.error = Slic3r::format(_u8L("Unknown exception while loading %1%"), path);
     }
     return out;
 }

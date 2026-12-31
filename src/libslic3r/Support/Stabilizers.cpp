@@ -1570,6 +1570,20 @@ static void generate_rib_supports(PrintObject &object, const Plan &plan, PlanRep
 
 } // namespace stabilizers
 
+Polygons stabilizer_raft_feet(const PrintObject &object)
+{
+    // Ribs are refused on a raft (generate_stabilizer_supports).
+    if (! object.has_stabilizers() || ! object.has_raft() || object.layers().size() < 2 ||
+        object.config().stabilizer_column_shape.value == scsRib)
+        return {};
+    const stabilizers::StabilizerSettings st = stabilizers::settings_of(object);
+    Polygons feet;
+    for (const stabilizers::Pillar &pillar : stabilizers::plan_stabilizers(object).pillars)
+        feet.emplace_back(stabilizers::pillar_section(pillar, st, 0.));
+    // The outermost line of a foot must not run along the raft's edge.
+    return feet.empty() ? feet : offset(union_(feet), scaled<float>(0.5));
+}
+
 stabilizers::PlanReport generate_stabilizer_supports(PrintObject &object, const std::function<void()> &throw_if_canceled)
 {
     stabilizers::PlanReport report;
@@ -1577,7 +1591,7 @@ stabilizers::PlanReport generate_stabilizer_supports(PrintObject &object, const 
     if (cfg.stabilizer_supports.value == smOff || object.layers().size() < 2)
         return report;
     // Ribs on a raft would stand on the raft, not on the bed, reaching out beside it into the air: refuse them,
-    // as the fins and the rib bake do. (Struts on a raft are as they always were.)
+    // as the fins and the rib bake do. (The raft grows under the struts' pillars: stabilizer_raft_feet().)
     if (cfg.stabilizer_column_shape.value == scsRib && object.has_raft()) {
         report.ribs_refused_raft = true;
         return report;
@@ -1619,6 +1633,11 @@ stabilizers::PlanReport generate_stabilizer_supports(PrintObject &object, const 
     // Specks left by clipping at the wall, too small to print a line into.
     const double min_island_area = sqr(scaled<double>(0.2));
 
+    // On a raft the pillars start on the raft, not at the part's first layer: that one lies the raft contact distance
+    // higher, so the part comes off. Their first layer fills the gap too, up to what the nozzle can lay.
+    const double raft_gap = object.has_raft() ?
+        std::max(0., object.layers().front()->bottom_z() - object.slicing_parameters().raft_contact_top_z) : 0.;
+
     bool inserted = false;
     for (size_t i = 0; i < object.layers().size() && i < slices.size(); ++i) {
         const Layer &layer = *object.layers()[i];
@@ -1626,8 +1645,10 @@ stabilizers::PlanReport generate_stabilizer_supports(PrintObject &object, const 
         if (islands.empty())
             continue;
 
-        const Flow flow = i == 0 ? support_material_1st_layer_flow(&object, float(layer.height)) :
-                                   support_material_flow(&object, float(layer.height));
+        Flow flow = i == 0 && ! object.has_raft() ? support_material_1st_layer_flow(&object, float(layer.height)) :
+                                                    support_material_flow(&object, float(layer.height));
+        if (i == 0 && raft_gap > EPSILON)
+            flow = support_material_flow(&object, std::max(float(layer.height), std::min(float(layer.height + raft_gap), flow.nozzle_diameter())));
         const float half_w  = 0.5f * float(flow.scaled_width());
         const float spacing = float(flow.scaled_spacing());
 

@@ -254,8 +254,11 @@ bool rack_nozzle_layer_height_limits(const PrintConfig &print_config, const std:
 // suppressed. Then the ceiling is relaxed to the nozzle diameter (the 1.0D ceiling orphan absorption already
 // allows, keeping the configured minimum), and if that still does not tile, Bambu's plain diameter window is used.
 // A clamp under which the nozzle does not merge at all (band size 1) is returned unchanged.
+// `ceiling` (0 = none) is a height no slab may pass: the limit of a finer nozzle that prints other lines of the same
+// region at the slab's height (an outer wall, an infill). The window is then never widened past it. Where the grid holds
+// no two consecutive slab heights under it, single layers are allowed as well, printed as sliced, so no layer is lost.
 AdaptiveLayerHeightRange adaptive_ladder_height_range(const AdaptiveLayerHeightRange &clamp, double nozzle_diameter,
-                                                      double min_nozzle_diameter, double base_layer_height);
+                                                      double min_nozzle_diameter, double base_layer_height, double ceiling = 0.);
 
 // Owner report 2026-12-01 (H2D 0.8 + 0.2): on a plate with several nozzle sizes the plate's layer height is the base layer.
 // The finest nozzle prints it as it is; every bigger nozzle merges whole base layers into slabs. The thinnest slab of

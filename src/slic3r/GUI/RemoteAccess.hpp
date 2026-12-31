@@ -67,6 +67,18 @@ public:
     // Background:  hidden and nothing asked for this -> take the do-nothing branch.
     enum class Mode { Interactive, Request, Background };
     static Mode dialog_mode();
+    // Whether a slice may stop to ask how the filaments are arranged on the nozzles (DualNozzle::confirm_before_slice,
+    // FlowType::confirm_grouping_before_slice). A slice the phone starts never asks; nor does one an agent starts with
+    // plate_slice {no_dialog} while a NoArrangementDialogScope is alive. The scope works in agent test mode only and
+    // answers no dialog: anything else the app asks still comes up. GUI thread.
+    static bool asks_for_arrangement();
+    struct NoArrangementDialogScope
+    {
+        NoArrangementDialogScope();
+        ~NoArrangementDialogScope();
+        NoArrangementDialogScope(const NoArrangementDialogScope&)            = delete;
+        NoArrangementDialogScope& operator=(const NoArrangementDialogScope&) = delete;
+    };
     // Installed once, before the GUI_App exists (GUI_Init.cpp): a wxModalDialogHook that
     // answers every ShowModal() itself while the instance is hidden or serving a request.
     static void install_dialog_policy();

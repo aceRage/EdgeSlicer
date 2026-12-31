@@ -97,6 +97,9 @@ void add_plate(int plate, const Options& o, std::function<void(const Result&)> d
         refuse(409, "Not added to the Work List: plate " + std::to_string(plate + 1) + " is not sliced. Slice it, then add it.");
         return;
     }
+    // The queued file is printed later, when nobody compares it with the project.
+    const SlicedPlate::Check check = plater->recheck_sliced_plates(plate);
+    if (!check.ready()) { refuse(409, "Not added to the Work List: " + SlicedPlate::remote_refusal(check) + "."); return; }
 
     // What the plate says about itself: the same reading the G-code archive makes for a send.
     const GcodeArchive::Meta meta = GcodeArchive::meta_for_plate(plate, "upload");

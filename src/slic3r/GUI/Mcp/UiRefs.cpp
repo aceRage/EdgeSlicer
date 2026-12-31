@@ -1,5 +1,7 @@
 #include "libslic3r/AsciiCtype.hpp"
 #include "UiRefs.hpp"
+#include "ProblemText.hpp"
+#include "WebPageRules.hpp"
 
 #include "slic3r/GUI/CommandTypes.hpp"
 
@@ -17,12 +19,10 @@
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
-std::string clean_imgui_label(const std::string& label)
+// Orca marks colored text and icons with control characters, and draws its icons as glyphs at
+// U+0800-U+085F (imconfig.h; UTF-8 E0 A0 80 to E0 A1 9F); drop them and the padding.
+static std::string without_glyphs(const std::string& out, bool keep_lines)
 {
-    const auto hash = label.find("##");
-    std::string out = hash == std::string::npos ? label : label.substr(0, hash);
-    // Orca marks colored text and icons with control characters, and draws its icons as glyphs at
-    // U+0800-U+085F (imconfig.h; UTF-8 E0 A0 80 to E0 A1 9F); drop them and the padding.
     std::string clean;
     for (std::size_t i = 0; i < out.size(); ++i) {
         const unsigned char c = static_cast<unsigned char>(out[i]);
@@ -33,13 +33,23 @@ std::string clean_imgui_label(const std::string& label)
                 continue;
             }
         }
-        if (c >= 0x20)
+        if (c >= 0x20 || (keep_lines && c == '\n'))
             clean.push_back(char(c));
     }
-    const auto first = clean.find_first_not_of(' ');
+    const auto first = clean.find_first_not_of(" \n");
     if (first == std::string::npos)
         return {};
-    return clean.substr(first, clean.find_last_not_of(' ') - first + 1);
+    return clean.substr(first, clean.find_last_not_of(" \n") - first + 1);
+}
+
+std::string clean_imgui_label(const std::string& label)
+{
+    return without_glyphs(label.substr(0, label.find("##")), false);
+}
+
+std::string clean_imgui_text(const std::string& text, bool& cut)
+{
+    return reply_text(mask_panel_text(without_glyphs(text, true)), kMaxProblemText, &cut);
 }
 
 std::string imgui_label_name(const std::string& label)

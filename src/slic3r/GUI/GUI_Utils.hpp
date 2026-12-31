@@ -71,7 +71,10 @@ void on_window_geometry(wxTopLevelWindow *tlw, std::function<void()> callback);
 enum { DPI_DEFAULT = 96 };
 
 int get_dpi_for_window(const wxWindow *window);
-wxFont get_default_font_for_dpi(const wxWindow* window, int dpi);
+wxFont get_default_font_for_dpi(const wxWindow* window, int dpi); // in the text size of Preferences (Widgets/TextSize.hpp)
+wxFont get_system_font_for_dpi(const wxWindow* window, int dpi);  // as the system has it
+int    scale_em_to_text(int display_em);                          // TextSize::em() for the running text size
+bool   text_size_is_default();
 inline wxFont get_default_font(const wxWindow* window) { return get_default_font_for_dpi(window, get_dpi_for_window(window)); }
 
 bool check_dark_mode();
@@ -120,6 +123,11 @@ public:
          */
 #ifndef __WXOSX__ // Don't call SetFont under OSX to avoid name cutting in ObjectList
         this->SetFont(m_normal_font);
+#else
+        // At another text size the controls that have no font of their own must take it from their window.
+        // (The object list, the reason for the line above, sets its own font.)
+        if (!text_size_is_default())
+            this->SetFont(m_normal_font);
 #endif
         this->CenterOnParent();
 #ifdef _WIN32
@@ -129,11 +137,15 @@ public:
         // Linux specific issue : get_dpi_for_window(this) still doesn't responce to the Display's scale in new wxWidgets(3.1.3).
         // So, calculate the m_em_unit value from the font size, as before
 #if !defined(__WXGTK__)
-        m_em_unit = std::max<size_t>(10, 10.0f * m_scale_factor);
+        m_display_em_unit = std::max<size_t>(10, 10.0f * m_scale_factor);
 #else
-        // initialize default width_unit according to the width of the one symbol ("m") of the currently active font of this window.
-        m_em_unit = std::max<size_t>(10, this->GetTextExtent("m").x - 1);
+        // initialize default width_unit according to the width of the one symbol ("m") of the system font.
+        const wxFont system_font = get_system_font_for_dpi(this, dpi);
+        int          m_width     = 0;
+        this->GetTextExtent("m", &m_width, nullptr, nullptr, nullptr, &system_font);
+        m_display_em_unit = std::max(10, m_width - 1);
 #endif // __WXGTK__
+        m_em_unit = scale_em_to_text(m_display_em_unit);
 
 //        recalc_font();
 
@@ -212,7 +224,10 @@ public:
     float   scale_factor() const        { return m_scale_factor; }
     float   prev_scale_factor() const   { return m_prev_scale_factor; }
 
+    // The unit for everything that holds text; it follows the text size of Preferences as well as the display scaling.
     int     em_unit() const             { return m_em_unit; }
+    // The display scaling alone (10 at 100 %).
+    int     display_em_unit() const     { return m_display_em_unit; }
 //    int     font_size() const           { return m_font_size; }
     const wxFont& normal_font() const   { return m_normal_font; }
     void enable_force_rescale()         { m_force_rescale = true; }
@@ -244,6 +259,7 @@ protected:
 private:
     float m_scale_factor;
     int m_em_unit;
+    int m_display_em_unit;
 //    int m_font_size;
 
     wxFont m_normal_font;
@@ -301,7 +317,8 @@ private:
         m_normal_font = this->GetFont();
 
         // update em_unit value for new window font
-        m_em_unit = std::max<int>(10, 10.0f * m_scale_factor);
+        m_display_em_unit = std::max<int>(10, 10.0f * m_scale_factor);
+        m_em_unit         = scale_em_to_text(m_display_em_unit);
 
         // rescale missed controls sizes and images
         on_dpi_changed(suggested_rect);

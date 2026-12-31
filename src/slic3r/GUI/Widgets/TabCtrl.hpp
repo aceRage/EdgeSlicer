@@ -3,17 +3,23 @@
 
 #include "Button.hpp"
 
+#include <string>
+#include <vector>
+
 wxDECLARE_EVENT( wxEVT_TAB_SEL_CHANGING, wxCommandEvent );
 wxDECLARE_EVENT( wxEVT_TAB_SEL_CHANGED, wxCommandEvent );
 
 class TabCtrl : public StaticBox
 {
     std::vector<Button*> btns;
+    std::vector<int> changes; // how many settings are changed on each item's page
+    std::vector<std::string> icons; // each item's icon beside the sidebar
     wxImageList* images = nullptr;
-    wxBoxSizer * sizer = nullptr;
 
     int sel = -1;
-    wxFont bold;
+
+protected:
+    wxBoxSizer * sizer = nullptr;
 
 public:
     TabCtrl(wxWindow *      parent,
@@ -47,15 +53,21 @@ public:
     wxString GetItemText(unsigned int item) const;
     void     SetItemText(unsigned int item, wxString const &value);
 
-    bool     GetItemBold(unsigned int item) const;
-    void     SetItemBold(unsigned int item, bool bold);
-
     void*    GetItemData(unsigned int item) const;
     void     SetItemData(unsigned int item, void *clientData);
     
     void AssignImageList(wxImageList *imageList);
 
     void SetItemTextColour(unsigned int item, const StateColor& col);
+
+    // Edge: how many settings are changed on the item's page. Kept apart from its text, which names the page;
+    // the plain strip does not show it (TabWrap does).
+    void SetItemChanges(unsigned int item, int count);
+    int  GetItemChanges(unsigned int item) const;
+
+    // Edge: the icon (resources/images) that stands for the item where icons show the pages (SettingsPageTabs); empty for none.
+    void        SetItemIcon(unsigned int item, const std::string &icon);
+    std::string GetItemIcon(unsigned int item) const;
 
     /* fakes */
     int GetFirstVisibleItem() const;
@@ -69,12 +81,18 @@ private:
     WXLRESULT MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam) override;
 #endif
 
-    void relayout();
-
     void buttonClicked(wxCommandEvent & event);
     void keyDown(wxKeyEvent &event);
 
+protected:
+    virtual void relayout();
+
+    // Edge: the items, their text or number, or the selection changed.
+    virtual void itemsChanged() {}
+
     void doRender(wxDC & dc) override;
+
+private:
 
     // some useful events
     bool sendTabCtrlEvent(bool changing = false);

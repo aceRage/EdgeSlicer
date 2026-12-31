@@ -282,6 +282,11 @@ std::vector<std::string> line_option_ids(const Line& line)
     return ids;
 }
 
+std::string line_view_key(const Line& line)
+{
+    return line.view_key.empty() ? SettingsViewKeys::base_key(line.get_first_option_key()) : line.view_key;
+}
+
 const t_config_option_key* line_first_option_id(const Line& line)
 {
     const std::vector<Option>& options = line.get_options();
@@ -534,9 +539,14 @@ bool OptionsGroup::activate(std::function<void()> throw_if_canceled/* = [](){}*/
                 stl->Hide();
             } else {
 			    sizer->Add(stl, 0, wxEXPAND);
-			    sizer->AddSpacer(8);
+			    sizer->AddSpacer(split_multi_line ? m_parent->FromDIP(3) : 8); // split_multi_line: the sidebar
             }
 			this->stb = stl;
+            if (m_on_view_menu)
+                stl->Bind(wxEVT_RIGHT_UP, [this, stl](wxMouseEvent& event) {
+                    if (!m_on_view_menu(nullptr, stl))
+                        event.Skip();
+                });
 		}
 
 		auto num_columns = 1U;
@@ -589,6 +599,7 @@ void OptionsGroup::clear(bool destroy_custom_ctrl)
 	m_grid_sizer = nullptr;
 	sizer = nullptr;
     stb = nullptr; // BBS: fix pointer
+    m_hidden_by_view = false;
 
 	for (Line& line : m_lines) {
         if (line.near_label_widget_win)
@@ -819,28 +830,50 @@ void ConfigOptionsGroup::Show(const bool show)
 
 bool ConfigOptionsGroup::is_visible(const ViewFilter& filter)
 {
-    if (!filter.bambu())
+    if (!filter.keyed())
         // Basic / Advanced / Developer: today's rule over the modes stored when the lines were added
         // (empty group visible, otherwise visible when any line's mode <= level).
         return group_visible(filter, m_options_mode, {});
     if (m_options_mode.empty())
-        return true;
-    // Bambu view: needs each line's keys, so it reads the group's current lines (TabPrintModel::build
+        return !filter.container_hidden;
+    // Bambu and Custom view: needs each line's keys, so it reads the group's current lines (TabPrintModel::build
     // drops lines after they were added; m_options_mode keeps their modes).
     std::vector<ConfigOptionMode>         modes;
     std::vector<std::vector<std::string>> ids;
+    std::vector<std::string>              rows;
     for (const Line& line : m_lines)
         if (!line.is_separator() && !line.get_options().empty()) {
+            // A hidden section does not come back for a row this printer does not have.
+            if (filter.container_hidden && !line.toggle_visible)
+                continue;
             modes.push_back(line_mode(line));
             ids.push_back(line_option_ids(line));
+            rows.push_back(line_view_key(line));
         }
-    return group_visible(filter, modes, ids);
+    return group_visible(filter, modes, ids, rows);
+}
+
+std::vector<const Line*> ConfigOptionsGroup::lines_hidden_by_user(const ViewFilter& filter) const
+{
+    std::vector<const Line*> lines;
+    if (filter.custom != nullptr)
+        for (const Line& line : m_lines)
+            if (!line.is_separator() && !line.get_options().empty() && line.toggle_visible &&
+                line_hidden_by_user(filter, line_option_ids(line), line_mode(line), line_view_key(line)))
+                lines.push_back(&line);
+    return lines;
 }
 
 bool ConfigOptionsGroup::update_visibility(const ViewFilter& filter)
 {
-	if (m_options_mode.empty() || !m_grid_sizer)
-		return true;
+	if (m_options_mode.empty() || !m_grid_sizer) {
+        // A section of notes and buttons only: the user can hide it as a whole.
+        if (sizer != nullptr && m_hidden_by_view != filter.container_hidden) {
+            m_hidden_by_view = filter.container_hidden;
+            this->Show(!m_hidden_by_view);
+        }
+        return !filter.container_hidden;
+    }
 
     if (custom_ctrl) {
         bool show = custom_ctrl->update_visibility(filter);
@@ -850,7 +883,7 @@ bool ConfigOptionsGroup::update_visibility(const ViewFilter& filter)
 
     // Basic / Advanced / Developer: `opt_mode <= level`, exactly as before (SettingsView line_show).
     auto line_shown = [&filter](const Line& line, ConfigOptionMode opt_mode) {
-        return Slic3r::shown(line_show(filter, line_option_ids(line), opt_mode));
+        return Slic3r::shown(line_show(filter, line_option_ids(line), opt_mode, line_view_key(line)));
     };
 
 	int opt_mode_size = m_options_mode.size();
