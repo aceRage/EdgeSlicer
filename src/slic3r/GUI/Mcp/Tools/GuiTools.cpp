@@ -134,7 +134,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "a value of its own; it goes back to the global one); a row without an arrow has none listed. A list's rows follow it (at most 200 per list). An open "
         "drop-down list of the app's own kind is a `popup` (target popup lists only those): in agent test mode its rows follow it in order, each a `row` with "
         "`[checked]` on the picked one and `[disabled]` on a grey one, a group's title a `heading`, and after a preset's row its "
-        "`favorite_star` with `[checked]` or `[unchecked]`; the popup's line says which rows its scrolling shows and the text typed to filter it. "
+        "`favorite_star`, in the sidebar's preset lists with `[checked]` or `[unchecked]`; the popup's line says which rows its scrolling shows and the text typed to filter it; a list of filaments can need `max_nodes` 1000. "
         "widget_click takes a row or a star. A field that "
         "holds a secret shows no value. A 3D canvas lists the ImGui buttons, menus and sliders of its last frame by name, "
         "with a menu item's eye as `[checked]` or `[unchecked]`; canvas_click clicks one by its place, in the "

@@ -250,14 +250,15 @@ bool has_focus(wxWindow* w)
 }
 
 // Edge (mcp gaps 21): where an open drop-down list is scrolled to, {offset, first_row, last_row, rows}, the rows it shows
-// now (all of them, or those its filter leaves: `filter`, the text typed into it) counted from 0; empty for any other window, and outside agent test mode.
+// now (all of them, or those its filter leaves: `filter`, the text typed into it) counted from 0; empty for any other window,
+// and outside agent test mode. A filter that leaves no row gives rows 0 and last_row -1.
 json drop_down_place(const wxWindow* w)
 {
     const auto* list = AgentTestMode::enabled() ? dynamic_cast<const ::DropDown*>(w) : nullptr;
     if (list == nullptr)
         return {};
     const ::DropDown::ScrollPlace place = list->GetScrollPlace();
-    if (place.last < place.first)
+    if (place.last < place.first && list->GetFilterText().empty())
         return {};
     json out{{"offset", place.offset}, {"first_row", place.first}, {"last_row", place.last}, {"rows", place.rows}};
     if (!list->GetFilterText().empty())
@@ -1473,8 +1474,10 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
                 }
             }
         } else if (const json place = drop_down_place(w); !place.empty())
-            node.note = "scrolled to rows " + std::to_string(place["first_row"].get<int>()) + " to " + std::to_string(place["last_row"].get<int>()) +
-                        " of " + std::to_string(place["rows"].get<int>()) + (place.contains("filter") ? "; filter: " + place["filter"].get<std::string>() : "");
+            node.note = (place["rows"].get<int>() == 0 ? std::string("no row matches") :
+                                                         "scrolled to rows " + std::to_string(place["first_row"].get<int>()) + " to " +
+                                                             std::to_string(place["last_row"].get<int>()) + " of " + std::to_string(place["rows"].get<int>())) +
+                        (place.contains("filter") ? "; filter: " + place["filter"].get<std::string>() : "");
         else if (holds_secret(w))
             node.note = "value withheld";
         else if (kind == "canvas")
@@ -2174,7 +2177,8 @@ json UiInspector::click(const std::string& ref)
     if (t->kind == UiTarget::Kind::Region)
         return click_region(*t, false);
     if (t->kind != UiTarget::Kind::Window)
-        throw ToolFailure(std::string("widget_click clicks the rows of an open drop-down list, not yet those of other lists; it clicks ") + kSupported, {{"code", "unsupported"}});
+        throw ToolFailure(std::string("widget_click clicks the rows of an open drop-down list, not yet those of other lists; it clicks ") + kSupported,
+                          {{"code", "unsupported"}});
 
     wxWindow* w = usable_window(*t);
 
