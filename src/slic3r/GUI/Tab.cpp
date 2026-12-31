@@ -3714,6 +3714,17 @@ void Tab::update_preset_description_line()
     m_parent->Layout();
 }
 
+void Tab::update_optional_rows()
+{
+    if (m_detach_preset_btn != nullptr) {
+        const Preset& preset = m_presets->get_edited_preset();
+        const Preset* parent = m_presets->get_selected_preset_parent();
+        m_detach_preset_btn->Show(parent != nullptr && parent->is_system && !preset.is_default);
+        apply_folds();
+    }
+    update_gcode_sync_widgets();
+}
+
 void Tab::update_frequently_changed_parameters()
 {
     const bool is_fff = supports_printer_technology(ptFFF);
@@ -5110,6 +5121,15 @@ void TabPrint::support_set_set_note(const wxString& text, bool is_warning)
     apply_folds();
     if (m_support_set_note->GetParent() != nullptr)
         m_support_set_note->GetParent()->Layout();
+}
+
+void TabPrint::update_optional_rows()
+{
+    Tab::update_optional_rows();
+    if (m_support_set_note != nullptr) {
+        m_support_set_note->Show(!m_support_set_note->GetLabel().IsEmpty());
+        apply_folds();
+    }
 }
 
 void TabPrint::support_set_update_buttons()
@@ -9459,6 +9479,13 @@ void TabPrinter::update_sound_widgets()
         if (wxWindow* parent = m_sound_btn[i]->GetParent())
             parent->Layout();
     }
+}
+
+void TabPrinter::update_optional_rows()
+{
+    Tab::update_optional_rows();
+    update_sound_widgets();
+    update_gcode_link_widget();
 }
 
 void Tab::add_gcode_sync_line(ConfigOptionsGroupShp group, const std::string& key)
