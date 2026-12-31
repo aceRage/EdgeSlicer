@@ -959,6 +959,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Tab.cpp
     GUI/Tab.hpp
     GUI/TabCustomView.cpp
+    GUI/TabFolds.cpp
     GUI/CustomViewDialog.cpp
     GUI/CustomViewDialog.hpp
     GUI/TaskManager.cpp

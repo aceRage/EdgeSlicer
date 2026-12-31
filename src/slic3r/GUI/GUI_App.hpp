@@ -10,6 +10,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/CustomView.hpp"
+#include "libslic3r/SettingsFolds.hpp"
 #include "libslic3r/SettingsView.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/UserNotification.hpp"
@@ -528,6 +529,8 @@ private:
     std::set<std::string> m_settings_view_revealed;
     CustomViewStore       m_custom_view;
     bool                  m_custom_view_open = false;
+    SettingsFolds         m_settings_folds;
+    bool                  m_settings_folds_read = false;
     // S5: runs the render job once the project is loaded, then ends the process with its code.
     void run_showcase_render_job();
 public:
@@ -907,6 +910,10 @@ public:
     void            change_custom_view(const std::function<void(CustomViewLayout&)>& change, bool backup = false);
     // The layout the "Customize view" window made: written, and shown (the settings switch to the Custom view).
     void            apply_custom_view(const CustomViewLayout& layout);
+    // The sections of the settings pages folded to their title, read from the application settings when first asked for.
+    const SettingsFolds& settings_folds();
+    // Folds or opens one and keeps it there; false when it was so already. Tab::fold_sections() shows it.
+    bool            fold_settings_section(SettingsFoldKind kind, const std::string& page, const std::string& section, bool folded);
     // Options the user jumped to from search (or a hint) while the Bambu or Custom view hid them: shown, with a
     // chip, for the rest of the session or until the view changes.
     std::set<std::string>& settings_view_revealed() { return m_settings_view_revealed; }

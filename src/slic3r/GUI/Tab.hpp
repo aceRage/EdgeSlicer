@@ -31,6 +31,7 @@
 
 #include <map>
 #include <set>
+#include <string>
 #include <vector>
 #include <memory>
 
@@ -42,6 +43,7 @@
 #include "libslic3r/CustomView.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetGcodeSync.hpp"
+#include "libslic3r/SettingsFolds.hpp"
 //BBS: GUI refactor
 #include "Notebook.hpp"
 #include "ParamsPanel.hpp"
@@ -398,6 +400,8 @@ public:
 	std::pair<std::set<std::string>, std::set<std::string>> m_view_exceptions_shown;
 	// Custom settings view: the user hid every page of this tab, so the base view shows.
 	bool                  m_custom_view_ignored = false;
+	// The section a jump to a setting opened although it is folded.
+	SettingsFoldVisit     m_fold_visit;
 	bool                  m_view_refresh_pending = false;
 	// The printer is a Bambu Lab printer (Bambu view: Bambu's BBL-only hides, design D15). Cached:
 	// PresetBundle::is_bbl_vendor() scans every vendor's models.
@@ -475,6 +479,10 @@ public:
 	void		update_changed_ui();
 	void		get_sys_and_mod_flags(const std::string& opt_key, bool& sys_page, bool& modified_page);
 	int			changed_settings_count(const Page& page) const;
+	int			count_changed_settings(const std::vector<std::string>& keys) const;
+	// Opens the section that holds the setting for this visit, if it is folded, and folds the one of the last jump again.
+	void		open_section_of(const std::string& opt_key);
+	void		show_changed_folds(const std::vector<std::string>& sections);
 	// The settings what the tab shows sets itself (an object, part, layer range, plate); null for a preset.
 	virtual const std::vector<std::string>* own_settings() const { return nullptr; }
 	void		update_changed_tree_ui();
@@ -524,6 +532,21 @@ public:
     std::vector<const Page*> pages_hidden_by_user() const;
     // Shows what the user hid on the page until the view changes.
     void            reveal_hidden_settings(const Page& page);
+    // The sections folded to their title (TabFolds.cpp, libslic3r/SettingsFolds.hpp). None: this tab has none to fold.
+    SettingsFoldKind fold_kind() const;
+    bool            section_folded(const std::string& page, const std::string& section) const;
+    // How many settings of the section are changed, counted as those of a page.
+    int             changed_settings_count(const ConfigOptionsGroup& group) const;
+    // Folds or opens sections of the pages with this key and remembers it. On the page shown, the title of `clicked`
+    // stays where it is in the view. Nothing of the page is built again, but a field that had the focus in a section
+    // now folded takes over its text first, which may do so.
+    void            fold_sections(const std::string& page, const std::vector<std::string>& sections, bool folded, const std::string& clicked = std::string());
+    // The sections of the page shown whose title can be clicked now: those the settings view hides are not among them.
+    std::vector<std::string> foldable_sections(const Page& page) const;
+    // Whether the page's settings are on screen, in the page view the settings tabs share.
+    bool            page_shown(const Page& page) const;
+    // Hides the rows of the folded sections again and updates the titles, after code showed a widget of a row.
+    void            apply_folds();
     virtual void    msw_rescale();
     virtual void	sys_color_changed();
 	Field*			get_field(const t_config_option_key& opt_key, int opt_index = -1) const;

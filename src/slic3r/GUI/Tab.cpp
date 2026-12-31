@@ -2192,11 +2192,19 @@ int Tab::changed_settings_count(const Page& page) const
             keys.push_back("compatible_prints");
         keys.push_back("compatible_printers");
     }
+    return count_changed_settings(keys);
+}
+
+int Tab::count_changed_settings(const std::vector<std::string>& keys) const
+{
     return TabWrapLayout::count_changes(keys, m_options_list, m_type < Preset::TYPE_COUNT ? osInitValue : osSystemValue, own_settings());
 }
 
 void Tab::update_changed_tree_ui()
 {
+    if (m_active_page != nullptr)
+        for (const ConfigOptionsGroupShp& group : m_active_page->m_optgroups)
+            group->update_fold_title();
     if (m_options_list.empty()) {
         if (m_type == Preset::Type::TYPE_PLATE) {
             for (auto page : m_pages) {
@@ -3408,6 +3416,9 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
     if (item >= 0)
         m_tabctrl->SelectItem(item);
 
+    // Before the focus: a window that is hidden cannot take it.
+    open_section_of(opt_key);
+
     auto set_focus = [](wxWindow* win) {
         win->SetFocus();
 #ifdef WIN32
@@ -3697,6 +3708,7 @@ void Tab::update_preset_description_line()
 
     if (m_detach_preset_btn)
         m_detach_preset_btn->Show(parent && parent->is_system && !preset.is_default);
+    apply_folds();
     // BBS: GUI refactor
     // Layout();
     m_parent->Layout();
@@ -5095,6 +5107,7 @@ void TabPrint::support_set_set_note(const wxString& text, bool is_warning)
     m_support_set_note->SetForegroundColour(is_warning ? wxColour("#ED6B21")
                                                        : wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
     m_support_set_note->Show(!text.IsEmpty());
+    apply_folds();
     if (m_support_set_note->GetParent() != nullptr)
         m_support_set_note->GetParent()->Layout();
 }
@@ -9442,6 +9455,7 @@ void TabPrinter::update_sound_widgets()
         m_sound_btn[i]->Show(show);
         if (m_sound_note[i] != nullptr)
             m_sound_note[i]->Show(show);
+        apply_folds();
         if (wxWindow* parent = m_sound_btn[i]->GetParent())
             parent->Layout();
     }
@@ -9548,6 +9562,8 @@ void Tab::update_gcode_sync_widgets()
         changed |= line.compare->Show(show_compare);
         changed |= line.review->Show(show_review);
         if (changed)
+            apply_folds();
+        if (changed)
             if (wxWindow* parent = line.status->GetParent())
                 parent->Layout();
     }
@@ -9617,6 +9633,8 @@ void TabPrinter::update_gcode_link_widget()
     }
     changed |= m_gcode_link_status->Show(show);
     changed |= m_gcode_link_button->Show(show);
+    if (changed)
+        apply_folds();
     if (changed)
         if (wxWindow* parent = m_gcode_link_status->GetParent())
             parent->Layout();
@@ -11370,6 +11388,10 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
         return false;
     }
 
+    // A section that a jump to a setting opened folds again with the next page.
+    if (m_active_page != page)
+        m_fold_visit.end();
+
     if (!m_parent->is_active_and_shown_tab((wxPanel*)this))
     {
         Tab* current_tab = dynamic_cast<Tab*>(m_parent->get_current_tab());
@@ -12500,6 +12522,17 @@ ConfigOptionsGroupShp Page::new_optgroup(const wxString &title, const wxString &
     optgroup->m_on_view_menu  = [this, group = optgroup.get()](const Line* line, wxWindow* where) {
         return static_cast<Tab*>(m_tab_owner)->show_custom_view_menu(*this, *group, line, where);
     };
+    if (SettingsFolds::can_fold(static_cast<const Tab*>(m_tab_owner)->fold_kind(), view_key, optgroup->view_key)) {
+        optgroup->m_is_folded     = [this, group = optgroup.get()]() { return static_cast<const Tab*>(m_tab_owner)->section_folded(view_key, group->view_key); };
+        optgroup->m_changed_count = [this, group = optgroup.get()]() { return static_cast<const Tab*>(m_tab_owner)->changed_settings_count(*group); };
+        // Later, and by name: taking over the text of the field in use can build the page again.
+        optgroup->m_on_fold_click = [this, group = optgroup.get()]() {
+            wxGetApp().CallAfter([tab = static_cast<Tab*>(m_tab_owner), page = view_key, section = group->view_key, folded = !group->is_folded()]() {
+                if (wxGetApp().checked_tab(tab))
+                    tab->fold_sections(page, {section}, folded, section);
+            });
+        };
+    }
 
 //BBS: GUI refactor
 /*#ifdef __WXOSX__
