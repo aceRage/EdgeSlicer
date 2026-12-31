@@ -45,14 +45,14 @@ static void insert_in_order(std::vector<Section> &column, Section section)
     column.insert(column.begin() + at, section);
 }
 
-bool Arrangement::to_sidebar(Section section)
+size_t Arrangement::to_column(Section section, size_t into)
 {
     const size_t from = column_of(section);
-    if (from == 0)
-        return false;
+    if (into >= COUNT || from == into)
+        return 0;
     m_columns[from].erase(std::find(m_columns[from].begin(), m_columns[from].end(), section));
-    insert_in_order(m_columns[0], section);
-    return true;
+    insert_in_order(m_columns[into], section);
+    return fill_first();
 }
 
 bool Arrangement::can_move(Section section, int by) const
@@ -133,12 +133,96 @@ void separate(const Arrangement &arrangement, Placements &places)
     }
 }
 
-std::optional<Side> main_side(const Arrangement &arrangement, const Placements &places)
+std::optional<size_t> main_column(const Arrangement &arrangement, const Placements &places)
 {
     for (size_t i = 0; i < COUNT; ++i)
         if (!arrangement.column(i).empty() && !places[i].floating)
-            return places[i].side;
+            return i;
     return std::nullopt;
+}
+
+bool can_move(const Arrangement &arrangement, const Placements &places, Section section, Move move)
+{
+    const size_t column = arrangement.column_of(section);
+    const bool   alone  = arrangement.alone(section);
+    switch (move) {
+    case Move::Window: return !alone || !places[column].floating;
+    case Move::LeftColumn: return !alone || places[column].floating || places[column].side != Side::Left;
+    case Move::RightColumn: return !alone || places[column].floating || places[column].side != Side::Right;
+    case Move::Up: return arrangement.can_move(section, -1);
+    case Move::Down: return arrangement.can_move(section, 1);
+    case Move::Back: return main_column(arrangement, places) != column;
+    }
+    return false;
+}
+
+// The column that became column 0 brings its place.
+static void take_over(Placements &places, size_t from)
+{
+    if (from != 0)
+        places[0] = places[from];
+}
+
+bool apply_move(Arrangement &arrangement, Placements &places, Section section, Move move, const Rect &window)
+{
+    if (!can_move(arrangement, places, section, move))
+        return false;
+    const size_t from = arrangement.column_of(section);
+    switch (move) {
+    case Move::Up: return arrangement.move(section, -1);
+    case Move::Down: return arrangement.move(section, 1);
+    case Move::Back:
+        if (const std::optional<size_t> into = main_column(arrangement, places))
+            take_over(places, arrangement.to_column(section, *into));
+        else
+            places[from].floating = false;
+        break;
+    case Move::Window: {
+        const size_t to    = arrangement.own_column(section);
+        places[to]         = places[from];
+        places[to].floating = true;
+        places[to].window  = window;
+        break;
+    }
+    case Move::LeftColumn:
+    case Move::RightColumn: {
+        const size_t to    = arrangement.own_column(section);
+        int          outer = -1;
+        for (size_t i = 0; i < COUNT; ++i)
+            if (i != to && !arrangement.column(i).empty() && !places[i].floating)
+                outer = std::max(outer, places[i].layer);
+        places[to]          = places[from];
+        places[to].floating = false;
+        places[to].side     = move == Move::RightColumn ? Side::Right : Side::Left;
+        places[to].layer    = outer + 1;
+        places[to].row      = 0;
+        break;
+    }
+    }
+    separate(arrangement, places);
+    return true;
+}
+
+void close_window(Arrangement &arrangement, Placements &places, size_t column)
+{
+    if (column >= COUNT || arrangement.column(column).empty() || !places[column].floating)
+        return;
+    const std::optional<size_t> into = main_column(arrangement, places);
+    if (!into) {
+        places[column].floating = false;
+    } else {
+        // Column 0 empties with its last section only.
+        const std::vector<Section> sections = arrangement.column(column);
+        for (const Section section : sections)
+            take_over(places, arrangement.to_column(section, *into));
+    }
+    separate(arrangement, places);
+}
+
+void merge(Arrangement &arrangement, Placements &places, size_t from, size_t into, bool above)
+{
+    take_over(places, arrangement.merge(from, into, above));
+    separate(arrangement, places);
 }
 
 // ---- Saving ------------------------------------------------------------------------------------------------------------------

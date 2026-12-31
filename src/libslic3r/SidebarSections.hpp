@@ -79,8 +79,8 @@ public:
 
     // A column with only this section in it, and which one that is.
     size_t own_column(Section section);
-    // Back to column 0, at its usual place between the others. False: it is there.
-    bool   to_sidebar(Section section);
+    // Into column `into`, at its usual place between the others there. Returns as merge().
+    size_t to_column(Section section, size_t into);
     // `by` -1: one up, 1: one down. False: it is the first or last one of its column.
     bool   can_move(Section section, int by) const;
     bool   move(Section section, int by);
@@ -119,9 +119,20 @@ using Placements = std::array<Placement, COUNT>;
 // Two columns docked in the same place would share it one above the other: the later one goes outside of every column.
 void separate(const Arrangement &arrangement, Placements &places);
 
-// The side the sidebar's collapse button is on: column 0's, or while that one floats, the first docked column's. None: every
-// column floats.
-std::optional<Side> main_side(const Arrangement &arrangement, const Placements &places);
+// What the user knows as "the sidebar": column 0, or while that one floats, the first docked column. It has the collapse button.
+// None: every column floats.
+std::optional<size_t> main_column(const Arrangement &arrangement, const Placements &places);
+
+// What the menu of a section title does.
+enum class Move { Window, LeftColumn, RightColumn, Up, Down, Back };
+constexpr std::array<Move, 6> MOVES{ Move::Window, Move::LeftColumn, Move::RightColumn, Move::Up, Move::Down, Move::Back };
+bool can_move(const Arrangement &arrangement, const Placements &places, Section section, Move move);
+// `window`: where the section's window opens (Move::Window). False: nothing to do.
+bool apply_move(Arrangement &arrangement, Placements &places, Section section, Move move, const Rect &window = {});
+// Closing the window of a floating column: its sections go back to the sidebar, or the column docks when nothing else is.
+void close_window(Arrangement &arrangement, Placements &places, size_t column);
+// A column dropped on another one (Arrangement::merge()).
+void merge(Arrangement &arrangement, Placements &places, size_t from, size_t into, bool above);
 
 // AppConfig "sidebar_sections": the arrangement and the places of columns 1 and 2. Empty for the default one.
 std::string save(const Arrangement &arrangement, const Placements &places);

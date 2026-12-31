@@ -113,21 +113,22 @@ TEST_CASE("A section gets a column of its own and comes back", "[SidebarSections
         CHECK(a.own_column(Process) == 2);
         check_columns(a, {Printer}, {Filaments}, {Process});
         CHECK(a.own_column(Printer) == 0);
-        CHECK(a.to_sidebar(Filaments));
+        CHECK(a.to_column(Filaments, 0) == 0);
         check_columns(a, {Printer, Filaments}, {}, {Process});
         // A free column between two used ones is taken again.
         CHECK(a.own_column(Printer) == 1);
         check_columns(a, {Filaments}, {Printer}, {Process});
         // Back at its usual place, above what usually stands below it.
-        CHECK(a.to_sidebar(Printer));
-        CHECK(a.to_sidebar(Process));
+        CHECK(a.to_column(Printer, 0) == 0);
+        CHECK(a.to_column(Process, 0) == 0);
         CHECK(a.is_default());
     }
     SECTION("Back between the other two")
     {
-        CHECK(a.to_sidebar(Filaments));
+        a.to_column(Filaments, 0);
         CHECK(a.is_default());
-        CHECK_FALSE(a.to_sidebar(Filaments));
+        CHECK(a.to_column(Filaments, 0) == 0);
+        CHECK(a.is_default());
     }
 }
 
@@ -146,7 +147,7 @@ TEST_CASE("Sections change places within a column", "[SidebarSections]")
     a.own_column(Filaments);
     CHECK_FALSE(a.can_move(Filaments, -1));
     CHECK_FALSE(a.can_move(Filaments, 1));
-    CHECK(a.to_sidebar(Filaments));
+    a.to_column(Filaments, 0);
     check_columns(a, {Process, Printer, Filaments});
 }
 
@@ -216,15 +217,116 @@ TEST_CASE("Two columns are never docked in the same place", "[SidebarSections]")
     CHECK(places[2] == docked(Side::Left));
 }
 
-TEST_CASE("The collapse button is at a docked column", "[SidebarSections]")
+TEST_CASE("The sidebar is a docked column while there is one", "[SidebarSections]")
 {
-    const Arrangement all = arranged({Printer}, {Filaments}, {Process});
+    const Arrangement all    = arranged({Printer}, {Filaments}, {Process});
     const Placement   window = in_window({10, 10, 400, 500});
-    CHECK(main_side(Arrangement(), {docked(Side::Left), docked(Side::Right), docked(Side::Right)}) == Side::Left);
-    CHECK(main_side(Arrangement(), {window, docked(Side::Right), docked(Side::Right)}) == std::nullopt);
-    CHECK(main_side(all, {docked(Side::Right), docked(Side::Left), window}) == Side::Right);
-    CHECK(main_side(all, {window, window, docked(Side::Right)}) == Side::Right);
-    CHECK(main_side(all, {window, window, window}) == std::nullopt);
+    CHECK(main_column(Arrangement(), {docked(Side::Left), docked(Side::Right), docked(Side::Right)}) == 0);
+    CHECK(main_column(Arrangement(), {window, docked(Side::Right), docked(Side::Right)}) == std::nullopt);
+    CHECK(main_column(all, {docked(Side::Right), docked(Side::Left), window}) == 0);
+    CHECK(main_column(all, {window, window, docked(Side::Right)}) == 2);
+    CHECK(main_column(all, {window, window, window}) == std::nullopt);
+}
+
+TEST_CASE("The moves of the title menu", "[SidebarSections]")
+{
+    const Rect  at{100, 200, 420, 300};
+    Arrangement a;
+    Placements  places{docked(Side::Left, 0, 0, 500)};
+
+    CHECK(can_move(a, places, Printer, Move::Window));
+    CHECK_FALSE(can_move(a, places, Printer, Move::Back));
+    CHECK_FALSE(can_move(a, places, Printer, Move::Up));
+    CHECK_FALSE(apply_move(a, places, Process, Move::Back));
+
+    SECTION("A window and back")
+    {
+        CHECK(apply_move(a, places, Filaments, Move::Window, at));
+        check_columns(a, {Printer, Process}, {Filaments});
+        CHECK(places[1].floating);
+        CHECK(places[1].window == at);
+        CHECK(places[1].width == 500);
+        CHECK(places[0] == docked(Side::Left, 0, 0, 500));
+        CHECK_FALSE(can_move(a, places, Filaments, Move::Window));
+        CHECK(apply_move(a, places, Filaments, Move::Back));
+        CHECK(a.is_default());
+        CHECK(places[0] == docked(Side::Left, 0, 0, 500));
+    }
+    SECTION("Columns at the window's edges, outside of the others")
+    {
+        CHECK(apply_move(a, places, Printer, Move::LeftColumn));
+        CHECK(places[1] == docked(Side::Left, 1, 0, 500));
+        CHECK_FALSE(can_move(a, places, Printer, Move::LeftColumn));
+        CHECK(apply_move(a, places, Process, Move::RightColumn));
+        CHECK(places[2] == docked(Side::Right, 2, 0, 500));
+        check_columns(a, {Filaments}, {Printer}, {Process});
+        // The last one left in the sidebar changes sides with it.
+        CHECK(apply_move(a, places, Filaments, Move::RightColumn));
+        CHECK(places[0].side == Side::Right);
+        CHECK(places[0].layer == 3);
+        check_columns(a, {Filaments}, {Printer}, {Process});
+    }
+    SECTION("Every section in a window: closing them makes one sidebar again")
+    {
+        CHECK(apply_move(a, places, Printer, Move::Window, at));
+        CHECK(apply_move(a, places, Filaments, Move::Window, at));
+        CHECK(apply_move(a, places, Process, Move::Window, at));
+        check_columns(a, {Process}, {Printer}, {Filaments});
+        CHECK(main_column(a, places) == std::nullopt);
+
+        close_window(a, places, 1);
+        CHECK_FALSE(places[1].floating);
+        close_window(a, places, 0);
+        // The sidebar is where Printer docked.
+        check_columns(a, {Printer, Process}, {}, {Filaments});
+        CHECK_FALSE(places[0].floating);
+        close_window(a, places, 2);
+        CHECK(a.is_default());
+        CHECK_FALSE(places[0].floating);
+    }
+    SECTION("Closing the window of the whole sidebar docks it")
+    {
+        places[0].floating = true;
+        close_window(a, places, 0);
+        CHECK(a.is_default());
+        CHECK_FALSE(places[0].floating);
+    }
+    SECTION("Closing a docked or an empty column does nothing")
+    {
+        close_window(a, places, 0);
+        close_window(a, places, 1);
+        close_window(a, places, 7);
+        CHECK(a.is_default());
+    }
+    SECTION("The sidebar dropped on a floating column is that window")
+    {
+        CHECK(apply_move(a, places, Filaments, Move::Window, at));
+        merge(a, places, 0, 1, true);
+        check_columns(a, {Printer, Process, Filaments});
+        CHECK(places[0].floating);
+        CHECK(places[0].window == at);
+    }
+    SECTION("Whatever the moves, every section is in one column and the first is not empty")
+    {
+        unsigned int seed = 12345;
+        for (int step = 0; step < 2000; ++step) {
+            seed = seed * 1103515245u + 12345u;
+            const unsigned int r = seed >> 16;
+            if (r % 7 == 6)
+                close_window(a, places, r / 7 % COUNT);
+            else
+                apply_move(a, places, ALL[r / 7 % COUNT], MOVES[r % 7], at);
+            size_t held = 0;
+            for (size_t i = 0; i < COUNT; ++i)
+                held += a.column(i).size();
+            REQUIRE(held == COUNT);
+            REQUIRE_FALSE(a.column(0).empty());
+            Arrangement loaded;
+            Placements  loaded_places = places;
+            load(save(a, places), loaded, loaded_places);
+            REQUIRE(loaded == a);
+        }
+    }
 }
 
 TEST_CASE("The sections are saved and loaded", "[SidebarSections]")
