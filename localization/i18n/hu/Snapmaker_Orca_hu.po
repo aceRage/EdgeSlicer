@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -14027,6 +14027,9 @@ msgstr "Kalibrálás"
 msgid "No step selected"
 msgstr "Nincs kiválasztva lépés"
 
+msgid "The printer is printing."
+msgstr "A nyomtató nyomtat."
+
 msgid "Auto-record Monitoring"
 msgstr "Automatikus felügyelet"
 
@@ -16927,6 +16930,13 @@ msgstr ""
 "Néhány ismeretlen filament általános beállításhoz lett rendelve. Kérjük, "
 "frissítsd az EdgeSlicert, vagy indítsd újra, hogy ellenőrizd a "
 "rendszerbeállítások frissítését."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Ezekhez a férőhelyekhez nem található az anyaguknak megfelelő beállítás. "
+"Szeletelés előtt válaszd ki hozzájuk a megfelelő filamentet:"
 
 #, c-format
 msgid ""
@@ -24732,6 +24742,10 @@ msgid " and %1% more"
 msgstr " és még %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "A(z) %1% pereme le lett rövidítve a szerszáma elérési határánál."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "A(z) %1% pereme le lett rövidítve az egyes fúvókák elérési határánál."
 
@@ -24742,6 +24756,15 @@ msgstr "A(z) %1% pereme le lett rövidítve a bal fúvóka elérési határáná
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "A(z) %1% pereme le lett rövidítve a jobb fúvóka elérési határánál."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"A szoknya le lett rövidítve annak a területnek a határánál, amelyet a "
+"Másolás és a Tükrözés mód szabadon hagy."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "A szoknya le lett rövidítve a szerszáma elérési határánál."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "A szoknya le lett rövidítve az egyes fúvókák elérési határánál."
@@ -24852,13 +24875,12 @@ msgstr "%1% fúvóka"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"A(z) %1%. filament a(z) %2% fúvókához van rendelve, de a következő egy része "
-"kívül esik azon, amit az a fúvóka elér: %3% (%4%): legfeljebb %5$.1f mm-rel, "
-"itt: X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"A(z) %1%. filament szerszáma csak ezt a területet éri el: %2%, de egy rész "
+"(%3%) ezen kívül esik: legfeljebb %4$.1f mm-rel, itt: X:%5$.1f, Y:%6$.1f, Z:"
+"%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24866,6 +24888,26 @@ msgid ""
 msgstr ""
 "Mozgasd az objektumokat a tálca közepe felé, állítsd a szoknya típusát "
 "Objektumonkéntre, vagy kapcsold ki a szoknyát."
+
+msgid "Move the object into that area."
+msgstr "Helyezd az objektumot erre a területre."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Helyezd az objektumot erre a területre, vagy nyomtasd olyan filamenttel, "
+"amelynek a szerszáma eléri."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"A(z) %1%. filament a(z) %2% fúvókához van rendelve, de a következő egy része "
+"kívül esik azon, amit az a fúvóka elér: %3% (%4%): legfeljebb %5$.1f mm-rel, "
+"itt: X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25094,6 +25136,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"A törlőtorony kívül esik azon, amit a(z) %1%. filament szerszáma elér (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Helyezd a törlőtornyot a tálca közepe felé."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25176,6 +25227,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "minden, amit nyomtat, vagy a törlőtorony"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"A(z) %1% kívül esik azon, amit a(z) %2%. filament szerszáma elér (%3%)."
 
 #, boost-format
 msgid ""
@@ -48885,6 +48941,24 @@ msgid ""
 msgstr ""
 "A hőmérséklet nem haladhatja meg a filament hőalaktartási hőmérsékletét"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"A(z) %1% férőhelyen %2% van, amely legfeljebb %3%-ra melegíthető. Csökkentsd "
+"a hőmérsékletet, vagy előbb vedd ki az AMS-ből."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"A(z) %1% férőhelyen lévő filamenthez (%2%) nem ismert szárítási hőmérséklet, "
+"ezért a PLA határértéke érvényes: %3%. Állítsd be a férőhely filamentjét, "
+"vagy előbb vedd ki az AMS-ből."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "A minimális időérték nem lehet kisebb 1-nél."
 
@@ -55343,9 +55417,6 @@ msgstr "Ez a fájl most innen nem indítható el."
 
 msgid "The printer has a paused print."
 msgstr "A nyomtatón van egy szüneteltetett nyomtatás."
-
-msgid "The printer is printing."
-msgstr "A nyomtató nyomtat."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Fejezd be vagy szakítsd meg azt a feladatot, mielőtt másikat indítasz."

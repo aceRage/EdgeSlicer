@@ -65,6 +65,7 @@
 #include "nlohmann/json.hpp"
 
 #include "GCode/ConflictChecker.hpp"
+#include "GCode/ExtruderReachCheck.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
 
 #include <codecvt>
@@ -986,6 +987,47 @@ ExtruderAreas Print::get_extruder_areas() const
     if (m_config.nozzle_diameter.size() < 2)
         return {};
     return extruder_areas_from_config(m_config);
+}
+
+bool Print::has_fixed_tools() const
+{
+    const size_t nozzles = m_config.nozzle_diameter.size();
+    return nozzles >= 2 && !m_config.single_extruder_multi_material.value && !is_bambu_grouping_machine(m_config, nozzles);
+}
+
+int Print::fixed_tool_of_filament(unsigned int filament) const
+{
+    if (!this->has_fixed_tools())
+        return -1;
+    return m_print_mode.copy_or_mirror() ? 0 : int(physical_extruder_for_filament(m_config, filament + 1));
+}
+
+ExtruderAreas Print::fixed_tool_areas() const
+{
+    if (!this->has_fixed_tools())
+        return {};
+    ExtruderAreas areas = this->get_extruder_areas();
+    if (print_mode_exclude_area(m_print_mode, m_config) != nullptr) {
+        const size_t nozzles = m_config.nozzle_diameter.size();
+        if (!areas.multi()) {
+            Polygon bed;
+            bed.points = get_bed_shape(m_config);
+            areas.printable.assign(nozzles, Polygons{ bed });
+            areas.heights.assign(nozzles, 0.);
+        }
+        // Print::apply() made the mode's area the bed_exclude_area.
+        const Polygons kept_free = get_bed_excluded_area(m_config);
+        for (Polygons &area : areas.printable)
+            area = diff(area, kept_free);
+        // The strips and the shared part are not asked for in these modes: one head lays every line.
+        areas.shared = areas.printable.front();
+        areas.unprintable.clear();
+        areas.only.clear();
+        return areas;
+    }
+    if (!areas.multi() || (!areas.has_exclusive_regions() && !areas.has_height_limits()))
+        return {};
+    return areas;
 }
 
 std::vector<Polygons> Print::get_extruder_printable_polygons() const
@@ -3150,8 +3192,9 @@ std::string Print::prime_tower_off_bed_error() const
 // one that cannot reach the tower makes the G-code unprintable. With automatic grouping the nozzle is not
 // known yet, so before slicing only a warning is possible (see layered_print_cleareance_valid()); once the
 // grouping has run (`grouping_done`, from Print::process()) the map in the config is the final one and is
-// checked whatever the mode was. Returns an empty string for everything that cannot be affected: one nozzle,
-// no declared areas (the U1, the Creator 5), no tower, or nozzles that reach the same bed.
+// checked whatever the mode was. A printer whose filaments keep their own tool (Sovol M1D) is always known. Returns an
+// empty string for everything that cannot be affected: one nozzle, no declared areas (the U1, the Creator 5), no tower,
+// or nozzles that reach the same bed.
 static std::string prime_tower_reach_error(const Print &print, bool grouping_done = false)
 {
     const ExtruderAreas areas = print.get_extruder_areas();
@@ -3159,7 +3202,8 @@ static std::string prime_tower_reach_error(const Print &print, bool grouping_don
         return {};
     const PrintConfig &config = print.config();
     const FilamentMapMode mode = config.filament_map_mode.value;
-    if ((!grouping_done && mode != fmmManual && mode != fmmNozzleManual && !print.filament_map_decided()) || !print.has_wipe_tower())
+    const bool            fixed_tools = print.has_fixed_tools();
+    if ((!grouping_done && !fixed_tools && mode != fmmManual && mode != fmmNozzleManual && !print.filament_map_decided()) || !print.has_wipe_tower())
         return {};
     // Print by object with several objects builds no tower.
     if (config.print_sequence == PrintSequence::ByObject && print.objects().size() > 1)
@@ -3176,12 +3220,23 @@ static std::string prime_tower_reach_error(const Print &print, bool grouping_don
     std::vector<std::vector<unsigned int>> filaments_of(areas.count());
     const std::vector<int> &filament_map = grouping_done ? config.filament_map.values : print.filament_map_input();
     for (unsigned int f : print.extruders(true)) {
-        if (f >= filament_map.size())
+        if (!fixed_tools && f >= filament_map.size())
             continue;
-        const int e = filament_map[f] - 1;
+        const int e = fixed_tools ? print.fixed_tool_of_filament(f) : filament_map[f] - 1;
         if (e >= 0 && e < int(areas.count()))
             filaments_of[size_t(e)].push_back(f);
     }
+    // One line for all the tools of one head, which reach the same.
+    if (fixed_tools)
+        for (size_t e = 1; e < areas.count(); ++e)
+            for (size_t first = 0; first < e; ++first)
+                if (!filaments_of[first].empty() && diff(areas.printable[first], areas.printable[e]).empty() &&
+                    diff(areas.printable[e], areas.printable[first]).empty()) {
+                    append(filaments_of[first], std::move(filaments_of[e]));
+                    filaments_of[e].clear();
+                    std::sort(filaments_of[first].begin(), filaments_of[first].end());
+                    break;
+                }
 
     const Vec3d        origin = print.get_plate_origin();
     const ExtruderAreas world = translate_extruder_areas(areas, Vec2d(origin(0), origin(1)));
@@ -3197,6 +3252,15 @@ static std::string prime_tower_reach_error(const Print &print, bool grouping_don
         for (size_t i = 0; i < filaments_of[e].size(); ++i)
             filament_list += (i == 0 ? "" : ", ") + std::to_string(filaments_of[e][i] + 1);
         const BoundingBox bb = get_extents(areas.printable[e]);
+        if (fixed_tools) {
+            if (!text.empty())
+                text += "\n";
+            text += Slic3r::format(_u8L("The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). "
+                                        "Move the prime tower toward the middle of the plate."),
+                                   filament_list, unscale<double>(bb.min.x()), unscale<double>(bb.max.x()), unscale<double>(bb.min.y()),
+                                   unscale<double>(bb.max.y()));
+            continue;
+        }
         const std::string nozzle = areas.count() == 2 ? (e == 0 ? _u8L("left") : _u8L("right"))
                                                       : Slic3r::format(_u8L("nozzle %1%"), e + 1);
         if (!text.empty())
@@ -3308,7 +3372,8 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
     // so this is only a warning (the tower outline is an estimate too). A manual grouping names the nozzles,
     // and prime_tower_reach_error() makes it an error for the ones that cannot reach the tower.
     const FilamentMapMode map_mode = config.filament_map_mode.value;
-    if (warning && !convex_hulls_temp.empty() && map_mode != fmmManual && map_mode != fmmNozzleManual && !print.filament_map_decided()) {
+    if (warning && !convex_hulls_temp.empty() && map_mode != fmmManual && map_mode != fmmNozzleManual && !print.filament_map_decided() &&
+        !print.has_fixed_tools()) {
         const ExtruderAreas areas = print.get_extruder_areas();
         if (areas.multi() && areas.has_exclusive_regions()) {
             const ExtruderAreas world = translate_extruder_areas(areas, Vec2d(plate_origin(0), plate_origin(1)));
@@ -3581,8 +3646,73 @@ std::string Print::rack_pin_conflict_error(const ModelObject **object) const
     return text;
 }
 
+// The same for a printer whose filaments keep their own tool (Sovol M1D: the left head reaches X 0-300, the right one
+// 60-360). An object of several filaments may stand where each tool reaches its own part, so it is refused here only when it
+// leaves what its tools reach together; which part each of them prints where is checked on the finished G-code
+// (check_gcode_extruder_reach()).
+static std::string fixed_tool_reach_error(const Print &print, const ModelObject **first_object)
+{
+    const ExtruderAreas areas = print.fixed_tool_areas();
+    if (areas.printable.empty())
+        return {};
+    // Print instances sit in the plate grid; the areas are plate-local like printable_area.
+    const Vec3d              origin = print.get_plate_origin();
+    const Point              shift(scaled(origin.x()), scaled(origin.y()));
+    std::vector<std::string> lines;
+    for (const PrintObject *object : print.objects()) {
+        const ModelObject *model_object = object->model_object();
+        std::string        filaments;
+        std::set<size_t>   tools;
+        bool               known = true;
+        for (unsigned int f : object->object_extruders()) {
+            const int tool = print.fixed_tool_of_filament(f);
+            known &= tool >= 0 && size_t(tool) < areas.count();
+            tools.insert(size_t(std::max(0, tool)));
+            filaments += (filaments.empty() ? "" : ", ") + std::to_string(f + 1);
+        }
+        if (!known || tools.empty())
+            continue;
+        Polygons reach;
+        double   height = 0.; // 0 = no limit
+        bool     limited = true;
+        for (size_t tool : tools) {
+            append(reach, areas.printable[tool]);
+            limited &= areas.height_limit(tool) > 0.;
+            height = std::max(height, areas.height_limit(tool));
+        }
+        reach = union_(reach);
+        for (const PrintInstance &instance : object->instances()) {
+            Polygon hull = model_object->convex_hull_2d(instance.model_instance->get_matrix());
+            hull.translate(-shift);
+            const double top = model_object->instance_bounding_box(*instance.model_instance, false).max.z();
+            if (footprint_within(Polygons{ std::move(hull) }, reach) && (!limited || top <= height + REACH_TOLERANCE_Z))
+                continue;
+            if (*first_object == nullptr)
+                *first_object = model_object;
+            const BoundingBox bb   = get_extents(reach);
+            std::string       line = Slic3r::format(_u8L("%1% is outside what the tool of filament %2% can reach (%3%)."), model_object->name, filaments,
+                                                    Slic3r::format("X:%1$.0f-%2$.0f, Y:%3$.0f-%4$.0f, Z:0-%5$.0f", unscale<double>(bb.min.x()),
+                                                                   unscale<double>(bb.max.x()), unscale<double>(bb.min.y()), unscale<double>(bb.max.y()),
+                                                                   limited ? height : print.config().printable_height.value));
+            if (std::find(lines.begin(), lines.end(), line) == lines.end())
+                lines.push_back(std::move(line));
+        }
+    }
+    if (lines.empty())
+        return {};
+    // Three are enough to see what is wrong.
+    std::string text;
+    for (size_t i = 0; i < lines.size() && i < 3; ++i)
+        text += lines[i] + "\n";
+    if (print.print_mode().copy_or_mirror())
+        return text + _u8L("Move the object into that area.");
+    return text + _u8L("Move the object into that area, or print it with a filament whose tool reaches it.");
+}
+
 static std::string extruder_reach_error(const Print &print, const ModelObject **first_object)
 {
+    if (print.has_fixed_tools())
+        return fixed_tool_reach_error(print, first_object);
     const ExtruderAreas             areas = print.get_extruder_areas();
     std::vector<const ModelObject*> owners; // ObjectReach::id -> the model object
     const std::vector<ObjectReach>  reaches = object_reaches(print, areas, owners);
@@ -8915,8 +9045,9 @@ void Print::_make_skirt()
     this->make_skirt_brim_groups();
     // A dual-nozzle printer: no nozzle may reach round the whole plate. Each object's own filament then lays a skirt round
     // it. Not printing object by object: the clearance between the objects was checked without skirts of their own, and
-    // the skirt is cut at export instead, as it is where the parts of the plate are one group anyway.
-    if (m_config.skirt_type != stCombined || m_config.print_sequence == PrintSequence::ByObject || this->combined_skirt_within_reach())
+    // the skirt is cut at export instead, as it is where the parts of the plate are one group anyway. Nor in Copy / Mirror,
+    // where one head lays every skirt and skirts of their own reach no further.
+    if (m_print_mode.copy_or_mirror() || m_config.skirt_type != stCombined || m_config.print_sequence == PrintSequence::ByObject || this->combined_skirt_within_reach())
         return;
     const auto skirts = [this]() {
         return std::count_if(m_skirt_brim_groups.begin(), m_skirt_brim_groups.end(), [](const SkirtBrimGroup &group) { return !group.skirt.empty(); });

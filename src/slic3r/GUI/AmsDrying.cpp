@@ -203,10 +203,15 @@ bool preset_fully_dries_on(const Preset &p, int unit_type)
     return false;
 }
 
-int cooling_temp_for(const std::string &filament_type)
+int cooling_temp_for(const std::string &filament_type, const std::vector<LoadedSlot> &loaded)
 {
-    const Preset *p = preset_for_type(filament_type);
-    return p ? p->softening : 50;
+    const Preset *p    = preset_for_type(filament_type);
+    int           temp = p ? p->softening : 50;
+    for (const LoadedSlot &slot : loaded) {
+        const Preset *in = preset_for_type(slot.type);
+        temp             = std::min(temp, (in ? *in : fallback_preset()).softening);
+    }
+    return temp;
 }
 
 int recommended_temp(int unit_type, const std::vector<std::string> &loaded_types, bool printing, std::string *default_type)
@@ -238,10 +243,27 @@ int recommended_temp(int unit_type, const std::vector<std::string> &loaded_types
     return best_temp;
 }
 
-Check check_request(int unit_type, const std::string &filament_type, int temp, int hours, bool printing, int recommended,
-                    bool any_filament_inserted)
+Check check_request(int unit_type, const std::string &filament_type, int temp, int hours, bool printing,
+                    const std::vector<LoadedSlot> &loaded)
 {
     Check c;
+    std::vector<std::string> types;
+    for (const LoadedSlot &slot : loaded)
+        types.push_back(slot.type);
+    c.recommended = recommended_temp(unit_type, types, printing);
+
+    // The filament in the unit that stands the least heat.
+    const Preset *limiting = nullptr;
+    for (const LoadedSlot &slot : loaded) {
+        const Preset *known = preset_for_type(slot.type);
+        const Preset *in    = known ? known : &fallback_preset();
+        if (limiting != nullptr && in->heat_distortion >= limiting->heat_distortion)
+            continue;
+        limiting         = in;
+        c.limiting       = slot;
+        c.limiting_known = known != nullptr;
+    }
+
     if (limits_for(unit_type, c.limits)) {
         if (temp > c.limits.max_temp) {
             c.issues.push_back(Issue::TempAboveMax);
@@ -259,10 +281,15 @@ Check check_request(int unit_type, const std::string &filament_type, int temp, i
     }
 
     const Preset *p = preset_for_type(filament_type);
-    if (printing && temp > recommended) {
+    if (printing && temp > c.recommended) {
         c.issues.push_back(Issue::AbovePrintingLimit);
         c.can_start = false;
-    } else if (p && any_filament_inserted && temp > p->heat_distortion) {
+    } else if (limiting && limiting != p && temp > limiting->heat_distortion) {
+        // Whatever is picked in the list, the heat reaches every spool in the unit.
+        c.heat_distortion = limiting->heat_distortion;
+        c.issues.push_back(Issue::AboveLoadedFilament);
+        c.can_start = false;
+    } else if (p && limiting && temp > p->heat_distortion) {
         // Only with filament inserted: an empty unit only has the hardware limit to respect.
         c.heat_distortion = p->heat_distortion;
         c.issues.push_back(Issue::AboveHeatDistortion);
@@ -277,6 +304,14 @@ Check check_request(int unit_type, const std::string &filament_type, int temp, i
         c.can_start = false;
     }
     return c;
+}
+
+json start_command(const std::string &sequence_id, int ams_id, int unit_type, const std::string &filament_type, int temp, int hours,
+                   bool rotate_tray, bool printing, const std::vector<LoadedSlot> &loaded)
+{
+    if (!check_request(unit_type, filament_type, temp, hours, printing, loaded).can_start)
+        return nullptr;
+    return build_start(sequence_id, ams_id, filament_type, temp, hours, rotate_tray, cooling_temp_for(filament_type, loaded));
 }
 
 json build_start(const std::string &sequence_id, int ams_id, const std::string &filament_type, int temp, int hours, bool rotate_tray,
