@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:50-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6797,6 +6797,13 @@ msgstr "EdgeSlicer - El canvi d'idioma ha fallat"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"La disposició de la vista personalitzada de la configuració no s'ha pogut "
+"desar. Es conserva fins que tanqueu EdgeSlicer."
 
 msgid "Change Region"
 msgstr "Canviar la regió"
@@ -16195,6 +16202,24 @@ msgstr ""
 "No es mostra a Bambu Studio. Es mostra perquè difereix del perfil del "
 "sistema, l'objecte el substitueix o l'heu obert des de la cerca."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Heu amagat aquest ajust. Es mostra perquè el seu valor és diferent del "
+"perfil del sistema o perquè l'objecte el substitueix."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Heu amagat aquest ajust. Es mostra perquè el seu valor encara no s'ha desat."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Heu amagat aquest ajust. Es mostra perquè l'heu obert."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Amagat"
+
 msgid "Not in Bambu Studio"
 msgstr "No és a Bambu Studio"
 
@@ -16268,6 +16293,10 @@ msgstr "Configuració del Material"
 msgid "Basic"
 msgstr "Bàsic"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Personalitzada"
+
 msgid "The most used settings."
 msgstr "Els ajustos més usats."
 
@@ -16280,6 +16309,14 @@ msgid ""
 msgstr ""
 "Els ajustos que mostra Bambu Studio, amb la disposició d'EdgeSlicer. Els "
 "ajustos que heu canviat es continuen veient."
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"La vostra selecció: feu clic amb el botó dret en un ajust, un títol de "
+"secció o una pàgina per amagar-los. Els ajustos que heu canviat es continuen "
+"veient."
 
 msgid "Settings view"
 msgstr "Vista de la configuració"
@@ -22959,20 +22996,40 @@ msgstr "Feu clic per esborrar el valor actual i agafar el valor global."
 msgid "Click to drop current modify and reset to saved value."
 msgstr "Feu clic per ignorar la modificació actual i restablir el valor desat."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Configuració amagada per la vista Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Ajustos amagats per la vista de la configuració"
 
 msgid "Show all"
 msgstr "Mostrar-ho tot"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Canviar la vista de configuració a Avançat: tots els ajustos."
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
+msgstr ""
+"Heu amagat totes les pàgines, per això es mostren totes. Feu clic amb el "
+"botó dret a la pestanya d'una pàgina per canviar-ho."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d ajust amagat en aquesta pàgina"
+msgstr[1] "%d ajustos amagats en aquesta pàgina"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d ajust més d'EdgeSlicer en aquesta pàgina"
 msgstr[1] "%d ajustos més d'EdgeSlicer en aquesta pàgina"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Mostra'ls fins que canvieu la vista de la configuració. Feu clic amb el botó "
+"dret en un ajust per tornar-lo a mostrar definitivament."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Canviar la vista de configuració a Avançat: tots els ajustos."
 
 msgid "Process Settings"
 msgstr "Configuració del procés"
@@ -62750,6 +62807,40 @@ msgstr "No s'accepten enllaços a aquest ordinador ni a una xarxa local."
 msgid "The link redirects too many times."
 msgstr "L'enllaç redirigeix massa vegades."
 
+msgid "Hide the extruder pages"
+msgstr "Amaga les pàgines d'extrusor"
+
+msgid "Show the extruder pages"
+msgstr "Mostra les pàgines d'extrusor"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Amaga la pàgina «%s»"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Mostra la pàgina «%s»"
+
+msgid "Hide this section"
+msgstr "Amaga aquesta secció"
+
+msgid "Show this section"
+msgstr "Mostra aquesta secció"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Amaga la secció «%s»"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Mostra la secció «%s»"
+
+msgid "Show this setting again"
+msgstr "Torna a mostrar aquest ajust"
+
+msgid "Hide this setting"
+msgstr "Amaga aquest ajust"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63136,6 +63227,9 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Configuració amagada per la vista Bambu"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "
