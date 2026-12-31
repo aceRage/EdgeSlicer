@@ -1216,6 +1216,24 @@ private:
         double safe_z  = 0.;    // of the travels, offsets included
         std::map<const PrintObject*, double> dz; // of the squares
     } m_first_layer_test;
+    // Tools primed in the model instead of on a prime tower (PrimeIntoModel.hpp): what the export measures of it. Off (and
+    // without any effect) on every other print.
+    struct PrimeIntoModelCount {
+        bool                   active    = false;
+        bool                   first_use_primed = false; // the printer primes a tool's first use itself: not counted
+        double                 need      = 0.;           // mm3 per tool change
+        std::set<unsigned int> used;
+        size_t                 changes   = 0;            // that need priming
+        size_t                 primed    = 0;            // of them, those that got it before anything else was printed
+        bool                   pending   = false;        // the tool in use was changed to and has not been measured yet
+    } m_prime_into_model;
+    // A tool change is written: count it and wait for its first extrusions.
+    void prime_into_model_tool_change(unsigned int filament);
+    // `extruded`: the mm3 that came out of the tool since the change, before the extrusions that nothing was marked for.
+    // Returns a comment for the G-code.
+    std::string prime_into_model_measured(unsigned int filament, double extruded, double planned);
+    // The slicing notice: the plate is refused, or how many changes got too little.
+    void prime_into_model_notice(Print &print);
     // Reads the test from the print's calibration parameters. Throws a SlicingError when the plate, the process or an offset
     // is not what the test allows. Called when m_config.z_offset holds the filament's Z offset too.
     void prepare_first_layer_test(Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament);

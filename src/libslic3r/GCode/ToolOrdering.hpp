@@ -56,6 +56,15 @@ public:
 
     void ensure_perimeters_infills_order(const Print& print);
 
+    // Without a prime tower: marks parts of the layer that `incoming` prints first, until `need` mm3 are through its nozzle
+    // (PrimeIntoModel.hpp).
+    void   mark_priming(const Print &print, const SupportReach &reach, unsigned int incoming, double need);
+    // The mm3 marked for it that way.
+    double planned_priming(unsigned int filament) const {
+        auto it = m_priming.find(filament);
+        return it == m_priming.end() ? 0. : it->second;
+    }
+
     bool is_overriddable(const ExtrusionEntityCollection& ee, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) const;
     bool is_overriddable_and_mark(const ExtrusionEntityCollection& ee, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) {
     	bool out = this->is_overriddable(ee, print_config, object, region);
@@ -119,6 +128,8 @@ private:
     // BBS
     std::map<const PrintObject*, int> support_map;
     std::map<const PrintObject*, int> support_intf_map;
+    // By filament, the mm3 mark_priming() marked for it.
+    std::map<unsigned int, double> m_priming;
     bool something_overridable = false;
     bool something_overridden = false;
     const LayerTools* m_layer_tools = nullptr;    // so we know which LayerTools object this belongs to

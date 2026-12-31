@@ -8922,6 +8922,7 @@ if (is_marlin_flavor)
         optgroup->append_single_option_line("enable_filament_ramming", "semm");
         optgroup->append_single_option_line("tool_change_on_wipe_tower", "semm");
         optgroup->append_single_option_line("wait_for_temp_on_wipe_tower", "semm");
+        optgroup->append_single_option_line("toolchange_prime_in_model");
         optgroup->append_single_option_line("ramming_line_width_ratio");
         optgroup->append_single_option_line("enable_change_pressure_when_wiping");
         optgroup->append_single_option_line("ramming_pressure_advance_value");
@@ -10088,6 +10089,7 @@ void TabPrinter::toggle_options()
         toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
         // Orca #15144: same scope as the option above.
         toggle_option("wait_for_temp_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
+        toggle_option("toolchange_prime_in_model", !bSEMM && extruders_count > 1);
 
         // Edge (tower cool phase 3, 5.3): the tower dwell's rate and cap are shown on other printers and live where the
         // tower reads them (precool_field_use(): Enable pre-heating on a tool changer with the Type 2 tower).

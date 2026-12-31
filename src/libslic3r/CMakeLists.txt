@@ -752,6 +752,8 @@ set(lisbslic3r_sources
     ConsistentLayerTime.hpp
     LightWallProtection.cpp
     LightWallProtection.hpp
+    PrimeIntoModel.cpp
+    PrimeIntoModel.hpp
     ConsistentLayerTimeInfill.cpp
     ConsistentLayerTimeInfill.hpp
     LayerTimeSpeedSmoothing.cpp

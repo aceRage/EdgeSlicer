@@ -477,3 +477,4 @@ src/slic3r/GUI/TabCustomView.cpp
 src/slic3r/GUI/CustomViewDialog.cpp
 src/libslic3r/BambuDualNozzleSync.cpp
 src/slic3r/GUI/SettingsPageTabs.cpp
+src/libslic3r/PrimeIntoModel.cpp

@@ -24,6 +24,7 @@
 #include "GCode/RequiredPlaceholders.hpp"
 #include "GCode/PrintExtents.hpp"
 #include "GCode/SupportFilament.hpp"
+#include "PrimeIntoModel.hpp"
 #include "GCode/Thumbnails.hpp"
 #include "ImageRowWalls.hpp"
 #include "GCode/WipeTower.hpp"
@@ -4942,6 +4943,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                                                 :
                                                                 sort_object_instances_by_model_order(print);
     }
+    m_prime_into_model        = PrimeIntoModelCount();
+    m_prime_into_model.active = ! has_wipe_tower && prime_into_model_state(print).active();
+    if (m_prime_into_model.active) {
+        m_prime_into_model.need             = print.config().prime_volume.value;
+        m_prime_into_model.first_use_primed = printer_primes_first_use(print.config());
+    }
     if (initial_extruder_id == (unsigned int) -1) {
         // Nothing to print!
         initial_extruder_id             = 0;
@@ -6516,6 +6523,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                           PrintStateBase::SlicingObjectFilamentOverrides);
     }
     this->warn_cut_to_reach(print);
+    this->prime_into_model_notice(print);
     // BBS: the last retraction
     //  Write end commands to file.
     file.write(this->restore_temp_retract_grid_retraction(print));
@@ -11803,7 +11811,12 @@ LayerResult GCode::process_layer(const Print& print,
         // We are almost ready to print. However, we must go through all the objects twice to print the the overridden extrusions first
         // (infill/perimeter wiping feature):
         std::vector<ObjectByExtruder::Island::Region> by_region_per_copy_cache;
+        // Before the first pass: what printed until here (matched support, chosen brims) started unprimed.
+        const double prime_start = m_prime_into_model.pending ? m_writer.extruder()->extruded_volume() : 0.;
         for (int print_wipe_extrusions = is_anything_overridden; print_wipe_extrusions >= 0; --print_wipe_extrusions) {
+            if (print_wipe_extrusions == 0 && m_prime_into_model.pending)
+                gcode += this->prime_into_model_measured(extruder_id, m_writer.extruder()->extruded_volume() - prime_start,
+                                                         const_cast<LayerTools &>(layer_tools).wiping_extrusions().planned_priming(extruder_id));
             if (is_anything_overridden && print_wipe_extrusions == 0)
                 gcode += "; PURGING FINISHED\n";
 
@@ -16686,10 +16699,52 @@ std::string GCode::switch_off_later_objects_tools(const std::vector<unsigned int
     return gcode;
 }
 
+void GCode::prime_into_model_tool_change(unsigned int filament)
+{
+    PrimeIntoModelCount &count     = m_prime_into_model;
+    const bool           first_use = count.used.insert(filament).second;
+    // The start G-code primes the first tool of the print.
+    count.pending = m_writer.extruder() != nullptr && ! (first_use && count.first_use_primed);
+    if (count.pending)
+        ++ count.changes;
+}
+
+std::string GCode::prime_into_model_measured(unsigned int filament, double extruded, double planned)
+{
+    PrimeIntoModelCount &count = m_prime_into_model;
+    count.pending     = false;
+    // The lines may have been simplified after they were measured for the plan.
+    const bool primed = extruded > 0.99 * count.need;
+    if (primed)
+        ++ count.primed;
+    else if (planned > count.need - EPSILON)
+        BOOST_LOG_TRIVIAL(error) << "Prime into the model: filament " << filament + 1 << " was to extrude " << planned << " mm3 first and did "
+                                 << extruded << " mm3, layer " << m_layer_index;
+    return Slic3r::format("; PRIME IN MODEL: filament %1%, %2% of %3% mm3%4%\n", filament + 1, float_to_string_decimal_point(extruded, 1),
+                          float_to_string_decimal_point(count.need, 1), primed ? "" : ", not primed");
+}
+
+void GCode::prime_into_model_notice(Print &print)
+{
+    std::string text;
+    if (m_prime_into_model.active) {
+        const size_t missed = m_prime_into_model.changes - m_prime_into_model.primed;
+        if (missed > 0)
+            text = Slic3r::format(_(L("%1% of %2% tool changes start without enough priming, because their layers have too little infill or "
+                                      "support for it. To prime every change, turn on the prime tower.")),
+                                  missed, m_prime_into_model.changes);
+    } else
+        text = prime_into_model_refusal_text(prime_into_model_state(print));
+    if (! text.empty())
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingPrimeIntoModel);
+}
+
 std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming)
 {
     if (!m_writer.need_toolchange(extruder_id))
         return "";
+    if (m_prime_into_model.active)
+        this->prime_into_model_tool_change(extruder_id);
     // Object filament overrides PR 2: the outgoing filament's own pressure advance before the tool change (D13), so a
     // new filament that sets none keeps what it kept before. Empty without an object's pressure advance in force.
     if (!this->object_override_change_pending())
