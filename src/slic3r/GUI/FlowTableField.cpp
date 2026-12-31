@@ -138,7 +138,25 @@ void FlowTableField::rebuild()
     m_add = new ::Button(window, _L("Add row"));
     m_add->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
     m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { add_row(); });
-    m_sizer->Add(m_add, 0, wxTOP, gap);
+    m_from_test = new ::Button(window, _L("From a test") + dots);
+    m_from_test->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    m_from_test->SetToolTip(_L("Adds the result of a Calibration > Max flowrate print, for the layer height it was printed with."));
+    m_from_test->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        // The dialog changes the preset, which rebuilds these rows.
+        later([this]() {
+            // Saving can rebuild the whole page, and this field with it.
+            const std::weak_ptr<bool> alive = m_alive;
+            if (const auto open = on_from_test)
+                open();
+            // The page scrolls to whatever has the focus, and a rebuilt button lost it.
+            if (!alive.expired() && m_from_test != nullptr)
+                m_from_test->SetFocus();
+        });
+    });
+    auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+    buttons->Add(m_add, 0);
+    buttons->Add(m_from_test, 0, wxLEFT, gap);
+    m_sizer->Add(buttons, 0, wxTOP, gap);
 
     wxGetApp().UpdateDarkUIWin(window);
     refresh();
@@ -180,8 +198,9 @@ void FlowTableField::apply_enabled()
         // The one row shown without a table is the flow limit itself: there is nothing to remove.
         row.remove->Enable(m_enabled && (m_rows.size() > 1 || !m_table.empty()));
     }
-    if (m_add != nullptr)
-        m_add->Enable(m_enabled);
+    for (::Button* button : { m_add, m_from_test })
+        if (button != nullptr)
+            button->Enable(m_enabled);
 }
 
 void FlowTableField::relayout()

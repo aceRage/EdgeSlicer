@@ -170,6 +170,72 @@ TEST_CASE("A Bambu report gives the mounted size per extruder and, with a rack, 
     CHECK(rack_nozzle_size_mismatches({ 0.4, 0.8 }, available, { 0 }).empty());
 }
 
+// The send check took the plate's filament numbers for extruder numbers.
+TEST_CASE("The size check before sending looks at the extruders the used filaments print on", "[NozzleOverride][Sync]")
+{
+    using Sizes = std::vector<std::vector<double>>;
+    const auto missing = [](const std::vector<double> &sliced, const Sizes &available, const std::vector<int> &filaments, const std::vector<int> &map) {
+        std::vector<size_t> out;
+        for (const NozzleSizeMismatch &m : rack_nozzle_size_mismatches(sliced, available, extruders_of_used_filaments(filaments, map, sliced.size())))
+            out.push_back(m.tool);
+        return out;
+    };
+    using Tools = std::vector<size_t>;
+
+    // H2C, left 0.4, right sliced for 0.8, which this printer has nowhere on the right.
+    const std::vector<double> sliced{ 0.4, 0.8 };
+    const Sizes               no_08{ { 0.4 }, { 0.4, 0.6 } };
+    // Filament 3 prints on the right: it was skipped as "extruder 3", and the job went out.
+    CHECK(missing(sliced, no_08, { 1, 3 }, { 1, 1, 2 }) == Tools{ 1 });
+    // Filament 1 on the right: extruder 1, the left one, was looked at instead.
+    CHECK(missing(sliced, no_08, { 1 }, { 2, 1 }) == Tools{ 1 });
+    // Filament 2 on the left: a good job was refused for the right extruder it does not use.
+    CHECK(missing(sliced, no_08, { 1, 2 }, { 1, 1 }).empty());
+
+    // H3C / P3C: one extruder prints every filament, also when filament 1 is not on the plate.
+    CHECK(missing({ 0.8 }, { { 0.4, 0.6 } }, { 2 }, {}) == Tools{ 0 });
+    CHECK(missing({ 0.4 }, { { 0.4, 0.6 } }, { 2, 5 }, {}).empty());
+
+    // A toolchanger (no map): each filament its own tool. A number without a tool names none.
+    CHECK(extruders_of_used_filaments({ 1, 4, 4 }, {}, 4) == Tools{ 0, 3 });
+    CHECK(extruders_of_used_filaments({ 0, 9 }, { 1 }, 4).empty());
+    CHECK(extruders_of_used_filaments({}, { 1, 2 }, 2).empty());
+}
+
+// The send dialog, "send to several printers" and the phone / hub sends all ask this.
+TEST_CASE("Before sending, another mounted size warns, a size the rack lacks refuses, an unknown one says nothing", "[NozzleOverride][Send]")
+{
+    using Level = SendNozzleCheck::Level;
+    // H2D sliced 0.4 left / 0.6 right.
+    const std::vector<double> sliced{ 0.4, 0.6 };
+    CHECK(check_send_nozzles(sliced, { { 0.4 }, { 0.6 } }, { 0, 1 }, false).level == Level::Ok);
+    const SendNozzleCheck swapped = check_send_nozzles(sliced, { { 0.6 }, { 0.4 } }, { 0, 1 }, false);
+    CHECK(swapped.level == Level::Warn);
+    CHECK(send_nozzle_sentence(swapped, "H2D", true) ==
+          "this job was sliced for a 0.4 mm nozzle on the left extruder, and H2D has 0.6 mm there; "
+          "this job was sliced for a 0.6 mm nozzle on the right extruder, and H2D has 0.4 mm there");
+    // Not reported, not used, nothing used.
+    CHECK(check_send_nozzles(sliced, { {}, {} }, { 0, 1 }, false).level == Level::Ok);
+    CHECK(check_send_nozzles(sliced, {}, { 0, 1 }, false).level == Level::Ok);
+    CHECK(check_send_nozzles(sliced, { { 0.4 }, { 0.4 } }, { 0 }, false).level == Level::Ok);
+    CHECK(check_send_nozzles(sliced, { { 0.6 }, { 0.4 } }, {}, false).level == Level::Ok);
+    // H2C: any nozzle of the rack will do; none refuses, and so does a slot problem.
+    CHECK(check_send_nozzles(sliced, { { 0.4 }, { 0.4, 0.6 } }, { 0, 1 }, true).level == Level::Ok);
+    const SendNozzleCheck missing = check_send_nozzles(sliced, { { 0.4 }, { 0.4, 0.8 } }, { 0, 1 }, true);
+    CHECK(missing.level == Level::Refuse);
+    CHECK(send_nozzle_sentence(missing, "H2C", true) ==
+          "this job was sliced for a 0.6 mm nozzle on the right extruder, and H2C has no nozzle of that size there");
+    const SendNozzleCheck slots = check_send_nozzles(sliced, { { 0.4 }, { 0.4, 0.6 } }, { 0, 1 }, true, { "Slot 2 needs one more." });
+    CHECK(slots.level == Level::Refuse);
+    CHECK(send_nozzle_sentence(slots, "H2C", true) == "Slot 2 needs one more");
+    CHECK(check_send_nozzles(sliced, { {}, {} }, { 0, 1 }, true).level == Level::Ok);
+    // H3C: one extruder with a rack.
+    const SendNozzleCheck h3c = check_send_nozzles({ 0.8 }, { { 0.4, 0.6 } }, { 0 }, true);
+    CHECK(h3c.level == Level::Warn);
+    CHECK(send_nozzle_sentence(h3c, "H3C", false) == "this job was sliced for a 0.8 mm nozzle, and H3C has 0.4 mm");
+    CHECK(send_nozzle_sentence({}, "H2D", true).empty());
+}
+
 // ---- 2. Print::apply's resolution --------------------------------------------------------------------------------
 
 TEST_CASE("Without an override nothing is resolved", "[NozzleOverride][Identity]")

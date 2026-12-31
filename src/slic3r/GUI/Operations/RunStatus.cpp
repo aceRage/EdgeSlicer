@@ -56,7 +56,7 @@ std::vector<PlateResult> classify_plates(const std::vector<int>& requested, cons
                 last = &run;
         // The operation's own run decides, whatever happened to the plate after it finished.
         if (last != nullptr && !last->error.empty())
-            out.push_back({PlateOutcome::Error, last->error});
+            out.push_back({PlateOutcome::Error, last->error, last->target});
         else if (last != nullptr && last->cancelled)
             out.push_back({PlateOutcome::Cancelled, {}});
         else if (last != nullptr && last->ok)
@@ -70,7 +70,7 @@ std::vector<PlateResult> classify_plates(const std::vector<int>& requested, cons
         else if (it->valid)
             out.push_back({PlateOutcome::Ok, {}}); // already sliced, so no run was needed
         else if (!it->error.empty())
-            out.push_back({PlateOutcome::Error, it->error});
+            out.push_back({PlateOutcome::Error, it->error, it->target});
         else
             out.push_back({cancelled ? PlateOutcome::Cancelled : PlateOutcome::Skipped, {}});
     }

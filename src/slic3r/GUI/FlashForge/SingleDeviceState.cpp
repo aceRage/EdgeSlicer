@@ -49,13 +49,13 @@ const std::string P_SENDING       = "sending";
 const std::string P_DOWNLOADING   = "downloading";
 const std::string P_UNZIPPING = "unzipping";
 
-const wxString    TEMPERATURE = _L("Temperature");
-const wxString    TEMP_CANCEL  = _L("cancel");
-const wxString    TEMP_CONFIRM = _L("confirm");
+const wxString    TEMPERATURE = L("Temperature");
+const wxString    TEMP_CANCEL  = L("cancel");
+const wxString    TEMP_CONFIRM = L("confirm");
 
-const wxString HAS_NO_PRINTING = "The current device has \nno printing projects";
+const wxString HAS_NO_PRINTING = L("The current device has \nno printing projects");
 
-const wxString HAS_NO_PRINTING_U1 = "Full Power! Create Now!";
+const wxString HAS_NO_PRINTING_U1 = L("Full Power! Create Now!");
 
 const int MATERIAL_PIC_WIDTH  = 80;
 const int MATERIAL_PIC_HEIGHT = 80;
@@ -274,7 +274,7 @@ void ModifyTemp::create_panel(wxWindow *parent)
     m_panel_temp_title->SetBackgroundColour(wxColour(248, 248, 248));
 
     // 温度标题
-    m_staticText_title = new wxStaticText(m_panel_temp_title, wxID_ANY, TEMPERATURE);
+    m_staticText_title = new wxStaticText(m_panel_temp_title, wxID_ANY, _(TEMPERATURE));
     m_staticText_title->SetForegroundColour(wxColour(51, 51, 51));
 
     bSizer_temp_title->Add(m_staticText_title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(17));
@@ -287,7 +287,7 @@ void ModifyTemp::create_panel(wxWindow *parent)
     //垂直布局、水平布局
     wxBoxSizer *bSizer_operate_hor = new wxBoxSizer(wxHORIZONTAL);
     wxPanel *operate_panel = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(-1, FromDIP(109)), wxTAB_TRAVERSAL);
-    m_cancel_btn = new FFButton(operate_panel, wxID_ANY, TEMP_CANCEL);
+    m_cancel_btn = new FFButton(operate_panel, wxID_ANY, _(TEMP_CANCEL));
     m_cancel_btn->SetMinSize(wxSize(FromDIP(64), FromDIP(32)));
     m_cancel_btn->SetFontHoverColor(wxColour(255, 255, 255));
     m_cancel_btn->SetBGHoverColor(wxColour(127, 127, 127));
@@ -311,7 +311,7 @@ void ModifyTemp::create_panel(wxWindow *parent)
     bSizer_operate_hor->Add(m_cancel_btn, 0, wxALIGN_CENTER, 0);
     bSizer_operate_hor->AddSpacer(FromDIP(19));
 
-    m_confirm_btn = new FFButton(operate_panel, wxID_ANY, TEMP_CONFIRM);
+    m_confirm_btn = new FFButton(operate_panel, wxID_ANY, _(TEMP_CONFIRM));
     m_confirm_btn->SetMinSize(wxSize(FromDIP(64), FromDIP(32)));
     m_confirm_btn->SetFontHoverColor(wxColour(255, 255, 255));
     m_confirm_btn->SetBGHoverColor(wxColour(149, 197, 255));
@@ -4141,7 +4141,7 @@ void SingleDeviceState::setIdlePrinterText(bool isOffline)
 {
     wxString str;
     if (isOffline) {
-        str = "Device offline";
+        str = L("Device offline");
     }
     else {
         if (FFUtils::isNozzlesPrinter(FFUtils::getPid(m_cur_id))) {

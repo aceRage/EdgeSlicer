@@ -5,6 +5,7 @@
 
 #include "plugin_test_utils.hpp"
 
+#include <libslic3r/AgentTestMode.hpp>
 #include <libslic3r/Zipper.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
@@ -312,6 +313,34 @@ TEST_CASE("macOS Seatbelt probe uses an IPC-safe SBPL and fail-closes without sa
 #endif
 }
 #endif
+
+TEST_CASE("agent test mode: no plugin is allowed to run without the sandbox, whatever is answered", "[PluginSandbox][AgentTestMode]")
+{
+    ScopedDataDir data_dir_guard("plugin-sandbox-agent");
+    write_plugin(data_dir_guard, "Sandbox_Probe", "print('probe')\n");
+    int asked = 0;
+    plugin_ipc::set_sandbox_unavailable_prompt_for_testing([&asked](const std::string&, const std::string&) {
+        ++asked;
+        return plugin_ipc::SandboxUnavailableChoice::RunUnsandboxed;
+    });
+    std::string error;
+    bool        applied = true;
+    {
+        AgentTestMode::ScopedForTests on;
+        CHECK_FALSE(plugin_ipc::allow_unsandboxed_run("Sandbox_Probe", "Landlock missing", applied, error));
+        CHECK_FALSE(applied);
+        CHECK_FALSE(error.empty());
+        CHECK(asked == 0);
+        CHECK_FALSE(plugin_trust::allow_unsandboxed("Sandbox_Probe", std::string(64, 'a'), error));
+        CHECK_FALSE(plugin_trust::is_unsandboxed("Sandbox_Probe"));
+    }
+    // Outside the mode the person's answer counts as before.
+    AgentTestMode::ScopedForTests off(false);
+    CHECK(plugin_ipc::allow_unsandboxed_run("Sandbox_Probe", "Landlock missing", applied, error));
+    CHECK(asked == 1);
+    CHECK(plugin_trust::is_unsandboxed("Sandbox_Probe"));
+    plugin_ipc::set_sandbox_unavailable_prompt_for_testing(nullptr);
+}
 
 TEST_CASE("fail-closed prompt defaults to Don't run and records Run anyway on trust.json", "[PluginSandbox][fail-closed][PluginTrust]")
 {

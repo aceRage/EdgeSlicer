@@ -3,6 +3,8 @@
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "Emboss.hpp"
+#include "format.hpp"
+#include "I18N.hpp"
 #include "MeshBoolean.hpp"
 #include "libslic3r.h"
 
@@ -154,7 +156,7 @@ Silhouette make_silhouette(const std::vector<ExPolygons> &levels, const Silhouet
     ExPolygons source = flip(union_ex(all), params.mirror);
     double     longest = longest_side_mm(source);
     if (source.empty() || longest <= 0.) {
-        out.warnings.emplace_back("The image has no shape.");
+        out.warnings.emplace_back(L("The image has no shape."));
         return out;
     }
 
@@ -174,7 +176,7 @@ Silhouette make_silhouette(const std::vector<ExPolygons> &levels, const Silhouet
     }
     if (out.shape.empty()) {
         out.removed.clear();
-        out.warnings.emplace_back("Nothing is left of the shape. Lower \"Remove thin parts\" or make the object larger.");
+        out.warnings.emplace_back(L("Nothing is left of the shape. Lower \"Remove thin parts\" or make the object larger."));
         return out;
     }
 
@@ -196,10 +198,9 @@ Silhouette make_silhouette(const std::vector<ExPolygons> &levels, const Silhouet
     out.mirrored = params.mirror;
 
     if (params.largest_only && out.islands > 1)
-        out.warnings.emplace_back("The image has " + std::to_string(out.islands) +
-                                  " separate parts, only the largest one is used. Untick \"Largest part only\" to keep all.");
+        out.warnings.emplace_back(Slic3r::format(_u8L("The image has %1% separate parts, only the largest one is used. Untick \"Largest part only\" to keep all."), out.islands));
     if (area_mm2(out.removed) > 0.01 * area_mm2(out.shape))
-        out.warnings.emplace_back("Thin parts of the shape were removed (red in the preview).");
+        out.warnings.emplace_back(L("Thin parts of the shape were removed (red in the preview)."));
     return out;
 }
 
@@ -335,13 +336,13 @@ OutlineObjectResult make_cookie_cutter(const ExPolygons &silhouette, const Cooki
 {
     OutlineObjectResult out;
     if (silhouette.empty()) {
-        out.error = "There is no shape to make a cookie cutter from.";
+        out.error = L("There is no shape to make a cookie cutter from.");
         return out;
     }
     const CookieCutterParams   p        = sanitize(params);
     const CookieCutterSections sections = cookie_cutter_sections(silhouette, p);
     if (sections.blade.empty() || sections.handle.empty()) {
-        out.error = "The outline of the shape could not be created.";
+        out.error = L("The outline of the shape could not be created.");
         return out;
     }
 
@@ -366,11 +367,11 @@ OutlineObjectResult make_cookie_cutter(const ExPolygons &silhouette, const Cooki
 
     out.mesh = join_outline_bands(bands, &out.joined);
     if (out.mesh.indices.empty()) {
-        out.error = "The cookie cutter could not be created.";
+        out.error = L("The cookie cutter could not be created.");
         return out;
     }
     if (!out.joined)
-        out.warnings.emplace_back("The parts of the cutter could not be joined into one mesh; they overlap, which still prints correctly.");
+        out.warnings.emplace_back(L("The parts of the cutter could not be joined into one mesh; they overlap, which still prints correctly."));
     return out;
 }
 
@@ -491,7 +492,7 @@ OutlineBoxResult make_outline_box(const ExPolygons &silhouette, const std::vecto
 {
     OutlineBoxResult out;
     if (silhouette.empty()) {
-        out.error = "There is no shape to make a box from.";
+        out.error = L("There is no shape to make a box from.");
         return out;
     }
     const OutlineBoxParams   p        = sanitize(params);
@@ -514,11 +515,11 @@ OutlineBoxResult make_outline_box(const ExPolygons &silhouette, const std::vecto
         if (p.floor > z + EPSILON)
             bands.push_back({silhouette, z, p.floor});
         if (sections.cavity.empty()) {
-            out.warnings.emplace_back("The shape is too thin for a cavity, the base is solid. Make the box larger or the wall thinner.");
+            out.warnings.emplace_back(L("The shape is too thin for a cavity, the base is solid. Make the box larger or the wall thinner."));
             bands.push_back({silhouette, p.floor, p.height});
         } else {
             if (area_mm2(sections.cavity) < 0.25 * area_mm2(silhouette))
-                out.warnings.emplace_back("Most of the shape is too thin for a cavity; the thin parts of the base are solid.");
+                out.warnings.emplace_back(L("Most of the shape is too thin for a cavity; the thin parts of the base are solid."));
             bands.push_back({sections.wall, p.floor, p.height});
         }
         bool         ok = false;
@@ -527,7 +528,7 @@ OutlineBoxResult make_outline_box(const ExPolygons &silhouette, const std::vecto
         part.mesh = join_outline_bands(bands, &ok);
         joined    = joined && ok;
         if (part.mesh.indices.empty()) {
-            out.error = "The base of the box could not be created.";
+            out.error = L("The base of the box could not be created.");
             return out;
         }
         out.base.name = "Base";
@@ -554,7 +555,7 @@ OutlineBoxResult make_outline_box(const ExPolygons &silhouette, const std::vecto
             bands.push_back({plate, p.decoration_depth, p.lid_thickness});
         }
         if (lip.empty())
-            out.warnings.emplace_back("The shape is too thin for a lip under the lid, the lid only lies on the base.");
+            out.warnings.emplace_back(L("The shape is too thin for a lip under the lid, the lid only lies on the base."));
         else
             bands.push_back({lip, p.lid_thickness, p.lid_thickness + p.lip_height});
 
@@ -564,7 +565,7 @@ OutlineBoxResult make_outline_box(const ExPolygons &silhouette, const std::vecto
         body.mesh = join_outline_bands(bands, &ok);
         joined    = joined && ok;
         if (body.mesh.indices.empty()) {
-            out.error = "The lid of the box could not be created.";
+            out.error = L("The lid of the box could not be created.");
             return out;
         }
         out.lid.name = "Lid";
@@ -581,7 +582,7 @@ OutlineBoxResult make_outline_box(const ExPolygons &silhouette, const std::vecto
     }
 
     if (!joined)
-        out.warnings.emplace_back("Some parts of the box could not be joined into one mesh; they overlap, which still prints correctly.");
+        out.warnings.emplace_back(L("Some parts of the box could not be joined into one mesh; they overlap, which still prints correctly."));
     return out;
 }
 
@@ -882,13 +883,13 @@ ClickerResult make_clicker(const ExPolygons &silhouette, const std::vector<ExPol
 {
     ClickerResult out;
     if (silhouette.empty()) {
-        out.error = "There is no shape to make a clicker from.";
+        out.error = L("There is no shape to make a clicker from.");
         return out;
     }
     const ClickerParams   p        = sanitize(params);
     const ClickerSections sections = clicker_sections(silhouette, detail, p);
     if (!sections.fits) {
-        out.error = "The shape is too small for the switch at this place. Make the clicker larger or move the switch.";
+        out.error = L("The shape is too small for the switch at this place. Make the clicker larger or move the switch.");
         return out;
     }
 
@@ -903,7 +904,7 @@ ClickerResult make_clicker(const ExPolygons &silhouette, const std::vector<ExPol
         part.mesh = socket_body(silhouette, tab, KEYRING_HEIGHT, hole, {{sections.switch_position, p.socket_fit}}, p, &ok);
         joined    = joined && ok;
         if (part.mesh.indices.empty()) {
-            out.error = "The body of the clicker could not be created.";
+            out.error = L("The body of the clicker could not be created.");
             return out;
         }
         out.body.name = "Body";
@@ -916,13 +917,13 @@ ClickerResult make_clicker(const ExPolygons &silhouette, const std::vector<ExPol
             pictures.push_back(mirror_x(level));
         out.cap.name = "Cap";
         if (!cap_object(out.cap, mirror_x(sections.cap), pictures, mirror_x(sections.post), p.cap_thickness, p.decoration_depth, &ok)) {
-            out.error = "The cap of the clicker could not be created.";
+            out.error = L("The cap of the clicker could not be created.");
             return out;
         }
         joined = joined && ok;
     }
     if (!joined)
-        out.warnings.emplace_back("Some parts of the clicker could not be joined into one mesh; they overlap, which still prints correctly.");
+        out.warnings.emplace_back(L("Some parts of the clicker could not be joined into one mesh; they overlap, which still prints correctly."));
     return out;
 }
 

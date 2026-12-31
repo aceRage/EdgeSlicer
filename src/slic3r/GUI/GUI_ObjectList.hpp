@@ -546,6 +546,10 @@ public:
     void on_plate_selected(int plate_index);
     void notify_instance_updated(int obj_idx);
     void object_config_options_changed(const ObjectVolumeID& ov_id);
+    // Object filament overrides PR 6: show or hide the spool badge on the object's row (its own settings override a
+    // filament value), and the badge's tooltip text (empty without overrides).
+    void update_filament_overrides_badge(const ModelObject* mo);
+    static wxString filament_overrides_tooltip(const ModelObject* mo);
     void printable_state_changed(const std::vector<ObjectVolumeID>& ov_ids);
 
     // search objectlist

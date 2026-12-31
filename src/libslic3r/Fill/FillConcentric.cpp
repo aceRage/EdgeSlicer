@@ -7,6 +7,7 @@
 
 #include "FillConcentric.hpp"
 #include "FillCornerSmoothing.hpp"
+#include <algorithm>
 #include <limits>
 #include <libslic3r/ShortestPath.hpp>
 
@@ -71,10 +72,11 @@ void FillConcentric::_fill_surface_single(
         std::reverse(loops.begin(), loops.end());
     
     // split paths using a nearest neighbor search
+    const BridgeLoopStart start_index(expolygon, params, min_spacing);
     size_t iPathFirst = polylines_out.size();
     Point last_pos(0, 0);
     for (const Polygon &loop : loops) {
-        polylines_out.emplace_back(loop.split_at_index(last_pos.nearest_point_index(loop.points)));
+        polylines_out.emplace_back(loop.split_at_index(start_index(loop.points, last_pos)));
         last_pos = polylines_out.back().last_point();
     }
 
@@ -94,6 +96,32 @@ void FillConcentric::_fill_surface_single(
     //TODO: return ExtrusionLoop objects to get better chained paths,
     // otherwise the outermost loop starts at the closest point to (0, 0).
     // We want the loops to be split inside the G-code generator to get optimum path planning.
+}
+
+BridgeLoopStart::BridgeLoopStart(const ExPolygon &surface, const FillParams &params, coord_t spacing) : m_tolerance(0.5 * spacing)
+{
+    if (params.extrusion_role == erBridgeInfill && params.lower_slices != nullptr)
+        m_support = AABBTreeLines::LinesDistancer<Line>(to_lines(
+            ClipperUtils::clip_clipper_polygons_with_subject_bbox(*params.lower_slices, get_extents(surface).inflated(scaled<double>(5.)))));
+}
+
+int BridgeLoopStart::operator()(const Points &loop, const Point &nearest_to) const
+{
+    if (m_support.get_lines().empty())
+        return nearest_to.nearest_point_index(loop);
+    std::vector<double> distances;
+    distances.reserve(loop.size());
+    for (const Point &point : loop)
+        distances.emplace_back(std::max(0., double(m_support.distance_from_lines<true>(point))));
+    const double limit = *std::min_element(distances.begin(), distances.end()) + m_tolerance;
+    int          start = 0;
+    double       best  = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < loop.size(); ++ i)
+        if (const double d = (loop[i] - nearest_to).cast<double>().squaredNorm(); distances[i] <= limit && d < best) {
+            best  = d;
+            start = int(i);
+        }
+    return start;
 }
 
 void FillConcentric::_fill_surface_single(const FillParams& params,
@@ -158,6 +186,7 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
         }
 
         // Split paths using a nearest neighbor search.
+        const BridgeLoopStart start_index(expolygon, params, min_spacing);
         size_t firts_poly_idx = thick_polylines_out.size();
         Point  last_pos(0, 0);
         for (const Arachne::ExtrusionLine* extrusion : all_extrusions) {
@@ -166,7 +195,7 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
 
             ThickPolyline thick_polyline = Arachne::to_thick_polyline(*extrusion);
             if (extrusion->is_closed)
-                thick_polyline.start_at_index(last_pos.nearest_point_index(thick_polyline.points));
+                thick_polyline.start_at_index(start_index(thick_polyline.points, last_pos));
             thick_polylines_out.emplace_back(std::move(thick_polyline));
             last_pos = thick_polylines_out.back().last_point();
         }

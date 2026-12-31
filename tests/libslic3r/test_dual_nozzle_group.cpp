@@ -4,6 +4,8 @@
 #include "libslic3r/FilamentGroupUtils.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 
+#include <random>
+
 using namespace Slic3r;
 
 // The dual-nozzle filament->nozzle grouper (H2D / H2C / X2D) is reached for any print with two or
@@ -179,4 +181,104 @@ TEST_CASE("k-medoids filament grouping is deterministic under a fixed search bud
     }
     CHECK(first == second);
     CHECK(cost_first == cost_second);
+}
+
+namespace {
+
+// Layers that differ all the time, each with about four in five of the filaments, on a machine of two nozzles, or of one and a
+// rack of `rack` like nozzles.
+FilamentGroupContext make_busy_context(int filament_num, size_t layer_num, int rack = 1, unsigned int seed = 1)
+{
+    FilamentGroupContext ctx = make_context(filament_num, 2);
+    std::mt19937         rng(seed);
+    for (auto &matrix : ctx.model_info.flush_matrix)
+        for (int from = 0; from < filament_num; ++from)
+            for (int to = 0; to < filament_num; ++to)
+                if (from != to)
+                    matrix[from][to] = 60.f + float(rng() % 600);
+    ctx.model_info.layer_filaments.clear();
+    for (size_t layer = 0; layer < layer_num; ++layer) {
+        std::vector<unsigned int> filaments;
+        for (int f = 0; f < filament_num; ++f)
+            if (layer == 0 || rng() % 5 != 0)
+                filaments.emplace_back((unsigned int) f);
+        ctx.model_info.layer_filaments.emplace_back(std::move(filaments));
+    }
+    ctx.machine_info.max_group_size.assign(2, filament_num);
+    ctx.speed_info.change_time_params = { 15.f, 14.f, 30.f, 28.f };
+    for (int nozzle = 1; nozzle < rack; ++nozzle) {
+        ctx.nozzle_info.nozzle_list.emplace_back(make_nozzle(1));
+        ctx.nozzle_info.nozzle_list.back().group_id = nozzle + 1;
+        ctx.nozzle_info.extruder_nozzle_list[1].emplace_back(nozzle + 1);
+    }
+    return ctx;
+}
+
+std::vector<int> group_within(const FilamentGroupContext &ctx, int64_t max_work, int64_t *work = nullptr)
+{
+    FilamentGroup    group(ctx);
+    ClusteringBudget budget;
+    budget.timeout_ms = 0;
+    budget.max_work   = max_work;
+    group.set_clustering_budget(budget);
+    const std::vector<int> map = group.calc_filament_group();
+    if (work)
+        *work = group.get_search_work();
+    return map;
+}
+
+// Print::apply() waits for this much.
+constexpr int64_t WINDOW_WORK = 150'000'000;
+
+} // namespace
+
+TEST_CASE("A filament grouping within a limit on its work stays there on the busiest plates", "[FilamentGroup][MultiNozzle]")
+{
+    struct Plate { int filaments; size_t layers; int rack; };
+    for (const Plate &plate : { Plate{ 8, 1000, 1 }, Plate{ 10, 1000, 1 }, Plate{ 13, 1000, 1 }, Plate{ 16, 1000, 1 }, Plate{ 6, 1000, 6 },
+                                Plate{ 8, 1000, 6 }, Plate{ 12, 1000, 6 } }) {
+        CAPTURE(plate.filaments, plate.layers, plate.rack);
+        const FilamentGroupContext ctx  = make_busy_context(plate.filaments, plate.layers, plate.rack);
+        int64_t                    work = 0;
+        const std::vector<int>     map  = group_within(ctx, WINDOW_WORK, &work);
+        CHECK(work > 0);
+        // The search stops after the map that used up the work.
+        CHECK(work < WINDOW_WORK * 3 / 2);
+        REQUIRE(map.size() == size_t(plate.filaments));
+        for (const int nozzle : map) {
+            CHECK(nozzle >= 0);
+            CHECK(nozzle <= plate.rack);
+        }
+        CHECK(group_within(ctx, WINDOW_WORK) == map);
+    }
+}
+
+TEST_CASE("A filament grouping that fits its limit is the one without a limit", "[FilamentGroup][MultiNozzle]")
+{
+    for (const int rack : { 1, 6 })
+        for (unsigned int seed = 1; seed <= 5; ++seed) {
+            CAPTURE(rack, seed);
+            const FilamentGroupContext ctx = make_busy_context(rack == 1 ? 6 : 4, 60, rack, seed);
+            CHECK(group_within(ctx, WINDOW_WORK) == group_within(ctx, 0));
+        }
+}
+
+TEST_CASE("A filament grouping judged by some of the layers minds what is only in the others", "[FilamentGroup][MultiNozzle]")
+{
+    // Filament 9 prints in one layer near the middle, and never on the left nozzle; then never on the right one.
+    for (const int barred : { 0, 1 }) {
+        CAPTURE(barred);
+        FilamentGroupContext ctx = make_busy_context(9, 1000);
+        FilamentGroupContext all = make_busy_context(10, 1);
+        ctx.model_info.flush_matrix  = all.model_info.flush_matrix;
+        ctx.model_info.filament_info = all.model_info.filament_info;
+        ctx.model_info.filament_ids  = all.model_info.filament_ids;
+        ctx.group_info               = all.group_info;
+        ctx.machine_info             = all.machine_info;
+        ctx.model_info.layer_filaments[457].emplace_back(9u);
+        ctx.model_info.unprintable_filaments[size_t(barred)].insert(9);
+        const std::vector<int> map = group_within(ctx, WINDOW_WORK);
+        REQUIRE(map.size() == 10);
+        CHECK(map[9] == 1 - barred);
+    }
 }

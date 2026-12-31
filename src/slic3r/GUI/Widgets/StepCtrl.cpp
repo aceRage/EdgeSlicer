@@ -245,6 +245,25 @@ void StepCtrl::doRender(wxDC &dc)
     }
 }
 
+std::vector<Slic3r::GUI::AgentRegion> StepCtrl::agent_regions() const
+{
+    std::vector<Slic3r::GUI::AgentRegion> out;
+    if (steps.empty())
+        return out;
+    const wxSize size      = GetSize();
+    const int    itemWidth = size.x / int(steps.size());
+    for (int i = 0; i < int(steps.size()); ++i) {
+        Slic3r::GUI::AgentRegion region;
+        region.kind    = "step";
+        region.label   = steps[i];
+        region.checked = i == step ? 1 : 0;
+        region.rect    = wxRect(i * itemWidth, 0, itemWidth, size.y);
+        region.at      = wxPoint(itemWidth / 2 + itemWidth * i, size.y / 2);
+        out.push_back(std::move(region));
+    }
+    return out;
+}
+
 /* StepIndicator */
 
 StepIndicator::StepIndicator(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style)

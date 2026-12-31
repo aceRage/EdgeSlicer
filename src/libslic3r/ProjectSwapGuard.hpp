@@ -48,10 +48,11 @@ private:
 // presets, plate thumbnails), Silence so neither the backup folder's origin.txt nor the window's project file name change.
 // Not SaveStrategy::Backup: a backup 3MF leaves the meshes to separate files the backup manager writes next to it, so it is
 // not a snapshot on its own. No G-code (WithGcode would run the user's post-processing scripts): plates slice again after
-// a restart.
+// a restart. A printer preset saved inside the project keeps its address: the file is this session's own.
 inline SaveStrategy project_park_save_strategy()
 {
-    return SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::ShareMesh | SaveStrategy::FullPathSources;
+    return SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::ShareMesh | SaveStrategy::FullPathSources |
+           SaveStrategy::KeepPrinterIdentity;
 }
 
 // The session snapshot comes back as an opened project 3MF does (presets travel with it), quietly. Not LoadStrategy::Restore:

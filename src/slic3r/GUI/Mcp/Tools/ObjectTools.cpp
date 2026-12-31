@@ -7,6 +7,7 @@
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/Mcp/MenuWalk.hpp"
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
@@ -164,7 +165,7 @@ json objects_json(Plater& plater)
             plate = plates.find_instance(int(i), 0);
         const BoundingBoxf3 box = object->bounding_box_exact();
         json size = box.defined ? json{box.size().x(), box.size().y(), box.size().z()} : json(nullptr);
-        bool supports = false, seam = false, mm = false, fuzzy = false;
+        bool supports = false, seam = false, mm = false, fuzzy = false, inset = false, open_top = false;
         for (const ModelVolume* volume : object->volumes) {
             if (volume == nullptr || !volume->is_model_part())
                 continue;
@@ -172,6 +173,8 @@ json objects_json(Plater& plater)
             seam     = seam || volume->is_seam_painted();
             mm       = mm || volume->is_mm_painted();
             fuzzy    = fuzzy || volume->is_fuzzy_skin_painted();
+            inset    = inset || volume->is_inset_painted();
+            open_top = open_top || volume->is_open_top_painted();
         }
         list.push_back({{"index", i},
                         {"name", object->name},
@@ -185,51 +188,15 @@ json objects_json(Plater& plater)
                          {{"supports", supports},
                           {"seam", seam},
                           {"multi_material", mm},
-                          {"fuzzy_skin", fuzzy}}},
+                          {"fuzzy_skin", fuzzy},
+                          {"inset", inset},
+                          {"open_top", open_top}}},
                         {"row", row_json(int(i))}});
     }
     return list;
 }
 
 // ---- the object list's context menu (MCP gaps-08) ---------------------------------------------
-
-// A walk of a popup menu: the entries as UiRefs names them (a submenu before its items, paths with "#2" for a
-// repeated label) and the menu item of each.
-struct ContextMenuWalk
-{
-    std::vector<MenuEntry>   entries;
-    std::vector<wxMenuItem*> items;
-    std::vector<int>         depths;
-};
-
-void walk_menu(wxMenu& menu, int parent, int depth, ContextMenuWalk& walk)
-{
-    for (wxMenuItem* item : menu.GetMenuItems()) {
-        if (item == nullptr || item->IsSeparator())
-            continue;
-        MenuEntry e;
-        e.label     = into_u8(item->GetItemLabelText());
-        e.parent    = parent;
-        e.id        = item->GetId();
-        e.enabled   = menu_item_reachable(*item);
-        e.checkable = item->IsCheckable();
-        e.checked   = item->IsCheckable() && item->IsChecked();
-        e.submenu   = item->IsSubMenu() && item->GetSubMenu() != nullptr;
-        walk.entries.push_back(e);
-        walk.items.push_back(item);
-        walk.depths.push_back(depth);
-        if (e.submenu)
-            walk_menu(*item->GetSubMenu(), int(walk.entries.size()) - 1, depth + 1, walk);
-    }
-}
-
-ContextMenuWalk walk_context_menu(wxMenu& menu)
-{
-    ContextMenuWalk walk;
-    walk_menu(menu, -1, 0, walk);
-    name_menu_entries(walk.entries, std::string());
-    return walk;
-}
 
 // The menu a right-click on the row shows: the row is selected as the right-click selects it, the menu is built as
 // for that popup (ObjectList::context_menu_for_selection) and its update handlers run, but it is never shown.
@@ -297,7 +264,7 @@ void register_object_tools(CommandCatalog& catalog)
         "object_list", L("List objects"),
         "The project's objects in the order of the object list: index (what object_select takes), name, instances, "
         "parts, printable, plate (the plate its first instance stands on, -1 for none), size_mm [x, y, z], selected, "
-        "and painting {supports, seam, multi_material, fuzzy_skin} booleans (any model part painted). `row` is the "
+        "and painting {supports, seam, multi_material, fuzzy_skin, inset, open_top} booleans (any model part painted). `row` is the "
         "object list row as drawn (null without one): `name_icons` beside the name (warning, cut, filament_overrides "
         "for the spool badge; another badge by its icon name), `icons` of the other columns (settings, printable / "
         "unprintable, support_painting, color_painting, sinking, auto_drop_off) and `icon_tooltip`, the text a hover "
@@ -374,22 +341,8 @@ void register_object_tools(CommandCatalog& catalog)
             const json target = object_menu_target(args, object, part);
             return ToolResult::ok(ctx.run_ui([object, part, target] {
                 const ContextMenuWalk walk = walk_context_menu(object_context_menu(object, part));
-                json                  list = json::array();
-                for (std::size_t i = 0; i < walk.entries.size(); ++i) {
-                    const MenuEntry& e    = walk.entries[i];
-                    json             line = {{"path", e.path},
-                                             {"label", e.label},
-                                             {"kind", e.submenu ? "menu" : "item"},
-                                             {"enabled", e.enabled},
-                                             {"depth", walk.depths[i]}};
-                    if (e.checkable)
-                        line["checked"] = e.checked;
-                    if (const std::string help = into_u8(walk.items[i]->GetHelp()); !help.empty())
-                        line["help"] = help;
-                    list.push_back(std::move(line));
-                }
                 json out       = target;
-                out["entries"] = std::move(list);
+                out["entries"] = menu_entries_json(walk);
                 return out;
             }));
         });
@@ -403,7 +356,7 @@ void register_object_tools(CommandCatalog& catalog)
         "opens one, else `idle`) and read the outcome back (object_list, settings_get, widget_list). Labels match "
         "without regard to case and a trailing \"...\"; a label repeated among its siblings is \"Label #2\" from its "
         "second time on. Refused with no_such_entry, disabled, or invalid_argument for a submenu (give one of its "
-        "entries); `menu` then lists what there is. A file dialog it opens is cancelled as any is in this test mode, "
+        "entries); `menu` then lists what there is. A file picker it opens waits for dialog_answer {path}, "
         "and a program it would start is refused.",
         object_schema({{"object", menu_target_props["object"]},
                        {"part", menu_target_props["part"]},
@@ -418,21 +371,10 @@ void register_object_tools(CommandCatalog& catalog)
             ModalTracker* modals = &ctx.runtime().modals();
             return ToolResult::ok(ctx.run_ui([object, part, path, target, modals] {
                 const ContextMenuWalk walk = walk_context_menu(object_context_menu(object, part));
-                std::string           err;
-                json                  details;
-                const MenuEntry*      entry = find_menu_entry(walk.entries, path, std::string(), err, details);
-                if (entry == nullptr) {
-                    // find_menu_entry says why: no such entry, a submenu, or a disabled entry.
-                    std::string code = "no_such_entry";
-                    for (const MenuEntry& e : walk.entries)
-                        if (err.find("\"" + e.path + "\"") != std::string::npos)
-                            code = e.submenu ? "invalid_argument" : "disabled";
-                    throw ToolFailure(err, {{"code", code}, {"menu", details}});
-                }
-                const std::string chosen = entry->path;
+                const std::string     chosen = pick_menu_entry(walk, path).path;
                 // As a person's pick: once the popup has closed, from the menu as it stands then.
                 wxGetApp().CallAfter([chosen, modals] {
-                    if (modals->top() != nullptr) // a dialog opened between the reply and this
+                    if (modals->any_open()) // a dialog or a menu opened between the reply and this
                         return;
                     ObjectList* list  = wxGetApp().obj_list();
                     MainFrame*  frame = wxGetApp().mainframe;
@@ -442,11 +384,7 @@ void register_object_tools(CommandCatalog& catalog)
                     if (again == nullptr)
                         return;
                     update_menu_ui(*again, *frame);
-                    const ContextMenuWalk now = walk_context_menu(*again);
-                    wxMenuItem*           item = nullptr;
-                    for (std::size_t i = 0; i < now.entries.size(); ++i)
-                        if (now.entries[i].path == chosen && !now.entries[i].submenu && now.entries[i].enabled)
-                            item = now.items[i];
+                    wxMenuItem* item = find_menu_item_by_path(*again, chosen);
                     if (item == nullptr)
                         return;
                     int checked = -1;

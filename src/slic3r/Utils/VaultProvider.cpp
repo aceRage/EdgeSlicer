@@ -13,6 +13,11 @@
 #include <set>
 #include <stdexcept>
 
+// Marks a text for translation without GUI/I18N.hpp (wx). The text stays English here; the PC app translates it where it shows it.
+#ifndef L
+#define L(s) s
+#endif
+
 namespace Slic3r {
 namespace Vaults {
 
@@ -338,9 +343,9 @@ public:
     {
         auto empty = [&s](const char* k) { auto it = s.find(k); return it == s.end() || it->second.empty(); };
         if (m_spec.auth == "basic" && (empty("user") || empty("password")))
-            return "Set the user name and password first.";
+            return L("Set the user name and password first.");
         if (m_spec.auth == "bearer" && empty("token"))
-            return "Set the token first.";
+            return L("Set the token first.");
         return std::string();
     }
 
@@ -349,7 +354,7 @@ public:
     {
         Listing out;
         if (m_origin.empty()) {
-            out.error = "The vault's address is not valid.";
+            out.error = L("The vault's address is not valid.");
             return out;
         }
         if (std::string m = missing(secrets); !m.empty()) {
@@ -493,7 +498,7 @@ public:
         Listing           out;
         const std::string sas = token(secrets);
         if (m_spec.auth == "sas" && sas.empty()) {
-            out.error = "Set the SAS link first.";
+            out.error = L("Set the SAS link first.");
             return out;
         }
         std::string marker;
@@ -521,7 +526,7 @@ public:
             std::string err;
             const Xml*  res = parse_xml(r.body, doc, err) ? doc.child("EnumerationResults") : nullptr;
             if (res == nullptr) {
-                out.error = "The answer is not an Azure blob listing.";
+                out.error = L("The answer is not an Azure blob listing.");
                 return out;
             }
             if (const Xml* blobs = res->child("Blobs"))
@@ -601,7 +606,7 @@ public:
     {
         auto empty = [&s](const char* k) { auto it = s.find(k); return it == s.end() || it->second.empty(); };
         if (m_spec.auth == "sigv4" && (empty("access_key_id") || empty("secret_access_key")))
-            return "Set the access key ID and secret access key first.";
+            return L("Set the access key ID and secret access key first.");
         return std::string();
     }
 
@@ -617,7 +622,7 @@ public:
     {
         Listing out;
         if (m_host.empty() || m_spec.bucket.empty()) {
-            out.error = "The vault's address or bucket is not valid.";
+            out.error = L("The vault's address or bucket is not valid.");
             return out;
         }
         if (std::string m = missing(secrets); !m.empty()) {
@@ -651,7 +656,7 @@ public:
             std::string err;
             const Xml*  res = parse_xml(r.body, doc, err) ? doc.child("ListBucketResult") : nullptr;
             if (res == nullptr) {
-                out.error = "The answer is not an S3 bucket listing.";
+                out.error = L("The answer is not an S3 bucket listing.");
                 return out;
             }
             for (const Xml* c : res->all("Contents")) {
@@ -849,7 +854,7 @@ std::vector<std::pair<std::string, std::string>> secret_slots(const Spec& s)
     switch (s.kind) {
     case Kind::WebDav:
         if (s.auth == "basic") {
-            out.emplace_back("user", "User name");
+            out.emplace_back("user", L("User name"));
             out.emplace_back("password", "Password");
         } else if (s.auth == "bearer")
             out.emplace_back("token", "Token");
@@ -860,8 +865,8 @@ std::vector<std::pair<std::string, std::string>> secret_slots(const Spec& s)
         break;
     case Kind::S3:
         if (s.auth == "sigv4") {
-            out.emplace_back("access_key_id", "Access key ID");
-            out.emplace_back("secret_access_key", "Secret access key");
+            out.emplace_back("access_key_id", L("Access key ID"));
+            out.emplace_back("secret_access_key", L("Secret access key"));
         }
         break;
     }
@@ -962,7 +967,7 @@ Response fetch(const HttpFn& http, Request req, int max_redirects)
             return r;
         if (hop >= max_redirects) {
             Response e;
-            e.error = "too many redirects";
+            e.error = L("too many redirects");
             return e;
         }
         std::string next = trim(loc->second);
@@ -978,7 +983,7 @@ Response fetch(const HttpFn& http, Request req, int max_redirects)
         // A redirect may carry a query (a signed link); only the rest of the address is checked.
         if (address_check(next.substr(0, next.find_first_of("?#")), nullptr) == Transport::Refused) {
             Response e;
-            e.error = "redirected to an address that is not allowed";
+            e.error = L("redirected to an address that is not allowed");
             return e;
         }
         if (origin_of(next) != origin) {
@@ -1007,7 +1012,7 @@ std::string http_error(const Response& r)
     case 401: return "The server refused the sign-in (HTTP 401" + detail + "). Check the credentials.";
     case 403: return "Access denied (HTTP 403" + detail + "). Check the credentials and what they are allowed to read.";
     case 404: return "Not found (HTTP 404" + detail + "). Check the address, container or bucket.";
-    case 405: return "The server does not offer WebDAV at this address (HTTP 405).";
+    case 405: return L("The server does not offer WebDAV at this address (HTTP 405).");
     default: return "The server answered HTTP " + std::to_string(r.status) + detail + ".";
     }
 }
@@ -1096,7 +1101,7 @@ SasCheck check_sas(const std::string& token, int64_t now)
         pos = amp + 1;
     }
     if (p["sig"].empty()) {
-        c.error = "This is not a SAS link: it has no signature (sig=).";
+        c.error = L("This is not a SAS link: it has no signature (sig=).");
         return c;
     }
     if (p.count("ss") || p.count("srt")) {
@@ -1106,7 +1111,7 @@ SasCheck check_sas(const std::string& token, int64_t now)
     }
     const std::string sr = p["sr"];
     if (sr == "b" || sr == "bs" || sr == "bv") {
-        c.error = "This SAS is for one file, not a container. Make a SAS for the container with Read and List.";
+        c.error = L("This SAS is for one file, not a container. Make a SAS for the container with Read and List.");
         return c;
     }
     const std::string sp = p["sp"];

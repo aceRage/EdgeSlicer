@@ -334,7 +334,14 @@ bool reserve_object_prime_tower(ArrangePolygon &ap, const ModelObject &object, c
     if (const ConfigOption *type = config.option("skirt_type"), *loops = config.option("skirt_loops");
         type != nullptr && loops != nullptr && type->getInt() == int(stPerObject) && loops->getInt() > 0)
         skirt = float_of("skirt_distance", 0.) + 0.5 * loops->getInt();
-    const coord_t gap = scale_(std::max(3., scrape + 2.) + brim + skirt + 1.);
+    // The supports or the raft where they reach farther than the brim.
+    const ConfigOption *support = value_of("enable_support"), *enforce = value_of("enforce_support_layers"), *raft = value_of("raft_layers"),
+                       *support_type = value_of("support_type");
+    const bool          tree    = support_type != nullptr && is_tree(SupportType(support_type->getInt()));
+    const double        reach   = object_support_reach((support != nullptr && support->getBool()) || (enforce != nullptr && enforce->getInt() > 0),
+                                                       raft != nullptr && raft->getInt() > 0, tree ? 0. : float_of("support_expansion", 0.),
+                                                       float_of("raft_expansion", 0.), float_of("raft_first_layer_expansion", 0.));
+    const coord_t gap = scale_(std::max(3., scrape + 2.) + std::max(brim, reach) + skirt + 1.);
 
     // Where the tower goes: where the user dragged it (the offset from the copy's centre), else the middle of the right or
     // the back side, whichever makes the smaller unit (the planner tries both, and slides along every side).

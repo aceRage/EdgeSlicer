@@ -481,7 +481,7 @@ void MixedFilamentDialog::build_ui()
         });
         auto* hex_sizer = new wxBoxSizer(wxHORIZONTAL);
 
-        auto* hex_label = new wxStaticText(hex_wrapper, wxID_ANY, "Hex:");
+        auto* hex_label = new wxStaticText(hex_wrapper, wxID_ANY, _L("Hex:"));
         hex_label->SetFont(Label::Body_12);
         hex_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#8F8F8F")));
         hex_label->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));

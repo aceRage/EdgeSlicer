@@ -429,6 +429,20 @@ int em_unit(wxWindow* win)
     return Slic3r::GUI::wxGetApp().em_unit();
 }
 
+// The same without the text size of Preferences: for pictures, which follow the display scaling alone.
+int display_em_unit(wxWindow* win)
+{
+    if (win)
+    {
+        wxTopLevelWindow *toplevel = Slic3r::GUI::find_toplevel_parent(win);
+        if (auto *dlg = dynamic_cast<Slic3r::GUI::DPIDialog*>(toplevel))
+            return dlg->display_em_unit();
+        if (auto *frame = dynamic_cast<Slic3r::GUI::DPIFrame*>(toplevel))
+            return frame->display_em_unit();
+    }
+    return Slic3r::GUI::wxGetApp().display_em_unit();
+}
+
 int mode_icon_px_size()
 {
 #ifdef __APPLE__
@@ -519,7 +533,7 @@ wxBitmap create_scaled_bitmap(  const std::string& bmp_name_in,
     Slic3r::GUI::wxGetApp().dark_mode();
 
     // Try loading an SVG first, then PNG if SVG was not found:
-    wxBitmap *bmp = cache.load_svg(bmp_name, width, height, grayscale, dark_mode, new_color, resize ? em_unit(win) * 0.1f : 0.f);
+    wxBitmap *bmp = cache.load_svg(bmp_name, width, height, grayscale, dark_mode, new_color, resize ? display_em_unit(win) * 0.1f : 0.f);
     if (bmp == nullptr) {
         bmp = cache.load_png(bmp_name, width, height, grayscale, resize ? wxWindow::FromDIP(10, win) * 0.1f : 0.f);
     }
@@ -549,7 +563,7 @@ wxBitmap create_scaled_bitmap2(const std::string& bmp_name_in, Slic3r::GUI::Bitm
     std::string bmp_name = bmp_name_in;
     boost::replace_last(bmp_name, ".png", "");
 
-    wxBitmap* bmp = cache.load_svg2(bmp_name, width, height, grayscale, false, array_new_color, resize ? em_unit(win) * 0.1f : 0.f);
+    wxBitmap* bmp = cache.load_svg2(bmp_name, width, height, grayscale, false, array_new_color, resize ? display_em_unit(win) * 0.1f : 0.f);
     if (bmp == nullptr) {
         // No SVG found - warn and fall back to a blank icon.
         return missing_bitmap_placeholder(bmp_name, width == 0 ? height : width, height);

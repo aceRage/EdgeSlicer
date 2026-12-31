@@ -57,6 +57,8 @@ static wxString get_default_name(wxString filament_name, CalibMode mode){
     case Slic3r::CalibMode::Calib_Temp_Retract_Grid:
         filament_name += " Temp Retract Calibrated";
         break;
+    case Slic3r::CalibMode::Calib_First_Layer:
+        break;
     default:
         break;
     }

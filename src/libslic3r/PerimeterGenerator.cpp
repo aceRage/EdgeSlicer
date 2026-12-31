@@ -1041,6 +1041,12 @@ double PerimeterGenerator::one_wall_min_width() const
                     scale_(config->min_width_top_surface.get_abs_value(unscale_(this->perimeter_flow.scaled_width()))));
 }
 
+bool PerimeterGenerator::has_open_top(const ExPolygon &slice) const
+{
+    return this->open_tops != nullptr &&
+           ! intersection_ex(ExPolygons{ slice }, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->open_tops, get_extents(slice).inflated(SCALED_EPSILON))).empty();
+}
+
 void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExPolygons &top_fills,
                                             ExPolygons &non_top_polygons, ExPolygons &fill_clip) const {
     // other perimeters
@@ -1061,8 +1067,9 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
     // get the Polygons upper the polygon this layer
     // Edge: keep the paint-depth same-region path next to interface_shells.
     const bool        use_same_region = object_config->interface_shells || (has_bounded_paint_depth && object_config->paint_depth_solid_interfaces);
-    const ExPolygons  upper_same_region = use_same_region ? to_expolygons(this->upper_slices_same_region->surfaces) : ExPolygons();
-    const ExPolygons &upper             = use_same_region ? upper_same_region : *this->upper_slices;
+    // Without a layer above (an open top on the last layer) nothing covers this one.
+    const ExPolygons  upper_same_region = use_same_region && this->upper_slices_same_region != nullptr ? to_expolygons(this->upper_slices_same_region->surfaces) : ExPolygons();
+    const ExPolygons &upper             = use_same_region || this->upper_slices == nullptr ? upper_same_region : *this->upper_slices;
 
     // get the real top surface
     ExPolygons bridge_checker;
@@ -1101,6 +1108,9 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
         if (has_narrow)
             top_polygons = uncovered_by(wide_upper);
     }
+    if (this->open_tops != nullptr && ! top_polygons.empty())
+        top_polygons = diff_ex(top_polygons, offset(ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->open_tops, last_box), float(min_width_top_surface)),
+                               ApplySafetyOffset::Yes);
 
     this->split_exposed_surfaces(orig_polygons, top_polygons, top_fills, &non_top_polygons, fill_clip);
 }
@@ -1844,7 +1854,8 @@ void PerimeterGenerator::process_classic()
         if (this->layer_id == object_config->raft_layers && only_one_wall_first_layer)
             loop_number = 0;
         // Set the topmost layer to be one wall
-        if (loop_number > 0 && only_one_wall_top && this->upper_slices == nullptr)
+        const bool open_top = only_one_wall_top && this->has_open_top(surface.expolygon);
+        if (loop_number > 0 && only_one_wall_top && this->upper_slices == nullptr && ! open_top)
             loop_number = 0;
 
         ExPolygons last        = union_ex(surface.expolygon.simplify_p(surface_simplify_resolution));
@@ -2030,7 +2041,7 @@ void PerimeterGenerator::process_classic()
 
                 //BBS: refer to superslicer
                 //store surface for top infill if only_one_wall_top
-                if (i == 0 && i!=loop_number && only_one_wall_top && !surface.is_bridge() && this->upper_slices != NULL) {
+                if (i == 0 && i!=loop_number && only_one_wall_top && !surface.is_bridge() && (this->upper_slices != NULL || open_top)) {
                     if (top_fill_replaces_inner_walls(*this->config)) {
                         // ORCA: take the top fill and the keep-out region but leave `last` as the real geometry,
                         // so the onion follows it and the walls over the top are reduced in one step below.
@@ -2370,6 +2381,9 @@ void PerimeterGenerator::process_classic()
         if (inset > 0) {
             if(this->layer_id == 0 || this->upper_slices == nullptr){
                 infill_peri_overlap = coord_t(scale_(this->config->top_bottom_infill_wall_overlap.get_abs_value(unscale<double>(inset + solid_infill_spacing / 2))));
+                // The rest of the last layer, next to an open top.
+                if (open_top && this->upper_slices == nullptr)
+                    top_infill_peri_overlap = infill_peri_overlap;
             }else{
                 infill_peri_overlap = coord_t(scale_(this->config->infill_wall_overlap.get_abs_value(unscale<double>(inset + solid_infill_spacing / 2))));
                 top_infill_peri_overlap = coord_t(scale_(this->config->top_bottom_infill_wall_overlap.get_abs_value(unscale<double>(inset + solid_infill_spacing / 2))));
@@ -3094,7 +3108,8 @@ void PerimeterGenerator::process_arachne()
 
         // Orca: set the topmost layer to be one wall according to the config
         const bool is_topmost_layer = (this->upper_slices == nullptr) ? true : false;
-        if (is_topmost_layer && loop_number > 0 && only_one_wall_top)
+        const bool open_top = only_one_wall_top && this->has_open_top(surface.expolygon);
+        if (is_topmost_layer && loop_number > 0 && only_one_wall_top && ! open_top)
             loop_number = 0;
         
         auto apply_precise_outer_wall = config->precise_outer_wall && config->wall_sequence == WallSequence::InnerOuter;
@@ -3134,7 +3149,7 @@ void PerimeterGenerator::process_arachne()
             return intersection_ex(bottom, contour);
         };
         // ORCA: islands without a bottom surface skip the second wall pass.
-        const bool one_wall_top    = only_one_wall_top && upper_slices != nullptr;
+        const bool one_wall_top    = only_one_wall_top && (upper_slices != nullptr || open_top);
         const bool one_wall_bottom = only_one_wall_bottom && loop_number > 0 && ! get_bottom_expolygons(last).empty();
 
         // Calculate how many inner loops remain when TopSurfaces is selected.
@@ -3169,12 +3184,16 @@ void PerimeterGenerator::process_arachne()
 
                 Polygons upper_slices_clipped;
                 if (object_config->interface_shells || (has_bounded_paint_depth && object_config->paint_depth_solid_interfaces)) {
-                    auto upper_slicer_same_region = to_expolygons(this->upper_slices_same_region->surfaces);
-                    upper_slices_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(upper_slicer_same_region, contour_bbox);
-                } else
+                    if (this->upper_slices_same_region != nullptr) {
+                        auto upper_slicer_same_region = to_expolygons(this->upper_slices_same_region->surfaces);
+                        upper_slices_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(upper_slicer_same_region, contour_bbox);
+                    }
+                } else if (upper_slices != nullptr)
                     upper_slices_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*upper_slices, contour_bbox);
 
                 ExPolygons top = diff_ex(contour, upper_slices_clipped);
+                if (open_top && !top.empty())
+                    top = diff_ex(top, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->open_tops, contour_bbox));
                 uncovered      = !top.empty();
                 if (top.empty())
                     return top;

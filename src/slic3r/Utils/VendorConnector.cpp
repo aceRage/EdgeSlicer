@@ -14,6 +14,11 @@
 
 #include <boost/log/trivial.hpp>
 
+// Marks a text for translation without GUI/I18N.hpp (wx). The text stays English here; the PC app translates it where it shows it.
+#ifndef L
+#define L(s) s
+#endif
+
 namespace Slic3r {
 namespace Vendors {
 
@@ -540,10 +545,10 @@ std::vector<std::pair<std::string, std::string>> secret_slots(const Spec& s)
 {
     std::vector<std::pair<std::string, std::string>> out;
     if (s.auth_type == "basic") {
-        out.emplace_back("auth_user", "User name");
-        out.emplace_back("auth", "Password");
+        out.emplace_back("auth_user", L("User name"));
+        out.emplace_back("auth", L("Password"));
     } else if (s.auth_type == "bearer")
-        out.emplace_back("auth", "API key or token");
+        out.emplace_back("auth", L("API key or token"));
     else if (s.auth_type == "header" || s.auth_type == "query")
         out.emplace_back("auth", s.auth_name);
     for (const Header& h : s.headers)
@@ -606,7 +611,7 @@ Response fetch(const Spec& spec, const Secrets& secrets, const HttpFn& http, con
         if (!redirect || location == resp.headers.end() || location->second.empty())
             return resp;
         if (hop >= max_redirects) {
-            error.error = "too many redirects";
+            error.error = L("too many redirects");
             return error;
         }
         current = join_url(current, location->second);
@@ -998,7 +1003,7 @@ SyncResult sync(const Spec& spec, const Secrets& secrets, const Cache& previous,
         }
         const std::string url = pager.url(since, spec.page_size);
         if (!is_allowed_url(url)) {
-            result.error = "The API address is not allowed.";
+            result.error = L("The API address is not allowed.");
             break;
         }
         const Response resp = fetch(spec, secrets, http, url, true);
@@ -1663,34 +1668,34 @@ ImportResult import_check(const std::string& raw)
     if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0)
         text.erase(0, 3);
     if (text.size() > IMPORT_MAX_BYTES) {
-        r.error = "That is too large to be a connector (the limit is 256 KB).";
+        r.error = L("That is too large to be a connector (the limit is 256 KB).");
         return r;
     }
     text = trim(text);
     if (text.empty()) {
-        r.error = "There is nothing to import.";
+        r.error = L("There is nothing to import.");
         return r;
     }
     json j;
     if (!parse_json_lenient(text, j)) {
-        r.error = "That is not valid JSON.";
+        r.error = L("That is not valid JSON.");
         return r;
     }
     if (!j.is_object()) {
-        r.error = "A connector is a JSON object.";
+        r.error = L("A connector is a JSON object.");
         return r;
     }
     if (j.contains("format") && !(j["format"].is_string() && j["format"].get<std::string>() == "edgeslicer-vendor-connector")) {
-        r.error = "That is not an EdgeSlicer connector.";
+        r.error = L("That is not an EdgeSlicer connector.");
         return r;
     }
     if (j.contains("version") && j["version"].is_number() && j["version"].get<double>() > 1) {
-        r.error = "That connector was made by a newer EdgeSlicer.";
+        r.error = L("That connector was made by a newer EdgeSlicer.");
         return r;
     }
     if (holds_credential(j)) {
         r.credentials = true;
-        r.error       = "It contains a credential (a key, token, password or secret value). Credentials are never imported.";
+        r.error       = L("It contains a credential (a key, token, password or secret value). Credentials are never imported.");
         return r;
     }
     j.erase("id"); // always a new connector
@@ -1719,7 +1724,7 @@ bool is_importable_link(const std::string& url, std::string* error)
         return false;
     };
     if (url.empty() || url.size() > 2048 || has_control(url) || url.find_first_of(" \\") != std::string::npos)
-        return fail("That is not a web address.");
+        return fail(L("That is not a web address."));
     const std::string l = lower(url);
     if (!starts_with(l, "https://"))
         return fail(starts_with(l, "http://") ? "Only https:// links are accepted." : "The link must start with https://.");
@@ -1727,24 +1732,24 @@ bool is_importable_link(const std::string& url, std::string* error)
     const size_t      e         = l.find_first_of("/?#", s);
     const std::string authority = l.substr(s, e == std::string::npos ? std::string::npos : e - s);
     if (authority.empty())
-        return fail("The link has no host name.");
+        return fail(L("The link has no host name."));
     if (authority.find('@') != std::string::npos)
-        return fail("Links with a user name or password are not accepted.");
+        return fail(L("Links with a user name or password are not accepted."));
     if (authority[0] == '[')
-        return fail("IP addresses are not accepted; use a host name.");
+        return fail(L("IP addresses are not accepted; use a host name."));
     std::string  host  = authority;
     const size_t colon = host.find(':');
     if (colon != std::string::npos) {
         if (host.substr(colon + 1) != "443")
-            return fail("Only the standard https port is accepted.");
+            return fail(L("Only the standard https port is accepted."));
         host.resize(colon);
     }
     while (!host.empty() && host.back() == '.')
         host.pop_back();
     if (host.empty() || host.size() > 253)
-        return fail("The link has no host name.");
+        return fail(L("The link has no host name."));
     if (!std::all_of(host.begin(), host.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '-' || c == '.'; }))
-        return fail("The host name has characters that are not allowed.");
+        return fail(L("The host name has characters that are not allowed."));
     std::vector<std::string> labels;
     for (size_t b = 0;;) {
         const size_t d = host.find('.', b);
@@ -1755,15 +1760,15 @@ bool is_importable_link(const std::string& url, std::string* error)
     }
     for (const std::string& lab : labels)
         if (lab.empty() || lab.size() > 63 || lab.front() == '-' || lab.back() == '-')
-            return fail("The host name is not valid.");
+            return fail(L("The host name is not valid."));
     const std::string& tld = labels.back();
     if (is_digits(tld) || starts_with(tld, "0x")) // 127.0.0.1, 2130706433, 0x7f.1, 0177.0.0.1
-        return fail("IP addresses are not accepted; use a host name.");
+        return fail(L("IP addresses are not accepted; use a host name."));
     if (labels.size() < 2)
-        return fail("Links to this computer or a local network are not accepted.");
+        return fail(L("Links to this computer or a local network are not accepted."));
     for (const char* local : {"localhost", "local", "internal", "lan", "home", "arpa", "corp", "intranet", "localdomain", "test", "invalid", "example"})
         if (tld == local)
-            return fail("Links to this computer or a local network are not accepted.");
+            return fail(L("Links to this computer or a local network are not accepted."));
     return true;
 }
 
@@ -1783,7 +1788,7 @@ bool fetch_connector_text(const HttpFn& http, const std::string& url, std::strin
         auto       location = resp.headers.find("location");
         if (redirect && location != resp.headers.end() && !location->second.empty()) {
             if (hop >= 3) {
-                error = "The link redirects too many times.";
+                error = L("The link redirects too many times.");
                 return false;
             }
             current = join_url(current, location->second);
@@ -1798,7 +1803,7 @@ bool fetch_connector_text(const HttpFn& http, const std::string& url, std::strin
             return false;
         }
         if (resp.body.size() > IMPORT_MAX_BYTES) {
-            error = "That is too large to be a connector (the limit is 256 KB).";
+            error = L("That is too large to be a connector (the limit is 256 KB).");
             return false;
         }
         text = std::move(resp.body);

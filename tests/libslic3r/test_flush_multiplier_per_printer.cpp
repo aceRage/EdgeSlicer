@@ -126,6 +126,17 @@ TEST_CASE("Flush multiplier: vendor profiles set it per printer", "[FlushMultipl
         REQUIRE(bundle.printers.select_preset_by_name("Anycubic Kobra S1 Max 0.4 nozzle", true));
         CHECK(bundle.printer_flush_multiplier(config) == Approx(1.0));
     }
+    SECTION("Creality: SPARKX i8 0.17, K3 1.3, as Creality Print")
+    {
+        // The four filaments meet just above the i8's nozzle, so it needs far less than the computed volume. At 1.0 a
+        // black -> white change purges 568 mm3; Creality Print purges about 97.
+        PresetBundle bundle;
+        bundle.load_vendor_configs_from_json(profiles, "Creality", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent, &library);
+        REQUIRE(bundle.printers.select_preset_by_name("Creality SPARKX i8 0.4 nozzle", true));
+        CHECK(bundle.printer_flush_multiplier(config) == Approx(0.17));
+        REQUIRE(bundle.printers.select_preset_by_name("Creality K3 0.4 nozzle", true));
+        CHECK(bundle.printer_flush_multiplier(config) == Approx(1.3));
+    }
 
     set_data_dir(saved_data_dir);
     boost::system::error_code ec;

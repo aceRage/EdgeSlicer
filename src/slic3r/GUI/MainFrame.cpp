@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "PrintSelectKeys.hpp"
 
@@ -126,6 +127,7 @@
 #include <slic3r/GUI/CreatePresetsDialog.hpp>
 #include "sentry_wrapper/SentryWrapper.hpp"
 #include "GenericDownloadDialog.hpp"
+#include "FirstLayerResultDialog.hpp"
 
 #define UPDATE_BUSER    true
 #define UPDATE_BUAUTO   false
@@ -3803,7 +3805,7 @@ void MainFrame::refresh_account_menu(wxMenu* menu)
     if (brand == 1) { // Bambu Lab
         if (app.is_user_login()) {
             std::string nm = app.get_bambu_user_name();
-            wxMenuItem* who = m_account_menu->Append(wxID_ANY, _L("Bambu Lab") + ": " + from_u8(nm.empty() ? "signed in" : nm));
+            wxMenuItem* who = m_account_menu->Append(wxID_ANY, _L("Bambu Lab") + ": " + (nm.empty() ? _L("signed in") : from_u8(nm)));
             who->Enable(false);
             append_menu_item(m_account_menu, wxID_ANY, _L("Log out of Bambu Account"), _L("Sign out of your Bambu Lab account"),
                 [](wxCommandEvent&) { wxGetApp().request_user_logout(); });
@@ -3820,7 +3822,7 @@ void MainFrame::refresh_account_menu(wxMenu* menu)
         auto* ui = app.sm_get_userinfo();
         if (ui && ui->is_user_login()) {
             std::string nm = ui->get_user_name();
-            wxMenuItem* who = m_account_menu->Append(wxID_ANY, _L("Snapmaker") + ": " + from_u8(nm.empty() ? "signed in" : nm));
+            wxMenuItem* who = m_account_menu->Append(wxID_ANY, _L("Snapmaker") + ": " + (nm.empty() ? _L("signed in") : from_u8(nm)));
             who->Enable(false);
             append_menu_item(m_account_menu, wxID_ANY, _L("Log out of Snapmaker Account"), _L("Sign out of your Snapmaker account"),
                 [](wxCommandEvent&) { wxGetApp().sm_request_user_logout(); });
@@ -3893,6 +3895,17 @@ void MainFrame::open_mobile_hub()
             }
         });
     }).detach();
+}
+
+void MainFrame::append_first_layer_calib_menu(wxMenu* calib_menu)
+{
+    auto* menu = new wxMenu();
+    append_menu_item(menu, wxID_ANY, _L("Start test") + dots, _L("Print squares with different Z offsets and flows on one plate"),
+        [this](wxCommandEvent&) { FirstLayer_Calibration_Dlg(this).ShowModal(); }, "", nullptr,
+        [this]() { return m_plater->is_view3D_shown(); }, this);
+    append_menu_item(menu, wxID_ANY, _L("Save result") + dots, _L("Save the Z offset and flow of the best square"),
+        [this](wxCommandEvent&) { FirstLayerResultDialog::show(this); }, "", nullptr, []() { return true; }, this);
+    calib_menu->AppendSubMenu(menu, _L("First layer"));
 }
 
 void MainFrame::init_menubar_as_editor()
@@ -4077,10 +4090,10 @@ void MainFrame::init_menubar_as_editor()
 
 #ifndef __APPLE__
         // Orca #16722: Ctrl+Q quits on Windows and Linux (macOS has the system Cmd+Q).
-        append_menu_item(fileMenu, wxID_EXIT, _L("Quit") + sep + ctrl_t + "Q", wxString::Format(_L("Quit")),
+        append_menu_item(fileMenu, wxID_EXIT, _L("Quit") + sep + ctrl_t + "Q", _L("Quit"),
             [this](wxCommandEvent&) { request_quit(false); }, "menu_exit", nullptr);
 #else
-        append_menu_item(fileMenu, wxID_EXIT, _L("Quit"), wxString::Format(_L("Quit")),
+        append_menu_item(fileMenu, wxID_EXIT, _L("Quit"), _L("Quit"),
             [this](wxCommandEvent&) { request_quit(false); }, "", nullptr);
 #endif
     }
@@ -4630,6 +4643,8 @@ void MainFrame::init_menubar_as_editor()
         }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
+    append_first_layer_calib_menu(m_topbar->GetCalibMenu());
+
     // help
     append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Tutorial"), _L("Calibration help"),
         [this](wxCommandEvent&) {
@@ -4772,6 +4787,9 @@ void MainFrame::init_menubar_as_editor()
             dlg->Destroy();
         }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
+
+    append_first_layer_calib_menu(calib_menu);
+
     // help
     append_menu_item(calib_menu, wxID_ANY, _L("Tutorial"), _L("Calibration help"),
         [this](wxCommandEvent&) { Slic3r::GUI::launch_default_browser("https://github.com/SoftFever/OrcaSlicer/wiki/Calibration", wxBROWSER_NEW_WINDOW); }, "", nullptr,
@@ -5091,13 +5109,14 @@ void MainFrame::load_config_file()
     //BBS do not load config file
  //   if (!wxGetApp().check_and_save_current_preset_changes(_L("Loading profile file"), "", false))
  //       return;
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Presets, "presets");
     wxFileDialog dlg(this, _L("Select profile to load:"),
         from_u8(!m_last_config.IsEmpty() ? get_dir_name(m_last_config) : wxGetApp().app_config->get_last_dir()),
         "config.json", "Config files (*.json;*.zip;*.orca_printer;*.orca_filament)|*.json;*.zip;*.orca_printer;*.orca_filament", wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
      wxArrayString files;
     if (dlg.ShowModal() != wxID_OK)
         return;
-    dlg.GetPaths(files);
+    AgentPicker::picked_paths(dlg, files);
     std::vector<std::string> cfiles;
     for (auto file : files) {
         cfiles.push_back(into_u8(file));
@@ -5144,6 +5163,7 @@ void MainFrame::load_config_file()
 // Ultra: import the config block embedded in a sliced G-code file (PrusaSlicer-style).
 void MainFrame::import_config_from_gcode()
 {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Program, "settings read from a G-code file, which may name programs to run");
     wxFileDialog dlg(this, _L("Select a sliced G-code file to import settings from:"),
         from_u8(wxGetApp().app_config->get_last_dir()), "",
         "G-code files (*.gcode;*.g;*.ngc)|*.gcode;*.g;*.ngc", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
@@ -6193,7 +6213,7 @@ SettingsDialog::SettingsDialog(MainFrame* mainframe)
     // ys_FIXME! temporary workaround for correct font scaling
     // Because of from wxWidgets 3.1.3 auto rescaling is implemented for the Fonts,
     // From the very beginning set dialog font to the wxSYS_DEFAULT_GUI_FONT
-    this->SetFont(wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT));
+    this->SetFont(::Label::ScaledFont(wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT)));
 #else
     this->SetFont(wxGetApp().normal_font());
     this->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
