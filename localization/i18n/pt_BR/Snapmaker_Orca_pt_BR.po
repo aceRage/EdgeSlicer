@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:50-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -6742,6 +6742,13 @@ msgstr "EdgeSlicer - Falha ao mudar o idioma"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Não foi possível salvar o layout da visualização personalizada de "
+"configurações. Ele é mantido até você fechar o EdgeSlicer."
 
 msgid "Change Region"
 msgstr "Alterar Região"
@@ -16097,6 +16104,25 @@ msgstr ""
 "Não é mostrada no Bambu Studio. Aparece porque difere da predefinição do "
 "sistema, o objeto a substitui ou você a abriu pela pesquisa."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Você ocultou esta configuração. Ela é exibida porque seu valor é diferente "
+"da predefinição do sistema ou porque o objeto o substitui."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Você ocultou esta configuração. Ela é exibida porque seu valor ainda não foi "
+"salvo."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Você ocultou esta configuração. Ela é exibida porque você a abriu."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Oculta"
+
 msgid "Not in Bambu Studio"
 msgstr "Não existe no Bambu Studio"
 
@@ -16169,6 +16195,10 @@ msgstr "Configurações de material"
 msgid "Basic"
 msgstr "Básico"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Personalizada"
+
 msgid "The most used settings."
 msgstr "As configurações mais usadas."
 
@@ -16181,6 +16211,14 @@ msgid ""
 msgstr ""
 "As configurações que o Bambu Studio mostra, no layout do EdgeSlicer. As "
 "configurações que você alterou continuam visíveis."
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"Sua própria escolha: clique com o botão direito em uma configuração, um "
+"título de seção ou uma página para ocultar. As configurações que você "
+"alterou continuam visíveis."
 
 msgid "Settings view"
 msgstr "Visualização de configurações"
@@ -22834,21 +22872,41 @@ msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 "Clique para descartar a modificação atual e redefinir para o valor salvo."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Configurações ocultas pela visualização Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Configurações ocultas pela visualização de configurações"
 
 msgid "Show all"
 msgstr "Mostrar todas"
 
-msgid "Switch the settings view to Advanced: every setting."
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
 msgstr ""
-"Mudar a visualização de configurações para Avançado: todas as configurações."
+"Você ocultou todas as páginas, por isso todas são exibidas. Clique com o "
+"botão direito na aba de uma página para mudar isso."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d configuração oculta nesta página"
+msgstr[1] "%d configurações ocultas nesta página"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Mais %d configuração do EdgeSlicer nesta página"
 msgstr[1] "Mais %d configurações do EdgeSlicer nesta página"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Mostrá-las até você mudar a visualização de configurações. Clique com o "
+"botão direito em uma para voltar a mostrá-la definitivamente."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr ""
+"Mudar a visualização de configurações para Avançado: todas as configurações."
 
 msgid "Process Settings"
 msgstr "Configurações do Processo"
@@ -62381,6 +62439,40 @@ msgstr "Links para este computador ou uma rede local não são aceitos."
 msgid "The link redirects too many times."
 msgstr "O link redireciona vezes demais."
 
+msgid "Hide the extruder pages"
+msgstr "Ocultar as páginas de extrusora"
+
+msgid "Show the extruder pages"
+msgstr "Mostrar as páginas de extrusora"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Ocultar a página \"%s\""
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Mostrar a página \"%s\""
+
+msgid "Hide this section"
+msgstr "Ocultar esta seção"
+
+msgid "Show this section"
+msgstr "Mostrar esta seção"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Ocultar a seção \"%s\""
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Mostrar a seção \"%s\""
+
+msgid "Show this setting again"
+msgstr "Mostrar esta configuração novamente"
+
+msgid "Hide this setting"
+msgstr "Ocultar esta configuração"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62766,6 +62858,9 @@ msgstr ""
 "Você sabia que, ao imprimir materiais propensos a empenar, como ABS, "
 "aumentar adequadamente a temperatura da mesa aquecida pode reduzir a "
 "probabilidade de empenamento."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Configurações ocultas pela visualização Bambu"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

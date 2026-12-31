@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:50-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -6630,6 +6630,13 @@ msgstr "EdgeSlicer – přepnutí jazyka se nezdařilo"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Rozvržení vlastního zobrazení nastavení se nepodařilo uložit. Zůstane "
+"zachováno, dokud EdgeSlicer nezavřete."
 
 msgid "Change Region"
 msgstr "Změnit region"
@@ -15873,6 +15880,25 @@ msgstr ""
 "V Bambu Studio se nezobrazuje. Zde se zobrazuje, protože se liší od "
 "systémové předvolby, objekt ho přepisuje nebo jste ho otevřeli z vyhledávání."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Toto nastavení jste skryli. Zobrazuje se, protože se jeho hodnota liší od "
+"systémové předvolby nebo ji objekt přepisuje."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Toto nastavení jste skryli. Zobrazuje se, protože jeho hodnota ještě není "
+"uložena."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Toto nastavení jste skryli. Zobrazuje se, protože jste ho otevřeli."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Skryté"
+
 msgid "Not in Bambu Studio"
 msgstr "Není v Bambu Studio"
 
@@ -15946,6 +15972,10 @@ msgstr "Nastavení materiálu"
 msgid "Basic"
 msgstr "Základní"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Vlastní"
+
 msgid "The most used settings."
 msgstr "Nejpoužívanější nastavení."
 
@@ -15958,6 +15988,13 @@ msgid ""
 msgstr ""
 "Nastavení, která zobrazuje Bambu Studio, v rozvržení aplikace EdgeSlicer. "
 "Nastavení, která jste změnili, zůstávají viditelná."
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce "
+"nebo stránku je skryjete. Nastavení, která jste změnili, zůstávají viditelná."
 
 msgid "Settings view"
 msgstr "Zobrazení nastavení"
@@ -22485,14 +22522,25 @@ msgstr ""
 msgid "Click to drop current modify and reset to saved value."
 msgstr "Kliknutím zrušíte aktuální úpravu a obnovíte uloženou hodnotu."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Nastavení skrytá zobrazením Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Nastavení skrytá zobrazením nastavení"
 
 msgid "Show all"
 msgstr "Zobrazit vše"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Přepne zobrazení nastavení na Pokročilé: všechna nastavení."
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
+msgstr ""
+"Skryli jste tu všechny stránky, proto se zobrazují všechny. Změníte to "
+"kliknutím pravým tlačítkem na kartu stránky."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d skryté nastavení na této stránce"
+msgstr[1] "%d skrytá nastavení na této stránce"
+msgstr[2] "%d skrytých nastavení na této stránce"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -22500,6 +22548,16 @@ msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Ještě %d nastavení aplikace EdgeSlicer na této stránce"
 msgstr[1] "Ještě %d nastavení aplikace EdgeSlicer na této stránce"
 msgstr[2] "Ještě %d nastavení aplikace EdgeSlicer na této stránce"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Zobrazit je, dokud nezměníte zobrazení nastavení. Kliknutím pravým tlačítkem "
+"na nastavení ho zobrazíte natrvalo."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Přepne zobrazení nastavení na Pokročilé: všechna nastavení."
 
 msgid "Process Settings"
 msgstr "Nastavení procesu"
@@ -60918,6 +60976,40 @@ msgstr "Odkazy na tento počítač nebo místní síť se nepřijímají."
 msgid "The link redirects too many times."
 msgstr "Odkaz přesměrovává příliš mnohokrát."
 
+msgid "Hide the extruder pages"
+msgstr "Skrýt stránky extruderů"
+
+msgid "Show the extruder pages"
+msgstr "Zobrazit stránky extruderů"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Skrýt stránku „%s“"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Zobrazit stránku „%s“"
+
+msgid "Hide this section"
+msgstr "Skrýt tuto sekci"
+
+msgid "Show this section"
+msgstr "Zobrazit tuto sekci"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Skrýt sekci „%s“"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Zobrazit sekci „%s“"
+
+msgid "Show this setting again"
+msgstr "Znovu zobrazit toto nastavení"
+
+msgid "Hide this setting"
+msgstr "Skrýt toto nastavení"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61302,6 +61394,9 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Nastavení skrytá zobrazením Bambu"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

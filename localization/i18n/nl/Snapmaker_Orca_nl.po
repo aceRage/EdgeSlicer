@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:50-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6793,6 +6793,13 @@ msgstr "EdgeSlicer - Overschakelen van taal mislukt"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"De indeling van de aangepaste instellingenweergave kon niet worden "
+"opgeslagen. Ze blijft behouden tot u EdgeSlicer sluit."
 
 msgid "Change Region"
 msgstr "Regio wijzigen"
@@ -16202,6 +16209,26 @@ msgstr ""
 "systeemvoorinstelling, het object het overschrijft of u het via zoeken hebt "
 "geopend."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde afwijkt "
+"van het systeemprofiel of omdat het object ze overschrijft."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde nog niet "
+"is opgeslagen."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat u ze hebt geopend."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Verborgen"
+
 msgid "Not in Bambu Studio"
 msgstr "Niet in Bambu Studio"
 
@@ -16276,6 +16303,10 @@ msgstr "Materiaalinstellingen"
 msgid "Basic"
 msgstr "Basis"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Aangepast"
+
 msgid "The most used settings."
 msgstr "De meestgebruikte instellingen."
 
@@ -16288,6 +16319,14 @@ msgid ""
 msgstr ""
 "De instellingen die Bambu Studio toont, in de indeling van EdgeSlicer. "
 "Instellingen die u hebt gewijzigd, blijven zichtbaar."
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"Uw eigen keuze: klik met de rechtermuisknop op een instelling, een "
+"sectietitel of een pagina om die te verbergen. Instellingen die u hebt "
+"gewijzigd, blijven zichtbaar."
 
 msgid "Settings view"
 msgstr "Instellingenweergave"
@@ -22996,20 +23035,40 @@ msgstr ""
 "Klik om de huidige aanpassingen te verwerpen en terug te gaan naar de "
 "standaard instelling."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Instellingen die door de Bambu-weergave zijn verborgen"
+msgid "Settings hidden by the settings view"
+msgstr "Instellingen verborgen door de instellingenweergave"
 
 msgid "Show all"
 msgstr "Alles tonen"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "De instellingenweergave op Geavanceerd zetten: elke instelling."
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
+msgstr ""
+"U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond. Klik "
+"met de rechtermuisknop op het tabblad van een pagina om dat te wijzigen."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d verborgen instelling op deze pagina"
+msgstr[1] "%d verborgen instellingen op deze pagina"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Nog %d EdgeSlicer-instelling op deze pagina"
 msgstr[1] "Nog %d EdgeSlicer-instellingen op deze pagina"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Toon ze tot u de instellingenweergave wijzigt. Klik met de rechtermuisknop "
+"op een instelling om die blijvend weer te tonen."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "De instellingenweergave op Geavanceerd zetten: elke instelling."
 
 msgid "Process Settings"
 msgstr "Procesinstellingen"
@@ -62677,6 +62736,40 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "De link leidt te vaak om."
 
+msgid "Hide the extruder pages"
+msgstr "De extruderpagina's verbergen"
+
+msgid "Show the extruder pages"
+msgstr "De extruderpagina's tonen"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Pagina \"%s\" verbergen"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Pagina \"%s\" tonen"
+
+msgid "Hide this section"
+msgstr "Deze sectie verbergen"
+
+msgid "Show this section"
+msgstr "Deze sectie tonen"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Sectie \"%s\" verbergen"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Sectie \"%s\" tonen"
+
+msgid "Show this setting again"
+msgstr "Deze instelling weer tonen"
+
+msgid "Hide this setting"
+msgstr "Deze instelling verbergen"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63061,6 +63154,9 @@ msgstr ""
 "Wist u dat bij het printen van materialen die gevoelig zijn voor "
 "kromtrekken, zoals ABS, een passende verhoging van de printbedtemperatuur de "
 "kans op kromtrekken kan verkleinen?"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Instellingen die door de Bambu-weergave zijn verborgen"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "
