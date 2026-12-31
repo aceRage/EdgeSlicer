@@ -12,6 +12,8 @@
 //    filament_map_mode are that plate's own (mcp gaps 13; agent test mode only).
 //  - curr_bed_type, the plate type (mcp gaps 19): the project's through the sidebar's Bed type list, a plate's own as
 //    its Plate Settings dialog sets it (agent test mode only). It goes in a call of its own.
+//  - filament_colour, a filament slot's own colour (agent test mode only): what the slot's colour swatch in the sidebar
+//    does once its dialog is closed with OK. It goes in a call of its own.
 //
 // The rules that need no window (page names, the plate keys) are in McpReach.hpp.
 
@@ -20,6 +22,8 @@
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/FilamentColorUtils.hpp"
+#include "slic3r/GUI/FilamentColourPicker.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
@@ -29,11 +33,14 @@
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/Tab.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/FilamentColorLibrary.hpp"
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PlateBedTypes.hpp"
@@ -44,6 +51,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -239,7 +247,53 @@ std::vector<std::string> default_project_keys()
     for (const std::string& key : project_config_keys())
         keys.push_back(key);
     keys.push_back("curr_bed_type");
+    keys.push_back("filament_colour");
     return keys;
+}
+
+// A filament slot's colours as project_get_settings and project_set_settings report them.
+json filament_colour_json(const DynamicPrintConfig& project, std::size_t slot)
+{
+    const auto*         swatches = project.option<ConfigOptionStrings>("filament_colour");
+    const std::string   swatch   = swatches != nullptr && slot < swatches->values.size() ? swatches->values[slot] : std::string();
+    const FilamentColor colour   = FilamentColorUtils::GetFilamentColorFromConfig(&project, slot, swatch); // no list of its own: the one colour
+    const std::string   split    = FilamentColorUtils::GetColourMakeUp(&project, slot).split;
+    return {{"slot", slot}, {"colour", swatch}, {"colours", colour.colors}, {"gradient", colour.IsGradient()}, {"split", split.empty() ? json(nullptr) : json(split)}};
+}
+
+// project_set_settings with filament_colour: the slot's swatch (PlaterPresetComboBox::ChangeExtruderColor), from its dialog's OK on.
+json set_filament_colour(const FilamentColourRequest& wanted)
+{
+    Plater& plater = ui_plater();
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: wait for it (app_wait) first");
+    const std::vector<PlaterPresetComboBox*>& lists = plater.sidebar().combos_filament();
+    if (wanted.slot >= int(lists.size()) || lists[std::size_t(wanted.slot)] == nullptr)
+        throw ToolFailure("No filament slot " + std::to_string(wanted.slot) + ": the project has " + std::to_string(lists.size()) + ", counted from 0",
+                          {{"code", "no_such_slot"}, {"slots", lists.size()}});
+    PlaterPresetComboBox& list = *lists[std::size_t(wanted.slot)];
+    if (list.clr_picker == nullptr || !list.clr_picker->IsEnabled())
+        fail("disabled", "That slot's colour swatch is disabled");
+
+    const std::size_t   slot   = std::size_t(wanted.slot);
+    const FilamentColor colour = FilamentColor::FromColors(wanted.colours, wanted.gradient ? FilamentColorMode::Gradient : FilamentColorMode::Segment);
+    const json          before = filament_colour_json(project_bundle().project_config, slot);
+    // As the dialog leaves it for newly picked colours: equal parts; the slot's rotation, twist and glow stay.
+    FilamentColorUtils::ColourMakeUp make_up = FilamentColorUtils::GetColourMakeUp(&project_bundle().project_config, slot);
+    make_up.split.clear();
+    const json requested{{"slot", slot}, {"colour", colour.PrimaryColor()}, {"colours", colour.colors}, {"gradient", colour.IsGradient()}, {"split", nullptr}};
+    const bool changes = before != requested;
+    if (changes) {
+        RememberFilamentColours(colour.colors); // the dialog's recent colours
+        list.ApplyFilamentColor(colour, &make_up);
+    }
+    const DynamicPrintConfig& now = project_bundle().project_config;
+    return {{"requested", {{"filament_colour", requested}}},
+            {"values", {{"filament_colour", now.option("filament_colour") != nullptr ? json(now.opt_serialize("filament_colour")) : json(nullptr)}}},
+            {"before", before},
+            {"now", filament_colour_json(now, slot)},
+            {"changed", changes},
+            {"recalculates_flush_volumes", changes && wxGetApp().app_config->get("auto_calculate") == "true"}};
 }
 
 // The plate types the sidebar's Bed type list offers, by its rows; none when the printer has one type (the list is grey).
@@ -492,6 +546,8 @@ void register_reach_tools(CommandCatalog& catalog)
         "- curr_bed_type: the plate type (\"Textured PEI Plate\") the sidebar's Bed type shows. `bed_type` has it as `project`, "
         "`plate_own` (the type `plate` has of its own; null: it follows the project), `plate_uses`, and the types to choose from for each "
         "(`project_choices`, `plate_choices`; empty when the printer has one type).\n"
+        "- filament_colour: the colour each filament slot's swatch shows (of several, the first). `filament_colours` has every slot's "
+        "`slot` (from 0), `colour`, `colours`, `gradient` and `split` (the parts' percentages, null for equal ones).\n"
         "`plate_filament_map`: the filament_map and filament_map_mode of `plate` itself; Manual with a map wins over the "
         "project's, Auto For Flush (map null) means it has none of its own.\n"
         "`keys` limits them; without it every key above is returned. A key that is not one of these goes to `unknown`.",
@@ -500,7 +556,7 @@ void register_reach_tools(CommandCatalog& catalog)
                         {{"type", "array"},
                          {"items", {{"type", "string"}}},
                          {"maxItems", 30},
-                         {"description", "Project keys to read; default the tower and flush/filament-map keys."}}}}),
+                         {"description", "Project keys to read; default every key above."}}}}),
         [](const json& args, ToolContext& ctx) {
             std::vector<std::string> keys;
             if (args.is_object() && args.contains("keys"))
@@ -512,7 +568,7 @@ void register_reach_tools(CommandCatalog& catalog)
                 Plater&                   plater  = ui_plater();
                 const int                 plate   = plate_or_current(args, plater.get_partplate_list());
                 const DynamicPrintConfig& project = project_bundle().project_config;
-                json                      values = json::object(), per_plate = json::object(), unknown = json::array(), bed_type;
+                json                      values = json::object(), per_plate = json::object(), unknown = json::array(), bed_type, colours;
                 for (const std::string& key : keys) {
                     if (is_plate_position_key(key)) {
                         values[key]    = tower_at(project, key, plate);
@@ -525,6 +581,11 @@ void register_reach_tools(CommandCatalog& catalog)
                     } else if (is_bed_type_key(key)) {
                         values[key] = bed_type_key_name(project_bed_type());
                         bed_type    = bed_type_json(plater, plate);
+                    } else if (is_filament_colour_key(key)) {
+                        values[key] = project.option(key) != nullptr ? json(project.opt_serialize(key)) : json(nullptr);
+                        colours     = json::array();
+                        for (std::size_t slot = 0; slot < plater.sidebar().combos_filament().size(); ++slot)
+                            colours.push_back(filament_colour_json(project, slot));
                     } else {
                         unknown.push_back(key);
                     }
@@ -534,6 +595,8 @@ void register_reach_tools(CommandCatalog& catalog)
                     out["plate_filament_map"] = plate_map_json(*plater.get_partplate_list().get_plate(plate));
                 if (!bed_type.is_null())
                     out["bed_type"] = std::move(bed_type);
+                if (!colours.is_null())
+                    out["filament_colours"] = std::move(colours);
                 if (!per_plate.empty())
                     out["per_plate"] = std::move(per_plate);
                 if (!unknown.empty())
@@ -565,6 +628,12 @@ void register_reach_tools(CommandCatalog& catalog)
         "Without `plate` it is picked in the sidebar's Bed type list, as a person does: the project's, "
         "and no undo step, as in the app. With `plate` that plate is selected and gets a type of its own, as its Plate Settings does (one "
         "undo step); null or \"Default Plate\" makes it follow the project again. Refused with one_bed_type on a printer without a choice.\n"
+        "- filament_colour, alone in its call and in agent test mode only: the colour of one filament slot, as its colour swatch in the "
+        "sidebar sets it: {slot, colours, gradient}. `slot` counts from 0; `colours` is one \"#RRGGBB\" or up to 4, side by side in equal "
+        "parts; with `gradient` true 2 to 5 that follow each other along the filament. No undo step, as in the app. "
+        "`recalculates_flush_volumes` true: the app's automatic calculation is on and writes new flush volumes right after the "
+        "reply (project_get_settings reads them). Refused with no_such_slot. A colour of a filament's own list, unequal parts, rotation and glow are "
+        "set in the dialog the swatch opens (widget_click).\n"
         "All values are checked before any is applied: a refusal, or values that are there already (`changed` false), "
         "takes no undo step. Refused: "
         "unknown_key (another key; presets' settings change with settings_set), invalid_value, locked (a locked plate "
@@ -574,7 +643,7 @@ void register_reach_tools(CommandCatalog& catalog)
                         {{"type", "object"},
                          {"minProperties", 1},
                          {"maxProperties", 20},
-                         {"description", "wipe_tower_x/y (mm or {index,value}) and/or flush/filament-map project keys; or curr_bed_type alone."}}}},
+                         {"description", "wipe_tower_x/y (mm or {index,value}) and/or flush/filament-map project keys; or curr_bed_type alone; or filament_colour alone."}}}},
                       {"values"}),
         [](const json& args, ToolContext& ctx) {
             const json values = args.at("values");
@@ -590,6 +659,18 @@ void register_reach_tools(CommandCatalog& catalog)
                     fail("not_test_mode", "A plate's own plate type is set in agent test mode only");
                 const std::optional<std::string> wanted = type.is_string() ? std::optional<std::string>(type.get<std::string>()) : std::nullopt;
                 return ToolResult::ok(ctx.run_ui([args, wanted] { return set_bed_type(args, wanted); }));
+            }
+            if (values.contains("filament_colour")) {
+                if (values.size() != 1)
+                    fail("invalid_argument", "filament_colour goes in a call of its own");
+                if (args.contains("plate"))
+                    fail("invalid_argument", "A filament slot has one colour on every plate: leave plate out");
+                const FilamentColourRequest wanted = parse_filament_colour(values["filament_colour"]);
+                if (!wanted.why.empty())
+                    throw ToolFailure(wanted.why, {{"code", "invalid_value"}, {"key", "filament_colour"}});
+                if (!AgentTestMode::enabled())
+                    fail("not_test_mode", "A filament slot's colour is set in agent test mode only");
+                return ToolResult::ok(ctx.run_ui([wanted] { return set_filament_colour(wanted); }));
             }
             std::vector<std::pair<std::string, double>>              tower_wanted;
             std::vector<std::pair<std::string, std::string>>         config_wanted;
@@ -615,7 +696,7 @@ void register_reach_tools(CommandCatalog& catalog)
                     config_wanted.emplace_back(it.key(), project_setting_text(it.key(), it.value()));
                 } else {
                     throw ToolFailure(it.key() + " is not a project setting this command changes (wipe_tower_x/y, "
-                                                 "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type); presets' "
+                                                 "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type, filament_colour); presets' "
                                                  "settings change with settings_set",
                                       {{"code", "unknown_key"}, {"key", it.key()}});
                 }
