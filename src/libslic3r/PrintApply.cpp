@@ -189,6 +189,16 @@ static std::vector<PrintObjectTrafoAndInstances> print_objects_from_model_object
             // Reset the XY axes of the transformation.
             trafo.trafo.data()[12] = 0;
             trafo.trafo.data()[13] = 0;
+            // Edge: the compensation scales about the instance's origin, which moves a part whose mesh isn't centred on
+            // it. Scale about the part's centre in XY instead; Z keeps scaling from the bed.
+            const Vec2d grow = Vec2d::Ones() - shrinkage_compensation.head<2>();
+            if (! grow.isZero(EPSILON)) {
+                const Vec2d center = (model_instance_transformation.get_matrix_no_offset() * model_object.raw_mesh_bounding_box().center()).head<2>();
+                if (! center.isZero(EPSILON)) {
+                    trafo.trafo.data()[12] = grow.x() * center.x();
+                    trafo.trafo.data()[13] = grow.y() * center.y();
+                }
+            }
             // Search or insert a trafo.
             auto it = trafos.emplace(trafo).first;
             const_cast<PrintObjectTrafoAndInstances&>(*it).instances.emplace_back(PrintInstance{ nullptr, model_instance, shift });

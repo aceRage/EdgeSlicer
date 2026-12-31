@@ -2185,6 +2185,50 @@ TEST_CASE("Filament shrinkage compensation scales the sliced object", "[Print][R
     }
 }
 
+TEST_CASE("Filament shrinkage compensation keeps a part whose mesh is off its origin in place", "[Print][Regression]")
+{
+    const double off    = GENERATE(0., 40.); // where the mesh's centre lies in the object, in X
+    const double turned = GENERATE(0., 90.);
+    CAPTURE(off, turned);
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "off.stl";
+    TriangleMesh cube = make_cube(20., 20., 10.);
+    cube.translate(float(off - 10.), -10.f, 0.f);
+    // Without centring the mesh, as a project file can hold it.
+    object->add_volume(cube, false);
+    for (int i = 0; i < 2; ++i) {
+        ModelInstance *copy = object->add_instance();
+        copy->set_rotation(Vec3d(0., 0., i == 0 ? 0. : Geometry::deg2rad(turned)));
+        copy->set_offset(Vec3d(60. + 70. * i, 60., 0.));
+    }
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "filament_shrink", "80%" },
+        { "xy_contour_compensation", 0. },
+        { "layer_change_gcode", "G92 E0\n" },
+    });
+    Print print;
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+
+    int copies = 0;
+    for (const PrintObject *printed : print.objects()) {
+        const BoundingBox layer = get_extents(printed->get_layer(int(printed->layer_count() / 2))->lslices);
+        CHECK(unscale<double>(layer.size().x()) == Approx(25.).margin(0.01));
+        for (const PrintInstance &instance : printed->instances()) {
+            const Vec2d printed_at = unscale(Point(layer.center() + instance.shift));
+            const Vec3d placed_at  = object->instance_bounding_box(*object->instances[instance.model_instance->get_offset().x() < 100. ? 0 : 1]).center();
+            CHECK(printed_at.x() == Approx(placed_at.x()).margin(0.01));
+            CHECK(printed_at.y() == Approx(placed_at.y()).margin(0.01));
+            ++copies;
+        }
+    }
+    CHECK(copies == 2);
+}
+
 TEST_CASE("Filament shrinkage compensation follows the filaments the object prints with", "[Print][Regression]")
 {
     struct Case { int wall_filament; double expected_width; };
