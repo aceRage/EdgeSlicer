@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 04:27-0600\n"
+"POT-Creation-Date: 2026-12-31 07:04-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -16501,6 +16501,24 @@ msgid "Colorblind friendly (Red-weak)"
 msgstr ""
 
 msgid "Colorblind friendly (Blue-weak)"
+msgstr ""
+
+msgid "Settings pages"
+msgstr ""
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+
+msgid "Text tabs"
+msgstr ""
+
+msgid "Icons beside the sidebar"
 msgstr ""
 
 msgid "Privacy"

@@ -24,6 +24,11 @@ using namespace nlohmann;
 #define OPTION_PROJECT_LOAD_BEHAVIOUR_ASK_WHEN_RELEVANT "ask_when_relevant"
 #define OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK "always_ask"
 
+// Edge: the sidebar's settings pages as tabs with names or as icons beside the sidebar.
+#define SETTING_SETTINGS_PAGES "settings_pages"
+#define OPTION_SETTINGS_PAGES_TABS "tabs"
+#define OPTION_SETTINGS_PAGES_ICONS "icons"
+
 // Orca #13538: Preferences > Graphics.
 #define SETTING_OPENGL_AA_SAMPLES "opengl_antialiasing_samples"
 #define SETTING_OPENGL_FXAA_ENABLED "opengl_fxaa_enabled"

@@ -235,6 +235,7 @@ add_executable(${_TEST_NAME}_tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
     tab_wrap_tests.cpp
+    tab_rail_tests.cpp
     bambu_send_diagnosis_tests.cpp
     birdseye_camera_tests.cpp
     ams_match_tests.cpp
