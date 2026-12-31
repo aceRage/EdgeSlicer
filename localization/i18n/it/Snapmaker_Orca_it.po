@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:39-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -18727,6 +18727,19 @@ msgstr "Impossibile applicare l'immagine."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Riempimento con immagine applicato: %1% faccette, %2% filamenti."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"La dimensione del testo %s%% sarà visibile dopo il riavvio: riavviare "
+"EdgeSlicer ora?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Se il progetto ha modifiche non salvate ti verrà chiesto di salvarlo prima."
+
+msgid "Restart now"
+msgstr "Riavvia ora"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Il cambio della lingua richiede il riavvio dell'applicazione.\n"
 
@@ -19083,6 +19096,19 @@ msgstr "Abilita modalità scura"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Il tema attuale sceglie chiaro o scuro (menu principale > Temi...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (predefinito)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Rende il testo di EdgeSlicer più piccolo o più grande. Le righe e i pulsanti "
+"con testo si adattano, le icone mantengono la loro dimensione. Si aggiunge "
+"al ridimensionamento dello schermo del sistema ed è visibile dopo il riavvio."
 
 msgid "Color set"
 msgstr "Set di colori"
@@ -58169,13 +58195,6 @@ msgid ""
 msgstr ""
 "Il tema \"%s\" è applicato. I suoi caratteri compaiono dopo un riavvio: "
 "riavviare EdgeSlicer ora?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Se il progetto ha modifiche non salvate ti verrà chiesto di salvarlo prima."
-
-msgid "Restart now"
-msgstr "Riavvia ora"
 
 msgid "Choose a theme"
 msgstr "Scegli un tema"

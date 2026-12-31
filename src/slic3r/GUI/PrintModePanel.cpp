@@ -105,7 +105,7 @@ PrintModePanel::PrintModePanel(wxWindow *parent)
     auto *tool_sizer = new wxBoxSizer(wxHORIZONTAL);
     m_tool_title     = new wxStaticText(m_tool_row, wxID_ANY, _L("Nozzle / slot"));
     m_tool_title->SetFont(Label::Body_14);
-    m_tools = new ComboBox(m_tool_row, wxID_ANY, wxEmptyString, wxDefaultPosition, { -1, FromDIP(PrinterSection::CONTROL_H) }, 0, nullptr, wxCB_READONLY);
+    m_tools = new ComboBox(m_tool_row, wxID_ANY, wxEmptyString, wxDefaultPosition, { -1, ::Label::TextDIP(PrinterSection::CONTROL_H, this) }, 0, nullptr, wxCB_READONLY);
     tool_sizer->Add(m_tool_title, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(PrinterSection::LABEL_GAP));
     tool_sizer->Add(m_tools, 1, wxEXPAND);
     m_tool_row->SetSizer(tool_sizer);
@@ -291,7 +291,7 @@ void PrintModePanel::sys_color_changed()
 void PrintModePanel::msw_rescale()
 {
     m_tools->Rescale();
-    m_tools->SetMinSize({ -1, FromDIP(PrinterSection::CONTROL_H) });
+    m_tools->SetMinSize({ -1, ::Label::TextDIP(PrinterSection::CONTROL_H, this) });
     Layout();
 }
 

@@ -2995,7 +2995,7 @@ void ImGuiWrapper::init_font(bool compress)
 #ifdef _WIN32
     // Render the text a bit larger (see GLCanvas3D::_resize() and issue #3401), but only if the scale factor
     // for the Display is greater than 300%.
-    if (wxGetApp().em_unit() > 30) {
+    if (wxGetApp().display_em_unit() > 30) {
         default_font->Scale = 1.5f;
         bold_font->Scale    = 1.5f;
     }

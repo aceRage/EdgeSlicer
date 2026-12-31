@@ -1,4 +1,5 @@
 #include "SysInfoDialog.hpp"
+#include "Widgets/Label.hpp"
 #include "I18N.hpp"
 #include "3DScene.hpp"
 #include "GUI.hpp"
@@ -108,7 +109,7 @@ SysInfoDialog::SysInfoDialog()
         wxFont title_font = wxGetApp().bold_font();
         title_font.SetFamily(wxFONTFAMILY_ROMAN);
         title_font.SetPointSize(22);
-        title->SetFont(title_font);
+        title->SetFont(::Label::ScaledFont(title_font));
         vsizer->Add(title, 0, wxEXPAND | wxALIGN_LEFT | wxTOP, wxGetApp().em_unit()/*50*/);
     }
 

@@ -1068,6 +1068,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ToolTempList.hpp
     GUI/Widgets/TextInput.cpp
     GUI/Widgets/TextInput.hpp
+    GUI/Widgets/TextSize.hpp
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp

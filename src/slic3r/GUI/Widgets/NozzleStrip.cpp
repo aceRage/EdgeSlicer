@@ -426,7 +426,7 @@ NozzleStrip::NozzleStrip(wxWindow *parent) : wxPanel(parent, wxID_ANY, wxDefault
 
 void NozzleStrip::apply_sizes()
 {
-    m_header->SetMinSize(-1, FromDIP(PrinterSection::NOZZLE_HEADER_H));
+    m_header->SetMinSize(-1, Label::TextDIP(PrinterSection::NOZZLE_HEADER_H, this));
     m_summary->SetMinSize(wxSize(FromDIP(10), -1));
 }
 
@@ -579,7 +579,7 @@ void NozzleChipRow::set_selected(int index)
 void NozzleChipRow::layout_chips(int width)
 {
     m_rects.clear();
-    const int h   = FromDIP(NS_CHIP_H);
+    const int h   = Label::TextDIP(NS_CHIP_H, this);
     const int gap = FromDIP(NS_CHIP_GAP);
     int       x = 0, y = 0, widest = 0;
     for (size_t i = 0; i < m_chips.size(); ++i) {
@@ -608,7 +608,7 @@ void NozzleChipRow::layout_chips(int width)
     }
 }
 
-wxSize NozzleChipRow::DoGetBestClientSize() const { return wxSize(GetMinSize().x > 0 ? GetMinSize().x : FromDIP(60), m_height > 0 ? m_height : FromDIP(NS_CHIP_H)); }
+wxSize NozzleChipRow::DoGetBestClientSize() const { return wxSize(GetMinSize().x > 0 ? GetMinSize().x : FromDIP(60), m_height > 0 ? m_height : Label::TextDIP(NS_CHIP_H, this)); }
 
 int NozzleChipRow::hit(const wxPoint &pt) const
 {

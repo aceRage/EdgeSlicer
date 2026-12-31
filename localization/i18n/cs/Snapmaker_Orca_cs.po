@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:39-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -18315,6 +18315,18 @@ msgstr "Obrázek nelze použít."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Vybarvení obrázkem použito; plošky: %1%, filamenty: %2%."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Velikost textu %s%% se projeví po restartu: restartovat EdgeSlicer nyní?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Pokud má projekt neuložené změny, budete nejprve vyzváni k jeho uložení."
+
+msgid "Restart now"
+msgstr "Restartovat nyní"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Přepínání jazyků vyžaduje restartování aplikace.\n"
 
@@ -18668,6 +18680,19 @@ msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "O světlém nebo tmavém vzhledu rozhoduje aktuální motiv (hlavní nabídka > "
 "Motivy...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (výchozí)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Zmenší nebo zvětší text v EdgeSliceru. Řádky a tlačítka s textem se "
+"přizpůsobí, ikony si velikost zachovají. Přičítá se k měřítku zobrazení "
+"systému a projeví se po restartu."
 
 msgid "Color set"
 msgstr "Sada barev"
@@ -56243,13 +56268,6 @@ msgid ""
 msgstr ""
 "Motiv \"%s\" je použit. Jeho písma se zobrazí po restartu: restartovat "
 "EdgeSlicer nyní?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Pokud má projekt neuložené změny, budete nejprve vyzváni k jeho uložení."
-
-msgid "Restart now"
-msgstr "Restartovat nyní"
 
 msgid "Choose a theme"
 msgstr "Vyberte motiv"

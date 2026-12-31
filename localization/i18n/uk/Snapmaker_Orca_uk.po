@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:39-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -18487,6 +18487,19 @@ msgstr "Не вдалося застосувати зображення."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Заливку зображенням застосовано: граней: %1%, філаментів: %2%."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Розмір тексту %s%% з'явиться після перезапуску: перезапустити EdgeSlicer "
+"зараз?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Якщо в проєкті є незбережені зміни, спочатку вас попросять зберегти його."
+
+msgid "Restart now"
+msgstr "Перезапустити зараз"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Для перемикання мови потрібно перезапустити програму.\n"
 
@@ -18844,6 +18857,19 @@ msgstr "Увімкнути темний режим"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Поточна тема вибирає світлий чи темний режим (головне меню > Теми...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (типово)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Робить текст EdgeSlicer меншим або більшим. Рядки й кнопки з текстом "
+"підлаштовуються, значки зберігають розмір. Діє разом із масштабом екрана в "
+"системі та з'являється після перезапуску."
 
 msgid "Color set"
 msgstr "Набір кольорів"
@@ -57119,13 +57145,6 @@ msgid ""
 msgstr ""
 "Тему «%s» застосовано. Її шрифти з'являться після перезапуску: перезапустити "
 "EdgeSlicer зараз?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Якщо в проєкті є незбережені зміни, спочатку вас попросять зберегти його."
-
-msgid "Restart now"
-msgstr "Перезапустити зараз"
 
 msgid "Choose a theme"
 msgstr "Виберіть тему"

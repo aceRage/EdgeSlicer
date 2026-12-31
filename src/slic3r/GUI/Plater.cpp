@@ -242,6 +242,7 @@
 #include "BitmapCache.hpp"
 #include "ParamsDialog.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/RadioGroup.hpp"
 #include "PrintModePanel.hpp"
@@ -1368,7 +1369,7 @@ protected:
         // 3. 绘制所有标签
         wxFont font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         auto height = dc.GetCharHeight();
         if (height > m_tabHeight - 2) {
@@ -1447,7 +1448,7 @@ private:
         wxClientDC dc(const_cast<CustomNotebook*>(this));
         wxFont     font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         int textWidth, textHeight;
         dc.GetTextExtent(m_tabs[index].text, &textWidth, &textHeight);
@@ -1470,7 +1471,7 @@ private:
         wxClientDC dc(const_cast<CustomNotebook*>(this));
         wxFont     font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         int xPos = 0;
         for (size_t i = 0; i < m_tabs.size(); ++i) {
@@ -2683,7 +2684,7 @@ static FilamentSyncTarget filament_sync_target_for_current_preset()
 }
 
 Sidebar::Sidebar(Plater *parent)
-    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(42 * wxGetApp().em_unit(), -1)), p(new priv(parent))
+    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(42 * wxGetApp().room_em_unit(), -1)), p(new priv(parent))
 {
     Slic3r::StartupPhase profile("Sidebar ctor");
     Choice::register_dynamic_list("support_filament", &dynamic_filament_list);
@@ -3076,7 +3077,7 @@ Sidebar::Sidebar(Plater *parent)
         wxStaticText* bed_type_title = new wxStaticText(p->m_bed_type_row, wxID_ANY, _L("Bed type"));
         bed_type_title->Wrap(-1);
         bed_type_title->SetFont(Label::Body_14);
-        m_bed_type_list = new ComboBox(p->m_bed_type_row, wxID_ANY, wxString(""), wxDefaultPosition, {-1, FromDIP(PrinterSection::CONTROL_H)}, 0, nullptr, wxCB_READONLY);
+        m_bed_type_list = new ComboBox(p->m_bed_type_row, wxID_ANY, wxString(""), wxDefaultPosition, {-1, ::Label::TextDIP(PrinterSection::CONTROL_H, this)}, 0, nullptr, wxCB_READONLY);
         const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
         if (bed_type_def && bed_type_def->enum_keys_map) {
             for (const auto& item : bed_type_def->enum_labels)
@@ -4354,7 +4355,7 @@ Sidebar::Sidebar(Plater *parent)
     text_ctrl->SetHint(_L("Search plate, object and part."));
     text_ctrl->SetForegroundColour(wxColour("#262E30"));
     text_ctrl->SetFont(Label::Body_13);
-    text_ctrl->SetSize(wxSize(-1, FromDIP(16))); // Centers text vertically
+    text_ctrl->SetSize(wxSize(-1, Label::RoomDIP(16, this))); // Centers text vertically
 
     text_ctrl->Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& e) {
         if (p->dia->IsShown()) {
@@ -5158,7 +5159,7 @@ void Sidebar::change_top_border_for_mode_sizer(bool increase_border)
 
 void Sidebar::msw_rescale()
 {
-    SetMinSize(wxSize(42 * wxGetApp().em_unit(), -1));
+    SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
     p->m_panel_filament_title->GetSizer()
         ->SetMinSize(-1, 3 * wxGetApp().em_unit());
     p->m_printer_icon->msw_rescale();
@@ -5213,7 +5214,7 @@ void Sidebar::msw_rescale()
     //p->object_manipulation->msw_rescale();
     p->object_settings->msw_rescale();
     p->m_search_item->Rescale();
-    p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(16)));
+    p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, Label::RoomDIP(16, this)));
     p->m_search_bar->Layout();
 
     // BBS
@@ -6260,21 +6261,21 @@ void Sidebar::apply_printer_section_folds()
 void Sidebar::apply_printer_section_sizes()
 {
     using namespace PrinterSection;
-    p->m_panel_printer_title->GetSizer()->SetMinSize(-1, FromDIP(TITLE_H));
+    p->m_panel_printer_title->GetSizer()->SetMinSize(-1, std::max(::Label::TextDIP(TITLE_H, this), FromDIP(TITLE_COVER + 2)));
     p->m_text_printer_settings->SetMinSize(wxSize(FromDIP(20), -1));
-    p->panel_printer_preset->SetMinSize(wxSize(-1, FromDIP(CARD_H)));
+    p->panel_printer_preset->SetMinSize(wxSize(-1, std::max(::Label::TextDIP(CARD_H, this), FromDIP(CARD_COVER + 4))));
     for (wxSizerItem *item : p->panel_printer_preset->GetSizer()->GetChildren())
         item->SetBorder(FromDIP(ROW_GAP));
-    m_bed_type_list->SetMinSize(wxSize(-1, FromDIP(CONTROL_H)));
+    m_bed_type_list->SetMinSize(wxSize(-1, ::Label::TextDIP(CONTROL_H, this)));
     if (wxSizerItem *rows = p->m_panel_printer_content->GetSizer()->GetItem(p->m_printer_rows))
         rows->SetBorder(FromDIP(SIDE_MARGIN));
     for (wxSizerItem *item : p->m_printer_rows->GetChildren())
         item->SetBorder(FromDIP(ROW_GAP)); // above each row; the nozzle line has its space inside
     p->m_printer_bottom_gap->AssignSpacer(0, FromDIP(ROW_GAP));
     for (ComboBox *combo : p->m_nozzle_diameter_lists)
-        combo->SetMinSize(wxSize(-1, FromDIP(CONTROL_H)));
+        combo->SetMinSize(wxSize(-1, ::Label::TextDIP(CONTROL_H, this)));
     for (ComboBox *combo : p->m_nozzle_flow_lists)
-        combo->SetMinSize(wxSize(-1, FromDIP(CONTROL_H)));
+        combo->SetMinSize(wxSize(-1, ::Label::TextDIP(CONTROL_H, this)));
 }
 
 void Sidebar::refresh_nozzle_strip()
@@ -12458,7 +12459,7 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     p->m_nozzle_notebook->SetPlain(new_nozzle_count == 1);
     const int page_margin = new_nozzle_count == 1 ? 0 : FromDIP(PrinterSection::LABEL_GAP);
     const int label_gap   = FromDIP(PrinterSection::LABEL_GAP);
-    const int box_h       = FromDIP(PrinterSection::CONTROL_H);
+    const int box_h       = ::Label::TextDIP(PrinterSection::CONTROL_H, this);
 
     // Recreate pages for new nozzle count
     // Create tabs for each nozzle
@@ -14377,7 +14378,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                    .TopDockable(false)
                                    .BottomDockable(false)
                                    .Floatable(true)
-                                   .BestSize(wxSize(42 * wxGetApp().em_unit(), 90 * wxGetApp().em_unit())));
+                                   .BestSize(wxSize(42 * wxGetApp().room_em_unit(), 90 * wxGetApp().room_em_unit())));
 
     // UV editor pane for GLGizmoTextureDisplacement's LSCM unwrap preview - a resizable/dockable
     // sibling of "sidebar"/"main" like everything else registered on this same AUI manager, not a
@@ -14393,7 +14394,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                             .Caption(_L("UV Editor"))
                                             .Right()
                                             .Hide()
-                                            .BestSize(wxSize(40 * wxGetApp().em_unit(), 40 * wxGetApp().em_unit())));
+                                            .BestSize(wxSize(40 * wxGetApp().room_em_unit(), 40 * wxGetApp().room_em_unit())));
     // Closing the pane with its own X has to reach the gizmo, or its next update would simply show the pane again.
     q->Bind(wxEVT_AUI_PANE_CLOSE, [this](wxAuiManagerEvent &evt) {
         evt.Skip();
@@ -14418,6 +14419,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         wxString   layout = wxString::FromUTF8(cfg->get("window_layout"));
         if (!layout.empty()) {
             m_aui_mgr.LoadPerspective(layout, false);
+            // The docks are made again from `best_size` when the sidebar is shown below.
+            const int saved_text_size = TextSize::parse(cfg->get(TextSize::LAYOUT_KEY));
+            sidebar.BestSize(TextSize::layout_width(sidebar.best_size.GetWidth(), saved_text_size, TextSize::percent()),
+                             sidebar.best_size.GetHeight());
 
             // The UV editor is a transient, gizmo-driven pane (see show_uv_editor()); a saved layout
             // from a session that happened to close with it open would otherwise restore it visible on
@@ -17784,6 +17789,8 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
         }
         auto layout = m_aui_mgr.SavePerspective();
         wxGetApp().app_config->set("window_layout", layout.utf8_string());
+        if (!TextSize::is_default() || wxGetApp().app_config->has(TextSize::LAYOUT_KEY))
+            wxGetApp().app_config->set(TextSize::LAYOUT_KEY, std::to_string(TextSize::percent()));
     }
 }
 

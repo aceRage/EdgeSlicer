@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:39-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -18699,6 +18699,20 @@ msgstr "De afbeelding kan niet worden toegepast."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Afbeeldingsvulling toegepast: %1% facetten, %2% filamenten."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Een tekstgrootte van %s%% is zichtbaar na opnieuw starten: EdgeSlicer nu "
+"opnieuw starten?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Als het project niet-opgeslagen wijzigingen heeft, wordt u eerst gevraagd "
+"het op te slaan."
+
+msgid "Restart now"
+msgstr "Nu opnieuw starten"
+
 msgid "Switching the language requires application restart.\n"
 msgstr ""
 "Om de taal te wijzigen dient de toepassing opnieuw opgestart te worden.\n"
@@ -19063,6 +19077,19 @@ msgstr "Donkere modus inschakelen"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Het huidige thema kiest licht of donker (hoofdmenu > Thema's...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (standaard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Maakt de tekst van EdgeSlicer kleiner of groter. Rijen en knoppen met tekst "
+"passen zich aan, pictogrammen houden hun grootte. Komt boven op de "
+"schermschaling van het systeem en is zichtbaar na opnieuw starten."
 
 msgid "Color set"
 msgstr "Kleurenset"
@@ -57880,14 +57907,6 @@ msgid ""
 msgstr ""
 "Het thema \"%s\" is toegepast. De lettertypen verschijnen na een herstart: "
 "EdgeSlicer nu opnieuw starten?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Als het project niet-opgeslagen wijzigingen heeft, wordt u eerst gevraagd "
-"het op te slaan."
-
-msgid "Restart now"
-msgstr "Nu opnieuw starten"
 
 msgid "Choose a theme"
 msgstr "Een thema kiezen"

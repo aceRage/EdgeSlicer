@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:39-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -18523,6 +18523,20 @@ msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr ""
 "Zastosowano kolorowanie obrazem: liczba ścianek: %1%, liczba filamentów: %2%."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Rozmiar tekstu %s%% będzie widoczny po ponownym uruchomieniu: uruchomić "
+"EdgeSlicer ponownie teraz?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Jeśli projekt ma niezapisane zmiany, najpierw pojawi się prośba o zapisanie "
+"go."
+
+msgid "Restart now"
+msgstr "Uruchom ponownie teraz"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Zmiana języka wymaga ponownego uruchomienia programu.\n"
 
@@ -18882,6 +18896,19 @@ msgstr "Włącz tryb ciemny"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "O trybie jasnym lub ciemnym decyduje bieżący motyw (menu główne > Motywy...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (domyślnie)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Zmniejsza lub powiększa tekst w EdgeSlicer. Wiersze i przyciski z tekstem "
+"dopasowują się, ikony zachowują rozmiar. Działa dodatkowo do skalowania "
+"ekranu w systemie i jest widoczne po ponownym uruchomieniu."
 
 msgid "Color set"
 msgstr "Zestaw kolorów"
@@ -57267,14 +57294,6 @@ msgid ""
 msgstr ""
 "Zastosowano motyw „%s”. Jego czcionki pojawią się po ponownym uruchomieniu: "
 "uruchomić EdgeSlicer ponownie teraz?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Jeśli projekt ma niezapisane zmiany, najpierw pojawi się prośba o zapisanie "
-"go."
-
-msgid "Restart now"
-msgstr "Uruchom ponownie teraz"
 
 msgid "Choose a theme"
 msgstr "Wybierz motyw"

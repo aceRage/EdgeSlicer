@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:39-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -18366,6 +18366,18 @@ msgstr "Görüntü uygulanamadı."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Görüntüyle doldurma uygulandı: %1% yüzey parçası, %2% filament."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"%%%s metin boyutu yeniden başlatmadan sonra görünür: EdgeSlicer şimdi "
+"yeniden başlatılsın mı?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "Projede kaydedilmemiş değişiklikler varsa önce kaydetmeniz istenecek."
+
+msgid "Restart now"
+msgstr "Şimdi yeniden başlat"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Dili değiştirmek uygulamanın yeniden başlatılmasını gerektirir.\n"
 
@@ -18719,6 +18731,19 @@ msgstr "Koyu modu etkinleştir"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Açık mı koyu mu olacağını geçerli tema seçer (ana menü > Temalar...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%%%d (varsayılan)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer metnini küçültür veya büyütür. Metin içeren satırlar ve düğmeler "
+"uyum sağlar, simgeler boyutunu korur. Sistemin ekran ölçeklemesine eklenir "
+"ve yeniden başlatmadan sonra görünür."
 
 msgid "Color set"
 msgstr "Renk seti"
@@ -56674,12 +56699,6 @@ msgid ""
 msgstr ""
 "\"%s\" teması uygulandı. Yazı tipleri yeniden başlattıktan sonra görünür: "
 "EdgeSlicer şimdi yeniden başlatılsın mı?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "Projede kaydedilmemiş değişiklikler varsa önce kaydetmeniz istenecek."
-
-msgid "Restart now"
-msgstr "Şimdi yeniden başlat"
 
 msgid "Choose a theme"
 msgstr "Bir tema seçin"

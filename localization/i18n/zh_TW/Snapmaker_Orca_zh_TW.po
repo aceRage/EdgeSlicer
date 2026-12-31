@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:39-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -17148,6 +17148,16 @@ msgstr "無法套用圖片。"
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "已套用圖片填色：%1% 個面片，%2% 個線材。"
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr "文字大小 %s%% 將在重新啟動後生效:現在重新啟動 EdgeSlicer 嗎?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "如果專案有未儲存的變更，會先詢問您是否儲存。"
+
+msgid "Restart now"
+msgstr "立即重新啟動"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "切換語言要求重啟應用程式。\n"
 
@@ -17489,6 +17499,18 @@ msgstr "啟用深色模式"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "目前的佈景主題決定淺色或深色（主選單 > 佈景主題...）。"
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%%(預設)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"將 EdgeSlicer 的文字變小或變大。含文字的列和按鈕隨之調整,圖示大小不變。在系統"
+"顯示縮放的基礎上生效,重新啟動後可見。"
 
 msgid "Color set"
 msgstr "色彩組"
@@ -51840,12 +51862,6 @@ msgid ""
 "EdgeSlicer now?"
 msgstr ""
 "已套用「%s」佈景主題。其字型在重新啟動後顯示：現在重新啟動 EdgeSlicer 嗎？"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "如果專案有未儲存的變更，會先詢問您是否儲存。"
-
-msgid "Restart now"
-msgstr "立即重新啟動"
 
 msgid "Choose a theme"
 msgstr "選擇佈景主題"
