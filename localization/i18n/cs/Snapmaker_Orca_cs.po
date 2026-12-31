@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-31 00:02-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -6634,9 +6634,7 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr ""
-"Rozvržení vlastního zobrazení nastavení se nepodařilo uložit. Zůstane "
-"zachováno, dokud EdgeSlicer nezavřete."
+msgstr "Rozvržení vlastního zobrazení nastavení se nepodařilo uložit. Zůstane zachováno, dokud EdgeSlicer nezavřete."
 
 msgid "Change Region"
 msgstr "Změnit region"
@@ -13850,6 +13848,9 @@ msgstr "Kalibruji"
 msgid "No step selected"
 msgstr "Není vybrán žádný krok"
 
+msgid "The printer is printing."
+msgstr "Tiskárna tiskne."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitorování automatického nahrávání"
 
@@ -15883,14 +15884,10 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr ""
-"Toto nastavení jste skryli. Zobrazuje se, protože se jeho hodnota liší od "
-"systémové předvolby nebo ji objekt přepisuje."
+msgstr "Toto nastavení jste skryli. Zobrazuje se, protože se jeho hodnota liší od systémové předvolby nebo ji objekt přepisuje."
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
-msgstr ""
-"Toto nastavení jste skryli. Zobrazuje se, protože jeho hodnota ještě není "
-"uložena."
+msgstr "Toto nastavení jste skryli. Zobrazuje se, protože jeho hodnota ještě není uložena."
 
 msgid "You hid this setting. It is shown because you opened it."
 msgstr "Toto nastavení jste skryli. Zobrazuje se, protože jste ho otevřeli."
@@ -15992,9 +15989,7 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr ""
-"Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce "
-"nebo stránku je skryjete. Nastavení, která jste změnili, zůstávají viditelná."
+msgstr "Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce nebo stránku je skryjete. Nastavení, která jste změnili, zůstávají viditelná."
 
 msgid "Settings view"
 msgstr "Zobrazení nastavení"
@@ -16541,12 +16536,15 @@ msgstr "Stojan extruderu %d: %s mm (sloty v pořadí stojanu)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Velikosti trysek v tomto projektu: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Této velikosti trysky neodpovídá žádný proces"
+
+msgid "Nozzles"
+msgstr "Trysky"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenty na této podložce, které se tisknou zde: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Této velikosti trysky neodpovídá žádný proces"
 
 msgid "Click to change the nozzle."
 msgstr "Kliknutím změníte trysku."
@@ -16776,6 +16774,13 @@ msgstr ""
 "Existují některé neznámé filamenty na mapovaná na generickou předvolbu. "
 "Aktualizujte prosím EdgeSlicer nebo restartujte EdgeSlicer a zkontrolujte, "
 "zda existuje aktualizace systému předvolby."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Pro tyto sloty nebylo nalezeno žádné přednastavení jejich materiálu. Před "
+"slicováním pro ně vyberte správný filament:"
 
 #, c-format
 msgid ""
@@ -22531,9 +22536,7 @@ msgstr "Zobrazit vše"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr ""
-"Skryli jste tu všechny stránky, proto se zobrazují všechny. Změníte to "
-"kliknutím pravým tlačítkem na kartu stránky."
+msgstr "Skryli jste tu všechny stránky, proto se zobrazují všechny. Změníte to kliknutím pravým tlačítkem na kartu stránky."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -22552,9 +22555,7 @@ msgstr[2] "Ještě %d nastavení aplikace EdgeSlicer na této stránce"
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr ""
-"Zobrazit je, dokud nezměníte zobrazení nastavení. Kliknutím pravým tlačítkem "
-"na nastavení ho zobrazíte natrvalo."
+msgstr "Zobrazit je, dokud nezměníte zobrazení nastavení. Kliknutím pravým tlačítkem na nastavení ho zobrazíte natrvalo."
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "Přepne zobrazení nastavení na Pokročilé: všechna nastavení."
@@ -24498,6 +24499,10 @@ msgid " and %1% more"
 msgstr " a ještě %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Límec u %1% zkrácen na okraji dosahu jeho nástroje."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Límec u %1% zkrácen na okraji dosahu každé trysky."
 
@@ -24508,6 +24513,15 @@ msgstr "Límec u %1% zkrácen na okraji dosahu levé trysky."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Límec u %1% zkrácen na okraji dosahu pravé trysky."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Obrys zkrácen na okraji oblasti, kterou režimy Kopírovat a Zrcadlit "
+"nechávají volnou."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Obrys zkrácen na okraji dosahu jeho nástroje."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Obrys zkrácen na okraji dosahu každé trysky."
@@ -24616,12 +24630,11 @@ msgstr "tryska %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Filament %1% je přiřazen k trysce %2%, ale část (%3%) leží mimo dosah této "
-"trysky (%4%): až o %5$.1f mm, na X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"Nástroj filamentu %1% dosáhne jen na %2%, ale část tisku (%3%) leží mimo: až "
+"o %4$.1f mm, na X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24629,6 +24642,25 @@ msgid ""
 msgstr ""
 "Přesuňte objekty ke středu podložky, nastavte typ obrysu na Individuální, "
 "nebo obrys vypněte."
+
+msgid "Move the object into that area."
+msgstr "Přesuňte objekt do této oblasti."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Přesuňte objekt do této oblasti, nebo jej tiskněte filamentem, jehož nástroj "
+"tam dosáhne."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Filament %1% je přiřazen k trysce %2%, ale část (%3%) leží mimo dosah této "
+"trysky (%4%): až o %5$.1f mm, na X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -24845,6 +24877,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Čistící věž je mimo dosah nástroje filamentu %1% (X:%2$.0f-%3$.0f, Y:%4$.0f-"
+"%5$.0f). Posuňte čistící věž ke středu podložky."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24919,6 +24960,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "vše, co se jím tiskne, nebo čistící věž"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% je mimo dosah nástroje filamentu %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -48053,6 +48098,23 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Teplota nesmí překročit teplotu tepelné deformace filamentu"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Slot %1% obsahuje %2%, který lze zahřát nejvýše na %3%. Snižte teplotu, nebo "
+"jej nejprve vyjměte z AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Pro filament ve slotu %1% (%2%) není známa teplota sušení, proto platí limit "
+"pro PLA: %3%. Nastavte filament slotu, nebo jej nejprve vyjměte z AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minimální hodnota času nesmí být menší než 1."
 
@@ -54385,9 +54447,6 @@ msgstr "Tento soubor nyní odsud nelze spustit."
 msgid "The printer has a paused print."
 msgstr "Tiskárna má pozastavený tisk."
 
-msgid "The printer is printing."
-msgstr "Tiskárna tiskne."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Před spuštěním jiné úlohy tuto dokončete nebo zrušte."
 
@@ -59237,9 +59296,6 @@ msgstr "Statistika soukromých materiálů"
 
 msgid "IP-Address"
 msgstr "IP adresa"
-
-msgid "Nozzles"
-msgstr "Trysky"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

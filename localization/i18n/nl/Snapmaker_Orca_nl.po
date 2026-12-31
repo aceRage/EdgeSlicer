@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-31 00:02-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6797,9 +6797,7 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr ""
-"De indeling van de aangepaste instellingenweergave kon niet worden "
-"opgeslagen. Ze blijft behouden tot u EdgeSlicer sluit."
+msgstr "De indeling van de aangepaste instellingenweergave kon niet worden opgeslagen. Ze blijft behouden tot u EdgeSlicer sluit."
 
 msgid "Change Region"
 msgstr "Regio wijzigen"
@@ -14140,6 +14138,9 @@ msgstr "Kalibreren"
 msgid "No step selected"
 msgstr "Geen stap geselecteerd"
 
+msgid "The printer is printing."
+msgstr "De printer is aan het printen."
+
 msgid "Auto-record Monitoring"
 msgstr "Automatische opnamebewaking"
 
@@ -16212,18 +16213,13 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr ""
-"U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde afwijkt "
-"van het systeemprofiel of omdat het object ze overschrijft."
+msgstr "U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde afwijkt van het systeemprofiel of omdat het object ze overschrijft."
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
-msgstr ""
-"U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde nog niet "
-"is opgeslagen."
+msgstr "U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde nog niet is opgeslagen."
 
 msgid "You hid this setting. It is shown because you opened it."
-msgstr ""
-"U hebt deze instelling verborgen. Ze wordt getoond omdat u ze hebt geopend."
+msgstr "U hebt deze instelling verborgen. Ze wordt getoond omdat u ze hebt geopend."
 
 msgctxt "Settings view"
 msgid "Hidden"
@@ -16323,10 +16319,7 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr ""
-"Uw eigen keuze: klik met de rechtermuisknop op een instelling, een "
-"sectietitel of een pagina om die te verbergen. Instellingen die u hebt "
-"gewijzigd, blijven zichtbaar."
+msgstr "Uw eigen keuze: klik met de rechtermuisknop op een instelling, een sectietitel of een pagina om die te verbergen. Instellingen die u hebt gewijzigd, blijven zichtbaar."
 
 msgid "Settings view"
 msgstr "Instellingenweergave"
@@ -16884,12 +16877,15 @@ msgstr "Rek van extruder %d: %s mm (slots in rekvolgorde)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Mondstukmaten in dit project: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Geen proces past bij deze mondstukmaat"
+
+msgid "Nozzles"
+msgstr "Mondstukken"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenten op deze plaat die hier printen: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Geen proces past bij deze mondstukmaat"
 
 msgid "Click to change the nozzle."
 msgstr "Klik om het mondstuk te wijzigen."
@@ -17123,6 +17119,13 @@ msgstr ""
 "Enkele onbekende filamenten zijn aan de algemene voorinstelling toegewezen. "
 "Werk EdgeSlicer bij of start EdgeSlicer opnieuw om te controleren of er een "
 "update van de systeemvoorinstellingen is."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Voor deze sleuven is geen preset van hun materiaal gevonden. Kies er het "
+"juiste filament voor voordat u slicet:"
 
 #, c-format
 msgid ""
@@ -23044,9 +23047,7 @@ msgstr "Alles tonen"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr ""
-"U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond. Klik "
-"met de rechtermuisknop op het tabblad van een pagina om dat te wijzigen."
+msgstr "U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond. Klik met de rechtermuisknop op het tabblad van een pagina om dat te wijzigen."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -23063,9 +23064,7 @@ msgstr[1] "Nog %d EdgeSlicer-instellingen op deze pagina"
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr ""
-"Toon ze tot u de instellingenweergave wijzigt. Klik met de rechtermuisknop "
-"op een instelling om die blijvend weer te tonen."
+msgstr "Toon ze tot u de instellingenweergave wijzigt. Klik met de rechtermuisknop op een instelling om die blijvend weer te tonen."
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "De instellingenweergave op Geavanceerd zetten: elke instelling."
@@ -25045,6 +25044,11 @@ msgid " and %1% more"
 msgstr " en nog %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr ""
+"Rand (brim) van %1% ingekort aan de grens van het bereik van zijn tool."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr ""
 "Rand (brim) van %1% ingekort aan de grens van het bereik van elk mondstuk."
@@ -25060,6 +25064,15 @@ msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr ""
 "Rand (brim) van %1% ingekort aan de grens van het bereik van het rechter "
 "mondstuk."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Skirt ingekort aan de grens van het gebied dat de modi Kopie en Spiegelen "
+"vrijhouden."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Skirt ingekort aan de grens van het bereik van zijn tool."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Skirt ingekort aan de grens van het bereik van elk mondstuk."
@@ -25175,13 +25188,11 @@ msgstr "mondstuk %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Filament %1% is toegewezen aan het mondstuk %2%, maar een deel van %3% ligt "
-"buiten wat dat mondstuk kan bereiken (%4%): tot %5$.1f mm, bij X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f."
+"De tool van filament %1% bereikt alleen %2%, maar een deel van de print "
+"(%3%) ligt daarbuiten: tot %4$.1f mm, bij X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25189,6 +25200,26 @@ msgid ""
 msgstr ""
 "Verplaats de objecten naar het midden van de plaat, zet het 'Skirt-type' op "
 "Per object, of schakel de skirt uit."
+
+msgid "Move the object into that area."
+msgstr "Verplaats het object naar dat gebied."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Verplaats het object naar dat gebied, of print het met een filament waarvan "
+"de tool het bereikt."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Filament %1% is toegewezen aan het mondstuk %2%, maar een deel van %3% ligt "
+"buiten wat dat mondstuk kan bereiken (%4%): tot %5$.1f mm, bij X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25415,6 +25446,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"De prime toren ligt buiten wat de tool van filament %1% kan bereiken (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Verplaats de prime toren naar het midden "
+"van de plaat."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25499,6 +25540,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "alles wat het print, of de prime toren"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% ligt buiten wat de tool van filament %2% kan bereiken (%3%)."
 
 #, boost-format
 msgid ""
@@ -49451,6 +49496,24 @@ msgstr ""
 "De temperatuur mag de warmtevervormingstemperatuur van het filament niet "
 "overschrijden"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Sleuf %1% bevat %2%, dat tot maximaal %3% mag worden verwarmd. Verlaag de "
+"temperatuur of haal het eerst uit de AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Voor het filament in sleuf %1% (%2%) is geen droogtemperatuur bekend, dus "
+"geldt de limiet van PLA: %3%. Stel het filament van de sleuf in of haal het "
+"eerst uit de AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "De minimale tijdwaarde kan niet kleiner zijn dan 1."
 
@@ -55959,9 +56022,6 @@ msgstr "Dit bestand kan nu niet vanaf hier worden gestart."
 msgid "The printer has a paused print."
 msgstr "De printer heeft een gepauzeerde print."
 
-msgid "The printer is printing."
-msgstr "De printer is aan het printen."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Voltooi of annuleer die opdracht voordat u een andere start."
 
@@ -60936,9 +60996,6 @@ msgstr "Persoonlijke materiaalstatistieken"
 
 msgid "IP-Address"
 msgstr "IP-adres"
-
-msgid "Nozzles"
-msgstr "Mondstukken"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

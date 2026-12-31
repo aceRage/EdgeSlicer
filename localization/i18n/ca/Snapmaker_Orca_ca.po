@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-31 00:02-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6801,9 +6801,7 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr ""
-"La disposició de la vista personalitzada de la configuració no s'ha pogut "
-"desar. Es conserva fins que tanqueu EdgeSlicer."
+msgstr "La disposició de la vista personalitzada de la configuració no s'ha pogut desar. Es conserva fins que tanqueu EdgeSlicer."
 
 msgid "Change Region"
 msgstr "Canviar la regió"
@@ -14141,6 +14139,9 @@ msgstr "Calibrant"
 msgid "No step selected"
 msgstr "No hi ha pas seleccionat"
 
+msgid "The printer is printing."
+msgstr "La impressora està imprimint."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitorització de gravació automàtica"
 
@@ -16205,13 +16206,10 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr ""
-"Heu amagat aquest ajust. Es mostra perquè el seu valor és diferent del "
-"perfil del sistema o perquè l'objecte el substitueix."
+msgstr "Heu amagat aquest ajust. Es mostra perquè el seu valor és diferent del perfil del sistema o perquè l'objecte el substitueix."
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
-msgstr ""
-"Heu amagat aquest ajust. Es mostra perquè el seu valor encara no s'ha desat."
+msgstr "Heu amagat aquest ajust. Es mostra perquè el seu valor encara no s'ha desat."
 
 msgid "You hid this setting. It is shown because you opened it."
 msgstr "Heu amagat aquest ajust. Es mostra perquè l'heu obert."
@@ -16313,10 +16311,7 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr ""
-"La vostra selecció: feu clic amb el botó dret en un ajust, un títol de "
-"secció o una pàgina per amagar-los. Els ajustos que heu canviat es continuen "
-"veient."
+msgstr "La vostra selecció: feu clic amb el botó dret en un ajust, un títol de secció o una pàgina per amagar-los. Els ajustos que heu canviat es continuen veient."
 
 msgid "Settings view"
 msgstr "Vista de la configuració"
@@ -16872,12 +16867,15 @@ msgstr "Rack de l'extrusor %d: %s mm (ranures en l'ordre del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Mides de broquet en aquest projecte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Cap procés no encaixa amb aquesta mida de broquet"
+
+msgid "Nozzles"
+msgstr "Broquets"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filaments d'aquesta placa que s'imprimeixen aquí: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Cap procés no encaixa amb aquesta mida de broquet"
 
 msgid "Click to change the nozzle."
 msgstr "Feu clic per canviar el broquet."
@@ -17109,6 +17107,13 @@ msgstr ""
 "Hi ha alguns filaments desconeguts assignats al perfil genèric. Actualitzeu "
 "EdgeSlicer o reinicieu EdgeSlicer per comprovar si hi ha una actualització "
 "dels perfils del sistema."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"No s'ha trobat cap perfil del seu material per a aquestes ranures. Trieu-ne "
+"el filament correcte abans de laminar:"
 
 #, c-format
 msgid ""
@@ -23005,9 +23010,7 @@ msgstr "Mostrar-ho tot"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr ""
-"Heu amagat totes les pàgines, per això es mostren totes. Feu clic amb el "
-"botó dret a la pestanya d'una pàgina per canviar-ho."
+msgstr "Heu amagat totes les pàgines, per això es mostren totes. Feu clic amb el botó dret a la pestanya d'una pàgina per canviar-ho."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -23024,9 +23027,7 @@ msgstr[1] "%d ajustos més d'EdgeSlicer en aquesta pàgina"
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr ""
-"Mostra'ls fins que canvieu la vista de la configuració. Feu clic amb el botó "
-"dret en un ajust per tornar-lo a mostrar definitivament."
+msgstr "Mostra'ls fins que canvieu la vista de la configuració. Feu clic amb el botó dret en un ajust per tornar-lo a mostrar definitivament."
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "Canviar la vista de configuració a Avançat: tots els ajustos."
@@ -25010,6 +25011,12 @@ msgid " and %1% more"
 msgstr " i %1% més"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr ""
+"La vora d'adherència de %1% s'ha escurçat al límit de l'abast de la seva "
+"eina."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr ""
 "La vora d'adherència de %1% s'ha escurçat al límit de l'abast de cada "
@@ -25026,6 +25033,15 @@ msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr ""
 "La vora d'adherència de %1% s'ha escurçat al límit de l'abast del broquet "
 "dret."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"La faldilla s'ha escurçat al límit de l'àrea que els modes Copiar i Mirall "
+"deixen lliure."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "La faldilla s'ha escurçat al límit de l'abast de la seva eina."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "La faldilla s'ha escurçat al límit de l'abast de cada broquet."
@@ -25140,13 +25156,11 @@ msgstr "broquet %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"El filament %1% està assignat al broquet %2%, però una part de %3% és fora "
-"del que aquest broquet pot abastar (%4%): fins a %5$.1f mm, a X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f."
+"L'eina del filament %1% només pot abastar %2%, però una part de %3% en queda "
+"fora: fins a %4$.1f mm, a X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25154,6 +25168,26 @@ msgid ""
 msgstr ""
 "Moveu els objectes cap al centre de la placa, definiu el tipus de faldilla a "
 "Per objecte, o desactiveu la faldilla."
+
+msgid "Move the object into that area."
+msgstr "Moveu l'objecte dins d'aquesta àrea."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Moveu l'objecte dins d'aquesta àrea o imprimiu-lo amb un filament l'eina del "
+"qual hi arribi."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"El filament %1% està assignat al broquet %2%, però una part de %3% és fora "
+"del que aquest broquet pot abastar (%4%): fins a %5$.1f mm, a X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25378,6 +25412,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"La torre de purga és fora del que pot abastar l'eina del filament %1% (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Moveu la torre de purga cap al centre de la "
+"placa."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25457,6 +25501,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "tot el que imprimeix, o la torre de purga"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% és fora del que pot abastar l'eina del filament %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -49496,6 +49544,24 @@ msgstr ""
 "La temperatura no ha de superar la temperatura de distorsió tèrmica del "
 "filament"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"La ranura %1% conté %2%, que es pot escalfar a %3% com a màxim. Abaixeu la "
+"temperatura o traieu-lo primer de l'AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"No es coneix cap temperatura d'assecatge per al filament de la ranura %1% "
+"(%2%), de manera que el límit és el del PLA: %3%. Definiu el filament de la "
+"ranura o traieu-lo primer de l'AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "El valor de temps mínim no pot ser inferior a 1."
 
@@ -56014,9 +56080,6 @@ msgstr "Ara aquest fitxer no es pot iniciar des d'aquí."
 msgid "The printer has a paused print."
 msgstr "La impressora té una impressió en pausa."
 
-msgid "The printer is printing."
-msgstr "La impressora està imprimint."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Acabeu o cancel·leu aquest treball abans d'iniciar-ne un altre."
 
@@ -60990,9 +61053,6 @@ msgstr "Estadístiques de material privat"
 
 msgid "IP-Address"
 msgstr "Adreça IP"
-
-msgid "Nozzles"
-msgstr "Broquets"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

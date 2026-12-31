@@ -2122,6 +2122,9 @@ public:
     // Set the print_volume_state of PrintObject::instances,
     // return total number of printable objects.
     unsigned int  update_print_volume_state(const BuildVolume &build_volume);
+    // The instances meant to be printed that lie wholly outside every one of these volumes (one per plate): a slice leaves
+    // them out. Does not touch print_volume_state.
+    std::vector<const ModelInstance*> printable_instances_outside(const std::vector<BuildVolume> &build_volumes) const;
     // Returns true if any ModelObject was modified.
     bool 		  center_instances_around_point(const Vec2d &point);
     void 		  translate(coordf_t x, coordf_t y, coordf_t z) { for (ModelObject *o : this->objects) o->translate(x, y, z); }

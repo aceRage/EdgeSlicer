@@ -26,13 +26,14 @@ NozzleReach::NozzleReach(std::vector<Polygons> areas) : m_areas(std::move(areas)
 
 NozzleReach::NozzleReach(const Print &print)
 {
-    const size_t nozzles = print.config().nozzle_diameter.size();
-    if (!print.is_BBL_printer() || nozzles != 2 || !is_bambu_grouping_machine(print.config(), nozzles))
+    const size_t nozzles     = print.config().nozzle_diameter.size();
+    const bool   fixed_tools = print.has_fixed_tools();
+    if (!fixed_tools && (!print.is_BBL_printer() || nozzles != 2 || !is_bambu_grouping_machine(print.config(), nozzles)))
         return;
     if (const CalibMode calib = print.calib_mode(); calib == CalibMode::Calib_PA_Line || calib == CalibMode::Calib_PA_Pattern)
         return;
-    const ExtruderAreas areas = print.get_extruder_areas();
-    if (!areas.multi() || !areas.has_exclusive_regions())
+    const ExtruderAreas areas = fixed_tools ? print.fixed_tool_areas() : print.get_extruder_areas();
+    if (!areas.multi() || (!areas.has_exclusive_regions() && !(fixed_tools && print.print_mode().copy_or_mirror())))
         return;
     const Vec3d origin = print.get_plate_origin();
     *this = NozzleReach(translate_extruder_areas(areas, Vec2d(origin.x(), origin.y())).printable);
@@ -65,6 +66,8 @@ bool NozzleReach::reaches_brim(int nozzle, const ExPolygons &area, float line_sp
 
 int nozzle_of_filament(const Print &print, unsigned int filament, int layer_index)
 {
+    if (const int tool = print.fixed_tool_of_filament(filament); tool >= 0)
+        return tool;
     if (const auto group = print.get_layered_nozzle_group_result())
         if (const int nozzle = group->get_extruder_id(int(filament), layer_index); nozzle >= 0)
             return nozzle;

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-31 00:02-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6561,9 +6561,7 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr ""
-"カスタム設定表示のレイアウトを保存できませんでした。EdgeSlicerを終了するまで"
-"は保持されます。"
+msgstr "カスタム設定表示のレイアウトを保存できませんでした。EdgeSlicerを終了するまでは保持されます。"
 
 msgid "Change Region"
 msgstr "地域を変更"
@@ -13675,6 +13673,9 @@ msgstr "キャリブレーション中"
 msgid "No step selected"
 msgstr "ステップが選択されていません"
 
+msgid "The printer is printing."
+msgstr "プリンターは造形中です。"
+
 msgid "Auto-record Monitoring"
 msgstr "自動録画モニタリング"
 
@@ -15679,13 +15680,10 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr ""
-"この設定は非表示にされています。値がシステムプリセットと異なるか、オブジェク"
-"トで上書きされているため表示しています。"
+msgstr "この設定は非表示にされています。値がシステムプリセットと異なるか、オブジェクトで上書きされているため表示しています。"
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
-msgstr ""
-"この設定は非表示にされています。値がまだ保存されていないため表示しています。"
+msgstr "この設定は非表示にされています。値がまだ保存されていないため表示しています。"
 
 msgid "You hid this setting. It is shown because you opened it."
 msgstr "この設定は非表示にされています。開いたため表示しています。"
@@ -15783,9 +15781,7 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr ""
-"自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示"
-"にできます。変更した設定は表示されたままになります。"
+msgstr "自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示にできます。変更した設定は表示されたままになります。"
 
 msgid "Settings view"
 msgstr "設定の表示"
@@ -16326,12 +16322,15 @@ msgstr "エクストルーダー%dのラック: %s mm（ラック内のスロッ
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "このプロジェクトのノズルサイズ: %s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "このノズルサイズに合うプロセスがありません"
+
+msgid "Nozzles"
+msgstr "ノズル"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "このプレートでここから造形するフィラメント: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "このノズルサイズに合うプロセスがありません"
 
 msgid "Click to change the nozzle."
 msgstr "クリックしてノズルを変更します。"
@@ -16552,6 +16551,13 @@ msgid ""
 "EdgeSlicer or restart EdgeSlicer to check if there is an update to system "
 "presets."
 msgstr "不明なフィラメントがあります、EdgeSlicerを更新してください。"
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"次のスロットには、同じ材料のプリセットが見つかりませんでした。スライスする前"
+"に正しいフィラメントを選択してください:"
 
 #, c-format
 msgid ""
@@ -22208,9 +22214,7 @@ msgstr "すべて表示"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr ""
-"すべてのページが非表示にされているため、すべて表示しています。変更するには、"
-"ページのタブを右クリックしてください。"
+msgstr "すべてのページが非表示にされているため、すべて表示しています。変更するには、ページのタブを右クリックしてください。"
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -22225,9 +22229,7 @@ msgstr[0] "このページにはEdgeSlicerの設定がほかに%d件あります
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr ""
-"設定の表示を切り替えるまで表示します。常に表示するには、設定を右クリックして"
-"ください。"
+msgstr "設定の表示を切り替えるまで表示します。常に表示するには、設定を右クリックしてください。"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
@@ -24130,6 +24132,10 @@ msgid " and %1% more"
 msgstr " 他%1%件"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% のブリムは、担当ツールの到達範囲の端で短くしました。"
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% のブリムは、各ノズルの到達範囲の端で短くしました。"
 
@@ -24140,6 +24146,14 @@ msgstr "%1% のブリムは、左ノズルの到達範囲の端で短くしま�
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% のブリムは、右ノズルの到達範囲の端で短くしました。"
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"スカートは、コピーモードと反転モードが空けておく領域の端で短くしました。"
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "スカートは、担当ツールの到達範囲の端で短くしました。"
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "スカートは、各ノズルの到達範囲の端で短くしました。"
@@ -24249,13 +24263,11 @@ msgstr "ノズル%1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"フィラメント%1%は%2%ノズルに割り当てられていますが、%3%の一部がそのノズルの到"
-"達範囲（%4%）の外にあります: 最大%5$.1f mm、位置 X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f。"
+"フィラメント%1%のツールが届くのは%2%だけですが、%3%の一部がその外にあります："
+"最大 %4$.1f mm、位置 X:%5$.1f, Y:%6$.1f, Z:%7$.1f。"
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24263,6 +24275,26 @@ msgid ""
 msgstr ""
 "オブジェクトをプレートの中央に寄せるか、スカートの種類を「オブジェクトごと」"
 "にするか、スカートをオフにしてください。"
+
+msgid "Move the object into that area."
+msgstr "オブジェクトをその範囲内に移動してください。"
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"オブジェクトをその範囲内に移動するか、ツールが届くフィラメントで造形してくだ"
+"さい。"
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"フィラメント%1%は%2%ノズルに割り当てられていますが、%3%の一部がそのノズルの到"
+"達範囲（%4%）の外にあります: 最大%5$.1f mm、位置 X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f。"
 
 #, boost-format
 msgid ""
@@ -24478,6 +24510,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"プライムタワーがフィラメント%1%のツールの到達範囲（X:%2$.0f-%3$.0f, Y:%4$.0f-"
+"%5$.0f）の外にあります。プライムタワーをプレートの中央に移動してください。"
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24552,6 +24593,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "このフィラメントで造形するすべて、またはプライムタワー"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% はフィラメント%2%のツールの到達範囲（%3%）の外にあります。"
 
 #, boost-format
 msgid ""
@@ -47225,6 +47270,24 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "温度はフィラメントの熱変形温度を超えてはいけません"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"スロット %1% には %2% が入っており、加熱できるのは最高 %3% までです。温度を下"
+"げるか、先にAMSから取り出してください。"
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"スロット %1% のフィラメント (%2%) の乾燥温度が不明なため、PLAの上限 %3% が適"
+"用されます。スロットのフィラメントを設定するか、先にAMSから取り出してくださ"
+"い。"
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "最小時間の値は1未満にできません。"
 
@@ -53557,9 +53620,6 @@ msgstr "現在、このファイルはここから開始できません。"
 msgid "The printer has a paused print."
 msgstr "プリンターに一時停止中の造形があります。"
 
-msgid "The printer is printing."
-msgstr "プリンターは造形中です。"
-
 msgid "Finish or cancel that job before starting another one."
 msgstr ""
 "別のジョブを開始する前に、そのジョブを完了するかキャンセルしてください。"
@@ -58397,9 +58457,6 @@ msgstr "個人の材料統計"
 
 msgid "IP-Address"
 msgstr "IPアドレス"
-
-msgid "Nozzles"
-msgstr "ノズル"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

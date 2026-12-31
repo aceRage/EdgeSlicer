@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-31 00:02-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -6746,9 +6746,7 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr ""
-"Não foi possível salvar o layout da visualização personalizada de "
-"configurações. Ele é mantido até você fechar o EdgeSlicer."
+msgstr "Não foi possível salvar o layout da visualização personalizada de configurações. Ele é mantido até você fechar o EdgeSlicer."
 
 msgid "Change Region"
 msgstr "Alterar Região"
@@ -14055,6 +14053,9 @@ msgstr "Calibrando"
 msgid "No step selected"
 msgstr "Nenhuma etapa selecionada"
 
+msgid "The printer is printing."
+msgstr "A impressora está imprimindo."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitoramento de Auto-Registro"
 
@@ -16107,14 +16108,10 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr ""
-"Você ocultou esta configuração. Ela é exibida porque seu valor é diferente "
-"da predefinição do sistema ou porque o objeto o substitui."
+msgstr "Você ocultou esta configuração. Ela é exibida porque seu valor é diferente da predefinição do sistema ou porque o objeto o substitui."
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
-msgstr ""
-"Você ocultou esta configuração. Ela é exibida porque seu valor ainda não foi "
-"salvo."
+msgstr "Você ocultou esta configuração. Ela é exibida porque seu valor ainda não foi salvo."
 
 msgid "You hid this setting. It is shown because you opened it."
 msgstr "Você ocultou esta configuração. Ela é exibida porque você a abriu."
@@ -16215,10 +16212,7 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr ""
-"Sua própria escolha: clique com o botão direito em uma configuração, um "
-"título de seção ou uma página para ocultar. As configurações que você "
-"alterou continuam visíveis."
+msgstr "Sua própria escolha: clique com o botão direito em uma configuração, um título de seção ou uma página para ocultar. As configurações que você alterou continuam visíveis."
 
 msgid "Settings view"
 msgstr "Visualização de configurações"
@@ -16771,12 +16765,15 @@ msgstr "Rack da extrusora %d: %s mm (slots na ordem do rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Tamanhos de bico neste projeto: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Nenhum processo serve para este tamanho de bico"
+
+msgid "Nozzles"
+msgstr "Bicos"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamentos desta placa impressos aqui: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Nenhum processo serve para este tamanho de bico"
 
 msgid "Click to change the nozzle."
 msgstr "Clique para trocar o bico."
@@ -17008,6 +17005,13 @@ msgstr ""
 "Alguns filamentos desconhecidos foram mapeados para a predefinição genérica. "
 "Por favor, atualize o EdgeSlicer ou reinicie o EdgeSlicer para verificar se "
 "há uma atualização para as predefinições do sistema."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Nenhuma predefinição do material destes slots foi encontrada. Escolha o "
+"filamento correto para eles antes de fatiar:"
 
 #, c-format
 msgid ""
@@ -22881,9 +22885,7 @@ msgstr "Mostrar todas"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr ""
-"Você ocultou todas as páginas, por isso todas são exibidas. Clique com o "
-"botão direito na aba de uma página para mudar isso."
+msgstr "Você ocultou todas as páginas, por isso todas são exibidas. Clique com o botão direito na aba de uma página para mudar isso."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -22900,9 +22902,7 @@ msgstr[1] "Mais %d configurações do EdgeSlicer nesta página"
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr ""
-"Mostrá-las até você mudar a visualização de configurações. Clique com o "
-"botão direito em uma para voltar a mostrá-la definitivamente."
+msgstr "Mostrá-las até você mudar a visualização de configurações. Clique com o botão direito em uma para voltar a mostrá-la definitivamente."
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr ""
@@ -24868,6 +24868,10 @@ msgid " and %1% more"
 msgstr " e mais %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Borda de %1% encurtada no limite do alcance da sua ferramenta."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Borda de %1% encurtada no limite do alcance de cada bico."
 
@@ -24878,6 +24882,14 @@ msgstr "Borda de %1% encurtada no limite do alcance do bico esquerdo."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Borda de %1% encurtada no limite do alcance do bico direito."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Saia encurtada no limite da área que os modos Copiar e Espelhar deixam livre."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Saia encurtada no limite do alcance da sua ferramenta."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Saia encurtada no limite do alcance de cada bico."
@@ -24993,12 +25005,11 @@ msgstr "bico %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"O filamento %1% está atribuído ao bico %2%, mas parte de %3% está fora do "
-"que esse bico alcança (%4%): até %5$.1f mm, em X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"A ferramenta do filamento %1% alcança apenas %2%, mas parte da impressão "
+"(%3%) está fora disso: até %4$.1f mm, em X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25006,6 +25017,25 @@ msgid ""
 msgstr ""
 "Mova os objetos para o meio da placa, defina o tipo de saia como Por objeto "
 "ou desative a saia."
+
+msgid "Move the object into that area."
+msgstr "Mova o objeto para essa área."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Mova o objeto para essa área ou imprima-o com um filamento cuja ferramenta o "
+"alcance."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"O filamento %1% está atribuído ao bico %2%, mas parte de %3% está fora do "
+"que esse bico alcança (%4%): até %5$.1f mm, em X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25229,6 +25259,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"A torre de preparo está fora do que a ferramenta do filamento %1% alcança (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Mova a torre de preparo para o meio da "
+"placa."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25306,6 +25346,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "tudo o que ele imprime, ou a torre de preparo"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% está fora do que a ferramenta do filamento %2% alcança (%3%)."
 
 #, boost-format
 msgid ""
@@ -49227,6 +49271,24 @@ msgstr ""
 "A temperatura não deve exceder a temperatura de distorção térmica do "
 "filamento"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"O slot %1% contém %2%, que pode ser aquecido a no máximo %3%. Reduza a "
+"temperatura ou retire-o primeiro do AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Não há temperatura de secagem conhecida para o filamento no slot %1% (%2%), "
+"então o limite é o do PLA: %3%. Defina o filamento do slot ou retire-o "
+"primeiro do AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "O valor mínimo de tempo não pode ser inferior a 1."
 
@@ -55693,9 +55755,6 @@ msgstr "Este arquivo não pode ser iniciado daqui agora."
 msgid "The printer has a paused print."
 msgstr "A impressora tem uma impressão pausada."
 
-msgid "The printer is printing."
-msgstr "A impressora está imprimindo."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Conclua ou cancele esse trabalho antes de iniciar outro."
 
@@ -60645,9 +60704,6 @@ msgstr "Estatísticas de Material Privado"
 
 msgid "IP-Address"
 msgstr "Endereço IP"
-
-msgid "Nozzles"
-msgstr "Bicos"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
