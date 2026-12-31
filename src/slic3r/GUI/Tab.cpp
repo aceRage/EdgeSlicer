@@ -1,6 +1,7 @@
 // #include "libslic3r/GCodeSender.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include "SettingsPageStrip.hpp"
 #include "SettingsViewSelector.hpp"
 #include "BambuSetupNoticeDialog.hpp"
 #include "MixedSublayerUi.hpp"
@@ -3294,8 +3295,7 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
     if (view_filter().bambu() && wxGetApp().settings_view_revealed().insert(SettingsViewKeys::base_key(opt_key)).second)
         update_visibility();
 
-    auto cur_item = m_tabctrl->GetFirstVisibleItem();
-    if (cur_item < 0)
+    if (m_tabctrl->GetFirstVisibleItem() < 0)
         return;
 
     // We should to activate a tab with searched option, if it doesn't.
@@ -3304,31 +3304,25 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
     //wxGetApp().mainframe->select_tab(this);
     wxGetApp().mainframe->select_tab((wxPanel*)m_parent);
 
-    while (cur_item >= 0) {
-        if (page_title.empty()) {
-            bool has = false;
-            for (auto &g : m_pages[cur_item]->m_optgroups) {
-                for (auto &l : g->get_lines()) {
-                    for (auto &o : l.get_options()) { if (o.opt.opt_key == opt_key) { has = true; break; } }
-                    if (has) break;
-                }
-                if (has) break;
-            }
-            if (!has) {
-                cur_item = m_tabctrl->GetNextVisible(cur_item);
-                continue;
-            }
-        } else {
-            auto title = m_tabctrl->GetItemText(cur_item);
-            if (page_title != title) {
-                cur_item = m_tabctrl->GetNextVisible(cur_item);
-                continue;
-            }
-        }
-
-        m_tabctrl->SelectItem(cur_item);
-        break;
-    }
+    // The strip lists the shown pages only: its items are matched with the pages by title, as everywhere else here. Their
+    // numbers differ from m_pages' as soon as an earlier page is hidden (Speed in Basic).
+    std::vector<wxString> items, titles;
+    for (unsigned int i = 0; i < m_tabctrl->GetCount(); ++i)
+        items.push_back(m_tabctrl->GetItemText(i));
+    for (const PageShp& page : m_pages)
+        titles.push_back(translate_category(page->title(), m_type));
+    const int item = SettingsPageStrip::item_of_page(items, titles, [&](int index) {
+        if (!page_title.empty())
+            return titles[index] == page_title;
+        for (const auto& group : m_pages[index]->m_optgroups)
+            for (const Line& line : group->get_lines())
+                for (const Option& option : line.get_options())
+                    if (option.opt.opt_key == opt_key)
+                        return true;
+        return false;
+    });
+    if (item >= 0)
+        m_tabctrl->SelectItem(item);
 
     auto set_focus = [](wxWindow* win) {
         win->SetFocus();
