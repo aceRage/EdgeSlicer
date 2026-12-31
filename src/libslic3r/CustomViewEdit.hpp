@@ -62,6 +62,10 @@ public:
     bool click_section(CustomViewKind kind, size_t page, size_t section);
     bool click_row(CustomViewKind kind, size_t page, size_t section, size_t row);
 
+    // Not a click but a wish: off hides the page, section or setting, on shows it (all of it, if nothing of it would
+    // show). section and row -1: the page, the section. False as above.
+    bool set_shown(CustomViewKind kind, int page, int section, int row, bool on);
+
     void set_base(ViewChoice base);
     // The page as its base shows it.
     void reset_page(CustomViewKind kind, size_t page);

@@ -209,6 +209,23 @@ bool CustomViewEditor::click_row(CustomViewKind kind, size_t page, size_t sectio
     });
 }
 
+bool CustomViewEditor::set_shown(CustomViewKind kind, int page, int section, int row, bool on)
+{
+    if (row >= 0)
+        return row_ticked(kind, page, section, row) == on || click_row(kind, page, section, row);
+    if (on)
+        return section >= 0 ? section_tick(kind, page, section) != Tick::Off || click_section(kind, page, section) :
+                              page_tick(kind, page) != Tick::Off || click_page(kind, page);
+    return change(kind, [&]() {
+        const CustomViewCatalogue::Page &p    = m_catalogue.pages(kind)[page];
+        CustomViewSets                  &sets = *m_layout.sets(kind);
+        if (section >= 0)
+            sets.hide_section(p.key, p.sections[section].key);
+        else
+            sets.hide_page(p.key);
+    });
+}
+
 void CustomViewEditor::set_base(ViewChoice base)
 {
     change(CustomViewKind::None, [&]() { m_layout.base = base == ViewChoice::Custom ? ViewChoice::Advanced : base; });

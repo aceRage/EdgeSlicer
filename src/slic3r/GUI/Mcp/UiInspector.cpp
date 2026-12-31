@@ -18,6 +18,7 @@
 #include "slic3r/GUI/BBLTopbar.hpp"
 #include "slic3r/GUI/Calibration.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/CustomViewDialog.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/ExtraRenderers.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -2393,6 +2394,8 @@ std::pair<wxWindow*, std::string> key_target(wxWindow* w)
         return {w, "combo"};
     if (dynamic_cast<::TabCtrl*>(w) != nullptr)
         return {w, "selector"};
+    if (dynamic_cast<CustomViewTree*>(w) != nullptr)
+        return {w, "check_tree"};
     if (auto* spin = dynamic_cast<::SpinInput*>(w))
         return {spin->GetTextCtrl(), "spin"};
     if (dynamic_cast<::TextInput*>(w) != nullptr || dynamic_cast<wxTextCtrl*>(w) != nullptr)

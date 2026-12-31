@@ -126,6 +126,9 @@ json tab_json(const PanelTab& t, bool shown)
     const int                   selected = t.tab->page_strip() != nullptr ? t.tab->page_strip()->GetSelection() : -1;
     for (size_t i = 0; i < names.size(); ++i)
         pages.push_back({{"index", i}, {"title", names[i].title}, {"label", names[i].label}, {"changed", t.tab->page_strip()->GetItemChanges((unsigned int) i)}});
+    // The user hid these in the Custom settings view: the list on screen has no tab for them.
+    for (const Page* page : t.tab->pages_hidden_by_user())
+        pages.push_back({{"title", into_u8(page->title())}, {"label", into_u8(Tab::translate_category(page->title(), t.tab->type()))}, {"hidden", true}});
     out["pages"]    = std::move(pages);
     out["selected"] = selected >= 0 && selected < int(names.size()) ? json(names[size_t(selected)].title) : json(nullptr);
     return out;
@@ -389,7 +392,7 @@ void register_reach_tools(CommandCatalog& catalog)
         "Objects has nothing selected), `page` (the page picked in its page list) and `tabs`: each tab's list of pages "
         "(index, `title` as settings_page_select takes it, `label` as its tab shows it, `changed`: how many of its settings are changed, "
         "the orange number on its tab: from the saved preset for the process, an own value for an object, part, height range or plate), the page picked, whether it is "
-        "shown and, for the object tabs, `has_target` (it holds an object's, part's or range's settings). It only reads; "
+        "shown, pages the user hid in the Custom settings view (`hidden`, no index) and, for the object tabs, `has_target` (it holds an object's, part's or range's settings). It only reads; "
         "widget_list then reads the rows of the page on screen.",
         object_schema({{"type", tab_prop}}),
         [](const json& args, ToolContext& ctx) {
@@ -406,7 +409,7 @@ void register_reach_tools(CommandCatalog& catalog)
         "one part has no part rows) a part's or modifier's row, or with `min_z` and `max_z` a height range's row; "
         "`page` then picks a page of the page list by its title or label, any case (Quality, Strength, Speed, Support, "
         "Multimaterial, Others, Filament, ...). An object row turns the switch to Objects unless `region` says otherwise. Nothing "
-        "changes a setting. The page draws a moment later: read it with settings_list_pages and widget_list. Refused: "
+        "changes a setting. A page hidden in the Custom settings view opens as a search result does: its settings show until the view changes (`opened_hidden`). The page draws a moment later: read it with settings_list_pages and widget_list. Refused: "
         "no_such_page (the reply lists the pages), not_shown (Objects with nothing selected has no page to pick). The "
         "sidebar shows on Prepare and Preview; from another tab this shows Prepare.",
         object_schema({{"region", enum_prop({"global", "objects"}, "The Global / Objects switch.")},
@@ -454,7 +457,23 @@ void register_reach_tools(CommandCatalog& catalog)
                     panel.switch_to_object(false);
                 return json();
             });
-            return ToolResult::ok(ctx.run_ui([page, paged] {
+            bool opened = false;
+            if (paged)
+                opened = ctx.run_ui([page]() -> json {
+                    const std::vector<PanelTab> tabs  = panel_tabs();
+                    const PanelTab*             shown = shown_tab(tabs);
+                    if (shown == nullptr || match_settings_page(strip_pages(*shown->tab), page) >= 0)
+                        return false;
+                    const std::vector<const Page*> hidden = shown->tab->pages_hidden_by_user();
+                    std::vector<PageName>          names;
+                    for (const Page* p : hidden)
+                        names.push_back({into_u8(p->title()), into_u8(Tab::translate_category(p->title(), shown->tab->type()))});
+                    const int index = match_settings_page(names, page);
+                    if (index >= 0)
+                        shown->tab->reveal_hidden_settings(*hidden[size_t(index)]);
+                    return index >= 0;
+                }).get<bool>();
+            return ToolResult::ok(ctx.run_ui([page, paged, opened] {
                 json reply = panel_json("");
                 if (!paged)
                     return reply;
@@ -474,6 +493,8 @@ void register_reach_tools(CommandCatalog& catalog)
                 shown->tab->page_strip()->SelectItem(index);
                 reply              = panel_json("");
                 reply["requested"] = names[size_t(index)].title;
+                if (opened)
+                    reply["opened_hidden"] = true;
                 return reply;
             }));
         });

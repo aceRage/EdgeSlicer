@@ -227,12 +227,34 @@ Content parse(const std::string &text)
         out.version = value < 0 ? 0 : value > std::numeric_limits<int>::max() ? std::numeric_limits<int>::max() : int(value);
     }
     if (const json *layout = member(document["layouts"], active_name(document).c_str())) {
+        out.present         = layout->is_object();
         out.layout.base     = base_of(member(*layout, "base"));
         out.layout.process  = sets_of(member(*layout, "process"));
         out.layout.filament = sets_of(member(*layout, "filament"));
         out.layout.printer  = sets_of(member(*layout, "printer"));
     }
     return out;
+}
+
+ImportError import_file(const std::string &path, Content &content)
+{
+    content = {};
+    std::string text;
+    try {
+        if (boost::filesystem::file_size(path) > max_size)
+            return ImportError::NoLayout;
+        load_string_file(path, text);
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(error) << "Custom settings view: the file to import cannot be read: " << e.what();
+        return ImportError::Unreadable;
+    }
+    content = parse(text);
+    return content.ok && content.present ? ImportError::None : ImportError::NoLayout;
+}
+
+bool export_file(const std::string &path, const CustomViewLayout &layout, std::string *error)
+{
+    return write_file_atomically(path, serialize(layout, std::string()), error, true);
 }
 
 std::string serialize(const CustomViewLayout &layout, const std::string &previous)
@@ -315,7 +337,28 @@ bool CustomViewStore::refresh()
     return m_layout != before;
 }
 
-bool CustomViewStore::update(const std::function<void(CustomViewLayout &)> &change, std::string *error)
+std::string CustomViewStore::beside(const std::string &suffix) const
+{
+    boost::filesystem::path path(m_path);
+    path.replace_extension(suffix);
+    return path.string();
+}
+
+std::string CustomViewStore::backup_path() const { return beside(".bak.json"); }
+
+bool CustomViewStore::put_damaged_aside(std::string &error)
+{
+    const std::string to = m_path + ".bad";
+    if (const std::error_code ec = rename_file(m_path, to)) {
+        error = ec.message();
+        return false;
+    }
+    m_damaged_copy = to;
+    m_state        = State::Missing;
+    return true;
+}
+
+bool CustomViewStore::update(const std::function<void(CustomViewLayout &)> &change, std::string *error, bool backup)
 {
     refresh();
     change(m_layout);
@@ -323,14 +366,24 @@ bool CustomViewStore::update(const std::function<void(CustomViewLayout &)> &chan
         m_layout.base = ViewChoice::Advanced;
     m_has_layout = true;
     m_changed    = true;
-    if (m_state == State::Damaged || m_state == State::Unreadable) {
+    std::string why;
+    if (m_state == State::Unreadable || (m_state == State::Damaged && !put_damaged_aside(why))) {
         if (error != nullptr)
-            *error = m_state == State::Damaged ? "the file is damaged" : "the file cannot be read";
+            *error = why.empty() ? "the file cannot be read" : why;
         return false;
     }
     const std::string text = CustomViewFile::serialize(m_layout, m_text);
     if (m_state != State::Read || text != m_text) {
-        std::string why;
+        if (m_state == State::Read) {
+            const std::string newer = m_version > CustomViewFile::version ? beside(".v" + std::to_string(m_version) + ".json") : std::string();
+            boost::system::error_code ec;
+            // The copies are a help, not a condition: the change is written without them too.
+            if (!newer.empty() && !boost::filesystem::exists(newer, ec) && !write_file_atomically(newer, m_text, &why, true))
+                BOOST_LOG_TRIVIAL(error) << "Custom settings view: no copy of the newer version's file: " << why;
+            if (backup && !write_file_atomically(backup_path(), m_text, &why, true))
+                BOOST_LOG_TRIVIAL(error) << "Custom settings view: no backup of the layout file: " << why;
+            why.clear();
+        }
         if (!write_file_atomically(m_path, text, &why, true)) {
             BOOST_LOG_TRIVIAL(error) << "Custom settings view: the layout file was not written: " << why;
             if (error != nullptr)

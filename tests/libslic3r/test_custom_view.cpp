@@ -388,7 +388,7 @@ TEST_CASE("Custom view store: a file broken while EdgeSlicer runs changes nothin
     CHECK(store.layout().process.page_hidden("Others"));
 }
 
-TEST_CASE("Custom view store: a damaged file shows the default and is not overwritten", "[CustomView]")
+TEST_CASE("Custom view store: a damaged file shows the default and is kept aside", "[CustomView]")
 {
     ScratchDir dir;
     dir.write("{ \"version\": 1, \"layou");
@@ -397,9 +397,71 @@ TEST_CASE("Custom view store: a damaged file shows the default and is not overwr
     CHECK(store.state() == CustomViewStore::State::Damaged);
     CHECK_FALSE(store.has_layout());
     CHECK(store.layout() == CustomViewLayout());
+    CHECK(dir.read() == "{ \"version\": 1, \"layou"); // reading leaves it alone
+    CHECK(store.take_damaged_copy().empty());
+    CHECK(store.update([](CustomViewLayout &l) { l.process.hide_page("Speed"); }));
+    CHECK(store.state() == CustomViewStore::State::Read);
+    const std::string kept = store.take_damaged_copy();
+    CHECK(kept == dir.file() + ".bad");
+    CHECK(store.take_damaged_copy().empty()); // said once
+    std::string text;
+    Slic3r::load_string_file(kept, text);
+    CHECK(text == "{ \"version\": 1, \"layou");
+    CustomViewStore again;
+    again.open(dir.file());
+    CHECK(again.layout().process.page_hidden("Speed"));
+}
+
+TEST_CASE("Custom view store: copies before a change", "[CustomView]")
+{
+    ScratchDir      dir;
+    CustomViewStore store;
+    store.open(dir.file());
+    REQUIRE(store.update([](CustomViewLayout &l) { l.process.hide_page("Speed"); }, nullptr, true));
+    CHECK_FALSE(fs::exists(store.backup_path())); // nothing there to keep yet
+    REQUIRE(store.update([](CustomViewLayout &l) { l.process.hide_page("Others"); }, nullptr, true));
+    REQUIRE(store.update([](CustomViewLayout &l) { l.process.hide_page("Quality"); }));
+    CustomViewFile::Content kept;
+    REQUIRE(CustomViewFile::import_file(store.backup_path(), kept) == CustomViewFile::ImportError::None);
+    CHECK(kept.layout.process.hidden_pages == std::set<std::string>{"Speed"});
+
+    // The file of a newer version: copied once, as it was.
+    const std::string newer = R"({"version": 7, "layouts": {"default": {"base": "basic", "wheels": 4}}})";
+    dir.write(newer);
+    REQUIRE(store.update([](CustomViewLayout &) {}));
+    const std::string copy = (fs::path(dir.path) / "custom_view.v7.json").string();
+    REQUIRE(store.update([](CustomViewLayout &l) { l.process.hide_page("Others"); }));
+    REQUIRE(store.update([](CustomViewLayout &l) { l.process.hide_page("Speed"); }));
+    std::string text;
+    Slic3r::load_string_file(copy, text);
+    CHECK(text.find("Others") == std::string::npos);
+    CHECK(text.find("\"wheels\"") != std::string::npos);
+    CHECK(dir.read().find("\"wheels\"") != std::string::npos);
+}
+
+TEST_CASE("Custom view file: export and import", "[CustomView]")
+{
+    ScratchDir       dir;
+    CustomViewLayout layout;
+    layout.base = ViewChoice::Bambu;
+    layout.process.hide_section("Quality", "Seam");
+    layout.printer.hide_key("nozzle_type");
+    const std::string file = (fs::path(dir.path) / "mine.json").string();
+    REQUIRE(CustomViewFile::export_file(file, layout));
+    CustomViewFile::Content content;
+    REQUIRE(CustomViewFile::import_file(file, content) == CustomViewFile::ImportError::None);
+    CHECK(content.layout == layout);
+
     std::string error;
-    CHECK_FALSE(store.update([](CustomViewLayout &l) { l.process.hide_page("Speed"); }, &error));
+    CHECK_FALSE(CustomViewFile::export_file((fs::path(dir.path) / "none" / "mine.json").string(), layout, &error));
     CHECK_FALSE(error.empty());
-    CHECK(dir.read() == "{ \"version\": 1, \"layou");
-    CHECK(store.layout().process.page_hidden("Speed"));
+    CHECK(CustomViewFile::import_file(file + "x", content) == CustomViewFile::ImportError::Unreadable);
+    // Another program's file, a file with no layout in it, a layout of another type, and one too large to be one.
+    for (const std::string &text : {std::string(R"({"name": "0.20mm Standard", "layer_height": "0.2"})"), std::string(R"({"layouts": {}})"),
+                                    std::string(R"({"layouts": {"default": 5}})"), std::string("PK\x03\x04"),
+                                    R"({"layouts": {"default": {}}})" + std::string(CustomViewFile::max_size, ' ')}) {
+        INFO(text.substr(0, 60));
+        dir.write(text);
+        CHECK(CustomViewFile::import_file(dir.file(), content) == CustomViewFile::ImportError::NoLayout);
+    }
 }

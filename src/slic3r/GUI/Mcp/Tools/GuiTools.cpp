@@ -479,7 +479,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "Presses a key on one control by its `ref` from widget_list, as if it had the keyboard; the focus stays where it is and no real "
         "key is pressed. `key` by kind: a combo box of the app's own kind takes the arrows (the next row), enter or space (opens the "
         "list), and in a list that filters escape, backspace and a character; page tabs the arrows; a number field up and down; a text field "
-        "up, down, pageup, pagedown and escape; a list the arrows, home, end, pageup, pagedown and escape (`shift` extends the "
+        "up, down, pageup, pagedown and escape; the tree of \"Customize view\" the arrows, home, end, pageup, pagedown and space (its box); a list the arrows, home, end, pageup, pagedown and escape (`shift` extends the "
         "selection), and the list of objects also delete and a digit (the filament), which act on the rows selected in the list: "
         "the selection of the 3D view does not follow the arrows here, object_select sets both. `repeat` holds the key down for that many "
         "presses. The reply has the value or the selected rows before and after, and `taken: false` when the control uses no such "

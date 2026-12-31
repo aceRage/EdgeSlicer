@@ -512,6 +512,8 @@ public:
     void            bind_custom_view_page_menu();
     // Base keys whose value differs from the system preset or is not saved: hidden, they show in the Custom view.
     std::set<std::string> changed_settings();
+    // The pages without a tab in the strip that would have one if the user had hidden nothing.
+    std::vector<const Page*> pages_hidden_by_user() const;
     // Shows what the user hid on the page until the view changes.
     void            reveal_hidden_settings(const Page& page);
     virtual void    msw_rescale();

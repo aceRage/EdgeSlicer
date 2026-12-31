@@ -29,6 +29,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 
 namespace Slic3r {
 
@@ -84,6 +85,7 @@ constexpr size_t max_size = 1024 * 1024; // a layout that names every setting is
 struct Content
 {
     bool             ok      = false; // a layout file; `layout` is the default one when not
+    bool             present = false; // it holds a layout: a file with none is no use to import
     int              version = 0;
     CustomViewLayout layout;
 };
@@ -96,6 +98,12 @@ Content parse(const std::string &text);
 std::string serialize(const CustomViewLayout &layout, const std::string &previous);
 // The present key of a setting that was renamed, `key` itself when it exists or nothing is known of it.
 std::string present_key(const std::string &key);
+
+enum class ImportError { None, Unreadable, NoLayout };
+// A layout out of a file somebody else may have made: only what parse() understands of it is taken.
+ImportError import_file(const std::string &path, Content &content);
+// `layout` alone in a file of its own.
+bool        export_file(const std::string &path, const CustomViewLayout &layout, std::string *error = nullptr);
 
 } // namespace CustomViewFile
 
@@ -123,13 +131,23 @@ public:
     bool                    has_layout() const { return m_has_layout; }
 
     // Changes the layout, on top of what the file holds now, and writes the file. The layout is changed in any case;
-    // false with a message when the file was not written (a damaged or unreadable file is never overwritten).
-    bool update(const std::function<void(CustomViewLayout &)> &change, std::string *error = nullptr);
+    // false with a message when the file was not written.
+    // A damaged file is renamed to "<file>.bad" first and one that cannot be read is left alone. The file of a newer
+    // version is copied to "custom_view.v<version>.json" before the first change. `backup`: the file as it was goes to
+    // backup_path().
+    bool update(const std::function<void(CustomViewLayout &)> &change, std::string *error = nullptr, bool backup = false);
+    // Beside the file: "custom_view.bak.json".
+    std::string backup_path() const;
+    // Where a damaged file went since the last call, empty when none did.
+    std::string take_damaged_copy() { return std::exchange(m_damaged_copy, std::string()); }
 
 private:
-    void read();
+    void        read();
+    bool        put_damaged_aside(std::string &error);
+    std::string beside(const std::string &suffix) const;
 
     std::string      m_path;
+    std::string      m_damaged_copy;
     std::string      m_text; // the file as read or written last
     CustomViewLayout m_layout;
     State            m_state      = State::Missing;

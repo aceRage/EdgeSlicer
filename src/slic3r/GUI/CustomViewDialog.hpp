@@ -45,6 +45,10 @@ struct CustomViewNames
     std::map<CustomViewKind, std::vector<Page>> pages;
 };
 
+// The settings tabs as a catalogue: what the window lists and the automation's view_set takes. `names` in the user's
+// language, in the same places.
+CustomViewCatalogue read_custom_view_catalogue(CustomViewNames& names);
+
 class CustomViewTree : public wxVListBox, public HasAgentRegions
 {
 public:
@@ -113,6 +117,8 @@ protected:
 private:
     void apply();
     void refresh();
+    void import_layout();
+    void export_layout();
     void on_char_hook(wxKeyEvent& event);
 
     CustomViewNames                   m_names;
