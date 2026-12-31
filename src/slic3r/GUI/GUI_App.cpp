@@ -188,6 +188,7 @@
 #include "BitmapCache.hpp"
 #include "Notebook.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 #include "Widgets/SideButton.hpp"
 #include "Widgets/ProgressDialog.hpp"
 
@@ -974,9 +975,10 @@ private:
             version  = std::string("V") + EDGESLICER_FULL_VERSION;
             betaText = wxEmptyString; // the title already says EdgeSlicer; a second line saying so again was redundant (2026-09-05)
 
-            titleFont   = Label::sysFont(22, true); // bold, like the wordmark
-            versionFont = Label::Body_13;
-            loadingFont = Label::Body_11;
+            // Drawn into the splash picture, which keeps its size.
+            titleFont   = Label::fixedFont(22, true); // bold, like the wordmark
+            versionFont = Label::fixedFont(13);
+            loadingFont = Label::fixedFont(11);
         }
     }
     m_constant_text;
@@ -3623,6 +3625,12 @@ bool GUI_App::on_init_inner()
 
     // The UI theme (docs/themes.md) hands over its colours, fonts and shapes before any are made.
     Theme::load(app_config->get("ui_theme"));
+    // Preferences > General > Text size: before the first font, and only here. A change shows after a restart.
+    TextSize::set_percent(TextSize::parse(app_config->get(TextSize::CONFIG_KEY)));
+    app_config->set(TextSize::CONFIG_KEY, std::to_string(TextSize::percent())); // so Preferences shows what is running
+    m_em_unit = TextSize::em(m_display_em_unit, TextSize::percent());
+    if (TextSize::percent() != TextSize::DEFAULT_PERCENT)
+        BOOST_LOG_TRIVIAL(warning) << "Text size: " << TextSize::percent() << " %";
     ::Label::initSysFont();
 
     // Set initialization of image handlers before any UI actions - See GH issue #7469
@@ -5193,14 +5201,14 @@ void GUI_App::init_fonts()
     m_normal_font = Label::Body_10;
 
 #ifdef __WXMAC__
-    m_small_font.SetPointSize(11);
-    m_bold_font.SetPointSize(13);
+    m_small_font.SetFractionalPointSize(TextSize::font_points(11, TextSize::percent()));
+    m_bold_font.SetFractionalPointSize(TextSize::font_points(13, TextSize::percent()));
 #endif /*__WXMAC__*/
 
     // wxSYS_OEM_FIXED_FONT and wxSYS_ANSI_FIXED_FONT use the same as
     // DEFAULT in wxGtk. Use the TELETYPE family as a work-around
     m_code_font = wxFont(wxFontInfo().Family(wxFONTFAMILY_TELETYPE));
-    m_code_font.SetPointSize(m_small_font.GetPointSize());
+    m_code_font.SetFractionalPointSize(m_small_font.GetFractionalPointSize());
 }
 
 void GUI_App::update_fonts(const MainFrame *main_frame)
@@ -5217,7 +5225,8 @@ void GUI_App::update_fonts(const MainFrame *main_frame)
     m_bold_font     = m_normal_font.Bold();
     m_link_font     = m_bold_font.Underlined();
     m_em_unit       = main_frame->em_unit();
-    m_code_font.SetPointSize(m_small_font.GetPointSize());
+    m_display_em_unit = main_frame->display_em_unit();
+    m_code_font.SetFractionalPointSize(m_small_font.GetFractionalPointSize());
 }
 
 void GUI_App::set_label_clr_modified(const wxColour& clr)
@@ -5298,7 +5307,8 @@ bool GUI_App::tabs_as_menu() const
 
 wxSize GUI_App::get_min_size() const
 {
-    return wxSize(76*m_em_unit, 49 * m_em_unit);
+    // Icons and margins do not shrink with the text.
+    return wxSize(76 * room_em_unit(), 49 * room_em_unit());
 }
 
 float GUI_App::toolbar_icon_scale(const bool is_limited/* = false*/) const
@@ -5306,7 +5316,7 @@ float GUI_App::toolbar_icon_scale(const bool is_limited/* = false*/) const
 #ifdef __APPLE__
     const float icon_sc = 1.0f; // for Retina display will be used its own scale
 #else
-    const float icon_sc = m_em_unit * 0.1f;
+    const float icon_sc = m_display_em_unit * 0.1f;
 #endif // __APPLE__
 
     //return icon_sc;
@@ -5331,7 +5341,7 @@ void GUI_App::set_auto_toolbar_icon_scale(float scale) const
 #ifdef __APPLE__
     const float icon_sc = 1.0f; // for Retina display will be used its own scale
 #else
-    const float icon_sc = m_em_unit * 0.1f;
+    const float icon_sc = m_display_em_unit * 0.1f;
 #endif // __APPLE__
 
     long int_val = std::min(int(std::lround(scale / icon_sc * 100)), 100);

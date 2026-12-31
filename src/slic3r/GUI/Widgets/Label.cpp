@@ -1,5 +1,6 @@
 #include "libslic3r/Utils.hpp"
 #include "Label.hpp"
+#include "TextSize.hpp"
 #include "StaticBox.hpp"
 #include <wx/intl.h> // For wxLocale
 #include <wx/dcclient.h>
@@ -26,7 +27,25 @@ wxFont Label::ThemedButtonFont(wxFont const &font)
     return themed.SetFaceName(g_theme_button_face) ? themed : font;
 }
 
+wxFont Label::ScaledFont(wxFont font)
+{
+    const int percent = Slic3r::GUI::TextSize::percent();
+    if (percent != Slic3r::GUI::TextSize::DEFAULT_PERCENT && font.IsOk())
+        font.SetFractionalPointSize(Slic3r::GUI::TextSize::font_points(font.GetFractionalPointSize(), percent));
+    return font;
+}
+
+int Label::TextDIP(int dip, const wxWindow *window)
+{
+    return Slic3r::GUI::TextSize::box(wxWindow::FromDIP(dip, window), Slic3r::GUI::TextSize::percent());
+}
+
 wxFont Label::sysFont(int size, bool bold)
+{
+    return ScaledFont(fixedFont(size, bold));
+}
+
+wxFont Label::fixedFont(int size, bool bold)
 {
 //#ifdef __linux__
 //    return wxFont{};

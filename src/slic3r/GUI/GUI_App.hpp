@@ -316,6 +316,8 @@ private:
     int             m_em_unit; // width of a "m"-symbol in pixels for current system font
                                // Note: for 100% Scale m_em_unit = 10 -> it's a good enough coefficient for a size setting of controls
 
+    int             m_display_em_unit{ 10 }; // m_em_unit without the text size of Preferences: the display scaling alone
+
     std::unique_ptr<wxLocale> 	  m_wxLocale;
     // System language, from locales, owned by wxWidgets.
     const wxLanguageInfo		 *m_language_info_system = nullptr;
@@ -633,6 +635,10 @@ public:
     void            notify_plugin_permissions_changed(const std::string& plugin_key);
     const wxFont&   link_font()             { return m_link_font; }
     int             em_unit() const         { return m_em_unit; }
+    // For sizes that have nothing to do with text (3D view, icons): 10 at 100 % display scaling whatever the text size is.
+    int             display_em_unit() const { return m_display_em_unit; }
+    // The least room for something with text, icons and margins side by side: the larger of the two.
+    int             room_em_unit() const    { return m_em_unit > m_display_em_unit ? m_em_unit : m_display_em_unit; }
     bool            tabs_as_menu() const;
     wxSize          get_min_size() const;
     float           toolbar_icon_scale(const bool is_limited = false) const;

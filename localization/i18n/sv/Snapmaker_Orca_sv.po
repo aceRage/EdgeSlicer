@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -18316,6 +18316,17 @@ msgstr "Bilden kunde inte tillämpas."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Bildfyllningen tillämpades: %1% facetter, %2% filament."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr "Textstorleken %s%% visas efter en omstart: starta om EdgeSlicer nu?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Om projektet har osparade ändringar blir du först ombedd att spara det."
+
+msgid "Restart now"
+msgstr "Starta om nu"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Byte av språk krävs för omstart.\n"
 
@@ -18671,6 +18682,19 @@ msgstr "Aktivera mörkt läge"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Det aktuella temat väljer ljust eller mörkt (huvudmenyn > Teman...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (standard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Gör texten i EdgeSlicer mindre eller större. Rader och knappar med text "
+"följer med, ikoner behåller sin storlek. Läggs till systemets skärmskalning "
+"och visas efter en omstart."
 
 msgid "Color set"
 msgstr "Färguppsättning"
@@ -56566,13 +56590,6 @@ msgid ""
 msgstr ""
 "Temat \"%s\" har tillämpats. Dess typsnitt visas efter en omstart: starta om "
 "EdgeSlicer nu?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Om projektet har osparade ändringar blir du först ombedd att spara det."
-
-msgid "Restart now"
-msgstr "Starta om nu"
 
 msgid "Choose a theme"
 msgstr "Välj ett tema"

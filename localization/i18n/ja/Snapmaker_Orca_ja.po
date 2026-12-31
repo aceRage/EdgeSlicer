@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -18077,6 +18077,18 @@ msgstr "画像を適用できませんでした。"
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "画像塗りつぶしを適用しました: %1%面、%2%色のフィラメント。"
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"文字の大きさ %s%% は再起動後に反映されます。今すぐ EdgeSlicer を再起動します"
+"か?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "プロジェクトに未保存の変更がある場合は、先に保存するか確認します。"
+
+msgid "Restart now"
+msgstr "今すぐ再起動"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "言語を切り替えるには、再起動が必要です。\n"
 
@@ -18425,6 +18437,19 @@ msgstr "ダークモードを有効化"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "現在のテーマで明暗を選びます（メインメニュー > テーマ...）。"
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%%(デフォルト)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer の文字を小さくまたは大きくします。文字を含む行とボタンも合わせて変"
+"わり、アイコンの大きさは変わりません。システムの表示スケールに加えて適用さ"
+"れ、再起動後に反映されます。"
 
 msgid "Color set"
 msgstr "カラーセット"
@@ -55397,12 +55422,6 @@ msgid ""
 msgstr ""
 "テーマ\"%s\"を適用しました。フォントは再起動後に反映されます。今すぐ"
 "EdgeSlicerを再起動しますか？"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "プロジェクトに未保存の変更がある場合は、先に保存するか確認します。"
-
-msgid "Restart now"
-msgstr "今すぐ再起動"
 
 msgid "Choose a theme"
 msgstr "テーマを選択"

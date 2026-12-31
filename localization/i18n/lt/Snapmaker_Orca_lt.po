@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -18494,6 +18494,20 @@ msgstr "Nepavyko pritaikyti vaizdo."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Užpildymas vaizdu pritaikytas: briaunainių paviršių – %1%, gijų – %2%."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"%s%% teksto dydis bus matomas paleidus iš naujo: paleisti EdgeSlicer iš "
+"naujo dabar?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Jei projekte yra neišsaugotų pakeitimų, pirmiausia būsite paprašyti jį "
+"išsaugoti."
+
+msgid "Restart now"
+msgstr "Paleisti iš naujo dabar"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Kalbos keitimas reikalauja programos paleidimo iš naujo.\n"
 
@@ -18851,6 +18865,19 @@ msgstr "Įjungti tamsųjį režimą"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "Šviesų ar tamsų režimą lemia dabartinė tema (pagrindinis meniu > Temos...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (numatytasis)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Sumažina arba padidina EdgeSlicer tekstą. Eilutės ir mygtukai su tekstu "
+"prisitaiko, piktogramų dydis nesikeičia. Taikoma kartu su sistemos ekrano "
+"masteliu ir matoma paleidus iš naujo."
 
 msgid "Color set"
 msgstr "Spalvų rinkinys"
@@ -57151,14 +57178,6 @@ msgid ""
 msgstr ""
 "Tema „%s“ pritaikyta. Jos šriftai pasirodys paleidus iš naujo: ar paleisti "
 "EdgeSlicer iš naujo dabar?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Jei projekte yra neišsaugotų pakeitimų, pirmiausia būsite paprašyti jį "
-"išsaugoti."
-
-msgid "Restart now"
-msgstr "Paleisti iš naujo dabar"
 
 msgid "Choose a theme"
 msgstr "Pasirinkite temą"

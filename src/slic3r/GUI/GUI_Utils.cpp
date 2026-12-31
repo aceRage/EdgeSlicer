@@ -2,6 +2,8 @@
 #include "GUI_Utils.hpp"
 #include "AgentMenu.hpp"
 #include "GUI_App.hpp"
+#include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 
 #include <algorithm>
 #include <boost/lexical_cast.hpp>
@@ -219,6 +221,14 @@ int get_dpi_for_window(const wxWindow *window)
 }
 
 wxFont get_default_font_for_dpi(const wxWindow *window, int dpi)
+{
+    return ::Label::ScaledFont(get_system_font_for_dpi(window, dpi));
+}
+
+int  scale_em_to_text(int display_em) { return TextSize::em(display_em, TextSize::percent()); }
+bool text_size_is_default() { return TextSize::percent() == TextSize::DEFAULT_PERCENT; }
+
+wxFont get_system_font_for_dpi(const wxWindow *window, int dpi)
 {
 #ifdef _WIN32
     // First try to load the font with the Windows 10 specific way.

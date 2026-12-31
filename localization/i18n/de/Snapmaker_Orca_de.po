@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -18860,6 +18860,20 @@ msgstr "Das Bild konnte nicht angewendet werden."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Bildfüllung angewendet: %1% Facetten, %2% Filamente."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Eine Textgröße von %s%% wird erst nach einem Neustart sichtbar: EdgeSlicer "
+"jetzt neu starten?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Wenn das Projekt nicht gespeicherte Änderungen hat, werden Sie zuerst "
+"gefragt, ob Sie es speichern möchten."
+
+msgid "Restart now"
+msgstr "Jetzt neu starten"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Der Wechsel der Sprache erfordert einen Neustart der Anwendung.\n"
 
@@ -19220,6 +19234,19 @@ msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "Das aktuelle Farbschema bestimmt hell oder dunkel (Hauptmenü > "
 "Farbschemas...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (Standard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Macht den Text von EdgeSlicer kleiner oder größer. Zeilen und Schaltflächen "
+"mit Text passen sich an, Symbole behalten ihre Größe. Wirkt zusätzlich zur "
+"Anzeigeskalierung des Systems und wird nach einem Neustart sichtbar."
 
 msgid "Color set"
 msgstr "Farbsatz"
@@ -58348,14 +58375,6 @@ msgid ""
 msgstr ""
 "Das Farbschema \"%s\" ist angewendet. Seine Schriftarten werden nach einem "
 "Neustart angezeigt: EdgeSlicer jetzt neu starten?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Wenn das Projekt nicht gespeicherte Änderungen hat, werden Sie zuerst "
-"gefragt, ob Sie es speichern möchten."
-
-msgid "Restart now"
-msgstr "Jetzt neu starten"
 
 msgid "Choose a theme"
 msgstr "Farbschema wählen"

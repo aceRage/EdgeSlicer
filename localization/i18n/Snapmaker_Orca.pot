@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -16160,6 +16160,16 @@ msgstr ""
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr ""
 
+#, possible-c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+
+msgid "Restart now"
+msgstr ""
+
 msgid "Switching the language requires application restart.\n"
 msgstr ""
 
@@ -16475,6 +16485,16 @@ msgid "Enable dark mode"
 msgstr ""
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
+msgstr ""
+
+#, possible-c-format
+msgid "%d%% (default)"
+msgstr ""
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
 msgstr ""
 
 msgid "Color set"
@@ -46892,12 +46912,6 @@ msgstr ""
 msgid ""
 "The \"%s\" theme is applied. Its fonts show after a restart: restart "
 "EdgeSlicer now?"
-msgstr ""
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-
-msgid "Restart now"
 msgstr ""
 
 msgid "Choose a theme"

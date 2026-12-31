@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -18667,6 +18667,19 @@ msgstr "No s'ha pogut aplicar la imatge."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Emplenament amb imatge aplicat: %1% facetes, %2% filaments."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Una mida del text del %s%% es mostra després de reiniciar: voleu reiniciar "
+"EdgeSlicer ara?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Si el projecte té canvis sense desar, primer se us demanarà que el deseu."
+
+msgid "Restart now"
+msgstr "Reiniciar ara"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Per canviar d'idioma cal reiniciar l'aplicació.\n"
 
@@ -19024,6 +19037,19 @@ msgstr "Activar el mode fosc"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "El tema actual tria clar o fosc (menú principal > Temes...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (per defecte)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Fa el text d'EdgeSlicer més petit o més gran. Les files i els botons amb "
+"text s'hi adapten, les icones mantenen la mida. S'afegeix a l'escala de "
+"pantalla del sistema i es mostra després de reiniciar."
 
 msgid "Color set"
 msgstr "Conjunt de colors"
@@ -57916,13 +57942,6 @@ msgid ""
 msgstr ""
 "S'ha aplicat el tema \"%s\". Els seus tipus de lletra es veuran després de "
 "reiniciar: voleu reiniciar l'EdgeSlicer ara?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Si el projecte té canvis sense desar, primer se us demanarà que el deseu."
-
-msgid "Restart now"
-msgstr "Reiniciar ara"
 
 msgid "Choose a theme"
 msgstr "Trieu un tema"

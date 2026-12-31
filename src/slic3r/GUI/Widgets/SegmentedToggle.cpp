@@ -101,7 +101,7 @@ SegmentedToggle::SegmentedToggle(wxWindow* parent,
         m_pContainer = new StaticBox(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
         m_pContainer->SetCornerRadius(FromDIP(pill ? g_pillContainerRadius : g_containerRadius));
         m_pContainer->SetBorderWidth(0);
-        m_pContainer->SetMinSize(wxSize(-1, FromDIP(g_containerHeight)));
+        m_pContainer->SetMinSize(wxSize(-1, Label::TextDIP(g_containerHeight, this)));
         m_pContainer->SetBackgroundColor(
             StateColor(std::pair(wxColour(pill ? g_pillContainerBg : g_containerBg), (int)StateColor::Normal)));
         btnParent = m_pContainer;
@@ -123,7 +123,7 @@ SegmentedToggle::SegmentedToggle(wxWindow* parent,
             btn->SetPaddingSize(wxSize(0, 0));
             btn->SetCornerRadius(0);
         } else {
-            btn->SetMinSize(wxSize(FromDIP(g_buttonMinWidth), FromDIP(pill ? g_pillButtonMinHeight : g_buttonMinHeight)));
+            btn->SetMinSize(wxSize(Label::TextDIP(g_buttonMinWidth, this), Label::TextDIP(pill ? g_pillButtonMinHeight : g_buttonMinHeight, this)));
             btn->SetPaddingSize(wxSize(FromDIP(g_buttonPaddingW), FromDIP(g_buttonPaddingH)));
             btn->SetCornerRadius(FromDIP(pill ? g_pillButtonRadius : g_buttonRadius));
             btn->SetFont(Label::Body_12);

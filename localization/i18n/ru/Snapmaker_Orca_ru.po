@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -18565,6 +18565,20 @@ msgstr "Не удалось применить изображение."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Заливка изображением применена: граней: %1%, прутков: %2%."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Размер текста %s%% появится после перезапуска: перезапустить EdgeSlicer "
+"сейчас?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Если в проекте есть несохранённые изменения, вам сначала предложат его "
+"сохранить."
+
+msgid "Restart now"
+msgstr "Перезапустить сейчас"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Для смены языка требуется перезапуск приложения.\n"
 
@@ -18927,6 +18941,19 @@ msgstr "Включить тёмный режим"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "Текущая тема выбирает светлый или тёмный режим (главное меню > Темы...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (по умолчанию)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Делает текст EdgeSlicer меньше или крупнее. Строки и кнопки с текстом "
+"подстраиваются, значки сохраняют размер. Действует вместе с масштабом экрана "
+"в системе и появляется после перезапуска."
 
 msgid "Color set"
 msgstr "Набор цветов"
@@ -57454,14 +57481,6 @@ msgid ""
 msgstr ""
 "Тема «%s» применена. Её шрифты появятся после перезапуска: перезапустить "
 "EdgeSlicer сейчас?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Если в проекте есть несохранённые изменения, вам сначала предложат его "
-"сохранить."
-
-msgid "Restart now"
-msgstr "Перезапустить сейчас"
 
 msgid "Choose a theme"
 msgstr "Выберите тему"

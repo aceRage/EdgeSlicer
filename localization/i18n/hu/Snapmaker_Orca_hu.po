@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -18518,6 +18518,20 @@ msgstr "A képet nem sikerült alkalmazni."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Képkitöltés alkalmazva: %1% lap, %2% filament."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"A(z) %s%% szövegméret újraindítás után jelenik meg: újraindítod most az "
+"EdgeSlicert?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Ha a projektben nem mentett módosítások vannak, először a mentésüket kéri "
+"majd."
+
+msgid "Restart now"
+msgstr "Újraindítás most"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "A nyelvváltáshoz az alkalmazás újraindítása szükséges.\n"
 
@@ -18878,6 +18892,19 @@ msgstr "Sötét mód engedélyezése"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "A jelenlegi téma választ a világos és a sötét között (főmenü > Témák...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (alapértelmezett)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Kisebbé vagy nagyobbá teszi az EdgeSlicer szövegét. A szöveget tartalmazó "
+"sorok és gombok igazodnak, az ikonok mérete nem változik. A rendszer "
+"kijelzőméretezéséhez adódik hozzá, és újraindítás után jelenik meg."
 
 msgid "Color set"
 msgstr "Színkészlet"
@@ -57279,14 +57306,6 @@ msgid ""
 msgstr ""
 "A(z) \"%s\" téma alkalmazva. A betűtípusai újraindítás után jelennek meg: "
 "újraindítod most az EdgeSlicert?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Ha a projektben nem mentett módosítások vannak, először a mentésüket kéri "
-"majd."
-
-msgid "Restart now"
-msgstr "Újraindítás most"
 
 msgid "Choose a theme"
 msgstr "Válassz témát"

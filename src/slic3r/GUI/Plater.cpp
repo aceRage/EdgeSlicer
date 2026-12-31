@@ -1358,7 +1358,7 @@ protected:
         // 3. 绘制所有标签
         wxFont font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         auto height = dc.GetCharHeight();
         if (height > m_tabHeight - 2) {
@@ -1437,7 +1437,7 @@ private:
         wxClientDC dc(const_cast<CustomNotebook*>(this));
         wxFont     font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         int textWidth, textHeight;
         dc.GetTextExtent(m_tabs[index].text, &textWidth, &textHeight);
@@ -1460,7 +1460,7 @@ private:
         wxClientDC dc(const_cast<CustomNotebook*>(this));
         wxFont     font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         int xPos = 0;
         for (size_t i = 0; i < m_tabs.size(); ++i) {
@@ -2662,7 +2662,7 @@ static FilamentSyncTarget filament_sync_target_for_current_preset()
 }
 
 Sidebar::Sidebar(Plater *parent)
-    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(42 * wxGetApp().em_unit(), -1)), p(new priv(parent))
+    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(42 * wxGetApp().room_em_unit(), -1)), p(new priv(parent))
 {
     Slic3r::StartupPhase profile("Sidebar ctor");
     Choice::register_dynamic_list("support_filament", &dynamic_filament_list);
@@ -5158,7 +5158,7 @@ void Sidebar::change_top_border_for_mode_sizer(bool increase_border)
 
 void Sidebar::msw_rescale()
 {
-    SetMinSize(wxSize(42 * wxGetApp().em_unit(), -1));
+    SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
     p->m_panel_printer_title->GetSizer()->SetMinSize(-1, 3 * wxGetApp().em_unit());
     p->m_panel_filament_title->GetSizer()
         ->SetMinSize(-1, 3 * wxGetApp().em_unit());
@@ -14226,7 +14226,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                    .TopDockable(false)
                                    .BottomDockable(false)
                                    .Floatable(true)
-                                   .BestSize(wxSize(42 * wxGetApp().em_unit(), 90 * wxGetApp().em_unit())));
+                                   .BestSize(wxSize(42 * wxGetApp().room_em_unit(), 90 * wxGetApp().room_em_unit())));
 
     // UV editor pane for GLGizmoTextureDisplacement's LSCM unwrap preview - a resizable/dockable
     // sibling of "sidebar"/"main" like everything else registered on this same AUI manager, not a
@@ -14242,7 +14242,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                             .Caption(_L("UV Editor"))
                                             .Right()
                                             .Hide()
-                                            .BestSize(wxSize(40 * wxGetApp().em_unit(), 40 * wxGetApp().em_unit())));
+                                            .BestSize(wxSize(40 * wxGetApp().room_em_unit(), 40 * wxGetApp().room_em_unit())));
     // Closing the pane with its own X has to reach the gizmo, or its next update would simply show the pane again.
     q->Bind(wxEVT_AUI_PANE_CLOSE, [this](wxAuiManagerEvent &evt) {
         evt.Skip();

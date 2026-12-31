@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -18823,6 +18823,20 @@ msgstr "L’image n’a pas pu être appliquée."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Remplissage par image appliqué : %1% facettes, %2% filaments."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Une taille de texte de %s%% s'affiche après un redémarrage : redémarrer "
+"EdgeSlicer maintenant ?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Si le projet a des modifications non enregistrées, il vous sera d’abord "
+"demandé de l’enregistrer."
+
+msgid "Restart now"
+msgstr "Redémarrer maintenant"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "Le changement de langue nécessite le redémarrage de l'application.\n"
 
@@ -19188,6 +19202,20 @@ msgstr "Activer le mode sombre"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Le thème actuel choisit clair ou sombre (menu principal > Thèmes…)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (par défaut)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Rend le texte d'EdgeSlicer plus petit ou plus grand. Les lignes et les "
+"boutons contenant du texte s'adaptent, les icônes gardent leur taille. "
+"S'ajoute à la mise à l'échelle de l'affichage du système et s'applique après "
+"un redémarrage."
 
 msgid "Color set"
 msgstr "Jeu de couleurs"
@@ -58567,14 +58595,6 @@ msgid ""
 msgstr ""
 "Le thème « %s » est appliqué. Ses polices s’affichent après un redémarrage : "
 "redémarrer EdgeSlicer maintenant ?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Si le projet a des modifications non enregistrées, il vous sera d’abord "
-"demandé de l’enregistrer."
-
-msgid "Restart now"
-msgstr "Redémarrer maintenant"
 
 msgid "Choose a theme"
 msgstr "Choisir un thème"

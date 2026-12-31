@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 20:32-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -17933,6 +17933,18 @@ msgstr "이미지를 적용할 수 없습니다."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "이미지 채우기 적용됨: 면 %1%개, 필라멘트 %2%개."
 
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"텍스트 크기 %s%%는 다시 시작한 후에 표시됩니다. 지금 EdgeSlicer를 다시 시작할"
+"까요?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "프로젝트에 저장하지 않은 변경 사항이 있으면 먼저 저장할지 묻습니다."
+
+msgid "Restart now"
+msgstr "지금 다시 시작"
+
 msgid "Switching the language requires application restart.\n"
 msgstr "언어를 전환하려면 애플리케이션을 다시 시작해야 합니다.\n"
 
@@ -18282,6 +18294,19 @@ msgstr "다크 모드 사용"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "현재 테마에 따라 밝음 또는 어두움이 결정됩니다(주 메뉴 > 테마...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (기본값)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer의 텍스트를 작게 또는 크게 합니다. 텍스트가 있는 행과 버튼도 함께 "
+"바뀌며 아이콘 크기는 그대로입니다. 시스템의 디스플레이 배율에 더해 적용되며 "
+"다시 시작한 후에 표시됩니다."
 
 msgid "Color set"
 msgstr "색상 세트"
@@ -54836,12 +54861,6 @@ msgid ""
 msgstr ""
 "\"%s\" 테마를 적용했습니다. 글꼴은 다시 시작한 후 표시됩니다: 지금 EdgeSlicer"
 "를 다시 시작하시겠습니까?"
-
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "프로젝트에 저장하지 않은 변경 사항이 있으면 먼저 저장할지 묻습니다."
-
-msgid "Restart now"
-msgstr "지금 다시 시작"
 
 msgid "Choose a theme"
 msgstr "테마 선택"
