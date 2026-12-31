@@ -25,11 +25,10 @@ namespace {
 constexpr int NS_TILE_RADIUS    = 6;
 constexpr double NS_DIM_ALPHA   = 0.3;
 
-// Owner hand test 2026-11-04: about 20 % taller than the design's 24 DIP, text one step larger.
-constexpr int NS_CHIP_H         = 32; // drawn about 30 DIP tall (the outline is inset): the filament combos' height
-constexpr int NS_CHIP_RADIUS    = 7;
-constexpr int NS_CHIP_PAD       = 10;
-constexpr int NS_CHIP_GAP       = 6;
+// The chips are as high as the sidebar's boxes (NozzleChipRow::chip_height).
+constexpr int NS_CHIP_RADIUS    = 5;
+constexpr int NS_CHIP_PAD       = 8;
+constexpr int NS_CHIP_GAP       = SidebarLayout::ROW_GAP;
 constexpr int NS_PILL_PAD       = 4;
 constexpr int NS_PILL_RADIUS    = 3;
 
@@ -576,10 +575,25 @@ void NozzleChipRow::set_selected(int index)
     }
 }
 
+int NozzleChipRow::chip_height() const
+{
+    wxClientDC dc(const_cast<NozzleChipRow *>(this));
+    dc.SetFont(NozzleStyle::chip_font());
+    return SidebarLayout::row_height(dc.GetTextExtent("Ag").y, FromDIP(SidebarLayout::ROW_TEXT_PAD), FromDIP(SidebarLayout::ROW_MIN_H));
+}
+
+int NozzleChipRow::one_row_width() const
+{
+    int width = 0;
+    for (size_t i = 0; i < m_chips.size(); ++i)
+        width += (i > 0 ? FromDIP(NS_CHIP_GAP) : 0) + chip_width(int(i));
+    return width;
+}
+
 void NozzleChipRow::layout_chips(int width)
 {
     m_rects.clear();
-    const int h   = FromDIP(NS_CHIP_H);
+    const int h   = chip_height();
     const int gap = FromDIP(NS_CHIP_GAP);
     int       x = 0, y = 0, widest = 0;
     for (size_t i = 0; i < m_chips.size(); ++i) {
@@ -608,7 +622,7 @@ void NozzleChipRow::layout_chips(int width)
     }
 }
 
-wxSize NozzleChipRow::DoGetBestClientSize() const { return wxSize(GetMinSize().x > 0 ? GetMinSize().x : FromDIP(60), m_height > 0 ? m_height : FromDIP(NS_CHIP_H)); }
+wxSize NozzleChipRow::DoGetBestClientSize() const { return wxSize(GetMinSize().x > 0 ? GetMinSize().x : FromDIP(60), m_height > 0 ? m_height : chip_height()); }
 
 int NozzleChipRow::hit(const wxPoint &pt) const
 {

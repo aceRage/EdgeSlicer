@@ -534,7 +534,7 @@ bool OptionsGroup::activate(std::function<void()> throw_if_canceled/* = [](){}*/
                 stl->Hide();
             } else {
 			    sizer->Add(stl, 0, wxEXPAND);
-			    sizer->AddSpacer(8);
+			    sizer->AddSpacer(split_multi_line ? m_parent->FromDIP(3) : 8); // split_multi_line: the sidebar
             }
 			this->stb = stl;
 		}

@@ -80,6 +80,7 @@
 // #include "BonjourDialog.hpp"
 // Ultra (support sets): the Support-set row on the Support page.
 #include "libslic3r/SupportSet.hpp"
+#include "libslic3r/SidebarLayout.hpp"
 // "Use Bambu defaults" on the Prime tower group.
 #include "libslic3r/PrimeTowerDefaults.hpp"
 #include "libslic3r/FineDetail.hpp"
@@ -502,7 +503,8 @@ void Tab::create_preset_tab()
     m_main_sizer = new wxBoxSizer( wxVERTICAL );
     m_top_sizer = new wxBoxSizer( wxHORIZONTAL );
 
-    m_top_sizer->Add(m_undo_btn, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(SidebarProps::ContentMargin()));
+    const int side_margin = FromDIP(in_sidebar() ? SidebarLayout::SIDE_MARGIN : SidebarProps::ContentMargin());
+    m_top_sizer->Add(m_undo_btn, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, side_margin);
     // BBS: model config
     if (m_presets_choice) {
         m_presets_choice->Reparent(m_top_panel);
@@ -532,14 +534,14 @@ void Tab::create_preset_tab()
         m_top_sizer->Add( m_mode_view, 0, wxALIGN_CENTER_VERTICAL);
     }
 
-    m_top_sizer->AddSpacer(FromDIP(SidebarProps::ContentMargin()));
+    m_top_sizer->AddSpacer(side_margin);
 
-    m_top_sizer->SetMinSize(-1, 3 * m_em_unit);
     m_top_panel->SetSizer(m_top_sizer);
     if (m_presets_choice)
         m_main_sizer->Add(m_top_panel, 0, wxEXPAND | wxUP | wxDOWN, m_em_unit);
     else
         m_top_panel->Hide();
+    size_top_row();
 
 #if 0
 #ifdef _MSW_DARK_MODE
@@ -2496,11 +2498,18 @@ void Tab::update_visibility()
     Thaw();
 }
 
+void Tab::size_top_row()
+{
+    m_top_sizer->SetMinSize(-1, in_sidebar() ? SidebarProps::RowHeight(this) : 3 * m_em_unit);
+    if (wxSizerItem *item = m_main_sizer->GetItem(m_top_panel))
+        item->SetBorder(in_sidebar() ? FromDIP(SidebarLayout::ROW_GAP) : m_em_unit);
+}
+
 void Tab::msw_rescale()
 {
     m_em_unit = em_unit(m_parent);
 
-    m_top_sizer->SetMinSize(-1, 3 * m_em_unit);
+    size_top_row();
 
     //BBS: GUI refactor
     //if (m_mode_sizer)
@@ -4614,17 +4623,25 @@ void TabPrint::create_tool_selector()
     m_tool_panel->SetBackgroundColour(m_top_panel != nullptr ? m_top_panel->GetBackgroundColour() : *wxWHITE);
     auto* vsizer = new wxBoxSizer(wxVERTICAL);
     m_tool_row   = new wxBoxSizer(wxHORIZONTAL);
-    vsizer->Add(m_tool_row, 0, wxEXPAND);
-    m_tool_expand_btn = new Button(m_tool_panel, _L("Process per nozzle") + dots);
-    m_tool_expand_btn->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
-    m_tool_expand_btn->SetToolTip(_L("Give each nozzle a process profile of its own: walls, infill, line widths, speeds and the other "
+    vsizer->Add(m_tool_row, 0, wxEXPAND | wxTOP, FromDIP(SidebarLayout::ROW_GAP));
+    // An icon in the preset row, before the search: a line of its own for one button is too much.
+    m_tool_expand_btn = new ScalableButton(m_top_panel, wxID_ANY, "process_per_nozzle");
+    m_tool_expand_btn->SetName(_L("Process per nozzle"));
+    m_tool_expand_btn->SetToolTip(_L("Process per nozzle") + dots + "\n" +
+                                  _L("Give each nozzle a process profile of its own: walls, infill, line widths, speeds and the other "
                                      "settings that can differ per nozzle. Layer height, supports, prime tower and the other plate-wide "
                                      "settings stay shared."));
     m_tool_expand_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         m_tools_expanded = true;
         wxGetApp().CallAfter([this]() { refresh_tool_selector(); toggle_options(); });
     });
-    m_tool_row->Add(m_tool_expand_btn, 0, wxALIGN_CENTER_VERTICAL);
+    m_tool_expand_btn->Hide();
+    m_scaled_buttons.push_back(m_tool_expand_btn);
+    for (size_t i = 0; i < m_top_sizer->GetItemCount(); ++i)
+        if (m_top_sizer->GetItem(i)->GetWindow() == m_btn_search) {
+            m_top_sizer->Insert(i, m_tool_expand_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
+            break;
+        }
     // The chips (nozzle strip design 4.4): one per selector entry, wrapping onto another row rather than clipping or turning
     // into a drop-down list. A chip's click picks its entry after the click event.
     m_tool_chips = new NozzleChipRow(m_tool_panel);
@@ -4645,9 +4662,21 @@ void TabPrint::create_tool_selector()
     m_tool_collapse_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         wxGetApp().CallAfter([this]() { use_one_process(); });
     });
-    // Its own row under the selector, so it never takes width from the selector.
-    vsizer->Add(m_tool_collapse_btn, 0, wxTOP, FromDIP(4));
+    m_tool_collapse_icon = new ScalableButton(m_tool_panel, wxID_ANY, "reset_gray");
+    m_tool_collapse_icon->SetMinSize(FromDIP(wxSize(SidebarLayout::ICON_BTN, SidebarLayout::ICON_BTN)));
+    m_tool_collapse_icon->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        wxGetApp().CallAfter([this]() { use_one_process(); });
+    });
+    m_scaled_buttons.push_back(m_tool_collapse_icon);
+    // At the end of the chips' line: as text while every chip fits beside it, else as the icon (fit_tool_row).
+    m_tool_row->Add(m_tool_collapse_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()));
+    m_tool_row->Add(m_tool_collapse_icon, 0, wxALIGN_TOP | wxLEFT, FromDIP(SidebarProps::ElementSpacing()));
     m_tool_collapse_btn->Hide();
+    m_tool_collapse_icon->Hide();
+    m_tool_panel->Bind(wxEVT_SIZE, [this](wxSizeEvent &e) {
+        e.Skip();
+        fit_tool_row();
+    });
     m_tool_note = new wxStaticText(m_tool_panel, wxID_ANY, wxEmptyString);
     m_tool_note->SetFont(Label::Body_12);
     m_tool_note->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
@@ -4655,7 +4684,7 @@ void TabPrint::create_tool_selector()
     vsizer->Add(m_tool_note, 0, wxEXPAND | wxTOP, FromDIP(4));
     m_tool_panel->SetSizer(vsizer);
     // First in the tab: the selector leads, the preset combo below it shows the selected entry's profile.
-    m_main_sizer->Insert(0, m_tool_panel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(SidebarProps::ContentMargin()));
+    m_main_sizer->Insert(0, m_tool_panel, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(SidebarLayout::SIDE_MARGIN));
     m_tool_panel->Hide();
 }
 
@@ -4720,7 +4749,7 @@ void TabPrint::refresh_tool_selector()
     auto shown_state = [this]() {
         return std::array<bool, 4>{ m_tool_panel->IsShown(), m_tool_chips != nullptr && m_tool_chips->IsShown(),
                                     m_tool_expand_btn != nullptr && m_tool_expand_btn->IsShown(),
-                                    m_tool_collapse_btn != nullptr && m_tool_collapse_btn->IsShown() };
+                                    m_tool_collapse_btn != nullptr && (m_tool_collapse_btn->IsShown() || m_tool_collapse_icon->IsShown()) };
     };
     const std::array<bool, 4> shown_before = shown_state();
     // P9: the tool of each entry after Plate.
@@ -4779,7 +4808,6 @@ void TabPrint::refresh_tool_selector()
     // P9: the way back, while the selector is open.
     if (m_tool_collapse_btn != nullptr)
     {
-        m_tool_collapse_btn->Show(available && expanded);
         // P9: with nozzles of different sizes the selector stays (each size needs its own process): the button only resets choices.
         const bool mixed = tool_sizes_mixed();
         const bool any   = m_preset_bundle->nozzle_process_choices_set();
@@ -4788,18 +4816,36 @@ void TabPrint::refresh_tool_selector()
         m_tool_collapse_btn->SetToolTip(mixed ? _L("Nozzles have different sizes - each size needs its own process. This resets the processes "
                                                    "chosen per nozzle and their changes.") :
                                                 _L("Print every nozzle with the plate's process again."));
+        m_tool_collapse_icon->Enable(!mixed || any);
+        m_tool_collapse_icon->SetToolTip(m_tool_collapse_btn->GetLabel() + "\n" + m_tool_collapse_btn->GetToolTipText());
+        fit_tool_row();
     }
     // Owner hand test 2026-11-01: no help text under the selector; each button's tooltip says what it prints with.
     m_tool_note->Hide();
-    m_tool_panel->Show(available);
+    m_tool_panel->Show(available && expanded);
     mark_plate_fields(m_preset_bundle->nozzle_tool_view() >= 0);
     relayout_tool_selector(shown_state() != shown_before);
+}
+
+void TabPrint::fit_tool_row()
+{
+    if (m_tool_collapse_icon == nullptr)
+        return;
+    const bool open = m_tool_chips->IsShown();
+    const bool text = m_tool_panel->GetClientSize().x >=
+                      m_tool_chips->one_row_width() + FromDIP(SidebarProps::ElementSpacing()) + m_tool_collapse_btn->GetBestSize().x;
+    if (m_tool_collapse_btn->IsShown() == (open && text) && m_tool_collapse_icon->IsShown() == (open && !text))
+        return;
+    m_tool_collapse_btn->Show(open && text);
+    m_tool_collapse_icon->Show(open && !text);
+    m_tool_panel->Layout();
 }
 
 void TabPrint::relayout_tool_selector(bool header_changed)
 {
     if (m_tool_panel == nullptr)
         return;
+    m_top_panel->Layout(); // "Process per nozzle..." came or went
     // InvalidateBestSize runs up the parent chain, so the Tab's best height follows the panel's (taller with the chips, back
     // to the preset combo's height without them).
     m_tool_panel->InvalidateBestSize();

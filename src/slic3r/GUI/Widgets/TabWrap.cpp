@@ -5,12 +5,12 @@
 #include <wx/dcbuffer.h>
 
 // DIP
-static constexpr int MARGIN_X      = 12; // the sidebar's content margin (SidebarProps::ContentMargin())
-static constexpr int MARGIN_TOP    = 6;
+static constexpr int MARGIN_X      = 8; // SidebarLayout::SIDE_MARGIN
+static constexpr int MARGIN_TOP    = 2; // the preset row above leaves its own space
 static constexpr int MARGIN_BOTTOM = 1; // the settings panel leaves its own space below
 static constexpr int FRAME         = 3; // the line round the tabs and the space inside it
 static constexpr int GAP           = 2; // between two tabs and between two rows
-static constexpr int TAB_HEIGHT    = 26;
+static constexpr int TAB_HEIGHT    = 22; // at least; the text usually makes them higher
 static constexpr int TAB_PADDING   = 6; // the least left and right of the text, the border included
 static constexpr int COUNT_GAP     = 4; // between the name and the number
 static constexpr int TAB_RADIUS    = 4;

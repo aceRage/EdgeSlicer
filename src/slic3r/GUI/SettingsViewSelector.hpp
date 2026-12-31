@@ -23,6 +23,8 @@ public:
     void update_from_app();
     void msw_rescale();
     void sys_color_changed();
+    // Lower than its own height, for the sidebar's title bar (pixels).
+    void set_height(int height);
 
 private:
     void choose(int index);
@@ -34,6 +36,7 @@ private:
     ComboBox*        m_combo     = nullptr;
     bool             m_narrow    = false;
     bool             m_layout_pending = false;
+    int              m_height    = 0; // set_height(), 0 = its own
 };
 
 } // namespace GUI
