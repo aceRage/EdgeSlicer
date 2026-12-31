@@ -43,13 +43,20 @@ namespace WorkListPage {
 //   worklist_export:<id>                 PR 5: save a copy of the job's file
 //   worklist_requeue:<rev>:<id>          PR 5: a failed / cancelled / unknown job waits again
 //   worklist_printed:<rev>:<id>          PR 5: an unknown job did print (to History)
+//   worklist_rule:<json>                 PR 7: {printer, rev, auto_start, acknowledged?} a printer's
+//                                        auto-start switch (PC only; turning it on needs the enable
+//                                        dialog's acknowledgement)
+//   worklist_resume:<rev>:<printer id>   PR 7: resume a lane paused after a failed / doubtful print
+//   worklist_settings:<json>             PR 7: {rev, quiet_hours: {start_min, end_min} | null}
+//   worklist_edit also takes start ("manual" | "auto") and not_before from PR 7 on.
 //
 // Ids carry colons (sm:U1-1): for plate and add_files everything after the first separator is the
 // id; for move and remove the job ids carry none.
 struct Message
 {
     enum class Kind { Invalid, Get, History, Pause, Plate, Move, Remove, Edit, AddFiles, Drag,
-                      StartPreview, Start, HandOff, Export, Requeue, Printed };
+                      StartPreview, Start, HandOff, Export, Requeue, Printed,
+                      Rule, Resume, Settings }; // PR 7
     Kind           kind { Kind::Invalid };
     long long      rev { -1 };
     bool           paused { false };
@@ -112,8 +119,9 @@ nlohmann::json add_outcome(int added, size_t count, int skipped, const std::stri
 long long   parse_duration(const std::string& s); // "1d 2h 3m 4s" -> seconds, 0 when unreadable
 
 // The hub's printer rows as the page shows them: {id, name, model, kind, online, state,
-// plate_offered, can_send} (can_send: WorkList::capability - a Bambu printer without a LAN route
-// cannot be started from the list, only handed off or exported).
+// plate_offered, can_send, can_auto} (can_send: WorkList::capability - a Bambu printer without a LAN
+// route cannot be started from the list, only handed off or exported; can_auto: PR 7's rollout,
+// WorkList::auto_rollout - the types whose auto-start switch this version offers).
 // `state` is the Work List's own word (WorkList::normalise_state: idle, printing, finished ...;
 // "offline", "unknown" when the row does not say or is out of date), and `plate_offered` is the
 // hub's own rule for "Plate is clear" (Store::plate_clear), so the page never guesses from the

@@ -99,6 +99,13 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
 .jok { color: var(--ok-fg); font-size: 12px; }
 .jwarn { color: var(--warn-fg); font-size: 12px; }
 .chip.ck-warn { color: var(--warn-fg); }
+.chip.auto { color: var(--ok-fg); }
+.autosw[aria-checked="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.lpause { color: var(--err-fg); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.await { color: var(--warn-fg); font-size: 12px; }
+dialog input[type="datetime-local"], dialog input[type="time"] { background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px; font: inherit; }
+#autoon ul { margin: 8px 0 0 18px; line-height: 1.5; color: var(--fg2); }
+.tick { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--fg); font-size: 14px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>
 </head>
@@ -106,7 +113,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
 <header>
     <h1>Work List</h1>
     <span class="tag" title="Behind Developer mode while the Work List is being built">Developer preview</span>
-    <button id="run" aria-pressed="false" title="Paused: nothing starts by itself. Automatic starts come in a later version.">Paused</button>
+    <button id="run" aria-pressed="false" title="Paused: nothing starts by itself. Running: jobs set to start automatically start on printers whose automatic start is on, after the plate was confirmed clear.">Paused</button>
+    <button id="quiet" title="Times of day when nothing starts by itself">Quiet hours…</button>
     <span id="spacer"></span>
     <span class="seg" role="group" aria-label="View">
         <button id="v-lanes" aria-pressed="true">Lanes</button><button id="v-list" aria-pressed="false">List</button><button id="v-history" aria-pressed="false">History</button>
@@ -123,6 +131,10 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     <h2 id="edit-title">Edit job</h2>
     <label for="edit-target">Printer</label>
     <select id="edit-target"></select>
+    <label for="edit-start">Start</label>
+    <select id="edit-start"><option value="manual">When I press Start</option><option value="auto">Automatically, when its printer is ready</option></select>
+    <label for="edit-notbefore">Not before (empty = any time)</label>
+    <input type="datetime-local" id="edit-notbefore">
     <label for="edit-note">Note</label>
     <textarea id="edit-note" rows="3" maxlength="1000"></textarea>
     <div class="dacts"><button id="edit-cancel">Cancel</button><button id="edit-save" class="primary">Save</button></div>
@@ -138,6 +150,27 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     <label class="tick" for="start-plate"><input type="checkbox" id="start-plate"> The plate is clear</label>
     <div class="lmeta">Check the printer's build plate before you tick this. The job starts printing at once.</div>
     <div class="dacts"><button id="start-cancel">Cancel</button><button id="start-go" class="primary" disabled>Start</button></div>
+</dialog>
+<dialog id="autoon" aria-labelledby="autoon-title">
+    <h2 id="autoon-title">Start jobs on this printer automatically?</h2>
+    <div id="autoon-printer" class="lmeta"></div>
+    <ul>
+        <li>The printer heats up and moves with nobody next to it.</li>
+        <li>Before every automatic print someone must confirm the plate is clear (“Plate is clear”). One confirmation starts one print.</li>
+        <li>Only jobs set to start automatically, in their order, when the printer is idle, its status is current, and its nozzle and filament (and colour) were checked.</li>
+        <li>Do not let another PC start jobs on this printer automatically: two Work Lists cannot see each other.</li>
+        <li>A failed or doubtful print pauses this printer’s lane until you resume it.</li>
+    </ul>
+    <label class="tick" for="autoon-ok"><input type="checkbox" id="autoon-ok"> I understand</label>
+    <div class="dacts"><button id="autoon-cancel">Cancel</button><button id="autoon-go" class="primary" disabled>Turn on</button></div>
+</dialog>
+<dialog id="quietdlg" aria-labelledby="quiet-title">
+    <h2 id="quiet-title">Quiet hours</h2>
+    <div class="lmeta">Nothing starts by itself between these times (this PC’s clock). A person’s Start still works.</div>
+    <label class="tick" for="quiet-on"><input type="checkbox" id="quiet-on"> Use quiet hours</label>
+    <label for="quiet-from">From</label><input type="time" id="quiet-from" value="22:00">
+    <label for="quiet-to">Until</label><input type="time" id="quiet-to" value="07:00">
+    <div class="dacts"><button id="quiet-cancel">Cancel</button><button id="quiet-save" class="primary">Save</button></div>
 </dialog>
 <dialog id="confirm" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -278,6 +311,12 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         });
         sel.value = j.target && j.target.printer ? 'printer:' + j.target.printer : 'model:' + (j.target && j.target.model);
         $('edit-note').value = j.note || '';
+        // PR 7: the start rule and the not-before time. A file whose model is unknown never starts by itself.
+        var model0 = j.sliced_for && j.sliced_for.printer_model;
+        $('edit-start').value = j.start === 'auto' ? 'auto' : 'manual';
+        $('edit-start').disabled = !model0;
+        $('edit-start').title = model0 ? '' : 'A file whose printer model is not known never starts by itself.';
+        $('edit-notbefore').value = j.not_before ? localInput(j.not_before) : '';
         $('edit').showModal();
     }
     $('edit-cancel').onclick = function() { $('edit').close(); editing = null; };
@@ -287,7 +326,49 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         var v = $('edit-target').value, f = { note: $('edit-note').value };
         var was = j.target && j.target.printer ? 'printer:' + j.target.printer : 'model:' + (j.target && j.target.model);
         if (v && v !== was) f.target = v.indexOf('printer:') === 0 ? { printer: v.slice(8) } : { model: v.slice(6) };
+        var st = $('edit-start').value;
+        if (!$('edit-start').disabled && st !== (j.start === 'auto' ? 'auto' : 'manual')) f.start = st;
+        var nb = $('edit-notbefore').value ? Math.floor(new Date($('edit-notbefore').value).getTime() / 1000) : 0;
+        if (!isFinite(nb) || nb < 0) nb = 0;
+        if (nb !== (j.not_before || 0)) f.not_before = nb;
         edit(j, f);
+    };
+
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    function localInput(t) { var d = new Date(t * 1000); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+    function hm(m) { return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); }
+    function minutesOf(v) { var p = (v || '').split(':'); var h = parseInt(p[0], 10), m = parseInt(p[1], 10); return isFinite(h) && isFinite(m) ? h * 60 + m : -1; }
+
+    // ---- automatic start (PR 7) ----
+    // The switch is per printer and only here, at the PC. Turning it on shows the warning first and
+    // sends the person's acknowledgement with it; the hub refuses it otherwise.
+    var autoFor = null;
+    function ruleOf(id) { return list && list.rules ? list.rules[id] : null; }
+    function askAutoOn(p) {
+        autoFor = p;
+        $('autoon-printer').textContent = (p.name || p.id) + (p.model ? ' · ' + p.model : '');
+        $('autoon-ok').checked = false; $('autoon-go').disabled = true;
+        $('autoon').showModal();
+    }
+    $('autoon-ok').onchange = function() { $('autoon-go').disabled = !$('autoon-ok').checked; };
+    $('autoon-cancel').onclick = function() { $('autoon').close(); autoFor = null; };
+    $('autoon-go').onclick = function() {
+        var p = autoFor; $('autoon').close(); autoFor = null;
+        if (!p || !$('autoon-ok').checked) return;
+        post('worklist_rule:' + JSON.stringify({ printer: p.id, rev: rev(), auto_start: true, acknowledged: true }));
+    };
+    $('quiet').onclick = function() {
+        var q = list && list.settings ? list.settings.quiet_hours : null;
+        $('quiet-on').checked = !!q;
+        if (q) { $('quiet-from').value = hm(q.start_min); $('quiet-to').value = hm(q.end_min); }
+        $('quietdlg').showModal();
+    };
+    $('quiet-cancel').onclick = function() { $('quietdlg').close(); };
+    $('quiet-save').onclick = function() {
+        var on = $('quiet-on').checked, a = minutesOf($('quiet-from').value), b = minutesOf($('quiet-to').value);
+        if (on && (a < 0 || b < 0 || a === b)) { result('Quiet hours need a start and an end time that differ.', true); return; }
+        $('quietdlg').close();
+        post('worklist_settings:' + JSON.stringify({ rev: rev(), quiet_hours: on ? { start_min: a, end_min: b } : null }));
     };
 
     // ---- rendering ----
@@ -343,6 +424,11 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         if (j.state !== 'blocked' || !j.block_reason) return;
         if (j.compat && j.compat.state === 'mismatch' && j.compat.block === j.block_reason) return;
         into.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+    }
+    // Why an automatic job is not starting right now, as the hub's last scheduler round saw it.
+    function autoLine(j, into) {
+        if (j.start !== 'auto' || !j.auto_wait || !(j.state === 'queued' || j.state === 'blocked' || j.state === 'ready')) return;
+        into.appendChild(el('div', 'await', j.auto_wait.text || REASONS[j.auto_wait.reason] || j.auto_wait.reason));
     }
     function jobActions(j) {
         var box = el('div', 'jacts');
@@ -564,10 +650,13 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         li.appendChild(el('div', 'jtitle', j.title || j.id));
         var line = el('div', 'jline');
         line.appendChild(stateChip(j));
+        if (j.start === 'auto') { var ac = el('span', 'chip auto', 'Auto'); ac.title = 'Starts by itself when its printer is ready and the plate was confirmed clear.'; line.appendChild(ac); }
+        if (j.not_before && j.state !== 'printing' && j.state !== 'sending') line.appendChild(el('span', '', 'not before ' + new Date(j.not_before * 1000).toLocaleString()));
         if (j.estimated_time_s) line.appendChild(el('span', '', fmtTime(j.estimated_time_s)));
         filamentChips(j, line);
         li.appendChild(line);
         blockLine(j, li);
+        autoLine(j, li);
         compatLines(j, li);
         attemptLines(j, li);
         if (j.note) li.appendChild(el('div', 'jline', j.note));
@@ -588,6 +677,26 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             b.onclick = function() { post('worklist_plate:' + p.id); };
             acts.appendChild(b);
             if (tok && tok.active) acts.appendChild(el('span', 'lmeta', 'Plate confirmed ' + Math.max(1, Math.round(tok.age_s / 60)) + ' min ago'));
+            // PR 7: the printer's automatic-start switch (PC only) and a lane paused after a failure.
+            var rl = ruleOf(p.id), on = !!(rl && rl.auto_start);
+            var sw = el('button', 'autosw', on ? 'Auto-start: on' : 'Auto-start: off');
+            sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(on));
+            if (!p.can_auto && !on) { sw.disabled = true; sw.title = 'This printer type starts only by hand in this version (Snapmaker U1 and Moonraker / Klipper printers can start by themselves).'; }
+            else sw.title = on ? 'Jobs set to start automatically start on this printer by themselves. Click to turn it off.' : 'Let jobs set to start automatically start on this printer by themselves.';
+            sw.onclick = function() {
+                if (on) post('worklist_rule:' + JSON.stringify({ printer: p.id, rev: rev(), auto_start: false }));
+                else askAutoOn(p);
+            };
+            acts.appendChild(sw);
+            if (rl && rl.lane_paused) {
+                var lp = el('div', 'lpause');
+                lp.appendChild(el('span', '', 'Lane paused: ' + (rl.lane_pause_reason || 'after a failed print.') + ' Check the printer, then resume.'));
+                var rb = el('button', '', 'Resume lane');
+                rb.title = 'You checked the printer. Jobs may start again here (the plate still has to be confirmed clear).';
+                rb.onclick = function() { post('worklist_resume:' + rev() + ':' + p.id); };
+                lp.appendChild(rb);
+                h.appendChild(lp);
+            }
         }
         if (addTarget !== undefined && !READONLY) {
             var a = el('button', '', 'Add files...');
@@ -602,6 +711,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         var lanes = {}, order = [];
         function lane(key) { if (!lanes[key]) { lanes[key] = []; order.push(key); } return lanes[key]; }
         jobs().forEach(function(j) { lane(j.target && j.target.printer ? 'p:' + j.target.printer : 'm:' + (j.target && j.target.model)).push(j); });
+        // A printer with automatic start on, or a paused lane, keeps its column even when it has no job.
+        Object.keys((list && list.rules) || {}).forEach(function(id) { var r = list.rules[id]; if (r && (r.auto_start || r.lane_paused)) lane('p:' + id); });
         order.forEach(function(key) {
             var col = el('section', 'lane');
             if (key.indexOf('p:') === 0) {
@@ -636,7 +747,9 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             var tf = el('td'); filamentChips(j, tf); tr.appendChild(tf);
             tr.appendChild(el('td', '', fmtTime(j.estimated_time_s)));
             var ts = el('td'); ts.appendChild(stateChip(j));
+            if (j.start === 'auto') { var ac = el('span', 'chip auto', 'Auto'); ac.title = 'Starts by itself when its printer is ready and the plate was confirmed clear.'; ts.appendChild(document.createTextNode(' ')); ts.appendChild(ac); }
             blockLine(j, ts);
+            autoLine(j, ts);
             compatLines(j, ts);
             attemptLines(j, ts);
             tr.appendChild(ts);
@@ -670,13 +783,17 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         run.textContent = paused ? 'Paused' : 'Running';
         run.disabled = READONLY || !list;
         $('add').disabled = READONLY || !list;
+        $('quiet').disabled = READONLY || !list;
+        var qh = list && list.settings ? list.settings.quiet_hours : null;
+        $('quiet').textContent = qh ? 'Quiet ' + hm(qh.start_min) + '–' + hm(qh.end_min) : 'Quiet hours…';
         var n = $('notice'), text = list && list.notice ? list.notice : (READONLY ? 'This copy shows the Work List of the main EdgeSlicer install and cannot change it.' : '');
         n.textContent = text; n.style.display = text ? 'block' : 'none';
         var main = $('main'); main.textContent = '';
         if (view === 'history') { renderHistory(main); return; }
         if (!list) return;
-        if (!jobs().length) {
-            main.appendChild(el('p', 'empty', 'The Work List is empty. Add sliced files (.gcode, .gcode.3mf) with \u201cAdd files...\u201d. Nothing starts by itself: press Start on a job when its printer is ready.'));
+        var anyLane = Object.keys((list && list.rules) || {}).some(function(id) { var r = list.rules[id]; return r && (r.auto_start || r.lane_paused); });
+        if (!jobs().length && !(view === 'lanes' && anyLane)) {
+            main.appendChild(el('p', 'empty', 'The Work List is empty. Add sliced files (.gcode, .gcode.3mf) with \u201cAdd files...\u201d. Press Start on a job when its printer is ready, or set a job to start automatically on a printer whose automatic start is on.'));
             return;
         }
         if (view === 'list') renderList(main); else renderLanes(main);
@@ -688,7 +805,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     }
 
     // ---- the slicer's answers ----
-    function busy() { return !!dragId || $('edit').open || $('confirm').open || $('start').open; }
+    function busy() { return !!dragId || $('edit').open || $('confirm').open || $('start').open || $('autoon').open || $('quietdlg').open; }
     window.__worklist = function(payload) {
         if (!payload) return;
         if (payload.ok) banner(''); else banner(payload.error || 'The Work List could not be read.');

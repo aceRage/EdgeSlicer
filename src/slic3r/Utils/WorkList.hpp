@@ -137,6 +137,10 @@ struct Capability
     bool can_auto { false };   // the scheduler may start it under an owner rule
 };
 Capability capability(const Printer& p);
+// PR 7 (D12's rollout, step 1): the types the scheduler may start by itself in this version - a
+// Snapmaker U1 on the LAN (sm:) and a Moonraker / Klipper print-host device (ph:). Elegoo CC1 and
+// Bambu LAN stay manual until their own PRs (8, 8b), even though capability().can_auto allows them.
+bool auto_rollout(const Printer& p);
 
 // ---- plate-clear token (design 4.5; D6, D7) ----------------------------------------------------------
 struct Snapshot
@@ -203,6 +207,11 @@ struct Attempt
     bool        seen_printing { false };
     Time        sent_at { 0 };
     std::string error;
+    // PR 7: who started it ("manual": a person's Start; "auto": the scheduler under the printer's
+    // rule) and which plate confirmation authorised it (its time and who gave it), logged with it.
+    std::string trigger { "manual" };
+    Time        token_created { 0 };
+    std::string token_by;
 };
 
 struct Job
@@ -276,7 +285,9 @@ struct Compat
 struct Rule // per printer, set at the PC (D13)
 {
     bool auto_start { false };
-    bool start_without_slot_data { false }; // "this printer has no filament sensor data, start anyway"
+    // "this printer has no filament sensor data, start anyway" (design 5). PR 7 keeps it read but
+    // never lets it pass an automatic start: every "not checked" blocks one (owner brief 2026-12-19).
+    bool start_without_slot_data { false };
     bool lane_paused { false };             // D14
     std::string lane_pause_reason;
 };
@@ -308,8 +319,16 @@ struct Decision
 // the token (the confirm sheet's "The plate is clear" tick): the global pause, the per-printer
 // auto-start switch, the job's start rule, not-before, quiet hours, the cooldown and the stagger
 // do not apply, everything else does.
+//
+// PR 7, Trigger::Auto in addition: only the rollout's types (auto_rollout), and every part of the
+// compatibility check must be Ok - a nozzle, filament or colour that was "not checked" blocks.
 Decision decide(const Job& job, const Printer& printer, const Rule& rule, const PlateToken* token, const Compat& compat,
                 const Context& ctx, Trigger trigger);
+
+// PR 7: what the executing slicer window checks against its own, live printer row right before an
+// automatic start (design 4.3): online, watched and fresh, not busy, no error, and the printer's
+// last job and state still what the plate confirmation saw. Block::None = go.
+Block executor_recheck(const Printer& p, const Snapshot& token_snapshot, Time now);
 
 // ---- order and lanes (design 3.3) --------------------------------------------------------------------
 
@@ -394,6 +413,7 @@ struct Document
     std::map<std::string, Rule>       rules;
     std::map<std::string, PlateToken> tokens;
     Settings                          settings;
+    Time                              last_start_at { 0 }; // PR 7: the stagger survives a hub restart
 };
 
 nlohmann::json job_to_json(const Job& j);

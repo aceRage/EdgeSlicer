@@ -1226,6 +1226,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkListDispatch.hpp
     Utils/WorkListCompat.cpp
     Utils/WorkListCompat.hpp
+    Utils/WorkListAuto.cpp
+    Utils/WorkListAuto.hpp
     Utils/HubHandover.hpp
     Utils/PrivateHubRules.hpp
     Utils/HubQuit.hpp
