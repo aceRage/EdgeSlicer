@@ -446,6 +446,7 @@ CustomViewDialog::CustomViewDialog(wxWindow* parent, CustomViewKind kind, const 
     m_base->Append("Bambu"); // a name, not translated
     m_filter = new TextInput(this, wxEmptyString, wxEmptyString, "search", wxDefaultPosition, wxSize(FromDIP(200), -1));
     m_filter->GetTextCtrl()->SetHint(_L("Filter settings"));
+    m_filter->SetName(_L("Filter settings"));
     m_filter->GetTextCtrl()->SetName(_L("Filter settings"));
     m_undo = new Button(this, _L("Undo"));
     m_undo->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
