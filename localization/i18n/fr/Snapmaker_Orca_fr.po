@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 06:43-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -12142,6 +12142,12 @@ msgstr ""
 "Données de fichier d'impression anormales. Veuillez découper le fichier à "
 "nouveau"
 
+msgid "The job is not sent to these printers:"
+msgstr "La tâche n’est pas envoyée à ces imprimantes :"
+
+msgid "Do you want to continue?"
+msgstr "Voulez-vous continuer?"
+
 msgid "There is no device available to send printing."
 msgstr "Il n’y a pas de périphérique disponible pour envoyer l’impression."
 
@@ -16176,6 +16182,9 @@ msgstr "Annulé"
 msgid "Cancel upload"
 msgstr "Annuler le téléversement"
 
+msgid "Extruder settings"
+msgstr "Réglages de l’extrudeur"
+
 msgid "Jump to"
 msgstr "Sauter à"
 
@@ -16978,9 +16987,6 @@ msgstr "Cliquez pour changer la buse."
 
 msgid "Empty slot"
 msgstr "Emplacement vide"
-
-msgid "Extruder settings"
-msgstr "Réglages de l’extrudeur"
 
 msgid "Sync from printer"
 msgstr "Synchroniser depuis l’imprimante"
@@ -18652,9 +18658,6 @@ msgstr "Couches supérieures courbes sur une tête d’impression non vérifiée
 
 msgid "I understand the risk, continue"
 msgstr "Je comprends le risque, continuer"
-
-msgid "Do you want to continue?"
-msgstr "Voulez-vous continuer?"
 
 msgid "Confirm slicing"
 msgstr "Confirmer la découpe"
@@ -21276,33 +21279,6 @@ msgstr ""
 "Il y a quelques filaments inconnus dans les association avec l'AMS. Veuillez "
 "vérifier s'il s'agit des filaments nécessaires. S'ils sont corrects, cliquez "
 "sur \"Confirmer\" pour lancer l'impression."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Ce travail a été découpé pour des tailles de buse que l’imprimante n’a pas "
-"sur cet extrudeur : %s. Modifiez les tailles de buse dans la barre latérale "
-"de Préparer (ou synchronisez-les depuis l’imprimante) et découpez à nouveau."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "buse dans le préréglage : %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "buse mémorisée : %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Le diamètre de votre buse dans le fichier découpé ne correspond pas à la "
-"buse mémorisée. Si vous avez changé de buse récemment, veuillez aller dans "
-"Appareil > Pièces de l’imprimante pour modifier les paramètres."
 
 #, c-format
 msgid ""
@@ -45230,6 +45206,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "buse dans le préréglage : %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "buse mémorisée : %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -51310,9 +51290,6 @@ msgstr "pas d’AMS"
 msgid "external spool (%s)"
 msgstr "bobine externe (%s)"
 
-msgid "no usable nozzle"
-msgstr "aucune buse utilisable"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -51369,8 +51346,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d : l’emplacement %s n’est plus chargé."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "L’extrudeur %s n’a aucune buse utilisable au diamètre de ce projet."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Ce travail a été découpé pour des tailles de buse que l’imprimante n’a pas "
+"sur cet extrudeur : %s. Modifiez les tailles de buse dans la barre latérale "
+"de Préparer (ou synchronisez-les depuis l’imprimante) et découpez à nouveau."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Le diamètre de votre buse dans le fichier découpé ne correspond pas à la "
+"buse mémorisée. Si vous avez changé de buse récemment, veuillez aller dans "
+"Appareil > Pièces de l’imprimante pour modifier les paramètres."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "buse dans le préréglage : %.1f %s"
 
 #, boost-format
 msgid ""
@@ -63578,6 +63574,42 @@ msgstr "Les liens vers cet ordinateur ou un réseau local ne sont pas acceptés.
 msgid "The link redirects too many times."
 msgstr "Le lien redirige trop de fois."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"L’extrudeur (%1%) n’a aucune buse utilisable. Vérifiez-la avant d’imprimer."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"L’extrudeur (%1%) et son râtelier n’ont aucune buse utilisable de %2% mm, "
+"celle que ce projet utilise. Ajoutez-en une avant d’imprimer."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"L’imprimante n’indique pas la taille de la buse de l’extrudeur (%1%). Ce "
+"projet utilise %2% mm : vérifiez la buse avant d’imprimer."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"L’extrudeur (%1%) a une buse de %2% mm, ce projet utilise %3% mm. Changez-la "
+"avant d’imprimer."
+
+msgid "no usable nozzle"
+msgstr "aucune buse utilisable"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "a %1% mm, il faut %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63972,6 +64004,10 @@ msgstr ""
 "Saviez-vous que lors de l’impression de matériaux susceptibles de se "
 "déformer, tels que l’ABS, une augmentation appropriée de la température du "
 "plateau chauffant peut réduire la probabilité de gauchissement ?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "L’extrudeur %s n’a aucune buse utilisable au diamètre de ce projet."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

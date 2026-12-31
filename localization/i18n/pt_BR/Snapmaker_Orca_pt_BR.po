@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 06:43-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -11973,6 +11973,12 @@ msgstr "Preparando trabalho de impressão"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Dados de arquivo de impressão anormais. Por favor, fatie novamente"
 
+msgid "The job is not sent to these printers:"
+msgstr "O trabalho não é enviado para estas impressoras:"
+
+msgid "Do you want to continue?"
+msgstr "Você deseja continuar?"
+
 msgid "There is no device available to send printing."
 msgstr "Não há nenhum dispositivo disponível para enviar impressão."
 
@@ -15959,6 +15965,9 @@ msgstr "CANCELADO"
 msgid "Cancel upload"
 msgstr "Cancelar envio"
 
+msgid "Extruder settings"
+msgstr "Configurações da extrusora"
+
 msgid "Jump to"
 msgstr "Ir para"
 
@@ -16751,9 +16760,6 @@ msgstr "Clique para trocar o bico."
 
 msgid "Empty slot"
 msgstr "Slot vazio"
-
-msgid "Extruder settings"
-msgstr "Configurações da extrusora"
 
 msgid "Sync from printer"
 msgstr "Sincronizar da impressora"
@@ -18403,9 +18409,6 @@ msgstr "Camadas superiores curvas em um cabeçote não verificado"
 
 msgid "I understand the risk, continue"
 msgstr "Entendo o risco, continuar"
-
-msgid "Do you want to continue?"
-msgstr "Você deseja continuar?"
 
 msgid "Confirm slicing"
 msgstr "Confirmar fatiamento"
@@ -20971,33 +20974,6 @@ msgstr ""
 "Há alguns filamentos desconhecidos nos mapeamentos AMS. Por favor, verifique "
 "se eles são os filamentos necessários. Se estiverem corretos, pressione "
 "\"Confirmar\" para iniciar a impressão."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Este trabalho foi fatiado para tamanhos de bico que a impressora não tem "
-"nessa extrusora: %s. Mude os tamanhos de bico na barra lateral de Preparar "
-"(ou sincronize-os da impressora) e fatie novamente."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "bico na predefinição: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "bico memorizado: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Seu diâmetro de bico no arquivo fatiado não é consistente com o bico "
-"memorizado. Se você mudou seu bico recentemente, vá para Dispositivo > "
-"Partes da impressora para alterar as configurações."
 
 #, c-format
 msgid ""
@@ -44472,6 +44448,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "bico na predefinição: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "bico memorizado: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50434,9 +50414,6 @@ msgstr "sem AMS"
 msgid "external spool (%s)"
 msgstr "carretel externo (%s)"
 
-msgid "no usable nozzle"
-msgstr "nenhum bico utilizável"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50492,8 +50469,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filamento %d: o slot %s não está mais carregado."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "A extrusora %s não tem bico utilizável com o diâmetro deste projeto."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Este trabalho foi fatiado para tamanhos de bico que a impressora não tem "
+"nessa extrusora: %s. Mude os tamanhos de bico na barra lateral de Preparar "
+"(ou sincronize-os da impressora) e fatie novamente."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Seu diâmetro de bico no arquivo fatiado não é consistente com o bico "
+"memorizado. Se você mudou seu bico recentemente, vá para Dispositivo > "
+"Partes da impressora para alterar as configurações."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "bico na predefinição: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -62494,6 +62490,42 @@ msgstr "Links para este computador ou uma rede local não são aceitos."
 msgid "The link redirects too many times."
 msgstr "O link redireciona vezes demais."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"A extrusora (%1%) não tem bico utilizável. Verifique-o antes de imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"A extrusora (%1%) e o seu rack não têm um bico utilizável de %2% mm, que "
+"este projeto usa. Adicione um antes de imprimir."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"A impressora não informa o tamanho do bico da extrusora (%1%). Este projeto "
+"usa %2% mm: verifique o bico antes de imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"A extrusora (%1%) tem um bico de %2% mm e este projeto usa %3% mm. Troque-o "
+"antes de imprimir."
+
+msgid "no usable nozzle"
+msgstr "nenhum bico utilizável"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "tem %1% mm, precisa de %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62879,6 +62911,11 @@ msgstr ""
 "Você sabia que, ao imprimir materiais propensos a empenar, como ABS, "
 "aumentar adequadamente a temperatura da mesa aquecida pode reduzir a "
 "probabilidade de empenamento."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "A extrusora %s não tem bico utilizável com o diâmetro deste projeto."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

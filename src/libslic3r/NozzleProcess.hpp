@@ -48,7 +48,7 @@ std::vector<int> filament_nozzle_assignment_stored(std::vector<int> assignment);
 // filaments could not put filament 3 on T3, the 0 read back as filament_map's T2).
 int filament_nozzle_assignment_value(size_t filament, int tool, size_t filament_count, size_t nozzle_count);
 
-// The printer's filament routing layout: extruder count, rack sizes, one nozzle fed by many filaments. The project's
+// The printer's filament routing layout: extruder count, one nozzle fed by many filaments. The project's
 // filament -> extruder state (filament_map, side and rack pins, tool assignment, the synced device state) belongs to one
 // layout; a printer of another layout (H3C one extruder + rack, H2C two extruders, U1 four toolheads) must not inherit it.
 std::string filament_routing_layout(const ConfigBase &printer_config);
@@ -105,6 +105,10 @@ bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<con
 // Returns whether an entry changed. Called by Print::apply() with the final config. Without sources the fill also empties the
 // per-filament arrays (a project file carries those of the fill it was saved with).
 bool realign_nozzle_filament_values(DynamicPrintConfig &config);
+// nozzle_filament_process_slot for the flow types (filament_volume_type) `config` has now: the fill took each filament's slot
+// for the type it had then, and the slice changes the type to that of the nozzle the grouping took. Each filament stays in the
+// slots of its own process. Returns whether an entry changed.
+bool follow_filament_flow_in_process_slots(ConfigBase &config);
 // Mixed color sublayer (owner hand test on #937): the per-filament per-nozzle arrays (line widths, first-layer and fallback
 // widths, region values, layer heights, process slots) have one entry per physical filament. A mixed (virtual) filament
 // prints through its components' nozzle (nozzle_filament_of), so append one entry per mixed filament, copied from that

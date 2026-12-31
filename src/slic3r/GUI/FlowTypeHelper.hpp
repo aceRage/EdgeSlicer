@@ -68,6 +68,11 @@ void set_nozzle_volume_types(const std::vector<std::string> &volume_types);
 // when the nozzle types changed (the caller then refreshes the sidebar combos).
 bool adopt_device_nozzle_volume_types(const std::vector<int> &volume_types);
 
+// The per-filament flow types for the nozzles the filaments print on now, written without a notification: called where a rack
+// slot, a rack size or the rack itself is set, before the change is announced. Left to the next slice, the write would restart
+// that slice. A no-op where neither the filament map nor a rack decides the types.
+void update_filament_volume_types_for_nozzles();
+
 // Restores the flow types saved by the setters above ("nozzle_volume_types"
 // section, keyed by printer preset). No-op without memory; callers rebuild the UI.
 void restore_nozzle_volume_types_from_app_config();

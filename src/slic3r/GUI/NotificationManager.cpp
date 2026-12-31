@@ -1,6 +1,7 @@
 #include "NotificationManager.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/InfillVibration.hpp"
+#include "libslic3r/ToolSlots.hpp"
 #include "libslic3r/WarningText.hpp"
 
 #include "HintNotification.hpp"
@@ -1899,6 +1900,23 @@ Ops::ProblemTarget problem_target(const StringObjectException& problem)
     return target;
 }
 
+std::string jump_to_setting_name(const std::string& opt_key)
+{
+    if (is_extruder_settings_key(opt_key))
+        return " [" + _u8L("Extruder settings") + "]";
+    return " (" + opt_key + ")";
+}
+
+void jump_to_setting(const std::string& opt_key)
+{
+    if (is_extruder_settings_key(opt_key)) {
+        // After the click is handled: the window is modal, and the click comes from drawing the 3D view.
+        wxGetApp().CallAfter([]() { wxGetApp().sidebar().show_extruder_settings_dialog(); });
+        return;
+    }
+    wxGetApp().sidebar().jump_to_option(opt_key, Preset::TYPE_PRINT, L"");
+}
+
 void NotificationManager::push_validate_error_notification(StringObjectException const &error)
 {
     auto po = dynamic_cast<PrintObjectBase const *>(error.object);
@@ -1923,7 +1941,7 @@ void NotificationManager::push_validate_error_notification(StringObjectException
 			if (!opt.empty()) {
 				if (iter != objects.end())
 					wxGetApp().params_panel()->switch_to_object();
-				wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
+				jump_to_setting(opt);
 			}
 			else {
 				wxGetApp().mainframe->select_tab(MainFrame::tp3DEditor);
@@ -1934,7 +1952,7 @@ void NotificationManager::push_validate_error_notification(StringObjectException
     auto link = (mo || mi || !error.opt_key.empty()) ? _u8L("Jump to") : "";
     if (mo) link += std::string(" [") + mo->name + "]";
     if (mi) link += std::string(" [") + mi->get_object()->name + "]";
-    if (!error.opt_key.empty()) link += std::string(" (") + error.opt_key + ")";
+    if (!error.opt_key.empty()) link += jump_to_setting_name(error.opt_key);
     NotificationData data{NotificationType::ValidateError, NotificationLevel::ErrorNotificationLevel, 0, _u8L("Error:") + "\n" + error.string, link, callback};
     data.target = problem_target(error);
     push_notification_data(data, 0);

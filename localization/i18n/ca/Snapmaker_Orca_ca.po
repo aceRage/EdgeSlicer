@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 06:43-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -12053,6 +12053,12 @@ msgstr "Preparant el treball d'impressió"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Dades anormals del fitxer d'impressió. Si us plau, torneu a laminar"
 
+msgid "The job is not sent to these printers:"
+msgstr "El treball no s'envia a aquestes impressores:"
+
+msgid "Do you want to continue?"
+msgstr "Voleu continuar?"
+
 msgid "There is no device available to send printing."
 msgstr "No hi ha cap dispositiu disponible per enviar la impressió."
 
@@ -16056,6 +16062,9 @@ msgstr "CANCEL·LAT"
 msgid "Cancel upload"
 msgstr "Cancel·lar càrrega"
 
+msgid "Extruder settings"
+msgstr "Configuració de l'extrusor"
+
 msgid "Jump to"
 msgstr "Saltar a"
 
@@ -16853,9 +16862,6 @@ msgstr "Feu clic per canviar el broquet."
 
 msgid "Empty slot"
 msgstr "Ranura buida"
-
-msgid "Extruder settings"
-msgstr "Configuració de l'extrusor"
 
 msgid "Sync from printer"
 msgstr "Sincronitzar des de la impressora"
@@ -18497,9 +18503,6 @@ msgstr "Capes superiors corbes en un capçal d'impressió no verificat"
 
 msgid "I understand the risk, continue"
 msgstr "Entenc el risc, continuar"
-
-msgid "Do you want to continue?"
-msgstr "Voleu continuar?"
 
 msgid "Confirm slicing"
 msgstr "Confirmeu el laminat"
@@ -21090,33 +21093,6 @@ msgstr ""
 "Hi ha alguns filaments desconeguts en els mapejats AMS. Comproveu si són els "
 "filaments requerits. Si estan bé, premeu \"Confirmar\" per començar a "
 "imprimir."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Aquest treball s'ha laminat per a mides de broquet que la impressora no té "
-"en aquell extrusor: %s. Canvieu les mides de broquet a la barra lateral de "
-"Preparació (o sincronitzeu-les des de la impressora) i torneu a laminar."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "broquet al perfil: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "broquet memoritzat: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"El diàmetre del broquet del perfil no és coherent amb el diàmetre del "
-"broquet memoritzat. Si heu canviat el broquet darrerament, aneu a Dispositiu "
-"> Parts de la impressora per canviar la configuració."
 
 #, c-format
 msgid ""
@@ -44725,6 +44701,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "broquet del perfil: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "broquet memoritzat: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50712,9 +50692,6 @@ msgstr "sense AMS"
 msgid "external spool (%s)"
 msgstr "bobina externa (%s)"
 
-msgid "no usable nozzle"
-msgstr "cap broquet utilitzable"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50770,9 +50747,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: la ranura %s ja no està carregada."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest projecte."
+"Aquest treball s'ha laminat per a mides de broquet que la impressora no té "
+"en aquell extrusor: %s. Canvieu les mides de broquet a la barra lateral de "
+"Preparació (o sincronitzeu-les des de la impressora) i torneu a laminar."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"El diàmetre del broquet del perfil no és coherent amb el diàmetre del "
+"broquet memoritzat. Si heu canviat el broquet darrerament, aneu a Dispositiu "
+"> Parts de la impressora per canviar la configuració."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "broquet al perfil: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -62866,6 +62861,43 @@ msgstr "No s'accepten enllaços a aquest ordinador ni a una xarxa local."
 msgid "The link redirects too many times."
 msgstr "L'enllaç redirigeix massa vegades."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"L'extrusor (%1%) no té cap broquet utilitzable. Comproveu-lo abans "
+"d'imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"L'extrusor (%1%) i el seu bastidor no tenen cap broquet utilitzable de %2% "
+"mm, que és el que fa servir aquest projecte. Afegiu-ne un abans d'imprimir."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"La impressora no informa de la mida del broquet de l'extrusor (%1%). Aquest "
+"projecte fa servir %2% mm: comproveu el broquet abans d'imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"L'extrusor (%1%) té un broquet de %2% mm, i aquest projecte fa servir %3% "
+"mm. Canvieu-lo abans d'imprimir."
+
+msgid "no usable nozzle"
+msgstr "cap broquet utilitzable"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "té %1% mm, cal %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63252,6 +63284,12 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest "
+#~ "projecte."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

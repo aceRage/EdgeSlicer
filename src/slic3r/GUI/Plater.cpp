@@ -5480,7 +5480,7 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
     if (racks.empty())
         return;
     const int    slot   = bundle->filament_rack_slot_choice(filament);
-    const double pinned = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
+    const double pinned = bundle->filament_rack_size_choice(filament);
     // `fits`: a size or slot whose nozzle does not take the filament's thickness (2.85 mm: only a TPU285 nozzle) is greyed.
     const auto   add    = [menu](const wxString &label, bool checked, std::function<void()> action, bool fits = true) {
         const int id = wxWindow::NewControlId();
@@ -5510,6 +5510,13 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
             update_filament_tool_buttons();
         }, nozzle_type_fits_filament(full, rack[k - 1].volume_type, unsigned(filament + 1)));
     }
+}
+
+std::vector<int> Sidebar::current_plate_manual_map()
+{
+    Plater    *plater = wxGetApp().plater();
+    PartPlate *plate  = plater != nullptr ? plater->get_partplate_list().get_curr_plate() : nullptr;
+    return plate != nullptr ? plate->get_manual_filament_map() : std::vector<int>();
 }
 
 int Sidebar::filament_side(size_t filament) const
@@ -5545,16 +5552,15 @@ void Sidebar::set_filament_side(size_t filament, int side)
     else if (map != old_map)
         plate->set_manual_filament_map(map);
     // A filament on the left has no rack pin.
-    if (side == 1) {
-        bundle->set_filament_rack_slot(filament, 0);
-        if (auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
-            filament < pins->values.size() && pins->values[filament] > 0.)
-            pins->values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), 0.);
-    }
+    if (side == 1)
+        bundle->forget_filament_rack_choice(filament);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " side " << (side == 1 ? "Left" : side == 2 ? "Right" : "Auto");
     plate->update_slice_result_valid_state(false);
     p->plater->set_plater_dirty(true);
     update_filament_tool_buttons();
+    // The Process tab's note lists the filaments of each side.
+    if (auto *tab_print = dynamic_cast<TabPrint *>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+        tab_print->refresh_nozzle_header();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
 
@@ -5628,7 +5634,7 @@ int Sidebar::filament_side_choice(size_t filament) const
     if (bundle == nullptr || side == 0 || choices.empty())
         return 0;
     // The size the filament is pinned to: its slot's, else its size pin, else the side's mounted size.
-    double size = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
+    double size = bundle->filament_rack_size_choice(filament);
     if (const int slot = bundle->filament_rack_slot_choice(filament); slot > 0) {
         const auto racks = extruder_rack_nozzles(bundle->printer_config_with_project_sizes());
         if (size_t(side - 1) < racks.size() && size_t(slot) <= racks[side - 1].size())
@@ -5651,9 +5657,12 @@ void Sidebar::apply_filament_side_choice(size_t filament, const SideChoice &choi
     PresetBundle *bundle = wxGetApp().preset_bundle;
     if (bundle == nullptr)
         return;
+    const bool same_side = choice.side > 0 && filament_side(filament) == choice.side;
     set_filament_side(filament, choice.side);
     if (choice.side > 0 && choice.size > 0.) {
         set_filament_rack_pin(filament, choice.size); // the size (clears a slot pin)
+    } else if (same_side && !printer_has_nozzle_rack(bundle->printer_config_with_project_sizes())) {
+        // The side it is on already, on a printer without a rack: the slot or size it has on another printer is not what was picked here.
     } else {
         // No size: neither a size nor a slot pin.
         bundle->set_filament_rack_slot(filament, 0);
@@ -5739,7 +5748,7 @@ void Sidebar::update_filament_tool_buttons()
         }
         if (rack_only && f < bundle->filament_presets.size()) {
             const int    slot  = bundle->filament_rack_slot_choice(f);
-            const double size  = filament_rack_pin(bundle->project_config, unsigned(f + 1));
+            const double size  = bundle->filament_rack_size_choice(f);
             wxString     label = slot > 0 ? wxString::Format("S%d", slot) : size > 0. ? from_u8(format_nozzle_diameter_word(size)) : wxString("A");
             wxString     what  = slot > 0 ? wxString::Format(_L("rack slot %d"), slot) :
                                  size > 0. ? wxString::Format(_L("a %s mm rack nozzle"), from_u8(format_nozzle_diameter_word(size))) : _L("Auto");
@@ -5820,11 +5829,13 @@ void Sidebar::set_filament_rack_pin(size_t filament, double diameter)
     auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
     std::vector<double> values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), diameter);
     // Per-nozzle process P9: a size pin replaces a slot pin (the slot would decide the size).
-    const bool slot_cleared = diameter > 0. && bundle->filament_rack_slot_choice(filament) > 0 && bundle->set_filament_rack_slot(filament, 0);
+    const bool slot_cleared = diameter > 0. && bundle->set_filament_rack_slot(filament, 0);
     if (values == pins->values && !slot_cleared)
         return;
     pins->values = std::move(values);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process: filament " << filament + 1 << " pinned to rack nozzle size " << diameter;
+    FlowType::update_filament_volume_types_for_nozzles();
+    update_filament_tool_buttons(); // the badge names the slot or size
     wxGetApp().plater()->update_project_dirty_from_presets();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
@@ -5844,6 +5855,8 @@ void Sidebar::set_filament_rack_slot(size_t filament, int slot)
     if (!bundle->set_filament_rack_slot(filament, slot))
         return;
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " pinned to rack slot " << slot;
+    FlowType::update_filament_volume_types_for_nozzles();
+    update_filament_tool_buttons(); // the badge names the slot or size
     // The Process tab's note and selector name what each slot prints.
     if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
         if (auto *tab_print = dynamic_cast<TabPrint *>(tab))
@@ -5962,6 +5975,7 @@ void Sidebar::on_nozzle_sizes_changed()
     bundle->remember_nozzle_diameter_override(*wxGetApp().app_config);
     // Owner bugs 2026-11-06: and the whole set (sizes, flow types, rack slots) for this printer, put back at the next start.
     bundle->remember_nozzle_rack(*wxGetApp().app_config);
+    FlowType::update_filament_volume_types_for_nozzles();
     // Per-nozzle process P8: the Process tab shows the Plate while the sizes change (a tool's profile depends on its size).
     // P9 (owner bug from P8): and the same tool again afterwards, when it still exists (its profile follows the new size).
     std::string shown_tool;
@@ -18064,14 +18078,14 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
             if (!opt.empty()) {
                 if (iter != objects.end())
 				    wxGetApp().params_panel()->switch_to_object();
-                wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
+                jump_to_setting(opt);
 		    }
 		    return false;
 	    } : std::function<bool(wxEvtHandler *)>();
         auto hypertext = (mo || mi || !warning.opt_key.empty()) ? _u8L("Jump to") : "";
         if (mo) hypertext += std::string(" [") + mo->name + "]";
         if (mi) hypertext += std::string(" [") + mi->get_object()->name + "]";
-        if (!warning.opt_key.empty()) hypertext += std::string(" (") + warning.opt_key + ")";
+        if (!warning.opt_key.empty()) hypertext += jump_to_setting_name(warning.opt_key);
 
         // BBS disable support enforcer
         //if (text == "_SUPPORTS_OFF") {
@@ -24982,6 +24996,8 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
                            (infill_flow.mm3_per_mm() * (cur_flowrate + (pass == 2 ? 0.035 : 0.05)) / cur_flowrate);
     else
         max_infill_speed = filament_max_volumetric_speed / (infill_flow.mm3_per_mm() * (pass == 1 ? 1.2 : 1));
+    if (filament_max_volumetric_speed <= 0.) // 0 = no limit
+        max_infill_speed = std::numeric_limits<double>::max();
     double internal_solid_speed = std::floor(std::min(print_config->opt_float("internal_solid_infill_speed", 0), max_infill_speed));
     double top_surface_speed = std::floor(std::min(print_config->opt_float("top_surface_speed", 0), max_infill_speed));
 
@@ -33057,8 +33073,12 @@ int Plater::select_plate(int plate_index, bool need_slice)
             plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
-        // The nozzle strip shows the selected plate's filaments.
+        // The nozzle strip shows the selected plate's filaments, and so does the Process tab's note on a two-sided printer
+        // (each plate can have a manual map of its own). "Slice all" selects every plate in turn: the note waits.
         p->sidebar->request_nozzle_strip_refresh();
+        if (!p->m_slice_all && p->sidebar->filament_sides_supported())
+            if (auto *tab_print = dynamic_cast<TabPrint *>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+                tab_print->refresh_nozzle_header();
 
         PartPlate* part_plate = p->partplate_list.get_curr_plate();
         // Selecting a plate whose G-code file was deleted enables its Slice button again.

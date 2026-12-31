@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 06:43-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -11856,6 +11856,12 @@ msgstr "Yazdırma için hazırlanıyor"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Anormal yazdırma dosyası verileri. Lütfen tekrar dilimleyin"
 
+msgid "The job is not sent to these printers:"
+msgstr "İş bu yazıcılara gönderilmez:"
+
+msgid "Do you want to continue?"
+msgstr "Devam etmek istiyor musun?"
+
 msgid "There is no device available to send printing."
 msgstr "Baskı göndermek için kullanılabilir bir cihaz yok."
 
@@ -15796,6 +15802,9 @@ msgstr "İPTAL EDİLDİ"
 msgid "Cancel upload"
 msgstr "Yüklemeyi iptal et"
 
+msgid "Extruder settings"
+msgstr "Ekstruder ayarları"
+
 msgid "Jump to"
 msgstr "Git"
 
@@ -16583,9 +16592,6 @@ msgstr "Nozulu değiştirmek için tıklayın."
 
 msgid "Empty slot"
 msgstr "Boş yuva"
-
-msgid "Extruder settings"
-msgstr "Ekstruder ayarları"
 
 msgid "Sync from printer"
 msgstr "Yazıcıdan senkronize et"
@@ -18196,9 +18202,6 @@ msgstr "Doğrulanmamış bir baskı kafasında kavisli üst katmanlar"
 
 msgid "I understand the risk, continue"
 msgstr "Riski anlıyorum, devam et"
-
-msgid "Do you want to continue?"
-msgstr "Devam etmek istiyor musun?"
 
 msgid "Confirm slicing"
 msgstr "Dilimlemeyi onayla"
@@ -20731,33 +20734,6 @@ msgstr ""
 "AMS eşlemelerinde bazı bilinmeyen filamentler var. Lütfen bunların gerekli "
 "filamentler olup olmadığını kontrol edin. Sorun yoksa, yazdırmayı başlatmak "
 "için \"Onayla\"ya basın."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
-"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
-"yazıcıdan senkronize edin) ve yeniden dilimleyin."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "ön ayardaki nozul: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "hafızaya alınan nozul: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
-"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
-"lütfen Cihaz > Yazıcı Parçaları’na gidin."
 
 #, c-format
 msgid ""
@@ -43740,6 +43716,10 @@ msgstr "Yoğun trafik"
 msgid "nozzle in preset: %s %s"
 msgstr "önceden ayarlanmış nozul: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "hafızaya alınan nozul: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49579,9 +49559,6 @@ msgstr "AMS yok"
 msgid "external spool (%s)"
 msgstr "harici makara (%s)"
 
-msgid "no usable nozzle"
-msgstr "kullanılabilir nozul yok"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49637,8 +49614,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: %s yuvası artık yüklü değil."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
+"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
+"yazıcıdan senkronize edin) ve yeniden dilimleyin."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
+"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
+"lütfen Cihaz > Yazıcı Parçaları’na gidin."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "ön ayardaki nozul: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -61473,6 +61469,42 @@ msgstr "Bu bilgisayara veya yerel ağa giden bağlantılar kabul edilmiyor."
 msgid "The link redirects too many times."
 msgstr "Bağlantı çok fazla kez yönlendiriyor."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"%1% ekstruderde kullanılabilir bir nozul yok. Yazdırmadan önce kontrol edin."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1% ekstruderde ve rafında bu projenin kullandığı %2% mm nozul yok. "
+"Yazdırmadan önce bir tane ekleyin."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Yazıcı %1% ekstruderin nozul boyutunu bildirmiyor. Bu proje %2% mm "
+"kullanıyor: yazdırmadan önce nozulu kontrol edin."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1% ekstruderde %2% mm nozul var, bu proje %3% mm kullanıyor. Yazdırmadan "
+"önce değiştirin."
+
+msgid "no usable nozzle"
+msgstr "kullanılabilir nozul yok"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "%1% mm var, %2% mm gerekli"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61856,6 +61888,10 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "
