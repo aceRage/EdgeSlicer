@@ -2753,6 +2753,8 @@ Sidebar::Sidebar(Plater *parent)
 
         p->m_printer_icon = new ScalableButton(p->m_panel_printer_title, wxID_ANY, "printer");
         p->m_printer_title_cover = new wxStaticBitmap(p->m_panel_printer_title, wxID_ANY, wxNullBitmap);
+        // The title bar's own grey behind a cover with a see-through background, as its label and buttons have it.
+        p->m_printer_title_cover->SetBackgroundColour(StaticBox::GetParentBackgroundColor(p->m_panel_printer_title));
         p->m_printer_title_cover->Hide();
         p->m_text_printer_settings = new Label(p->m_panel_printer_title, _L("Printer"),
                                                LB_PROPAGATE_MOUSE_EVENT | wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
