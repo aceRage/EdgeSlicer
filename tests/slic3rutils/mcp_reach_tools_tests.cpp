@@ -7,6 +7,7 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpCustomView.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"

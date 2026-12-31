@@ -13,6 +13,7 @@
 // Advanced user_mode (so the Process tab shows its Advanced pages without editing EdgeSlicer.conf before start).
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/Mcp/McpCustomView.hpp"
 #include "slic3r/GUI/Mcp/McpImage.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"

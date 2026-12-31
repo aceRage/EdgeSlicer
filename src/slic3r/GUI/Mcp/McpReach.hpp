@@ -9,13 +9,10 @@
 //   project-config flush / filament-map keys (mcp gaps PR-09);
 //   settings_page_select: a page of the settings strip by its name;
 //   view_set: the Preview's shown layers from `layer`, `layer_range`, `layer_z` or `layer_z_range`
-//   (and, in ViewTools, the Preview colour-by view_type and Simple/Advanced user_mode); what its `custom_view` hides
-//   and shows in the Custom settings view.
+//   (and, in ViewTools, the Preview colour-by view_type and Simple/Advanced user_mode).
 //
 // OrcaSlicer #17819 has these commands (settings_get target, project_set_settings, settings_list_pages, view_set
 // layer and camera); this is EdgeSlicer's own cut of them.
-
-#include "libslic3r/CustomViewEdit.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -143,23 +140,6 @@ struct PageName
 // The index in `pages` of the page `wanted` names: its title or label, case, spaces, '_' and '-' ignored. -1 when none
 // does.
 int match_settings_page(const std::vector<PageName>& pages, const std::string& wanted);
-
-// ---- the settings views ------------------------------------------------------------------------
-
-// "basic", "advanced", "bambu", "custom".
-const char*               settings_view_name(ViewChoice choice);
-std::optional<ViewChoice> settings_view_by_name(const std::string& name);
-
-struct CustomViewRefusal
-{
-    std::string code; // empty: done
-    std::string message;
-    std::string page; // the page or setting named
-};
-// view_set's `custom_view` on a layout: {base, reset, hide: [...], show: [...]}, an entry
-// {type: process | filament | printer, page, section, setting}. Stops at the first entry it refuses: the caller then
-// leaves the layout as it was.
-CustomViewRefusal edit_custom_view(CustomViewEditor& editor, const nlohmann::json& wanted);
 
 // ---- Preview layers ---------------------------------------------------------------------------
 
