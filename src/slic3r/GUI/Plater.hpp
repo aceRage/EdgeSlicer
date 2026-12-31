@@ -128,6 +128,8 @@ public:
     static int ContentMargin();
     static int IconSpacing();
     static int ElementSpacing();
+    // The height of the sidebar's title bars and boxes in pixels: it follows the text size (SidebarLayout.hpp).
+    static int RowHeight(const wxWindow *window);
 };
 
 class Sidebar : public wxPanel
@@ -239,6 +241,16 @@ public:
     void update_nozzle_summary(const NozzleStripInput &in, const std::vector<NozzleStripTile> &tiles);
     // The section's sizes for the current DPI.
     void apply_printer_section_sizes();
+    // The Filaments section is folded or open as the settings say (AppConfig "filament_section_collapsed").
+    void apply_filament_section_fold();
+    void set_filament_section_collapsed(bool collapsed);
+    // Its sizes for the current DPI and text size; one filament's row.
+    void apply_filament_section_sizes();
+    void size_filament_row(PlaterPresetComboBox *combo);
+    // The Filaments title: which buttons show, "Flushing volumes" and "Color Mixing Match" as text or as icons, and while folded
+    // the filaments' colours, with their names in the tooltip.
+    void update_filament_title();
+    void update_folded_filament_title();
     // The single nozzle's (or the notebook's) Diameter / Flow page: the section is as tall as its tallest page.
     void size_nozzle_notebook();
     // The Process section (ParamsPanel) and the scrolled sidebar after a part of the Process tab's header was shown, hidden or
@@ -365,7 +377,6 @@ private:
     std::vector<std::string> m_bed_type_combo_enum_values;
     ScalableButton* connection_btn = nullptr;
     ScalableButton* machine_connecting_btn = nullptr;
-    ScalableButton* ams_btn = nullptr;
 };
 
 class Plater: public wxPanel

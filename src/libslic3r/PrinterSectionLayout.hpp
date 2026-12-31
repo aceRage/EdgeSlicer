@@ -2,24 +2,26 @@
 #define slic3r_PrinterSectionLayout_hpp_
 
 // The sizes of the Prepare sidebar's Printer section and the layout of its nozzle tiles, worked out without a window so
-// they can be tested. The constants are DIP: the sidebar passes them through FromDIP(). They belong to this section alone
-// (SidebarProps is shared with the Filament and Process sections).
+// they can be tested. The constants are DIP: the sidebar passes them through FromDIP(). What all sections share is in
+// SidebarLayout.hpp.
 
 #include <algorithm>
 #include <cstddef>
 #include <vector>
 
+#include "SidebarLayout.hpp"
+
 namespace Slic3r {
 namespace PrinterSection {
 
-constexpr int TITLE_H         = 26; // the title bar; collapsed, the whole section
+constexpr int TITLE_H         = SidebarLayout::ROW_H; // the title bar; collapsed, the whole section
 constexpr int TITLE_COVER     = 20; // the printer's picture in the collapsed title bar
-constexpr int SIDE_MARGIN     = 8;  // left and right of the card, the bed type row and the nozzles: all share these edges
-constexpr int ROW_GAP         = 4;  // above each row, and below the last one
+constexpr int SIDE_MARGIN     = SidebarLayout::SIDE_MARGIN;  // left and right of the card, the bed type row and the nozzles: all share these edges
+constexpr int ROW_GAP         = SidebarLayout::ROW_GAP;  // above each row, and below the last one
 constexpr int CARD_H          = 36; // the printer card
 constexpr int CARD_COVER      = 28; // the printer's picture in it
-constexpr int CONTROL_H       = 26; // the bed type, nozzle diameter and flow boxes
-constexpr int LABEL_GAP       = 8;  // between a label and its box
+constexpr int CONTROL_H       = SidebarLayout::ROW_H; // the bed type, nozzle diameter and flow boxes
+constexpr int LABEL_GAP       = SidebarLayout::LABEL_GAP;  // between a label and its box
 constexpr int NOZZLE_HEADER_H = 24; // the clickable "Nozzles" line, with its own space above and below the text
 
 constexpr int TILE_MIN_W  = 52;
