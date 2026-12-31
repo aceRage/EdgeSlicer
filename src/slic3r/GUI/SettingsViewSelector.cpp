@@ -6,6 +6,7 @@
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/SegmentedToggle.hpp"
+#include "Widgets/StaticBox.hpp"
 #include "Widgets/StateColor.hpp"
 
 #include "libslic3r/SettingsView.hpp"
@@ -48,7 +49,8 @@ wxString settings_view_segment_tip(int index)
 SettingsViewSelector::SettingsViewSelector(wxWindow* parent)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE)
 {
-    SetBackgroundColour(parent->GetBackgroundColour());
+    // The header row is a StaticBox, which paints a colour of its own.
+    SetBackgroundColour(StaticBox::GetParentBackgroundColor(parent));
     SetName(_L("Settings view"));
     SetToolTip(_L("Settings view"));
 
@@ -77,7 +79,7 @@ SettingsViewSelector::SettingsViewSelector(wxWindow* parent)
     auto* sizer = new wxBoxSizer(wxHORIZONTAL);
     sizer->Add(m_toggle, 0, wxALIGN_CENTER_VERTICAL);
     sizer->Add(m_combo, 0, wxALIGN_CENTER_VERTICAL);
-    m_customize = new ScalableButton(this, wxID_ANY, "tab_settings_gear", wxEmptyString, wxDefaultSize, wxDefaultPosition,
+    m_customize = new ScalableButton(this, wxID_ANY, "settings_view_gear", wxEmptyString, wxDefaultSize, wxDefaultPosition,
                                      wxBU_EXACTFIT | wxNO_BORDER, true);
     m_customize->SetBackgroundColour(GetBackgroundColour());
     m_customize->SetName(_L("Customize view"));
@@ -192,10 +194,10 @@ void SettingsViewSelector::msw_rescale()
 
 void SettingsViewSelector::sys_color_changed()
 {
-    SetBackgroundColour(GetParent()->GetBackgroundColour());
+    SetBackgroundColour(StaticBox::GetParentBackgroundColor(GetParent()));
     m_toggle->SetBackgroundColour(GetParent()->GetBackgroundColour());
     m_combo->Rescale();
-    m_customize->SetBackgroundColour(GetParent()->GetBackgroundColour());
+    m_customize->SetBackgroundColour(GetBackgroundColour());
     m_customize->msw_rescale();
     Refresh();
 }
