@@ -385,14 +385,17 @@ TEST_CASE("Where there is no band", "[LightWallProtection]")
     }
     {
         INFO("a dark outer or inner wall");
-        CHECK(none(with(config, { { "outer_wall_filament", "2" } })));
-        Print print;
-        Model model;
-        add_plate(model);
-        model.objects.front()->config.set("wall_filament", 2);
-        model.objects.front()->config.set("outer_wall_filament", 1);
-        process(print, model, config);
-        CHECK(bands(print).collections == 0);
+        // Set on the object: its own filament goes before the process's outer wall filament.
+        for (const auto &[outer, inner] : { std::pair(2, 1), std::pair(1, 2) }) {
+            INFO("outer " << outer << ", inner " << inner);
+            Print print;
+            Model model;
+            add_plate(model);
+            model.objects.front()->config.set("wall_filament", inner);
+            model.objects.front()->config.set("outer_wall_filament", outer);
+            process(print, model, config);
+            CHECK(bands(print).collections == 0);
+        }
     }
     {
         INFO("one filament on the plate");
