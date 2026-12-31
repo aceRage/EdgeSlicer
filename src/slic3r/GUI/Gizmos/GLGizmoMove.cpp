@@ -1,6 +1,7 @@
 #include "GLGizmoMove.hpp"
 #include "GizmoViewSize.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/CanvasInput.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 //BBS: GUI refactor
 #include "slic3r/GUI/Plater.hpp"
@@ -128,7 +129,8 @@ void GLGizmoMove3D::on_start_dragging()
 
 void GLGizmoMove3D::on_stop_dragging()
 {
-    m_parent.do_move(L("Gizmo-Move"));
+    // A drag along Z that Auto-Drop takes back gets no undo step.
+    m_parent.do_move(m_parent.move_changes_nothing() ? "" : L("Gizmo-Move"));
     m_displacement = Vec3d::Zero();
 }
 
@@ -211,8 +213,8 @@ void GLGizmoMove3D::on_render()
     m_grabbers[2].center = {0, 0, lengths[2]};
 
     for (int i = 0; i < 3; ++i) {
-        m_grabbers[i].color       = AXES_COLOR[i];
-        m_grabbers[i].hover_color = AXES_HOVER_COLOR[i];
+        m_grabbers[i].color       = axis_color(i);
+        m_grabbers[i].hover_color = axis_hover_color(i);
     }
 
 #if !SLIC3R_OPENGL_ES
@@ -228,7 +230,7 @@ void GLGizmoMove3D::on_render()
 
                 GLModel::Geometry init_data;
                 init_data.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3 };
-                init_data.color = AXES_COLOR[id];
+                init_data.color = axis_color(id);
                 init_data.reserve_vertices(2);
                 init_data.reserve_indices(2);
 
@@ -401,7 +403,7 @@ double GLGizmoMove3D::calc_projection(const UpdateData& data) const
         projection = inters_vec.dot(starting_vec.normalized());
     }
 
-    if (wxGetKeyState(WXK_SHIFT))
+    if (canvas_key_down(WXK_SHIFT))
         projection = m_snap_step * (double)std::round(projection / m_snap_step);
 
     return projection;
@@ -922,7 +924,7 @@ void GLGizmoMove3D::snap_update_drag()
 {
     // Holding Alt while dragging releases the target surface: the contact face then follows whatever
     // other object is under the cursor, and the target takes over again when Alt is let go.
-    const bool use_target = m_snap_target.valid && !wxGetKeyState(WXK_ALT);
+    const bool use_target = m_snap_target.valid && !canvas_key_down(WXK_ALT);
     SurfaceHit target;
     if (use_target ? !snap_target_hit(target) : !snap_raycast(false, target))
         return; // off every other object (or no usable target): stay where the last surface put it

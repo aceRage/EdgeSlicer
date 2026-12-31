@@ -1,6 +1,8 @@
 #include "HeightPatternInput.hpp"
 
 #include "libslic3r.h"
+#include "format.hpp"
+#include "I18N.hpp"
 #include "Model.hpp"
 #include "PrintConfig.hpp"
 
@@ -37,34 +39,34 @@ bool config_matches(const ModelConfig &cfg, const HeightPatternRange &r)
 std::string validate_height_pattern_input(const HeightPatternInput &in, int max_filament)
 {
     if (in.sequence.empty())
-        return "Pick at least one filament for the sequence.";
+        return L("Pick at least one filament for the sequence.");
     for (int f : in.sequence) {
         if (f < 1)
-            return "Filament numbers start at 1.";
+            return L("Filament numbers start at 1.");
         if (max_filament > 0 && f > max_filament)
-            return "Filament " + std::to_string(f) + " is not in the project (" + std::to_string(max_filament) + " filaments).";
+            return Slic3r::format(_u8L("Filament %1% is not in the project (%2% filaments)."), f, max_filament);
     }
     if (!(in.band > 0.))
-        return "The band height must be above zero.";
+        return L("The band height must be above zero.");
     if (in.gap < 0.)
-        return "The filament gap cannot be negative.";
+        return L("The filament gap cannot be negative.");
     if (in.seq_gap < 0.)
-        return "The sequence gap cannot be negative.";
+        return L("The sequence gap cannot be negative.");
     if (in.start < 0.)
-        return "The start cannot be negative.";
+        return L("The start cannot be negative.");
     if (!in.to_top && in.repeat < 1)
-        return "The repeat count must be at least 1.";
+        return L("The repeat count must be at least 1.");
     if (in.gap_mode == int(HeightPatternGapMode::Fixed)) {
         if (in.gap_filament < 1)
-            return "Pick the filament the gaps use.";
+            return L("Pick the filament the gaps use.");
         if (max_filament > 0 && in.gap_filament > max_filament)
-            return "Filament " + std::to_string(in.gap_filament) + " is not in the project (" + std::to_string(max_filament) + " filaments).";
+            return Slic3r::format(_u8L("Filament %1% is not in the project (%2% filaments)."), in.gap_filament, max_filament);
     }
     if (in.seq_gap > 0. && in.seq_gap_mode == int(HeightPatternGapMode::Fixed)) {
         if (in.seq_gap_filament < 1)
-            return "Pick the filament the sequence gap uses.";
+            return L("Pick the filament the sequence gap uses.");
         if (max_filament > 0 && in.seq_gap_filament > max_filament)
-            return "Filament " + std::to_string(in.seq_gap_filament) + " is not in the project (" + std::to_string(max_filament) + " filaments).";
+            return Slic3r::format(_u8L("Filament %1% is not in the project (%2% filaments)."), in.seq_gap_filament, max_filament);
     }
     return {};
 }
@@ -181,7 +183,7 @@ std::string height_pattern_short_summary(const HeightPatternExpansion &e)
     if (!e.ok())
         return {};
     if (e.bands == 0)
-        return "No band fits inside the object.";
+        return L("No band fits inside the object.");
     std::string s = std::to_string(e.bands) + (e.bands == 1 ? " band" : " bands");
     if (e.repeats > 0 && e.sequence_length > 0)
         s += " (" + std::to_string(e.repeats) + (e.repeats == 1 ? " repeat" : " repeats") + " of " + std::to_string(e.sequence_length) +
@@ -201,7 +203,7 @@ std::string height_pattern_summary(const HeightPatternExpansion &e, double objec
     if (!e.ok())
         return {};
     if (e.bands == 0)
-        return "No band fits inside the object.";
+        return L("No band fits inside the object.");
     // Bands only: with gap ranges mixed in, every other range is a gap.
     std::vector<const HeightPatternRange *> bands;
     for (const HeightPatternRange &r : e.ranges)

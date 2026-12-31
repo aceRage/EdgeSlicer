@@ -5,6 +5,7 @@
 #include <libslic3r/PrintConfig.hpp>
 
 #include <memory>
+#include <string>
 
 namespace Slic3r {
 
@@ -36,6 +37,10 @@ struct GUI_InitParams
     // port 0 lets the system pick. Only ever set with a scratch --datadir (common::mcp_launch_refusal()).
     bool                        mcp { false };
     int                         mcp_port { 0 };
+    // --mcp-instance: which of several copies on one data folder this is (its own server.json); empty for the only one.
+    std::string                 mcp_instance;
+    // --private-hub: with mcp, a phone hub of this copy's own (RemoteHub::PrivateHub).
+    bool                        private_hub { false };
     // Showcase S5: --showcase-render. A hidden instance that loads the project, renders and exits:
     // no single-instance hand-off, no network, no window, no dialogs (answered by the hidden policy).
     std::shared_ptr<Showcase::RenderRequest> showcase_render;

@@ -147,7 +147,7 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
             double val = std::stod(str); // locale-dependent (on purpose - the input is the actual content of the field)
 			config.set_key_value(opt_key, new ConfigOptionFloatOrPercent(val, percent));
 			break;}
-		// Edge: the per-flow-mode "mm/s or %" options (overhang_1_4_speed .. overhang_4_4_speed,
+		// Edge: the per-flow-mode "mm/s or %" options (overhang_1_4_speed .. overhang_totally_speed,
 		// internal_bridge_speed, small_perimeter_speed, initial_layer_travel_speed, the bridge /
 		// sparse / internal solid infill accelerations, ...) became coFloatsOrPercents vectors with the
 		// High Flow work, and this switch had no case for them: every edit fell through to default,

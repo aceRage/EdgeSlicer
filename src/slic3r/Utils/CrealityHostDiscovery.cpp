@@ -137,7 +137,8 @@ std::vector<CrealityHost> CrealityHostDiscovery::scan_with(const Options& opt, c
             if (!info(h.ip, opt.probe_timeout_s, body))
                 return;
             apply_info(h, body);
-            if (opt.probe_cfs && boxes && !cancelled() && CrealityPrintModel::model_supports_multi_color(h.model_code))
+            if (opt.probe_cfs && boxes && !cancelled() &&
+                (CrealityPrintModel::model_supports_multi_color(h.model_code) || CrealityPrintModel::is_k3(h.model_code)))
                 apply_boxes(h, boxes(h.ip, opt.probe_timeout_s));
         }));
     }

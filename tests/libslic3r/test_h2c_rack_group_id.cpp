@@ -724,6 +724,20 @@ TEST_CASE("Rule P2: an automatic map keeps other sizes off a rack the pins set t
         CHECK(rack_pin_filament_map(manual, { 0, 1, 2 }, { 2, 1, 2 }) == std::vector<int>{ 2, 1, 2 });
         const DynamicPrintConfig none = h2c_pins({ 1, 1, 1 }, { 0. }, { 0 }, "Auto For Flush");
         CHECK(rack_pin_filament_map(none, { 0, 1, 2 }, { 2, 1, 2 }) == std::vector<int>{ 2, 1, 2 });
+        // Filament 2's pin keeps filament 1 off the right, but the left nozzle does not reach what it prints: it stays, a conflict.
+        const std::vector<std::set<int>> reach{ { 0 }, {} };
+        CHECK(rack_pin_filament_map(cfg, { 0, 1, 2 }, { 2, 1, 2 }, reach) == std::vector<int>{ 2, 2, 1 });
+        const std::vector<RackPinConflict> conflicts = rack_pin_conflicts(cfg, { 0, 1, 2 }, { 2, 2, 1 });
+        REQUIRE(conflicts.size() == 1);
+        CHECK(conflicts.front().filament == 0);
+        CHECK(conflicts.front().extruder == 1);
+        CHECK(conflicts.front().pinned == 1);
+        CHECK(rack_pin_conflicts(cfg, { 0, 1, 2 }, { 1, 2, 1 }).empty());
+        CHECK(rack_pin_conflicts(manual, { 0, 1, 2 }, { 2, 2, 1 }).empty());
+        // On the left and out of its reach: the pins do not move it, the reach check refuses the plate.
+        CHECK(rack_pin_filament_map(cfg, { 0, 1, 2 }, { 1, 1, 1 }, reach) == std::vector<int>{ 1, 2, 1 });
+        // On the right, which does not reach it either: the pin moves it.
+        CHECK(rack_pin_filament_map(cfg, { 0, 1, 2 }, { 2, 2, 1 }, { {}, { 0 } }) == std::vector<int>{ 1, 2, 1 });
     }
 }
 

@@ -91,6 +91,10 @@ struct NozzleSizeMismatch
     double sliced{ 0. };    // the size the job was sliced for
     double reported{ 0. };  // the size the printer reports
 };
+// The 0-based extruders the filaments a plate uses print on, each once, for `used_tools` below. `used_filaments` are filament
+// numbers (1-based, PartPlate::get_used_extruders()), `filament_map` the 1-based extruder per filament the plate was sliced
+// with. Without a map entry a filament prints on the tool of its own number (a toolchanger); one extruder prints them all.
+std::vector<size_t> extruders_of_used_filaments(const std::vector<int> &used_filaments, const std::vector<int> &filament_map, size_t extruders);
 // The tools of `used_tools` (0-based; empty = every tool) whose `sliced` size differs from `reported`. A reported
 // size of 0 (unknown) or a tool the printer did not report never mismatches.
 std::vector<NozzleSizeMismatch> nozzle_size_mismatches(const std::vector<double> &sliced, const std::vector<double> &reported,
@@ -109,6 +113,30 @@ std::vector<std::vector<double>> reported_available_nozzle_sizes(const DualNozzl
 std::vector<NozzleSizeMismatch> rack_nozzle_size_mismatches(const std::vector<double> &sliced,
                                                             const std::vector<std::vector<double>> &available,
                                                             const std::vector<size_t> &used_tools = {});
+// ---- Before a sliced job is sent: one rule for the send dialog, "send to several printers" and the phone / hub sends ----
+struct SendNozzleCheck
+{
+    enum class Level {
+        Ok,     // the sizes match, or the printer did not report them (unknown never holds a send up)
+        Warn,   // another size is mounted: said, and the person may go on (they can know better than the printer's memory)
+        Refuse, // the job needs a rack nozzle the printer does not have
+    };
+    Level                           level{ Level::Ok };
+    std::vector<NozzleSizeMismatch> sizes;
+    std::vector<std::string>        slots; // rack_slot_send_problems(), whole sentences
+};
+// `sliced`: the size of each logical extruder in the job; `available`: per logical extruder every size the printer can print
+// with, the mounted nozzle first (reported_available_nozzle_sizes()), empty = not reported; `used_extruders`: the 0-based ones
+// the job prints with (none: nothing to compare). A `rack_printer` changes nozzles itself, so there any of its nozzles will do.
+// A two-extruder rack printer (H2C) refuses; one extruder with a rack (H3C) only warns, its size there being the preset's
+// name for the printer and not what every filament prints with.
+SendNozzleCheck check_send_nozzles(const std::vector<double> &sliced, const std::vector<std::vector<double>> &available,
+                                   const std::vector<size_t> &used_extruders, bool rack_printer,
+                                   const std::vector<std::string> &slot_problems = {});
+// The same finding as one English sentence without a full stop, for the phone and the hub ("this job was sliced for a 0.4 mm
+// nozzle on the left extruder, and Workshop H2D has 0.6 mm there"). Empty when the level is Ok.
+std::string send_nozzle_sentence(const SendNozzleCheck &check, const std::string &printer_name, bool two_extruders);
+
 // Per-nozzle process P9 ("Sync from printer" for rack slots): per logical extruder with a rack, its mounted nozzle's size
 // followed by the usable rack nozzles in rack position order; empty for an extruder without rack nozzles.
 // rack_override_from_reported() (ToolSlots.hpp) turns it into the project's rack texts.

@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+namespace Slic3r { namespace MultiNozzleUtils { class LayeredNozzleGroupResult; }}
+
 namespace Slic3r { namespace BambuFlowSupport {
 
 // Bambu presets carry their Standard / High Flow values as extruder-variant slots: one slot
@@ -65,12 +67,21 @@ std::vector<FilamentVolumeType> filament_volume_types_from_map(const std::vector
 // printer_flow_support.
 bool printer_supports_high_flow(const ConfigBase &config);
 
+// The same with what the settings say about a nozzle rack (H2C right, H3C, P3C), before the slice groups the filaments: a
+// filament set to a rack slot slices the column of that slot's nozzle, any other one that of the nozzle the grouping starts
+// with: the first in the rack of its size and thickness (of the type a manual map names, filament_volume_map). Exact for a
+// plate of one filament (the calibrations); with more the slice itself corrects it. A Hybrid extruder slices Standard.
+std::vector<FilamentVolumeType> filament_volume_types_before_grouping(const ConfigBase &config, size_t filament_count);
+
 // The slice-time half of D2. When the printer supports High Flow and has two or more
 // nozzles, rewrites filament_volume_type in `config` from its filament_map and
 // nozzle_volume_type. Returns true when a value changed. Called after the grouping wrote the
-// final filament_map (ToolOrdering) so an auto-grouped filament on the High Flow nozzle slices
+// final filament_map (Print::follow_nozzle_flow_types) so an auto-grouped filament on the High Flow nozzle slices
 // the High Flow column.
-bool apply_filament_volume_types_from_map(ConfigBase &config);
+// With `grouping`, a used filament slices the column of the nozzle it was put on instead of its extruder's: the nozzles of a
+// rack can differ, also on a single extruder (H3C, P3C). High Flow only when every nozzle it prints on is one. A Hybrid
+// extruder keeps slicing Standard.
+bool apply_filament_volume_types_from_map(ConfigBase &config, const MultiNozzleUtils::LayeredNozzleGroupResult *grouping = nullptr);
 
 // Owner decision D4: the filaments (out of `filament_ids`) that a slice maps to High Flow but
 // whose preset declares no High Flow column, so they slice their Standard values. `config` is a

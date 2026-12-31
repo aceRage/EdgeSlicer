@@ -17,11 +17,12 @@ class ConfigBase;
 // not, so a change to how one caller derives them has to be mirrored in the others.
 struct WipeTowerFootprint
 {
-    double width      = 0.; // effective width: equals depth for a rib wall, which squares the tower
+    double width      = 0.; // effective width: for a rib wall the box around the ribs, not prime_tower_width
     double depth      = 0.; // 0 when these inputs imply no tower
     double height     = 0.; // tallest object; drives the stability floor and the auto brim
     double brim_width = 0.; // printed width: auto (-1) resolved by height, laid in whole loops; at least the
-                            // tower interface run-in reserve (TowerInterface::run_in_reserve())
+                            // tower interface run-in reserve (TowerInterface::run_in_reserve()); for a rib wall
+                            // without the fillet as far as the brim reaches past the ribs' square corners
 };
 
 // Which planner builds the tower: Bambu Lab printers always get Type1, the rest follow

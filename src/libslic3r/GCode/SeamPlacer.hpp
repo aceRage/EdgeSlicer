@@ -8,6 +8,7 @@
 #include <atomic>
 #include <functional>
 #include <string>
+#include <unordered_map>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -186,7 +187,31 @@ public:
 
   void init(const Print &print, std::function<void(void)> throw_if_canceled_func);
 
-  void place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos, float& overhang) const;
+  // Outer walls whose seam was already placed, and whether the last wall printed on each runs counter-clockwise.
+  using PlacedOuterWalls = std::unordered_map<const SeamPlacerImpl::Perimeter*, bool>;
+
+  // How place_seam() staggers an inner wall (staggered_inner_seams).
+  struct WallOrder
+  {
+    // Set: the seam goes ahead of the wall printed before it, in the direction that one was printed (Orca #18593).
+    // Null: the print order is not known, and the seam goes ahead of the outer wall's in the loop's own direction.
+    PlacedOuterWalls    *placed_outer_walls = nullptr;
+    // The wall printed after this one, if it is a loop.
+    const ExtrusionLoop *next_loop = nullptr;
+  };
+
+  // The outer wall contour whose seam place_seam() uses for this loop.
+  const SeamPlacerImpl::Perimeter *outer_wall_of(const Layer *layer, const ExtrusionLoop &loop) const;
+
+  // The WallOrder of each entity of `run`: walls of one group, in the order they are printed. An inner loop follows the
+  // print order only when its outer wall is printed as a whole loop, in this run or before it (then it is in `placed`).
+  // The outer wall may be cut into paths, or belong to another filament: then nothing tells when it is printed.
+  std::vector<WallOrder> wall_orders(const Layer *layer, const std::vector<const ExtrusionEntity*> &run,
+                                     PlacedOuterWalls &placed) const;
+
+  // No default for `order`: every caller says which rule it wants.
+  void place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos, float& overhang,
+                  const WallOrder &order) const;
 
   // One-line Precise Seam warning aggregated across every object processed by init()/init_object().
   // Empty when no unsupported-intersection flags were raised. GCode.cpp emits it once.

@@ -3,6 +3,7 @@
 #include "libslic3r/BambuDualNozzleSync.hpp"
 #include "libslic3r/BambuExtruderMap.hpp"
 #include "libslic3r/BambuNozzleMappingRequest.hpp"
+#include "libslic3r/NozzleOverride.hpp"
 
 #include "nlohmann/json.hpp"
 
@@ -214,6 +215,201 @@ TEST_CASE("Manual grouping 10 left, 4 and 8 right gives Bambu's filament_maps", 
     REQUIRE(no_nozzle.size() == 1);
     CHECK(no_nozzle[0].kind == Issue::Kind::NoNozzleOnExtruder);
     CHECK(no_nozzle[0].extruder == 0);
+    CHECK_FALSE(no_nozzle[0].blocking());
+    CHECK(issues[0].blocking()); // a slot that feeds the other extruder still stops the slice
+}
+
+// ---- A nozzle of another size than the project's (owner hand test 2026-12-30) --------------------------------------------------
+
+namespace {
+
+// The H2D of h2d_state() with a 0.4 on the left and a 0.2 on the right, for a project with 0.2 on both; filaments 1 and 2 on the
+// left from its own AMS, filament 3 on the right.
+const std::vector<double> SIZE_02{ 0.2, 0.2 };
+
+PrinterState h2d_other_left()
+{
+    PrinterState s = h2d_state();
+    s.nozzles      = { nozzle(0, "0.2"), nozzle(1, "0.4") };
+    return s;
+}
+
+std::vector<ProjectFilament> left_right_used() { return { { 0, "#898989", "PLA", "" }, { 1, "#FF0000", "PLA", "" }, { 2, "#161616", "PLA", "" } }; }
+
+Arrangement left_right_arrangement()
+{
+    Arrangement arr;
+    arr.filament_map = { 1, 1, 2 };
+    arr.trays        = { { 0, { 1, 0 } }, { 1, { 1, 2 } }, { 2, { 0, 0 } } };
+    return arr;
+}
+
+Confirmation confirmed(const PrinterState &s, const Arrangement &arr, const std::vector<ProjectFilament> &used)
+{
+    Confirmation c;
+    c.dev_id       = s.dev_id;
+    c.state_fp     = state_fingerprint(s);
+    c.filaments_fp = filaments_fingerprint(used);
+    c.filament_map = arr.filament_map;
+    c.trays        = arr.trays;
+    c.synced       = true;
+    return c;
+}
+
+} // namespace
+
+TEST_CASE("A nozzle of another size warns in the arrangement and names both sizes", "[DualNozzleSync][NozzleShortfall]")
+{
+    const Arrangement arr  = left_right_arrangement();
+    const auto        used = left_right_used();
+    const auto        only = [&](const PrinterState &s) {
+        const auto issues = validate_arrangement(arr, s, used, 2, SIZE_02);
+        REQUIRE(issues.size() == 1);
+        CHECK(issues[0].kind == Issue::Kind::NoNozzleOnExtruder);
+        CHECK(issues[0].extruder == 0);
+        CHECK_FALSE(issues[0].blocking());
+        return issues[0].nozzle;
+    };
+    PrinterState s = h2d_other_left();
+    CHECK(nozzle_shortfall_text(only(s)) == "The left extruder has a 0.4 mm nozzle, this project uses 0.2 mm. Change it before you print.");
+    CHECK(nozzle_shortfall_label(only(s)) == "has 0.4 mm, needs 0.2 mm");
+    CHECK_FALSE(nozzle_shortfall(s, 1, SIZE_02).has_value());
+
+    // The report names no size: the 0.4 it stands in with is not told as a fact.
+    s.nozzles[1].size_reported = false;
+    CHECK(nozzle_shortfall_text(only(s)) ==
+          "The printer reports no nozzle size for the left extruder. This project uses 0.2 mm: check the nozzle before you print.");
+    CHECK(nozzle_shortfall_label(only(s)) == "no usable nozzle");
+    // The same with no nozzle on that extruder.
+    s.nozzles.pop_back();
+    CHECK(nozzle_shortfall_text(only(s)).find("reports no nozzle size for the left extruder") != std::string::npos);
+    // The right size, but reported as not usable.
+    s.nozzles.push_back(nozzle(1, "0.2", nvtStandard, false));
+    CHECK(nozzle_shortfall_text(only(s)) == "The left extruder has no usable nozzle. Check it before you print.");
+    // No nozzle in the report at all: nothing to compare, as at send time.
+    s.nozzles.clear();
+    CHECK(validate_arrangement(arr, s, used, 2, SIZE_02).empty());
+
+    // An extruder that takes its nozzles from a rack.
+    const auto h2c = nozzle_shortfall(h2c_state(), 1, SIZE_02);
+    REQUIRE(h2c.has_value());
+    CHECK(nozzle_shortfall_text(*h2c) ==
+          "The right extruder and its rack have no usable 0.2 mm nozzle, which this project uses. Add one before you print.");
+    CHECK(h2c->sizes == std::vector<double>{ 0.4 });
+
+    // A slot that feeds the other extruder still blocks, beside the warning.
+    Arrangement crossed      = arr;
+    crossed.filament_map[2]  = 1;
+    const auto crossed_issues = validate_arrangement(crossed, h2d_other_left(), used, 2, SIZE_02);
+    CHECK(std::count_if(crossed_issues.begin(), crossed_issues.end(), [](const Issue &i) { return i.blocking(); }) == 1);
+}
+
+TEST_CASE("Confirming an arrangement for another nozzle size does not answer the send step", "[DualNozzleSync][NozzleShortfall]")
+{
+    const PrinterState s    = h2d_other_left();
+    const auto         used = left_right_used();
+    const Arrangement  arr  = left_right_arrangement();
+    REQUIRE(needs_confirmation(confirmed(s, arr, used), s, used, arr.filament_map, SIZE_02) == ConfirmReason::None);
+
+    // What every send (window, phone, multi-printer, Work List) asks: the job's sizes against the reported ones.
+    const std::vector<size_t> extruders = extruders_of_used_filaments({ 1, 2, 3 }, arr.filament_map, 2);
+    const SendNozzleCheck     h2d       = check_send_nozzles(SIZE_02, reported_available_nozzle_sizes(s, 2), extruders, false);
+    CHECK(h2d.level == SendNozzleCheck::Level::Warn);
+    REQUIRE(h2d.sizes.size() == 1);
+    CHECK(h2d.sizes[0].tool == 0);
+    CHECK(h2d.sizes[0].reported == Approx(0.4));
+    // The same sizes as in the arrangement window.
+    CHECK(nozzle_shortfall(s, 0, SIZE_02)->sizes == std::vector<double>{ h2d.sizes[0].reported });
+
+    // An H2C whose rack has no such nozzle is refused.
+    const SendNozzleCheck h2c = check_send_nozzles({ 0.4, 0.2 }, reported_available_nozzle_sizes(h2c_state(), 2), { 0, 1 }, true);
+    CHECK(h2c.level == SendNozzleCheck::Level::Refuse);
+}
+
+TEST_CASE("Mounting the project's nozzle keeps the confirmation and the slice", "[DualNozzleSync][NozzleShortfall]")
+{
+    const PrinterState before = h2d_other_left();
+    const auto         used   = left_right_used();
+    const Arrangement  arr    = left_right_arrangement();
+    const Confirmation c      = confirmed(before, arr, used);
+    const auto         reason = [&](const PrinterState &s) { return needs_confirmation(c, s, used, arr.filament_map, SIZE_02); };
+    const auto         stale  = [&](const PrinterState &s) { return slice_invalidated_by(c.dev_id, c.state_fp, s, SIZE_02); };
+
+    PrinterState mounted        = before;
+    mounted.nozzles[1].diameter = "0.2";
+    CHECK(validate_arrangement(arr, mounted, used, 2, SIZE_02).empty()); // the warning is gone
+    CHECK(reason(mounted) == ConfirmReason::None);
+    CHECK_FALSE(stale(mounted));
+    // Without the project's sizes any change asks again, as before.
+    CHECK(slice_invalidated_by(c.dev_id, c.state_fp, mounted));
+
+    SECTION("a third size")
+    {
+        mounted.nozzles[1].diameter = "0.6";
+        CHECK(reason(mounted) == ConfirmReason::PrinterStateChanged);
+        CHECK(stale(mounted));
+    }
+    SECTION("another flow type")
+    {
+        mounted.nozzles[1].volume = nvtHighFlow;
+        CHECK(reason(mounted) == ConfirmReason::PrinterStateChanged);
+        CHECK(stale(mounted));
+    }
+    SECTION("a spool changed as well")
+    {
+        mounted.ams[1].trays[0].color = "00FF00FF";
+        CHECK(reason(mounted) == ConfirmReason::PrinterStateChanged);
+        CHECK(stale(mounted));
+    }
+    SECTION("the right nozzle taken off again after a confirmation without a warning")
+    {
+        const Confirmation good = confirmed(mounted, arr, used);
+        CHECK(needs_confirmation(good, before, used, arr.filament_map, SIZE_02) == ConfirmReason::PrinterStateChanged);
+        CHECK(slice_invalidated_by(good.dev_id, good.state_fp, before, SIZE_02));
+    }
+    SECTION("a rack nozzle counts for the grouping, so it asks")
+    {
+        const PrinterState rack = h2c_state();
+        PrinterState       more = rack;
+        more.nozzles[3].diameter = "0.2";
+        CHECK(slice_invalidated_by(rack.dev_id, state_fingerprint(rack), more, SIZE_02));
+    }
+}
+
+TEST_CASE("Auto prefers the extruder that has the project's nozzle when its spool matches too", "[DualNozzleSync][NozzleShortfall]")
+{
+    // The same black on both sides, a red only on the left (which has a 0.4, the project uses 0.2).
+    PrinterState s = h2d_other_left();
+    s.ams[1].trays[0].color = "161616FF";
+    const std::vector<ProjectFilament> used{ { 0, "#161616", "PLA", "" }, { 1, "#FF0000", "PLA", "" } };
+    const Arrangement arr = propose_arrangement(s, used, 2, { 1, 1 }, {}, SIZE_02);
+    CHECK(arr.filament_map == std::vector<int>{ 2, 1 });
+    CHECK(arr.trays.at(0) == TrayRef{ 0, 0 });
+    CHECK(arr.trays.at(1) == TrayRef{ 1, 2 }); // the only red spool stays the pick
+    // The nozzles the other way round.
+    std::swap(s.nozzles[0].diameter, s.nozzles[1].diameter);
+    CHECK(propose_arrangement(s, used, 2, { 2, 2 }, {}, SIZE_02).filament_map == std::vector<int>{ 1, 1 });
+    // Both have it, or neither: by colour alone, as before.
+    for (const char *size : { "0.2", "0.4" }) {
+        s.nozzles[0].diameter = s.nozzles[1].diameter = size;
+        const Arrangement plain = propose_arrangement(s, used, 2, { 1, 1 });
+        const Arrangement sized = propose_arrangement(s, used, 2, { 1, 1 }, {}, SIZE_02);
+        CHECK(sized.filament_map == plain.filament_map);
+        CHECK(sized.trays == plain.trays);
+    }
+}
+
+TEST_CASE("The project never says an extruder without a rack has no nozzle", "[DualNozzleSync][NozzleShortfall]")
+{
+    PrinterState s = h2d_other_left();
+    s.nozzles[1].volume = nvtHighFlow;
+    CHECK(project_nozzle_stats_strings(s, 2, SIZE_02) == std::vector<std::string>{ "High Flow#1", "Standard#1" });
+    // The left extruder's nozzle not reported: one Standard, as the slice counts it.
+    s.nozzles.pop_back();
+    CHECK(project_nozzle_stats_strings(s, 2, SIZE_02) == std::vector<std::string>{ "Standard#1", "Standard#1" });
+    // Matching nozzles and a rack: as reported.
+    CHECK(project_nozzle_stats_strings(h2c_state(), 2, { 0.4, 0.4 }) == extruder_nozzle_stats_strings(h2c_state(), 2, { 0.4, 0.4 }));
+    CHECK(project_nozzle_stats_strings(h2c_state(), 2, SIZE_02) == std::vector<std::string>{ "Standard#1", "" });
 }
 
 TEST_CASE("Pre-fill matches trays by colour and flags an all-on-one-side result", "[DualNozzleSync]")
@@ -256,6 +452,54 @@ TEST_CASE("Pre-fill matches trays by colour and flags an all-on-one-side result"
     const Arrangement arr4 = propose_arrangement(off, used, 10, prior);
     CHECK(arr4.filament_map == prior);
     CHECK(arr4.trays.empty());
+}
+
+TEST_CASE("The pre-fill keeps a filament off the extruder that does not reach its parts", "[DualNozzleSync]")
+{
+    const PrinterState     s    = h2c_state();
+    const auto             used = plate4_used();
+    const std::vector<int> right(10, 2);
+    using KeepOff = std::vector<std::set<int>>; // left, right
+
+    // F8 cannot be on the right, where its closest spool is: the left extruder's spool takes it.
+    const Arrangement arr = propose_arrangement(s, used, 10, right, KeepOff{ {}, { 7 } });
+    CHECK(arr.filament_map == std::vector<int>{ 2, 2, 2, 2, 2, 2, 2, 1, 2, 2 });
+    CHECK(arr.trays.at(7) == TrayRef{ 128, 0 });
+    CHECK(arr.trays.at(3) == TrayRef{ 0, 3 });
+    CHECK(arr.trays.at(9) == TrayRef{ 1, 1 });
+
+    // No spool on the side it has to be on: that side without a slot.
+    PrinterState right_only = s;
+    right_only.ams.erase(right_only.ams.begin());
+    const Arrangement none = propose_arrangement(right_only, used, 10, right, KeepOff{ {}, { 7 } });
+    CHECK(none.filament_map[7] == 1);
+    CHECK(none.trays.count(7) == 0);
+
+    // No printer: the prior map with that filament moved.
+    const Arrangement offline = propose_arrangement(PrinterState(), used, 10, right, KeepOff{ {}, { 7 } });
+    CHECK(offline.filament_map == std::vector<int>{ 2, 2, 2, 2, 2, 2, 2, 1, 2, 2 });
+
+    // Kept off both sides, or nothing to keep off: as without the list.
+    const Arrangement plain = propose_arrangement(s, used, 10, right);
+    for (const KeepOff &keep_off : { KeepOff{ { 7 }, { 7 } }, KeepOff{ {}, {} }, KeepOff{ { 7 }, {} } }) {
+        const Arrangement same = propose_arrangement(s, used, 10, right, keep_off);
+        CHECK(same.filament_map == plain.filament_map);
+        CHECK(same.trays == plain.trays);
+    }
+}
+
+TEST_CASE("A confirmed tray is used only on its printer and for its filament type", "[DualNozzleSync]")
+{
+    Confirmation c;
+    c.dev_id = "printer-a";
+    c.trays  = { { 0, { 0, 3 } } };
+    CHECK(confirmed_tray_fits(c, "printer-a", "PLA", "PLA"));
+    CHECK_FALSE(confirmed_tray_fits(c, "printer-b", "PLA", "PLA"));
+    CHECK_FALSE(confirmed_tray_fits(c, "printer-a", "PLA", "PETG"));
+    CHECK_FALSE(confirmed_tray_fits(c, "printer-a", "PLA", ""));
+    // Confirmed with no printer at hand: no tray of any printer was seen then.
+    c.dev_id.clear();
+    CHECK_FALSE(confirmed_tray_fits(c, "printer-a", "PLA", "PLA"));
 }
 
 TEST_CASE("Confirmation is remembered until something relevant changes", "[DualNozzleSync]")

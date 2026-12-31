@@ -4,6 +4,7 @@ add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_3mf.cpp
 	test_auto_drop.cpp
+	test_build_volume_crossing.cpp
 	test_3mf_metadata.cpp
 	test_model_rotate_center.cpp
 	test_apply_transform.cpp
@@ -21,10 +22,15 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_parity_infill_retraction.cpp
 	test_bambu_parity_orca_package5.cpp
 	test_adaptive_flow_table.cpp
+	test_first_layer_test.cpp
+	test_max_flow_test.cpp
 	test_bambu_parity_overhang_overrides.cpp
 	test_bambu_ui_keys.cpp
+	test_custom_view.cpp
+	test_custom_view_edit.cpp
 	test_settings_view.cpp
 	test_bambu_nil_override.cpp
+	test_object_filament_overrides.cpp
 	test_untrusted_input.cpp
 	test_post_process_packed_gcode.cpp
 	test_post_process_after_slicing.cpp
@@ -41,6 +47,7 @@ add_executable(${_TEST_NAME}_tests
 	test_reload_from_disk_match.cpp
 	test_arrange_support_clearance.cpp
 	test_arrange_seq_print.cpp
+	test_arrange_align_y.cpp
 	test_arrange_scoring.cpp
 	test_arrange_compacted_tower.cpp
 	test_arrange_results.cpp
@@ -120,12 +127,16 @@ add_executable(${_TEST_NAME}_tests
 	test_paint_transfer_cut.cpp
 	test_paint_transfer_boolean.cpp
 	test_repair_paint.cpp
+	test_inset_ghost.cpp
+	test_inset_paint.cpp
+	test_open_top_paint.cpp
 	test_cut_groove.cpp
 	test_cut.cpp
 	test_cut_mesh_caps.cpp
 	test_cut_halves.cpp
 	test_config_include.cpp
 	test_foreign_preset_keys.cpp
+	test_removed_min_layer_time_pause.cpp
 	test_printer_gcode_sync.cpp
 	test_custom_gcode.cpp
 	test_filament_delete.cpp
@@ -183,6 +194,7 @@ add_executable(${_TEST_NAME}_tests
 	test_h2d_byobject_toolchange.cpp
 	test_h2d_timelapse.cpp
 	test_extruder_areas.cpp
+	test_extruder_reach_check.cpp
 	test_split_to_volume.cpp
 	test_by_object_max_clearance.cpp
 	test_filament_map_reapply.cpp
@@ -196,6 +208,7 @@ add_executable(${_TEST_NAME}_tests
 	test_cli_amf_inch.cpp
 	test_cli_output.cpp
 	test_preset_compat_and_cli.cpp
+	test_preset_backup.cpp
 	test_preset_bundle_full_config.cpp
 	test_mixed_nozzle.cpp
 	test_nozzle_process.cpp
@@ -207,6 +220,8 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_rack_slots.cpp
 	test_h2c_rack_group_id.cpp
 	test_nozzle_strip_model.cpp
+	test_printer_section_layout.cpp
+	test_sidebar_layout.cpp
 	test_nozzle_rack_memory.cpp
 	test_mixed_filament_color_golden.cpp
 	test_triangle_selector.cpp
@@ -244,7 +259,10 @@ add_executable(${_TEST_NAME}_tests
 	test_process_preset_export.cpp
 	test_preset_import_order.cpp
 	test_generic_filament_dupes.cpp
+	test_filament_id_inheritance.cpp
+	test_pom_filament_library.cpp
 	test_agent_test_mode_hosts.cpp
+	test_printer_identity_keys.cpp
 	test_filament_switch_variant.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp
@@ -257,6 +275,7 @@ add_executable(${_TEST_NAME}_tests
 	test_minimum_spanning_tree.cpp
 	test_drc.cpp
 	test_gltf.cpp
+	test_resource_path_utils.cpp
 	test_obj_color_match.cpp
 	test_obj_decimal_comma.cpp
 	test_scale_to_volume.cpp
@@ -278,6 +297,7 @@ add_executable(${_TEST_NAME}_tests
 	test_marchingsquares.cpp
 	test_timeutils.cpp
 	test_utils.cpp
+	test_logging.cpp
 	test_instance_lock.cpp
 	TestMD5.cpp
 	test_nozzle_sync.cpp
@@ -324,11 +344,16 @@ add_executable(${_TEST_NAME}_tests
     test_texture_displacement_edge.cpp
     test_layer_time_spread.cpp
     test_consistent_layer_time.cpp
+    test_consistent_layer_time_infill.cpp
     ../libnest2d/printer_parts.cpp
 	)
 
 if (TARGET OpenVDB::openvdb)
     target_sources(${_TEST_NAME}_tests PRIVATE test_hollowing.cpp test_voxel_remesh.cpp)
+endif()
+# Texture-to-Multicolor ([assimp]): only when the Assimp FBX import is built in.
+if (SLIC3R_TEXTURE_IMPORT)
+    target_sources(${_TEST_NAME}_tests PRIVATE test_assimp_texture_import.cpp)
 endif()
     
 target_link_libraries(${_TEST_NAME}_tests test_common libslic3r OpenSSL::Crypto)

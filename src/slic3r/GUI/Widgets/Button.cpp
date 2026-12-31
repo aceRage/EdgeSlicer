@@ -160,31 +160,34 @@ wxString btn_disabled[10] = {"#DFDFDF", "#DFDFDF", "#DFDFDF", "#DFDFDF", "#DFDFD
 
 void Button::SetStyle(const ButtonStyle style, const ButtonType type)
 {
+    // The boxes follow the text size of Preferences, like the fonts in them.
+    const auto text_size = [this](int width, int height) { return wxSize(Label::TextDIP(width, this), Label::TextDIP(height, this)); };
+
     if      (type == ButtonType::Compact) {
         this->SetPaddingSize(FromDIP(wxSize(8,3)));
         this->SetCornerRadius(this->FromDIP(8));
         this->SetFont(Label::Body_10);
     }
     else if (type == ButtonType::Window) {
-        this->SetSize(FromDIP(wxSize(58,24)));
-        this->SetMinSize(FromDIP(wxSize(58,24)));
+        this->SetSize(text_size(58, 24));
+        this->SetMinSize(text_size(58, 24));
         this->SetCornerRadius(this->FromDIP(12));
         this->SetFont(Label::Body_12);
     }
     else if (type == ButtonType::Choice) {
-        this->SetMinSize(FromDIP(wxSize(100,32)));
+        this->SetMinSize(text_size(100, 32));
         this->SetPaddingSize(FromDIP(wxSize(12,8)));
         this->SetCornerRadius(this->FromDIP(4));
         this->SetFont(Label::Body_14);
     }
     else if (type == ButtonType::Parameter) {
-        this->SetMinSize(FromDIP(wxSize(120,26)));
-        this->SetSize(FromDIP(wxSize(120,26)));
+        this->SetMinSize(text_size(120, 26));
+        this->SetSize(text_size(120, 26));
         this->SetCornerRadius(this->FromDIP(4));
         this->SetFont(Label::Body_14);
     }
     else if (type == ButtonType::Expanded) {
-        this->SetMinSize(FromDIP(wxSize(-1,32)));
+        this->SetMinSize(text_size(-1, 32));
         this->SetPaddingSize(FromDIP(wxSize(12,8)));
         this->SetCornerRadius(this->FromDIP(4));
         this->SetFont(Label::Body_14);

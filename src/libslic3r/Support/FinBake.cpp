@@ -5,6 +5,7 @@
 
 #include "../ClipperUtils.hpp"
 #include "../Flow.hpp"
+#include "../I18N.hpp"
 #include "../Layer.hpp"
 #include "../Model.hpp"
 #include "../Print.hpp"
@@ -86,12 +87,12 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
     FinBakeResult            res;
     const PrintObjectConfig &cfg = object.config();
     if (object.layers().size() < 2) {
-        res.error = "the object is not sliced";
+        res.error = L("the object is not sliced");
         return res;
     }
     // The fins stand on the bed, which a raft is not (the live generator refuses a raft too).
     if (object.has_raft()) {
-        res.error = "objects printed on a raft are not supported";
+        res.error = L("objects printed on a raft are not supported");
         return res;
     }
     const fins::FinSettings st = fins::settings_of(object);
@@ -100,7 +101,7 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
     res.brim_fins_on = PrintObject::has_brim_fins(cfg);
     res.brim_type    = cfg.brim_type.value;
     if (! res.fins_on && ! res.walls_on && ! res.brim_fins_on) {
-        res.error = "support fins, fin walls and brim fins are off for this object";
+        res.error = L("support fins, fin walls and brim fins are off for this object");
         return res;
     }
 
@@ -229,14 +230,14 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
 
     if (res.plan.fins.empty() && res.walls.empty() && ! brim_any) {
         if (res.brim_fins_on && ! res.fins_on && ! res.walls_on)
-            res.error = res.brim_plan.sites.empty() ? "no brim fin fits this object with its settings (no corner sharp enough)" :
-                                                      "every brim fin was left out (support blockers, or no room beside the part)";
+            res.error = res.brim_plan.sites.empty() ? L("no brim fin fits this object with its settings (no corner sharp enough)") :
+                                                      L("every brim fin was left out (support blockers, or no room beside the part)");
         else if (! res.walls_on && ! res.brim_fins_on)
-            res.error = res.report.painted_without_paint ? "no fin spots are painted on this object" : "no fin fits this object with its settings";
+            res.error = res.report.painted_without_paint ? L("no fin spots are painted on this object") : L("no fin fits this object with its settings");
         else if (! res.fins_on && ! res.brim_fins_on)
-            res.error = "no fin wall fits this object's overhangs with its settings";
+            res.error = L("no fin wall fits this object's overhangs with its settings");
         else
-            res.error = "no fin, fin wall or brim fin fits this object with its settings";
+            res.error = L("no fin, fin wall or brim fin fits this object with its settings");
         return res;
     }
 
@@ -265,8 +266,8 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
     // The brim fins' webs are counted on their own.
     res.tines -= std::min(res.tines, res.brim_webs);
     if (res.fin_top <= 0.)
-        res.error = res.walls.empty() ? "every fin was removed (support blockers, or no room beside the part)" :
-                                        "every fin and fin wall was removed (support blockers, or no room beside or under the part)";
+        res.error = res.walls.empty() ? L("every fin was removed (support blockers, or no room beside the part)") :
+                                        L("every fin and fin wall was removed (support blockers, or no room beside or under the part)");
     return res;
 }
 
@@ -316,7 +317,7 @@ FinBakeResult bake_fins(const PrintObject &object, const FinBakeOptions &options
 
     res.mesh = fins::fin_mesh(res.bands, {}, &res.mesh_report);
     if (res.mesh.indices.empty()) {
-        res.error = "the fin mesh came out empty";
+        res.error = L("the fin mesh came out empty");
         return res;
     }
 

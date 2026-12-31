@@ -29,7 +29,7 @@ namespace Slic3r {
 namespace GUI {
 
 
-static wxString NA_STR = _L("N/A");
+static wxString NA_STR = L("N/A");
 
 // Searchable tag for network test log entries in file logs.
 #define NETWORK_TEST_LOG_TAG "[NetworkTest]"
@@ -407,7 +407,7 @@ wxString NetworkTestDialog::get_os_info()
 
 wxString NetworkTestDialog::get_dns_info()
 {
-	return NA_STR;
+	return _(NA_STR);
 }
 
 void NetworkTestDialog::start_all_job()
@@ -910,6 +910,11 @@ void NetworkTestRunner::test_telnet(TestJob job, wxString name, wxString server,
 		// 第二步: TCP连接测试 - 验证服务可用性
 		// ============================================
 		update_status(-1, "--- Step 2: Transport Layer Test (TCP Connection) ---");
+		if (Slic3r::AgentTestMode::refuse_host(server.ToStdString(), "network test connection")) {
+			update_status(job, wxString::FromUTF8(Slic3r::AgentTestMode::refusal("network test connection")));
+			m_in_testing[job].store(false);
+			return;
+		}
 
 		// 记录开始时间
 		auto start_time = std::chrono::high_resolution_clock::now();
@@ -1191,12 +1196,12 @@ void NetworkTestDialog::set_default()
 	text_version_val->SetLabelText(get_studio_version());
 	txt_sys_info_value->SetLabelText(get_os_info());
 	txt_dns_info_value->SetLabelText(get_dns_info());
-	text_link_val->SetLabelText(NA_STR);
-	text_bing_val->SetLabelText(NA_STR);
-	text_lan_mqtt_val->SetLabelText(NA_STR);
-	text_cloud_mqtt_val->SetLabelText(NA_STR);
-	text_login_api_val->SetLabelText(NA_STR);
-	text_upload_api_val->SetLabelText(NA_STR);
+	text_link_val->SetLabelText(_(NA_STR));
+	text_bing_val->SetLabelText(_(NA_STR));
+	text_lan_mqtt_val->SetLabelText(_(NA_STR));
+	text_cloud_mqtt_val->SetLabelText(_(NA_STR));
+	text_login_api_val->SetLabelText(_(NA_STR));
+	text_upload_api_val->SetLabelText(_(NA_STR));
 }
 
 
