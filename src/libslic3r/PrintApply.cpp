@@ -753,6 +753,17 @@ static inline bool trafos_differ_in_rotation_by_z_and_mirroring_by_xy_only(const
     return std::abs(d * d) < EPSILON * lx2 * ly2;
 }
 
+// The trafos of the copies whose shape isn't the first one's up to a Z rotation: the regions all copies share have to cover them.
+static std::vector<Transform3d> trafos_of_other_shape(const std::vector<PrintObjectTrafoAndInstances> &print_instances)
+{
+    std::vector<Transform3d> out;
+    for (size_t i = 1; i < print_instances.size(); ++ i)
+        if (const Transform3d &first = print_instances.front().trafo, &t = print_instances[i].trafo;
+            std::abs(first.translation().z() - t.translation().z()) > EPSILON || ! Geometry::same_shape_up_to_z_rotation(first, t))
+            out.emplace_back(t);
+    return out;
+}
+
 static PrintObjectRegions::BoundingBox transformed_its_bbox2d(const indexed_triangle_set &its, const Transform3f &m, float offset)
 {
     assert(! its.indices.empty());
@@ -1238,6 +1249,7 @@ void update_volume_bboxes(
     std::vector<ObjectID>                               &cached_volume_ids,
     ModelVolumePtrs                                      model_volumes,
     const Transform3d                                   &object_trafo,
+    const std::vector<Transform3d>                      &other_trafos,
     const float                                          offset)
 {
     // output will be sorted by the order of model_volumes sorted by their ObjectIDs.
@@ -1253,9 +1265,13 @@ void update_volume_bboxes(
                     auto it = lower_bound_by_predicate(volumes_old.begin(), volumes_old.end(), [model_volume](PrintObjectRegions::VolumeExtents &l) { return l.volume_id < model_volume->id(); });
                     if (it != volumes_old.end() && it->volume_id == model_volume->id())
                         layer_range.volumes.emplace_back(*it);
-                } else
-                    layer_range.volumes.push_back({ model_volume->id(),
-                        transformed_its_bbox2d(model_volume->mesh().its, trafo_for_bbox(object_trafo, model_volume->get_matrix()), offset) });
+                } else {
+                    PrintObjectRegions::BoundingBox bbox =
+                        transformed_its_bbox2d(model_volume->mesh().its, trafo_for_bbox(object_trafo, model_volume->get_matrix()), offset);
+                    for (const Transform3d &other : other_trafos)
+                        bbox.extend(transformed_its_bbox2d(model_volume->mesh().its, trafo_for_bbox(other, model_volume->get_matrix()), offset));
+                    layer_range.volumes.push_back({ model_volume->id(), bbox });
+                }
             }
     } else {
         std::vector<std::vector<PrintObjectRegions::VolumeExtents>> volumes_old;
@@ -1269,6 +1285,7 @@ void update_volume_bboxes(
         }
 
         std::vector<std::pair<PrintObjectRegions::BoundingBox, bool>> bboxes;
+        std::vector<std::pair<PrintObjectRegions::BoundingBox, bool>> bboxes_other;
         std::vector<t_layer_height_range>                             ranges;
         ranges.reserve(layer_ranges.size());
         for (const PrintObjectRegions::LayerRangeRegions &layer_range : layer_ranges) {
@@ -1288,6 +1305,16 @@ void update_volume_bboxes(
                     }
                 } else {
                     transformed_its_bboxes_in_z_ranges(model_volume->mesh().its, trafo_for_bbox(object_trafo, model_volume->get_matrix()), ranges, bboxes, offset);
+                    for (const Transform3d &other : other_trafos) {
+                        transformed_its_bboxes_in_z_ranges(model_volume->mesh().its, trafo_for_bbox(other, model_volume->get_matrix()), ranges, bboxes_other, offset);
+                        for (size_t i = 0; i < bboxes.size(); ++ i)
+                            if (bboxes_other[i].second) {
+                                if (bboxes[i].second)
+                                    bboxes[i].first.extend(bboxes_other[i].first);
+                                else
+                                    bboxes[i] = bboxes_other[i];
+                            }
+                    }
                     for (PrintObjectRegions::LayerRangeRegions &layer_range : layer_ranges)
                         if (auto &bbox = bboxes[&layer_range - layer_ranges.data()]; bbox.second)
                             layer_range.volumes.push_back({ model_volume->id(), bbox.first });
@@ -1310,6 +1337,8 @@ static PrintObjectRegions* generate_print_object_regions(
     const LayerRanges                           &model_layer_ranges,
     const PrintRegionConfig                     &default_region_config,
     const Transform3d                           &trafo,
+    // Copies of another shape than trafo's.
+    const std::vector<Transform3d>              &other_trafos,
     size_t                                       num_extruders,
     const float                                  xy_contour_compensation,
     const std::vector<unsigned int>             &painting_extruders,
@@ -1354,7 +1383,8 @@ static PrintObjectRegions* generate_print_object_regions(
             r.fuzzy_skin_painted_regions.clear();
         }
     } else {
-        out->trafo_bboxes = trafo;
+        out->trafo_bboxes        = trafo;
+        out->trafos_bboxes_other = other_trafos;
         layer_ranges_regions.reserve(model_layer_ranges.size());
         for (const auto &range : model_layer_ranges)
             layer_ranges_regions.push_back({ range.layer_height_range, range.config });
@@ -1363,7 +1393,7 @@ static PrintObjectRegions* generate_print_object_regions(
     // EdgeSlicer print modes: Single / Copy / Mirror ignore the colour paint (print_mode_forced_filament()).
     const bool is_mm_painted = num_extruders > 1 && print_mode_forced_filament() == 0 &&
                                std::any_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_mm_painted(); });
-    update_volume_bboxes(layer_ranges_regions, out->cached_volume_ids, model_volumes, out->trafo_bboxes, is_mm_painted ? 0.f : std::max(0.f, xy_contour_compensation));
+    update_volume_bboxes(layer_ranges_regions, out->cached_volume_ids, model_volumes, out->trafo_bboxes, out->trafos_bboxes_other, is_mm_painted ? 0.f : std::max(0.f, xy_contour_compensation));
 
     std::vector<PrintRegion*> region_set;
     auto get_create_region = [&region_set, &all_regions](PrintRegionConfig &&config) -> PrintRegion* {
@@ -2762,6 +2792,7 @@ Print::ApplyStatus Print::apply_with_map(const Model &model, DynamicPrintConfig 
         }
         if (model_object_status.print_object_regions_status == ModelObjectStatus::PrintObjectRegionsStatus::Valid) {
             // Verify that the trafo for regions & volume bounding boxes thus for regions is still applicable.
+            const std::vector<Transform3d> other_trafos = trafos_of_other_shape(model_object_status.print_instances);
             auto invalidate = [it_print_object, it_print_object_end, update_apply_status]() {
                 for (auto it = it_print_object; it != it_print_object_end; ++ it)
                     if ((*it)->m_shared_regions != nullptr)
@@ -2772,7 +2803,10 @@ Print::ApplyStatus Print::apply_with_map(const Model &model, DynamicPrintConfig 
                 model_object_status.print_object_regions_status = ModelObjectStatus::PrintObjectRegionsStatus::PartiallyValid;
                 print_regions_reshuffled = true;
             } else
-            if (print_object_regions && ! trafos_differ_in_rotation_by_z_and_mirroring_by_xy_only(print_object_regions->trafo_bboxes, model_object_status.print_instances.front().trafo)) {
+            if (print_object_regions &&
+                (! trafos_differ_in_rotation_by_z_and_mirroring_by_xy_only(print_object_regions->trafo_bboxes, model_object_status.print_instances.front().trafo) ||
+                 ! std::equal(other_trafos.begin(), other_trafos.end(), print_object_regions->trafos_bboxes_other.begin(),
+                              print_object_regions->trafos_bboxes_other.end(), transform3d_equal))) {
                 invalidate();
                 print_object_regions->clear();
                 model_object_status.print_object_regions_status = ModelObjectStatus::PrintObjectRegionsStatus::Invalid;
@@ -2814,6 +2848,7 @@ Print::ApplyStatus Print::apply_with_map(const Model &model, DynamicPrintConfig 
                 LayerRanges(print_object.model_object()->layer_config_ranges, this->shrinkage_compensation().z()),
                 m_default_region_config,
                 model_object_status.print_instances.front().trafo,
+                trafos_of_other_shape(model_object_status.print_instances),
                 num_total_filaments ,
                 print_object.is_mm_painted() ? 0.f : float(print_object.config().xy_contour_compensation.value),
                 painting_extruders,

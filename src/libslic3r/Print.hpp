@@ -466,9 +466,11 @@ public:
 
     std::vector<std::unique_ptr<PrintRegion>>   all_regions;
     std::vector<LayerRangeRegions>              layer_ranges;
-    // Transformation of this ModelObject into one of the associated PrintObjects (all PrintObjects derived from a single modelObject differ by a Z rotation only).
+    // Transformation of this ModelObject into one of the associated PrintObjects (PrintObjects derived from a single modelObject usually differ by a Z rotation only).
     // This transformation is used to calculate VolumeExtents.
     Transform3d                                 trafo_bboxes;
+    // Edge: those of the copies that differ by more (another size or tilt). The extents cover them too.
+    std::vector<Transform3d>                    trafos_bboxes_other;
     std::vector<ObjectID>                       cached_volume_ids;
 
     void ref_cnt_inc() { ++ m_ref_cnt; }
@@ -1045,6 +1047,9 @@ public:
     bool                    invalidate_state_by_config_options(
         const ConfigOptionResolver &old_config, const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys);
     // If ! m_slicing_params.valid, recalculate.
+    // Bottom and top of the model as this PrintObject's own instances place it (ModelObject::min_z() / max_z() are the
+    // first instance's, which can be a copy of another size).
+    std::pair<double, double> model_min_max_z() const;
     void                    update_slicing_parameters();
 
     static PrintObjectConfig object_config_from_model_object(const PrintObjectConfig &default_object_config, const ModelObject &object, size_t num_extruders);
@@ -2584,7 +2589,7 @@ double compacted_tower_footprint_padding(const PrintConfig &config, double brim_
 // filaments: the plate's 0-based filaments. The Z shrinkage compensation is theirs when they all agree, else none, as
 // Print::update_shrinkage_compensation() decides it (Print also counts the tower's own filament: a plate whose filaments
 // disagree only through that one is planned without compensation, a fraction of a percent off in Z).
-// Several instances of one object share one set of slicing parameters in Print too (max_z() is the first instance's).
+// It is the plan of the first instance; copies of another size get slicing parameters of their own in Print.
 struct PlannedObjectLayering
 {
     std::vector<double> layer_zs;
