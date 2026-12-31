@@ -1878,7 +1878,7 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
 
     float max_vol_speed = float(
         get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament_id));
-    if (max_vol_speed != 0.f)
+    if (max_vol_speed > 0.f) // 0 = no limit
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
     m_filpar[idx].flow_table         = ResolvedFilamentFlow::uncached_adaptive_table(config, filament_id);
     m_filpar[idx].max_print_feedrate = float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, filament_id));

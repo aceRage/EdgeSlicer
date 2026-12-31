@@ -1,3 +1,4 @@
+#include <limits>
 #include "CalibUtils.hpp"
 #include "../GUI/I18N.hpp"
 #include "../GUI/GUI_App.hpp"
@@ -611,6 +612,8 @@ bool CalibUtils::calib_flowrate(int pass, const CalibInfo &calib_info, wxString 
     Flow   infill_flow                   = Flow(nozzle_diameter * 1.2f, layer_height, nozzle_diameter);
     double filament_max_volumetric_speed = calib_filament_flow_values(filament_config, calib_nozzle_volume_type(calib_info)).max_volumetric_speed;
     double max_infill_speed              = filament_max_volumetric_speed / (infill_flow.mm3_per_mm() * (pass == 1 ? 1.2 : 1));
+    if (filament_max_volumetric_speed <= 0.) // 0 = no limit
+        max_infill_speed = std::numeric_limits<double>::max();
 
     double internal_solid_speed          = std::floor(std::min(print_config.opt_float("internal_solid_infill_speed", 0), max_infill_speed));
     double top_surface_speed             = std::floor(std::min(print_config.opt_float("top_surface_speed", 0), max_infill_speed));

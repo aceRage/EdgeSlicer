@@ -1971,6 +1971,10 @@ float WipeTower::calc_tower_feedrate(size_t tool, bool first_layer, float extrus
     // tower-wide flow (m_extrusion_flow), as it did before; a merged slab (PR-C) passes the flow it is laid with.
     if (first_layer)
         return std::min(m_first_layer_speed * 60.f, m_max_speed);
+    // A filament without a flow limit leaves only the tower's own speed. On the H3C the machine's XY limit is not a
+    // speed to purge at (84000 mm/min).
+    if (! m_filpar[tool].has_flow_limit())
+        return m_handle_hotend_as_extruder ? std::min(m_max_speed, m_machine_max_speed) : m_max_speed;
     const float volumetric = 60.0f * m_filpar[tool].max_e_speed / extrusion_flow;
     if (m_handle_hotend_as_extruder)
         return std::min(volumetric * m_filpar[tool].feedrate_factor, m_machine_max_speed);
@@ -2184,7 +2188,7 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     m_filpar[idx].max_layer_height = filament_max_layer_height(config, idx);
 
     float max_vol_speed = float(get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, idx));
-    if (max_vol_speed!= 0.f)
+    if (max_vol_speed > 0.f) // 0 = no limit
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
     m_filpar[idx].flow_table         = ResolvedFilamentFlow::uncached_adaptive_table(config, (unsigned int) idx);
     m_filpar[idx].max_print_feedrate = float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, (unsigned int) idx));
@@ -2259,7 +2263,7 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
             float vol = variant(opt, -1.f);
             if (is_approx(vol, -1.f) || vol <= 0.f)
                 vol = max_vol_speed;
-            return vol > 0.f && area > 0.f ? vol / area : fp.max_e_speed;
+            return vol > 0.f && area > 0.f ? vol / area : 0.f;
         };
         fp.max_e_ramming_speed = { ram_speed(config.filament_ramming_volumetric_speed), ram_speed(config.filament_ramming_volumetric_speed_nc) };
         fp.ramming_travel_time = { std::max(0.f, variant(config.filament_ramming_travel_time, 0.f)),
@@ -2681,11 +2685,13 @@ WipeTower::NozzleChangeResult WipeTower::ramming(size_t old_tool, size_t new_too
     NozzleChangeResult result;
     if (line_count > 0) {
         const float max_e_ramming_speed = extruder_change ? fp.max_e_ramming_speed.first : fp.max_e_ramming_speed.second;
-        float       nozzle_change_speed = 60.0f * max_e_ramming_speed / nz_extrusion_flow;
+        // A filament without a flow limit rams at the tower's speed: an endless speed came out as F-2147483648.
+        const bool  ramming_limited     = max_e_ramming_speed > 0.f;
+        float       nozzle_change_speed = ramming_limited ? 60.0f * max_e_ramming_speed / nz_extrusion_flow : m_max_speed;
         // Orca #10780: a contact layer rams at no more than 40 mm/s.
         if (solid_nozzlechange)
             nozzle_change_speed = std::min(40.f * 60.f, nozzle_change_speed);
-        float bridge_speed = std::min(60.0f * max_e_ramming_speed / flow_for(0.2f), nozzle_change_speed);
+        float bridge_speed = ramming_limited ? std::min(60.0f * max_e_ramming_speed / flow_for(0.2f), nozzle_change_speed) : nozzle_change_speed;
 
         const float xl = cleaning_box.ld.x();
         const float xr = cleaning_box.rd.x();

@@ -818,6 +818,9 @@ private:
     // reads on every path, resolved in apply_print_config (the only place the
     // filament options of m_config change during an export).
     ResolvedFilamentFlow                m_filament_flow;
+    // Per filament: the flow (mm3/s) the custom G-codes get for one without a flow limit (filament_max_volumetric_speed
+    // 0), which they would write as F0. Set by _do_export.
+    std::vector<double>                 m_no_limit_flow;
     DynamicConfig                       m_calib_config;
     // Object filament overrides (PR 1): each object's z-hop / retraction / wipe values, written into the active
     // filament's slot of m_config and m_writer.config while the object prints (one ObjectOverrideVisit per visit).

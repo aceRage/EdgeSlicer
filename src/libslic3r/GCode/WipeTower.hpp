@@ -619,7 +619,8 @@ public:
         float               cooling_final_speed = 0.f;
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
-        float               max_e_speed = std::numeric_limits<float>::max();
+        float               max_e_speed = std::numeric_limits<float>::max(); // the largest float = no limit
+        bool                has_flow_limit() const { return max_e_speed < std::numeric_limits<float>::max(); }
         // Edge: the filament's flow by layer height (empty = none), and max_e_speed held to it.
         AdaptiveFlowTable   flow_table;
         float               max_e_speed_at(float layer_height) const
@@ -645,7 +646,7 @@ public:
         float               max_layer_height      = 0.f;
         // Bambu Studio 2.9.1 nozzle-change ramming; .first an extruder change, .second a hotend change.
         std::pair<float, float> change_length        { 0.f, 0.f }; // filament_change_length(_nc), mm of filament
-        std::pair<float, float> max_e_ramming_speed  { 0.f, 0.f }; // mm/s of filament
+        std::pair<float, float> max_e_ramming_speed  { 0.f, 0.f }; // mm/s of filament, 0 = no limit (rams at the tower's speed)
         std::pair<float, float> ramming_travel_time  { 0.f, 0.f }; // s
         std::pair<int, int>     precool_target_temp  { 0, 0 };     // 0 = no pre-cooling
         // Seconds the nozzle needs to cool to the pre-cool target, per logical extruder (hotend_cooling_rate).
