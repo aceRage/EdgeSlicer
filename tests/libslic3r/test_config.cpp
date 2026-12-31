@@ -401,7 +401,10 @@ SCENARIO("Generic enum options keep their keys map outside of a preset bundle", 
 namespace {
 
 // StaticConfig::set_defaults() is protected. A reset has to go through a derived type.
-class ResettableFullPrintConfig : public FullPrintConfig
+// GCodeConfig has a single StaticPrintConfig base, so set_defaults() and the conversion to
+// StaticPrintConfig stay unambiguous on MSVC. FullPrintConfig inherits that base through
+// PrintObjectConfig, PrintRegionConfig and PrintConfig, which makes both accesses ambiguous.
+class ResettableGCodeConfig : public GCodeConfig
 {
 public:
     void reset_to_definition_defaults() { this->set_defaults(); }
@@ -458,7 +461,7 @@ TEST_CASE("Resetting a static config binds enum list and nullable enum list name
     t_config_enum_values dummy;
     dummy["not-a-real-enum-name"] = 0;
 
-    ResettableFullPrintConfig config;
+    ResettableGCodeConfig config;
     poison_enum_list_maps(config, dummy);
     REQUIRE(config.z_hop_types.keys_map == &dummy);
     config.reset_to_definition_defaults();
@@ -469,7 +472,7 @@ TEST_CASE("Resetting a static config binds enum list and nullable enum list name
     REQUIRE(checked > 0);
     CHECK(config.z_hop_types.serialize() == "Slope Lift");
 
-    // filament_z_hop_types is a nullable enum list. It is not a FullPrintConfig member, so a
+    // filament_z_hop_types is a nullable enum list. It is not a GCodeConfig member, so a
     // reset of the static defaults does not touch it; restore it the same way set_defaults()
     // now restores a static member, then serialize it by name.
     const ConfigOptionDef *nullable_def = print_config_def.get("filament_z_hop_types");
