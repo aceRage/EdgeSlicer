@@ -165,6 +165,7 @@ TEST_CASE("A rack slot kept for another printer changes nothing in the G-code of
     const std::vector<std::string> size = lines(config);
     REQUIRE(size.size() > 100);
     CHECK(size == no_size);
+    config.set_deserialize_strict({ { "use_relative_e_distances", "0" } }); // relative E needs a G92 E0 on each layer
     Model model;
     Print print;
     add_cube_per_tool(model);
