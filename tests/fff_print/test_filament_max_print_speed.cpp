@@ -13,10 +13,12 @@
 
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
 using namespace Slic3r::Test;
 
 namespace {
@@ -252,6 +254,54 @@ TEST_CASE("Consistent layer time speeds up only to the max print speed", "[Filam
         peak = std::max(peak, speed);
     }
     CHECK(peak > 44.);
+}
+
+// Rust port finding A34 and its siblings: filament_max_volumetric_speed 0 means no limit, not a flow of 0.
+TEST_CASE("A filament without a flow limit gives the custom G-codes a usable flow", "[FilamentMaxPrintSpeed][NoFlowLimit]")
+{
+    auto flows = [](const char *limits, const char *flush) {
+        DynamicPrintConfig config = two_filaments(fast_config(), "0,0");
+        config.set_deserialize_strict({ { "filament_max_volumetric_speed", limits }, { "filament_flush_volumetric_speed", flush },
+            { "machine_start_gcode", "; FLOWS {filament_max_volumetric_speed[0]} {filament_max_volumetric_speed[1]} "
+                                     "{flush_volumetric_speeds[0]} {flush_volumetric_speeds[1]} {outer_wall_volumetric_speed} END" } });
+        const std::string gcode = Test::slice({ TestMesh::cube_20x20x20 }, config);
+        // The G-code's config block still says what is set.
+        CHECK(gcode.find(std::string("; filament_max_volumetric_speed = ") + limits) != std::string::npos);
+        std::vector<double> out;
+        const size_t        at = gcode.find("; FLOWS ");
+        REQUIRE(at != std::string::npos);
+        std::istringstream ss(gcode.substr(at + 8, 200));
+        for (double v; ss >> v;)
+            out.push_back(v);
+        REQUIRE(out.size() == 5);
+        return out;
+    };
+    // The wall's own flow: 150 mm/s of a 0.2 mm high line, 0.4 to 0.5 mm wide.
+    const std::vector<double> none = flows("0,0", "0,0");
+    const double              wall = none[4];
+    CHECK(wall > 150. * 0.2 * 0.35);
+    CHECK(wall < 150. * 0.2 * 0.5);
+    for (size_t i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        CHECK_THAT(none[i], WithinRel(wall, 1e-3));
+    }
+    // Only the filament without a limit gets it, and a flush flow that is set stays.
+    const std::vector<double> mixed = flows("5,0", "0,7");
+    CHECK_THAT(mixed[0], WithinRel(5., 1e-6));
+    CHECK_THAT(mixed[1], WithinRel(wall, 1e-3));
+    CHECK_THAT(mixed[2], WithinRel(5., 1e-6));
+    CHECK_THAT(mixed[3], WithinRel(7., 1e-6));
+    CHECK_THAT(mixed[4], WithinRel(5., 1e-6));
+    // Limits everywhere: as they are.
+    const std::vector<double> limited = flows("5,6", "0,0");
+    CHECK_THAT(limited[0], WithinRel(5., 1e-6));
+    CHECK_THAT(limited[1], WithinRel(6., 1e-6));
+    CHECK_THAT(limited[3], WithinRel(6., 1e-6));
+
+    // The pressure advance pattern is printed at the wall's speed, not at 0.
+    DynamicPrintConfig config = fast_config();
+    config.set_deserialize_strict({ { "filament_max_volumetric_speed", "0" } });
+    CHECK_THAT(CalibPressureAdvance::find_optimal_PA_speed(config, 0.45, 0.2, 0), WithinAbs(150., 1e-6));
 }
 
 TEST_CASE("Max print speed is stored and calibrated like the flow limit", "[FilamentMaxPrintSpeed]")
