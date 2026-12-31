@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:40-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6632,6 +6632,13 @@ msgstr "EdgeSlicer – språkbytet misslyckades"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Layouten för den egna inställningsvyn kunde inte sparas. Den behålls tills "
+"du stänger EdgeSlicer."
 
 msgid "Change Region"
 msgstr "Byt region"
@@ -15886,6 +15893,25 @@ msgstr ""
 "systemförinställningen, objektet åsidosätter den eller du öppnade den från "
 "sökningen."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Du har dolt den här inställningen. Den visas eftersom värdet skiljer sig "
+"från systemprofilen eller för att objektet åsidosätter det."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Du har dolt den här inställningen. Den visas eftersom värdet inte är sparat "
+"ännu."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Du har dolt den här inställningen. Den visas eftersom du öppnade den."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Dold"
+
 msgid "Not in Bambu Studio"
 msgstr "Finns inte i Bambu Studio"
 
@@ -15959,6 +15985,10 @@ msgstr "Materialinställningar"
 msgid "Basic"
 msgstr "Grundläggande"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Egen"
+
 msgid "The most used settings."
 msgstr "De mest använda inställningarna."
 
@@ -15971,6 +16001,13 @@ msgid ""
 msgstr ""
 "De inställningar som Bambu Studio visar, i EdgeSlicers layout. Inställningar "
 "som du har ändrat visas fortfarande."
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"Ditt eget val: högerklicka på en inställning, en sektionsrubrik eller en "
+"sida för att dölja den. Inställningar som du har ändrat visas fortfarande."
 
 msgid "Settings view"
 msgstr "Inställningsvy"
@@ -16312,9 +16349,6 @@ msgstr "Maskinen har anslutits och är för närvarande i arbetsläge"
 msgid "Bed type"
 msgstr "Typ av byggplatta"
 
-msgid "Filament Management"
-msgstr "Filamenthantering"
-
 msgid "Flushing volumes"
 msgstr "Rensnings volymer"
 
@@ -16355,14 +16389,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Uppdaterar listan över filament och färgblandningar..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Synkronisera filament listan från AMS"
+msgid "Click to edit preset"
+msgstr "Tryck för att redigera inställningar"
 
 msgid "Manage filament presets"
 msgstr "Hantera filamentförinställningar"
-
-msgid "Click to edit preset"
-msgstr "Tryck för att redigera inställningar"
 
 msgid "Spool Manager"
 msgstr "Spolhanterare"
@@ -16784,6 +16815,9 @@ msgid ""
 msgstr ""
 "Ingen skrivare är ansluten. Använda AMS på %s? Den kan ha ändrats sedan "
 "dess; du kan ändra vilket filament som helst i listan efteråt."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Synkronisera filament listan från AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Synkronisera filament från CANVAS"
@@ -22553,20 +22587,40 @@ msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 "Klicka för att släppa aktuell modifiering och återställa till sparat värde."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Inställningar som döljs av Bambu-vyn"
+msgid "Settings hidden by the settings view"
+msgstr "Inställningar som inställningsvyn döljer"
 
 msgid "Show all"
 msgstr "Visa alla"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Växla inställningsvyn till Avancerat: alla inställningar."
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
+msgstr ""
+"Du har dolt alla sidor här, därför visas alla. Högerklicka på en sidas flik "
+"för att ändra det."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d dold inställning på den här sidan"
+msgstr[1] "%d dolda inställningar på den här sidan"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d EdgeSlicer-inställning till på denna sida"
 msgstr[1] "%d EdgeSlicer-inställningar till på denna sida"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Visa dem tills du byter inställningsvy. Högerklicka på en för att visa den "
+"igen för gott."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Växla inställningsvyn till Avancerat: alla inställningar."
 
 msgid "Process Settings"
 msgstr "Processinställningar"
@@ -61387,6 +61441,40 @@ msgstr "Länkar till denna dator eller ett lokalt nätverk godtas inte."
 msgid "The link redirects too many times."
 msgstr "Länken omdirigerar för många gånger."
 
+msgid "Hide the extruder pages"
+msgstr "Dölj extrudersidorna"
+
+msgid "Show the extruder pages"
+msgstr "Visa extrudersidorna"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Dölj sidan ”%s”"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Visa sidan ”%s”"
+
+msgid "Hide this section"
+msgstr "Dölj den här sektionen"
+
+msgid "Show this section"
+msgstr "Visa den här sektionen"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Dölj sektionen ”%s”"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Visa sektionen ”%s”"
+
+msgid "Show this setting again"
+msgstr "Visa den här inställningen igen"
+
+msgid "Hide this setting"
+msgstr "Dölj den här inställningen"
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr ""
@@ -61805,10 +61893,16 @@ msgstr ""
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
 
+#~ msgid "Filament Management"
+#~ msgstr "Filamenthantering"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "För %s extruder finns ingen användbar nozzel med detta projekts diameter."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Inställningar som döljs av Bambu-vyn"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

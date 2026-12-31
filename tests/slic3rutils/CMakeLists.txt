@@ -233,6 +233,7 @@ add_executable(${_TEST_NAME}_tests
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
+    settings_page_strip_tests.cpp
     tab_wrap_tests.cpp
     text_size_tests.cpp
     tab_rail_tests.cpp

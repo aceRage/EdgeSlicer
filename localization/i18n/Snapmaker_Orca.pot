@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:40-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5693,6 +5693,11 @@ msgid "EdgeSlicer - Switching language failed"
 msgstr ""
 
 msgid "*"
+msgstr ""
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
 msgstr ""
 
 msgid "Change Region"
@@ -14109,6 +14114,21 @@ msgid ""
 "the object overrides it, or you opened it from search."
 msgstr ""
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr ""
+
 msgid "Not in Bambu Studio"
 msgstr ""
 
@@ -14178,6 +14198,10 @@ msgstr ""
 msgid "Basic"
 msgstr ""
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr ""
+
 msgid "The most used settings."
 msgstr ""
 
@@ -14187,6 +14211,11 @@ msgstr ""
 msgid ""
 "The settings Bambu Studio shows, in EdgeSlicer's layout. Settings you have "
 "changed stay visible."
+msgstr ""
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
 msgstr ""
 
 msgid "Settings view"
@@ -14487,9 +14516,6 @@ msgstr ""
 msgid "Bed type"
 msgstr ""
 
-msgid "Filament Management"
-msgstr ""
-
 msgid "Flushing volumes"
 msgstr ""
 
@@ -14520,13 +14546,10 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr ""
 
-msgid "Synchronize filament list from AMS"
+msgid "Click to edit preset"
 msgstr ""
 
 msgid "Manage filament presets"
-msgstr ""
-
-msgid "Click to edit preset"
 msgstr ""
 
 msgid "Spool Manager"
@@ -14887,6 +14910,9 @@ msgstr ""
 msgid ""
 "No printer is connected. Use the AMS of %s? It may have changed since; you "
 "can change any filament in the list afterwards."
+msgstr ""
+
+msgid "Synchronize filament list from AMS"
 msgstr ""
 
 msgid "Sync filaments from CANVAS"
@@ -19697,20 +19723,36 @@ msgstr ""
 msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 
-msgid "Settings hidden by the Bambu view"
+msgid "Settings hidden by the settings view"
 msgstr ""
 
 msgid "Show all"
 msgstr ""
 
-msgid "Switch the settings view to Advanced: every setting."
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
 msgstr ""
+
+#, possible-c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] ""
+msgstr[1] ""
 
 #, possible-c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr ""
 
 msgid "Process Settings"
 msgstr ""
@@ -51202,6 +51244,40 @@ msgid "Links to this computer or a local network are not accepted."
 msgstr ""
 
 msgid "The link redirects too many times."
+msgstr ""
+
+msgid "Hide the extruder pages"
+msgstr ""
+
+msgid "Show the extruder pages"
+msgstr ""
+
+#, possible-c-format
+msgid "Hide page \"%s\""
+msgstr ""
+
+#, possible-c-format
+msgid "Show page \"%s\""
+msgstr ""
+
+msgid "Hide this section"
+msgstr ""
+
+msgid "Show this section"
+msgstr ""
+
+#, possible-c-format
+msgid "Hide section \"%s\""
+msgstr ""
+
+#, possible-c-format
+msgid "Show section \"%s\""
+msgstr ""
+
+msgid "Show this setting again"
+msgstr ""
+
+msgid "Hide this setting"
 msgstr ""
 
 #, possible-boost-format

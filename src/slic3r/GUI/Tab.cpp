@@ -1,6 +1,7 @@
 // #include "libslic3r/GCodeSender.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include "SettingsPageStrip.hpp"
 #include "SettingsViewSelector.hpp"
 #include "BambuSetupNoticeDialog.hpp"
 #include "MixedSublayerUi.hpp"
@@ -678,6 +679,8 @@ void Tab::create_preset_tab()
             else
                 m_presets_choice->add_physical_printer();
         });*/
+
+    bind_custom_view_page_menu();
 
     // Initialize the DynamicPrintConfig by default keys/values.
     build();
@@ -2419,6 +2422,7 @@ void Tab::update_mode()
     // A view change starts the "shown anyway" set afresh.
     refresh_view_printer_flag();
     m_view_exceptions = compute_view_exceptions();
+    m_view_unsaved    = compute_view_unsaved();
 
     update_visibility();
 
@@ -2429,9 +2433,12 @@ ViewFilter Tab::view_filter() const
 {
     ViewFilter filter = view_filter_for_level(m_mode);
     filter.view       = wxGetApp().get_settings_view();
-    if (filter.bambu()) {
+    if (!m_custom_view_ignored)
+        filter.custom = custom_view_sets();
+    if (filter.keyed()) {
         filter.bbl_printer = m_view_bbl_printer;
         filter.changed     = &m_view_exceptions;
+        filter.unsaved     = &m_view_unsaved;
         filter.revealed    = &wxGetApp().settings_view_revealed();
     }
     return filter;
@@ -2443,10 +2450,29 @@ void Tab::refresh_view_printer_flag()
                          m_preset_bundle->is_bbl_vendor();
 }
 
+bool Tab::view_has_exceptions() const
+{
+    if (wxGetApp().get_settings_view() == SettingsView::Bambu)
+        return true;
+    const CustomViewSets* sets = custom_view_sets();
+    return sets != nullptr && !sets->empty();
+}
+
+std::set<std::string> Tab::compute_view_unsaved()
+{
+    std::set<std::string> keys;
+    // An object's own settings are saved with the project: only a preset has a saved state to differ from.
+    if (const CustomViewSets* sets = custom_view_sets(); sets != nullptr && !sets->empty() && dynamic_cast<TabPrintModel*>(this) == nullptr)
+        for (const auto& [key, status] : m_options_list)
+            if ((status & osInitValue) == 0)
+                keys.insert(SettingsViewKeys::base_key(key));
+    return keys;
+}
+
 std::set<std::string> Tab::compute_view_exceptions()
 {
     std::set<std::string> keys;
-    if (wxGetApp().get_settings_view() != SettingsView::Bambu || m_presets == nullptr || m_config == nullptr)
+    if (!view_has_exceptions() || m_presets == nullptr || m_config == nullptr)
         return keys;
     if (dynamic_cast<TabPrintModel*>(this) == nullptr && settings_view_reference(*m_presets) == nullptr) {
         // No system preset to compare with (a root user preset, or an imported preset without "inherits"):
@@ -2465,14 +2491,18 @@ std::set<std::string> Tab::compute_view_exceptions()
 
 void Tab::update_view_exceptions()
 {
-    if (wxGetApp().get_settings_view() != SettingsView::Bambu)
+    if (!view_has_exceptions())
         return;
     const size_t before = m_view_exceptions.size();
-    for (const std::string& key : compute_view_exceptions())
-        m_view_exceptions.insert(key);
+    m_view_exceptions.merge(compute_view_exceptions());
+    m_view_unsaved.merge(compute_view_unsaved());
+    // Custom view: a page may show for one changed setting only. It goes when another preset has none.
+    const bool changed = custom_view_sets() != nullptr ?
+                             m_view_exceptions != m_view_exceptions_shown.first || m_view_unsaved != m_view_exceptions_shown.second :
+                             m_view_exceptions.size() != before;
     // A key newly outside the system preset appears at once; a key reset to the system value stays (sticky)
     // until the page is rebuilt.
-    if (m_view_exceptions.size() != before && !m_view_refresh_pending) {
+    if (changed && !m_view_refresh_pending) {
         m_view_refresh_pending = true;
         wxTheApp->CallAfter([this]() {
             m_view_refresh_pending = false;
@@ -2486,8 +2516,23 @@ void Tab::update_visibility()
 {
     Freeze(); // There is needed Freeze/Thaw to avoid a flashing after Show/Layout
 
-    for (auto page : m_pages)
-        page->update_visibility(view_filter(), page.get() == m_active_page);
+    auto update_pages = [this]() {
+        const ViewFilter filter = view_filter();
+        bool             any    = false;
+        for (auto page : m_pages) {
+            page->update_visibility(filter, page.get() == m_active_page);
+            any = page->get_show() || any;
+        }
+        return any;
+    };
+    m_custom_view_ignored = false;
+    if (custom_view_sets() != nullptr)
+        m_view_exceptions_shown = {m_view_exceptions, m_view_unsaved};
+    if (!update_pages() && !m_pages.empty() && custom_view_sets() != nullptr) {
+        // Nothing left (a layout made on another tab or by hand): the base view, with a word on it under the page.
+        m_custom_view_ignored = true;
+        update_pages();
+    }
     rebuild_page_tree();
 
     if (m_type == Preset::TYPE_SLA_PRINT)
@@ -3304,13 +3349,12 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
 {
     wxString page_title = translate_category(category, m_type);
 
-    // Bambu settings view: search (and hints) find every Advanced option; jumping to one the view hides
-    // reveals that line in place, with the "Not in Bambu Studio" chip, instead of switching the view.
-    if (view_filter().bambu() && wxGetApp().settings_view_revealed().insert(SettingsViewKeys::base_key(opt_key)).second)
+    // Bambu and Custom settings view: search (and hints) find every Advanced option; jumping to one the view hides
+    // reveals that line in place, with a chip, instead of switching the view.
+    if (view_filter().keyed() && wxGetApp().settings_view_revealed().insert(SettingsViewKeys::base_key(opt_key)).second)
         update_visibility();
 
-    auto cur_item = m_tabctrl->GetFirstVisibleItem();
-    if (cur_item < 0)
+    if (m_tabctrl->GetFirstVisibleItem() < 0)
         return;
 
     // We should to activate a tab with searched option, if it doesn't.
@@ -3319,31 +3363,38 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
     //wxGetApp().mainframe->select_tab(this);
     wxGetApp().mainframe->select_tab((wxPanel*)m_parent);
 
-    while (cur_item >= 0) {
-        if (page_title.empty()) {
-            bool has = false;
-            for (auto &g : m_pages[cur_item]->m_optgroups) {
-                for (auto &l : g->get_lines()) {
-                    for (auto &o : l.get_options()) { if (o.opt.opt_key == opt_key) { has = true; break; } }
-                    if (has) break;
-                }
-                if (has) break;
+    // The strip lists the shown pages only: its items are matched with the pages by title, as everywhere else here. Their
+    // numbers differ from m_pages' as soon as an earlier page is hidden (Speed in Basic).
+    std::vector<wxString> titles;
+    for (const PageShp& page : m_pages)
+        titles.push_back(translate_category(page->title(), m_type));
+    const auto wanted = [&](int index) {
+        if (!page_title.empty())
+            return titles[index] == page_title;
+        for (const auto& group : m_pages[index]->m_optgroups)
+            for (const Line& line : group->get_lines())
+                for (const Option& option : line.get_options())
+                    if (option.opt.opt_key == opt_key)
+                        return true;
+        return false;
+    };
+    const auto find_item = [&]() {
+        std::vector<wxString> items;
+        for (unsigned int i = 0; i < m_tabctrl->GetCount(); ++i)
+            items.push_back(m_tabctrl->GetItemText(i));
+        return SettingsPageStrip::item_of_page(items, titles, wanted);
+    };
+    int item = find_item();
+    if (item < 0 && view_filter().custom != nullptr)
+        // Another setting switches this one off, so its line alone did not bring its hidden page back: open the page.
+        for (int index = 0; index < int(m_pages.size()); ++index)
+            if (wanted(index)) {
+                reveal_hidden_settings(*m_pages[index]);
+                item = find_item();
+                break;
             }
-            if (!has) {
-                cur_item = m_tabctrl->GetNextVisible(cur_item);
-                continue;
-            }
-        } else {
-            auto title = m_tabctrl->GetItemText(cur_item);
-            if (page_title != title) {
-                cur_item = m_tabctrl->GetNextVisible(cur_item);
-                continue;
-            }
-        }
-
-        m_tabctrl->SelectItem(cur_item);
-        break;
-    }
+    if (item >= 0)
+        m_tabctrl->SelectItem(item);
 
     auto set_focus = [](wxWindow* win) {
         win->SetFocus();
@@ -5909,6 +5960,7 @@ void TabPrintModel::build()
         for (auto g : p->m_optgroups) {
             auto & lines = const_cast<std::vector<Line>&>(g->get_lines());
             for (auto & l : lines) {
+                l.view_key = line_view_key(l);
                 auto & opts = const_cast<std::vector<Option>&>(l.get_options());
                 opts.erase(std::remove_if(opts.begin(), opts.end(), [this](auto & o) {
                     return !has_key(o.opt.opt_key);
@@ -5935,6 +5987,7 @@ void TabPrintModel::set_model_config(std::map<ObjectBase *, ModelConfig *> const
     m_object_configs = object_configs;
     // Another selection: its own overrides (update_changed_ui adds them back).
     m_view_exceptions.clear();
+    m_view_unsaved.clear();
     m_prints.get_selected_preset().config.apply(*m_parent_tab->m_config);
     update_model_config();
 }
@@ -8939,6 +8992,7 @@ if (is_marlin_flavor)
             //# build page
             //const wxString& page_name = wxString::Format(_L("Extruder %d"), int(extruder_idx + 1));
             auto page = add_options_page(page_name, "custom-gcode_extruder", true); // ORCA: icon only visible on placeholders
+            page->view_key = extruder_page_view_key;
             m_pages.insert(m_pages.begin() + n_before_extruders + extruder_idx, page);
 
                 auto optgroup = page->new_optgroup(L("Size"), L"param_extruder_size");
@@ -9238,6 +9292,11 @@ if (is_marlin_flavor)
     if (from_initial_build && m_printer_technology == ptSLA)
         return; // next part of code is no needed to execute at this moment
 
+    // Custom settings view: a page built just now may be a hidden one.
+    if (const ViewFilter filter = view_filter(); filter.custom != nullptr)
+        for (const PageShp& page : m_pages)
+            if (page.get() != m_active_page)
+                page->update_visibility(filter, false);
     rebuild_page_tree();
 
     // Reload preset pages with current configuration values
@@ -10212,6 +10271,7 @@ void Tab::load_current_preset()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<<boost::format(": enter");
     // Another preset: its own "shown anyway" lines (update_changed_ui adds them back); maybe another printer.
     m_view_exceptions.clear();
+    m_view_unsaved.clear();
     refresh_view_printer_flag();
     // Per-nozzle process P8: a tool's profile shown after another preset was selected for it: the tool uses that one now,
     // and the plate-wide settings show the Plate's values again.
@@ -11190,6 +11250,7 @@ void Tab::activate_selected_page(std::function<void()> throw_if_canceled)
     // The page is rebuilt: lines reset to the system value since the last build may go now.
     refresh_view_printer_flag();
     m_view_exceptions = compute_view_exceptions();
+    m_view_unsaved    = compute_view_unsaved();
     m_active_page->activate(view_filter(), throw_if_canceled);
     update_changed_ui();
     update_description_lines();
@@ -12128,7 +12189,8 @@ Page::Page(wxWindow* parent, const wxString& title, int iconID, wxPanel* tab_own
         m_tab_owner(tab_owner),
         m_parent(parent),
         m_title(title),
-        m_iconID(iconID)
+        m_iconID(iconID),
+        view_key(into_u8(title))
 {
     m_vsizer = (wxBoxSizer*)parent->GetSizer();
     m_page_title = NULL;
@@ -12149,9 +12211,10 @@ void Page::update_visibility(const ViewFilter& mode, bool update_contolls_visibi
     bool first = true;
 #endif
     for (auto group : m_optgroups) {
+        const ViewFilter group_mode = filter_for(*group, mode);
         ret_val = (update_contolls_visibility     ?
-                   group->update_visibility(mode) :  // update visibility for all controlls in group
-                   group->is_visible(mode)           // just detect visibility for the group
+                   group->update_visibility(group_mode) :  // update visibility for all controlls in group
+                   group->is_visible(group_mode)           // just detect visibility for the group
                    ) || ret_val;
 #if HIDE_FIRST_SPLIT_LINE
         // BBS: no line spliter for first group
@@ -12198,7 +12261,7 @@ void Page::activate(const ViewFilter& mode, std::function<void()> throw_if_cance
         if (!group->activate(throw_if_canceled))
             continue;
         m_vsizer->Add(group->sizer, 0, wxEXPAND | (group->is_legend_line() ? (wxLEFT|wxTOP) : wxALL), 5);
-        group->update_visibility(mode);
+        group->update_visibility(filter_for(*group, mode));
 #if HIDE_FIRST_SPLIT_LINE
         if (first) group->stb->Hide();
         first = false;
@@ -12222,8 +12285,8 @@ void Page::activate(const ViewFilter& mode, std::function<void()> throw_if_cance
 void Page::ensure_view_footer()
 {
     // Bambu settings view footer: "N more EdgeSlicer settings on this page - Show all" (mockup
-    // tests/mockups/view_modes.html). Created the first time the active page is shown in the Bambu view,
-    // at the end of the page; nothing is created in Basic / Advanced.
+    // tests/mockups/view_modes.html), and the Custom view's "N settings hidden on this page - Show". Created the
+    // first time it has something to say, at the end of the page.
     if (m_view_footer || m_vsizer == nullptr)
         return;
     // Only while this page's groups are the ones in the (shared) page view: an inactive tab keeps its
@@ -12238,7 +12301,7 @@ void Page::ensure_view_footer()
         return;
     auto* footer = new wxPanel(m_parent, wxID_ANY);
     footer->SetBackgroundColour(m_parent->GetBackgroundColour());
-    footer->SetName(_L("Settings hidden by the Bambu view"));
+    footer->SetName(_L("Settings hidden by the settings view"));
     auto* sizer = new wxBoxSizer(wxHORIZONTAL);
     auto* text  = new Label(footer, Label::Body_12, wxEmptyString);
     text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
@@ -12249,28 +12312,54 @@ void Page::ensure_view_footer()
     show_all->SetBackgroundColor(StateColor(std::pair(m_parent->GetBackgroundColour(), (int) StateColor::Normal)));
     show_all->SetTextColor(StateColor(std::pair(StateColor::darkModeColorFor(wxColour("#009688")), (int) StateColor::Normal)));
     show_all->SetCursor(wxCursor(wxCURSOR_HAND));
-    show_all->SetToolTip(_L("Switch the settings view to Advanced: every setting."));
-    show_all->Bind(wxEVT_BUTTON, [](wxCommandEvent&) {
-        wxGetApp().CallAfter([]() { wxGetApp().save_view_choice(ViewChoice::Advanced); });
+    show_all->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        wxGetApp().CallAfter([page = weak_from_this()]() {
+            if (wxGetApp().get_view_choice() != ViewChoice::Custom)
+                wxGetApp().save_view_choice(ViewChoice::Advanced);
+            else if (const PageShp shown = page.lock())
+                static_cast<Tab*>(shown->m_tab_owner)->reveal_hidden_settings(*shown);
+        });
     });
     sizer->Add(text, 0, wxALIGN_CENTER_VERTICAL);
     sizer->AddSpacer(footer->FromDIP(6));
-    sizer->Add(show_all, 0, wxALIGN_CENTER_VERTICAL);
+    auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+    buttons->Add(show_all, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(buttons, 0, wxALIGN_CENTER_VERTICAL);
     footer->SetSizer(sizer);
     m_vsizer->Add(footer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, footer->FromDIP(10));
-    m_view_footer      = footer;
-    m_view_footer_text = text;
+    m_view_footer        = footer;
+    m_view_footer_text   = text;
+    m_view_footer_button = show_all;
+}
+
+void Page::fit_view_footer()
+{
+    // In the sidebar a long translation has no room beside its buttons: they go below the text, which wraps.
+    auto*     sizer = static_cast<wxBoxSizer*>(m_view_footer->GetSizer());
+    auto*     text  = static_cast<Label*>(m_view_footer_text.get());
+    const int room  = m_view_footer->GetParent()->GetClientSize().x - 2 * m_view_footer->FromDIP(10);
+    if (sizer == nullptr || text == nullptr || room <= 0)
+        return;
+    text->Wrap(-1);
+    sizer->SetOrientation(wxHORIZONTAL);
+    if (sizer->CalcMin().x > room) {
+        sizer->SetOrientation(wxVERTICAL);
+        text->Wrap(room);
+    }
+    m_view_footer->InvalidateBestSize();
 }
 
 void Page::update_view_footer(const ViewFilter& filter)
 {
-    if (filter.bambu())
-        ensure_view_footer();
-    if (!m_view_footer)
-        return;
+    // Custom view: what the user hid. (A line its base hides is not counted: it is missing there too.)
+    const bool ignored = static_cast<const Tab*>(m_tab_owner)->custom_view_ignored();
+    const bool custom  = filter.custom != nullptr || ignored;
     // Lines this page shows in Advanced but the Bambu view hides (the per-printer toggles still apply).
     int hidden = 0;
-    if (filter.bambu()) {
+    if (custom) {
+        for (const auto& group : m_optgroups)
+            hidden += int(group->lines_hidden_by_user(filter_for(*group, filter)).size());
+    } else if (filter.bambu()) {
         const ViewFilter advanced = view_filter_for_level(comAdvanced);
         for (const auto& group : m_optgroups)
             for (const Line& line : group->get_lines()) {
@@ -12282,13 +12371,26 @@ void Page::update_view_footer(const ViewFilter& filter)
                     ++hidden;
             }
     }
+    const bool show = hidden > 0 || ignored;
+    if (show)
+        ensure_view_footer();
+    if (!m_view_footer)
+        return;
     if (m_view_footer_text)
-        static_cast<wxStaticText*>(m_view_footer_text.get())
-            ->SetLabel(wxString::Format(_L_PLURAL("%d more EdgeSlicer setting on this page", "%d more EdgeSlicer settings on this page", hidden),
-                                        hidden));
-    const bool show = hidden > 0;
+        static_cast<Label*>(m_view_footer_text.get())
+            ->SetLabel(ignored ? _L("You hid every page here, so all of them show. Right-click a page's tab to change that.") :
+                       custom  ? wxString::Format(_L_PLURAL("%d setting hidden on this page", "%d settings hidden on this page", hidden), hidden) :
+                                 wxString::Format(_L_PLURAL("%d more EdgeSlicer setting on this page",
+                                                            "%d more EdgeSlicer settings on this page", hidden), hidden));
+    if (auto* button = static_cast<Button*>(m_view_footer_button.get())) {
+        button->SetLabel(custom ? _L("Show") : _L("Show all"));
+        button->SetToolTip(custom ? _L("Show them until you change the settings view. Right-click one to show it again for good.") :
+                                    _L("Switch the settings view to Advanced: every setting."));
+        button->Show(!ignored);
+    }
     if (m_view_footer->IsShown() != show || show) {
         m_view_footer->Show(show);
+        fit_view_footer();
         m_view_footer->Layout();
         if (wxWindow* parent = m_view_footer->GetParent())
             parent->Layout();
@@ -12358,6 +12460,18 @@ ConfigOptionsGroupShp Page::new_optgroup(const wxString &title, const wxString &
     optgroup->option_label_at_right = this->m_option_label_at_right;
     if (noncommon_label_width >= 0)
         optgroup->label_width = noncommon_label_width;
+
+    // The section's name in the Custom settings view's file; one without a title gets a number.
+    if (!title.empty())
+        optgroup->view_key = into_u8(title);
+    else
+        optgroup->view_key = "#" + std::to_string(1 + std::count_if(m_optgroups.begin(), m_optgroups.end(), [](const auto& group) {
+                                                          return group->title.empty();
+                                                      }));
+    optgroup->m_has_view_menu = [this]() { return static_cast<const Tab*>(m_tab_owner)->custom_view_sets() != nullptr; };
+    optgroup->m_on_view_menu  = [this, group = optgroup.get()](const Line* line, wxWindow* where) {
+        return static_cast<Tab*>(m_tab_owner)->show_custom_view_menu(*this, *group, line, where);
+    };
 
 //BBS: GUI refactor
 /*#ifdef __WXOSX__

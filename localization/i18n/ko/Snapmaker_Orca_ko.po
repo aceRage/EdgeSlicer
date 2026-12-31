@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:40-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -6493,6 +6493,13 @@ msgstr "EdgeSlicer - 언어 전환 실패"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"사용자 지정 설정 보기의 레이아웃을 저장하지 못했습니다. EdgeSlicer를 닫을 때"
+"까지는 유지됩니다."
 
 msgid "Change Region"
 msgstr "지역 변경"
@@ -15567,6 +15574,23 @@ msgstr ""
 "Bambu Studio에는 표시되지 않는 설정입니다. 시스템 사전 설정과 다르거나, 객체"
 "에서 재정의했거나, 검색에서 열었기 때문에 표시됩니다."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"숨긴 설정입니다. 값이 시스템 사전 설정과 다르거나 객체에서 재정의되어 표시됩"
+"니다."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "숨긴 설정입니다. 값이 아직 저장되지 않아 표시됩니다."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "숨긴 설정입니다. 직접 열었기 때문에 표시됩니다."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "숨김"
+
 msgid "Not in Bambu Studio"
 msgstr "Bambu Studio에 없음"
 
@@ -15638,6 +15662,10 @@ msgstr "재료 설정"
 msgid "Basic"
 msgstr "기본"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "사용자 지정"
+
 msgid "The most used settings."
 msgstr "가장 많이 사용하는 설정입니다."
 
@@ -15650,6 +15678,13 @@ msgid ""
 msgstr ""
 "Bambu Studio에서 표시하는 설정을 EdgeSlicer의 배치로 보여 줍니다. 변경한 설정"
 "은 계속 표시됩니다."
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으로 "
+"클릭하여 숨기세요. 변경한 설정은 계속 표시됩니다."
 
 msgid "Settings view"
 msgstr "설정 보기"
@@ -15983,9 +16018,6 @@ msgstr "장비가 연결되었으며 현재 작동 모드입니다"
 msgid "Bed type"
 msgstr "베드 유형"
 
-msgid "Filament Management"
-msgstr "필라멘트 관리"
-
 msgid "Flushing volumes"
 msgstr "버리기 볼륨"
 
@@ -16024,14 +16056,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "필라멘트 및 색상 혼합 목록 업데이트 중..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "AMS에서 필라멘트 목록 동기화"
+msgid "Click to edit preset"
+msgstr "클릭하여 사전 설정 편집"
 
 msgid "Manage filament presets"
 msgstr "필라멘트 사전 설정 관리"
-
-msgid "Click to edit preset"
-msgstr "클릭하여 사전 설정 편집"
 
 msgid "Spool Manager"
 msgstr "스풀 관리자"
@@ -16449,6 +16478,9 @@ msgid ""
 msgstr ""
 "연결된 프린터가 없습니다. AMS(%s)를 사용하시겠습니까? 이후 바뀌었을 수 있으"
 "며, 나중에 목록에서 어떤 필라멘트든 변경할 수 있습니다."
+
+msgid "Synchronize filament list from AMS"
+msgstr "AMS에서 필라멘트 목록 동기화"
 
 msgid "Sync filaments from CANVAS"
 msgstr "CANVAS에서 필라멘트 동기화"
@@ -22028,19 +22060,38 @@ msgstr "현재 값을 재설정하고 전역 값에 연결하려면 클릭합니
 msgid "Click to drop current modify and reset to saved value."
 msgstr "현재 수정 내용을 삭제하고 저장된 값으로 재설정하려면 클릭하세요."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu 보기에서 숨긴 설정"
+msgid "Settings hidden by the settings view"
+msgstr "설정 보기에서 숨긴 설정"
 
 msgid "Show all"
 msgstr "모두 표시"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "설정 보기를 '고급'(모든 설정)으로 전환합니다."
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
+msgstr ""
+"모든 페이지를 숨겼기 때문에 전부 표시됩니다. 변경하려면 페이지 탭을 마우스 오"
+"른쪽 버튼으로 클릭하세요."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "이 페이지에 숨긴 설정 %d개"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "이 페이지에 EdgeSlicer 설정 %d개 더 있음"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"설정 보기를 바꿀 때까지 표시합니다. 계속 표시하려면 설정을 마우스 오른쪽 버튼"
+"으로 클릭하세요."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "설정 보기를 '고급'(모든 설정)으로 전환합니다."
 
 msgid "Process Settings"
 msgstr "프로세스 설정"
@@ -59563,6 +59614,40 @@ msgstr "이 컴퓨터나 로컬 네트워크로의 링크는 허용되지 않습
 msgid "The link redirects too many times."
 msgstr "링크가 너무 여러 번 리디렉션됩니다."
 
+msgid "Hide the extruder pages"
+msgstr "압출기 페이지 숨기기"
+
+msgid "Show the extruder pages"
+msgstr "압출기 페이지 표시"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "\"%s\" 페이지 숨기기"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "\"%s\" 페이지 표시"
+
+msgid "Hide this section"
+msgstr "이 섹션 숨기기"
+
+msgid "Show this section"
+msgstr "이 섹션 표시"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "\"%s\" 섹션 숨기기"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "\"%s\" 섹션 표시"
+
+msgid "Show this setting again"
+msgstr "이 설정 다시 표시"
+
+msgid "Hide this setting"
+msgstr "이 설정 숨기기"
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr "%1% 압출기에 사용할 수 있는 노즐이 없습니다. 출력하기 전에 확인하세요."
@@ -59974,10 +60059,16 @@ msgstr ""
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
 
+#~ msgid "Filament Management"
+#~ msgstr "필라멘트 관리"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "%s 압출기에는 이 프로젝트의 직경에 맞는 사용 가능한 노즐이 없습니다."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu 보기에서 숨긴 설정"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

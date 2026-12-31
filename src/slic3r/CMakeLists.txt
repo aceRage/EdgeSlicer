@@ -578,6 +578,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/SettingsPageIcons.hpp
     GUI/SettingsPageTabs.cpp
     GUI/SettingsPageTabs.hpp
+    GUI/SettingsPageStrip.hpp
     GUI/SettingsViewSelector.cpp
     GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
@@ -957,6 +958,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/TabButton.hpp
     GUI/Tab.cpp
     GUI/Tab.hpp
+    GUI/TabCustomView.cpp
     GUI/TaskManager.cpp
     GUI/TaskManager.hpp
     GUI/TextLines.cpp

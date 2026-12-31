@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:40-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -6182,6 +6182,11 @@ msgstr "EdgeSlicer：無法切換語言"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr "無法儲存自訂設定檢視的版面。在您關閉 EdgeSlicer 之前會一直保留。"
 
 msgid "Change Region"
 msgstr "變更地區"
@@ -14939,6 +14944,21 @@ msgstr ""
 "Bambu Studio 中不顯示此項。因它與系統預設不同、被物件覆蓋，或您從搜尋中開啟而"
 "顯示。"
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr "您隱藏了此設定。因其值與系統預設不同或被物件覆寫而顯示。"
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "您隱藏了此設定。因其值尚未儲存而顯示。"
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "您隱藏了此設定。因您開啟了它而顯示。"
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "已隱藏"
+
 msgid "Not in Bambu Studio"
 msgstr "不在 Bambu Studio 中"
 
@@ -15008,6 +15028,10 @@ msgstr "材料設定"
 msgid "Basic"
 msgstr "基本"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "自訂"
+
 msgid "The most used settings."
 msgstr "最常用的設定。"
 
@@ -15019,6 +15043,13 @@ msgid ""
 "changed stay visible."
 msgstr ""
 "Bambu Studio 顯示的設定，以 EdgeSlicer 的版面呈現。您變更過的設定保持可見。"
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"您自己的選擇：在設定、區段標題或頁面上按右鍵即可將其隱藏。您變更過的設定保持"
+"可見。"
 
 msgid "Settings view"
 msgstr "設定檢視"
@@ -15336,9 +15367,6 @@ msgstr "機器已連線，目前處於工作模式"
 msgid "Bed type"
 msgstr "列印板類型"
 
-msgid "Filament Management"
-msgstr "線材管理"
-
 msgid "Flushing volumes"
 msgstr "廢料體積"
 
@@ -15373,14 +15401,11 @@ msgstr "「線材管理」中只新增一種線材時，無法使用混色匹配
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "正在更新「線材」和「混色」清單..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "從 AMS 同步線材清單"
+msgid "Click to edit preset"
+msgstr "點擊編輯預設檔設定"
 
 msgid "Manage filament presets"
 msgstr "管理線材預設"
-
-msgid "Click to edit preset"
-msgstr "點擊編輯預設檔設定"
 
 msgid "Spool Manager"
 msgstr "料盤管理器"
@@ -15768,6 +15793,9 @@ msgid ""
 msgstr ""
 "未連線列印設備。是否使用 %s 的 AMS？它之後可能已變動；之後可變更清單中的任何"
 "線材。"
+
+msgid "Synchronize filament list from AMS"
+msgstr "從 AMS 同步線材清單"
 
 msgid "Sync filaments from CANVAS"
 msgstr "從 CANVAS 同步線材"
@@ -21059,19 +21087,34 @@ msgstr "點擊該圖示，恢復到全域的設定數值，並與全域設定同
 msgid "Click to drop current modify and reset to saved value."
 msgstr "放棄目前的修改，恢復到上次儲存的數值。"
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu 檢視隱藏的設定"
+msgid "Settings hidden by the settings view"
+msgstr "被設定檢視隱藏的設定"
 
 msgid "Show all"
 msgstr "全部顯示"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "將設定檢視切換為「進階」：所有設定。"
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
+msgstr "您隱藏了所有頁面，因此全部顯示。在頁面標籤上按右鍵即可變更。"
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "此頁面有 %d 個隱藏的設定"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "此頁面還有 %d 個 EdgeSlicer 設定"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr "顯示它們，直到您切換設定檢視。在設定上按右鍵可永久恢復顯示。"
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "將設定檢視切換為「進階」：所有設定。"
 
 msgid "Process Settings"
 msgstr "列印參數設定"
@@ -56331,6 +56374,40 @@ msgstr "不接受指向這台電腦或區域網路的連結。"
 msgid "The link redirects too many times."
 msgstr "連結重新導向次數過多。"
 
+msgid "Hide the extruder pages"
+msgstr "隱藏擠出機頁面"
+
+msgid "Show the extruder pages"
+msgstr "顯示擠出機頁面"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "隱藏頁面「%s」"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "顯示頁面「%s」"
+
+msgid "Hide this section"
+msgstr "隱藏此區段"
+
+msgid "Show this section"
+msgstr "顯示此區段"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "隱藏區段「%s」"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "顯示區段「%s」"
+
+msgid "Show this setting again"
+msgstr "重新顯示此設定"
+
+msgid "Hide this setting"
+msgstr "隱藏此設定"
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr "%1%擠出機沒有可用噴嘴。請在列印前檢查。"
@@ -56719,9 +56796,15 @@ msgstr ""
 "避免翹曲\n"
 "您知道嗎？列印 ABS 等容易翹曲的材料時，適當提高熱床溫度可降低翹曲的機率。"
 
+#~ msgid "Filament Management"
+#~ msgstr "線材管理"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu 檢視隱藏的設定"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

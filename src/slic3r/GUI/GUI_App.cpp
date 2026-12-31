@@ -8900,7 +8900,8 @@ bool GUI_App::developer_mode_on()
 
 ConfigOptionMode GUI_App::get_mode()
 {
-    return effective_level(get_view_choice(), developer_mode_on());
+    const ViewChoice choice = get_view_choice();
+    return effective_level(choice, developer_mode_on(), choice == ViewChoice::Custom ? custom_view_base() : ViewChoice::Advanced);
 }
 
 std::string GUI_App::get_mode_str()
@@ -8914,15 +8915,27 @@ void GUI_App::save_mode(const /*ConfigOptionMode*/int mode)
 {
     // The level only: settings_view is kept. comDevelop (no caller since Preferences stopped using it)
     // means Advanced with Developer mode on.
-    app_config->set("user_mode", mode == comSimple ? "simple" : "advanced");
     if (mode == comDevelop)
         app_config->set_bool("developer_mode", true);
+    if (get_view_choice() == ViewChoice::Custom) {
+        // The level is the base's there.
+        const ViewChoice base = custom_view_base();
+        const ViewChoice want = mode == comSimple ? ViewChoice::Basic : base == ViewChoice::Basic ? ViewChoice::Advanced : base;
+        if (want != base) {
+            change_custom_view([want](CustomViewLayout& layout) { layout.base = want; });
+            return;
+        }
+    }
+    app_config->set("user_mode", mode == comSimple ? "simple" : "advanced");
     update_mode();
 }
 
 SettingsView GUI_App::get_settings_view()
 {
-    return settings_view_from_string(app_config->get("settings_view"));
+    const SettingsView view = settings_view_from_string(app_config->get("settings_view"));
+    if (view == SettingsView::Custom)
+        return custom_view_base() == ViewChoice::Bambu ? SettingsView::Bambu : SettingsView::Default;
+    return view;
 }
 
 ViewChoice GUI_App::get_view_choice()
@@ -8930,11 +8943,62 @@ ViewChoice GUI_App::get_view_choice()
     return view_choice(app_config->get("user_mode"), app_config->get("settings_view"));
 }
 
+CustomViewStore& GUI_App::custom_view()
+{
+    if (!m_custom_view_open) {
+        m_custom_view_open = true;
+        m_custom_view.open(data_dir() + "/custom_view.json");
+    }
+    return m_custom_view;
+}
+
+ViewChoice GUI_App::custom_view_base()
+{
+    return custom_view().has_layout() ? m_custom_view.layout().base : view_choice(app_config->get("user_mode"), std::string());
+}
+
+static void show_custom_view_not_saved(const std::string& why)
+{
+    show_error(nullptr, _L("The layout of the Custom settings view could not be saved. It is kept until you close EdgeSlicer.") + "\n\n" +
+                            from_u8(why));
+}
+
+void GUI_App::change_custom_view(const std::function<void(CustomViewLayout&)>& change)
+{
+    const SettingsView     view = get_settings_view();
+    const ConfigOptionMode mode = get_mode();
+    std::string            why;
+    const bool             saved = custom_view().update(change, &why);
+    if (get_view_choice() == ViewChoice::Custom) {
+        // The base's level, for a build that does not know this view.
+        app_config->set("user_mode", view_choice_config(ViewChoice::Custom, custom_view_base()).user_mode);
+        if (view != get_settings_view() || mode != get_mode())
+            update_mode();
+        else {
+            for (Tab* tab : tabs_list)
+                tab->update_mode();
+            for (Tab* tab : model_tabs_list)
+                tab->update_mode();
+        }
+    }
+    if (!saved)
+        show_custom_view_not_saved(why);
+}
+
 void GUI_App::save_view_choice(ViewChoice choice)
 {
-    if (choice == get_view_choice())
+    const ViewChoice before = get_view_choice();
+    if (choice == before)
         return;
-    const ViewChoiceConfig cfg = view_choice_config(choice);
+    std::string why;
+    bool        saved = true;
+    if (choice == ViewChoice::Custom) {
+        custom_view().refresh(); // another EdgeSlicer may have changed it
+        // The first time it starts from the view shown. A file that cannot be read says so with the first change too.
+        if (!m_custom_view.has_layout())
+            saved = m_custom_view.update([before](CustomViewLayout& layout) { layout.base = before; }, &why);
+    }
+    const ViewChoiceConfig cfg = view_choice_config(choice, choice == ViewChoice::Custom ? custom_view_base() : ViewChoice::Advanced);
     BOOST_LOG_TRIVIAL(info) << "Settings view: user_mode " << cfg.user_mode << ", settings_view "
                             << (cfg.settings_view.empty() ? std::string("(none)") : cfg.settings_view);
     // Developer mode (a separate flag) is left as it is.
@@ -8945,6 +9009,8 @@ void GUI_App::save_view_choice(ViewChoice choice)
         app_config->set("settings_view", cfg.settings_view);
     m_settings_view_revealed.clear();
     update_mode();
+    if (!saved)
+        show_custom_view_not_saved(why);
 }
 
 // Update view mode according to selected menu

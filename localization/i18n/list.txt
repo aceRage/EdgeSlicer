@@ -473,5 +473,6 @@ src/slic3r/Utils/PrinterStorage.cpp
 src/slic3r/Utils/ThemePack.cpp
 src/slic3r/Utils/VaultProvider.cpp
 src/slic3r/Utils/VendorConnector.cpp
-src/slic3r/GUI/SettingsPageTabs.cpp
+src/slic3r/GUI/TabCustomView.cpp
 src/libslic3r/BambuDualNozzleSync.cpp
+src/slic3r/GUI/SettingsPageTabs.cpp

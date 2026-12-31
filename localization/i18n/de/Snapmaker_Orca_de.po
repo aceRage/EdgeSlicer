@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:40-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -6863,6 +6863,13 @@ msgstr "EdgeSlicer – Sprachumschaltung fehlgeschlagen"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Das Layout der eigenen Einstellungsansicht konnte nicht gespeichert werden. "
+"Es bleibt erhalten, bis Sie EdgeSlicer schließen."
 
 msgid "Change Region"
 msgstr "Region ändern"
@@ -16359,6 +16366,27 @@ msgstr ""
 "Systemprofil abweicht, das Objekt es überschreibt oder Sie es über die Suche "
 "geöffnet haben."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil ihr Wert "
+"vom Systemprofil abweicht oder das Objekt sie überschreibt."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil ihr Wert "
+"noch nicht gespeichert ist."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil Sie sie "
+"geöffnet haben."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Ausgeblendet"
+
 msgid "Not in Bambu Studio"
 msgstr "Nicht in Bambu Studio"
 
@@ -16432,6 +16460,10 @@ msgstr "Material-Einstellungen"
 msgid "Basic"
 msgstr "Einfach"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Eigene"
+
 msgid "The most used settings."
 msgstr "Die am häufigsten verwendeten Einstellungen."
 
@@ -16444,6 +16476,14 @@ msgid ""
 msgstr ""
 "Die Einstellungen, die Bambu Studio anzeigt, im Layout von EdgeSlicer. Von "
 "Ihnen geänderte Einstellungen bleiben sichtbar."
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"Ihre eigene Auswahl: Klicken Sie mit der rechten Maustaste auf eine "
+"Einstellung, eine Abschnittsüberschrift oder eine Seite, um sie "
+"auszublenden. Von Ihnen geänderte Einstellungen bleiben sichtbar."
 
 msgid "Settings view"
 msgstr "Einstellungsansicht"
@@ -16792,9 +16832,6 @@ msgstr "Die Maschine wurde verbunden und befindet sich derzeit im Arbeitsmodus"
 msgid "Bed type"
 msgstr "Druckbetttyp"
 
-msgid "Filament Management"
-msgstr "Filamentverwaltung"
-
 msgid "Flushing volumes"
 msgstr "Reinigungsvolumen"
 
@@ -16836,14 +16873,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Die Listen „Filamente“ und „Farbmischung“ werden aktualisiert..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Filamentliste von AMS synchronisieren"
+msgid "Click to edit preset"
+msgstr "Klicken Sie hier, um das Profil zu bearbeiten"
 
 msgid "Manage filament presets"
 msgstr "Filamentprofile verwalten"
-
-msgid "Click to edit preset"
-msgstr "Klicken Sie hier, um das Profil zu bearbeiten"
 
 msgid "Spool Manager"
 msgstr "Spulenverwaltung"
@@ -17277,6 +17311,9 @@ msgid ""
 msgstr ""
 "Es ist kein Drucker verbunden. Das AMS von %s verwenden? Es kann sich "
 "seitdem geändert haben; Sie können danach jedes Filament in der Liste ändern."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Filamentliste von AMS synchronisieren"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamente von CANVAS synchronisieren"
@@ -23212,21 +23249,42 @@ msgstr ""
 "Klicken Sie hier, um die aktuellen Änderungen zu verwerfen und auf den "
 "gespeicherten Wert zurückzusetzen."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Von der Bambu-Ansicht ausgeblendete Einstellungen"
+msgid "Settings hidden by the settings view"
+msgstr "Von der Einstellungsansicht ausgeblendete Einstellungen"
 
 msgid "Show all"
 msgstr "Alle anzeigen"
 
-msgid "Switch the settings view to Advanced: every setting."
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
 msgstr ""
-"Die Einstellungsansicht auf „Erweitert“ umschalten: alle Einstellungen."
+"Sie haben hier alle Seiten ausgeblendet, deshalb werden alle angezeigt. "
+"Klicken Sie mit der rechten Maustaste auf den Reiter einer Seite, um das zu "
+"ändern."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d ausgeblendete Einstellung auf dieser Seite"
+msgstr[1] "%d ausgeblendete Einstellungen auf dieser Seite"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d weitere EdgeSlicer-Einstellung auf dieser Seite"
 msgstr[1] "%d weitere EdgeSlicer-Einstellungen auf dieser Seite"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Zeigt sie an, bis Sie die Einstellungsansicht wechseln. Klicken Sie mit der "
+"rechten Maustaste auf eine, um sie dauerhaft wieder anzuzeigen."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr ""
+"Die Einstellungsansicht auf „Erweitert“ umschalten: alle Einstellungen."
 
 msgid "Process Settings"
 msgstr "Prozesseinstellungen"
@@ -63326,6 +63384,40 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "Der Link leitet zu oft weiter."
 
+msgid "Hide the extruder pages"
+msgstr "Extruderseiten ausblenden"
+
+msgid "Show the extruder pages"
+msgstr "Extruderseiten anzeigen"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Seite „%s“ ausblenden"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Seite „%s“ anzeigen"
+
+msgid "Hide this section"
+msgstr "Diesen Abschnitt ausblenden"
+
+msgid "Show this section"
+msgstr "Diesen Abschnitt anzeigen"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Abschnitt „%s“ ausblenden"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Abschnitt „%s“ anzeigen"
+
+msgid "Show this setting again"
+msgstr "Diese Einstellung wieder anzeigen"
+
+msgid "Hide this setting"
+msgstr "Diese Einstellung ausblenden"
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr ""
@@ -63752,11 +63844,17 @@ msgstr ""
 "wie z. B. ABS, eine entsprechende Erhöhung der Heizbetttemperatur die "
 "Wahrscheinlichkeit des Verziehens verringern kann?"
 
+#~ msgid "Filament Management"
+#~ msgstr "Filamentverwaltung"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "Der Extruder „%s“ hat keine nutzbare Düse mit dem Durchmesser dieses "
 #~ "Projekts."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Von der Bambu-Ansicht ausgeblendete Einstellungen"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

@@ -9,6 +9,7 @@
 #include "OpenGLManager.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/CustomView.hpp"
 #include "libslic3r/SettingsView.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/UserNotification.hpp"
@@ -525,6 +526,8 @@ private:
 private:
     static bool s_showcase_render_mode;
     std::set<std::string> m_settings_view_revealed;
+    CustomViewStore       m_custom_view;
+    bool                  m_custom_view_open = false;
     // S5: runs the render job once the project is loaded, then ends the process with its code.
     void run_showcase_render_job();
 public:
@@ -888,14 +891,21 @@ public:
     std::string     get_mode_str();
     void            save_mode(const /*ConfigOptionMode*/int mode) ;
     void            update_mode();
-    // Settings views (Basic | Advanced | Bambu selector, libslic3r/SettingsView.hpp). The Bambu view is
+    // Settings views (Basic | Advanced | Bambu | Custom selector, libslic3r/SettingsView.hpp). The Bambu view is
     // AppConfig "settings_view" = "bambu", next to user_mode; get_mode() keeps returning the level.
+    // The rules the settings follow, Default or Bambu: in the Custom view its base's.
     SettingsView    get_settings_view();
     ViewChoice      get_view_choice();
     // Writes user_mode + settings_view for a segment and refreshes every settings view (update_mode()).
     void            save_view_choice(ViewChoice choice);
-    // Options the user jumped to from search (or a hint) while the Bambu view hid them: shown, with the
-    // "Not in Bambu Studio" chip, for the rest of the session or until the view changes.
+    // The Custom view's layout (libslic3r/CustomView.hpp), read from custom_view.json in the data folder when first asked for.
+    CustomViewStore& custom_view();
+    // The view Custom starts from: the layout's, or without one what user_mode says.
+    ViewChoice      custom_view_base();
+    // Changes the layout, writes it and refreshes the settings; tells the user when it could not be written.
+    void            change_custom_view(const std::function<void(CustomViewLayout&)>& change);
+    // Options the user jumped to from search (or a hint) while the Bambu or Custom view hid them: shown, with a
+    // chip, for the rest of the session or until the view changes.
     std::set<std::string>& settings_view_revealed() { return m_settings_view_revealed; }
     // Curved tops P3: Developer mode on and the Developer setting lines shown (the developer-override gate).
     bool            curved_tops_developer_lines_shown();

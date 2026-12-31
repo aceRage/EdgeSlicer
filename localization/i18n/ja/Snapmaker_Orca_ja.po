@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:40-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6557,6 +6557,13 @@ msgstr "EdgeSlicer - 言語の切り替えに失敗しました"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"カスタム設定表示のレイアウトを保存できませんでした。EdgeSlicerを終了するまで"
+"は保持されます。"
 
 msgid "Change Region"
 msgstr "地域を変更"
@@ -15681,6 +15688,24 @@ msgstr ""
 "Bambu Studioには表示されません。システムプリセットと異なる、オブジェクトで上"
 "書きされている、または検索から開いたため表示しています。"
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"この設定は非表示にされています。値がシステムプリセットと異なるか、オブジェク"
+"トで上書きされているため表示しています。"
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"この設定は非表示にされています。値がまだ保存されていないため表示しています。"
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "この設定は非表示にされています。開いたため表示しています。"
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "非表示"
+
 msgid "Not in Bambu Studio"
 msgstr "Bambu Studioにはない項目"
 
@@ -15750,6 +15775,10 @@ msgstr "材料設定"
 msgid "Basic"
 msgstr "基本"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "カスタム"
+
 msgid "The most used settings."
 msgstr "よく使う設定です。"
 
@@ -15762,6 +15791,13 @@ msgid ""
 msgstr ""
 "Bambu Studioが表示する設定を、EdgeSlicerのレイアウトで表示します。変更した設"
 "定は表示されたままになります。"
+
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it. Settings you have changed stay visible."
+msgstr ""
+"自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示"
+"にできます。変更した設定は表示されたままになります。"
 
 msgid "Settings view"
 msgstr "設定の表示"
@@ -16096,9 +16132,6 @@ msgstr "装置は接続済みで、現在作動モードです"
 msgid "Bed type"
 msgstr "プレート"
 
-msgid "Filament Management"
-msgstr "フィラメント管理"
-
 msgid "Flushing volumes"
 msgstr "フラッシュ量"
 
@@ -16137,14 +16170,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "フィラメントと混色の一覧を更新中..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "AMSと素材を同期"
+msgid "Click to edit preset"
+msgstr "プリセットを編集"
 
 msgid "Manage filament presets"
 msgstr "フィラメントプリセットを管理"
-
-msgid "Click to edit preset"
-msgstr "プリセットを編集"
 
 msgid "Spool Manager"
 msgstr "スプール管理"
@@ -16555,6 +16585,9 @@ msgid ""
 msgstr ""
 "プリンターが接続されていません。%sのAMSを使いますか？その後変更されている可能"
 "性があります。一覧のフィラメントは後で変更できます。"
+
+msgid "Synchronize filament list from AMS"
+msgstr "AMSと素材を同期"
 
 msgid "Sync filaments from CANVAS"
 msgstr "CANVASからフィラメントを同期"
@@ -22202,19 +22235,38 @@ msgstr "現在値をデフォルト値に戻します"
 msgid "Click to drop current modify and reset to saved value."
 msgstr "クリックして値をリセットします"
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambuビューで非表示の設定"
+msgid "Settings hidden by the settings view"
+msgstr "設定の表示によって非表示になっている設定"
 
 msgid "Show all"
 msgstr "すべて表示"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
+msgid ""
+"You hid every page here, so all of them show. Right-click a page's tab to "
+"change that."
+msgstr ""
+"すべてのページが非表示にされているため、すべて表示しています。変更するには、"
+"ページのタブを右クリックしてください。"
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "このページで%d個の設定が非表示"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "このページにはEdgeSlicerの設定がほかに%d件あります"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"設定の表示を切り替えるまで表示します。常に表示するには、設定を右クリックして"
+"ください。"
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
 
 msgid "Process Settings"
 msgstr "プロセス設定"
@@ -60204,6 +60256,40 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "リンクのリダイレクトが多すぎます。"
 
+msgid "Hide the extruder pages"
+msgstr "押出機のページを非表示"
+
+msgid "Show the extruder pages"
+msgstr "押出機のページを表示"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "ページ「%s」を非表示"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "ページ「%s」を表示"
+
+msgid "Hide this section"
+msgstr "このセクションを非表示"
+
+msgid "Show this section"
+msgstr "このセクションを表示"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "セクション「%s」を非表示"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "セクション「%s」を表示"
+
+msgid "Show this setting again"
+msgstr "この設定を再び表示"
+
+msgid "Hide this setting"
+msgstr "この設定を非表示"
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr ""
@@ -60603,11 +60689,17 @@ msgstr ""
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
 
+#~ msgid "Filament Management"
+#~ msgstr "フィラメント管理"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありま"
 #~ "せん。"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambuビューで非表示の設定"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "
