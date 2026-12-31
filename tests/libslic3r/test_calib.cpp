@@ -798,20 +798,78 @@ void check_pattern_acceleration(const std::string &layer, int expected)
     }
 }
 
-// Firmware-effective acceleration on each "Print pattern wall" move, split by pattern start marker.
+std::string gcode_command(std::string line)
+{
+    if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+    const auto comment = line.find(';');
+    if (comment != std::string::npos)
+        line.resize(comment);
+    return line;
+}
+
+// Pattern walls are XY extrusion moves. The "Print pattern wall" comment is written only when
+// GCodeWriter::full_gcode_comment is on, which generate_custom_gcodes() does not set from gcode_comments.
+bool is_xy_extrusion_move(const std::string &line)
+{
+    const std::string code = gcode_command(line);
+    if (code.rfind("G1 ", 0) != 0 && code.rfind("G0 ", 0) != 0)
+        return false;
+    bool               has_xy = false;
+    bool               has_e  = false;
+    std::istringstream words(code);
+    std::string        word;
+    words >> word;
+    while (words >> word) {
+        if (word.empty())
+            continue;
+        if (word[0] == 'X' || word[0] == 'Y')
+            has_xy = true;
+        else if (word[0] == 'E')
+            has_e = true;
+    }
+    return has_xy && has_e;
+}
+
+// Firmware-effective acceleration on pattern-wall extrusions, split by pattern start marker.
+// On layers after the first, walls are the XY extrusions after the last SET_VELOCITY_LIMIT in the
+// block: that command restores the pattern acceleration after the trick line.
 std::vector<std::vector<int>> pattern_wall_accels(const std::string &layer)
 {
-    std::vector<std::vector<int>> out(1);
-    int                           current = 0;
-    std::istringstream            in(layer);
-    std::string                   line;
+    struct PatternScan
+    {
+        int                              last_accel_line = -1;
+        std::vector<std::pair<int, int>> extrusions;
+    };
+
+    std::vector<PatternScan> scans(1);
+    int                      current = 0;
+    int                      line_no = 0;
+    std::istringstream       in(layer);
+    std::string              line;
     while (std::getline(in, line)) {
-        if (line.find("; start pressure advance pattern for layer") != std::string::npos && !out.back().empty())
-            out.emplace_back();
-        if (line.find("SET_VELOCITY_LIMIT ACCEL=") != std::string::npos)
-            current = accel_from_limit_line(line);
-        if (line.find("Print pattern wall") != std::string::npos)
-            out.back().push_back(current);
+        ++line_no;
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.find("; start pressure advance pattern for layer") != std::string::npos &&
+            (scans.back().last_accel_line >= 0 || !scans.back().extrusions.empty()))
+            scans.emplace_back();
+        if (line.find("SET_VELOCITY_LIMIT ACCEL=") != std::string::npos) {
+            current                      = accel_from_limit_line(line);
+            scans.back().last_accel_line = line_no;
+        }
+        if (is_xy_extrusion_move(line))
+            scans.back().extrusions.emplace_back(line_no, current);
+    }
+
+    std::vector<std::vector<int>> out;
+    for (const PatternScan &scan : scans) {
+        std::vector<int> walls;
+        for (const auto &extrusion : scan.extrusions) {
+            if (scan.last_accel_line < 0 || extrusion.first > scan.last_accel_line)
+                walls.push_back(extrusion.second);
+        }
+        out.push_back(std::move(walls));
     }
     if (out.size() > 1 && out.back().empty())
         out.pop_back();
