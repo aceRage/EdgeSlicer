@@ -139,5 +139,12 @@ std::string outcome_word(bool ok, bool dry_run, bool transfer_started)
     return transfer_started ? "lost" : "failed";
 }
 
+bool send_in_doubt(const json& result, const std::string& kind, int max_pct)
+{
+    auto yes = [&](const char* key) { return result.is_object() && result.contains(key) && result[key].is_boolean() && result[key].get<bool>(); };
+    if (yes("uploaded") || yes("reused_file") || yes("start_in_doubt")) return true;
+    return kind == "bambu" && max_pct > 5;
+}
+
 } // namespace WorkListDispatch
 } // namespace Slic3r

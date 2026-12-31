@@ -140,7 +140,13 @@ Capability capability(const Printer& p);
 // PR 7 (D12's rollout, step 1): the types the scheduler may start by itself in this version - a
 // Snapmaker U1 on the LAN (sm:) and a Moonraker / Klipper print-host device (ph:). Elegoo CC1 and
 // Bambu LAN stay manual until their own PRs (8, 8b), even though capability().can_auto allows them.
+// PR 8 (2026-12-19) looked at the Elegoo CC1 and keeps it manual: its SDCP status names no nozzle
+// diameter and a CANVAS tray is not a slot-by-slot verified mapping, so two of the automatic-start
+// checks can never be Ok on it (any "not checked" blocks; gates are never loosened).
 bool auto_rollout(const Printer& p);
+// Why a printer cannot be started by itself in this version, in words for the switch and the
+// refusal ("" when auto_rollout(p) holds).
+std::string manual_only_reason(const Printer& p);
 
 // ---- plate-clear token (design 4.5; D6, D7) ----------------------------------------------------------
 struct Snapshot

@@ -291,6 +291,16 @@ bool auto_rollout(const Printer& p)
     return p.kind == "printhost" && (p.host_type == "moonraker" || p.host_type == "klipper");
 }
 
+std::string manual_only_reason(const Printer& p)
+{
+    if (auto_rollout(p)) return std::string();
+    if (p.kind == "printhost" && p.host_type == "elegoolink")
+        return "An Elegoo Centauri Carbon does not report its nozzle size, and its CANVAS trays cannot be checked slot by slot, so the "
+               "Work List cannot check a job against it. Start its jobs by hand.";
+    if (p.kind == "bambu") return "Bambu Lab printers start only by hand in this version.";
+    return "This printer type starts only by hand in this version (Snapmaker U1 and Moonraker / Klipper printers can start by themselves).";
+}
+
 // ---- plate token ----------------------------------------------------------------------------------------
 
 const char* token_verdict_name(TokenVerdict v)

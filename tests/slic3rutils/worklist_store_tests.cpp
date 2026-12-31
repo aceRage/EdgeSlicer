@@ -571,6 +571,9 @@ TEST_CASE("work list store: tickets expire and silent executors end in Unknown",
     CHECK(s.observe_printers(json::array(), NOW + 200) == 0);
     CHECK(s.observe_printers(json::array(), NOW + 101 + SEND_DEADLINE_S) == 1);
     CHECK(s.snapshot().jobs[0].state == State::Unknown);
+    // PR 8: a person's send in doubt pauses the lane; a person resumes it after looking.
+    CHECK(s.snapshot().rules.at("sm:U1-0001").lane_paused);
+    REQUIRE(s.resume_lane("sm:U1-0001", json{ { "rev", rev_of(s) } }, "desktop").status == 200);
 
     // An undelivered dispatch fails at once.
     REQUIRE(s.requeue(id, json{ { "rev", rev_of(s) } }).status == 200);
