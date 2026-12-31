@@ -12,10 +12,10 @@ using namespace Slic3r::SidebarLayout;
 
 TEST_CASE("Sidebar rows are as high as their text needs", "[SidebarLayout]")
 {
-    CHECK(row_height(19, ROW_TEXT_PAD, ROW_MIN_H) == ROW_H); // 14 px font at 100 %
-    CHECK(row_height(15, ROW_TEXT_PAD, ROW_MIN_H) == ROW_MIN_H);
+    CHECK(row_height(18, ROW_TEXT_PAD, ROW_MIN_H) == ROW_H); // 14 px font at 100 %
+    CHECK(row_height(14, ROW_TEXT_PAD, ROW_MIN_H) == ROW_MIN_H);
     CHECK(row_height(10, ROW_TEXT_PAD, ROW_MIN_H) == ROW_MIN_H);
-    CHECK(row_height(23, ROW_TEXT_PAD, ROW_MIN_H) == 30);
+    CHECK(row_height(22, ROW_TEXT_PAD, ROW_MIN_H) == 30);
     // An icon button and a small text button fit in every row.
     CHECK(ICON_BTN <= ROW_MIN_H);
     CHECK(TEXT_BTN_H <= ROW_MIN_H);

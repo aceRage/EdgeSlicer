@@ -3213,7 +3213,7 @@ Sidebar::Sidebar(Plater *parent)
     bSizer39->Add( p->m_staticText_filament_settings, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()));
     p->m_filament_swatches = new FilamentSwatches(p->m_panel_filament_title);
     p->m_filament_swatches->Hide();
-    bSizer39->Add(p->m_filament_swatches, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarLayout::LABEL_GAP));
+    bSizer39->Add(p->m_filament_swatches, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(SidebarLayout::LABEL_GAP));
     // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
     // close on mouse-down, so a leftover LEFT_UP would land on this title
     // and collapse the section.
@@ -5239,6 +5239,7 @@ void Sidebar::sys_color_changed()
     p->combo_printer->sys_color_changed();
     for (PlaterPresetComboBox* combo : p->combos_filament)
         combo->sys_color_changed();
+    apply_filament_section_sizes(); // the combos went back to their own height
     p->m_filament_swatches->Refresh();
 
     // BBS
@@ -6239,7 +6240,10 @@ void Sidebar::apply_filament_section_fold()
 
 void Sidebar::size_filament_row(PlaterPresetComboBox *combo)
 {
-    combo->SetMinSize(wxSize(-1, SidebarProps::RowHeight(this)));
+    // The size too: the combo takes its current height as its minimum whenever its text or theme changes.
+    const int row_h = SidebarProps::RowHeight(this);
+    combo->SetMinSize(wxSize(combo->GetMinWidth(), row_h));
+    combo->SetSize(combo->GetSize().x, row_h);
     if (combo->edit_btn != nullptr)
         combo->edit_btn->SetMinSize(wxSize(-1, FromDIP(SidebarLayout::ICON_BTN)));
 }

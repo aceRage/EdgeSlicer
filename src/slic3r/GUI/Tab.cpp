@@ -2503,19 +2503,23 @@ void Tab::size_top_row()
     m_top_sizer->SetMinSize(-1, in_sidebar() ? SidebarProps::RowHeight(this) : 3 * m_em_unit);
     if (wxSizerItem *item = m_main_sizer->GetItem(m_top_panel))
         item->SetBorder(in_sidebar() ? FromDIP(SidebarLayout::ROW_GAP) : m_em_unit);
+    if (m_presets_choice && in_sidebar()) {
+        const int row_h = SidebarProps::RowHeight(this);
+        m_presets_choice->SetMinSize(wxSize(m_presets_choice->GetMinWidth(), row_h));
+        m_presets_choice->SetSize(m_presets_choice->GetSize().x, row_h);
+    }
 }
 
 void Tab::msw_rescale()
 {
     m_em_unit = em_unit(m_parent);
 
-    size_top_row();
-
     //BBS: GUI refactor
     //if (m_mode_sizer)
     //    m_mode_sizer->msw_rescale();
     if (m_presets_choice)
         m_presets_choice->msw_rescale();
+    size_top_row(); // after the preset box, which goes back to its own height
 
     m_tabctrl->SetMinSize(wxSize(20 * m_em_unit, -1));
 
@@ -2556,6 +2560,7 @@ void Tab::sys_color_changed()
 {
     if (m_presets_choice)
         m_presets_choice->sys_color_changed();
+    size_top_row();
 
     // update buttons and cached bitmaps
     for (const auto btn : m_scaled_buttons)

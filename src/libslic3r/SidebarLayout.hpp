@@ -14,7 +14,7 @@ namespace SidebarLayout {
 // Title bars, boxes and list rows are as high as their text needs: 26 DIP with the 14 px font at 100 %, lower or higher with a
 // smaller or larger font, never too low to click.
 constexpr int ROW_H        = 26;
-constexpr int ROW_TEXT_PAD = 7;  // above and below the text together
+constexpr int ROW_TEXT_PAD = 8;  // above and below the text together
 constexpr int ROW_MIN_H    = 22;
 
 constexpr int SIDE_MARGIN = 8;  // left and right of a section's content
