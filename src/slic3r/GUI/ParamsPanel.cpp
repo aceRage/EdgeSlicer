@@ -14,6 +14,7 @@
 #include "Plater.hpp"
 
 #include "Widgets/Label.hpp"
+#include "Widgets/TabCtrl.hpp"
 #include "Widgets/SwitchButton.hpp"
 #include "SettingsViewSelector.hpp"
 #include "Widgets/Button.hpp"
