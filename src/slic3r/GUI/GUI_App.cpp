@@ -5397,10 +5397,18 @@ void GUI_App::relaunch_when_idle(int attempt)
         m_relaunch_pending = false;
         return;
     }
-    // The dialog that asked is closing; closing the main window under a modal one is asking for trouble.
-    if (!mainframe->IsEnabled() && attempt < 40) {
-        wxMilliSleep(25);
-        CallAfter([this, attempt]() { relaunch_when_idle(attempt + 1); });
+    // The dialog that asked is closing. The main window refuses to close while one is modal, and a dialog stays modal until
+    // its event loop has returned, after the main window is enabled again. A queued call would run inside that loop and keep
+    // it from returning, so wait with a timer.
+    if ((!mainframe->IsEnabled() || any_modal_dialog_showing()) && attempt < 100) {
+        wxTimer* timer = new wxTimer(); // owns itself
+        timer->Bind(wxEVT_TIMER, [this, timer, attempt](wxTimerEvent&) {
+            CallAfter([this, timer, attempt]() {
+                delete timer;
+                relaunch_when_idle(attempt + 1);
+            });
+        });
+        timer->StartOnce(50);
         return;
     }
     // The same close File > Quit does: it asks about the unsaved project and can be cancelled.
