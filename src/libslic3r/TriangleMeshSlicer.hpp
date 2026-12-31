@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <vector>
+#include <admesh/stl.h>
 #include "Polygon.hpp"
 #include "ExPolygon.hpp"
 
@@ -44,6 +45,11 @@ struct MeshSlicingParamsEx : public MeshSlicingParams
     // Resolution for contour simplification, unscaled.
     // 0 = don't simplify.
     double        resolution { 0 };
+
+    // The resolution the parts of a print are sliced with, by its "resolution" setting.
+    // BBS: 0.0025mm is safe enough to simplify the data to speed slicing up for high-resolution model.
+    // Also has on influence on arc fitting which has default resolution 0.0125mm.
+    static double resolution_of_parts(double print_resolution) { return print_resolution <= 0.001 ? 0. : 0.0025; }
 };
 
 // All the following slicing functions shall produce consistent results with the same mesh, same transformation matrix and slicing parameters.
@@ -56,6 +62,9 @@ struct MeshSlicingParamsEx : public MeshSlicingParams
 // 
 // slice_mesh_slabs() thus projects an upward facing horizontal slice to the slicing plane,
 // while slice_mesh_slabs() projects a downward facing horizontal slice to the slicing plane above if it exists.
+
+// The vertices as slice_mesh() slices them: XY scaled, Z unscaled, all in float. A slice at z holds what is below a top face at z.
+std::vector<stl_vertex>         transform_mesh_vertices_for_slicing(const indexed_triangle_set &mesh, const Transform3d &trafo);
 
 std::vector<Polygons>           slice_mesh(
     const indexed_triangle_set       &mesh,

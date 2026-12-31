@@ -1,6 +1,8 @@
 #include "SpoolmanDialog.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include "I18N.hpp"
+#include "format.hpp"
 #include "GUI_App.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
@@ -132,7 +134,7 @@ void SpoolmanDialog::on_use_in_slot(int row)
             refresh_spools();
         }, item->GetId());
     }
-    PopupMenu(&menu);
+    popup_menu(this, &menu);
 }
 
 // UI-thread only: (spool_id, grams) pairs for the current plate's sliced usage.
@@ -201,7 +203,7 @@ void SpoolmanDialog::deduct_after_send_async()
             return;
         wxGetApp().CallAfter([summary]() {
             if (Plater* plater = wxGetApp().plater(); plater != nullptr)
-                plater->get_notification_manager()->push_notification("Spool Manager: deducted " + summary);
+                plater->get_notification_manager()->push_notification(GUI::format(_u8L("Spool Manager: deducted %1%"), summary));
         });
     }).detach();
 }
@@ -214,7 +216,7 @@ void SpoolmanDialog::deduct_last_slice()
         return;
     }
     refresh_spools();
-    update_status(wxString::FromUTF8("Deducted: " + summary));
+    update_status(format_wxstr(_L("Deducted: %1%"), summary));
 }
 
 } // namespace GUI

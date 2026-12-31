@@ -208,7 +208,158 @@ namespace Slic3r
             print_time = time_evaluator.get_estimated_time(filament_nozzle_map);
         }
 
-        return evaluate_score(flush, change_time + print_time, true);
+        const double weight = ctx.model_info.layer_weight;
+        return evaluate_score(flush * weight, change_time * weight + print_time, true);
+    }
+
+    // What full_evaluate() takes for a map, in steps of about a nanosecond (measured on layers of 5 to 13 filaments). Only
+    // counted, never timed, so a search limited by it ends at the same map on every computer.
+    class EvaluationWork
+    {
+    public:
+        explicit EvaluationWork(const std::vector<std::vector<unsigned int>>& layers)
+        {
+            m_layers = int64_t(layers.size());
+            for (const auto& layer : layers) {
+                m_filaments += int64_t(layer.size());
+                // The order of a set of filaments is solved once for each filament it can start from: a few times at most.
+                int& solved = m_sets[layer];
+                solved = std::min(solved + 1, 3);
+            }
+        }
+
+        int64_t of_map(const std::vector<int>& filament_nozzle_map, int k) const
+        {
+            int64_t work = this->bookkeeping(k);
+            std::vector<int> count(k);
+            for (const auto& [filaments, solved] : m_sets) {
+                std::fill(count.begin(), count.end(), 0);
+                for (unsigned int f : filaments)
+                    if (f < filament_nozzle_map.size() && filament_nozzle_map[f] >= 0 && filament_nozzle_map[f] < k)
+                        ++count[filament_nozzle_map[f]];
+                for (int m : count)
+                    work += solved * order_work(m);
+            }
+            return work;
+        }
+
+        // The mean over all maps on k nozzles.
+        int64_t of_any_map(int k) const
+        {
+            double work = 0.;
+            for (const auto& [filaments, solved] : m_sets) {
+                const int    c = int(filaments.size());
+                const double p = 1. / k;
+                for (int m = 2; m <= c; ++m) {
+                    double chance = 1.;
+                    for (int i = 0; i < c; ++i)
+                        chance *= i < m ? p * double(c - i) / double(i + 1) : 1. - p;
+                    work += double(solved) * k * chance * double(order_work(m));
+                }
+            }
+            return this->bookkeeping(k) + int64_t(work);
+        }
+
+        // A map worth looking at in a search for little purging: most filaments share a nozzle.
+        int64_t of_lopsided_map(int k) const
+        {
+            int64_t work = this->bookkeeping(k);
+            for (const auto& [filaments, solved] : m_sets)
+                work += solved * order_work(int(filaments.size() * 2 + 2) / 3);
+            return work;
+        }
+
+    private:
+        int64_t bookkeeping(int k) const { return 5000 + 250 * m_filaments + 60 * std::max(0, k - 2) * m_layers; }
+
+        // get_extruders_order(): 2^m * m^2 up to 20 filaments, greedy above.
+        static int64_t order_work(int m)
+        {
+            if (m < 2)
+                return 0;
+            return m <= 20 ? (int64_t(m) * m << m) * 8 / 5 : int64_t(m) * m * m;
+        }
+
+        int64_t                                  m_layers{ 0 };
+        int64_t                                  m_filaments{ 0 };
+        std::map<std::vector<unsigned int>, int> m_sets;
+    };
+
+    // `count` layers or a few more, in blocks spread evenly over the plate: a block keeps what follows what, and does not beat
+    // with a pattern that repeats every few layers. Every filament is in at least one of them.
+    static std::vector<size_t> sample_layers(const std::vector<std::vector<unsigned int>>& layers, size_t count)
+    {
+        constexpr size_t BLOCK = 8;
+        std::vector<size_t> sample;
+        if (count >= layers.size() || layers.size() <= BLOCK) {
+            sample.resize(layers.size());
+            std::iota(sample.begin(), sample.end(), size_t(0));
+            return sample;
+        }
+        const size_t blocks = std::max<size_t>(1, count / BLOCK);
+        std::set<size_t> picked;
+        for (size_t b = 0; b < blocks; ++b) {
+            const size_t start = blocks == 1 ? 0 : b * (layers.size() - BLOCK) / (blocks - 1);
+            for (size_t i = 0; i < BLOCK; ++i)
+                picked.insert(start + i);
+        }
+        std::set<unsigned int> seen;
+        for (size_t layer : picked)
+            seen.insert(layers[layer].begin(), layers[layer].end());
+        for (size_t layer = 0; layer < layers.size(); ++layer)
+            for (unsigned int f : layers[layer])
+                if (seen.insert(f).second)
+                    picked.insert(layer);
+        sample.assign(picked.begin(), picked.end());
+        return sample;
+    }
+
+    static std::vector<std::vector<unsigned int>> layers_at(const std::vector<std::vector<unsigned int>>& layers, const std::vector<size_t>& sample)
+    {
+        std::vector<std::vector<unsigned int>> out;
+        out.reserve(sample.size());
+        for (size_t layer : sample)
+            out.push_back(layers[layer]);
+        return out;
+    }
+
+    // How many nozzles are alike, for each kind.
+    static std::map<uint64_t, int> count_nozzle_types(const FilamentGroupContext& ctx)
+    {
+        std::map<uint64_t, int> nozzle_type_count;
+        for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
+            auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
+            int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
+            uint64_t hash = fnv_hash_nozzle(nozzle.volume_type, nozzle.group_id > 0, loaded_filament);
+            nozzle_type_count[hash]++;
+        }
+        return nozzle_type_count;
+    }
+
+    // The maps of n filaments an enumeration evaluates: those that differ by more than which of the like nozzles is which.
+    static double count_unlike_maps(int n, const FilamentGroupContext& ctx)
+    {
+        // Pascal's triangle and the Stirling numbers of the second kind (ways to split i filaments over exactly j nozzles).
+        std::vector<std::vector<double>> choose(n + 1, std::vector<double>(n + 1, 0.)), split = choose;
+        for (int i = 0; i <= n; ++i) {
+            choose[i][0] = 1.;
+            split[i][0]  = i == 0 ? 1. : 0.;
+            for (int j = 1; j <= i; ++j) {
+                choose[i][j] = choose[i - 1][j - 1] + choose[i - 1][j];
+                split[i][j]  = split[i - 1][j - 1] + j * split[i - 1][j];
+            }
+        }
+        std::vector<double> maps(n + 1, 0.);
+        maps[0] = 1.;
+        for (const auto& [type, nozzles] : count_nozzle_types(ctx)) {
+            std::vector<double> with(n + 1, 0.);
+            for (int i = 0; i <= n; ++i)
+                for (int here = 0; here <= i; ++here)
+                    for (int used = 0; used <= std::min(here, nozzles); ++used)
+                        with[i] += choose[i][here] * split[here][used] * maps[i - here];
+            maps = std::move(with);
+        }
+        return maps[n];
     }
 
     static long long estimate_dedup_enum_count(int k, int n, const FilamentGroupContext& ctx)
@@ -224,15 +375,7 @@ namespace Slic3r
         if (k <= 1) return total;
 
         int dedup_factor = 1;
-        std::map<uint64_t, int> nozzle_type_count;
-        for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
-            auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
-            int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-            uint64_t hash = fnv_hash_nozzle(nozzle.volume_type, nozzle.group_id > 0, loaded_filament);
-            nozzle_type_count[hash]++;
-        }
-
-        for (auto& [hash, count] : nozzle_type_count) {
+        for (auto& [hash, count] : count_nozzle_types(ctx)) {
             int factorial = 1;
             for (int i = 2; i <= count; ++i) factorial *= i;
             dedup_factor *= factorial;
@@ -323,6 +466,10 @@ namespace Slic3r
         int best_prefer_level = 0;
         int best_flush = 0;
 
+        std::optional<EvaluationWork> evaluation_work;
+        if (m_clustering_budget.max_work > 0)
+            evaluation_work.emplace(ctx.model_info.layer_filaments);
+
         const long long total = (long long)std::pow(k, n);
         for (long long mask = 0; mask < total; mask++) {
             long long num = mask;
@@ -394,6 +541,8 @@ namespace Slic3r
 
             int flush_vol = 0;
             double score = full_evaluate(used_filaments, full_map, ctx, get_custom_seq, &flush_vol);
+            if (evaluation_work)
+                m_search_work += evaluation_work->of_map(full_map, k);
 
             int master_ex_id = ctx.machine_info.master_extruder_id;
             if (master_ex_id < k && groups_count[master_ex_id] < (int)(used_filaments.size() + 1) / 2)
@@ -436,6 +585,7 @@ namespace Slic3r
         PAM.set_cluster_group_size(cluster_size_limit);
 
         PAM.do_clustering(ctx, m_clustering_budget);
+        m_search_work += PAM.get_work();
 
         m_memoryed_heap = PAM.get_memoryed_groups();
 
@@ -880,9 +1030,28 @@ namespace Slic3r
             return full_map;
         };
 
+        // Under a limit on the work, a map is evaluated once however many swaps lead to it. The clocked search does not, as more
+        // restarts would then fit in its time and could end at another map.
+        const bool                              limited = budget.max_work > 0;
+        const EvaluationWork                    evaluation_work(limited ? context.model_info.layer_filaments : std::vector<std::vector<unsigned int>>());
+        const int64_t                           assign_work = int64_t(600) * m_k * m_elem_count;
+        std::map<std::vector<int>, double>      evaluated;
+        m_work = 0;
+        // Half of the work is for the restarts, what they leave for the moves at the end.
+        int64_t work_limit = budget.max_work / 2;
+        auto out_of_work = [&]() { return limited && m_work >= work_limit; };
+
         auto evaluate_labels = [&](const std::vector<int>& labels) -> double {
             auto full_map = build_full_map(labels);
-            return full_evaluate(used_filaments, full_map, context);
+            if (!limited)
+                return full_evaluate(used_filaments, full_map, context);
+            m_work += assign_work;
+            auto known = evaluated.find(labels);
+            if (known == evaluated.end()) {
+                m_work += evaluation_work.of_map(full_map, m_k);
+                known = evaluated.emplace(labels, full_evaluate(used_filaments, full_map, context)).first;
+            }
+            return known->second;
         };
 
         std::vector<int> best_cluster_centers = std::vector<int>(m_k, 0);
@@ -894,7 +1063,7 @@ namespace Slic3r
         const int retry = std::max(1, budget.max_restarts);
         auto within_budget = [&]() { return budget.timeout_ms <= 0 || T.time_machine_end() < budget.timeout_ms; };
 
-        while (retry_count < retry && within_budget()) {
+        while (retry_count < retry && within_budget() && !out_of_work()) {
             std::vector<int> curr_cluster_centers = init_cluster_center(m_placeable_limits, m_unplaceable_limits, m_max_cluster_size, m_cluster_group_size, retry_count);
             std::vector<int> curr_cluster_labels = assign_cluster_label(curr_cluster_centers, m_placeable_limits, m_unplaceable_limits, m_max_cluster_size, m_cluster_group_size);
             double           curr_cluster_cost   = evaluate_labels(curr_cluster_labels);
@@ -903,7 +1072,7 @@ namespace Slic3r
             update_memoryed_groups(g, m_one_change_budget, memory_threshold, memoryed_groups);
 
             bool mediods_changed = true;
-            while (mediods_changed && within_budget()) {
+            while (mediods_changed && within_budget() && !out_of_work()) {
                 mediods_changed        = false;
                 double best_swap_cost  = curr_cluster_cost;
                 int best_swap_cluster  = -1;
@@ -911,7 +1080,7 @@ namespace Slic3r
 
                 for (size_t cluster_id = 0; cluster_id < m_k; ++cluster_id) {
                     if (curr_cluster_centers[cluster_id] == -1) continue;
-                    for (int elem = 0; elem < m_elem_count; ++elem) {
+                    for (int elem = 0; elem < m_elem_count && !out_of_work(); ++elem) {
                         if (std::find(curr_cluster_centers.begin(), curr_cluster_centers.end(), elem) != curr_cluster_centers.end() ||
                             std::find(m_unplaceable_limits[cluster_id].begin(), m_unplaceable_limits[cluster_id].end(), elem) != m_unplaceable_limits[cluster_id].end())
                             continue;
@@ -946,11 +1115,79 @@ namespace Slic3r
             }
             retry_count += 1;
         }
+
+        // The clusters only follow their centers. Under a limit on the work the search is short, so the best map is improved
+        // by moving one filament at a time.
+        work_limit = budget.max_work;
+        const bool sizes_hold = have_enough_size(m_max_cluster_size, m_cluster_group_size, m_elem_count);
+        const auto allowed    = [&](const std::vector<int>& labels, int elem) {
+            if (auto it = m_unplaceable_limits.find(elem);
+                it != m_unplaceable_limits.end() && std::find(it->second.begin(), it->second.end(), labels[elem]) != it->second.end())
+                return false;
+            if (sizes_hold)
+                for (const auto& [nozzles, size] : m_cluster_group_size)
+                    if (nozzles.count(labels[elem]) && std::count_if(labels.begin(), labels.end(), [&n = nozzles](int l) { return n.count(l) != 0; }) > size)
+                        return false;
+            return true;
+        };
+        for (bool moved = limited; moved;) {
+            moved = false;
+            for (int elem = 0; elem < m_elem_count; ++elem)
+                for (int nozzle = 0; nozzle < m_k && !out_of_work(); ++nozzle) {
+                    std::vector<int> labels = best_cluster_labels;
+                    labels[elem]            = nozzle;
+                    if (nozzle == best_cluster_labels[elem] || !allowed(labels, elem))
+                        continue;
+                    if (const double cost = evaluate_labels(labels); cost < best_cluster_cost) {
+                        best_cluster_labels = labels;
+                        best_cluster_cost   = cost;
+                        update_memoryed_groups(MemoryedGroup(labels, cost, 1), m_one_change_budget, memory_threshold, memoryed_groups);
+                        moved = true;
+                    }
+                }
+        }
         m_cluster_labels = best_cluster_labels;
+    }
+
+    FilamentGroup::SearchPlan FilamentGroup::plan_limited_search(int k, const std::vector<unsigned int>& used_filaments, bool by_enum) const
+    {
+        // Fewer layers than this say little about the plate.
+        constexpr size_t MIN_LAYERS = 24;
+        // One map of an enumeration, before it is known to be like an earlier one.
+        constexpr double MAP_WORK = 800.;
+
+        const auto&  layers   = ctx.model_info.layer_filaments;
+        const int    n        = int(used_filaments.size());
+        const double max_work = double(m_clustering_budget.max_work);
+        SearchPlan   plan;
+
+        // The most layers whose search fits.
+        const auto fit = [&](const std::function<double(const EvaluationWork&)>& search_work) {
+            for (size_t count = layers.size();; count = std::max(MIN_LAYERS, count * 4 / 5)) {
+                plan.layers = sample_layers(layers, count);
+                if (search_work(EvaluationWork(layers_at(layers, plan.layers))) <= max_work)
+                    return true;
+                if (count <= MIN_LAYERS)
+                    return false;
+            }
+        };
+
+        if (by_enum) {
+            const double maps = count_unlike_maps(n, ctx), all_maps = std::pow(double(k), n);
+            if (all_maps * MAP_WORK < max_work &&
+                fit([&](const EvaluationWork& work) { return all_maps * MAP_WORK + maps * double(work.of_any_map(k)); }))
+                return plan;
+        }
+        plan.by_enum = false;
+        // Room for a few restarts of a few rounds of swaps each. The search itself stops when the work is done.
+        const double maps = 9. * k * std::max(1, n - k);
+        fit([&](const EvaluationWork& work) { return maps * double(work.of_lopsided_map(k)); });
+        return plan;
     }
 
     std::vector<int> FilamentGroup::calc_min_flush_group(int* cost)
     {
+        m_search_work = 0;
         auto used_filaments = collect_sorted_used_filaments(ctx.model_info.layer_filaments);
         int n = (int)used_filaments.size();
         int k = (int)ctx.nozzle_info.nozzle_list.size();
@@ -963,7 +1200,28 @@ namespace Slic3r
         std::vector<int> result;
 
         long long estimated = estimate_dedup_enum_count(k, n, ctx);
-        if (estimated < ENUM_THRESHOLD)
+        bool      by_enum   = estimated < ENUM_THRESHOLD;
+        if (m_clustering_budget.max_work > 0) {
+            const SearchPlan plan = this->plan_limited_search(k, used_filaments, by_enum);
+            by_enum = plan.by_enum;
+            if (const size_t layers = ctx.model_info.layer_filaments.size(); plan.layers.size() < layers) {
+                FilamentGroup sampled(*this);
+                sampled.ctx.model_info.layer_filaments = layers_at(ctx.model_info.layer_filaments, plan.layers);
+                sampled.ctx.model_info.layer_weight    = double(layers) / double(plan.layers.size());
+                if (get_custom_seq)
+                    sampled.get_custom_seq = [seq = *get_custom_seq, at = plan.layers](int layer, std::vector<int>& out) {
+                        return layer >= 0 && size_t(layer) < at.size() && seq(int(at[layer]), out);
+                    };
+                result = by_enum ? sampled.calc_group_by_enum(k, used_filaments, unplaceable_limits) :
+                                   sampled.calc_group_by_kmedoids(k, used_filaments, unplaceable_limits);
+                m_search_work = sampled.m_search_work;
+                change_memoryed_heaps_to_arrays(sampled.m_memoryed_heap, ctx.group_info.total_filament_num, used_filaments, m_memoryed_groups);
+                if (cost)
+                    full_evaluate(used_filaments, result, ctx, get_custom_seq, cost);
+                return result;
+            }
+        }
+        if (by_enum)
             result = calc_group_by_enum(k, used_filaments, unplaceable_limits, cost);
         else
             result = calc_group_by_kmedoids(k, used_filaments, unplaceable_limits, cost);
@@ -1414,7 +1672,7 @@ namespace Slic3r
     }
 
 
-    std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx)
+    std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx, const ClusteringBudget& budget)
     {
         FilamentGroup fg1(ctx);
         auto filament_extruder_map = fg1.calc_filament_group_for_match();
@@ -1425,6 +1683,7 @@ namespace Slic3r
             new_ctx.model_info.unprintable_filaments[1 - filament_extruder_map[used_filaments[idx]]].insert(used_filaments[idx]);
         new_ctx.machine_info.max_group_size.assign(new_ctx.machine_info.max_group_size.size(), std::numeric_limits<int>::max());
         FilamentGroup fg(new_ctx);
+        fg.set_clustering_budget(budget);
         return fg.calc_filament_group_for_flush();
     }
 

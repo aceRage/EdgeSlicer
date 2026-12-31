@@ -345,7 +345,7 @@ void CreateVolumeJob::finalize(bool canceled, std::exception_ptr &eptr) {
     if (!::finalize(canceled, eptr, *m_input.base))
         return;
     if (m_result.its.empty()) 
-        return create_message("Can't create empty volume.");
+        return create_message(_u8L("Can't create empty volume."));
     create_volume(std::move(m_result), m_input.object_id, m_input.volume_type, m_input.trmat, *m_input.base, m_input.gizmo);
 }
 
@@ -403,7 +403,7 @@ void CreateObjectJob::finalize(bool canceled, std::exception_ptr &eptr)
 
     // only for sure
     if (m_result.empty()) 
-        return create_message("Can't create empty object.");
+        return create_message(_u8L("Can't create empty object."));
 
     GUI_App &app    = wxGetApp();
     Plater  *plater = app.plater();
@@ -463,7 +463,7 @@ void UpdateJob::process(Ctl &ctl)
     m_result = ::try_create_mesh(*m_input.base, was_canceled);
     if (was_canceled()) return;
     if (m_result.its.empty())
-        throw JobException("Created text volume is empty. Change text or font.");
+        throw JobException(_u8L("Created text volume is empty. Change text or font.").c_str());
 }
 
 void UpdateJob::finalize(bool canceled, std::exception_ptr &eptr)
@@ -645,7 +645,7 @@ void CreateVolumesJob::finalize(bool canceled, std::exception_ptr &eptr)
             return add_to_object(*objects[object_idx], object_idx);
 
     // Parent object was probably removed meanwhile
-    create_message("Bad object to create volume.");
+    create_message(_u8L("Bad object to create volume."));
 }
 
 void CreateVolumesJob::add_to_object(ModelObject &object, size_t object_idx)
@@ -1298,7 +1298,7 @@ TriangleMesh create_mesh(DataBase &input, const Fnc& was_canceled, Job::Ctl& ctl
             return {};
         // only info
         ctl.call_on_main_thread([]() {
-            create_message("It is used default volume for embossed text, try to change text or font to fix it.");
+            create_message(_u8L("It is used default volume for embossed text, try to change text or font to fix it."));
         });
     }
 
@@ -1359,7 +1359,7 @@ void update_volume(TriangleMesh &&mesh, const DataUpdate &data, const Transform3
 {
     // for sure that some object will be created
     if (mesh.its.empty())
-        return create_message("Empty mesh can't be created.");
+        return create_message(_u8L("Empty mesh can't be created."));
 
     Plater *plater = wxGetApp().plater();
     // Edge: no check that the Text / SVG tool is still open: a type change in the object list remakes
@@ -1417,10 +1417,10 @@ void create_volume(TriangleMesh                    &&mesh,
     // Parent object for text volume was propably removed.
     // Assumption: User know what he does, so text volume is no more needed.
     if (obj == nullptr) 
-        return create_message("Bad object to create volume.");
+        return create_message(_u8L("Bad object to create volume."));
 
     if (mesh.its.empty()) 
-        return create_message("Can't create empty volume.");
+        return create_message(_u8L("Can't create empty volume."));
 
     plater->take_snapshot(_u8L("Add Emboss text Volume"));
 

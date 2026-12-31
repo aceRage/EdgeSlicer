@@ -8,6 +8,7 @@
 #include "libslic3r/format.hpp"
 #include "GCodeProcessor.hpp"
 #include "ObjectBlockFans.hpp"
+#include "ObjectFilamentOverrides.hpp"
 #include "PreCoolingInjector.hpp"
 #include "LayerTimeSpread.hpp"
 #include "libslic3r/CostEstimate.hpp"
@@ -29,7 +30,10 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
+#include <cstdio>
 #include <cstring>
+#include <limits>
+#include <map>
 #include <string>
 #include <system_error>
 
@@ -1020,6 +1024,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_result.filament_vitrification_temperature.resize(extruders_count);
     m_result.filament_costs.resize(extruders_count);
     m_extruder_temps.resize(extruders_count);
+    set_filament_physical_extruders(&config.filament_map, &config.physical_extruder_map, &config.nozzle_diameter, extruders_count);
     m_extruder_temps_config.resize(extruders_count);
     m_extruder_temps_first_layer_config.resize(extruders_count);
     m_result.nozzle_hrc = static_cast<int>(config.nozzle_hrc.getInt());
@@ -1315,6 +1320,8 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     }
 
     m_extruder_temps.resize(m_result.extruders_count);
+    set_filament_physical_extruders(config.option<ConfigOptionInts>("filament_map"), config.option<ConfigOptionInts>("physical_extruder_map"),
+                                    config.option<ConfigOptionFloats>("nozzle_diameter"), m_result.extruders_count);
 
     const ConfigOptionFloat* machine_load_filament_time = config.option<ConfigOptionFloat>("machine_load_filament_time");
     if (machine_load_filament_time != nullptr)
@@ -1518,6 +1525,7 @@ void GCodeProcessor::reset()
     m_klipper_gcode_states.clear();
     m_wiping = false;
     m_flushing = false;
+    m_custom_gcode_span = false;
     m_virtual_flushing = false;
     m_wipe_tower = false;
     m_track_retracted_filament = false;
@@ -1552,6 +1560,8 @@ void GCodeProcessor::reset()
     for (size_t i = 0; i < MIN_EXTRUDERS_COUNT; ++i) {
         m_extruder_temps[i] = 0.0f;
     }
+    m_filament_physical_extruders.clear();
+    m_physical_extruders.clear();
     m_highest_bed_temp = 0;
 
     m_extruded_last_z = 0.0f;
@@ -2491,6 +2501,16 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
     }
 
+    // EDGE (object filament overrides PR 5): "; OBJ_TEMPERATURE_WAIT <s>" before the M109 of a print-by-object wait for an
+    // object's nozzle temperature (ObjectFilamentOverrides::TEMPERATURE_WAIT_TAG). A M109 books no time by itself, so the
+    // generator's estimate of the wait is booked here, in the estimate only (as a Bambu "SYNC T" wait).
+    if (boost::starts_with(comment, " OBJ_TEMPERATURE_WAIT ")) {
+        const int seconds = std::atoi(std::string(comment.substr(22)).c_str());
+        if (seconds > 0)
+            add_estimate_only_time(float(seconds));
+        return;
+    }
+
     // EDGE (consistent layer time PR 7): the summary after the layers.
     if (boost::starts_with(comment, " CONSISTENT_LAYER_TIME_SUMMARY ")) {
         parse_consistent_layer_time_summary(comment, m_result.consistent_layer_time_summary);
@@ -2549,6 +2569,16 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
     }
 
+    // EDGE: the span GCode writes around a filament change's custom G-code.
+    if (boost::starts_with(comment, " custom gcode start")) {
+        m_custom_gcode_span = true;
+        return;
+    }
+    if (boost::starts_with(comment, " custom gcode end")) {
+        m_custom_gcode_span = false;
+        return;
+    }
+
     //BBS: flush start tag
     if (boost::starts_with(comment, GCodeProcessor::Flush_Start_Tag)) {
         m_flushing = true;
@@ -2575,6 +2605,17 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     // ";VG1 E4 F.." after the T line) its time only.
     if (s_EstimateVirtualFlush && boost::starts_with(comment, "VG1 ")) {
         process_virtual_flush_move(comment);
+        return;
+    }
+    // ";VM109 S230" / ";VM104 S230" (Bambu change_filament_gcode, after its T line): the temperature the firmware gives the
+    // new filament's nozzle by itself. No other line of the filament change says it. Read as Bambu Studio does.
+    if (s_IsBBLPrinter && (boost::starts_with(comment, "VM109 ") || boost::starts_with(comment, "VM104 "))) {
+        if (const size_t pos = comment.find(" S"); pos != std::string_view::npos) {
+            const std::string_view value = comment.substr(pos + 2);
+            float                  temperature;
+            if (parse_number(value.substr(0, value.find_first_of(" \t;\r\n")), temperature))
+                set_bambu_current_nozzle_temperature(temperature);
+        }
         return;
     }
     
@@ -4153,11 +4194,14 @@ void GCodeProcessor::process_M104(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
 {
+    if (s_IsBBLPrinter) {
+        set_bambu_nozzle_temperature(line, temperature);
+        return;
+    }
     const int filament_id = static_cast<int>(m_extruder_id);
     float     tool;
-    // Bambu firmware numbers its physical extruders, so T is not read there.
     // Edge has no is_imex; IDEX printers here number T as tools, which match filaments.
-    if (s_IsBBLPrinter || !line.has_value('T', tool) ||
+    if (!line.has_value('T', tool) ||
         static_cast<int>(tool) == (m_selected_tool >= 0 ? m_selected_tool : filament_id)) {
         m_extruder_temps[filament_id] = temperature;
         return;
@@ -4169,6 +4213,71 @@ void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, 
     const size_t other_filament = filament_of_output_tool(static_cast<unsigned int>(tool));
     if (other_filament < m_extruder_temps.size())
         m_extruder_temps[other_filament] = temperature;
+}
+
+void GCodeProcessor::set_bambu_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
+{
+    float value;
+    // "M104 I<filament>" (H3C / P3C): the rack hotend that holds this filament.
+    if (line.has_value('I', value)) {
+        const int filament = static_cast<int>(std::lround(value));
+        if (filament >= 0 && static_cast<size_t>(filament) < m_extruder_temps.size())
+            m_extruder_temps[filament] = temperature;
+        return;
+    }
+    // "M104 T<physical extruder>" (H2D, H2C, X2D). The pre-heat and pre-cool lines for the idle nozzle must not count for the
+    // filament that is printing.
+    if (line.has_value('T', value)) {
+        const int extruder = static_cast<int>(std::lround(value));
+        if (m_physical_extruders.count(extruder) > 0) {
+            set_bambu_extruder_temperature(extruder, temperature);
+            return;
+        }
+    }
+    // No T, one extruder, or a config that does not say which extruder this is: the nozzle that is printing.
+    set_bambu_current_nozzle_temperature(temperature);
+}
+
+void GCodeProcessor::set_bambu_current_nozzle_temperature(float temperature)
+{
+    const size_t current = m_extruder_id;
+    m_extruder_temps[current] = temperature;
+    if (current < m_filament_physical_extruders.size())
+        set_bambu_extruder_temperature(m_filament_physical_extruders[current], temperature);
+}
+
+void GCodeProcessor::set_bambu_extruder_temperature(int extruder, float temperature)
+{
+    // The temperature is the nozzle's: every filament that prints with this extruder has it.
+    for (size_t i = 0; i < m_filament_physical_extruders.size() && i < m_extruder_temps.size(); ++i)
+        if (m_filament_physical_extruders[i] == extruder)
+            m_extruder_temps[i] = temperature;
+}
+
+void GCodeProcessor::set_filament_physical_extruders(const ConfigOptionInts* filament_map, const ConfigOptionInts* physical_extruder_map,
+                                                     const ConfigOptionFloats* nozzle_diameter, size_t filaments)
+{
+    m_filament_physical_extruders.clear();
+    m_physical_extruders.clear();
+    if (filament_map == nullptr || physical_extruder_map == nullptr || nozzle_diameter == nullptr)
+        return;
+    // An opened file without the keys has their defaults here (one entry each), which do not cover two extruders.
+    const std::vector<int> &physical  = physical_extruder_map->values;
+    const size_t            extruders = nozzle_diameter->values.size();
+    if (extruders < 2 || physical.size() != extruders)
+        return;
+    std::set<int> numbers(physical.begin(), physical.end());
+    if (numbers.size() != extruders)
+        return;
+    std::vector<int> filament_extruders;
+    for (size_t i = 0; i < filaments; ++i) {
+        const int extruder = i < filament_map->values.size() ? filament_map->values[i] : 0;
+        if (extruder < 1 || static_cast<size_t>(extruder) > extruders)
+            return;
+        filament_extruders.push_back(physical[extruder - 1]);
+    }
+    m_physical_extruders          = std::move(numbers);
+    m_filament_physical_extruders = std::move(filament_extruders);
 }
 
 void GCodeProcessor::process_M106(const GCodeReader::GCodeLine& line)
@@ -4939,7 +5048,9 @@ void GCodeProcessor::run_post_process()
         return Slic3r::float_to_string_decimal_point(time, 2);
     };
 
-    auto format_line_M73_stop_float = [format_time_float](const std::string& mask, float time) {
+    auto format_line_M73_stop_float = [this, format_time_float](const std::string& mask, float time) {
+        if (this->m_disable_m73)
+            return std::string("");
         char line_M73[64];
         sprintf(line_M73, mask.c_str(), format_time_float(time).c_str());
         return std::string(line_M73);
@@ -5108,10 +5219,14 @@ void GCodeProcessor::run_post_process()
             }
         }
 
+        float current_time() const { return m_times[Normal]; }
+
         // Insert the gcode lines required by the command cmd by backtracing into the cache
+        // not_before: no line goes in before this time.
         void insert_lines(const Backtrace& backtrace, const std::string& cmd,
             std::function<std::string(unsigned int, const std::vector<float>&)> line_inserter,
-            std::function<std::string(const std::string&)> line_replacer) {
+            std::function<std::string(const std::string&)> line_replacer,
+            float not_before = std::numeric_limits<float>::lowest()) {
             // Orca: find start pos by seaching G28/G29/PRINT_START/START_PRINT commands
             auto is_start_pos = [](const std::string& curr_cmd) {
                 return ascii_iequals(curr_cmd, "G28")
@@ -5125,7 +5240,7 @@ void GCodeProcessor::run_post_process()
             float last_time_insertion = 0.0f; // used to avoid inserting two lines at the same time
             for (int i = 0; i < backtrace.steps; ++i) {
                 const float backtrace_time_i = (i + 1) * time_step;
-                const float time_threshold_i = m_times[Normal] - backtrace_time_i;
+                const float time_threshold_i = std::max(m_times[Normal] - backtrace_time_i, not_before);
                 auto rev_it = m_lines.rbegin() + rev_it_dist;
                 auto start_rev_it = rev_it;
 
@@ -5496,8 +5611,24 @@ void GCodeProcessor::run_post_process()
     // change (start G-code), 1 = the first layer; both take the first-layer temperature.
     unsigned int current_layer_id = 0;
 
+    // EDGE: print by object with nozzle temperatures of the objects' own (ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG): what
+    // each filament prints at from here on, { other layers, first layer }. Empty on every other plate.
+    using ObjectTemperatures = std::map<size_t, std::pair<int, int>>;
+    ObjectTemperatures object_temperatures;
+    // The same for the layer printed now: an object's tags and first filament change come before its first layer.
+    ObjectTemperatures printed_temperatures;
+    // When each tool was put down, and what it had printed at.
+    struct PutDown
+    {
+        float               time;
+        std::pair<int, int> temperatures;
+    };
+    std::map<int, PutDown> put_down;
+    int                    current_tool = -1;
+
     // add lines M104 to exported gcode
-    auto process_line_T = [this, &export_lines, &current_layer_id](const std::string& gcode_line, const size_t g1_lines_counter, const ExportLines::Backtrace& backtrace) {
+    auto process_line_T = [this, &export_lines, &current_layer_id, &object_temperatures, &printed_temperatures, &put_down,
+                           &current_tool](const std::string& gcode_line, const size_t g1_lines_counter, const ExportLines::Backtrace& backtrace) {
         const std::string cmd = GCodeReader::GCodeLine::extract_cmd(gcode_line);
 
         int tool_number = -1;
@@ -5522,18 +5653,36 @@ void GCodeProcessor::run_post_process()
                     if (m_print != nullptr)
                         m_print->active_step_add_warning(PrintStateBase::WarningLevel::CRITICAL, warning);
                 }
+                // A tool that last printed at another temperature is not heated before it was put down.
+                float not_before = std::numeric_limits<float>::lowest();
+                const auto wanted = object_temperatures.find(filament_of_output_tool(unsigned(tool_number)));
+                if (wanted != object_temperatures.end()) {
+                    if (tool_number == current_tool)
+                        not_before = export_lines.current_time();
+                    else if (const auto last = put_down.find(tool_number); last != put_down.end() && last->second.temperatures != wanted->second)
+                        not_before = last->second.time;
+                }
+                if (current_tool != tool_number) {
+                    if (current_tool >= 0)
+                        if (const auto printed = printed_temperatures.find(filament_of_output_tool(unsigned(current_tool)));
+                            printed != printed_temperatures.end())
+                            put_down[current_tool] = { export_lines.current_time(), printed->second };
+                    current_tool = tool_number;
+                }
                 export_lines.insert_lines(
                     backtrace, cmd,
                     // line inserter
-                    [tool_number, this, &current_layer_id](unsigned int id, const std::vector<float>& time_diffs) {
+                    [tool_number, this, &current_layer_id, &object_temperatures](unsigned int id, const std::vector<float>& time_diffs) {
                         const size_t filament_number = filament_of_output_tool(unsigned(tool_number));
                         // Mixed first slab (review S3): a filament whose bed slab is extruded on this layer still
                         // prints its first layer.
                         auto phase = m_first_layer_phase_layers.find(unsigned(filament_number));
                         const bool first_layer_phase = current_layer_id <= 1 ||
                             (phase != m_first_layer_phase_layers.end() && phase->second.count(current_layer_id) != 0);
-                        const int temperature = int(! first_layer_phase ? m_extruder_temps_config[filament_number] :
-                                                                         m_extruder_temps_first_layer_config[filament_number]);
+                        int temperature = int(! first_layer_phase ? m_extruder_temps_config[filament_number] :
+                                                                   m_extruder_temps_first_layer_config[filament_number]);
+                        if (const auto own = object_temperatures.find(filament_number); own != object_temperatures.end())
+                            temperature = first_layer_phase ? own->second.second : own->second.first;
                         // Orca: M104.1 for XL printers, I can't find the documentation for this so I copied the C++ comments from
                         // Prusa-Firmware-Buddy here
                         /**
@@ -5575,7 +5724,8 @@ void GCodeProcessor::run_post_process()
                             }
                         }
                         return line;
-                    }
+                    },
+                    not_before
                 );
             }
         }
@@ -5672,8 +5822,18 @@ void GCodeProcessor::run_post_process()
                         while (!tag_line.empty() && (tag_line.back() == '\n' || tag_line.back() == '\r'))
                             tag_line.remove_suffix(1);
                         tag_line.remove_prefix(1);
-                        if (tag_line == reserved_tag(ETags::Layer_Change))
+                        if (tag_line == reserved_tag(ETags::Layer_Change)) {
                             ++current_layer_id;
+                            printed_temperatures = object_temperatures;
+                        }
+                        // "<tag><filament> S<other layers> I<first layer>"
+                        static const std::string temperature_tag(ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG);
+                        if (m_result.backtrace_enabled && gcode_line.compare(0, temperature_tag.size(), temperature_tag) == 0) {
+                            int filament = -1, other_layers = 0, first_layer = 0;
+                            if (std::sscanf(gcode_line.c_str() + temperature_tag.size(), "%d S%d I%d", &filament, &other_layers, &first_layer) == 3 &&
+                                filament >= 0 && other_layers > 0 && first_layer > 0)
+                                object_temperatures[size_t(filament)] = { other_layers, first_layer };
+                        }
                     }
                     // replace placeholder lines
                     bool processed = process_placeholders(gcode_line);
@@ -5930,7 +6090,7 @@ std::map<unsigned int, std::vector<std::string>> GCodeProcessor::plan_pre_coolin
     PreCooling::PreCoolingInjector injector(moves, *plan.group, plan.params, builder.skippable_blocks, builder.machine_start_gcode_end_id,
                                             builder.machine_end_gcode_start_id);
     injector.build_extruder_free_blocks(builder.filament_blocks, builder.extruder_blocks);
-    injector.process_pre_cooling_and_heating(out);
+    injector.process_pre_cooling_and_heating(out, builder.filament_temperatures);
     // The rack hotends of an H3C / P3C too: with a prime tower the pre-heat is the only line that sets their temperature.
     // Without one GCode::set_extruder() sets it after the change, but the hotend would start to heat only there.
     PreCooling::repeat_pre_heats_after_object_blocks(builder, out);
@@ -6011,6 +6171,7 @@ void GCodeProcessor::store_move_vertex(EMoveType type, bool internal_only)
         bind_consistent_layer_time_record(move.layer_id);
     move.internal_only  = internal_only;
     move.prepare_stage  = m_processing_start_custom_gcode;
+    move.custom_gcode   = m_custom_gcode_span || m_flushing;
     m_result.moves.push_back(move);
 
     if (type == EMoveType::Seam) {

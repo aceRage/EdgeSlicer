@@ -14,6 +14,7 @@
 #include "Widgets/ComboBox.hpp"
 #include "GUI_Utils.hpp"
 #include "FavoritePresets.hpp"
+#include "AgentRegions.hpp"
 
 class wxString;
 class wxTextCtrl;
@@ -199,7 +200,7 @@ private:
 // ***  PlaterPresetComboBox  ***
 // ---------------------------------
 
-class PlaterPresetComboBox : public PresetComboBox
+class PlaterPresetComboBox : public PresetComboBox, public HasAgentRegions
 {
 public:
     PlaterPresetComboBox(wxWindow *parent, Preset::Type preset_type);
@@ -224,6 +225,9 @@ public:
     void update() override;
     void msw_rescale() override;
     void OnSelect(wxCommandEvent& evt) override;
+    void SetLabel(const wxString& label) override;
+    // The shown preset name changed (another preset, or its "modified" mark).
+    std::function<void()> on_label_changed;
 
     // 设置按钮显示状态（用于打印机类型的combobox）
     void set_show_connection_button(bool show);
@@ -233,6 +237,8 @@ public:
     bool get_show_connection_button() const { return m_show_connection_button; }
     bool get_show_machine_connecting_button() const { return m_show_machine_connecting_button; }
     bool get_show_edit_button() const { return m_show_edit_button; }
+    // For the automation: the pencil drawn inside the printer's combo box.
+    std::vector<AgentRegion> agent_regions() const override;
     
     // 绑定按钮点击事件
     void bind_connection_button_handler(std::function<void()> handler);

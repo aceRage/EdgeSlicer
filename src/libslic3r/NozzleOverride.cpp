@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <set>
 #include <sstream>
 
 namespace Slic3r {
@@ -378,7 +379,7 @@ std::vector<std::vector<double>> reported_available_nozzle_sizes(const DualNozzl
 {
     std::vector<std::vector<double>> out(extruders);
     for (const DualNozzleSync::PrinterNozzle &nozzle : state.nozzles) {
-        if (nozzle.on_rack() && !nozzle.normal)
+        if ((nozzle.on_rack() && !nozzle.normal) || !nozzle.size_reported)
             continue;
         const int logical = state.logical_extruder_of(nozzle);
         if (logical < 0 || size_t(logical) >= extruders)
@@ -391,6 +392,23 @@ std::vector<std::vector<double>> reported_available_nozzle_sizes(const DualNozzl
         }
     }
     return out;
+}
+
+std::vector<size_t> extruders_of_used_filaments(const std::vector<int> &used_filaments, const std::vector<int> &filament_map, size_t extruders)
+{
+    std::set<size_t> out;
+    for (int filament : used_filaments) {
+        if (filament < 1 || extruders == 0)
+            continue;
+        const size_t f = size_t(filament - 1);
+        if (extruders == 1)
+            out.insert(0);
+        else if (f < filament_map.size() && filament_map[f] >= 1 && size_t(filament_map[f]) <= extruders)
+            out.insert(size_t(filament_map[f] - 1));
+        else if (f < extruders)
+            out.insert(f);
+    }
+    return { out.begin(), out.end() };
 }
 
 std::vector<NozzleSizeMismatch> rack_nozzle_size_mismatches(const std::vector<double> &sliced, const std::vector<std::vector<double>> &available,
@@ -409,6 +427,45 @@ std::vector<NozzleSizeMismatch> rack_nozzle_size_mismatches(const std::vector<do
         if (std::none_of(available[t].begin(), available[t].end(), [&](double d) { return same_nozzle_diameter(d, sliced[t]); }))
             out.push_back({ t, sliced[t], available[t].front() });
     }
+    return out;
+}
+
+SendNozzleCheck check_send_nozzles(const std::vector<double> &sliced, const std::vector<std::vector<double>> &available,
+                                   const std::vector<size_t> &used_extruders, bool rack_printer, const std::vector<std::string> &slot_problems)
+{
+    SendNozzleCheck out;
+    if (used_extruders.empty())
+        return out; // the comparisons below read "none" as "every extruder"
+    if (rack_printer) {
+        out.sizes = rack_nozzle_size_mismatches(sliced, available, used_extruders);
+        out.slots = slot_problems;
+    } else {
+        std::vector<double> mounted;
+        for (const std::vector<double> &sizes : available)
+            mounted.push_back(sizes.empty() ? 0. : sizes.front());
+        out.sizes = nozzle_size_mismatches(sliced, mounted, used_extruders);
+    }
+    if (!out.sizes.empty() || !out.slots.empty())
+        out.level = rack_printer && available.size() > 1 ? SendNozzleCheck::Level::Refuse : SendNozzleCheck::Level::Warn;
+    return out;
+}
+
+std::string send_nozzle_sentence(const SendNozzleCheck &check, const std::string &printer_name, bool two_extruders)
+{
+    std::string out;
+    auto        add = [&out](std::string text) {
+        while (!text.empty() && (text.back() == '.' || text.back() == ' '))
+            text.pop_back();
+        out += (out.empty() ? "" : "; ") + text;
+    };
+    for (const NozzleSizeMismatch &m : check.sizes)
+        add("this job was sliced for a " + format_nozzle_diameter_word(m.sliced) + " mm nozzle" +
+            (two_extruders ? std::string(m.tool == 0 ? " on the left extruder" : " on the right extruder") : std::string()) + ", and " + printer_name +
+            (check.level == SendNozzleCheck::Level::Refuse ? std::string(" has no nozzle of that size") :
+                                                             " has " + format_nozzle_diameter_word(m.reported) + " mm") +
+            (two_extruders ? " there" : ""));
+    for (const std::string &slot : check.slots)
+        add(slot);
     return out;
 }
 

@@ -225,6 +225,60 @@ TEST_CASE("Mixed sublayer: Ratio G-code keeps one layer change per layer", "[Mix
     CHECK_THAT(share_b, WithinAbs(0.3, 0.05));
 }
 
+// The passes of a layer leave one of the mix's filaments loaded, and the layer goes on with that one. The skirt was kept for
+// the filament the tool ordering put first, and left out when that was another: a draft shield with gaps in it.
+TEST_CASE("Mixed sublayer: the draft shield is on every layer beside a mix printed in thinner layers", "[MixedSublayer][Slice][SkirtBrim]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const bool                  sublayers = GENERATE(true, false);
+    CAPTURE(sublayers);
+    // Three filaments; the mix of the first two is filament 4.
+    DynamicPrintConfig config = mixed_sublayer_config(sublayers, false, { 0.4, 0.4, 0.4 });
+    config.set_num_extruders(3);
+    config.set_num_filaments(3);
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4, 0.4 };
+    config.option<ConfigOptionFloats>("min_layer_height")->values  = { 0.04, 0.04, 0.04 };
+    config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75, 1.75 };
+    const std::vector<std::string> colours{ "#FF0000", "#0000FF", "#00FF00" };
+    config.option<ConfigOptionStrings>("filament_colour")->values = colours;
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, colours);
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.set_deserialize_strict({ { "dithering_local_z_whole_objects", "1" }, { "draft_shield", "enabled" }, { "skirt_loops", "1" },
+                                    { "skirt_type", "combined" }, { "brim_type", "no_brim" } });
+
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = i == 0 ? "mix" : "plain";
+        object->add_volume(TriangleMesh(its_make_cube(10., 10., 3.)));
+        object->config.set("extruder", i == 0 ? 4 : 3);
+        object->add_instance()->set_offset(Vec3d(80. + 30. * i, 100., 0.));
+        object->ensure_on_bed();
+    }
+    Print print;
+    print.apply(model, config);
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+    size_t            passes = 0;
+    for (const LocalZInterval &interval : print.objects().front()->local_z_intervals())
+        passes += local_z_interval_has_passes(interval, print.objects().front()->local_z_sublayer_plan());
+    CHECK((passes > 0) == sublayers);
+
+    const std::string layer_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    std::vector<int>  shield; // per layer: how often it is laid
+    std::istringstream in(gcode);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.rfind(layer_tag, 0) == 0)
+            shield.push_back(0);
+        else if (line == ";TYPE:Skirt" && !shield.empty())
+            ++shield.back();
+    }
+    CHECK(shield == std::vector<int>(15, 1));
+}
+
 TEST_CASE("Mixed sublayer: off path plans as before", "[MixedSublayer][Slice]")
 {
     const MixsubAutoGenerateOff auto_generate_off;
@@ -909,6 +963,7 @@ const PrintObject *apply_rack_mixed_cube(Print &print, Model &model, const std::
     const std::vector<std::string> colours { "#FF0000", "#00FF00", "#0000FF", "#FFFF00" };
     config.option<ConfigOptionStrings>("filament_colour", true)->values                = colours;
     config.option<ConfigOptionFloats>("nozzle_diameter", true)->values                  = { 0.4 };
+    config.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable({ 4 }));
     config.option<ConfigOptionStrings>("extruder_rack_nozzle_diameter", true)->values = { "0.4,0.8,0.8,0.4" };
     config.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values          = slot_pins;
     config.set_deserialize_strict({
@@ -1817,4 +1872,103 @@ TEST_CASE("Mixed Z gradient: a ramp outside the split zone is planned with carri
     CHECK(two_pass > 10);
     REQUIRE(h > 0.);
     CHECK_THAT(a / h, WithinAbs(0.8, 0.03));
+}
+
+// ---- Rafts ------------------------------------------------------------------------------------------------
+
+TEST_CASE("Mixed filament: a raft prints with a loaded filament", "[MixedSublayer][Slice][Raft]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const int  raft_layers = GENERATE(2, 3, 5);
+    const bool plain_part  = GENERATE(false, true);
+    CAPTURE(raft_layers, plain_part);
+
+    DynamicPrintConfig config = mixed_sublayer_config(false, false);
+    config.set_deserialize_strict({ { "raft_layers", std::to_string(raft_layers) }, { "enable_support", "0" } });
+    Print print;
+    Model model;
+    auto  add_cube = [&model](double size, double x, int filament) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube";
+        object->add_volume(TriangleMesh(its_make_cube(size, size, 3.)))->config.set("extruder", filament);
+        object->add_instance()->set_offset(Vec3d(x, 0., 0.));
+        object->ensure_on_bed();
+    };
+    // The mixed row is filament 3. A plain part beside it is the smaller one, so the mixed one leads the first layer's order.
+    add_cube(20., 0., 3);
+    if (plain_part)
+        add_cube(8., 60., 1);
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.slicing_parameters().raft_layers() == size_t(raft_layers));
+    const double first_object_z = object.layers().front()->print_z;
+    auto         check          = [first_object_z](const ToolOrdering &ordering) {
+        std::set<unsigned int> raft;
+        size_t                 object_layers = 0;
+        for (const LayerTools &lt : ordering) {
+            INFO("layer at " << lt.print_z);
+            for (unsigned int extruder : lt.extruders)
+                CHECK(extruder < 2);
+            if (lt.print_z < first_object_z - EPSILON)
+                raft.insert(lt.extruders.begin(), lt.extruders.end());
+            else
+                ++object_layers;
+        }
+        CHECK(object_layers > 10);
+        // One filament for the whole raft, the one the mixed part starts with (A).
+        CHECK(raft == std::set<unsigned int>{ 0 });
+    };
+    SECTION("all objects at once") { check(ToolOrdering(print, (unsigned int) -1, false)); }
+    SECTION("one object")          { check(ToolOrdering(object, (unsigned int) -1, false)); }
+}
+
+TEST_CASE("Mixed sublayer: the passes over a raft stay inside their layer", "[MixedSublayer][Slice][Raft]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const bool ratio       = GENERATE(true, false);
+    const int  raft_layers = GENERATE(0, 2);
+    CAPTURE(ratio, raft_layers);
+
+    DynamicPrintConfig config = mixed_sublayer_config(ratio, ! ratio);
+    config.set_deserialize_strict({ { "raft_layers", std::to_string(raft_layers) }, { "enable_support", "0" }, { "z_hop", "0,0" } });
+    Print print;
+    Model model;
+    slice_painted_cube(print, model, config, false);
+    const std::string gcode = Test::gcode(print);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.slicing_parameters().raft_layers() == size_t(raft_layers));
+
+    double             z = 0., layer_z = 0., last_layer_z = 0.;
+    size_t             split_layers = 0, outside = 0;
+    std::set<int>      zs_of_layer;
+    std::ostringstream first_outside;
+    std::istringstream in(gcode);
+    std::string        line;
+    while (std::getline(in, line)) {
+        if (line.rfind(";Z:", 0) == 0) {
+            split_layers += zs_of_layer.size() > 1;
+            zs_of_layer.clear();
+            last_layer_z = layer_z;
+            layer_z      = std::atof(line.c_str() + 3);
+            continue;
+        }
+        if (line.rfind("G1 ", 0) != 0)
+            continue;
+        if (const size_t pos = line.find(" Z"); pos != std::string::npos)
+            z = std::atof(line.c_str() + pos + 2);
+        const size_t epos = line.find(" E");
+        if (layer_z == 0. || epos == std::string::npos || std::atof(line.c_str() + epos + 2) <= 0. ||
+            (line.find(" X") == std::string::npos && line.find(" Y") == std::string::npos))
+            continue;
+        zs_of_layer.insert(int(std::lround(z * 1000.)));
+        if (z > layer_z + 0.002 || z < last_layer_z + 0.002)
+            if (outside++ < 5)
+                first_outside << z << " in the layer up to " << layer_z << "; ";
+    }
+    INFO("extrusions outside their layer: " << first_outside.str());
+    CHECK(outside == 0);
+    CHECK(split_layers > 4);
 }

@@ -24,6 +24,8 @@ inline bool gizmo_allows_shift_rectangle_selection(typename GizmosManager::EType
     case GizmosManager::MmSegmentation:
     case GizmosManager::FuzzySkin:
     case GizmosManager::PaintSplit:
+    case GizmosManager::Inset:
+    case GizmosManager::NoTopLayers:
     case GizmosManager::Measure:
     case GizmosManager::Assembly:
         return false;

@@ -64,6 +64,7 @@ using namespace nlohmann;
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/GCode/PostProcessor.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PaintedInsetPermanent.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Platform.hpp"
@@ -754,6 +755,7 @@ struct NamedPresets
                 cfg.load_from_json(entry.path().string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
                 if (!reason.empty()) return false;
                 std::string inherits = key_values.count(BBL_JSON_KEY_INHERITS) ? key_values[BBL_JSON_KEY_INHERITS] : "";
+                const Preset* parent = nullptr;
                 if (inherits.empty()) {
                     // ConfigBase::load_from_json()'s 4-argument form passes load_inherits_to_config=true,
                     // so "inherits" lands in the CONFIG and never in key_values (Config.cpp:962). Without
@@ -764,7 +766,7 @@ struct NamedPresets
                         inherits = opt->serialize();
                 }
                 if (!inherits.empty()) {
-                    const Preset* parent = find_system(inherits, t);
+                    parent = find_system(inherits, t);
                     if (!parent) { BOOST_LOG_TRIVIAL(error) << "presets by name: parent '" << inherits << "' of user preset '" << name << "' not found"; return false; }
                     out = parent->config;
                     out.apply(cfg, true);
@@ -774,6 +776,15 @@ struct NamedPresets
                     out = cfg;
                 }
                 if (key_values.count(BBL_JSON_KEY_FILAMENT_ID)) filament_id = key_values[BBL_JSON_KEY_FILAMENT_ID];
+                if (t == Preset::TYPE_FILAMENT) {
+                    // The id 2.x saved may be the parent's setting_id (PresetCollection::resolve_filament_id).
+                    const auto*   printers = cfg.option<ConfigOptionStrings>("compatible_printers");
+                    PresetBundle* bundle   = parent != nullptr ? bundle_with(parent->name, t) :
+                                             printers != nullptr && !printers->values.empty() ?
+                                                                 bundle_with(printers->values.front(), Preset::TYPE_PRINTER) : nullptr;
+                    if (bundle != nullptr)
+                        filament_id = bundle->filaments.resolve_saved_filament_id(filament_id, parent, cfg);
+                }
                 return true;
             }
         }
@@ -2085,6 +2096,8 @@ int CLI::run(int argc, char **argv)
         // MCP port: main() already refused a start that may not serve (common::mcp_launch_refusal()).
         params.mcp      = common::mcp_requested();
         params.mcp_port = common::mcp_port();
+        params.mcp_instance = common::mcp_instance();
+        params.private_hub = common::private_hub_requested();
 
         std::vector<std::string>    gcode_files;
         std::vector<std::string>    non_gcode_files;
@@ -2248,7 +2261,7 @@ int CLI::run(int argc, char **argv)
     ConfigOptionBool* allow_rotations_option = m_config.option<ConfigOptionBool>("allow_rotations");
     if (allow_rotations_option)
         allow_rotations = allow_rotations_option->value;
-    // Only an explicit --align-to-y-axis overrides the printer-structure default.
+    // Only an explicit --align-to-y-axis overrides the default (arrangement::resolve_align_to_y).
     std::optional<bool> align_to_y_axis;
     if (m_given_option_keys.count("align_to_y_axis") > 0)
         align_to_y_axis = m_config.opt_bool("align_to_y_axis");
@@ -4032,7 +4045,11 @@ int CLI::run(int argc, char **argv)
     // the colours before it would pull dual-nozzle slices into that branch. Leaving the branch alone
     // keeps the 4x4 PrintConfig default; with another filament count prepare_flush_matrices reads
     // it as the G-code writer does, one 4x4 square whose first filaments x filaments entries every
-    // nozzle uses.
+    // nozzle uses. A matrix for fewer filaments than the project has is completed further down
+    // (complete_flush_volumes); the padded colours are not real ones, so it does not compute from them.
+    size_t known_filament_colors = 0;
+    if (const ConfigOptionStrings *filament_colors_option = m_print_config.option<ConfigOptionStrings>("filament_colour"))
+        known_filament_colors = filament_colors_option->values.size();
     if (filament_count > 0) {
         ConfigOptionStrings *filament_colors_option = m_print_config.option<ConfigOptionStrings>("filament_colour", true);
         std::vector<std::string> &filament_colors = filament_colors_option->values;
@@ -4098,6 +4115,22 @@ int CLI::run(int argc, char **argv)
                 else
                     item_iter++;
             }
+        }
+    }
+
+    // A project saved with 2.x can hold a Bambu preset's setting_id ("GFSA00", "GFL52_10") where the filament's own id
+    // belongs (PresetCollection::resolve_filament_id). The app takes the id from the preset; here the project's is used.
+    // Bambu's bundle is loaded only for an id that looks like one.
+    if (auto *ids = is_bbl_3mf ? m_print_config.option<ConfigOptionStrings>("filament_ids") : nullptr) {
+        const auto old_id = [](const std::string &id) {
+            return boost::starts_with(id, "GF") &&
+                   ((id.size() > 3 && id[2] == 'S' && id[3] >= 'A' && id[3] <= 'Z') || id.find('_') != std::string::npos);
+        };
+        if (std::any_of(ids->values.begin(), ids->values.end(), old_id)) {
+            named_presets().build_index();
+            if (const PresetBundle *bundle = named_presets().vendor_bundle("BBL"))
+                for (std::string &id : ids->values)
+                    id = bundle->bambu_filament_id(id);
         }
     }
 
@@ -4219,8 +4252,8 @@ int CLI::run(int argc, char **argv)
         // own (chosen in nozzle_slot_process_presets, else the plate's or the one picked for the slot's size), and each filament
         // on such an extruder prints with its slot's.
         const std::vector<NozzleToolEntry> slot_tools = nozzle_slot_tools(m_print_config);
-        std::vector<const DynamicPrintConfig *> filament_sources;
-        std::vector<DynamicPrintConfig>         slot_store(slot_tools.size());
+        std::vector<NozzleToolSource>   rack_sources;
+        std::vector<DynamicPrintConfig> slot_store(slot_tools.size());
         if (!slot_tools.empty()) {
             const std::map<std::string, std::string> slot_names = nozzle_slot_process_names(m_print_config);
             std::vector<const DynamicPrintConfig *>  slot_sources(slot_tools.size(), nullptr);
@@ -4236,21 +4269,10 @@ int CLI::run(int argc, char **argv)
                     slot_sources[i] = &slot_store[i];
             }
             m_print_config.set_key_value("nozzle_slot_process_missing", new ConfigOptionStrings(slot_missing));
-            const auto  *filament_opt = dynamic_cast<const ConfigOptionVectorBase *>(m_print_config.option("filament_diameter"));
-            const size_t filaments    = filament_opt != nullptr ? filament_opt->size() : 0;
-            filament_sources.assign(filaments, nullptr);
-            for (size_t f = 0; f < filaments; ++f) {
-                const size_t      e  = nozzle_for_filament(m_print_config, unsigned(f + 1));
-                const std::string id = nozzle_filament_group_id(m_print_config, unsigned(f + 1)); // its rack size's tool
-                filament_sources[f] = e < nozzle_process_sources.size() ? nozzle_process_sources[e] : nullptr;
-                for (size_t i = 0; !id.empty() && i < slot_tools.size(); ++i)
-                    if (nozzle_tool_entry_id(slot_tools[i]) == id) {
-                        filament_sources[f] = slot_sources[i];
-                        break;
-                    }
-            }
+            for (size_t i = 0; i < slot_tools.size(); ++i)
+                rack_sources.push_back({ nozzle_tool_entry_id(slot_tools[i]), slot_sources[i] });
         }
-        if (fill_nozzle_process_slots(m_print_config, nozzle_process_sources, slot_tools.empty() ? nullptr : &filament_sources))
+        if (fill_nozzle_process_slots(m_print_config, nozzle_process_sources, nullptr, slot_tools.empty() ? nullptr : &rack_sources))
             BOOST_LOG_TRIVIAL(info) << "per-nozzle process: filled the extruder slots of the process keys";
     }
 
@@ -4292,6 +4314,15 @@ int CLI::run(int argc, char **argv)
         cli_mixed_num_physical = filament_count > 0 ? size_t(filament_count) : physical_colors.size();
         populate_cli_mixed_filament_manager(cli_mixed_filament_mgr, m_print_config, nullptr, physical_colors,
                                             cli_mixed_num_physical);
+
+        // The GUI makes the flushing volume table fit the filaments when it loads a project; here a table for fewer
+        // filaments is completed the same way, or the slice reads past its end at a filament change.
+        const FlushVolumesCompletion completion = complete_flush_volumes(
+            m_print_config, flush_volumes_by_colour(m_print_config, Slic3r::GUI::get_min_flush_volumes(m_print_config), known_filament_colors));
+        if (completion.completed())
+            boost::nowide::cout << "flushing volumes: the table covers " << completion.covered << " of " << completion.filaments
+                                << " filaments; completed " << completion.by_colour << " filament pairs by their colours and "
+                                << completion.by_default << " with the default volume" << std::endl;
 
         if (ConfigOptionFloats *flush_opt = m_print_config.option<ConfigOptionFloats>("flush_volumes_matrix")) {
             // One N x N matrix, or one per nozzle (Bambu Studio's 2 x N x N on an H2D / H2C): each block is
@@ -4416,7 +4447,7 @@ int CLI::run(int argc, char **argv)
             shrink_to_new_bed = 1;
         }
         else {
-            if ((current_exclude_area.size() > 0)&&(current_exclude_area != old_exclude_area)) {
+            if (bed_exclude_area_moves_project(m_print_config, old_exclude_area)) {
                 BOOST_LOG_TRIVIAL(info) << boost::format("old printable size {%1%, %2%, %3%}, new printable size {%4%, %5%, %6%}, exclude_area different, need to shrink")
                    %old_printable_width %old_printable_depth %old_printable_height %current_printable_width %current_printable_depth %current_printable_height;
                 shrink_to_new_bed = 2;
@@ -5184,7 +5215,7 @@ int CLI::run(int argc, char **argv)
                     model.delete_object(size_t(0));
                 }
             }
-        } else if (opt_key == "bake_fins") {
+        } else if (opt_key == "bake_fins" || opt_key == "apply_insets") {
             // Runs after orientation, below.
         } else if (opt_key == "repair") {
             // Models are repaired by default.
@@ -5283,6 +5314,39 @@ int CLI::run(int argc, char **argv)
         BOOST_LOG_TRIVIAL(info) << "bake_fins: " << baked << " object(s) baked";
         if (baked == 0)
             boost::nowide::cerr << "bake-fins: no object was baked (none has support fins, fin walls or brim fins on that fit)." << std::endl;
+    }
+
+    // --apply-insets: "Apply Inset" of the Inset tool for every painted object, with the command's settings. The rest of
+    // the command, an export or a slice, then has the pockets in the mesh.
+    if (m_config.opt_bool("apply_insets") && std::find(m_transforms.begin(), m_transforms.end(), "apply_insets") != m_transforms.end()) {
+        DynamicPrintConfig inset_config = m_print_config;
+        inset_config.apply(m_extra_config, true);
+        size_t applied = 0;
+        for (Model &model : m_models)
+            for (ModelObject *object : model.objects) {
+                if (!PaintedInset::can_make_permanent(*object))
+                    continue;
+                PaintedInset::Permanent result;
+                try {
+                    result = PaintedInset::make_permanent(*object, inset_config);
+                } catch (const std::exception &e) {
+                    result.error = e.what();
+                }
+                if (!result.ok()) {
+                    boost::nowide::cerr << "apply-insets: " << object->name << ": " << result.error << std::endl;
+                    record_exit_reson(outfile_dir, CLI_SLICING_ERROR, 0, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                    flush_and_exit(CLI_SLICING_ERROR);
+                }
+                for (const std::string &difference : result.differences)
+                    boost::nowide::cout << "apply-insets: " << object->name << ": " << difference << std::endl;
+                if (!result.warning.empty())
+                    boost::nowide::cerr << "apply-insets: " << object->name << ": " << result.warning << std::endl;
+                PaintedInset::apply_permanent(*object, result);
+                ++applied;
+                BOOST_LOG_TRIVIAL(info) << "apply_insets: " << object->name << ": " << result.made << " made";
+            }
+        if (applied == 0)
+            boost::nowide::cerr << "apply-insets: no object has a painted inset." << std::endl;
     }
 
     bool is_seq_print_for_curr_plate = false;
@@ -5494,11 +5558,8 @@ int CLI::run(int argc, char **argv)
                     arrange_cfg.bed_shrink_x = BED_SHRINK_SEQ_PRINT;
                     arrange_cfg.bed_shrink_y = BED_SHRINK_SEQ_PRINT;
                 }
-                if (align_to_y_axis.has_value()) {
-                    arrange_cfg.align_to_y_axis = *align_to_y_axis;
-                } else if (auto printer_structure_opt = m_print_config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                    arrange_cfg.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-                }
+                arrange_cfg.align_to_y_axis = arrangement::resolve_align_to_y(align_to_y_axis, arrangement::is_bed_slinger(m_print_config),
+                                                                              arrange_cfg.is_seq_print, allow_rotations);
                 // Arrange towards the printer's preferred spot, as the application's Arrange does
                 // (ArrangeJob.cpp init_arrange_params). Left unset, align_center kept the bed's middle,
                 // whatever best_object_pos says (the H2D family's 0.3x0.5, the A1 mini's 0.7x0.5).
@@ -5943,11 +6004,8 @@ int CLI::run(int argc, char **argv)
                     arrange_cfg.bed_shrink_x = BED_SHRINK_SEQ_PRINT;
                     arrange_cfg.bed_shrink_y = BED_SHRINK_SEQ_PRINT;
                 }
-                if (align_to_y_axis.has_value()) {
-                    arrange_cfg.align_to_y_axis = *align_to_y_axis;
-                } else if (auto printer_structure_opt = m_print_config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                    arrange_cfg.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-                }
+                arrange_cfg.align_to_y_axis = arrangement::resolve_align_to_y(align_to_y_axis, arrangement::is_bed_slinger(m_print_config),
+                                                                              arrange_cfg.is_seq_print, allow_rotations);
                 // Arrange towards the printer's preferred spot, as the application's Arrange does
                 // (ArrangeJob.cpp init_arrange_params). Left unset, align_center kept the bed's middle,
                 // whatever best_object_pos says (the H2D family's 0.3x0.5, the A1 mini's 0.7x0.5).
@@ -6310,9 +6368,12 @@ int CLI::run(int argc, char **argv)
             // or better save fff_print_config vs. sla_print_config
             //m_print_config.save(m_config.opt_string("save"));
             const std::string &settings_file = m_config.opt_string(opt_key);
+            // A settings file is made to be passed on, as a project is: no printer address, key or serial number.
+            DynamicPrintConfig exported_settings = m_print_config;
+            erase_printer_identity(exported_settings);
             if (settings_file == "-")
-                m_print_config.save_to_json(boost::nowide::cout, "project_settings", "project", Snapmaker_VERSION, /*replace_invalid_utf8=*/true);
-            else if (!m_print_config.save_to_json(settings_file, std::string("project_settings"), std::string("project"), std::string(Snapmaker_VERSION))) {
+                exported_settings.save_to_json(boost::nowide::cout, "project_settings", "project", Snapmaker_VERSION, /*replace_invalid_utf8=*/true);
+            else if (!exported_settings.save_to_json(settings_file, std::string("project_settings"), std::string("project"), std::string(Snapmaker_VERSION))) {
                 BOOST_LOG_TRIVIAL(error) << "Failed to export settings to " << settings_file;
                 record_exit_reson(outfile_dir, CLI_EXPORT_CACHE_WRITE_FAILED, 0, "Failed to export settings.", sliced_info);
                 flush_and_exit(CLI_EXPORT_CACHE_WRITE_FAILED);
@@ -6559,6 +6620,23 @@ int CLI::run(int argc, char **argv)
                     }
                 }
 
+                // An object off every plate is not printed. Say so: the file may be the only thing the user gets to see.
+                {
+                    std::vector<BuildVolume> plate_volumes;
+                    for (int index = 0; index < partplate_list.get_plate_count(); index++)
+                        plate_volumes.emplace_back(partplate_list.get_plate(index)->get_shape(), print_height);
+                    std::vector<std::string> left_out;
+                    for (const ModelInstance *instance : model.printable_instances_outside(plate_volumes))
+                        if (skip_maps.find(instance->loaded_id) == skip_maps.end())
+                            left_out.push_back(instance->get_object()->name);
+                    for (const std::string &name : left_out) {
+                        const std::string text = "\"" + name + "\" is outside the print volume of every plate and is not printed.";
+                        BOOST_LOG_TRIVIAL(warning) << text;
+                        boost::nowide::cerr << "Warning: " << text << std::endl;
+                        cli_record_warning(sliced_info, "object_outside_plates", nlohmann::json{{"object", name}, {"text", text}});
+                    }
+                }
+
                 while(!finished)
                 {
                     //BBS: slice every partplate one by one
@@ -6659,10 +6737,14 @@ int CLI::run(int argc, char **argv)
                                         continue;
                                     }
 
-                                    if (i->print_volume_state == ModelInstancePVS_Partly_Outside)
+                                    // One that is not printed anyway may lie anywhere.
+                                    if (i->print_volume_state == ModelInstancePVS_Partly_Outside && model_object->printable && i->printable)
                                     {
+                                        const std::string detail = "\"" + model_object->name + "\" is partly outside the print volume.";
                                         BOOST_LOG_TRIVIAL(error) << "plate "<< index+1<< ": Found Object " << model_object->name <<" partly inside, can not be sliced." << std::endl;
-                                        record_exit_reson(outfile_dir, CLI_OBJECTS_PARTLY_INSIDE, index+1, cli_errors[CLI_OBJECTS_PARTLY_INSIDE], sliced_info);
+                                        boost::nowide::cerr << "plate " << index+1 << ": " << detail << std::endl;
+                                        record_exit_reson(outfile_dir, CLI_OBJECTS_PARTLY_INSIDE, index+1, cli_errors[CLI_OBJECTS_PARTLY_INSIDE], sliced_info,
+                                                          { { "error_detail", detail } });
                                         flush_and_exit(CLI_OBJECTS_PARTLY_INSIDE);
                                     }
                                     else if (i->print_volume_state == ModelInstancePVS_Inside)
@@ -7068,6 +7150,9 @@ int CLI::run(int argc, char **argv)
                                         if (status.message_type == PrintStateBase::SlicingPreciseSeamWarning || status.message_type == PrintStateBase::SlicingRackMixedDiameter || status.message_type == PrintStateBase::SlicingHeadCollision ||
                                             status.message_type == PrintStateBase::SlicingCurvedTopsHeadCheck ||
                                             status.message_type == PrintStateBase::SlicingByObjectGantryReach ||
+                                            status.message_type == PrintStateBase::SlicingByObjectCustomGcodes ||
+                                            status.message_type == PrintStateBase::SlicingBrimCutToReach ||
+                                            status.message_type == PrintStateBase::SlicingSkirtCutToReach ||
                                             status.message_type == PrintStateBase::SlicingInfillVibration) {
                                             sliced_plate_info.warning_message = status.text;
                                             sliced_plate_info.warnings.push_back(status.text);
@@ -7201,7 +7286,9 @@ int CLI::run(int argc, char **argv)
                                 BOOST_LOG_TRIVIAL(error) << "found slicing or export error for partplate "<<index+1 << std::endl;
                                 boost::nowide::cerr << ex.what() << std::endl;
                                 //continue;
-                                record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                                // error_detail: which rule stopped the plate, as printed above.
+                                record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info,
+                                                  { { "error_detail", ex.what() } });
                                 flush_and_exit(CLI_SLICING_ERROR);
                             }
                         }

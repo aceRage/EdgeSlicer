@@ -56,6 +56,7 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
         e.SetId(GetId());
         ProcessEventLocally(e);
         e.Skip();
+        m_finish_once.focused();
         if (m_read_only) return;
         // enter input mode
         auto temp = text_ctrl->GetValue();
@@ -91,7 +92,11 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
          } else {
              Warning(false);
          }*/
-        SetFinish();
+        if (m_finish_once.focus_loss_reports()) SetFinish();
+    });
+    text_ctrl->Bind(wxEVT_TEXT, [this](wxCommandEvent &e) {
+        e.Skip();
+        m_finish_once.edited();
     });
     text_ctrl->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &e) {
         OnEdit();
@@ -108,6 +113,7 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
             Warning(false, WARNING_TOO_LOW);
         }
         SetFinish();
+        m_finish_once.enter_reported(); // the next line takes the focus from the field
         Slic3r::GUI::wxGetApp().GetMainTopWindow()->SetFocus();
     });
     text_ctrl->Bind(wxEVT_RIGHT_DOWN, [this](auto &e) {}); // disable context menu
@@ -234,9 +240,9 @@ void TempInput::Warning(bool warn, WarningType type)
 
         wxString warning_string;
         if (type == WarningType::WARNING_TOO_HIGH)
-             warning_string = _L("The maximum temperature cannot exceed" + wxString::Format("%d", max_temp));
+             warning_string = wxString::Format(_L("The maximum temperature cannot exceed %d"), max_temp);
         else if (type == WarningType::WARNING_TOO_LOW)
-             warning_string = _L("The minmum temperature should not be less than " + wxString::Format("%d", max_temp));
+             warning_string = wxString::Format(_L("The minimum temperature should not be less than %d"), min_temp);
 
         warning_text->SetLabel(warning_string);
         wdialog->Popup();

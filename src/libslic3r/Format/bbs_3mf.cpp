@@ -339,6 +339,10 @@ static constexpr const char* INSTANCESCOUNT_ATTR = "instances_count";
 static constexpr const char* CUSTOM_SUPPORTS_ATTR = "paint_supports";
 static constexpr const char* CUSTOM_FUZZY_SKIN_ATTR      = "paint_fuzzy_skin";
 static constexpr const char* CUSTOM_FUZZY_SKIN_ATTR_OLD  = "paint_fuzzy";
+// EdgeSlicer: painted inset (PaintedInset.hpp). Other slicers and older versions skip an attribute they do not know.
+static constexpr const char* CUSTOM_INSET_ATTR = "paint_inset";
+// EdgeSlicer: tops without a shell (NoTopLayers.hpp).
+static constexpr const char* CUSTOM_OPEN_TOP_ATTR = "paint_open_top";
 static constexpr const char* CUSTOM_SEAM_ATTR = "paint_seam";
 static constexpr const char* MMU_SEGMENTATION_ATTR = "paint_color";
 // Texture displacement. One paint mask per layer slot, mirroring paint_color; the layer stack itself is
@@ -806,6 +810,25 @@ bool bbs_is_valid_object_type(const std::string& type)
 }
 
 namespace Slic3r {
+// Some programs store every triangle with three corners of its own, as an STL file does. Nothing then tells the triangles
+// that they are neighbors. Join the corners at equal places, which keeps the number and the order of the triangles, thus their
+// paint and colors stay valid. A mesh without open edges is left alone: its corners at equal places are those of touching bodies.
+static void bbs_join_equal_corners(TriangleMesh& mesh, const RepairedMeshErrors& repaired_errors)
+{
+    if (mesh.stats().open_edges == 0)
+        return;
+    indexed_triangle_set its = mesh.its;
+    if (std::any_of(its.vertices.begin(), its.vertices.end(), [](const stl_vertex& v) { return !v.allFinite(); }) ||
+        its_merge_vertices(its) == 0)
+        return;
+    TriangleMesh joined(std::move(its), repaired_errors);
+    if (joined.stats().open_edges < mesh.stats().open_edges) {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": %1% vertices joined to %2%, open edges %3% before, %4% after")
+            % mesh.its.vertices.size() % joined.its.vertices.size() % mesh.stats().open_edges % joined.stats().open_edges;
+        mesh = std::move(joined);
+    }
+}
+
 // A missing attribute uses the documented default. A present but malformed numeric
 // attribute must reach validation as invalid, never quietly turn into that default.
 static TacJointParams bbs_read_tac_joint(const pt::ptree& tree)
@@ -1136,6 +1159,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             LazyFaceStrings custom_seam;
             LazyFaceStrings mmu_segmentation;
             LazyFaceStrings fuzzy_skin;
+            LazyFaceStrings inset;
+            LazyFaceStrings open_top;
             // One per texture displacement layer slot, each parallel to `triangles` like the masks above.
             LazyFaceStrings texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
             // BBS
@@ -1158,6 +1183,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 custom_seam.clear();
                 mmu_segmentation.clear();
                 fuzzy_skin.clear();
+                inset.clear();
+                open_top.clear();
                 for (LazyFaceStrings &slot : texture_displacement)
                     slot.clear();
             }
@@ -1499,6 +1526,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // EdgeSlicer surface filaments: the project config names no top_surface_filament (see
         // _extract_project_config_from_archive): its objects, parts and layer ranges keep the old look too.
         bool m_legacy_surface_filaments = false;
+        bool m_legacy_resin_rim = false; // the project has no resin_well_mode
         // backup & restore
         bool m_load_restore = false;
         // LoadStrategy::AutoDropKeepFloating (D8).
@@ -2552,52 +2580,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         lock.close();
 
-        if (!m_is_bbl_3mf) {
-            // if the 3mf was not produced by Snapmaker_Orca and there is more than one instance,
-            // split the object in as many objects as instances
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", found 3mf from other vendor, split as instance");
-            for (const IdToModelObjectMap::value_type& object : m_objects) {
-                if (object.second >= int(m_model->objects.size())) {
-                    add_error("3rd 3mf, invalid object, id: "+std::to_string(object.first.second));
-                    return false;
-                }
-                ModelObject* model_object = m_model->objects[object.second];
-                if (model_object->instances.size() > 1) {
-                    IdToCurrentObjectMap::const_iterator current_object = m_current_objects.find(object.first);
-                    if (current_object == m_current_objects.end()) {
-                        add_error("3rd 3mf, can not find object, id " + std::to_string(object.first.second));
-                        return false;
-                    }
-                    std::vector<Component> object_id_list;
-                    if (!_generate_current_object_list(object_id_list, object.first, m_current_objects))
-                        return false;
-
-                    ObjectMetadata::VolumeMetadataList volumes;
-                    ObjectMetadata::VolumeMetadataList* volumes_ptr = nullptr;
-
-                    for (int k = 0; k < object_id_list.size(); k++)
-                    {
-                        Id object_id = object_id_list[k].object_id;
-                        volumes.emplace_back(object_id.second);
-                    }
-
-                    // select as volumes
-                    volumes_ptr = &volumes;
-
-                    // for each instance after the 1st, create a new model object containing only that instance
-                    // and copy into it the geometry
-                    while (model_object->instances.size() > 1) {
-                        ModelObject* new_model_object = m_model->add_object(*model_object);
-                        new_model_object->clear_instances();
-                        new_model_object->add_instance(*model_object->instances.back());
-                        model_object->delete_last_instance();
-                        if (!_generate_volumes_new(*new_model_object, object_id_list, *volumes_ptr, config_substitutions))
-                            return false;
-                    }
-                }
-            }
-        }
-
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", process group colors, size %1%\n")%m_group_id_to_color.size();
         std::map<std::pair<int, int>, int> color_group_id_to_extruder_id_map;
         std::map<std::string, int> color_to_extruder_id_map;
@@ -2838,6 +2820,21 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                                    << (object.second + 1) << " is not self-consistent, dropped";
                 }
             }
+
+            // If the 3mf was not produced by us or Bambu Studio, every further instance becomes an object of its own.
+            // Only now, with the object complete: its settings, colors, parts, paint, layer ranges and cut data go along.
+            if (!m_is_bbl_3mf && model_object->instances.size() > 1) {
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", found 3mf from other vendor, split as instance");
+                const bool auto_drop_undecided = !auto_drop_unstored.empty() && auto_drop_unstored.back() == model_object;
+                while (model_object->instances.size() > 1) {
+                    ModelObject* new_model_object = m_model->add_object(*model_object);
+                    new_model_object->clear_instances();
+                    new_model_object->add_instance(*model_object->instances.back());
+                    model_object->delete_last_instance();
+                    if (auto_drop_undecided)
+                        auto_drop_unstored.push_back(new_model_object);
+                }
+            }
         }
 
         // If instances contain a single volume, the volume offset should be 0,0,0
@@ -2913,6 +2910,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     remap_model_config_filament_ids(range.second, remap.id_remap, total);
             }
         }
+
+        // Resin wells: the rim height was an object setting.
+        if (m_legacy_resin_rim)
+            for (ModelObject *mo : m_model->objects)
+                keep_legacy_resin_rim(mo->config);
 
         // EdgeSlicer surface filaments: an object, part, modifier or layer range of an old project that sets its
         // solid infill filament had its skins in that filament.
@@ -3981,6 +3983,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         for (const std::string &key : keys)
                             set.set_key_value(key, config.option(key)->clone());
                         record_cli_overrides_as_different(config, set, keys, {}, {});
+                    }
+                }
+                // Resin wells: a project from before the mode. Read from the file for the same reason.
+                if (! json_text.empty() && json_text.find("\"resin_well_mode\"") == std::string::npos) {
+                    m_legacy_resin_rim = true;
+                    if (json_text.find("\"resin_rim_layers\"") != std::string::npos && keep_legacy_resin_rim(config, true) &&
+                        config.opt_enum<ResinWellMode>("resin_well_mode") != ResinWellMode::Off) {
+                        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": project with a resin rim; Resin wells = Lower the highest tops";
+                        DynamicPrintConfig set;
+                        set.set_key_value("resin_well_mode", config.option("resin_well_mode")->clone());
+                        record_cli_overrides_as_different(config, set, { "resin_well_mode" }, {}, {});
                     }
                 }
             }
@@ -5272,6 +5285,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             m_curr_object->geometry.custom_seam.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SEAM_ATTR));
             m_curr_object->geometry.mmu_segmentation.push_back(bbs_get_attribute_value_string(attributes, num_attributes, MMU_SEGMENTATION_ATTR));
             m_curr_object->geometry.fuzzy_skin.push_back(bbs_get_attribute_value_string(attributes, num_attributes, {CUSTOM_FUZZY_SKIN_ATTR, CUSTOM_FUZZY_SKIN_ATTR_OLD}));
+            m_curr_object->geometry.inset.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_INSET_ATTR));
+            m_curr_object->geometry.open_top.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_OPEN_TOP_ATTR));
             for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot)
                 m_curr_object->geometry.texture_displacement[slot].push_back(
                     bbs_get_attribute_value_string(attributes, num_attributes, TEXTURE_DISPLACEMENT_ATTRS[slot]));
@@ -6563,6 +6578,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
 
                 TriangleMesh triangle_mesh(std::move(its), volume_data->mesh_stats);
+                // Files of ours are loaded as they were saved.
+                if (!m_is_bbl_3mf)
+                    bbs_join_equal_corners(triangle_mesh, volume_data->mesh_stats);
 
                 // BBS: no need to multiply the instance matrix into the volume
                 //if (!m_is_bbl_3mf) {
@@ -6621,6 +6639,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 volume->seam_facets.reserve(triangles_count);
                 volume->mmu_segmentation_facets.reserve(triangles_count);
                 volume->fuzzy_skin_facets.reserve(triangles_count);
+                if (!sub_object->geometry.inset.empty())
+                    volume->inset_facets.reserve(triangles_count);
+                if (!sub_object->geometry.open_top.empty())
+                    volume->open_top_facets.reserve(triangles_count);
                 for (size_t i=0; i<triangles_count; ++i) {
                     assert(i < sub_object->geometry.custom_supports.size());
                     assert(i < sub_object->geometry.custom_seam.size());
@@ -6634,6 +6656,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         volume->mmu_segmentation_facets.set_triangle_from_string(i, sub_object->geometry.mmu_segmentation[i]);
                     if (!sub_object->geometry.fuzzy_skin[i].empty())
                         volume->fuzzy_skin_facets.set_triangle_from_string(i, sub_object->geometry.fuzzy_skin[i]);
+                    if (i < sub_object->geometry.inset.size() && !sub_object->geometry.inset[i].empty())
+                        volume->inset_facets.set_triangle_from_string(i, sub_object->geometry.inset[i]);
+                    if (i < sub_object->geometry.open_top.size() && !sub_object->geometry.open_top[i].empty())
+                        volume->open_top_facets.set_triangle_from_string(i, sub_object->geometry.open_top[i]);
                 }
                 volume->supported_facets.shrink_to_fit();
                 volume->seam_facets.shrink_to_fit();
@@ -6641,6 +6667,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 volume->mmu_segmentation_facets.touch();
                 volume->fuzzy_skin_facets.shrink_to_fit();
                 volume->fuzzy_skin_facets.touch();
+                volume->inset_facets.shrink_to_fit();
+                volume->inset_facets.touch();
+                volume->open_top_facets.shrink_to_fit();
+                volume->open_top_facets.touch();
                 for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot) {
                     const LazyFaceStrings &mask = sub_object->geometry.texture_displacement[slot];
                     if (mask.empty())
@@ -6871,6 +6901,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     volume->seam_facets.set_triangle_from_string(i, geometry.custom_seam[index]);
                 if (! geometry.mmu_segmentation[index].empty())
                     volume->mmu_segmentation_facets.set_triangle_from_string(i, geometry.mmu_segmentation[index]);
+                if (index < geometry.inset.size() && ! geometry.inset[index].empty())
+                    volume->inset_facets.set_triangle_from_string(i, geometry.inset[index]);
+                if (index < geometry.open_top.size() && ! geometry.open_top[index].empty())
+                    volume->open_top_facets.set_triangle_from_string(i, geometry.open_top[index]);
             }
             volume->supported_facets.shrink_to_fit();
             volume->seam_facets.shrink_to_fit();
@@ -7226,6 +7260,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             current_object->geometry.custom_seam.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_SEAM_ATTR));
             current_object->geometry.mmu_segmentation.push_back(bbs_get_attribute_value_string(attributes, num_attributes, MMU_SEGMENTATION_ATTR));
             current_object->geometry.fuzzy_skin.push_back(bbs_get_attribute_value_string(attributes, num_attributes, {CUSTOM_FUZZY_SKIN_ATTR, CUSTOM_FUZZY_SKIN_ATTR_OLD}));
+            current_object->geometry.inset.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_INSET_ATTR));
+            current_object->geometry.open_top.push_back(bbs_get_attribute_value_string(attributes, num_attributes, CUSTOM_OPEN_TOP_ATTR));
             for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot)
                 current_object->geometry.texture_displacement[slot].push_back(
                     bbs_get_attribute_value_string(attributes, num_attributes, TEXTURE_DISPLACEMENT_ATTRS[slot]));
@@ -8230,7 +8266,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         if (!m_skip_static && m_save_gcode) {
             for (int i = 0; i < plate_data_list.size(); i++) {
                 PlateData *plate_data = plate_data_list[i];
-                if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid && boost::filesystem::exists(plate_data->gcode_file)) {
+                if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid) {
+                    // The G-code is a temporary file: a sliced file that lacks it must not pass for a good one.
+                    if (!boost::filesystem::exists(plate_data->gcode_file)) {
+                        add_error("The G-code file of plate " + std::to_string(plate_data->plate_index + 1) + " is missing: " + plate_data->gcode_file);
+                        return false;
+                    }
                     if (!bbl_calc_md5(plate_data->gcode_file, plate_data->gcode_file_md5)) {
                         BOOST_LOG_TRIVIAL(error)
                             << __FUNCTION__ << ":" << __LINE__
@@ -8887,7 +8928,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                 if ((shared_volume->supported_facets.equals(volume->supported_facets))
                                     && (shared_volume->seam_facets.equals(volume->seam_facets))
                                     && (shared_volume->mmu_segmentation_facets.equals(volume->mmu_segmentation_facets))
-                                    && (shared_volume->fuzzy_skin_facets.equals(volume->fuzzy_skin_facets)))
+                                    && (shared_volume->fuzzy_skin_facets.equals(volume->fuzzy_skin_facets))
+                                    && (shared_volume->inset_facets.equals(volume->inset_facets))
+                                    && (shared_volume->open_top_facets.equals(volume->open_top_facets)))
                                 {
                                     auto data = iter->second.first;
                                     const_cast<_BBS_3MF_Exporter *>(this)->m_volume_paths.insert({volume, {data->sub_path, data->volumes_objectID.find(iter->second.second)->second}});
@@ -9299,6 +9342,26 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     output_buffer += CUSTOM_FUZZY_SKIN_ATTR;
                     output_buffer += "=\"";
                     output_buffer += fuzzy_skin_painting_data_string;
+                    output_buffer += "\"";
+                }
+
+                // Not in "Export Bambu 3MF": Bambu Studio has no painted inset.
+                const std::string inset_painting_data_string = m_bambu_compat ? std::string() : volume->inset_facets.get_triangle_as_string(i);
+                if (!inset_painting_data_string.empty()) {
+                    output_buffer += " ";
+                    output_buffer += CUSTOM_INSET_ATTR;
+                    output_buffer += "=\"";
+                    output_buffer += inset_painting_data_string;
+                    output_buffer += "\"";
+                }
+
+                // Nor open tops.
+                const std::string open_top_painting_data_string = m_bambu_compat ? std::string() : volume->open_top_facets.get_triangle_as_string(i);
+                if (!open_top_painting_data_string.empty()) {
+                    output_buffer += " ";
+                    output_buffer += CUSTOM_OPEN_TOP_ATTR;
+                    output_buffer += "=\"";
+                    output_buffer += open_top_painting_data_string;
                     output_buffer += "\"";
                 }
 
@@ -11071,7 +11134,8 @@ bool _BBS_3MF_Exporter::_add_gcode_file_to_archive(mz_zip_archive& archive, cons
         }
 
         PlateData* plate_data = plate_data_list[i];
-        if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid && boost::filesystem::exists(plate_data->gcode_file)) {
+        // A file that is missing fails the export below.
+        if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid) {
             plate_data_list2.push_back(plate_data);
         }
     }
@@ -11535,12 +11599,11 @@ private:
 
     ~_BBS_Backup_Manager() {
 #ifdef _WIN32
-        // Runs among the DLL's static destructors, after ExitProcess has terminated the worker thread.
-        // If that thread died holding m_mutex, push_task() would wait forever. The thread is gone either way.
-        if (! m_mutex.try_lock()) {
-            m_thread.detach();
-            return;
-        }
+        // In a DLL this runs after ExitProcess has killed the worker, possibly while it held m_mutex.
+        // Test executables link libslic3r directly, so the worker can still be running here.
+        while (! m_mutex.try_lock())
+            if (m_thread.timed_join(boost::posix_time::milliseconds(1)))
+                return;
         m_mutex.unlock();
 #endif
         push_task({Exit});
@@ -11867,24 +11930,36 @@ bool store_bbs_3mf(StoreParams& store_params)
     if (store_params.path.empty() || store_params.model == nullptr)
         return false;
 
-    // Sliced-plate file without filament prices: write stripped copies, leave the caller's own alone.
+    // What must not go into this file - filament prices (a sliced-plate file with them off) and what names the user's
+    // printer (any file but this session's own) - is left out of copies; the caller's config and presets stay as they are.
     DynamicPrintConfig* const   caller_config  = store_params.config;
     const std::vector<Preset*>  caller_presets = store_params.project_presets;
     DynamicPrintConfig          stripped_config;
     std::vector<std::unique_ptr<Preset>> stripped_presets;
-    if (store_params.strip_filament_prices) {
-        if (caller_config != nullptr) {
-            stripped_config = *caller_config;
-            CostOverrides::strip_prices(stripped_config);
-            store_params.config = &stripped_config;
-        }
-        for (Preset*& preset : store_params.project_presets)
-            if (preset != nullptr && (preset->type == Preset::TYPE_FILAMENT || preset->type == Preset::TYPE_PRINTER)) {
-                stripped_presets.emplace_back(std::make_unique<Preset>(*preset));
-                CostOverrides::strip_prices(stripped_presets.back()->config);
-                preset = stripped_presets.back().get();
-            }
+    const bool strip_prices   = store_params.strip_filament_prices;
+    const bool strip_identity = !(store_params.strategy & SaveStrategy::KeepPrinterIdentity);
+    auto       has_identity   = [](const DynamicPrintConfig &config) {
+        const std::vector<std::string> &keys = printer_identity_keys();
+        return std::any_of(keys.begin(), keys.end(), [&config](const std::string &key) { return config.has(key); });
+    };
+    auto strip = [strip_prices, strip_identity](DynamicPrintConfig &config) {
+        if (strip_prices)
+            CostOverrides::strip_prices(config);
+        if (strip_identity)
+            erase_printer_identity(config);
+    };
+    if (caller_config != nullptr && (strip_prices || (strip_identity && has_identity(*caller_config)))) {
+        stripped_config = *caller_config;
+        strip(stripped_config);
+        store_params.config = &stripped_config;
     }
+    for (Preset*& preset : store_params.project_presets)
+        if (preset != nullptr && ((strip_prices && (preset->type == Preset::TYPE_FILAMENT || preset->type == Preset::TYPE_PRINTER)) ||
+                                  (strip_identity && has_identity(preset->config)))) {
+            stripped_presets.emplace_back(std::make_unique<Preset>(*preset));
+            strip(stripped_presets.back()->config);
+            preset = stripped_presets.back().get();
+        }
 
     _BBS_3MF_Exporter exporter;
     bool res = exporter.save_model_to_file(store_params);

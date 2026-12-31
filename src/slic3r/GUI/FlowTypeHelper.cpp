@@ -164,6 +164,13 @@ void set_nozzle_volume_types(const std::vector<std::string> &volume_types)
     notify_plater();
 }
 
+static bool plate_filament_map_is_manual()
+{
+    Plater    *plater = wxGetApp().plater();
+    PartPlate *plate  = plater != nullptr ? plater->get_partplate_list().get_curr_plate() : nullptr;
+    return plate != nullptr && !plate->get_manual_filament_map().empty();
+}
+
 // The filament -> extruder map the next slice starts from: the plate's manual grouping when it has
 // one, else the project's filament_map (1-based logical extruders).
 static std::vector<int> current_filament_map()
@@ -186,11 +193,35 @@ static std::vector<int> project_nozzle_volume_type_values()
     return {};
 }
 
-// D2: per-filament flow types on a dual-nozzle Bambu printer, from the filament map and the nozzles.
+// One extruder with a nozzle rack (H3C, P3C): a filament can print on a nozzle of another flow type than the extruder's.
+static bool one_extruder_has_rack()
+{
+    const auto *sizes = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionInts>("extruder_max_nozzle_count");
+    return printer_supports_high_flow() && nozzle_count() == 1 && sizes != nullptr && !sizes->values.empty() && sizes->values.front() > 1;
+}
+
+// D2: per-filament flow types on a dual-nozzle Bambu printer, from the filament map and the nozzles (a rack slot's own nozzle
+// when the filament is set to one). Also for one extruder with a rack.
 static std::vector<FilamentVolumeType> filament_map_volume_types()
 {
-    const size_t n = std::max<size_t>(wxGetApp().preset_bundle->filament_presets.size(), size_t(1));
-    return BambuFlowSupport::filament_volume_types_from_map(current_filament_map(), project_nozzle_volume_type_values(), n);
+    const size_t             n      = std::max<size_t>(wxGetApp().preset_bundle->filament_presets.size(), size_t(1));
+    const std::vector<int>   types  = project_nozzle_volume_type_values();
+    DynamicPrintConfig       config = wxGetApp().preset_bundle->full_config();
+    config.set_key_value("filament_map", new ConfigOptionInts(nozzle_count() == 1 ? std::vector<int>(n, 1) : current_filament_map()));
+    if (plate_filament_map_is_manual())
+        config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+    if (auto *opt = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type"))
+        opt->values = types;
+    return BambuFlowSupport::filament_volume_types_before_grouping(config, n);
+}
+
+void update_filament_volume_types_for_nozzles()
+{
+    if (wxGetApp().preset_bundle == nullptr || (!flow_follows_filament_map() && !one_extruder_has_rack()))
+        return;
+    const std::vector<FilamentVolumeType> types = filament_map_volume_types();
+    if (types != wxGetApp().preset_bundle->get_filament_volume_types())
+        wxGetApp().preset_bundle->set_filament_volume_types(types);
 }
 
 bool adopt_device_nozzle_volume_types(const std::vector<int> &volume_types)
@@ -206,11 +237,7 @@ bool adopt_device_nozzle_volume_types(const std::vector<int> &volume_types)
     }
     // The flow types the slice will use follow the adopted nozzles right away (no FilamentGroupDialog,
     // no notification: the caller is about to slice).
-    if (flow_follows_filament_map()) {
-        const std::vector<FilamentVolumeType> types = filament_map_volume_types();
-        if (types != wxGetApp().preset_bundle->get_filament_volume_types())
-            wxGetApp().preset_bundle->set_filament_volume_types(types);
-    }
+    update_filament_volume_types_for_nozzles();
     return changed;
 }
 
@@ -282,7 +309,7 @@ FilamentVolumeType synced_filament_volume_type(unsigned int filament_id)
 {
     if (wxGetApp().preset_bundle == nullptr)
         return fvtStandard;
-    if (flow_follows_filament_map()) {
+    if (flow_follows_filament_map() || one_extruder_has_rack()) {
         const std::vector<FilamentVolumeType> types = filament_map_volume_types();
         return filament_id < types.size() ? types[filament_id] : fvtStandard;
     }
@@ -297,7 +324,8 @@ void sync_filament_volume_types_for_slice()
 {
     // D2: dual-nozzle Bambu, each filament follows the nozzle of the extruder it is mapped to. The slice
     // itself re-derives the types from the grouping's final map (an auto-grouped plate can move a filament).
-    if (flow_follows_filament_map()) {
+    // One extruder with a rack: the same, from the rack's nozzles.
+    if (flow_follows_filament_map() || one_extruder_has_rack()) {
         const std::vector<FilamentVolumeType> types = filament_map_volume_types();
         if (types != wxGetApp().preset_bundle->get_filament_volume_types())
             apply_custom_mapping(types);
@@ -317,7 +345,7 @@ void sync_filament_volume_types_for_slice()
 bool confirm_grouping_before_slice(wxWindow* parent)
 {
     const bool required    = filament_group_dialog_required(grouping_mode(), distinct_nozzle_flow_type_count());
-    const bool interactive = RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive;
+    const bool interactive = RemoteAccess::asks_for_arrangement();
     const auto decision    = filament_group_slice_decision(required, interactive);
     switch (decision) {
     case FilamentGroupSliceDecision::Sync: sync_filament_volume_types_for_slice(); return true;

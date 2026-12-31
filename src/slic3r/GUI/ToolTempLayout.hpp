@@ -272,6 +272,17 @@ inline int tools_with_target_count(const std::vector<ToolTempEntry> &tools)
     return n;
 }
 
+// An entry with nothing read from a printer, for when the printer is gone: the slot and its nozzle stay
+// listed, their temperatures do not.
+inline ToolTempEntry without_readings(ToolTempEntry e)
+{
+    e.has_temp = false;
+    e.temp     = 0;
+    e.target   = 0;
+    e.heating  = false;
+    return e;
+}
+
 // ---- what one strip cell shows ---------------------------------------------------------------
 
 enum class ToolCellWord { None, Empty, OnTool, Cutter, Pen, Laser, Fan, Unknown };

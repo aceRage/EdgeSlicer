@@ -88,7 +88,7 @@ void SliceBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
     if (m_mesh.indices.empty()) {
         wxGetApp().notification_manager()->push_plater_warning_notification(
             (boost::format(_u8L("\"%1%\" had no outer wall to bake: %2%")) % m_name
-             % (m_report.note.empty() ? _u8L("slice the plate first") : m_report.note)).str());
+             % (m_report.note.empty() ? _u8L("slice the plate first") : _u8L(m_report.note))).str());
         return;
     }
 

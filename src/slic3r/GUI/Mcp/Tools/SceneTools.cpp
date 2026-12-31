@@ -198,6 +198,15 @@ json objects_summary(Plater& plater)
 
 } // namespace
 
+Vec3d object_parts_centre(const ModelObject& object)
+{
+    BoundingBoxf3 box;
+    for (const ModelVolume* volume : object.volumes)
+        if (volume->is_model_part())
+            box.merge(volume->mesh().transformed_bounding_box(volume->get_matrix()));
+    return box.defined ? box.center() : Vec3d::Zero();
+}
+
 void register_scene_tools(CommandCatalog& catalog)
 {
     NativeCommand add_shape = change_tool(
@@ -233,7 +242,7 @@ void register_scene_tools(CommandCatalog& catalog)
         "add_volume", L("Add volume to object"), "Objects",
         "Adds a cube, cylinder or sphere to an existing object as a part, negative volume, modifier, support "
         "blocker or support enforcer. `object` is its index from object_list. `size` is [x,y,z] mm; `position` "
-        "is the volume centre in object coordinates (default: centre of the object's first instance). One undo "
+        "is the volume centre in object coordinates (default: the centre of the object's parts). One undo "
         "step. Reply: object, part (new volume index), undo_label. No separate part_select: the object index "
         "is enough.",
         object_schema({{"object", {{"type", "integer"}, {"minimum", 0}, {"description", "Object index from object_list."}}},
@@ -271,6 +280,7 @@ void register_scene_tools(CommandCatalog& catalog)
                 const BoundingBoxf3 mesh_bb = mesh.bounding_box();
                 mesh.translate(-mesh_bb.center().cast<float>());
 
+                const Vec3d centre = has_pos ? position : object_parts_centre(object);
                 ModelVolume* volume = object.add_volume(std::move(mesh), type);
                 volume->name        = std::string(shape_title(shape));
                 volume->source.is_from_builtin_objects = true;
@@ -279,11 +289,6 @@ void register_scene_tools(CommandCatalog& catalog)
                     extruder_id = object.config.opt_int("extruder");
                 volume->config.set_key_value("extruder", new ConfigOptionInt(extruder_id));
 
-                Vec3d centre = position;
-                if (!has_pos) {
-                    const BoundingBoxf3 ibb = object.instance_bounding_box(0, true);
-                    centre = ibb.center() - object.instances.front()->get_offset();
-                }
                 volume->set_offset(centre);
 
                 Slic3r::save_object_mesh(object);

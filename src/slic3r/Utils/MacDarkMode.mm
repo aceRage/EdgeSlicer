@@ -101,6 +101,13 @@ void WKWebView_setTransparentBackground(void * web)
     [webView registerForDraggedTypes: @[NSFilenamesPboardType]];
 }
 
+void WKWebView_setPageZoom(void * web, float zoom)
+{
+    // wxWebView's own SetZoomFactor() magnifies the picture of the page instead of laying it out again.
+    if (@available(macOS 11.0, *))
+        [(WKWebView *) web setPageZoom: zoom];
+}
+
 void openFolderForFile(wxString const & file)
 {
     NSArray *fileURLs = [NSArray arrayWithObjects:wxCFStringRef(file).AsNSString(), /* ... */ nil];

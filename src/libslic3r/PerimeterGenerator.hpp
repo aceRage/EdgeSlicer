@@ -85,7 +85,9 @@ public:
     const SurfaceCollection     *slices;
     const LayerRegionPtrs       *compatible_regions;
     const ExPolygons            *upper_slices;
-    const SurfaceCollection     *upper_slices_same_region;
+    const SurfaceCollection     *upper_slices_same_region { nullptr };
+    // "No top layers" paint on this layer: tops where only_one_wall_top drops no walls. Null without any.
+    const ExPolygons            *open_tops { nullptr };
     const ExPolygons            *lower_slices;
     double                       layer_height;
     int                          layer_id;
@@ -214,6 +216,8 @@ private:
     std::vector<Polygons>     generate_lower_polygons_series(float width);
     double one_wall_min_width() const;
     void split_top_surfaces(const ExPolygons &orig_polygons, ExPolygons &top_fills, ExPolygons &non_top_polygons, ExPolygons &fill_clip) const;
+    // Whether some of the slice is painted with "No top layers".
+    bool has_open_top(const ExPolygon &slice) const;
     void split_bottom_surfaces(const ExPolygons &orig_polygons, ExPolygons &bottom_fills, ExPolygons &fill_clip) const;
     void split_exposed_surfaces(const ExPolygons &orig_polygons, const ExPolygons &exposed, ExPolygons &fills,
                                 ExPolygons *non_exposed_polygons, ExPolygons &fill_clip) const;

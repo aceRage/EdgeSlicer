@@ -61,7 +61,7 @@ static bool collect_from_printer(PresenceSnapshot &snapshot, bool hide_names)
         return false;
 
     MachineObject *obj = dev->get_selected_machine();
-    if (obj == nullptr || !obj->is_connected())
+    if (obj == nullptr || obj->is_pretend() || !obj->is_connected())
         return false;
 
     snapshot.small_text = obj->get_printer_type_display_str().ToUTF8().data();

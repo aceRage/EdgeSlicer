@@ -502,7 +502,7 @@ static bool run_post_process_scripts_impl(std::string &src_path, bool make_copy,
         // Second make a copy.
         std::string error_message;
         if (copy_file(src_path, path, error_message, false) != SUCCESS)
-            throw Slic3r::RuntimeError(Slic3r::format("Failed making a temporary copy of G-code file %1% before running a post-processing script: %2%", src_path, error_message));
+            throw Slic3r::RuntimeError(Slic3r::format(_(L("Failed making a temporary copy of G-code file %1% before running a post-processing script: %2%")), src_path, error_message));
     } else {
         // Don't make a copy of the G-code before running the post-processing script.
         path = src_path;
@@ -520,7 +520,7 @@ static bool run_post_process_scripts_impl(std::string &src_path, bool make_copy,
 
     auto gcode_file = boost::filesystem::path(path);
     if (! boost::filesystem::exists(gcode_file))
-        throw Slic3r::RuntimeError(std::string("Post-processor can't find exported gcode file"));
+        throw Slic3r::RuntimeError(_(L("Post-processor can't find exported gcode file")));
 
     // Store print configuration into environment variables.
     config.setenv_();
@@ -565,8 +565,8 @@ static bool run_post_process_scripts_impl(std::string &src_path, bool make_copy,
                                                 << script_output_text(output, 8192);
                     const std::string std_err = result != 0 ? script_output_text(output, 4000) : std::string();
                     if (result != 0) {
-                        const std::string msg = std_err.empty() ? (boost::format("Post-processing script %1% on file %2% failed.\nError code: %3%") % script % path % result).str()
-                            : (boost::format("Post-processing script %1% on file %2% failed.\nError code: %3%\nOutput:\n%4%") % script % path % result % std_err).str();
+                        const std::string msg = std_err.empty() ? (boost::format(_(L("Post-processing script %1% on file %2% failed.\nError code: %3%"))) % script % path % result).str()
+                            : (boost::format(_(L("Post-processing script %1% on file %2% failed.\nError code: %3%\nOutput:\n%4%"))) % script % path % result % std_err).str();
                         BOOST_LOG_TRIVIAL(error) << msg;
                         delete_copy();
                         throw Slic3r::RuntimeError(msg);
@@ -608,10 +608,10 @@ static bool run_post_process_scripts_impl(std::string &src_path, bool make_copy,
                     }
                     else {
                         if (! op.is_absolute() || ! op.has_filename())
-                            throw Slic3r::RuntimeError("Unable to parse desired new path from output name file");
+                            throw Slic3r::RuntimeError(_(L("Unable to parse desired new path from output name file")));
                     }
                     if (! fs::exists(fs::path(new_output_name).parent_path()))
-                        throw Slic3r::RuntimeError(Slic3r::format("Output directory does not exist: %1%",
+                        throw Slic3r::RuntimeError(Slic3r::format(_(L("Output directory does not exist: %1%")),
                                                                   fs::path(new_output_name).parent_path().string()));
                 }
 

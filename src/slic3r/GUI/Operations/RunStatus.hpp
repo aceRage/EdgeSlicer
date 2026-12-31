@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlateProblems.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -20,6 +22,7 @@ struct PlateObservation
     bool        valid = false; // a current slice result exists
     bool        empty = false; // no printable object on the plate
     std::string error;         // the validation error that keeps it from slicing
+    ProblemTarget target;      // what that error points at
 };
 
 const char* to_string(PlateOutcome outcome);
@@ -38,12 +41,14 @@ struct SliceRunRecord
     uint64_t    request_seq_at_start  = 0; // the latest slice request when it started
     bool        for_request           = true;  // started by that request (not a reslice or export after it)
     int         plate                 = -1;
+    ProblemTarget target;             // what `error` points at, as the app's "Jump to" does
 };
 
 struct PlateResult
 {
-    PlateOutcome outcome = PlateOutcome::Skipped;
-    std::string  error;
+    PlateOutcome  outcome = PlateOutcome::Skipped;
+    std::string   error;
+    ProblemTarget target; // of `error`, from the same run or check
 };
 
 // Per-plate outcome once the operation is terminal, from the operation's own runs (see own_runs())

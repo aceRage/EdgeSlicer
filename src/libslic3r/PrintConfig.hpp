@@ -25,6 +25,8 @@
 #include "PaintDepth.hpp"
 #include "AdaptiveFlowTable.hpp"
 #include <algorithm>
+#include <functional>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <boost/preprocessor/facilities/empty.hpp>
@@ -105,9 +107,15 @@ enum InfillPattern : int {
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
     ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipWave, ipWaveZigZag, ipOneWayRectilinear,
     ipSupportBase, ipConcentricInternal,
     ipCount,
+    // Orca: no patterns of their own, but the one that suits each bridge, and that of the other external bridges.
+    ipAuto, ipSame,
 };
+
+// Orca: Bridge patterns that spread from the supported edges, printed before the walls they hold.
+inline bool is_wave_pattern(InfillPattern pattern) { return pattern == ipWave || pattern == ipWaveZigZag; }
 
 // Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
 inline bool is_global_fill_pattern(InfillPattern pattern)
@@ -157,6 +165,9 @@ inline bool is_octree_infill_pattern(InfillPattern pattern) { return pattern == 
 inline bool is_adaptive_infill_pattern(InfillPattern pattern) { return pattern == ipGyroid || pattern == ipTpmsD || pattern == ipTpmsFK; }
 
 enum class UnderTopInfillScope { AllExposed, TopmostOnly };
+
+// EdgeSlicer, resin wells (ResinWells.hpp): which flat areas of a part are made to hold poured resin.
+enum class ResinWellMode { Off, Seal, LowerHighest, LowerBackdrop, LowerAll, Border };
 
 // Orca: whether the sparse infill lines run across each other or turn back where they cross.
 enum class InfillStrategy {
@@ -438,13 +449,6 @@ enum LayerTimeSlowdownScope {
     ltssExcludeOuterWalls   = 1
 };
 
-// Edge: where the head waits during a minimum layer time pause (min_layer_time_pause).
-enum MinLayerTimePausePark {
-    mltpAway        = 0,
-    mltpPrimeTower  = 1,
-    mltpCustom      = 2
-};
-
 // Edge (consistent layer time, PR 3): where a controlled layer waits for the time it still lacks.
 enum ConsistentLayerTimeWait {
     cltwOff         = 0,
@@ -612,6 +616,23 @@ enum SupportFinWallsMode {
 // supported point of an object the bed does not hold) plus painted patches; or painted patches only (SA-2).
 enum SupportAnchorsMode {
     samOff, samAuto, samPainted
+};
+
+// Object filament overrides (tests/design_object_filament_overrides.md, PR 1): an on/off filament value set for an
+// object or on the Process tab. Follow = the filament's own value (design D1 fallback: a sentinel, not a nil).
+enum class FilamentOverrideSwitch {
+    Follow, On, Off
+};
+
+// Object filament overrides: the z-hop type, or the filament's own (Follow).
+enum class FilamentOverrideZHopType {
+    Follow, Auto, Normal, Slope, Spiral
+};
+
+// Object filament overrides PR 4: the overhang fan threshold, or the filament's own (Follow). The others are
+// OverhangFanThreshold + 1.
+enum class FilamentOverrideOverhangThreshold {
+    Follow, P0, P10, P25, P50, P75, P95
 };
 
 // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or low cone-shaped wedges joined to the
@@ -961,6 +982,12 @@ double overhang_bridge_speed(const FilamentOverhangOverride &ovr, double process
 // The speed of overhang bucket `bucket` (0 = 1/4 .. 3 = 4/4) in mm/s; process_abs is the process bucket resolved
 // against the reference speed. 0 keeps the wall speed, as for the process buckets.
 double overhang_bucket_speed(const FilamentOverhangOverride &ovr, int bucket, double process_abs);
+// Orca #18556: the speed in mm/s of a fully overhanging wall that is not a straight line, 0 = overhang_totally_speed has
+// none for it and it prints as without the setting. process_abs is overhang_totally_speed resolved against the reference
+// speed. Like the other overhang speeds it is at most the reference speed, and with "Slow down for curled perimeters" at
+// most the 4/4 speed, so these walls don't print faster than the overhang before them. A filament override that sets its
+// own 100% speed (filament_overhang_totally_speed) wins: these walls then print as before the process had the setting.
+double overhang_curve_speed(const FilamentOverhangOverride &ovr, double process_abs, double ref_speed, bool slowdown_curled, double oh4_abs);
 // D6: the speed of the estimator's fully unsupported slot in mm/s (below 0.5 = the wall speed). Without the
 // override it is what the process uses there: the bridge speed, or with "Slow down for curled perimeters" the
 // 4/4 speed for every role but bridge infill. With it, walls take filament_overhang_totally_speed when that is set;
@@ -1067,6 +1094,19 @@ void resolve_printer_extruder_variants(DynamicPrintConfig &config);
 // gets "enable" when its printer_model is a Bambu Lab one, which is what it was sliced with before.
 // Returns true when it set the value.
 bool upgrade_missing_power_loss_recovery(DynamicPrintConfig &config);
+
+// Resin wells: before resin_well_mode existed, a rim height above 0 lowered the top of the whole object. A project that
+// stores the height and no mode keeps that as "Lower the highest tops". `overwrite`: set the mode even when present (a
+// project config read on top of a filled-in config). Works on DynamicPrintConfig and ModelConfig. Returns true when it set it.
+template<class ConfigT> bool keep_legacy_resin_rim(ConfigT &config, bool overwrite = false)
+{
+    const ConfigOption *height = config.option("resin_rim_layers");
+    if (height == nullptr || (!overwrite && config.option("resin_well_mode") != nullptr))
+        return false;
+    config.set_key_value("resin_well_mode",
+                         new ConfigOptionEnum<ResinWellMode>(height->getInt() > 0 ? ResinWellMode::LowerHighest : ResinWellMode::Off));
+    return true;
+}
 
 // EdgeSlicer surface filaments: before top_surface_filament / bottom_surface_filament existed, the top and bottom
 // skins printed with the solid infill filament - in EdgeSlicer projects saved before them and in every slicer whose
@@ -1429,7 +1469,6 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamPosition)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSpeedSmoothMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(LayerTimeSlowdownScope)
-CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(MinLayerTimePausePark)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ConsistentLayerTimeWait)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
@@ -1473,10 +1512,14 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NozzleVolumeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(UnderTopInfillScope)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ResinWellMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintModeType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideSwitch)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideZHopType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentOverrideOverhangThreshold)
 
 #undef CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS
 
@@ -1582,8 +1625,17 @@ const std::vector<std::string>& part_support_keys();
 const std::set<std::string>& visual_only_option_keys();
 inline bool is_visual_only_option(const std::string &key) { return visual_only_option_keys().count(key) != 0; }
 
-// Keys GCode::append_full_config omits from the G-code config block (print-host
-// credentials, compatible_* lists, filament_colour_type). PluginHostClient::config_snapshot
+// The printer settings that say which printer this is, where it is reached, or who may use it: its address, its web page,
+// its serial number, the key, the user, the password, the certificate file and the port or queue. They stay in the
+// printer preset. No file made to be passed on carries them (G-code, .gcode.3mf, project 3MF, --export-settings, an
+// exported preset bundle), and a project never brings them in. A new connection setting belongs in this list, or in the
+// list of plain switches in tests/libslic3r/test_printer_identity_keys.cpp, which fails until it is in one of the two.
+const std::vector<std::string>& printer_identity_keys();
+bool is_printer_identity_key(const std::string &key);
+void erase_printer_identity(DynamicPrintConfig &config);
+
+// Keys GCode::append_full_config omits from the G-code config block (printer_identity_keys(),
+// compatible_* lists, filament_colour_type). PluginHostClient::config_snapshot
 // uses the same list. Visual-only keys are banned too via is_gcode_full_config_banned().
 const std::set<std::string_view>& gcode_full_config_banned_keys();
 inline bool is_gcode_full_config_banned(const std::string &key)
@@ -1752,6 +1804,32 @@ enum class FlushMatrixLoad
 FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments);
 // A diagonal entry above this (mm3) counts as non-zero; below it is float noise (Bambu files carry denormals).
 constexpr double FLUSH_MATRIX_DIAGONAL_EPSILON = 0.5;
+
+// Makes a flush_volumes_matrix that covers fewer than `filaments` filaments cover them all: every value stays on its
+// pair of filaments (and on its nozzle, in a list with one block per nozzle), a missing pair gets missing(from, to),
+// a new diagonal entry 0. Returns the filaments the list covered before. A list that covers `filaments` or more is
+// left exactly as it is, whatever its length.
+size_t fit_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments,
+                        const std::function<double(size_t from, size_t to)> &missing);
+
+// What complete_flush_volumes() did: nothing (completed() == false), or the pairs it added.
+struct FlushVolumesCompletion
+{
+    size_t covered   = 0;       // filaments the table covered before
+    size_t filaments = 0;       // filaments of the project
+    size_t by_default = 0;      // pairs that took the default volume
+    size_t by_colour  = 0;      // pairs by_colour() gave a volume for
+    bool   completed() const { return by_default + by_colour > 0; }
+};
+// The flush volume of a filament pair by its colours; none where it cannot be told (flush_volumes_by_colour()).
+using FlushVolumeByColour = std::function<std::optional<double>(size_t from, size_t to)>;
+// Every reader of flush_volumes_matrix (tool ordering, prime tower, G-code) needs a row and a column per filament.
+// The GUI keeps the table that size when it loads a project or a filament is added
+// (PresetBundle::update_multi_material_filament_presets()); a config that did not pass through it, such as a project
+// sliced on the command line, may carry a shorter one. This completes it (fit_flush_matrix) for the filaments of
+// `config`: a missing pair takes by_colour(), else the GUI's default, the pair's flush_volumes_vector volumes added
+// up. The table is not touched when it is long enough. Print::apply() calls it for every slice.
+FlushVolumesCompletion complete_flush_volumes(DynamicPrintConfig &config, const FlushVolumeByColour &by_colour = {});
 
 // Ultra (dual-nozzle): slice one nozzle's sub-matrix out of a packed multi-nozzle flush matrix.
 // extruder_id == size_t(-1) (or nozzle_nums == 1) returns the whole (single-nozzle) matrix unchanged.
@@ -2045,8 +2123,6 @@ protected: \
 PRINT_CONFIG_CLASS_DEFINE(
     PrintObjectOverflowConfig,
 
-    ((ConfigOptionInt,                resin_rim_layers))
-    ((ConfigOptionInt,                resin_rim_wall_loops))
     ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
     ((ConfigOptionFloat,              brim_fin_radius))
     ((ConfigOptionFloat,              brim_fin_height))
@@ -2062,6 +2138,47 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,                   under_top_infill_density))
     ((ConfigOptionEnum<UnderTopInfillScope>, under_top_infill_scope))
     ((ConfigOptionFloat,                     under_top_infill_min_width))
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): filament travel values set for an
+    // object (object config) or for every object (Process tab). A negative number or Follow = the filament's own value.
+    // Read by GCode only (ObjectFilamentOverrides).
+    ((ConfigOptionInt,                obj_override_filament))
+    ((ConfigOptionFloat,              obj_z_hop))
+    ((ConfigOptionEnum<FilamentOverrideZHopType>, obj_z_hop_types))
+    ((ConfigOptionFloat,              obj_retract_lift_above))
+    ((ConfigOptionFloat,              obj_retract_lift_below))
+    ((ConfigOptionFloat,              obj_retraction_length))
+    ((ConfigOptionFloat,              obj_retraction_speed))
+    ((ConfigOptionFloat,              obj_deretraction_speed))
+    ((ConfigOptionFloat,              obj_retraction_minimum_travel))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_wipe))
+    ((ConfigOptionFloat,              obj_wipe_distance))
+    ((ConfigOptionPercent,            obj_retract_before_wipe))
+    // Object filament overrides PR 2: the flow cap (mm3/s) and a fixed pressure advance. -1 = the filament's own.
+    ((ConfigOptionFloat,              obj_filament_max_volumetric_speed))
+    ((ConfigOptionFloat,              obj_pressure_advance))
+    // Object filament overrides PR 3: the part cooling fan and the auxiliary fans. -1 = the filament's own.
+    ((ConfigOptionFloat,              obj_fan_min_speed))
+    ((ConfigOptionFloat,              obj_fan_max_speed))
+    ((ConfigOptionFloat,              obj_fan_cooling_layer_time))
+    ((ConfigOptionFloat,              obj_additional_cooling_fan_speed))
+    ((ConfigOptionFloat,              obj_optional_cooling_fan_speed))
+    // Object filament overrides PR 4: role fan speeds, the first layers' fan, the layer-time slowdown. -1 / Follow =
+    // the filament's own.
+    ((ConfigOptionFloat,              obj_overhang_fan_speed))
+    ((ConfigOptionEnum<FilamentOverrideOverhangThreshold>, obj_overhang_fan_threshold))
+    ((ConfigOptionFloat,              obj_internal_bridge_fan_speed))
+    ((ConfigOptionFloat,              obj_support_material_interface_fan_speed))
+    ((ConfigOptionFloat,              obj_ironing_fan_speed))
+    ((ConfigOptionFloat,              obj_close_fan_the_first_x_layers))
+    ((ConfigOptionFloat,              obj_full_fan_speed_layer))
+    ((ConfigOptionFloat,              obj_slow_down_layer_time))
+    ((ConfigOptionFloat,              obj_slow_down_min_speed))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_dont_slow_down_outer_wall))
+    ((ConfigOptionEnum<FilamentOverrideSwitch>, obj_slow_down_for_layer_cooling))
+    // Object filament overrides PR 5: a nozzle temperature delta (0 = the filament's own temperatures) and the Developer
+    // opt-in that lets it change the temperature inside layers where the filament is shared (no waits there).
+    ((ConfigOptionInt,                obj_nozzle_temperature_delta))
+    ((ConfigOptionBool,               obj_temperature_change_in_layers))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintObject.
@@ -2153,6 +2270,12 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,                seam_prefer_part_joints))
     ((ConfigOptionFloat,               slice_closing_radius))
     ((ConfigOptionEnum<SlicingMode>,   slicing_mode))
+    // EdgeSlicer: painted inset, see src/libslic3r/PaintedInset.hpp. Set in the Inset tool, no line on the process pages.
+    ((ConfigOptionFloat,               inset_depth))
+    ((ConfigOptionFloat,               inset_depth_2))
+    ((ConfigOptionFloat,               inset_depth_3))
+    ((ConfigOptionFloat,               inset_depth_4))
+    ((ConfigOptionBool,                inset_edge_wall))
     // EdgeSlicer: curved (non-planar) top surfaces, see src/libslic3r/CurvedTops.cpp.
     ((ConfigOptionBool,                curved_tops_enabled))
     ((ConfigOptionInt,                 curved_tops_layers))
@@ -2350,6 +2473,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloats,              top_surface_acceleration))
     ((ConfigOptionFloats,              initial_layer_acceleration))
     ((ConfigOptionFloatsOrPercents,     bridge_acceleration))
+    ((ConfigOptionFloatsOrPercents,     overhang_ramp_acceleration))
     ((ConfigOptionFloats,              travel_acceleration))
     // Snapmaker #937 / #980: first-layer travel override; 0 keeps the initial layer acceleration.
     ((ConfigOptionFloatOrPercent,      first_layer_travel_acceleration))
@@ -2391,8 +2515,15 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     ((ConfigOptionBool,                 first_layer_infill_first))
     ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
+    ((ConfigOptionEnum<InfillPattern>,  cantilever_bridge_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
     ((ConfigOptionBool,                 bridge_global_fill))
+    ((ConfigOptionBool,                 thick_wave_bridges))
+    ((ConfigOptionFloatsOrPercents,     wave_bridge_speed))
+    // Resin wells (ResinWells.hpp): region keys, so a part or modifier can carry them.
+    ((ConfigOptionEnum<ResinWellMode>,  resin_well_mode))
+    ((ConfigOptionInt,                  resin_rim_layers))
+    ((ConfigOptionInt,                  resin_rim_wall_loops))
 )
 
 // This object is mapped to Perl as Slic3r::Config::PrintRegion.
@@ -2599,6 +2730,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloatsOrPercents,       overhang_2_4_speed))
     ((ConfigOptionFloatsOrPercents,       overhang_3_4_speed))
     ((ConfigOptionFloatsOrPercents,       overhang_4_4_speed))
+    ((ConfigOptionFloatsOrPercents,       overhang_totally_speed))
     ((ConfigOptionBool,                 only_one_wall_top))
 
     //SoftFever
@@ -2662,9 +2794,6 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloat,                zaa_minimize_perimeter_height))
     ((ConfigOptionBool,                 zaa_speed_scaling))
     ((ConfigOptionFloat,                zaa_max_segment_rate))
-
-    // Edge: a layer shorter than this (after the cooling slowdown) waits parked for the rest. 0 = off.
-    ((ConfigOptionFloat,                min_layer_time_pause))
 )
 
 PRINT_CONFIG_CLASS_DEFINE(
@@ -2811,10 +2940,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,             layer_time_speed_max_slowdown))
     ((ConfigOptionPercent,             layer_time_speed_max_time_increase))
     ((ConfigOptionEnum<LayerTimeSlowdownScope>, layer_time_speed_slowdown_scope))
-    // Edge: where a minimum layer time pause waits (min_layer_time_pause is per region). G-code export only.
-    ((ConfigOptionEnum<MinLayerTimePausePark>, min_layer_time_pause_park))
-    ((ConfigOptionFloat,               min_layer_time_pause_park_x))
-    ((ConfigOptionFloat,               min_layer_time_pause_park_y))
 
     
     ((ConfigOptionPercents,            retract_before_wipe))
@@ -3098,6 +3223,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPoints,              print_mode_mirror_exclude_area))
     ((ConfigOptionEnum<PrintModeType>, print_mode))
     ((ConfigOptionInt,                 print_mode_tool))
+    // Per extruder, what a filament on it takes from the per-nozzle processes (internal, realign_nozzle_filament_values).
+    // Here for the same C1009 reason.
+    ((ConfigOptionStrings,             nozzle_tool_values))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
@@ -3142,6 +3270,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                consistent_layer_time_tower))
     ((ConfigOptionInt,                 consistent_layer_time_tower_loops))
     ((ConfigOptionFloat,               consistent_layer_time_tower_min_speed))
+    // Edge: consistent layer time PR 10 (path 1), more sparse infill on short layers, chosen at slice time.
+    ((ConfigOptionInt,                 consistent_layer_time_infill_lines_max))
+    ((ConfigOptionPercent,             consistent_layer_time_infill_density_max))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.
@@ -3738,9 +3869,18 @@ PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer
 size_t physical_extruder_for_filament(size_t nozzle_count, size_t filament_count, const std::vector<int> &filament_map, unsigned int filament_id,
                                       const std::vector<int> &assignment = {}, bool map_decides = false);
 // Whether filament_map gives every filament's extruder however few filaments there are: a Bambu grouping machine
-// (is_bambu_grouping_machine: H2D / H2C / X2D) with a manual map (filament_map_mode Manual or Nozzle Manual). An
-// automatic map is the grouping's result, written while slicing after the geometry was cut, so it does not decide here.
+// (is_bambu_grouping_machine: H2D / H2C / X2D) with a manual map (filament_map_mode Manual or Nozzle Manual), or with an
+// automatic one that is known before the cut (automatic_map_before_cut()). Any other automatic map is the grouping's
+// result, written while slicing after the geometry was cut, so it does not decide here.
 bool filament_map_decides_extruder(const ConfigBase &config, size_t nozzle_count);
+// Whether an automatic map has to be known before the plate is cut: a Bambu grouping machine whose two nozzles would cut
+// a filament's parts differently (nozzles_cut_differently()). Print::apply() decides it then (FilamentMapDecision.hpp).
+// Reads settings only, never the map.
+bool automatic_map_before_cut(const ConfigBase &config, size_t nozzle_count);
+// The two nozzles differ in size, or in the widths, layer height or region settings their processes give a part
+// (nozzle_tool_values). In project settings, where the processes are not filled in yet: in the process chosen for them
+// (nozzle_process_presets, nozzle_process_edits). A High Flow next to a standard nozzle does not count.
+bool nozzles_cut_differently(const std::vector<double> &nozzle_diameters, const ConfigBase &settings);
 // The 0-based tool filament_nozzle_assignment puts 1-based `filament_id` on, or -1 when it names none.
 int assigned_nozzle_for_filament(const std::vector<int> &assignment, size_t nozzle_count, unsigned int filament_id);
 // Per-nozzle process P4: the nozzle diameter 1-based `filament_id` prints with: nozzle_diameter of its physical

@@ -1,4 +1,5 @@
 #include "PresetComboBoxes.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include <cstddef>
 #include <algorithm>
@@ -350,7 +351,7 @@ void PresetComboBox::enable_favorites(bool live)
             }
             wxMenu menu;
             FavoriteFilamentsUI::append_toggle_item(menu, key, m_favorites_kind);
-            PopupMenu(&menu);
+            popup_menu(this, &menu);
         });
     }
     if (live && !m_favorites_subscription) {
@@ -732,7 +733,7 @@ wxString PresetComboBox::get_tooltip(const Preset &preset)
         if (preset.config.has("bed_temperature")) //get the bed_temperature
             temperature[3] = preset.config.opt_int("bed_temperature", 0);
 
-        tooltip += wxString::Format("\nNozzle First Layer:%d, Other Layer:%d\n Bed First Layer:%d, Other Layers:%d",
+        tooltip += "\n" + wxString::Format(_L("Nozzle First Layer:%d, Other Layer:%d\n Bed First Layer:%d, Other Layers:%d"),
             temperature[0], temperature[1], temperature[2], temperature[3]);
     }
 #endif
@@ -1190,6 +1191,13 @@ PlaterPresetComboBox::~PlaterPresetComboBox()
 static void run_wizard(ConfigWizard::StartPage sp)
 {
     wxGetApp().run_wizard(ConfigWizard::RR_USER, sp);
+}
+
+void PlaterPresetComboBox::SetLabel(const wxString& label)
+{
+    PresetComboBox::SetLabel(label);
+    if (on_label_changed)
+        on_label_changed();
 }
 
 void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
@@ -1897,6 +1905,20 @@ wxRect PlaterPresetComboBox::get_edit_btn_rect() const
     int x = size.x - icon_size.x - right_offset;
     int y = (size.y - icon_size.y) / 2;
     return wxRect(x, y, icon_size.x, icon_size.y);
+}
+
+std::vector<AgentRegion> PlaterPresetComboBox::agent_regions() const
+{
+    std::vector<AgentRegion> out;
+    if (m_show_edit_button && m_edit_btn_handler) {
+        AgentRegion pencil;
+        pencil.kind  = "combo_button";
+        pencil.label = "Edit preset";
+        pencil.rect  = get_edit_btn_rect();
+        pencil.at    = wxPoint(pencil.rect.x + pencil.rect.width / 2, pencil.rect.y + pencil.rect.height / 2);
+        out.push_back(pencil);
+    }
+    return out;
 }
 
 wxRect PlaterPresetComboBox::get_connection_btn_rect() const

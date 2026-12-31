@@ -6,10 +6,13 @@
 
 #include <map>
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include "AgentRegions.hpp"
 #include "OptionsGroup.hpp"
 #include "I18N.hpp"
 
@@ -22,8 +25,15 @@
 
 namespace Slic3r { namespace GUI {
 
+// What a setting's undo icon says to the automation, by the picture drawn: "changed" (the arrow: another value than the
+// saved preset's), "own value" (the arrow with a lock: an object, part, height range or plate has a value of its own), ""
+// for a picture that shows nothing (the bullet, the open lock).
+std::string revert_icon_state(const std::string& bitmap_name);
+// "key#index" of a settings row as the tools write it: "key[index]".
+std::string agent_option_key(const std::string& opt_id);
+
 //  Static text shown among the options.
-class OG_CustomCtrl :public wxPanel
+class OG_CustomCtrl :public wxPanel, public HasAgentRegions
 {
     wxFont  m_font;
     int     m_v_gap;
@@ -46,8 +56,8 @@ class OG_CustomCtrl :public wxPanel
         bool draw_mode_bitmap       { true };
         bool is_visible             { true };
         bool is_focused             { false };
-        // Shown in the Bambu settings view although Bambu Studio does not show it (the "Not in Bambu Studio" chip).
-        bool not_in_bambu           { false };
+        // How the settings view shows the line; ShownNotInBambu and the ShownHidden... ones come with a chip.
+        LineShow show               { LineShow::Shown };
 
         CtrlLine(   wxCoord         height,
                     OG_CustomCtrl*  ctrl,
@@ -60,7 +70,7 @@ class OG_CustomCtrl :public wxPanel
         void    correct_items_positions();
         void    msw_rescale();
         void    reset_height();
-        void    update_visibility(LineShow show);
+        void    update_visibility(LineShow line_show);
 
         void render_separator(wxDC& dc, wxCoord v_pos);
 
@@ -69,8 +79,10 @@ class OG_CustomCtrl :public wxPanel
         wxPoint draw_blinking_bmp(wxDC& dc, wxPoint pos, bool is_blinking);
         wxPoint draw_act_bmps(wxDC& dc, wxPoint pos, const wxBitmap& bmp_undo_to_sys, const wxBitmap& bmp_undo, bool is_blinking, size_t rect_id = 0);
         wxCoord draw_edit_bmp(wxDC& dc, wxPoint pos, const wxBitmap& bmp_edit);
-        // Bambu settings view: the "Not in Bambu Studio" chip after the label (a short "E" when the label column is full).
-        void    draw_not_in_bambu_chip(wxDC& dc, wxCoord v_pos, wxCoord column_end);
+        // The settings view's chip after the label: "Not in Bambu Studio" or "Hidden" (a letter when the label column is full).
+        bool    has_chip() const { return show == LineShow::ShownNotInBambu || shown_although_hidden(show); }
+        wxString chip_tooltip() const;
+        void    draw_chip(wxDC& dc, wxCoord v_pos, wxCoord column_end);
         bool    launch_browser() const;
         bool    is_separator() const { return og_line.is_separator(); }
 
@@ -95,6 +107,7 @@ public:
     void    OnPaint(wxPaintEvent&);
     void    OnMotion(wxMouseEvent& event);
     void    OnLeftDown(wxMouseEvent& event);
+    void    OnRightUp(wxMouseEvent& event);
     void    OnLeaveWin(wxMouseEvent& event);
 
     void    init_ctrl_lines();
@@ -119,6 +132,9 @@ public:
 
     wxPoint get_pos(const Line& line, Field* field = nullptr);
     int     get_height(const Line& line);
+
+    // The undo icons on the rows shown, where the next paint puts them.
+    std::vector<AgentRegion> agent_regions() const override;
 
     OptionsGroup*  opt_group;
 

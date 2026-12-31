@@ -1,5 +1,7 @@
 #include "GLGizmoCut.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/CanvasInput.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/CameraUtils.hpp"
 #include "slic3r/GUI/GUI.hpp"
 // OpenGLManager::get_gl_info().is_mesa(), for the mm_contour shader's clip-space
@@ -32,8 +34,9 @@ namespace Slic3r {
 namespace GUI {
 
 static const ColorRGBA GRABBER_COLOR = ColorRGBA::YELLOW();
-static const ColorRGBA UPPER_PART_COLOR = ColorRGBA::CYAN();
-static const ColorRGBA LOWER_PART_COLOR = ColorRGBA::MAGENTA();
+// part colors follow the color set
+static const ColorRGBA& upper_part_color() { return ui_colors().cut_pair[0]; }
+static const ColorRGBA& lower_part_color() { return ui_colors().cut_pair[1]; }
 static const ColorRGBA MODIFIER_COLOR   = ColorRGBA(0.75f, 0.75f, 0.75f, 0.5f);
 
 // connector colors
@@ -1879,7 +1882,7 @@ void GLGizmoCut3D::apply_side_visibility()
     // flat and the curved path:
     //  - flat: set_color_clip_plane() stores -normal, so color_clip_plane_dot is
     //    negative above the plane; apply_color_clip_plane_colors() feeds side 1
-    //    with UPPER_PART_COLOR.
+    //    with upper_part_color().
     //  - curved: side = h - local.z, negative when local.z is above the sheet.
     // (The camera direction flips m_clp_normal for the object clipper, not for
     // the colour clip, so no is_looking_forward() swap belongs here.)
@@ -2112,11 +2115,11 @@ void GLGizmoCut3D::render_curved_cap()
     const bool     near_is_lower = editing || is_looking_forward();
     SideVisibility near_vis      = editing ? SideVisibility::Visible : near_is_lower ? m_lower_visibility : m_upper_visibility;
     SideVisibility far_vis       = near_is_lower ? m_upper_visibility : m_lower_visibility;
-    ColorRGBA      cap_color = near_is_lower ? LOWER_PART_COLOR : UPPER_PART_COLOR;
+    ColorRGBA      cap_color = near_is_lower ? lower_part_color() : upper_part_color();
     if (near_vis == SideVisibility::Hidden) {
         // The near half is gone; the cut face the camera now sees is the far one.
         near_vis  = far_vis;
-        cap_color = near_is_lower ? UPPER_PART_COLOR : LOWER_PART_COLOR;
+        cap_color = near_is_lower ? upper_part_color() : lower_part_color();
     }
     if (near_vis == SideVisibility::Hidden)
         return;
@@ -4064,7 +4067,7 @@ void GLGizmoCut3D::render_split_preview()
     shader->set_uniform("view_normal_matrix",
                         (Matrix3d) (camera.get_view_matrix().matrix().block(0, 0, 3, 3) * model.matrix().block(0, 0, 3, 3).inverse().transpose()));
     shader->set_uniform("emission_factor", 0.f);
-    m_split_preview_model.set_color(LOWER_PART_COLOR);
+    m_split_preview_model.set_color(lower_part_color());
     m_split_preview_model.render();
     shader->stop_using();
 }
@@ -4084,7 +4087,7 @@ void GLGizmoCut3D::render_draw_section()
     shader->set_uniform("projection_matrix", camera.get_projection_matrix());
     shader->set_uniform("view_model_matrix", camera.get_view_matrix() * translation_transform(m_plane_center) * m_rotation_m);
     // The lower half's face: the upper half is hidden while connectors are placed.
-    m_draw_section_model.set_color(LOWER_PART_COLOR);
+    m_draw_section_model.set_color(lower_part_color());
     GLboolean cull_face = GL_FALSE;
     ::glGetBooleanv(GL_CULL_FACE, &cull_face);
     glsafe(::glDisable(GL_CULL_FACE));
@@ -5230,7 +5233,7 @@ void GLGizmoCut3D::render_draw_surface_inputs()
     // a prism through the stroke, the same ray at every sample. Surface normal is
     // per-sample, so the surface follows the shape the stroke was drawn on.
     // (The draft ANGLE that rotates this toward the binormal is phase 2.)
-    static const char* dir_labels[5] = { "Surface normal", "View", "Axis X", "Axis Y", "Axis Z" };
+    static const char* dir_labels[5] = { L("Surface normal"), L("View"), L("Axis X"), L("Axis Y"), L("Axis Z") };
 
     ImGui::AlignTextToFramePadding();
     m_imgui->text(_L("Direction") + ": ");
@@ -5588,6 +5591,7 @@ void GLGizmoCut3D::render_draw_surface_inputs()
         case DrawCutError::LeavesMesh:       why = _L("The line leaves the model."); break;
         case DrawCutError::CutterDegenerate: why = _L("The line does not make a usable cut surface."); break;
         case DrawCutError::EmptySide:        why = _L("The stroke does not separate the part."); break;
+        case DrawCutError::NotClosed:        why = _L("Carry on from an end of the line until it closes on the other"); break;
         default:                             why = from_u8(draw_cut_error_message(m_draw_stroke.error())); break;
         }
         m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, why);
@@ -5743,8 +5747,8 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
 
         // render sphere grabber
         size = m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size);
-        color = m_hover_id == Y ? ColorRGBA::Y() : // ORCA match axis colors
-                m_hover_id == X ? ColorRGBA::X() : // ORCA match axis colors
+        color = m_hover_id == Y ? ui_colors().axes[Y] : // ORCA match axis colors
+                m_hover_id == X ? ui_colors().axes[X] : // ORCA match axis colors
                 m_hover_id == Z ? GRABBER_COLOR                     :   ColorRGBA::GRAY();
         render_model(m_sphere.model, color, view_matrix * translation_transform(m_grabber_connection_len * Vec3d::UnitZ()) * scale_transform(size));
     }
@@ -5758,7 +5762,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         size = m_dragging && m_hover_id == X ? get_dragging_half_size(mean_size) : get_half_size(mean_size);
         const Vec3d cone_scale = Vec3d(0.75 * size, 0.75 * size, 1.8 * size);
         //color = m_hover_id == X ? complementary(ColorRGBA::X()) : ColorRGBA::X();
-        color = ColorRGBA::X(); // ORCA match axis colors
+        color = ui_colors().axes[X]; // ORCA match axis colors
 
         if (m_hover_id == X) {
             render_grabber_connection(color, view_matrix);
@@ -5778,7 +5782,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         size = m_dragging && m_hover_id == Y ? get_dragging_half_size(mean_size) : get_half_size(mean_size);
         const Vec3d cone_scale = Vec3d(0.75 * size, 0.75 * size, 1.8 * size);
         //color = m_hover_id == Y ? complementary(ColorRGBA::Y()) : ColorRGBA::Y();
-        color = ColorRGBA::Y(); // ORCA match axis colors
+        color = ui_colors().axes[Y]; // ORCA match axis colors
 
         if (m_hover_id == Y) {
             render_grabber_connection(color, view_matrix);
@@ -5798,7 +5802,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         if (no_xy_grabber_hovered || m_hover_id == CutPlaneZRotation)
         {
             size = 0.75 * (m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size));
-            color = ColorRGBA::Z(); // ORCA match axis colors
+            color = ui_colors().axes[Z]; // ORCA match axis colors
             const ColorRGBA cp_color = m_hover_id == CutPlaneZRotation ? color : m_plane.model.get_color();
 
             const double grabber_shift = -1.75 * m_grabber_connection_len;
@@ -5825,7 +5829,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         if (no_xy_grabber_hovered || m_hover_id == CutPlaneXMove)
         {
             size = (m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size));
-            color = m_hover_id == CutPlaneXMove ? ColorRGBA::X() : m_plane.model.get_color(); // ORCA match axis colors
+            color = m_hover_id == CutPlaneXMove ? ui_colors().axes[X] : m_plane.model.get_color(); // ORCA match axis colors
 
             render_grabber_connection(GRABBER_COLOR, view_matrix * rotation_transform(0.5 * PI * Vec3d::UnitY()), 0.75);
 
@@ -5843,7 +5847,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         if (m_groove.angle > 0.0f && (no_xy_grabber_hovered || m_hover_id == CutPlaneYMove))
         {
             size = (m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size));
-            color = m_hover_id == CutPlaneYMove ? ColorRGBA::Y() : m_plane.model.get_color(); // ORCA match axis colors
+            color = m_hover_id == CutPlaneYMove ? ui_colors().axes[Y] : m_plane.model.get_color(); // ORCA match axis colors
 
             render_grabber_connection(GRABBER_COLOR, view_matrix * rotation_transform(-0.5 * PI * Vec3d::UnitX()), 0.75);
 
@@ -5968,7 +5972,7 @@ void GLGizmoCut3D::apply_color_clip_plane_colors()
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
         m_parent.set_color_clip_plane_colors({ CUT_PLANE_DEF_COLOR , CUT_PLANE_DEF_COLOR });
     else
-        m_parent.set_color_clip_plane_colors({ UPPER_PART_COLOR , LOWER_PART_COLOR });
+        m_parent.set_color_clip_plane_colors({ upper_part_color() , lower_part_color() });
 }
 
 void GLGizmoCut3D::on_set_state()
@@ -6405,7 +6409,7 @@ void GLGizmoCut3D::dragging_grabber_move(const GLGizmoBase::UpdateData &data)
         // finds projection of the vector along the staring direction
         projection = inters_vec.dot(starting_vec);
     }
-    if (wxGetKeyState(WXK_SHIFT))
+    if (canvas_key_down(WXK_SHIFT))
         projection = m_snap_step * std::round(projection / m_snap_step);
 
     const Vec3d shift = starting_vec * projection;
@@ -6931,7 +6935,7 @@ void GLGizmoCut3D::PartSelection::render(const Vec3d* normal, GLModel& sphere_mo
                 glsafe(::glEnable(GL_BLEND));
                 glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
             }
-            m_parts[id].glmodel.set_color(m_parts[id].is_modifier ? MODIFIER_COLOR : (m_parts[id].selected ? UPPER_PART_COLOR : LOWER_PART_COLOR));
+            m_parts[id].glmodel.set_color(m_parts[id].is_modifier ? MODIFIER_COLOR : (m_parts[id].selected ? upper_part_color() : lower_part_color()));
             m_parts[id].glmodel.render();
             if (m_parts[id].is_modifier)
                 glsafe(::glDisable(GL_BLEND));
@@ -7067,6 +7071,9 @@ void GLGizmoCut3D::on_render()
 
     // check objects visibility
     toggle_model_objects_visibility();
+
+    // the color set can change while the gizmo is open
+    apply_color_clip_plane_colors();
 
     update_clipper();
 
@@ -7742,7 +7749,7 @@ void GLGizmoCut3D::render_flexi_joint_inputs(CutConnectors& connectors)
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + m_label_width + m_control_width);
     const std::string invalid = flexi_validate(m_flexi);
     if (!invalid.empty())
-        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, invalid);
+        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, _u8L(invalid));
 
     // PIN AXIS PRINTABILITY. A pin lying flat on the bed is the EASY case - the bore's roof is
     // a short bridge the ordinary overhang settings carry. A pin standing up along Z is the one
@@ -7771,10 +7778,8 @@ void GLGizmoCut3D::render_flexi_joint_inputs(CutConnectors& connectors)
     const double closing_radius = flexi_slice_closing_radius();
     if (flexi_gap_closing_conflict(m_flexi, closing_radius))
         m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT,
-            _u8L("Slice gap closing radius") + " (" + double_to_string(closing_radius, 3).ToStdString() + " mm) " +
-            _u8L("will fuse this clearance shut. Keep it below") + " " +
-            double_to_string(flexi_max_safe_gap_closing_radius(m_flexi), 3).ToStdString() + " mm, " +
-            _u8L("or raise the clearance."));
+            GUI::format(_u8L("Slice gap closing radius (%1% mm) will fuse this clearance shut. Keep it below %2% mm, or raise the clearance."),
+                        double_to_string(closing_radius, 3), double_to_string(flexi_max_safe_gap_closing_radius(m_flexi), 3)));
 
     if (flexi_kind_is_twist(m_flexi.kind)) {
         if (m_flexi.kind == FlexiJointKind::Thread)
@@ -8075,7 +8080,7 @@ void GLGizmoCut3D::render_pushfit_inputs(CutConnectors& connectors)
         else if (m_pushfit.pose == PushFitPose::Upright)
             m_imgui->text(_u8L("Prints upright."));
         else if (!pushfit_can_lie(m_pushfit, &why))
-            m_imgui->text(_u8L("Prints upright:") + " " + why);
+            m_imgui->text(_u8L("Prints upright:") + " " + _u8L(why));
         ImGui::PopTextWrapPos();
     }
 
@@ -8105,9 +8110,9 @@ void GLGizmoCut3D::render_pushfit_inputs(CutConnectors& connectors)
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + m_label_width + m_control_width);
     const std::string invalid = pushfit_validate(m_pushfit, double(nozzle));
     if (!invalid.empty())
-        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, invalid);
+        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, _u8L(invalid));
     for (const std::string& w : pushfit_warnings(m_pushfit, double(nozzle)))
-        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, w);
+        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, _u8L(w));
     m_imgui->text(_L("Each pin becomes its own object beside the part. PETG and ABS/ASA flex better than PLA; "
                      "for PLA prefer a groove over a slot."));
     ImGui::PopTextWrapPos();
@@ -9150,7 +9155,7 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
             bool keep = true;
 
             ImGui::AlignTextToFramePadding();
-            render_color_marker(marker_size, ImGuiWrapper::to_ImU32(suffix == "##upper" ? UPPER_PART_COLOR : LOWER_PART_COLOR));
+            render_color_marker(marker_size, ImGuiWrapper::to_ImU32(suffix == "##upper" ? upper_part_color() : lower_part_color()));
             m_imgui->text(label);
 
             ImGui::SameLine(h_shift);
@@ -9377,7 +9382,7 @@ void GLGizmoCut3D::render_input_window_warning_lines() const
                     cut_thickness_faces(lo, hi);
                     const TacJointValidation validation = tac_joint_validate(c.tac_joint, lo, hi);
                     if (!validation.valid) {
-                        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, wxString("TAC Joint: ") + _L(validation.message));
+                        m_imgui->text_colored(ImGuiWrapper::COL_ORANGE_LIGHT, _L("TAC Joint") + ": " + _L(validation.message));
                         break;
                     }
                 }
@@ -10125,10 +10130,10 @@ static void check_objects_after_cut(const ModelObjectPtrs& objects)
     wxString names = from_u8(err_objects_names[0]);
     for (size_t i = 1; i < err_objects_names.size(); i++)
         names += ", " + from_u8(err_objects_names[i]);
-    WarningDialog(wxGetApp().plater(), format_wxstr("Objects(%1%) have duplicated connectors. "
+    WarningDialog(wxGetApp().plater(), format_wxstr(_L("Objects(%1%) have duplicated connectors. "
                                 "Some connectors may be missing in slicing result.\n"
                                 "Please report to PrusaSlicer team in which scenario this issue happened.\n"
-                                "Thank you.", names)).ShowModal();
+                                "Thank you."), names)).ShowModal();
 }
 
 void synchronize_model_after_cut(Model& model, const CutObjectBase& cut_id)

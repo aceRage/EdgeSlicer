@@ -37,14 +37,13 @@ constexpr const char *U1_MODEL = "Snapmaker U1";
 // Built once: it is read-only for every case below.
 struct SnapmakerTree
 {
-    std::string                  saved_data_dir;
     fs::path                     scratch;
     std::unique_ptr<PresetBundle> library;
     std::unique_ptr<PresetBundle> bundle;
 
     SnapmakerTree()
     {
-        saved_data_dir = data_dir();
+        const std::string saved_data_dir = data_dir();
         // Keep anything the loader writes (preset caches) out of the user's data directory.
         scratch = edge_test::snorca_tests_dir() / fs::unique_path("u1_profiles_%%%%%%%%");
         fs::create_directories(scratch);
@@ -56,10 +55,16 @@ struct SnapmakerTree
         bundle = std::make_unique<PresetBundle>();
         bundle->load_vendor_configs_from_json(profiles, PresetBundle::SM_BUNDLE, PresetBundle::LoadSystem,
                                               ForwardCompatibilitySubstitutionRule::EnableSilent, library.get());
+        // Put the data directory back now, not in the destructor: this object lives until the process exits.
+        // Until then every later test would run in the scratch folder and could save it as its own "previous"
+        // one, and at exit the run's folder is gone, so set_data_dir() throws out of a destructor.
+        try {
+            set_data_dir(saved_data_dir);
+        } catch (const std::exception &) {
+        }
     }
     ~SnapmakerTree()
     {
-        set_data_dir(saved_data_dir);
         boost::system::error_code ec;
         fs::remove_all(scratch, ec);
     }
@@ -542,12 +547,17 @@ TEST_CASE("The U1 plate list has its three plates plus Cool Plate and no Cool St
 
     CHECK(def->enum_values_u1 == std::vector<std::string>{ "Textured PEI Plate", "High Temp Plate", "Graphic Effect Plate", "Cool Plate" });
     REQUIRE(def->enum_labels_u1.size() == def->enum_values_u1.size());
+    CHECK(def->enum_labels_u1 == std::vector<std::string>{ "Textured PEI Plate", "Smooth PEI Plate", "Graphic Effect Plate", "Cool Plate" });
     for (const std::string &label : def->enum_labels_u1)
         CHECK(label != "Cool Steel Plate");
 
     const auto &ex = def->enum_values_ex;
     CHECK(std::find(ex.begin(), ex.end(), "Supertack Plate") != ex.end());
     CHECK(def->enum_values_ex.size() == def->enum_labels_ex.size());
+    REQUIRE(def->enum_labels_ex.size() >= 6);
+    CHECK(def->enum_labels_ex[0] == "Smooth Cool Plate");
+    CHECK(def->enum_labels_ex[2] == "Smooth PEI Plate");
+    CHECK(def->enum_labels_ex[5] == "Cool Steel Plate");
 }
 
 TEST_CASE("The U1 start G-code does not branch on the Cool Steel Plate", "[Preset][U1][BedType]")

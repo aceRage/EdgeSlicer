@@ -29,7 +29,9 @@ enum class CalibMode : int {
     Calib_Ironing_Flow,
     // Combined temperature × retraction stringing grid. Appended after Calib_Cornering so
     // #819's ironing-flow mode (ironing flow takes the slot before it).
-    Calib_Temp_Retract_Grid
+    Calib_Temp_Retract_Grid,
+    // Edge: a Z offset per row and a bottom flow per column of one-layer squares (FirstLayerTest.hpp).
+    Calib_First_Layer
 };
 
 enum class CalibState { Start = 0, Preset, Calibration, CoarseSave, FineCalibration, Save, Finish };
@@ -72,6 +74,13 @@ struct Calib_Params
     // nozzle knocks tall towers over more easily). True sets z_hop and filament_z_hop to 0 for the test.
     bool   disable_z_hop       = false;
 
+    // Edge: the max flowrate test's layer height (0 = its default, 0.8 x nozzle).
+    double max_flow_layer_height = 0.0;
+
+    // Calib_First_Layer: the first layer height the test was planned for, and the Z offset of each row (FL_rNN_cNN).
+    double              first_layer_test_height = 0.0;
+    std::vector<double> first_layer_test_z_offsets;
+
     CalibMode mode { CalibMode::Calib_None }; // Review F8
 };
 
@@ -94,6 +103,7 @@ static constexpr double      stringing_grid_label_tower_y    = 6.0;
 static constexpr double      stringing_grid_bed_margin       = 15.0;
 static constexpr double      stringing_grid_prime_tower_size = 35.0;
 static constexpr const char *stringing_grid_column_prefix    = "SG_col_";
+static constexpr const char *calib_first_layer_mode_name     = "first_layer_calib_mode";
 static constexpr const char *stringing_grid_label_name       = "SG_label";
 
 int                  stringing_grid_band_count(const Calib_Params &params);
