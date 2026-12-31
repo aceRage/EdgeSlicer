@@ -337,12 +337,15 @@ TEST_CASE("A Type2 tower on two nozzles purges every filament and nothing for th
     DynamicPrintConfig config = make_config();
     config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4}));
     config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75}));
-    // Two purges of 100 mm3.
+    // Two purges of 100 mm3: 200 / (0.2 * 50), more than the 12.5 mm the rows of the one change a layer makes take.
     for (const double change_length : {0., 10.}) {
         CAPTURE(change_length);
         config.set_key_value("filament_change_length", new ConfigOptionFloats({change_length, change_length}));
-        CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(type2_depth(2, 100.f, 50.f, 0.2f), 1e-4));
+        CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(200. / 10., 1e-9));
     }
+    // In a cyclic order both filaments purge on every layer, in whole rows.
+    config.set_key_value("toolchange_ordering", new ConfigOptionEnum<ToolChangeOrderingType>(ToolChangeOrderingType::Cyclic));
+    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(type2_depth(2, 100.f, 50.f, 0.2f), 1e-4));
 }
 
 // Orca #17953: WipeTower2 purges at least the filament's minimal purge at every change, so a prime

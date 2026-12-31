@@ -396,12 +396,15 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // of every row the walls and the ramming lines take, the rounding up to whole rows, the ram rows and the structure
     // line the tower adds, so the generated tower reached past its estimate and off the bed. A flush matrix purge
     // (semm_flush) is not known per change before slicing and keeps its volume estimate.
-    Vec2f planned = Vec2f::Zero();
+    const bool cyclic  = opt_enum("toolchange_ordering", int(ToolChangeOrderingType::Default)) == int(ToolChangeOrderingType::Cyclic);
+    Vec2f      planned = Vec2f::Zero();
     if (type2_bands.empty() && !type2_filaments.empty() && !semm_flush && volume > EPSILON) {
         const double               extra_flow = opt_float("wipe_tower_extra_flow") / 100.;
         WipeTower2::FootprintInput in;
         in.filaments          = type2_filaments;
-        in.changes            = purge_count;
+        // A layer starts with the loaded filament, so it changes one time less than it has filaments; a cyclic order
+        // starts every layer with the same one and changes to all of them.
+        in.changes            = cyclic ? filaments_cnt : filaments_cnt - 1;
         in.changes_factor     = mixed_layering ? purge_factor : 1.;
         in.width              = float(width);
         in.structure_width    = perimeter_width;
@@ -417,7 +420,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         in.extra_rib_length   = float(extra_rib_length);
         planned               = WipeTower2::estimate_footprint(in);
     }
-    if (planned.y() > EPSILON) {
+    if (planned.y() > EPSILON && !dual_nozzle) {
         footprint.width = planned.x();
         // A rib wall reaches the stability minimum with its ribs; a body keeps at least that depth reserved.
         footprint.depth = rib_wall ? double(planned.y()) : std::max(min_depth, double(planned.y()));
@@ -461,6 +464,12 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         }
         footprint.width = width;
         footprint.depth = depth;
+    }
+    // On two nozzles the volume holds a purge of every filament, one more than a layer usually makes. That room stays,
+    // so no tower moves off a place it fits, and the rows count where they need more.
+    if (planned.y() > EPSILON && dual_nozzle) {
+        footprint.width = std::max(footprint.width, double(planned.x()));
+        footprint.depth = std::max(footprint.depth, double(planned.y()));
     }
 
     footprint.brim_width = opt_float("prime_tower_brim_width");

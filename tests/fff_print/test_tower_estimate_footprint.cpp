@@ -130,9 +130,14 @@ TEST_CASE("The generated prime tower stays inside the estimate it is placed with
     const std::string wall      = GENERATE("rectangle", "rib");
     const double      width     = GENERATE(30., 40., 60.);
     const int         filaments = GENERATE(2, 4);
-    CAPTURE(machine->printer, wall, width, filaments);
+    // A cyclic tool order changes to every filament on every layer, one change more than the default order.
+    const std::string order     = GENERATE("default", "cyclic");
+    if (machine->bbl && order == "cyclic")
+        return; // a Type 1 tower's estimate counts every filament's purge as it is
+    CAPTURE(machine->printer, wall, width, filaments, order);
 
-    const DynamicPrintConfig cfg = machine_config(*machine, size_t(filaments), wall.c_str(), width);
+    DynamicPrintConfig cfg = machine_config(*machine, size_t(filaments), wall.c_str(), width);
+    cfg.set_deserialize_strict({ { "toolchange_ordering", order } });
     REQUIRE(resolve_wipe_tower_type(cfg) == (machine->bbl ? WipeTowerType::Type1 : WipeTowerType::Type2));
     Print print;
     Model model;
