@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:11-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -13582,6 +13582,9 @@ msgstr "교정 중"
 msgid "No step selected"
 msgstr "선택한 단계가 없습니다"
 
+msgid "The printer is printing."
+msgstr "프린터가 출력 중입니다."
+
 msgid "Auto-record Monitoring"
 msgstr "모니터링 자동 기록"
 
@@ -16410,6 +16413,13 @@ msgstr ""
 "일반 사전 설정에 매핑된 알 수 없는 필라멘트가 있습니다. EdgeSlicer를 업데이트"
 "하거나 EdgeSlicer를 다시 시작하여 시스템 사전 설정에 대한 업데이트가 있는지 "
 "확인하세요."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"다음 슬롯에는 같은 재료의 사전 설정을 찾을 수 없습니다. 슬라이스하기 전에 올"
+"바른 필라멘트를 선택하세요:"
 
 #, c-format
 msgid ""
@@ -23920,6 +23930,10 @@ msgid " and %1% more"
 msgstr " 외 %1%개"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1%의 브림을 해당 툴의 도달 가장자리에서 줄였습니다."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1%의 브림을 각 노즐의 도달 가장자리에서 줄였습니다."
 
@@ -23930,6 +23944,13 @@ msgstr "%1%의 브림을 왼쪽 노즐의 도달 가장자리에서 줄였습니
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1%의 브림을 오른쪽 노즐의 도달 가장자리에서 줄였습니다."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr "복사 및 반전 모드가 비워 두는 영역의 가장자리에서 스커트를 줄였습니다."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "스커트를 해당 툴의 도달 가장자리에서 줄였습니다."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "스커트를 각 노즐의 도달 가장자리에서 줄였습니다."
@@ -24039,13 +24060,11 @@ msgstr "노즐 %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"필라멘트 %1%은(는) %2% 노즐에 지정되어 있지만 %3% 중 일부가 그 노즐이 도달할 "
-"수 있는 영역(%4%)을 벗어납니다: 최대 %5$.1fmm, 위치 X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"필라멘트 %1%의 툴은 %2%에만 도달할 수 있지만 %3%의 일부가 그 밖에 있습니다: "
+"최대 %4$.1f mm, 위치 X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24053,6 +24072,24 @@ msgid ""
 msgstr ""
 "객체를 플레이트 중앙 쪽으로 옮기거나, 스커트 유형을 '객체당'으로 설정하거나, "
 "스커트를 끄세요."
+
+msgid "Move the object into that area."
+msgstr "객체를 해당 영역 안으로 옮기세요."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr "객체를 해당 영역 안으로 옮기거나, 툴이 도달하는 필라멘트로 출력하세요."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"필라멘트 %1%은(는) %2% 노즐에 지정되어 있지만 %3% 중 일부가 그 노즐이 도달할 "
+"수 있는 영역(%4%)을 벗어납니다: 최대 %5$.1fmm, 위치 X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
 
 #, boost-format
 msgid ""
@@ -24266,6 +24303,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"프라임 타워가 필라멘트 %1%의 툴이 도달할 수 있는 영역(X:%2$.0f-%3$.0f, Y:"
+"%4$.0f-%5$.0f)을 벗어나 있습니다. 프라임 타워를 플레이트 중앙 쪽으로 옮기세"
+"요."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24340,6 +24387,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "이 필라멘트로 출력하는 모든 것 또는 프라임 타워"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"%1%이(가) 필라멘트 %2%의 툴이 도달할 수 있는 영역(%3%)을 벗어나 있습니다."
 
 #, boost-format
 msgid ""
@@ -46749,6 +46801,23 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "온도는 필라멘트의 열변형 온도를 초과해서는 안 됩니다"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"슬롯 %1%에는 최대 %3%까지만 가열할 수 있는 %2%이(가) 들어 있습니다. 온도를 낮"
+"추거나 먼저 AMS에서 꺼내세요."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"슬롯 %1%의 필라멘트(%2%)는 건조 온도를 알 수 없으므로 PLA의 한계인 %3%이(가) "
+"적용됩니다. 슬롯의 필라멘트를 설정하거나 먼저 AMS에서 꺼내세요."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "최소 시간 값은 1보다 작을 수 없습니다."
 
@@ -52995,9 +53064,6 @@ msgstr "지금은 여기에서 이 파일을 시작할 수 없습니다."
 
 msgid "The printer has a paused print."
 msgstr "프린터에 일시정지된 출력이 있습니다."
-
-msgid "The printer is printing."
-msgstr "프린터가 출력 중입니다."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "다른 작업을 시작하기 전에 해당 작업을 완료하거나 취소하세요."

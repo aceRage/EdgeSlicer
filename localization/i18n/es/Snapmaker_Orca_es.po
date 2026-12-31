@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:11-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -14173,6 +14173,9 @@ msgstr "Calibrando"
 msgid "No step selected"
 msgstr "No se ha seleccionado paso"
 
+msgid "The printer is printing."
+msgstr "La impresora está imprimiendo."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitorización de Auto-Grabado"
 
@@ -17113,6 +17116,13 @@ msgstr ""
 "Hay algunos filamentos desconocidos mapeados al perfil genérico. Por favor "
 "actualice o reinicie EdgeSlicer para comprobar si hay una actualización de "
 "perfiles del sistema."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"No se encontró ningún perfil de su material para estas ranuras. Elija el "
+"filamento correcto para ellas antes de laminar:"
 
 #, c-format
 msgid ""
@@ -25024,6 +25034,12 @@ msgid " and %1% more"
 msgstr " y %1% más"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr ""
+"El borde de adherencia de %1% se ha acortado en el límite del alcance de su "
+"cabezal."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr ""
 "El borde de adherencia de %1% se ha acortado en el límite del alcance de "
@@ -25040,6 +25056,15 @@ msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr ""
 "El borde de adherencia de %1% se ha acortado en el límite del alcance de la "
 "boquilla derecha."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"La falda se ha acortado en el límite de la zona que los modos Copiar y "
+"Reflejar dejan libre."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "La falda se ha acortado en el límite del alcance de su cabezal."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "La falda se ha acortado en el límite del alcance de cada boquilla."
@@ -25157,13 +25182,11 @@ msgstr "boquilla %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"El filamento %1% está asignado a la boquilla %2%, pero parte de %3% está "
-"fuera de lo que esa boquilla puede alcanzar (%4%): hasta %5$.1f mm, en X:"
-"%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"El cabezal del filamento %1% solo alcanza %2%, pero una parte de %3% queda "
+"fuera: hasta %4$.1f mm, en X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25171,6 +25194,26 @@ msgid ""
 msgstr ""
 "Mueva los objetos hacia el centro de la bandeja, ponga el tipo de falda en "
 "Por objeto o desactive la falda."
+
+msgid "Move the object into that area."
+msgstr "Mueva el objeto a esa zona."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Mueva el objeto a esa zona, o imprímalo con un filamento cuyo cabezal llegue "
+"hasta él."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"El filamento %1% está asignado a la boquilla %2%, pero parte de %3% está "
+"fuera de lo que esa boquilla puede alcanzar (%4%): hasta %5$.1f mm, en X:"
+"%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25397,6 +25440,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"La torre de purga está fuera de lo que puede alcanzar el cabezal del "
+"filamento %1% (X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Mueva la torre de purga "
+"hacia el centro de la bandeja."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25477,6 +25530,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "todo lo que imprime, o la torre de purga"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"%1% está fuera de lo que puede alcanzar el cabezal del filamento %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -49620,6 +49678,24 @@ msgstr ""
 "La temperatura no debe superar la temperatura de distorsión térmica del "
 "filamento"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"La ranura %1% contiene %2%, que se puede calentar a %3% como máximo. Baje la "
+"temperatura o sáquelo primero del AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"No se conoce ninguna temperatura de secado para el filamento de la ranura "
+"%1% (%2%), así que el límite es el del PLA: %3%. Defina el filamento de la "
+"ranura o sáquelo primero del AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "El valor de tiempo mínimo no puede ser inferior a 1."
 
@@ -56136,9 +56212,6 @@ msgstr "Ahora no se puede iniciar este archivo desde aquí."
 
 msgid "The printer has a paused print."
 msgstr "La impresora tiene una impresión en pausa."
-
-msgid "The printer is printing."
-msgstr "La impresora está imprimiendo."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Termine o cancele ese trabajo antes de iniciar otro."

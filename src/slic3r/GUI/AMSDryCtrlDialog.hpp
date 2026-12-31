@@ -24,6 +24,7 @@ class Label;
 
 namespace Slic3r {
 class MachineObject;
+class Ams;
 namespace GUI {
 
 class AMSDryCtrlDialog : public DPIDialog
@@ -46,8 +47,7 @@ private:
     MachineObject *m_obj{nullptr};
     int            m_unit_type{0};
     bool           m_printing{false};
-    int            m_recommended{0};
-    bool           m_any_inserted{false};
+    std::vector<AmsDrying::LoadedSlot> m_loaded; // what is in the unit now
     bool           m_was_idle{true};
     bool           m_list_needs_default{true};
     std::optional<std::chrono::steady_clock::time_point> m_command_hold; // Start/Stop just sent
@@ -81,6 +81,7 @@ private:
     void create();
     void set_image(const std::string &name, int px);
     void apply_preset_for_selection();
+    void read_unit(const Ams &ams);
     void revalidate();
     void on_start();
     void on_stop();

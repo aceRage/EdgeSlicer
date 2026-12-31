@@ -1850,6 +1850,15 @@ public:
     // Empty (single-nozzle result) on single-nozzle machines and on the Snapmaker U1, which declare no
     // extruder_printable_area. See ExtruderAreas.hpp.
     ExtruderAreas         get_extruder_areas() const;
+    // A printer whose filaments keep their own tool (Sovol M1D): two nozzles or more, no shared nozzle, no filament grouping.
+    // Which tool prints a filament is then known from the settings, before slicing.
+    bool                  has_fixed_tools() const;
+    // The 0-based tool that prints a 0-based filament on such a printer, -1 on every other. Copy and Mirror print with the
+    // left head.
+    int                   fixed_tool_of_filament(unsigned int filament) const;
+    // What each tool of such a printer may print, plate-local: get_extruder_areas(), in Copy / Mirror less the part of the
+    // bed the mode keeps free for the copy. No areas when every tool reaches the same, and on every other printer.
+    ExtruderAreas         fixed_tool_areas() const;
     std::vector<Polygons> get_extruder_printable_polygons() const;
     std::vector<Polygons> get_extruder_unprintable_polygons() const;
 
