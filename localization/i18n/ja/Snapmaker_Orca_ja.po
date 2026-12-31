@@ -6135,6 +6135,13 @@ msgstr ""
 "クラッシュレポートはオンです。設定 > 一般 > プライバシーで再びオフにできま"
 "す。"
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"カスタム設定表示のレイアウトファイルを読み込めないため、非表示の設定はありま"
+"せん。"
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6564,6 +6571,19 @@ msgid ""
 msgstr ""
 "カスタム設定表示のレイアウトを保存できませんでした。EdgeSlicerを終了するまで"
 "は保持されます。"
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"カスタム設定表示のレイアウトファイルが破損していました。設定フォルダーに%sと"
+"して残し、新しいファイルを作成しました。"
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%sに以前のレイアウトがあります。「表示をカスタマイズ」でインポートできます。"
 
 msgid "Change Region"
 msgstr "地域を変更"
@@ -60314,6 +60334,14 @@ msgstr ""
 msgid "Filter settings"
 msgstr "設定を絞り込む"
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"ファイルからレイアウトを読み込みます。OKまたは適用をクリックすると使用されま"
+"す。"
+
+msgid "Save the layout shown here to a file."
+msgstr "ここに表示しているレイアウトをファイルに保存します。"
+
 msgid "Reset this page"
 msgstr "このページをリセット"
 
@@ -60332,6 +60360,37 @@ msgstr ""
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OKまたは適用を押すと、設定がカスタム表示に切り替わります。"
+
+msgid "Settings view layout"
+msgstr "設定表示のレイアウト"
+
+msgid "Import a settings view layout"
+msgstr "設定表示のレイアウトをインポート"
+
+msgid "The file cannot be read."
+msgstr "ファイルを読み込めません。"
+
+msgid "The file holds no settings view layout."
+msgstr "このファイルには設定表示のレイアウトが含まれていません。"
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"このレイアウトは新しいバージョンのEdgeSlicerのものです。このバージョンで認識"
+"できない内容は省かれます。"
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"レイアウトを読み込みました。使用するにはOKまたは適用、取り消すには「元に戻"
+"す」をクリックしてください。"
+
+msgid "Export the settings view layout"
+msgstr "設定表示のレイアウトをエクスポート"
+
+msgid "The file could not be saved."
+msgstr "ファイルを保存できませんでした。"
 
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."

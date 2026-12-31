@@ -6297,6 +6297,13 @@ msgstr ""
 "Az összeomlási jelentések be vannak kapcsolva. A Beállítások > Általános > "
 "Adatvédelem alatt kapcsolhatod ki őket."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Az egyéni beállításnézet elrendezésfájlja nem olvasható, ezért egy beállítás "
+"sincs elrejtve."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6741,6 +6748,20 @@ msgid ""
 msgstr ""
 "Az egyéni beállításnézet elrendezését nem sikerült menteni. Az EdgeSlicer "
 "bezárásáig megmarad."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Az egyéni beállításnézet elrendezésfájlja sérült volt. %s néven megmaradt a "
+"konfigurációs mappában, és új fájl készült."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"A(z) %s egy korábbi elrendezést tartalmaz: a „Nézet testreszabása” "
+"importálni tudja."
 
 msgid "Change Region"
 msgstr "Régió váltása"
@@ -62296,6 +62317,14 @@ msgstr ""
 msgid "Filter settings"
 msgstr "Beállítások szűrése"
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Elrendezés betöltése fájlból. Az OK vagy az Alkalmaz gombra kattintva lép "
+"érvénybe."
+
+msgid "Save the layout shown here to a file."
+msgstr "Az itt látható elrendezés mentése fájlba."
+
 msgid "Reset this page"
 msgstr "Oldal visszaállítása"
 
@@ -62314,6 +62343,37 @@ msgstr ""
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "Az OK és az Alkalmaz a beállításokat is az egyéni nézetre váltja."
+
+msgid "Settings view layout"
+msgstr "Beállításnézet elrendezése"
+
+msgid "Import a settings view layout"
+msgstr "Beállításnézet elrendezésének importálása"
+
+msgid "The file cannot be read."
+msgstr "A fájl nem olvasható."
+
+msgid "The file holds no settings view layout."
+msgstr "A fájl nem tartalmaz beállításnézet-elrendezést."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Az elrendezés egy újabb EdgeSlicerből származik. Amit ez a verzió nem ismer, "
+"kimarad."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Az elrendezés betöltve. Az OK vagy az Alkalmaz gombbal használhatja, a "
+"Visszavonással elvetheti."
+
+msgid "Export the settings view layout"
+msgstr "Beállításnézet elrendezésének exportálása"
+
+msgid "The file could not be saved."
+msgstr "A fájlt nem sikerült menteni."
 
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."

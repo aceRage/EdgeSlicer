@@ -238,6 +238,20 @@ std::set<std::string> Tab::changed_settings()
     return keys;
 }
 
+std::vector<const Page*> Tab::pages_hidden_by_user() const
+{
+    std::vector<const Page*> out;
+    ViewFilter               filter = view_filter();
+    if (filter.custom == nullptr)
+        return out;
+    filter.custom = nullptr;
+    for (const PageShp& page : m_pages)
+        if (!page->get_show() && std::any_of(page->m_optgroups.begin(), page->m_optgroups.end(),
+                                             [&](const ConfigOptionsGroupShp& group) { return group->is_visible(filter); }))
+            out.push_back(page.get());
+    return out;
+}
+
 void Tab::reveal_hidden_settings(const Page& page)
 {
     const ViewFilter filter = view_filter();

@@ -6198,6 +6198,13 @@ msgid ""
 msgstr ""
 "Hlášení o pádech jsou zapnutá. Vypnete je v Nastavení > Obecné > Soukromí."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Soubor s rozvržením vlastního zobrazení nastavení nelze přečíst, proto "
+"nejsou skryta žádná nastavení."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6637,6 +6644,19 @@ msgid ""
 msgstr ""
 "Rozvržení vlastního zobrazení nastavení se nepodařilo uložit. Zůstane "
 "zachováno, dokud EdgeSlicer nezavřete."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Soubor s rozvržením vlastního zobrazení nastavení byl poškozen. Zůstal jako "
+"%s ve složce s konfigurací a byl založen nový."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s obsahuje starší rozvržení: „Přizpůsobit zobrazení“ ho může importovat."
 
 msgid "Change Region"
 msgstr "Změnit region"
@@ -61139,6 +61159,13 @@ msgstr ""
 msgid "Filter settings"
 msgstr "Filtrovat nastavení"
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Načte rozvržení ze souboru. Použije se, když kliknete na OK nebo Použít."
+
+msgid "Save the layout shown here to a file."
+msgstr "Uloží zde zobrazené rozvržení do souboru."
+
 msgid "Reset this page"
 msgstr "Obnovit tuto stránku"
 
@@ -61157,6 +61184,37 @@ msgstr ""
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK a Použít také přepnou nastavení na vlastní zobrazení."
+
+msgid "Settings view layout"
+msgstr "Rozvržení zobrazení nastavení"
+
+msgid "Import a settings view layout"
+msgstr "Importovat rozvržení zobrazení nastavení"
+
+msgid "The file cannot be read."
+msgstr "Soubor nelze přečíst."
+
+msgid "The file holds no settings view layout."
+msgstr "Soubor neobsahuje žádné rozvržení zobrazení nastavení."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Rozvržení pochází z novější verze EdgeSlicer. Co tato verze nezná, je "
+"vynecháno."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Rozvržení je načteno. Kliknutím na OK nebo Použít ho použijete, tlačítkem "
+"Zpět ho vrátíte."
+
+msgid "Export the settings view layout"
+msgstr "Exportovat rozvržení zobrazení nastavení"
+
+msgid "The file could not be saved."
+msgstr "Soubor se nepodařilo uložit."
 
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."

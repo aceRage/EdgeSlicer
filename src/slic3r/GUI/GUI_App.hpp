@@ -903,7 +903,8 @@ public:
     // The view Custom starts from: the layout's, or without one what user_mode says.
     ViewChoice      custom_view_base();
     // Changes the layout, writes it and refreshes the settings; tells the user when it could not be written.
-    void            change_custom_view(const std::function<void(CustomViewLayout&)>& change);
+    // `backup`: what the file held goes to custom_view.bak.json (a change of many settings at once).
+    void            change_custom_view(const std::function<void(CustomViewLayout&)>& change, bool backup = false);
     // The layout the "Customize view" window made: written, and shown (the settings switch to the Custom view).
     void            apply_custom_view(const CustomViewLayout& layout);
     // Options the user jumped to from search (or a hint) while the Bambu or Custom view hid them: shown, with a

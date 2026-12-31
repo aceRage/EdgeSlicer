@@ -1499,6 +1499,13 @@ void GUI_App::run_test_crash_if_asked()
     }).detach();
 }
 
+static void warn_custom_view(const wxString& text)
+{
+    if (Plater* plater = wxGetApp().plater(); plater != nullptr && plater->get_notification_manager() != nullptr)
+        plater->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                              NotificationManager::NotificationLevel::WarningNotificationLevel, into_u8(text));
+}
+
 void GUI_App::post_init()
 {
     assert(initialized());
@@ -1512,6 +1519,9 @@ void GUI_App::post_init()
     // ZIP work-folder clean-up (on by default, 30 days): a low-priority background pass once the
     // event loop runs, so it never delays the window.
     CallAfter([]() { ZipCleanup::start(ZipCleanup::Mode::Auto); });
+    if (get_view_choice() == ViewChoice::Custom)
+        if (const auto state = custom_view().state(); state == CustomViewStore::State::Damaged || state == CustomViewStore::State::Unreadable)
+            CallAfter([]() { warn_custom_view(_L("The layout file of the Custom settings view cannot be read, so no settings are hidden.")); });
 #ifdef EDGE_PYTHON_PLUGINS
     // Plugin imports (PR 3): the same kind of pass for <cache>/EdgeSlicer/PluginImports.
     CallAfter([]() { PluginImportCleanup::start(PluginImportCleanup::Mode::Auto); });
@@ -8963,12 +8973,27 @@ static void show_custom_view_not_saved(const std::string& why)
                             from_u8(why));
 }
 
-void GUI_App::change_custom_view(const std::function<void(CustomViewLayout&)>& change)
+// A damaged file was replaced: says where it is, and that there is a backup.
+static void tell_damaged_custom_view(CustomViewStore& store)
+{
+    const std::string kept = store.take_damaged_copy();
+    if (kept.empty())
+        return;
+    const auto name = [](const std::string& path) { return from_u8(boost::filesystem::path(path).filename().string()); };
+    wxString   text = wxString::Format(_L("The layout file of the Custom settings view was damaged. It is kept as %s in the configuration folder, and a new one was started."),
+                                     name(kept));
+    boost::system::error_code ec;
+    if (boost::filesystem::exists(store.backup_path(), ec))
+        text += " " + wxString::Format(_L("%s holds an earlier layout: \"Customize view\" can import it."), name(store.backup_path()));
+    warn_custom_view(text);
+}
+
+void GUI_App::change_custom_view(const std::function<void(CustomViewLayout&)>& change, bool backup)
 {
     const SettingsView     view = get_settings_view();
     const ConfigOptionMode mode = get_mode();
     std::string            why;
-    const bool             saved = custom_view().update(change, &why);
+    const bool             saved = custom_view().update(change, &why, backup);
     if (get_view_choice() == ViewChoice::Custom) {
         // The base's level, for a build that does not know this view.
         app_config->set("user_mode", view_choice_config(ViewChoice::Custom, custom_view_base()).user_mode);
@@ -8981,6 +9006,7 @@ void GUI_App::change_custom_view(const std::function<void(CustomViewLayout&)>& c
                 tab->update_mode();
         }
     }
+    tell_damaged_custom_view(m_custom_view);
     if (!saved)
         show_custom_view_not_saved(why);
 }
@@ -8989,7 +9015,7 @@ void GUI_App::apply_custom_view(const CustomViewLayout& layout)
 {
     // What was opened from search and is hidden now goes too.
     m_settings_view_revealed.clear();
-    change_custom_view([&layout](CustomViewLayout& in_use) { in_use = layout; });
+    change_custom_view([&layout](CustomViewLayout& in_use) { in_use = layout; }, true);
     save_view_choice(ViewChoice::Custom);
 }
 
@@ -9017,6 +9043,7 @@ void GUI_App::save_view_choice(ViewChoice choice)
         app_config->set("settings_view", cfg.settings_view);
     m_settings_view_revealed.clear();
     update_mode();
+    tell_damaged_custom_view(m_custom_view);
     if (!saved)
         show_custom_view_not_saved(why);
 }

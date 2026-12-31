@@ -6304,6 +6304,13 @@ msgstr ""
 "Strigčių ataskaitos įjungtos. Išjungti jas galima „Parinktys“ > „Bendras“ > "
 "„Privatumas“."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Savo nustatymų rodinio išdėstymo failo nepavyko perskaityti, todėl jokie "
+"nustatymai nepaslėpti."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6744,6 +6751,19 @@ msgid ""
 msgstr ""
 "Nepavyko įrašyti savo nustatymų rodinio išdėstymo. Jis išliks, kol "
 "uždarysite „EdgeSlicer“."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Savo nustatymų rodinio išdėstymo failas buvo sugadintas. Jis paliktas "
+"konfigūracijos aplanke pavadinimu %s, o vietoj jo pradėtas naujas."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s yra ankstesnis išdėstymas: jį galima importuoti lange „Pritaikyti rodinį“."
 
 msgid "Change Region"
 msgstr "Pakeisti regioną"
@@ -62127,6 +62147,13 @@ msgstr ""
 msgid "Filter settings"
 msgstr "Filtruoti nustatymus"
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Įkelia išdėstymą iš failo. Jis naudojamas spustelėjus „Gerai“ arba „Taikyti“."
+
+msgid "Save the layout shown here to a file."
+msgstr "Įrašo čia rodomą išdėstymą į failą."
+
 msgid "Reset this page"
 msgstr "Atkurti šį puslapį"
 
@@ -62144,6 +62171,37 @@ msgstr ""
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "„Gerai“ ir „Taikyti“ taip pat perjungia nustatymus į savą rodinį."
+
+msgid "Settings view layout"
+msgstr "Nustatymų rodinio išdėstymas"
+
+msgid "Import a settings view layout"
+msgstr "Importuoti nustatymų rodinio išdėstymą"
+
+msgid "The file cannot be read."
+msgstr "Failo nepavyko perskaityti."
+
+msgid "The file holds no settings view layout."
+msgstr "Faile nėra nustatymų rodinio išdėstymo."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Išdėstymas sukurtas naujesne „EdgeSlicer“ versija. Tai, ko ši versija "
+"nepažįsta, praleidžiama."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Išdėstymas įkeltas. Spustelėkite „Gerai“ arba „Taikyti“, kad jį naudotumėte, "
+"arba „Anuliuoti“, kad atsisakytumėte."
+
+msgid "Export the settings view layout"
+msgstr "Eksportuoti nustatymų rodinio išdėstymą"
+
+msgid "The file could not be saved."
+msgstr "Failo nepavyko įrašyti."
 
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."

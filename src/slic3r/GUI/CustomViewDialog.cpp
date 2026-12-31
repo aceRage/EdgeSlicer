@@ -13,9 +13,11 @@
 #include "Widgets/StateColor.hpp"
 #include "Widgets/TextInput.hpp"
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 #include <wx/dcclient.h>
+#include <wx/filedlg.h>
 #include <wx/sizer.h>
 
 #include <algorithm>
@@ -81,6 +83,28 @@ void read_tab(Tab& tab, std::vector<CustomViewCatalogue::Page>& pages, std::vect
 }
 
 } // namespace
+
+CustomViewCatalogue read_custom_view_catalogue(CustomViewNames& names)
+{
+    GUI_App&            app = wxGetApp();
+    CustomViewCatalogue catalogue;
+    const auto          read = [&](Preset::Type type, CustomViewKind of, std::vector<CustomViewCatalogue::Page>& pages) {
+        if (Tab* tab = app.get_tab(type); tab != nullptr && tab->custom_view_kind() == of)
+            read_tab(*tab, pages, names.pages[of]);
+    };
+    read(Preset::TYPE_PRINT, CustomViewKind::Process, catalogue.process);
+    read(Preset::TYPE_FILAMENT, CustomViewKind::Filament, catalogue.filament);
+    read(Preset::TYPE_PRINTER, CustomViewKind::Printer, catalogue.printer);
+    // The page of the object tabs that the Process tab does not have. Its settings are copies of the others.
+    if (!catalogue.process.empty())
+        if (Tab* objects = app.get_model_tab(); objects != nullptr)
+            for (const PageShp& own : objects->get_pages())
+                if (std::none_of(catalogue.process.begin(), catalogue.process.end(), [&](const auto& listed) { return listed.key == own->view_key; })) {
+                    catalogue.process.push_back({own->view_key, {}});
+                    names.pages[CustomViewKind::Process].push_back({Tab::translate_category(own->title(), objects->type()), {}});
+                }
+    return catalogue;
+}
 
 // ------------------------------------------------------------------------------------------------ the tree
 
@@ -405,27 +429,11 @@ CustomViewDialog::CustomViewDialog(wxWindow* parent, CustomViewKind kind, const 
 {
     SetBackgroundColour(*wxWHITE);
 
-    GUI_App&            app = wxGetApp();
-    CustomViewCatalogue catalogue;
-    const auto          read = [&](Preset::Type type, CustomViewKind of, std::vector<CustomViewCatalogue::Page>& pages) {
-        Tab* tab = app.get_tab(type);
-        if (tab == nullptr || tab->custom_view_kind() != of)
-            return;
-        read_tab(*tab, pages, m_names.pages[of]);
-        if (!pages.empty())
+    GUI_App&            app       = wxGetApp();
+    CustomViewCatalogue catalogue = read_custom_view_catalogue(m_names);
+    for (CustomViewKind of : {CustomViewKind::Process, CustomViewKind::Filament, CustomViewKind::Printer})
+        if (!catalogue.pages(of).empty())
             m_kinds.push_back(of);
-    };
-    read(Preset::TYPE_PRINT, CustomViewKind::Process, catalogue.process);
-    read(Preset::TYPE_FILAMENT, CustomViewKind::Filament, catalogue.filament);
-    read(Preset::TYPE_PRINTER, CustomViewKind::Printer, catalogue.printer);
-    // The page of the object tabs that the Process tab does not have. Its settings are copies of the others.
-    if (!catalogue.process.empty())
-        if (Tab* objects = app.get_model_tab(); objects != nullptr)
-            for (const PageShp& own : objects->get_pages())
-                if (std::none_of(catalogue.process.begin(), catalogue.process.end(), [&](const auto& listed) { return listed.key == own->view_key; })) {
-                    catalogue.process.push_back({own->view_key, {}});
-                    m_names.pages[CustomViewKind::Process].push_back({Tab::translate_category(own->title(), objects->type()), {}});
-                }
 
     app.custom_view().refresh(); // another EdgeSlicer may have changed it
     CustomViewLayout layout = app.custom_view().layout();
@@ -465,7 +473,18 @@ CustomViewDialog::CustomViewDialog(wxWindow* parent, CustomViewKind kind, const 
     for (CustomViewKind of : m_kinds)
         kinds.push_back(of == CustomViewKind::Process ? _L("Process") : of == CustomViewKind::Filament ? _L("Filament") : _L("Printer"));
     m_kind = new SegmentedToggle(this, kinds, 0, SegmentedToggle::Style::Pill);
-    top->Add(m_kind, 0, wxLEFT | wxRIGHT | wxTOP, gap);
+    auto* import_button = new Button(this, _L("Import") + dots);
+    import_button->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    import_button->SetToolTip(_L("Load a layout from a file. It is used when you click OK or Apply."));
+    auto* export_button = new Button(this, _L("Export") + dots);
+    export_button->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    export_button->SetToolTip(_L("Save the layout shown here to a file."));
+    auto* kind_row = new wxBoxSizer(wxHORIZONTAL);
+    kind_row->Add(m_kind, 0, wxALIGN_CENTER_VERTICAL);
+    kind_row->AddStretchSpacer(1);
+    kind_row->Add(import_button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+    kind_row->Add(export_button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+    top->Add(kind_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, gap);
 
     m_tree = new CustomViewTree(this, *m_editor, m_names);
     m_tree->SetMinSize(wxSize(FromDIP(520), FromDIP(380)));
@@ -504,6 +523,8 @@ CustomViewDialog::CustomViewDialog(wxWindow* parent, CustomViewKind kind, const 
         m_editor->redo();
         refresh();
     });
+    import_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { import_layout(); });
+    export_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { export_layout(); });
     m_kind->bindSelectionCallback([this](int index) { m_tree->show_kind(m_kinds[index]); });
     m_tree->on_click = [this](bool done) {
         refresh();
@@ -563,6 +584,38 @@ void CustomViewDialog::refresh()
 }
 
 void CustomViewDialog::apply() { wxGetApp().apply_custom_view(m_editor->layout()); }
+
+static wxString layout_files() { return _L("Settings view layout") + " (*.json)|*.json"; }
+
+void CustomViewDialog::import_layout()
+{
+    wxFileDialog pick(this, _L("Import a settings view layout"), from_u8(wxGetApp().app_config->get_last_dir()), wxEmptyString, layout_files(),
+                      wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    if (pick.ShowModal() != wxID_OK)
+        return;
+    CustomViewFile::Content content;
+    switch (CustomViewFile::import_file(into_u8(pick.GetPath()), content)) {
+    case CustomViewFile::ImportError::Unreadable: show_error(this, _L("The file cannot be read.")); return;
+    case CustomViewFile::ImportError::NoLayout: show_error(this, _L("The file holds no settings view layout.")); return;
+    case CustomViewFile::ImportError::None: break;
+    }
+    m_editor->replace(content.layout);
+    refresh();
+    m_message->SetLabel(content.version > CustomViewFile::version ?
+                            _L("The layout comes from a newer EdgeSlicer. What this version does not know is left out.") :
+                            _L("The layout is loaded. Click OK or Apply to use it, Undo to take it back."));
+}
+
+void CustomViewDialog::export_layout()
+{
+    wxFileDialog pick(this, _L("Export the settings view layout"), from_u8(wxGetApp().app_config->get_last_dir()), "settings_view.json", layout_files(),
+                      wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (pick.ShowModal() != wxID_OK)
+        return;
+    std::string why;
+    if (!CustomViewFile::export_file(into_u8(pick.GetPath()), m_editor->layout(), &why))
+        show_error(this, _L("The file could not be saved.") + "\n\n" + from_u8(why));
+}
 
 void CustomViewDialog::on_char_hook(wxKeyEvent& event)
 {

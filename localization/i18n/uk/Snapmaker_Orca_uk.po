@@ -6283,6 +6283,13 @@ msgstr ""
 "Звіти про збої увімкнено. Знову вимкнути їх можна в «Налаштування > Загальні "
 "> Приватність»."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Не вдається прочитати файл компонування власного вигляду налаштувань, тому "
+"жодне налаштування не приховане."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6721,6 +6728,20 @@ msgid ""
 msgstr ""
 "Не вдалося зберегти компонування власного вигляду налаштувань. Воно діє до "
 "закриття EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Файл компонування власного вигляду налаштувань був пошкоджений. Його "
+"збережено як %s у теці конфігурації, і створено новий."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s містить попереднє компонування: його можна імпортувати у вікні "
+"«Налаштувати вигляд»."
 
 msgid "Change Region"
 msgstr "Змінити регіон"
@@ -62029,6 +62050,14 @@ msgstr ""
 msgid "Filter settings"
 msgstr "Фільтр налаштувань"
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Завантажує компонування з файлу. Воно почне діяти, коли ви натиснете «OK» "
+"або «Застосувати»."
+
+msgid "Save the layout shown here to a file."
+msgstr "Зберігає показане тут компонування у файл."
+
 msgid "Reset this page"
 msgstr "Скинути цю сторінку"
 
@@ -62048,6 +62077,37 @@ msgstr ""
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr ""
 "Кнопки «OK» і «Застосувати» також перемикають налаштування на власний вигляд."
+
+msgid "Settings view layout"
+msgstr "Компонування вигляду налаштувань"
+
+msgid "Import a settings view layout"
+msgstr "Імпортувати компонування вигляду налаштувань"
+
+msgid "The file cannot be read."
+msgstr "Не вдається прочитати файл."
+
+msgid "The file holds no settings view layout."
+msgstr "Файл не містить компонування вигляду налаштувань."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Компонування походить з новішої версії EdgeSlicer. Те, чого ця версія не "
+"знає, пропущено."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Компонування завантажено. Натисніть «OK» або «Застосувати», щоб використати "
+"його, або «Скасувати», щоб повернути попереднє."
+
+msgid "Export the settings view layout"
+msgstr "Експортувати компонування вигляду налаштувань"
+
+msgid "The file could not be saved."
+msgstr "Не вдалося зберегти файл."
 
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."

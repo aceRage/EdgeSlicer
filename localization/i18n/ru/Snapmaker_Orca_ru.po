@@ -6315,6 +6315,13 @@ msgstr ""
 "Отчёты о сбоях включены. Снова отключить их можно в «Параметры» > «Общие» > "
 "«Конфиденциальность»."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Не удаётся прочитать файл раскладки своего вида настроек, поэтому ни одна "
+"настройка не скрыта."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6749,6 +6756,20 @@ msgid ""
 msgstr ""
 "Не удалось сохранить раскладку своего вида настроек. Она действует до "
 "закрытия EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Файл раскладки своего вида настроек был повреждён. Он сохранён как %s в "
+"папке конфигурации, и создан новый."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"В %s находится прежняя раскладка: её можно импортировать в окне «Настройка "
+"вида»."
 
 msgid "Change Region"
 msgstr "Сменить регион"
@@ -62405,6 +62426,14 @@ msgstr ""
 msgid "Filter settings"
 msgstr "Фильтр настроек"
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Загружает раскладку из файла. Она начнёт действовать, когда вы нажмёте «ОК» "
+"или «Применить»."
+
+msgid "Save the layout shown here to a file."
+msgstr "Сохраняет показанную здесь раскладку в файл."
+
 msgid "Reset this page"
 msgstr "Сбросить эту страницу"
 
@@ -62422,6 +62451,37 @@ msgstr ""
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "Кнопки «ОК» и «Применить» также переключают настройки на свой вид."
+
+msgid "Settings view layout"
+msgstr "Раскладка вида настроек"
+
+msgid "Import a settings view layout"
+msgstr "Импорт раскладки вида настроек"
+
+msgid "The file cannot be read."
+msgstr "Не удаётся прочитать файл."
+
+msgid "The file holds no settings view layout."
+msgstr "В файле нет раскладки вида настроек."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Раскладка создана в более новой версии EdgeSlicer. То, чего эта версия не "
+"знает, пропущено."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Раскладка загружена. Нажмите «ОК» или «Применить», чтобы использовать её, "
+"или отмените действие, чтобы вернуть прежнюю."
+
+msgid "Export the settings view layout"
+msgstr "Экспорт раскладки вида настроек"
+
+msgid "The file could not be saved."
+msgstr "Не удалось сохранить файл."
 
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."

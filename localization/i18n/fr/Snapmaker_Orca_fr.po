@@ -6417,6 +6417,13 @@ msgstr ""
 "Les rapports de plantage sont activés. Préférences > Général > "
 "Confidentialité permet de les désactiver."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Le fichier de disposition de la vue personnalisée des réglages ne peut pas "
+"être lu, aucun réglage n’est donc masqué."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6865,6 +6872,21 @@ msgid ""
 msgstr ""
 "La disposition de la vue personnalisée des réglages n’a pas pu être "
 "enregistrée. Elle est conservée jusqu’à la fermeture d’EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Le fichier de disposition de la vue personnalisée des réglages était "
+"endommagé. Il est conservé sous le nom %s dans le dossier de configuration, "
+"et un nouveau a été créé."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s contient une disposition antérieure : « Personnaliser la vue » peut "
+"l’importer."
 
 msgid "Change Region"
 msgstr "Changer de région"
@@ -63687,6 +63709,14 @@ msgstr ""
 msgid "Filter settings"
 msgstr "Filtrer les réglages"
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Charge une disposition depuis un fichier. Elle est utilisée lorsque vous "
+"cliquez sur OK ou Appliquer."
+
+msgid "Save the layout shown here to a file."
+msgstr "Enregistre dans un fichier la disposition affichée ici."
+
 msgid "Reset this page"
 msgstr "Réinitialiser cette page"
 
@@ -63705,6 +63735,37 @@ msgstr ""
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK et Appliquer font aussi passer les réglages à la vue personnalisée."
+
+msgid "Settings view layout"
+msgstr "Disposition de la vue des réglages"
+
+msgid "Import a settings view layout"
+msgstr "Importer une disposition de la vue des réglages"
+
+msgid "The file cannot be read."
+msgstr "Le fichier ne peut pas être lu."
+
+msgid "The file holds no settings view layout."
+msgstr "Le fichier ne contient aucune disposition de la vue des réglages."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"La disposition provient d’un EdgeSlicer plus récent. Ce que cette version ne "
+"connaît pas est ignoré."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"La disposition est chargée. Cliquez sur OK ou Appliquer pour l’utiliser, sur "
+"Annuler l’action pour revenir en arrière."
+
+msgid "Export the settings view layout"
+msgstr "Exporter la disposition de la vue des réglages"
+
+msgid "The file could not be saved."
+msgstr "Le fichier n’a pas pu être enregistré."
 
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
