@@ -435,6 +435,42 @@ TEST_CASE("Heat up for tower interfaces waits for the interface temperature and 
     }
 }
 
+TEST_CASE("A tower interface below the print temperature waits for the print temperature before the part", "[TowerInterface]")
+{
+    // The cool-down during the tower has nothing to cool here: it must not leave the part a cold nozzle.
+    const std::string cool_early = GENERATE(as<std::string>{}, "0", "1");
+    for (const Machine *m : all_machines) {
+        DYNAMIC_SECTION(m->name << " cool-down " << cool_early)
+        {
+            Print      print;
+            Model      model;
+            const auto cfg = machine_config(*m, { { "wipe_tower_interface_temp", "1" },
+                                                  { "enable_tower_interface_cooldown_during_tower", cool_early },
+                                                  { "filament_tower_interface_print_temp", "191,192" },
+                                                  { "nozzle_temperature", "221,242" },
+                                                  { "wipe_tower_material_blocks", BLOCKS_OFF } });
+            slice(print, model, cfg, *m);
+
+            const TowerChanges changes = tower_changes(print);
+            REQUIRE(! changes.later.empty());
+            for (const WipeTower::ToolChangeResult *tcr : changes.later) {
+                const std::string &g       = tcr->gcode;
+                const bool         to_a    = tcr->new_tool == 0;
+                const size_t       at_wait = g.find(to_a ? "M109 S191" : "M109 S192");
+                const size_t       at_wipe = g.find("; CP TOOLCHANGE WIPE");
+                INFO(g);
+                REQUIRE(at_wait != std::string::npos);
+                REQUIRE(at_wipe != std::string::npos);
+                CHECK(at_wait < at_wipe);
+                const size_t at_back = g.find(to_a ? "M109 S221" : "M109 S242", at_wipe);
+                CHECK(at_back != std::string::npos);
+                CHECK(at_back < g.find("; CP TOOLCHANGE END"));
+                CHECK(g.find("tower interface cool down during tower") == std::string::npos);
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------
 // B: run-in from outside the tower
 // ---------------------------------------------------------------------------------------------------

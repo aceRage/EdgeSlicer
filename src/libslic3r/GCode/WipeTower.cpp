@@ -7492,11 +7492,11 @@ void WipeTower::interface_before_wipe(WipeTowerWriter &writer, const WipeTowerIn
         else
             writer.append(GCodeWriter::set_temperature(fp.interface_temperature, m_gcode_flavor, true, fp.physical_extruder, "tower interface temperature"));
         // Orca #12266: the normal temperature goes back on now, without a wait, so the nozzle cools during the purge.
-        if (m_interface.cooldown_during_tower) {
-            const bool heating = fp.nozzle_temperature > fp.interface_temperature;
+        // Edge: only from an interface temperature above it; heating up needs the wait of interface_after_wipe().
+        if (m_interface.cooldown_during_tower && fp.interface_temperature > fp.nozzle_temperature) {
             if (m_handle_hotend_as_extruder)
-                writer.append(std::string(heating ? "" : "M400\n") + "M104 I" + std::to_string(tool_change.new_tool) + " S" +
-                              std::to_string(fp.nozzle_temperature) + " N0" + (heating ? " W" : " C") + " ;tower interface cool down during tower\n");
+                writer.append("M400\nM104 I" + std::to_string(tool_change.new_tool) + " S" + std::to_string(fp.nozzle_temperature) +
+                              " N0 C ;tower interface cool down during tower\n");
             else
                 writer.append(GCodeWriter::set_temperature(fp.nozzle_temperature, m_gcode_flavor, false, fp.physical_extruder,
                                                            "tower interface cool down during tower"));
@@ -7656,9 +7656,9 @@ void WipeTower::interface_after_wipe(WipeTowerWriter &writer, const WipeTowerInf
 {
     const FilamentParameters &fp = m_filpar[tool_change.new_tool];
     // Back to the normal temperature; wait only if that means heating up. With the cool-down during the tower
-    // (Orca #12266) that happened before the purge.
-    if (m_interface.temp && fp.interface_temperature != fp.nozzle_temperature && !m_interface.cooldown_during_tower) {
-        const bool heating = fp.nozzle_temperature > fp.interface_temperature;
+    // (Orca #12266) a hotter nozzle went back before the purge.
+    const bool heating = fp.nozzle_temperature > fp.interface_temperature;
+    if (m_interface.temp && fp.interface_temperature != fp.nozzle_temperature && (heating || !m_interface.cooldown_during_tower)) {
         // Bambu Studio 2.9.1 format_line_M104() / format_line_M109() on a hotend_as_extruder printer (H3C): the
         // filament names the nozzle (I), N0 marks a slicer line, a cooling M104 waits for the moves and carries C.
         if (m_handle_hotend_as_extruder) {
