@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 17:56-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -14227,6 +14227,9 @@ msgstr "Étalonnage"
 msgid "No step selected"
 msgstr "Aucune étape sélectionnée"
 
+msgid "The printer is printing."
+msgstr "L’imprimante est en train d’imprimer."
+
 msgid "Auto-record Monitoring"
 msgstr "Surveillance de l'enregistrement automatique"
 
@@ -17202,6 +17205,13 @@ msgstr ""
 "Il existe des filaments inconnus mappés sur un préréglage générique. "
 "Veuillez mettre à jour ou redémarrer EdgeSlicer pour vérifier s'il existe "
 "une mise à jour des préréglages système."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Aucun préréglage de leur matériau n'a été trouvé pour ces emplacements. "
+"Choisissez le bon filament pour eux avant de découper :"
 
 #, c-format
 msgid ""
@@ -50076,6 +50086,24 @@ msgstr ""
 "La température ne doit pas dépasser la température de déformation thermique "
 "du filament"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"L'emplacement %1% contient du %2%, qui peut être chauffé à %3% au maximum. "
+"Baissez la température ou retirez-le d'abord de l'AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Aucune température de séchage n'est connue pour le filament de l'emplacement "
+"%1% (%2%), la limite est donc celle du PLA : %3%. Définissez le filament de "
+"l'emplacement ou retirez-le d'abord de l'AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "La valeur minimale de temps ne peut pas être inférieure à 1."
 
@@ -56632,9 +56660,6 @@ msgstr "Ce fichier ne peut pas être lancé d’ici pour le moment."
 
 msgid "The printer has a paused print."
 msgstr "L’imprimante a une impression en pause."
-
-msgid "The printer is printing."
-msgstr "L’imprimante est en train d’imprimer."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Terminez ou annulez ce travail avant d’en lancer un autre."

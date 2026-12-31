@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 17:56-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -13975,6 +13975,9 @@ msgstr "Калібрування"
 msgid "No step selected"
 msgstr "Не вибрано крок"
 
+msgid "The printer is printing."
+msgstr "Принтер друкує."
+
 msgid "Auto-record Monitoring"
 msgstr "Автозапис Моніторингу"
 
@@ -16910,6 +16913,13 @@ msgstr ""
 "Є кілька невідомих філаментів, зіставлених із загальним пресетом. Будь "
 "ласка, оновіть EdgeSlicer або перезапустіть EdgeSlicer, щоб перевірити, чи є "
 "оновлення системних пресетів."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Для цих слотів не знайдено профілю їхнього матеріалу. Перед нарізанням "
+"виберіть для них правильний філамент:"
 
 #, c-format
 msgid ""
@@ -48811,6 +48821,23 @@ msgid ""
 msgstr ""
 "Температура не повинна перевищувати температуру теплової деформації філаменту"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"У слоті %1% міститься %2%, який можна нагрівати щонайбільше до %3%. Знизьте "
+"температуру або спершу вийміть його з AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Для філаменту в слоті %1% (%2%) температура сушіння невідома, тому діє межа "
+"для PLA: %3%. Укажіть філамент слота або спершу вийміть його з AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Мінімальне значення часу не може бути меншим за 1."
 
@@ -55210,9 +55237,6 @@ msgstr "Зараз цей файл неможливо запустити зві�
 
 msgid "The printer has a paused print."
 msgstr "На принтері є призупинений друк."
-
-msgid "The printer is printing."
-msgstr "Принтер друкує."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Завершіть або скасуйте це завдання, перш ніж запускати інше."

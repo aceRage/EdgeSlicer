@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 17:56-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -13843,6 +13843,9 @@ msgstr "Kalibruji"
 msgid "No step selected"
 msgstr "Není vybrán žádný krok"
 
+msgid "The printer is printing."
+msgstr "Tiskárna tiskne."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitorování automatického nahrávání"
 
@@ -16739,6 +16742,13 @@ msgstr ""
 "Existují některé neznámé filamenty na mapovaná na generickou předvolbu. "
 "Aktualizujte prosím EdgeSlicer nebo restartujte EdgeSlicer a zkontrolujte, "
 "zda existuje aktualizace systému předvolby."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Pro tyto sloty nebylo nalezeno žádné přednastavení jejich materiálu. Před "
+"slicováním pro ně vyberte správný filament:"
 
 #, c-format
 msgid ""
@@ -48039,6 +48049,23 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Teplota nesmí překročit teplotu tepelné deformace filamentu"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Slot %1% obsahuje %2%, který lze zahřát nejvýše na %3%. Snižte teplotu, nebo "
+"jej nejprve vyjměte z AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Pro filament ve slotu %1% (%2%) není známa teplota sušení, proto platí limit "
+"pro PLA: %3%. Nastavte filament slotu, nebo jej nejprve vyjměte z AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minimální hodnota času nesmí být menší než 1."
 
@@ -54370,9 +54397,6 @@ msgstr "Tento soubor nyní odsud nelze spustit."
 
 msgid "The printer has a paused print."
 msgstr "Tiskárna má pozastavený tisk."
-
-msgid "The printer is printing."
-msgstr "Tiskárna tiskne."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Před spuštěním jiné úlohy tuto dokončete nebo zrušte."

@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 17:56-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -13004,6 +13004,9 @@ msgstr "校正中"
 msgid "No step selected"
 msgstr "未選擇任何步驟"
 
+msgid "The printer is printing."
+msgstr "列印設備正在列印。"
+
 msgid "Auto-record Monitoring"
 msgstr "監控錄影"
 
@@ -15733,6 +15736,11 @@ msgid ""
 msgstr ""
 "有一些未知型號的線材套用於通用預設上。請更新或者重啟 EdgeSlicer，以檢查系統預"
 "設檔有無更新。"
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr "找不到與下列槽位材料相符的預設。請在切片前為它們選擇正確的線材:"
 
 #, c-format
 msgid ""
@@ -44180,6 +44188,22 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "溫度不得超過線材的熱變形溫度"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"槽位 %1% 中裝有 %2%,最高只能加熱到 %3%。請降低溫度,或先將其從 AMS 中取出。"
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"槽位 %1% 中的線材(%2%)沒有已知的烘乾溫度,因此以 PLA 的上限 %3% 處理。請設定該"
+"槽位的線材,或先將其從 AMS 中取出。"
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "最短時間值不得小於 1。"
 
@@ -50104,9 +50128,6 @@ msgstr "目前無法從這裡開始列印此檔案。"
 
 msgid "The printer has a paused print."
 msgstr "列印設備有暫停中的列印作業。"
-
-msgid "The printer is printing."
-msgstr "列印設備正在列印。"
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "請先完成或取消該作業，再開始另一個。"

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 17:56-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -14190,6 +14190,9 @@ msgstr "Calibrazione in corso"
 msgid "No step selected"
 msgstr "Nessun passaggio selezionato"
 
+msgid "The printer is printing."
+msgstr "La stampante sta stampando."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitoraggio registrazione automatica"
 
@@ -17123,6 +17126,13 @@ msgstr ""
 "Ci sono alcuni filamenti sconosciuti mappati su un profilo generico. "
 "Aggiorna EdgeSlicer o riavvia EdgeSlicer per verificare se è presente un "
 "aggiornamento dei profili di sistema."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Per questi slot non è stato trovato alcun profilo del loro materiale. Scegli "
+"il filamento giusto per ciascuno prima di eseguire lo slicing:"
 
 #, c-format
 msgid ""
@@ -49730,6 +49740,24 @@ msgstr ""
 "La temperatura non deve superare la temperatura di distorsione termica del "
 "filamento"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Lo slot %1% contiene %2%, che può essere riscaldato al massimo a %3%. "
+"Abbassa la temperatura o prima toglilo dall'AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Non è nota alcuna temperatura di essiccazione per il filamento nello slot "
+"%1% (%2%), quindi il limite è quello del PLA: %3%. Imposta il filamento "
+"dello slot o prima toglilo dall'AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Il valore di tempo minimo non può essere inferiore a 1."
 
@@ -56235,9 +56263,6 @@ msgstr "Ora questo file non può essere avviato da qui."
 
 msgid "The printer has a paused print."
 msgstr "La stampante ha una stampa in pausa."
-
-msgid "The printer is printing."
-msgstr "La stampante sta stampando."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Termina o annulla quel lavoro prima di avviarne un altro."

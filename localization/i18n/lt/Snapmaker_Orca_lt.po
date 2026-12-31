@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 17:56-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -14020,6 +14020,9 @@ msgstr "Kalibruojama"
 msgid "No step selected"
 msgstr "Nepasirinktas žingsnis"
 
+msgid "The printer is printing."
+msgstr "Spausdintuvas spausdina."
+
 msgid "Auto-record Monitoring"
 msgstr "Automatinio įrašymo stebėjimas"
 
@@ -16922,6 +16925,13 @@ msgstr ""
 "Yra keletas nežinomų gijų, priskirtų bendram išankstiniam nustatymui. "
 "Atnaujinkite EdgeSlicer arba paleiskite EdgeSlicer iš naujo, kad patikrintų, "
 "ar yra sistemos išankstinių nustatymų atnaujinimas."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Šiems lizdams nerasta jų medžiagos nustatymų. Prieš sluoksniuodami parinkite "
+"jiems tinkamą giją:"
 
 #, c-format
 msgid ""
@@ -48835,6 +48845,24 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Temperatūra neturi viršyti gijos šiluminio deformavimo temperatūros"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Lizde %1% yra %2%, kurią galima kaitinti ne daugiau kaip iki %3%. "
+"Sumažinkite temperatūrą arba pirmiausia išimkite ją iš AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Lizde %1% esančios gijos (%2%) džiovinimo temperatūra nežinoma, todėl "
+"taikoma PLA riba: %3%. Nustatykite lizdo giją arba pirmiausia išimkite ją iš "
+"AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Mažiausia laiko reikšmė negali būti mažesnė nei 1."
 
@@ -55265,9 +55293,6 @@ msgstr "Šio failo dabar iš čia paleisti negalima."
 
 msgid "The printer has a paused print."
 msgstr "Spausdintuve yra pristabdytas spaudinys."
-
-msgid "The printer is printing."
-msgstr "Spausdintuvas spausdina."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Prieš pradėdami kitą užduotį, užbaikite arba atšaukite šią."

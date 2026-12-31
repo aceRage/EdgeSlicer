@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 17:56-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -14134,6 +14134,9 @@ msgstr "Calibrant"
 msgid "No step selected"
 msgstr "No hi ha pas seleccionat"
 
+msgid "The printer is printing."
+msgstr "La impressora està imprimint."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitorització de gravació automàtica"
 
@@ -17072,6 +17075,13 @@ msgstr ""
 "Hi ha alguns filaments desconeguts assignats al perfil genèric. Actualitzeu "
 "EdgeSlicer o reinicieu EdgeSlicer per comprovar si hi ha una actualització "
 "dels perfils del sistema."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"No s'ha trobat cap perfil del seu material per a aquestes ranures. Trieu-ne "
+"el filament correcte abans de laminar:"
 
 #, c-format
 msgid ""
@@ -49486,6 +49496,24 @@ msgstr ""
 "La temperatura no ha de superar la temperatura de distorsió tèrmica del "
 "filament"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"La ranura %1% conté %2%, que es pot escalfar a %3% com a màxim. Abaixeu la "
+"temperatura o traieu-lo primer de l'AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"No es coneix cap temperatura d'assecatge per al filament de la ranura %1% "
+"(%2%), de manera que el límit és el del PLA: %3%. Definiu el filament de la "
+"ranura o traieu-lo primer de l'AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "El valor de temps mínim no pot ser inferior a 1."
 
@@ -56003,9 +56031,6 @@ msgstr "Ara aquest fitxer no es pot iniciar des d'aquí."
 
 msgid "The printer has a paused print."
 msgstr "La impressora té una impressió en pausa."
-
-msgid "The printer is printing."
-msgstr "La impressora està imprimint."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Acabeu o cancel·leu aquest treball abans d'iniciar-ne un altre."
