@@ -3226,6 +3226,17 @@ static std::string prime_tower_reach_error(const Print &print, bool grouping_don
         if (e >= 0 && e < int(areas.count()))
             filaments_of[size_t(e)].push_back(f);
     }
+    // One line for all the tools of one head, which reach the same.
+    if (fixed_tools)
+        for (size_t e = 1; e < areas.count(); ++e)
+            for (size_t first = 0; first < e; ++first)
+                if (!filaments_of[first].empty() && diff(areas.printable[first], areas.printable[e]).empty() &&
+                    diff(areas.printable[e], areas.printable[first]).empty()) {
+                    append(filaments_of[first], std::move(filaments_of[e]));
+                    filaments_of[e].clear();
+                    std::sort(filaments_of[first].begin(), filaments_of[first].end());
+                    break;
+                }
 
     const Vec3d        origin = print.get_plate_origin();
     const ExtruderAreas world = translate_extruder_areas(areas, Vec2d(origin(0), origin(1)));

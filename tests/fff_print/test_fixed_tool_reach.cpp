@@ -258,7 +258,8 @@ TEST_CASE("Fixed tools: what each tool reaches is sliced", "[FixedToolReach]")
             CHECK(s.refused == "");
             CHECK(s.error == "");
             CHECK_FALSE(s.checked);
-            CHECK_FALSE(s.noticed("kirt"));
+            CHECK_FALSE(s.noticed("Skirt shortened"));
+            CHECK_FALSE(s.noticed("Skirt laid per object"));
         }
     }
 }
@@ -305,7 +306,8 @@ TEST_CASE("Fixed tools: skirt and brim stay within the reach of the tool that la
         REQUIRE(extent.size() == 1);
         CHECK(extent.begin()->first == 0);
         CHECK(extent.begin()->second.first < 60.);
-        CHECK_FALSE(s.noticed("kirt"));
+        CHECK_FALSE(s.noticed("Skirt shortened"));
+        CHECK_FALSE(s.noticed("Skirt laid per object"));
     }
     SECTION("a brim past the edge is cut, and said so") {
         Sliced s;
@@ -375,10 +377,20 @@ TEST_CASE("Copy and Mirror: nothing is laid in the part of the bed the mode keep
             CHECK(s.noticed("Skirt shortened at the edge of the area Copy and Mirror modes keep free."));
         }
 
-        Sliced lifts;
-        slice(lifts, { at_the_edge }, with({ { "raft_layers", "2" }, { "z_hop", "0.6" }, { "z_hop_types", "Spiral Lift" }, { "retraction_minimum_travel", "0.5" } }));
+        // The raft reaches 6.3 mm past the box. Away from the edge the spiral lifts of the same print swing out further than
+        // the 0.2 mm left here.
+        const DynamicPrintConfig lift = with({ { "raft_layers", "2" }, { "z_hop", "0.6" }, { "z_hop_types", "Spiral Lift" }, { "retraction_minimum_travel", "0.5" } });
+        Sliced                   lifts, free;
+        slice(lifts, { { limit - 26.5, 100., 1 } }, lift);
+        CHECK(lifts.refused == "");
         CHECK(lifts.error == "");
         CHECK(lifts.travel_max_x() <= limit + 0.1);
+        slice(free, { { limit - 66.5, 100., 1 } }, lift);
+        CHECK(free.travel_max_x() + 40. > limit + 0.5);
+
+        Sliced raft;
+        slice(raft, { at_the_edge }, lift);
+        CHECK_THAT(raft.error, Contains("part of the support of box1 is outside that"));
 
         Sliced inside;
         slice(inside, { { limit + 5., 100., 1 } }, fr_config(settings));

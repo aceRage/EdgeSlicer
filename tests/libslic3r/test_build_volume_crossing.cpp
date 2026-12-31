@@ -91,18 +91,13 @@ TEST_CASE("Parts beside, on and under the bed keep their state", "[BuildVolume]"
     SECTION("a frame round the bed") {
         Model        model;
         ModelObject *object = model.add_object();
+        TriangleMesh frame;
         for (const auto &[x, y, w, d] : std::vector<std::array<double, 4>>{ { 100., -20., 300., 10. }, { 100., 170., 300., 10. }, { -20., 75., 10., 200. }, { 220., 75., 10., 200. } }) {
             TriangleMesh mesh = make_cube(w, d, 5.);
             mesh.translate(float(x - w / 2.), float(y - d / 2.), 0.f);
-            if (object->volumes.empty())
-                object->add_volume(std::move(mesh));
-            else {
-                TriangleMesh all = object->volumes.front()->mesh();
-                all.merge(mesh);
-                object->clear_volumes();
-                object->add_volume(std::move(all));
-            }
+            frame.merge(mesh);
         }
+        object->add_volume(std::move(frame));
         CHECK(object->add_instance()->calc_print_volume_state(BuildVolume(BED, HEIGHT)) == ModelInstancePVS_Fully_Outside);
     }
 }
