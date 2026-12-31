@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -16507,12 +16507,15 @@ msgstr "Stojan extruderu %d: %s mm (sloty v pořadí stojanu)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Velikosti trysek v tomto projektu: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Této velikosti trysky neodpovídá žádný proces"
+
+msgid "Nozzles"
+msgstr "Trysky"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenty na této podložce, které se tisknou zde: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Této velikosti trysky neodpovídá žádný proces"
 
 msgid "Click to change the nozzle."
 msgstr "Kliknutím změníte trysku."
@@ -18693,6 +18696,30 @@ msgstr "Pro barvoslepé (slabost na červenou)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Pro barvoslepé (slabost na modrou)"
+
+msgid "Settings pages"
+msgstr "Stránky nastavení"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Jak postranní panel zobrazuje stránky nastavení procesu, objektů a podložky "
+"(Kvalita, Síla, Rychlost...).\n"
+"Textové záložky: záložky s názvy nad nastavením.\n"
+"Ikony vedle postranního panelu: malé ikony, které vyčnívají z postranního "
+"panelu do 3D pohledu, takže na nastavení zbude více místa. Název ikony se "
+"zobrazí po najetí myší. Když je panel plovoucí, zobrazí se záložky s názvy."
+
+msgid "Text tabs"
+msgstr "Textové záložky"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikony vedle postranního panelu"
 
 msgid "Privacy"
 msgstr "Soukromí"
@@ -59247,9 +59274,6 @@ msgstr "Statistika soukromých materiálů"
 
 msgid "IP-Address"
 msgstr "IP adresa"
-
-msgid "Nozzles"
-msgstr "Trysky"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

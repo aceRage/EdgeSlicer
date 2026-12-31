@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16888,12 +16888,15 @@ msgstr "Rack dell'estrusore %d: %s mm (slot nell'ordine del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Dimensioni ugello in questo progetto: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Nessun processo è adatto a questa dimensione di ugello"
+
+msgid "Nozzles"
+msgstr "Ugelli"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenti di questo piatto che stampano qui: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Nessun processo è adatto a questa dimensione di ugello"
 
 msgid "Click to change the nozzle."
 msgstr "Clicca per cambiare l'ugello."
@@ -19109,6 +19112,31 @@ msgstr "Adatto ai daltonici (rosso debole)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Adatto ai daltonici (blu debole)"
+
+msgid "Settings pages"
+msgstr "Pagine delle impostazioni"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Come la barra laterale mostra le pagine delle impostazioni di processo, "
+"oggetti e piatto (Qualità, Intensità, Velocità...).\n"
+"Schede di testo: schede con i nomi sopra le impostazioni.\n"
+"Icone accanto alla barra laterale: piccole icone che sporgono dalla barra "
+"laterale nella vista 3D, lasciando più spazio alle impostazioni. Punta "
+"un'icona per vederne il nome. Mentre la barra laterale è mobile, vengono "
+"mostrate le schede con i nomi."
+
+msgid "Text tabs"
+msgstr "Schede di testo"
+
+msgid "Icons beside the sidebar"
+msgstr "Icone accanto alla barra laterale"
 
 msgid "Privacy"
 msgstr "Privacy"
@@ -61232,9 +61260,6 @@ msgstr "Statistiche materiali private"
 
 msgid "IP-Address"
 msgstr "Indirizzo IP"
-
-msgid "Nozzles"
-msgstr "Ugelli"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

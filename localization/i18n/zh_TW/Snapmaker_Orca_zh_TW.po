@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -15522,12 +15522,15 @@ msgstr "擠出機 %d 的噴嘴架：%s mm（槽位依噴嘴架順序）。"
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "此專案中的噴嘴尺寸：%s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "沒有適合此噴嘴尺寸的列印參數"
+
+msgid "Nozzles"
+msgstr "噴嘴"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "此列印板上在此列印的線材：%s"
-
-msgid "No process fits this nozzle size"
-msgstr "沒有適合此噴嘴尺寸的列印參數"
 
 msgid "Click to change the nozzle."
 msgstr "點擊以更換噴嘴。"
@@ -17512,6 +17515,28 @@ msgstr "色盲友善（紅色弱）"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "色盲友善（藍色弱）"
+
+msgid "Settings pages"
+msgstr "設定頁面"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"側邊欄如何顯示列印參數、物件和列印板設定的頁面（品質、強度、速度等）。\n"
+"文字分頁：在設定上方顯示帶名稱的分頁。\n"
+"側邊欄旁的圖示：從側邊欄伸入 3D 檢視的小圖示，為設定留出更多空間。將滑鼠指向"
+"圖示即可查看名稱。側邊欄浮動時顯示帶名稱的分頁。"
+
+msgid "Text tabs"
+msgstr "文字分頁"
+
+msgid "Icons beside the sidebar"
+msgstr "側邊欄旁的圖示"
 
 msgid "Privacy"
 msgstr "隱私權"
@@ -54679,9 +54704,6 @@ msgstr "私人材料統計"
 
 msgid "IP-Address"
 msgstr "IP 位址"
-
-msgid "Nozzles"
-msgstr "噴嘴"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
