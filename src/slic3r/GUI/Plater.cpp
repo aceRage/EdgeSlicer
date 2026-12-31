@@ -149,6 +149,7 @@
 #include "libslic3r/NozzleStripModel.hpp"
 #include "libslic3r/PrinterSectionLayout.hpp"
 #include "libslic3r/SidebarLayout.hpp"
+#include "libslic3r/SidebarSections.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 
@@ -1557,6 +1558,8 @@ struct Sidebar::priv
     Plater *plater;
 
     wxPanel *scrolled;
+    // The Printer, Filaments and Process sections, by SidebarSections::Section.
+    std::array<wxPanel *, SidebarSections::COUNT> sections{};
     PlaterPresetComboBox *combo_print = nullptr; // Ultra: never created in this fork (the Process tab owns the process combo); keep it null, not garbage
     std::vector<PlaterPresetComboBox*> combos_filament;
     int editing_filament = -1;
@@ -2738,7 +2741,7 @@ Sidebar::Sidebar(Plater *parent)
     int em = wxGetApp().em_unit();
     //BBS refine layout and styles
     // Sizer in the scrolled area
-    auto* scrolled_sizer = m_scrolled_sizer = new wxBoxSizer(wxVERTICAL);
+    auto* scrolled_sizer = new wxBoxSizer(wxVERTICAL);
     p->scrolled->SetSizer(scrolled_sizer);
 
     wxColour title_bg = wxColour(248, 248, 248);
@@ -2750,12 +2753,32 @@ Sidebar::Sidebar(Plater *parent)
     p->scrolled->SetDoubleBuffered(true);
 #endif //__WINDOWS__
 
+    // One panel per section, one above the other: a section moves as a whole (tests/design_separate_sidebar_sections.md).
+    for (const SidebarSections::Section section : SidebarSections::ALL) {
+        auto *panel = new wxPanel(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE,
+                                  "sidebar_section_" + std::string(SidebarSections::name(section)));
+        panel->SetBackgroundColour(*wxWHITE);
+#ifdef _WIN32
+        wxGetApp().UpdateDarkUI(panel);
+#endif
+        panel->SetSizer(new wxBoxSizer(wxVERTICAL));
+        // The Process section takes the height the others leave.
+        scrolled_sizer->Add(panel, section == SidebarSections::Section::Process ? 1 : 0, wxEXPAND);
+        p->sections[size_t(section)] = panel;
+    }
+    wxPanel *printer_section   = section_panel(SidebarSections::Section::Printer);
+    wxPanel *filaments_section = section_panel(SidebarSections::Section::Filaments);
+    wxPanel *process_section   = section_panel(SidebarSections::Section::Process);
+    wxSizer *printer_sizer     = printer_section->GetSizer();
+    wxSizer *filaments_sizer   = filaments_section->GetSizer();
+    wxSizer *process_sizer     = process_section->GetSizer();
+
     profile.mark("dynamic lists/scrolled panel");
     // add printer
     {
         /***************** 1. create printer title bar    **************/
         // 1.1 create title bar resources
-        p->m_panel_printer_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
+        p->m_panel_printer_title = new StaticBox(printer_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
         p->m_panel_printer_title->SetBackgroundColor(title_bg);
         p->m_panel_printer_title->SetBackgroundColor2(0xF1F1F1);
         // A 1 px outline marks the whole bar as clickable (it folds the section).
@@ -2982,7 +3005,7 @@ Sidebar::Sidebar(Plater *parent)
         p->m_panel_printer_title->Layout();
 
         // add printer title
-        scrolled_sizer->Add(p->m_panel_printer_title, 0, wxEXPAND | wxALL, 0);
+        printer_sizer->Add(p->m_panel_printer_title, 0, wxEXPAND | wxALL, 0);
         // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
         // close on mouse-down, so a leftover LEFT_UP would land on this title
         // and collapse the section.
@@ -2995,13 +3018,13 @@ Sidebar::Sidebar(Plater *parent)
         p->m_printer_chevron->Bind(wxEVT_BUTTON, toggle_printer_section); // Space on the focused chevron
 
         // add spliter 2
-        auto spliter_2 = new ::StaticLine(p->scrolled);
+        auto spliter_2 = new ::StaticLine(printer_section);
         spliter_2->SetLineColour("#CECECE");
-        scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
+        printer_sizer->Add(spliter_2, 0, wxEXPAND);
 
 
         /*************************** 2. add printer content ************************/
-        p->m_panel_printer_content = new wxPanel(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
+        p->m_panel_printer_content = new wxPanel(printer_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
         p->m_panel_printer_content->SetBackgroundColour(wxColour(255, 255, 255));
 
         StateColor panel_bd_col(std::pair<wxColour, int>(wxColour(0x00AE42), StateColor::Pressed),
@@ -3148,7 +3171,7 @@ Sidebar::Sidebar(Plater *parent)
 
         p->m_panel_printer_content->SetSizer(vsizer_printer);
         p->m_panel_printer_content->Layout();
-        scrolled_sizer->Add(p->m_panel_printer_content, 0, wxEXPAND, 0);
+        printer_sizer->Add(p->m_panel_printer_content, 0, wxEXPAND, 0);
 
         // Nozzle section (tests/design_bambu29_mixed_nozzle_compare.md 4.2): a line that folds it, and under it one tile per physical
         // nozzle on printers with two or more nozzles, else the notebook with the Diameter / Flow boxes.
@@ -3185,7 +3208,7 @@ Sidebar::Sidebar(Plater *parent)
 
     {
     // add filament title
-    p->m_panel_filament_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
+    p->m_panel_filament_title = new StaticBox(filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
     p->m_panel_filament_title->SetBackgroundColor(title_bg);
     p->m_panel_filament_title->SetBackgroundColor2(0xF1F1F1);
     // A 1 px outline marks the whole bar as clickable (it folds the section).
@@ -3246,13 +3269,13 @@ Sidebar::Sidebar(Plater *parent)
 
     p->m_panel_filament_title->SetSizer( bSizer39 );
     p->m_panel_filament_title->Layout();
-    auto spliter_1 = new ::StaticLine(p->scrolled);
+    auto spliter_1 = new ::StaticLine(filaments_section);
     spliter_1->SetLineColour("#A6A9AA");
-    scrolled_sizer->Add(spliter_1, 0, wxEXPAND);
-    scrolled_sizer->Add(p->m_panel_filament_title, 0, wxEXPAND | wxALL, 0);
-    auto spliter_2 = new ::StaticLine(p->scrolled);
+    filaments_sizer->Add(spliter_1, 0, wxEXPAND);
+    filaments_sizer->Add(p->m_panel_filament_title, 0, wxEXPAND | wxALL, 0);
+    auto spliter_2 = new ::StaticLine(filaments_section);
     spliter_2->SetLineColour("#CECECE");
-    scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
+    filaments_sizer->Add(spliter_2, 0, wxEXPAND);
 
     // The short form of a text button of this title: the same command.
     auto add_icon_form = [this](Button *button, const std::string &icon, const wxString &tip) {
@@ -3778,7 +3801,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_batch_match_icon = add_icon_form(p->m_btn_batch_match, "color_match", _L("Color Mixing Match") + "\n" + batch_match_tip);
 
     // add filament content
-    p->m_panel_filament_content = new wxPanel( p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
+    p->m_panel_filament_content = new wxPanel( filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
     p->m_panel_filament_content->SetBackgroundColour( wxColour( 255, 255, 255 ) );
 
     //wxBoxSizer* bSizer_filament_content;
@@ -4098,7 +4121,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_filament_content->SetSizer(sizer_filaments2);
     apply_filament_section_sizes();
     p->m_panel_filament_content->Layout();
-    scrolled_sizer->Add(p->m_panel_filament_content, 0, wxEXPAND, 0);
+    filaments_sizer->Add(p->m_panel_filament_content, 0, wxEXPAND, 0);
     apply_filament_section_fold();
     update_filament_title();
     }
@@ -4107,7 +4130,7 @@ Sidebar::Sidebar(Plater *parent)
     // --- Mixed Filaments Panel (Collapsible) ---
     {
     // Create title bar (StaticBox for collapsible header)
-    p->m_panel_mixed_filaments_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
+    p->m_panel_mixed_filaments_title = new StaticBox(filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
     p->m_panel_mixed_filaments_title->SetBackgroundColor(title_bg);
     p->m_panel_mixed_filaments_title->SetBackgroundColor2(0xF1F1F1);
 
@@ -4133,7 +4156,7 @@ Sidebar::Sidebar(Plater *parent)
             if (ConfigOptionString *opt = wxGetApp().preset_bundle->project_config.option<ConfigOptionString>("mixed_filament_definitions"))
                 opt->value = mgr.serialize_custom_entries();
             update_mixed_filament_panel(false);
-            m_scrolled_sizer->Layout();
+            relayout_section(SidebarSections::Section::Filaments);
         }
     });
 
@@ -4159,7 +4182,7 @@ Sidebar::Sidebar(Plater *parent)
             if (ConfigOptionString *opt = wxGetApp().preset_bundle->project_config.option<ConfigOptionString>("mixed_filament_definitions"))
                 opt->value = mgr.serialize_custom_entries();
             update_mixed_filament_panel(false);
-            m_scrolled_sizer->Layout();
+            relayout_section(SidebarSections::Section::Filaments);
         }
     });
 
@@ -4204,7 +4227,7 @@ Sidebar::Sidebar(Plater *parent)
         if (ConfigOptionString *opt = wxGetApp().preset_bundle->project_config.option<ConfigOptionString>("mixed_filament_definitions"))
             opt->value = mgr.serialize_custom_entries();
         update_mixed_filament_panel(false);
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
     });
 
     // Create "Add Color" button
@@ -4222,20 +4245,20 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_mixed_filaments_title->Layout();
 
     // Add splitter line before title
-    auto spliter_mixed_1 = new ::StaticLine(p->scrolled);
+    auto spliter_mixed_1 = new ::StaticLine(filaments_section);
     spliter_mixed_1->SetLineColour("#A6A9AA");
-    scrolled_sizer->Add(spliter_mixed_1, 0, wxEXPAND);
+    filaments_sizer->Add(spliter_mixed_1, 0, wxEXPAND);
 
     // Add title bar to scrolled sizer
-    scrolled_sizer->Add(p->m_panel_mixed_filaments_title, 0, wxEXPAND | wxALL, 0);
+    filaments_sizer->Add(p->m_panel_mixed_filaments_title, 0, wxEXPAND | wxALL, 0);
 
     // Add splitter line after title
-    auto spliter_mixed_2 = new ::StaticLine(p->scrolled);
+    auto spliter_mixed_2 = new ::StaticLine(filaments_section);
     spliter_mixed_2->SetLineColour("#CECECE");
-    scrolled_sizer->Add(spliter_mixed_2, 0, wxEXPAND);
+    filaments_sizer->Add(spliter_mixed_2, 0, wxEXPAND);
 
     // Create content panel (collapsible)
-    p->m_panel_mixed_filaments_content = new wxPanel(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
+    p->m_panel_mixed_filaments_content = new wxPanel(filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
     {
         const bool is_dark = wxGetApp().dark_mode();
         p->m_panel_mixed_filaments_content->SetBackgroundColour(is_dark ? wxColour(45, 45, 49) : wxColour(255, 255, 255));
@@ -4248,7 +4271,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_mixed_filaments_content->Layout();
 
     // Add content panel to scrolled sizer
-    scrolled_sizer->Add(p->m_panel_mixed_filaments_content, 0, wxEXPAND, 0);
+    filaments_sizer->Add(p->m_panel_mixed_filaments_content, 0, wxEXPAND, 0);
 
     // Bind collapse/expand on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP.
     // Mixed-filament dialogs close on mouse-down; a leftover LEFT_UP on this
@@ -4270,7 +4293,7 @@ Sidebar::Sidebar(Plater *parent)
             p->m_panel_mixed_filaments_content->SetMaxSize({-1, -1});
         else
             p->m_panel_mixed_filaments_content->SetMaxSize({-1, 0});
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
     };
     p->m_panel_mixed_filaments_title->Bind(wxEVT_LEFT_DOWN, toggle_mixed_filament_section);
     p->m_panel_mixed_filaments_title->Bind(wxEVT_LEFT_DCLICK, toggle_mixed_filament_section);
@@ -4290,24 +4313,24 @@ Sidebar::Sidebar(Plater *parent)
     // (attach_params_panel), as the panel is the window's, not the project's.
     const bool take_params = params_panel != nullptr && params_panel->GetParent() == frame->m_tabpanel;
     if (params_panel) {
-        auto spliter_1 = new ::StaticLine(p->scrolled);
+        auto spliter_1 = new ::StaticLine(process_section);
         spliter_1->SetLineColour("#A6A9AA");
-        scrolled_sizer->Add(spliter_1, 0, wxEXPAND);
+        process_sizer->Add(spliter_1, 0, wxEXPAND);
         p->params_anchor = spliter_1;
         if (take_params) {
-            params_panel->get_top_panel()->Reparent(p->scrolled);
-            scrolled_sizer->Add(params_panel->get_top_panel(), 0, wxEXPAND);
+            params_panel->get_top_panel()->Reparent(process_section);
+            process_sizer->Add(params_panel->get_top_panel(), 0, wxEXPAND);
         }
-        auto spliter_2 = new ::StaticLine(p->scrolled);
+        auto spliter_2 = new ::StaticLine(process_section);
         spliter_2->SetLineColour("#CECECE");
-        scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
+        process_sizer->Add(spliter_2, 0, wxEXPAND);
     }
 
     //add project content
     p->sizer_params = new wxBoxSizer(wxVERTICAL);
 
     // ORCA: Update search box to modern style
-    p->m_search_bar = new StaticBox(p->scrolled);
+    p->m_search_bar = new StaticBox(process_section);
     p->m_search_bar->SetCornerRadius(0);
     p->m_search_bar->SetBorderColor(wxColour("#CECECE"));
 
@@ -4345,7 +4368,7 @@ Sidebar::Sidebar(Plater *parent)
     search_sizer->Fit(p->m_search_bar);
 
     profile.mark("search bar");
-    p->m_object_list = new ObjectList(p->scrolled);
+    p->m_object_list = new ObjectList(process_section);
     profile.mark("ObjectList");
     p->m_object_list->Bind(wxCUSTOMEVT_EXIT_SEARCH, [this](wxCommandEvent&) {
 #ifdef __WXGTK__
@@ -4357,26 +4380,26 @@ Sidebar::Sidebar(Plater *parent)
 
     p->sizer_params->Add(p->m_search_bar, 0, wxALL | wxEXPAND, 0);
     p->sizer_params->Add(p->m_object_list, 1, wxEXPAND | wxTOP, 0);
-    scrolled_sizer->Add(p->sizer_params, 2, wxEXPAND | wxLEFT, 0);
+    process_sizer->Add(p->sizer_params, 2, wxEXPAND | wxLEFT, 0);
     p->m_object_list->Hide();
     p->m_search_bar->Hide();
     // Frequently Object Settings
-    p->object_settings = new ObjectSettings(p->scrolled);
+    p->object_settings = new ObjectSettings(process_section);
 
-    p->dia = new Search::SearchObjectDialog(p->m_object_list, p->scrolled->GetParent(), p->m_search_item);
+    p->dia = new Search::SearchObjectDialog(p->m_object_list, process_section, p->m_search_item);
 #if !NEW_OBJECT_SETTING
     p->object_settings->Hide();
     p->sizer_params->Add(p->object_settings->get_sizer(), 0, wxEXPAND | wxTOP, 5 * em / 10);
 #else
     if (params_panel && take_params) {
-        params_panel->Reparent(p->scrolled);
-        scrolled_sizer->Add(params_panel, 3, wxEXPAND);
+        params_panel->Reparent(process_section);
+        process_sizer->Add(params_panel, 3, wxEXPAND);
     }
 #endif
     }
 
     profile.mark("ObjectSettings/SearchObjectDialog");
-    p->object_layers = new ObjectLayers(p->scrolled);
+    p->object_layers = new ObjectLayers(process_section);
     p->object_layers->Hide();
     p->sizer_params->Add(p->object_layers->get_sizer(), 0, wxEXPAND | wxTOP, 0);
 
@@ -4389,24 +4412,47 @@ Sidebar::Sidebar(Plater *parent)
 
 Sidebar::~Sidebar() {}
 
+wxPanel *Sidebar::section_panel(SidebarSections::Section section) const { return p->sections[size_t(section)]; }
+
+void Sidebar::relayout_section(SidebarSections::Section section)
+{
+    wxPanel *panel = section_panel(section);
+    if (panel == nullptr)
+        return;
+    // The window around it first: it gives the section its new height. Then the section itself: a panel whose size did not
+    // change is not laid out by its parent.
+    if (wxWindow *column = panel->GetParent(); column != nullptr)
+        column->Layout();
+    panel->Layout();
+}
+
+void Sidebar::relayout_sections()
+{
+    for (const SidebarSections::Section section : SidebarSections::ALL)
+        relayout_section(section);
+}
+
 void Sidebar::detach_params_panel()
 {
     ParamsPanel *params = wxGetApp().params_panel();
-    if (params == nullptr || m_scrolled_sizer == nullptr)
+    if (params == nullptr)
         return;
-    if (wxWindow *top = params->get_top_panel(); top != nullptr && m_scrolled_sizer->GetItem(top) != nullptr)
-        m_scrolled_sizer->Detach(top);
-    if (m_scrolled_sizer->GetItem(params) != nullptr)
-        m_scrolled_sizer->Detach(params);
+    wxSizer *sizer = section_panel(SidebarSections::Section::Process)->GetSizer();
+    if (wxWindow *top = params->get_top_panel(); top != nullptr && sizer->GetItem(top) != nullptr)
+        sizer->Detach(top);
+    if (sizer->GetItem(params) != nullptr)
+        sizer->Detach(params);
 }
 
 void Sidebar::attach_params_panel()
 {
     ParamsPanel *params = wxGetApp().params_panel();
-    if (params == nullptr || m_scrolled_sizer == nullptr || p->params_anchor == nullptr)
+    if (params == nullptr || p->params_anchor == nullptr)
         return;
-    auto index_of = [this](auto match) {
-        const wxSizerItemList &items = m_scrolled_sizer->GetChildren();
+    wxPanel *section  = section_panel(SidebarSections::Section::Process);
+    wxSizer *sizer    = section->GetSizer();
+    auto     index_of = [sizer](auto match) {
+        const wxSizerItemList &items = sizer->GetChildren();
         int                    i     = 0;
         for (const wxSizerItem *item : items) {
             if (match(item))
@@ -4415,24 +4461,25 @@ void Sidebar::attach_params_panel()
         }
         return -1;
     };
-    if (wxWindow *top = params->get_top_panel(); top != nullptr && m_scrolled_sizer->GetItem(top) == nullptr) {
-        if (top->GetParent() != p->scrolled)
-            top->Reparent(p->scrolled);
+    if (wxWindow *top = params->get_top_panel(); top != nullptr && sizer->GetItem(top) == nullptr) {
+        if (top->GetParent() != section)
+            top->Reparent(section);
         const int at = index_of([this](const wxSizerItem *item) { return item->GetWindow() == p->params_anchor; });
         if (at >= 0)
-            m_scrolled_sizer->Insert(size_t(at + 1), top, 0, wxEXPAND);
+            sizer->Insert(size_t(at + 1), top, 0, wxEXPAND);
         else
-            m_scrolled_sizer->Add(top, 0, wxEXPAND);
+            sizer->Add(top, 0, wxEXPAND);
     }
-    if (m_scrolled_sizer->GetItem(params) == nullptr) {
-        if (params->GetParent() != p->scrolled)
-            params->Reparent(p->scrolled);
+    if (sizer->GetItem(params) == nullptr) {
+        if (params->GetParent() != section)
+            params->Reparent(section);
         const int at = index_of([this](const wxSizerItem *item) { return item->GetSizer() == p->sizer_params; });
         if (at >= 0)
-            m_scrolled_sizer->Insert(size_t(at + 1), params, 3, wxEXPAND);
+            sizer->Insert(size_t(at + 1), params, 3, wxEXPAND);
         else
-            m_scrolled_sizer->Add(params, 3, wxEXPAND);
+            sizer->Add(params, 3, wxEXPAND);
     }
+    relayout_section(SidebarSections::Section::Process);
     // Every project tab switch lands here: the tab's filament list is sized again and its section laid out, whatever changed
     // while the tab was hidden (it may have been built or loaded while another tab was on screen).
     update_filament_list_height();
@@ -5184,7 +5231,7 @@ void Sidebar::msw_rescale()
     p->btn_export_gcode->SetMinSize(wxSize(-1, scaled_height));
     p->btn_reslice     ->SetMinSize(wxSize(-1, scaled_height));
 #endif
-    p->scrolled->Layout();
+    relayout_sections();
     // The filament rows' pixel height changed with the DPI: the list's cached height follows.
     update_filament_list_height();
 
@@ -5254,7 +5301,7 @@ void Sidebar::sys_color_changed()
 //    p->btn_eject_device->msw_rescale();
     //p->btn_export_gcode_removable->msw_rescale();
 
-    p->scrolled->Layout();
+    relayout_sections();
 
     p->searcher.dlg_sys_color_changed();
 }
@@ -6074,11 +6121,7 @@ void Sidebar::relayout_printer_section()
         p->m_panel_printer_content->InvalidateBestSize();
         p->m_panel_printer_content->Layout();
     }
-    if (p->scrolled != nullptr) {
-        p->scrolled->Layout();
-        if (auto *sw = dynamic_cast<wxScrolledWindow *>(p->scrolled))
-            sw->FitInside();
-    }
+    relayout_section(SidebarSections::Section::Printer);
     Layout();
 }
 
@@ -6090,11 +6133,7 @@ void Sidebar::relayout_params_section()
         params->InvalidateBestSize();
         params->Layout();
     }
-    if (p->scrolled != nullptr) {
-        p->scrolled->Layout();
-        if (auto *sw = dynamic_cast<wxScrolledWindow *>(p->scrolled))
-            sw->FitInside();
-    }
+    relayout_section(SidebarSections::Section::Process);
     Layout();
     Refresh();
 }
@@ -6192,7 +6231,7 @@ void Sidebar::apply_printer_section_folds()
     const bool       nozzles = config->get_bool("nozzle_section_collapsed");
     if (section == !p->m_panel_printer_content->IsShown() && nozzles == p->m_nozzle_strip->is_collapsed())
         return;
-    wxWindowUpdateLocker no_updates(p->scrolled);
+    wxWindowUpdateLocker no_updates(section_panel(SidebarSections::Section::Printer)->GetParent());
     // A control about to be hidden does not keep the keyboard.
     if (wxWindow *focus = wxWindow::FindFocus(); section && focus != nullptr && p->m_panel_printer_content->IsDescendant(focus))
         p->m_printer_chevron->SetFocus();
@@ -6200,7 +6239,7 @@ void Sidebar::apply_printer_section_folds()
     p->m_nozzle_strip->set_collapsed(nozzles);
     // The rows keep an old width while they are hidden: the tiles are laid out for the one they get now, so the sections below
     // move once.
-    if (const int width = p->scrolled->GetClientSize().x - 2 * FromDIP(PrinterSection::SIDE_MARGIN); !section && width > FromDIP(2 * PrinterSection::TILE_MIN_W))
+    if (const int width = section_panel(SidebarSections::Section::Printer)->GetClientSize().x - 2 * FromDIP(PrinterSection::SIDE_MARGIN); !section && width > FromDIP(2 * PrinterSection::TILE_MIN_W))
         p->m_nozzle_strip->fit_width(width);
     p->update_section_chevrons();
     update_printer_title();
@@ -6243,7 +6282,7 @@ void Sidebar::apply_filament_section_fold()
     const bool collapsed = wxGetApp().app_config->get_bool("filament_section_collapsed");
     if (collapsed == !p->m_panel_filament_content->IsShown())
         return;
-    wxWindowUpdateLocker no_updates(p->scrolled);
+    wxWindowUpdateLocker no_updates(section_panel(SidebarSections::Section::Filaments)->GetParent());
     // A control about to be hidden does not keep the keyboard.
     if (wxWindow *focus = wxWindow::FindFocus(); collapsed && focus != nullptr && p->m_panel_filament_content->IsDescendant(focus))
         p->m_filament_chevron->SetFocus();
@@ -8969,7 +9008,7 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
         wxGetApp().plater()->post_slice_state_change_update();
         wxGetApp().plater()->on_filaments_change(p->combos_filament.size());
         update_color_mix_panel();
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
     });
 
     // Delete button: remove last custom entry
@@ -8990,7 +9029,7 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
         wxGetApp().plater()->post_slice_state_change_update();
         wxGetApp().plater()->on_filaments_change(p->combos_filament.size());
         update_color_mix_panel();
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
     });
 
     // Initial visibility: hide if fewer than 2 physical filaments
@@ -9014,8 +9053,7 @@ void Sidebar::update_color_mix_panel()
     p->m_scrolled_color_mix->Show(show);
     if (!show) {
         // The Color Mixing header went away (fewer than two filaments): the section is shorter.
-        if (m_scrolled_sizer != nullptr)
-            m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
         return;
     }
 
@@ -9072,7 +9110,7 @@ void Sidebar::update_color_mix_panel()
         p->m_scrolled_color_mix->Hide();
         p->m_btn_del_color_mix->Hide();
         p->m_btn_add_color_mix->SetBitmap_("icon_add_circle");
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
         return;
     }
     p->m_scrolled_color_mix->Show();
@@ -9280,7 +9318,7 @@ void Sidebar::update_color_mix_panel()
                 Sidebar* sidebar = weak_this.get();
                 if (sidebar) {
                     sidebar->update_color_mix_panel();
-                    sidebar->m_scrolled_sizer->Layout();
+                    sidebar->relayout_section(SidebarSections::Section::Filaments);
                 }
             });
         });
@@ -9334,7 +9372,7 @@ void Sidebar::update_color_mix_panel()
                     Sidebar* sidebar = weak_this.get();
                     if (sidebar) {
                         sidebar->update_color_mix_panel();
-                        sidebar->m_scrolled_sizer->Layout();
+                        sidebar->relayout_section(SidebarSections::Section::Filaments);
                     }
                 });
             }, edit_id);
@@ -9440,7 +9478,7 @@ void Sidebar::update_color_mix_panel()
                     Sidebar* sidebar = weak_this.get();
                     if (sidebar) {
                         sidebar->update_color_mix_panel();
-                        sidebar->m_scrolled_sizer->Layout();
+                        sidebar->relayout_section(SidebarSections::Section::Filaments);
                     }
                 });
             }, del_id);
@@ -9485,7 +9523,7 @@ void Sidebar::update_color_mix_panel()
     p->m_scrolled_color_mix->SetMinSize({-1, desired_h});
     p->m_scrolled_color_mix->SetMaxSize({-1, desired_h});
     
-    m_scrolled_sizer->Layout();
+    relayout_section(SidebarSections::Section::Filaments);
     wxWeakRef<Sidebar> weak_this(this);
     wxTheApp->CallAfter([weak_this]() {
         Sidebar* sidebar = weak_this.get();
@@ -10384,7 +10422,7 @@ void Sidebar::update_mixed_filament_panel(bool sync_manager)
             rows_scroller->FitInside();
             adjust_rows_scroller_height();
             p->m_panel_mixed_filaments_content->Layout();
-            m_scrolled_sizer->Layout();
+            relayout_section(SidebarSections::Section::Filaments);
             Layout();
         };
 
@@ -10538,7 +10576,7 @@ void Sidebar::update_mixed_filament_panel(bool sync_manager)
     content_sizer->Add(rows_scroller, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(2));
     content_sizer->AddSpacer(FromDIP(2));
     p->m_panel_mixed_filaments_content->Layout();
-    m_scrolled_sizer->Layout();
+    relayout_section(SidebarSections::Section::Filaments);
     Layout();
     refresh_model_canvas_colors();
     update_color_mix_panel();
@@ -10617,8 +10655,7 @@ void Sidebar::update_filament_list_height()
     p->m_scrolled_filaments->FitInside();
     // The scrolled area first (it gives the section its new height), then the section itself: a panel whose size did not
     // change is not laid out by its parent.
-    if (m_scrolled_sizer != nullptr)
-        m_scrolled_sizer->Layout();
+    relayout_section(SidebarSections::Section::Filaments);
     if (p->m_panel_filament_content != nullptr)
         p->m_panel_filament_content->Layout();
     Layout();
@@ -10917,7 +10954,7 @@ void Sidebar::merge_mixed_filament(size_t from_id, size_t to_id,
     // Update UI
     update_color_mix_panel();
     if (!skip_update) {
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
         wxGetApp().plater()->update();
     }
 }
@@ -12979,7 +13016,7 @@ bool Sidebar::show_object_list(bool show) const
         p->object_layers->Show(false);
     else
         p->m_object_list->part_selection_changed();
-    p->scrolled->Layout();
+    p->sections[size_t(SidebarSections::Section::Process)]->Layout();
     return true;
 }
 
@@ -14518,8 +14555,12 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
     if (wxGetApp().is_editor()) {
         // Preset change event
-        sidebar->Bind(wxEVT_COMBOBOX, &priv::on_combobox_select, this);
-        sidebar->Bind(EVT_OBJ_LIST_OBJECT_SELECT, [this](wxEvent&) { priv::selection_changed(); });
+        // On the sections, not on the sidebar around them: a section may sit in another window.
+        for (const SidebarSections::Section section : SidebarSections::ALL) {
+            wxPanel *panel = sidebar->section_panel(section);
+            panel->Bind(wxEVT_COMBOBOX, &priv::on_combobox_select, this);
+            panel->Bind(EVT_OBJ_LIST_OBJECT_SELECT, [this](wxEvent&) { priv::selection_changed(); });
+        }
         // BBS: should bind BACKGROUND_PROCESS event to plater
         q->Bind(EVT_SCHEDULE_BACKGROUND_PROCESS, [this](SimpleEvent&) { this->schedule_background_process(); });
         // jump to found option from SearchDialog

@@ -22,6 +22,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ExtruderAreas.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/SidebarSections.hpp"
 #include "Jobs/Job.hpp"
 #include "Jobs/Worker.hpp"
 #include "Search.hpp"
@@ -330,6 +331,11 @@ public:
     ObjectSettings*         obj_settings();
     ObjectLayers*           obj_layers();
     wxPanel*                scrolled_panel();
+    // One section with its title: the window that moves as a whole.
+    wxPanel*                section_panel(SidebarSections::Section section) const;
+    // After a change of the section's height or content.
+    void                    relayout_section(SidebarSections::Section section);
+    void                    relayout_sections();
     wxPanel* print_panel();
     wxPanel* filament_panel();
 
@@ -374,7 +380,6 @@ private:
     struct priv;
     std::unique_ptr<priv> p;
 
-    wxBoxSizer* m_scrolled_sizer = nullptr;
     ComboBox* m_bed_type_list = nullptr;
     std::vector<std::string> m_bed_type_combo_enum_values;
     ScalableButton* connection_btn = nullptr;
