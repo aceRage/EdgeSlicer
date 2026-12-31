@@ -154,7 +154,9 @@ void Tab::show_changed_folds(const std::vector<std::string>& sections)
     for (const ConfigOptionsGroupShp& group : m_active_page->m_optgroups)
         if (names_section(sections, group->view_key) && !group->is_folded() && group->sizer != nullptr && group->stb != nullptr && group->stb->IsShown())
             group->Show(true);
-    refresh_page_rows();
+    m_active_page->update_visibility(view_filter(), true);
+    update_optional_rows();
+    m_page_view->GetParent()->Layout();
 }
 
 void Tab::open_section_of(const std::string& opt_key)
