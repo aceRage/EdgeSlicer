@@ -2,6 +2,7 @@
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "MainFrame.hpp"
 #include "MsgDialog.hpp"
 #include "Tab.hpp"
 #include "Widgets/Button.hpp"
