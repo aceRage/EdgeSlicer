@@ -483,6 +483,9 @@ public:
 	// Opens the section that holds the setting for this visit, if it is folded, and folds the one of the last jump again.
 	void		open_section_of(const std::string& opt_key);
 	void		show_changed_folds(const std::vector<std::string>& sections);
+	// The notes and buttons of the page that show only at times ("Startup sound..."): a section that opens shows all it
+	// has, and this hides again those that do not belong there now.
+	virtual void	update_optional_rows();
 	// The settings what the tab shows sets itself (an object, part, layer range, plate); null for a preset.
 	virtual const std::vector<std::string>* own_settings() const { return nullptr; }
 	void		update_changed_tree_ui();
@@ -798,6 +801,7 @@ private:
 	wxSizer*	support_set_create_widget(wxWindow* parent);
 	void		support_set_reload_list(const std::string& select_name = std::string());
 	void		support_set_update_buttons();
+	void		update_optional_rows() override;
 	std::string	support_set_selected_name() const;
 	void		support_set_set_note(const wxString& text, bool is_warning);
 	// filament_type / filament_soluble of the loaded filaments, for the interface-filament
@@ -1015,6 +1019,7 @@ private:
     wxStaticText*       m_sound_note[2]                 {nullptr, nullptr};
     wxSizer*            sound_create_widget(wxWindow* parent, bool end);
     void                update_sound_widgets();
+    void                update_optional_rows() override;
     void                edit_sound(bool end);
     // Printer G-code sync PR 3: at the top of Machine G-code, for a printer that is not linked to a system printer
     // (detached, Create Printer): the closest system printer and "Link to system printer".
