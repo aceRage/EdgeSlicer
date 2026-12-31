@@ -5896,7 +5896,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         // Right-aligned (pivot 1), so the width the panel auto-resized to last frame does not need to
         // be known here. Width 0 skips GizmoImguiSetNextWIndowPos()'s own left-aligned fit-to-canvas
         // clamp, which would push the window back off the edge it is being pinned to.
-        float right = float(m_parent.get_canvas_size().get_width()) - m_imgui->scaled(0.5f);
+        float right = m_parent.get_free_right() - m_imgui->scaled(0.5f);
         GizmoImguiSetNextWIndowPos(right, y, 0.f, 0.f, ImGuiCond_Always, 1.0f, 0.0f);
     }
 
