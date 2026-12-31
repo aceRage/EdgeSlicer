@@ -82,6 +82,20 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
     return WipeTower2::cone_base_polygon(width, depth, height, cone ? cone_angle->getFloat() : 0.);
 }
 
+// How far the brim of a rib tower without the fillet reaches past the box around its ribs, on each side. A rib ends in a
+// square corner that points out of the box, and the brim is an offset with mitred corners (the generators' brim loops and
+// Print::_make_wipe_tower()'s outline), so it reaches past the corner by more than its width. Measured with that offset on
+// the corner of a rib at 45 degrees, where it reaches farthest; a tower's ribs lie close to it, as the body is squared.
+static double square_rib_brim_reach(double brim_width)
+{
+    if (brim_width <= EPSILON)
+        return brim_width;
+    const coord_t  half = scaled<coord_t>(10.);
+    const Polygon  rib({ { -half, 0 }, { 0, -half }, { half, 0 }, { 0, half } });
+    const Polygons brim = offset(rib, float(scale_(brim_width)));
+    return brim.empty() ? brim_width : std::max(brim_width, unscaled<double>(get_extents(brim).max.x() - half));
+}
+
 WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_ids, double layer_height, double max_object_height, bool plate_tower, double purge_factor)
 {
     WipeTowerFootprint footprint;
@@ -115,7 +129,8 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
 
     // Both planners size every layer, so the tower has to fit its thinnest one: the first layer
     // when it is printed thinner than the rest.
-    const double first_layer_height = opt_float("initial_layer_print_height");
+    const double first_layer_height  = opt_float("initial_layer_print_height");
+    const double object_layer_height = layer_height;
     if (first_layer_height > EPSILON)
         layer_height = std::min(layer_height, first_layer_height);
 
@@ -265,8 +280,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // than this estimate, as the unbanded Type 2 estimate does not count them either; the sliced depth replaces the
     // estimate (Print::_make_wipe_tower()). The end-of-print
     // unload rams at most what the last filament rams at a tool change, which its band already holds.
-    std::vector<WipeTower::PurgeEstimate> type2_bands;
-    if (!type1 && filaments_cnt > 1 && opt_bool("wipe_tower_material_blocks")) {
+    // Without bands the same rams, with the purge WipeTower2 plans (type2_filaments), size the tower below.
+    std::vector<WipeTower::PurgeEstimate>              type2_bands;
+    std::vector<WipeTower2::FootprintInput::Filament> type2_filaments;
+    if (!type1 && filaments_cnt > 1) {
         const bool   semm         = opt_bool("single_extruder_multi_material");
         const bool   printer_rams = opt_bool("enable_filament_ramming");
         const auto  *ramming_bits = dynamic_cast<const ConfigOptionBools *>(option_of(config, "filament_multitool_ramming"));
@@ -301,6 +318,15 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             purge.category           = WipeTower::adhesiveness_category(int_at("filament_adhesiveness_category", id, 0), kind.type, kind.is_support);
             purge.ramming_line_width = float(nozzle_diameter * 1.25 * (ram_ratio > 0. ? ram_ratio : 1.));
             purge.extra_flow         = float(extra_flow > EPSILON ? extra_flow : 1.);
+            float ram_width          = float(ram_ratio); // over the outgoing tool's line width (WipeTower2::set_extruder())
+            float ram_step           = 1.f;
+            if (semm && ramming_pars != nullptr && !ramming_pars->values.empty()) {
+                float              width_pct = 100.f, step_pct = 100.f;
+                std::istringstream stream(ramming_pars->get_at(id));
+                stream >> width_pct >> step_pct;
+                ram_width = width_pct / 100;
+                ram_step  = step_pct / 100;
+            }
             if (semm) {
                 // WipeTower2::set_extruder(): "<width %> <step %> <speed per 0.25 s>...", rammed with the printer's ramming on.
                 if (printer_rams && ramming_pars != nullptr && !ramming_pars->values.empty()) {
@@ -321,8 +347,18 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             }
             type2_bands.push_back(purge);
             categories.insert(purge.category);
+
+            // Each tool's rows lie at its own nozzle's width (WipeTower2::tool_line_width()).
+            WipeTower2::FootprintInput::Filament filament;
+            filament.line_width         = float(nozzle_diameter_for_filament(config, id + 1)) * 1.25f; // Width_To_Nozzle_Ratio
+            filament.ramming_line_width = filament.line_width * ram_width;
+            filament.ramming_volume     = purge.ramming_volume;
+            filament.ramming_step       = ram_step;
+            filament.has_ramming        = semm ? printer_rams : purge.ramming_volume > 0.f;
+            filament.wipe_volume        = std::max(float(prime_volume), float(float_at("filament_minimal_purge_on_wipe_tower", id, 0.)));
+            type2_filaments.push_back(filament);
         }
-        if (categories.size() < 2)
+        if (categories.size() < 2 || !opt_bool("wipe_tower_material_blocks"))
             type2_bands.clear();
         if (mixed_layering)
             for (WipeTower::PurgeEstimate &purge : type2_bands) {
@@ -369,7 +405,40 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // With nothing to purge, plan_tower_new sizes the tower for wrapping detection or the
     // stability minimum; WipeTower2 only knows the latter.
     const double idle_depth = (type1 && wrapping && !smooth_timelapse) ? WipeTower::get_wrapping_detection_depth() : min_depth;
-    if (rib_wall) {
+    // A Type2 tower without bands that purges the prime volume: the rows WipeTower2 lays for each tool change, counted by
+    // the generator's own planner. The volume spread over the tower's area, which sized it before, leaves out the part
+    // of every row the walls and the ramming lines take, the rounding up to whole rows, the ram rows and the structure
+    // line the tower adds, so the generated tower reached past its estimate and off the bed. A flush matrix purge
+    // (semm_flush) is not known per change before slicing and keeps its volume estimate.
+    const bool cyclic  = opt_enum("toolchange_ordering", int(ToolChangeOrderingType::Default)) == int(ToolChangeOrderingType::Cyclic);
+    Vec2f      planned = Vec2f::Zero();
+    if (type2_bands.empty() && !type2_filaments.empty() && !semm_flush && volume > EPSILON) {
+        const double               extra_flow = opt_float("wipe_tower_extra_flow") / 100.;
+        WipeTower2::FootprintInput in;
+        in.filaments          = type2_filaments;
+        // A layer starts with the loaded filament, so it changes one time less than it has filaments; a cyclic order
+        // starts every layer with the same one and changes to all of them.
+        in.changes            = cyclic ? filaments_cnt : filaments_cnt - 1;
+        in.changes_factor     = mixed_layering ? purge_factor : 1.;
+        in.width              = float(width);
+        in.structure_width    = perimeter_width;
+        in.extra_flow         = float(extra_flow > EPSILON ? extra_flow : 1.);
+        in.ramming_spacing    = float(extra_spacing);
+        in.wipe_spacing       = float(extra_spacing * (extra_flow > EPSILON ? extra_flow : 1.));
+        in.first_layer_height = float(first_layer_height);
+        in.layer_height       = float(object_layer_height);
+        in.height             = float(max_object_height);
+        in.rib_wall           = rib_wall;
+        in.fillet             = opt_bool("wipe_tower_fillet_wall");
+        in.rib_width          = float(rib_width);
+        in.extra_rib_length   = float(extra_rib_length);
+        planned               = WipeTower2::estimate_footprint(in);
+    }
+    if (planned.y() > EPSILON && !dual_nozzle) {
+        footprint.width = planned.x();
+        // A rib wall reaches the stability minimum with its ribs; a body keeps at least that depth reserved.
+        footprint.depth = rib_wall ? double(planned.y()) : std::max(min_depth, double(planned.y()));
+    } else if (rib_wall) {
         // Both planners square the tower to the purge area and extend the ribs, not the body,
         // below the stability minimum.
         double side;
@@ -410,6 +479,12 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         footprint.width = width;
         footprint.depth = depth;
     }
+    // On two nozzles the volume holds a purge of every filament, one more than a layer usually makes. That room stays,
+    // so no tower moves off a place it fits, and the rows count where they need more.
+    if (planned.y() > EPSILON && dual_nozzle) {
+        footprint.width = std::max(footprint.width, double(planned.x()));
+        footprint.depth = std::max(footprint.depth, double(planned.y()));
+    }
 
     footprint.brim_width = opt_float("prime_tower_brim_width");
     if (footprint.brim_width < 0)
@@ -426,6 +501,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // features on (WipeTower::reserve_entry_run_in()).
     if (type1)
         footprint.brim_width = std::max(footprint.brim_width, TowerInterface::entry_run_in_reserve(config, filament_ids, perimeter_width));
+    // Ribs without the fillet end in square corners, which the brim follows (a tower without the option takes its default, on).
+    const ConfigOption *fillet = option_of(config, "wipe_tower_fillet_wall");
+    if (rib_wall && fillet != nullptr && !fillet->getBool())
+        footprint.brim_width = square_rib_brim_reach(footprint.brim_width);
     return footprint;
 }
 
