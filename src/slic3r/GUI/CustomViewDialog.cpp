@@ -438,7 +438,7 @@ CustomViewDialog::CustomViewDialog(wxWindow* parent, CustomViewKind kind, const 
 
     auto* tools = new wxBoxSizer(wxHORIZONTAL);
     auto* from  = new Label(this, Label::Body_13, _L("Start from"));
-    m_base      = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(120), -1), 0, nullptr, wxCB_READONLY);
+    m_base      = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(150), -1), 0, nullptr, wxCB_READONLY);
     m_base->SetName(_L("Start from"));
     m_base->SetToolTip(_L("The view this one is made from. What you hide and add stays when you choose another one."));
     m_base->Append(_L("Basic"));
@@ -483,6 +483,7 @@ CustomViewDialog::CustomViewDialog(wxWindow* parent, CustomViewKind kind, const 
     auto* buttons = new DialogButtons(this, {"OK", "Apply", "Cancel"});
     bottom->Add(m_reset_page, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
     bottom->Add(reset_all, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+    bottom->AddSpacer(FromDIP(20));
     bottom->AddStretchSpacer(1);
     bottom->Add(buttons, 0, wxALIGN_CENTER_VERTICAL);
     top->Add(bottom, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(4));
