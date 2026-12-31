@@ -2,6 +2,7 @@
 
 #include "ClipperUtils.hpp"
 #include "Color.hpp"
+#include "GCode/WipeTowerEstimate.hpp"
 #include "Layer.hpp"
 #include "MixedFilament.hpp"
 #include "Print.hpp"
@@ -27,8 +28,10 @@ static bool plate_flushes_into_infill(const Print &print)
     const PrintConfig &config = print.config();
     if (config.spiral_mode.value || ! print.has_wipe_tower() || print.extruders(true).size() < 2)
         return false;
-    // A Type 2 tower only plans a flush on a printer whose filaments share a nozzle.
+    // A Type 2 tower only plans a flush on a printer whose filaments share a nozzle. The CLI sets is_BBL_printer() after
+    // Print::apply(), which this is asked in, so the printer model decides too, as for the tower's rotation there.
     return print.wipe_tower_type() == WipeTowerType::Type1 ||
+           resolve_wipe_tower_type(print.full_print_config()) == WipeTowerType::Type1 ||
            (config.purge_in_prime_tower.value && config.single_extruder_multi_material.value);
 }
 

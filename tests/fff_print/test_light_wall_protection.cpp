@@ -407,6 +407,22 @@ TEST_CASE("Where there is no band", "[LightWallProtection]")
     }
 }
 
+TEST_CASE("A Bambu Lab plate sliced from the command line gets its band", "[LightWallProtection]")
+{
+    // Such a printer flushes in its own change template, not on the tower. The CLI tells the print about the vendor only
+    // after apply().
+    const DynamicPrintConfig config = with(protect_config(), { { "purge_in_prime_tower", "0" }, { "printer_model", "Bambu Lab X1 Carbon" } });
+    Print print;
+    Model model;
+    add_plate(model);
+    REQUIRE_FALSE(print.is_BBL_printer());
+    print.apply(model, config);
+    print.is_BBL_printer() = true;
+    print.set_status_silent();
+    print.process();
+    CHECK(bands(print).layers > 10);
+}
+
 TEST_CASE("The band follows changes between two slices", "[LightWallProtection]")
 {
     Print print;
