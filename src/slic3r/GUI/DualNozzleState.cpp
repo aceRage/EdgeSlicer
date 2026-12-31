@@ -415,12 +415,13 @@ bool allow_slice_start(Plater *plater, PartPlate *plate, bool explicit_request)
     return true;
 }
 
-// On a printer without a rack: a filament put on the left here loses the slot of the right rack it has on another printer, as in
-// the side menu. Left alone, that slot refused the slice after the switch back.
-static void forget_rack_slots_moved_left(PartPlateList &list)
+// On a printer without a rack: a filament put on the left here loses the slot or size of the right rack it has on another
+// printer, as in the side menu. Left alone, that choice refused the slice after the switch back.
+static void forget_rack_choices_moved_left(PartPlateList &list)
 {
     PresetBundle *pb = wxGetApp().preset_bundle;
-    if (!pb || !has_saved_filament_rack_slots(pb->project_config) || printer_has_nozzle_rack(pb->printer_config_with_project_sizes()))
+    if (!pb || printer_has_nozzle_rack(pb->printer_config_with_project_sizes()) ||
+        !(has_saved_filament_rack_slots(pb->project_config) || has_saved_filament_rack_sizes(pb->project_config)))
         return;
     std::vector<PlateSides> plates;
     for (int i = 0; i < list.get_plate_count(); ++i)
@@ -431,9 +432,9 @@ static void forget_rack_slots_moved_left(PartPlateList &list)
                 sides.used.push_back(f.index);
             plates.push_back(std::move(sides));
         }
-    for (unsigned int f : rack_slots_given_up(pb->project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot")->values, plates))
-        if (pb->set_filament_rack_slot(f, 0))
-            BOOST_LOG_TRIVIAL(info) << "[DualNozzle] filament " << f + 1 << " is on the left extruder: its rack slot is forgotten";
+    for (unsigned int f : rack_choices_given_up(saved_filament_rack_choices(pb->project_config), plates))
+        if (pb->forget_filament_rack_choice(f))
+            BOOST_LOG_TRIVIAL(info) << "[DualNozzle] filament " << f + 1 << " is on the left extruder: its rack slot or size is forgotten";
 }
 
 bool confirm_before_slice(Plater *plater, bool slice_all)
@@ -498,7 +499,7 @@ bool confirm_before_slice(Plater *plater, bool slice_all)
         const DualNozzleSync::PrinterState &st      = dlg.printer_state();
         const std::vector<int> old_map = plate->get_manual_filament_map();
         plate->set_manual_filament_map(arr.filament_map);
-        forget_rack_slots_moved_left(list);
+        forget_rack_choices_moved_left(list);
 
         Confirmation c;
         c.synced       = st.has_report;

@@ -886,6 +886,10 @@ public:
     // only remembers the slot), and pinning it (clears its rack size pin).
     int                         filament_rack_slot_choice(size_t filament) const;
     bool                        set_filament_rack_slot(size_t filament, int slot);
+    // The rack nozzle size 0-based `filament` is pinned to by size (0 = none, always on a printer without a nozzle rack), and
+    // dropping both its slot and its size. True when something was set.
+    double                      filament_rack_size_choice(size_t filament) const;
+    bool                        forget_filament_rack_choice(size_t filament);
 
     // The visible process presets that fit extruder `extruder`, sorted by name.
     std::vector<std::string>    nozzle_process_candidates(size_t extruder) const;

@@ -156,4 +156,18 @@ TEST_CASE("A rack slot kept for another printer changes nothing in the G-code of
     const std::vector<std::string> none = lines(config);
     REQUIRE(kept.size() > 100);
     CHECK(kept == none);
+    // Nor does a rack nozzle size, on a machine whose nozzles are grouped as on an H2D (where the slice was refused).
+    config.option<ConfigOptionStrings>("extruder_variant_list", true)->values = { "Direct Drive Standard,Direct Drive High Flow",
+                                                                                  "Direct Drive Standard,Direct Drive High Flow" };
+    config.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,2" } });
+    const std::vector<std::string> no_size = lines(config);
+    config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true)->values = { 0., 0.6 };
+    const std::vector<std::string> size = lines(config);
+    REQUIRE(size.size() > 100);
+    CHECK(size == no_size);
+    Model model;
+    Print print;
+    add_cube_per_tool(model);
+    print.apply(model, config);
+    CHECK(print.validate().string == "");
 }
