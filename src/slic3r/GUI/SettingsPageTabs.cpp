@@ -11,6 +11,8 @@
 #include <wx/bitmap.h>
 #include <wx/image.h>
 
+#include <cfloat>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 

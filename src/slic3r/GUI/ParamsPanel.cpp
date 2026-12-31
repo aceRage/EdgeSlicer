@@ -22,6 +22,12 @@
 #include "GUI_Factories.hpp"
 #include "libslic3r/PresetManagerModel.hpp"
 
+// glad before the platform's GL/gl.h, which wx/glcanvas.h brings in on Windows
+#include <glad/gl.h>
+#include <wx/glcanvas.h>
+
+#include <cstdlib>
+
 
 namespace Slic3r {
 namespace GUI {
