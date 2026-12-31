@@ -565,6 +565,13 @@ void ParamsPanel::select_page(int item)
         tab->page_strip()->CallAfter([strip = tab->page_strip(), item]() { strip->SelectItem(item); });
 }
 
+void ParamsPanel::show_page_menu(int item, wxWindow *where)
+{
+    // Not in the frame that is being drawn: the menu runs an event loop of its own.
+    if (auto *tab = dynamic_cast<Tab *>(m_current_tab); tab != nullptr && tab->page_strip() != nullptr)
+        tab->page_strip()->CallAfter([tab, item, where]() { tab->show_custom_view_page_menu(item, where); });
+}
+
 void ParamsPanel::follow_page_icons()
 {
     if (wxGetApp().plater() == nullptr || wxGetApp().plater()->is_shutting_down())
