@@ -479,7 +479,7 @@ std::vector<double> filament_rack_pin_choices(const ConfigBase &config, unsigned
     const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
     const size_t                               e     = physical_extruder_of(config, filament_id);
     std::vector<double>                        out;
-    if (e >= racks.size())
+    if (e >= racks.size() || !printer_takes_rack_sizes(config))
         return out;
     for (const RackNozzle &nozzle : racks[e])
         if (std::none_of(out.begin(), out.end(), [&nozzle](double d) { return same_nozzle_diameter(d, nozzle.diameter); }))
@@ -521,10 +521,7 @@ double filament_rack_pin(const ConfigBase &config, unsigned int filament_id)
         if (e < racks.size() && size_t(slot) <= racks[e].size())
             return racks[e][size_t(slot - 1)].diameter;
     }
-    const std::vector<double> pins = floats_of(config, "filament_rack_nozzle_diameter");
-    if (filament_id == 0 || filament_id > pins.size())
-        return 0.;
-    return pins[filament_id - 1] > 0. ? pins[filament_id - 1] : 0.;
+    return filament_rack_size_in_effect(config, filament_id);
 }
 
 double nozzle_diameter_for_filament(const ConfigBase &config, unsigned int filament_id)
@@ -818,10 +815,9 @@ bool rack_pins_follow_grouping(const ConfigBase &config)
 
 bool has_used_rack_pins(const ConfigBase &config, const std::vector<unsigned int> &used_filaments)
 {
-    const std::vector<double> sizes = floats_of(config, "filament_rack_nozzle_diameter");
     for (unsigned int f : used_filaments) {
         const unsigned int id = nozzle_filament_of_impl(config, f + 1);
-        if (filament_rack_slot_in_effect(config, id) > 0 || (id >= 1 && id <= sizes.size() && sizes[id - 1] > 0.))
+        if (filament_rack_slot_in_effect(config, id) > 0 || filament_rack_size_in_effect(config, id) > 0.)
             return true;
     }
     return false;
@@ -843,8 +839,7 @@ std::vector<bool> rack_pin_extruders(const ConfigBase &config, unsigned int fila
             }
         return out;
     }
-    const std::vector<double> pins = floats_of(config, "filament_rack_nozzle_diameter");
-    const double              pin  = filament_id <= pins.size() ? pins[filament_id - 1] : 0.;
+    const double pin = filament_rack_size_in_effect(config, filament_id);
     if (!(pin > 0.))
         return {};
     const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
@@ -881,8 +876,7 @@ static double rack_pin_size(const ConfigBase &config, const std::vector<std::vec
     const unsigned int id = nozzle_filament_of_impl(config, f + 1);
     if (const int slot = filament_rack_slot_in_effect(config, id); slot > 0)
         return e < racks.size() && size_t(slot) <= racks[e].size() ? racks[e][size_t(slot - 1)].diameter : 0.;
-    const std::vector<double> pins = floats_of(config, "filament_rack_nozzle_diameter");
-    return id >= 1 && id <= pins.size() && pins[id - 1] > 0. ? pins[id - 1] : 0.;
+    return filament_rack_size_in_effect(config, id);
 }
 
 std::map<unsigned int, double> rack_sizes_on_extruder(const ConfigBase &config, const std::vector<unsigned int> &used_filaments,
@@ -1264,11 +1258,54 @@ bool has_filament_rack_slots_in_effect(const ConfigBase &config)
     return has_saved_filament_rack_slots(config) && printer_has_nozzle_rack(config);
 }
 
-std::vector<unsigned int> rack_slots_given_up(const std::vector<int> &saved_slots, const std::vector<PlateSides> &plates)
+bool printer_takes_rack_sizes(const ConfigBase &printer)
+{
+    if (printer_has_nozzle_rack(printer))
+        return true;
+    // A printer preset may list rack nozzles without the count. The project's list does not say it: it can come from another printer.
+    const auto *own = opt_of<ConfigOptionStrings>(printer, "extruder_rack_nozzle_diameter");
+    return own != nullptr && std::any_of(own->values.begin(), own->values.end(), [](const std::string &text) { return !trimmed(text).empty(); });
+}
+
+double saved_filament_rack_size(const ConfigBase &project, unsigned int filament_id)
+{
+    filament_id = nozzle_filament_of_impl(project, filament_id);
+    const std::vector<double> sizes = floats_of(project, "filament_rack_nozzle_diameter");
+    return filament_id >= 1 && filament_id <= sizes.size() && sizes[filament_id - 1] > 0. ? sizes[filament_id - 1] : 0.;
+}
+
+double filament_rack_size_in_effect(const ConfigBase &printer, const ConfigBase &project, unsigned int filament_id)
+{
+    const double saved = saved_filament_rack_size(project, filament_id);
+    return saved > 0. && printer_takes_rack_sizes(printer) ? saved : 0.;
+}
+
+double filament_rack_size_in_effect(const ConfigBase &config, unsigned int filament_id)
+{
+    return filament_rack_size_in_effect(config, config, filament_id);
+}
+
+bool has_saved_filament_rack_sizes(const ConfigBase &project)
+{
+    const std::vector<double> sizes = floats_of(project, "filament_rack_nozzle_diameter");
+    return std::any_of(sizes.begin(), sizes.end(), [](double d) { return d > 0.; });
+}
+
+std::vector<int> saved_filament_rack_choices(const ConfigBase &project)
+{
+    std::vector<int>          out   = ints_of(project, "filament_rack_nozzle_slot");
+    const std::vector<double> sizes = floats_of(project, "filament_rack_nozzle_diameter");
+    out.resize(std::max(out.size(), sizes.size()), 0);
+    for (size_t f = 0; f < out.size(); ++f)
+        out[f] = out[f] > 0 || (f < sizes.size() && sizes[f] > 0.) ? 1 : 0;
+    return out;
+}
+
+std::vector<unsigned int> rack_choices_given_up(const std::vector<int> &saved, const std::vector<PlateSides> &plates)
 {
     std::vector<unsigned int> out;
-    for (size_t f = 0; f < saved_slots.size(); ++f) {
-        if (saved_slots[f] <= 0)
+    for (size_t f = 0; f < saved.size(); ++f) {
+        if (saved[f] <= 0)
             continue;
         bool left = false, right = false;
         for (const PlateSides &plate : plates)

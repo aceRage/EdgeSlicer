@@ -5474,7 +5474,7 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
     if (racks.empty())
         return;
     const int    slot   = bundle->filament_rack_slot_choice(filament);
-    const double pinned = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
+    const double pinned = bundle->filament_rack_size_choice(filament);
     // `fits`: a size or slot whose nozzle does not take the filament's thickness (2.85 mm: only a TPU285 nozzle) is greyed.
     const auto   add    = [menu](const wxString &label, bool checked, std::function<void()> action, bool fits = true) {
         const int id = wxWindow::NewControlId();
@@ -5546,12 +5546,8 @@ void Sidebar::set_filament_side(size_t filament, int side)
     else if (map != old_map)
         plate->set_manual_filament_map(map);
     // A filament on the left has no rack pin.
-    if (side == 1) {
-        bundle->set_filament_rack_slot(filament, 0);
-        if (auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
-            filament < pins->values.size() && pins->values[filament] > 0.)
-            pins->values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), 0.);
-    }
+    if (side == 1)
+        bundle->forget_filament_rack_choice(filament);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " side " << (side == 1 ? "Left" : side == 2 ? "Right" : "Auto");
     plate->update_slice_result_valid_state(false);
     p->plater->set_plater_dirty(true);
@@ -5632,7 +5628,7 @@ int Sidebar::filament_side_choice(size_t filament) const
     if (bundle == nullptr || side == 0 || choices.empty())
         return 0;
     // The size the filament is pinned to: its slot's, else its size pin, else the side's mounted size.
-    double size = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
+    double size = bundle->filament_rack_size_choice(filament);
     if (const int slot = bundle->filament_rack_slot_choice(filament); slot > 0) {
         const auto racks = extruder_rack_nozzles(bundle->printer_config_with_project_sizes());
         if (size_t(side - 1) < racks.size() && size_t(slot) <= racks[side - 1].size())
@@ -5660,7 +5656,7 @@ void Sidebar::apply_filament_side_choice(size_t filament, const SideChoice &choi
     if (choice.side > 0 && choice.size > 0.) {
         set_filament_rack_pin(filament, choice.size); // the size (clears a slot pin)
     } else if (same_side && !printer_has_nozzle_rack(bundle->printer_config_with_project_sizes())) {
-        // The side it is on already, on a printer without a rack: the slot it has on another printer is not what was picked here.
+        // The side it is on already, on a printer without a rack: the slot or size it has on another printer is not what was picked here.
     } else {
         // No size: neither a size nor a slot pin.
         bundle->set_filament_rack_slot(filament, 0);
@@ -5746,7 +5742,7 @@ void Sidebar::update_filament_tool_buttons()
         }
         if (rack_only && f < bundle->filament_presets.size()) {
             const int    slot  = bundle->filament_rack_slot_choice(f);
-            const double size  = filament_rack_pin(bundle->project_config, unsigned(f + 1));
+            const double size  = bundle->filament_rack_size_choice(f);
             wxString     label = slot > 0 ? wxString::Format("S%d", slot) : size > 0. ? from_u8(format_nozzle_diameter_word(size)) : wxString("A");
             wxString     what  = slot > 0 ? wxString::Format(_L("rack slot %d"), slot) :
                                  size > 0. ? wxString::Format(_L("a %s mm rack nozzle"), from_u8(format_nozzle_diameter_word(size))) : _L("Auto");

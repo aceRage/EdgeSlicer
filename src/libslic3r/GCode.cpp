@@ -12397,7 +12397,10 @@ static bool per_nozzle_p4_key_unused(const DynamicPrintConfig &cfg, const std::s
         const auto *opt = cfg.option<ConfigOptionBool>(key);
         return opt == nullptr || !opt->value;
     }
-    if (key == "print_extruder_nozzle_diameter" || key == "filament_rack_nozzle_diameter" || key == "nozzle_diameter_override") {
+    // A rack size or slot kept for another printer (no nozzle rack here) prints nothing, so it is not written either.
+    if (key == "filament_rack_nozzle_diameter")
+        return !has_saved_filament_rack_sizes(cfg) || !printer_takes_rack_sizes(cfg);
+    if (key == "print_extruder_nozzle_diameter" || key == "nozzle_diameter_override") {
         const auto *opt = cfg.option<ConfigOptionFloats>(key);
         return opt == nullptr || std::all_of(opt->values.begin(), opt->values.end(), [](double v) { return !(v > 0.); });
     }
@@ -12411,7 +12414,6 @@ static bool per_nozzle_p4_key_unused(const DynamicPrintConfig &cfg, const std::s
     }
     // Per-nozzle process P9: the rack slot pins only when a filament is pinned; the internal per-filament process slots and the
     // missing slots never (the values are in the moves; such a job is refused).
-    // A slot kept for another printer (no nozzle rack here) prints nothing, so it is not written either.
     if (key == "filament_rack_nozzle_slot")
         return !has_filament_rack_slots_in_effect(cfg);
     if (key == "filament_side_pin") {

@@ -4269,6 +4269,22 @@ int PresetBundle::filament_rack_slot_choice(size_t filament) const
     return filament_rack_slot_in_effect(this->nozzle_tool_config(), this->project_config, unsigned(filament + 1));
 }
 
+double PresetBundle::filament_rack_size_choice(size_t filament) const
+{
+    return filament_rack_size_in_effect(this->nozzle_tool_config(), this->project_config, unsigned(filament + 1));
+}
+
+bool PresetBundle::forget_filament_rack_choice(size_t filament)
+{
+    bool  changed = this->set_filament_rack_slot(filament, 0);
+    auto *sizes   = this->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
+    if (filament < sizes->values.size() && sizes->values[filament] > 0.) {
+        sizes->values = set_filament_rack_pin(sizes->values, filament, this->filament_presets.size(), 0.);
+        changed       = true;
+    }
+    return changed;
+}
+
 bool PresetBundle::set_filament_rack_slot(size_t filament, int slot)
 {
     auto *opt = this->project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot", true);

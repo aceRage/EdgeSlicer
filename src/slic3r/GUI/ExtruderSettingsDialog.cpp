@@ -96,7 +96,7 @@ std::vector<NozzleStripTile> current_nozzle_strip_tiles(const NozzleStripInput &
     for (size_t f = 0; f < extruders.size(); ++f) {
         places[f].extruder = extruders[f];
         places[f].slot_pin = bundle->filament_rack_slot_choice(f);
-        places[f].size_pin = filament_rack_pin(bundle->project_config, unsigned(f + 1));
+        places[f].size_pin = bundle->filament_rack_size_choice(f);
     }
     std::vector<unsigned int> used;
     if (Plater *plater = wxGetApp().plater())
@@ -190,7 +190,7 @@ bool apply_nozzle_strip_edit(wxWindow *parent, const NozzleStripInput &in, const
     std::vector<double> size_pins(filaments, 0.);
     std::vector<int>    slot_pins(filaments, 0);
     for (size_t f = 0; f < filaments; ++f) {
-        size_pins[f] = filament_rack_pin(bundle->project_config, unsigned(f + 1));
+        size_pins[f] = bundle->filament_rack_size_choice(f);
         slot_pins[f] = bundle->filament_rack_slot_choice(f);
     }
     const std::vector<unsigned int> orphaned = nozzle_strip_orphaned_pins(edit, in, strip_filament_extruders(in), size_pins, slot_pins);

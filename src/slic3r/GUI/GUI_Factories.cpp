@@ -2816,7 +2816,7 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
             if (!choices.empty()) {
                 wxMenu *rack_menu = new wxMenu();
                 auto    pinned    = [filament]() {
-                    return filament_rack_pin(wxGetApp().preset_bundle->project_config, unsigned(filament + 1));
+                    return wxGetApp().preset_bundle->filament_rack_size_choice(size_t(filament));
                 };
                 append_menu_check_item(rack_menu, wxID_ANY, _L("The extruder's nozzle size"), "",
                     [filament](wxCommandEvent &) { plater()->sidebar().set_filament_rack_pin(size_t(filament), 0.); }, rack_menu,

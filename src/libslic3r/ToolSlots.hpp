@@ -119,7 +119,8 @@ std::vector<double> set_filament_rack_pin(std::vector<double> pins, size_t filam
 // per-filament nozzle lookup below (diameter, extruder, rack pin and slot, the per-nozzle process tool) goes through
 // it, so a mixed filament reads its components' nozzle, not extruder 1's. Ids it cannot resolve are returned as given.
 unsigned int nozzle_filament_of(const ConfigBase &config, unsigned int filament_id);
-// The rack nozzle size filament `filament_id` (1-based) is pinned to, 0 when none.
+// The rack nozzle size filament `filament_id` (1-based) is pinned to, by its slot or by size, 0 when none. `config` has the
+// printer's keys: neither has an effect on a printer without a rack (see filament_rack_size_in_effect()).
 double filament_rack_pin(const ConfigBase &config, unsigned int filament_id);
 // The nozzle diameter 1-based `filament_id` prints with, on any config: its physical extruder's
 // (physical_extruder_for_filament), or the rack nozzle size it is pinned to when its extruder's rack has one.
@@ -262,15 +263,24 @@ bool has_saved_filament_rack_slots(const ConfigBase &project);
 int  filament_rack_slot_in_effect(const ConfigBase &config, unsigned int filament_id);
 int  filament_rack_slot_in_effect(const ConfigBase &printer, const ConfigBase &project, unsigned int filament_id);
 bool has_filament_rack_slots_in_effect(const ConfigBase &config);
+// The same for the size (filament_rack_nozzle_diameter, "Rack nozzle size"): a size chosen on an H2C stopped the slice on an H2D.
+// A printer takes sizes when it has a nozzle rack, or when its own preset lists rack nozzles (extruder_rack_nozzle_diameter).
+bool   printer_takes_rack_sizes(const ConfigBase &printer);
+double saved_filament_rack_size(const ConfigBase &project, unsigned int filament_id);
+bool   has_saved_filament_rack_sizes(const ConfigBase &project);
+double filament_rack_size_in_effect(const ConfigBase &config, unsigned int filament_id);
+double filament_rack_size_in_effect(const ConfigBase &printer, const ConfigBase &project, unsigned int filament_id);
 // A two-extruder machine's plates as set by hand: the sides (1-based) and the used filaments (0-based).
 struct PlateSides
 {
     std::vector<int> map;
     std::vector<int> used;
 };
-// The filaments (0-based) whose saved rack slot is given up: put on the left, where no rack is, and on the right nowhere. The
-// side menu forgets the slot of a filament set to Left in the same way.
-std::vector<unsigned int> rack_slots_given_up(const std::vector<int> &saved_slots, const std::vector<PlateSides> &plates);
+// Per filament, 1 when the project keeps a rack slot or a rack size for it, else 0.
+std::vector<int> saved_filament_rack_choices(const ConfigBase &project);
+// The filaments (0-based) whose saved rack slot or size (`saved`, > 0) is given up: put on the left, where no rack is, and on the
+// right nowhere. The side menu forgets the slot and size of a filament set to Left in the same way.
+std::vector<unsigned int> rack_choices_given_up(const std::vector<int> &saved, const std::vector<PlateSides> &plates);
 // filament_rack_nozzle_slot with 0-based `filament` pinned to `slot` (0 = none), sized for `filaments`; { 0 } when nothing
 // is pinned.
 std::vector<int> store_filament_rack_slot(std::vector<int> pins, size_t filament, size_t filaments, int slot);
