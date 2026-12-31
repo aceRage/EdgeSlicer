@@ -23,9 +23,9 @@ TEST_CASE("PA history delete copies the result nozzle volume type", "[Calib][PAC
 
 TEST_CASE("PA calib index defaults nozzle volume type to Standard", "[Calib][PACalib]")
 {
-    const PACalibIndexInfo index;
+    const PACalibIndexInfo index{};
     CHECK(index.nozzle_volume_type == NozzleVolumeType::nvtStandard);
 
-    const PACalibResult result;
+    const PACalibResult result{};
     CHECK(result.nozzle_volume_type == NozzleVolumeType::nvtStandard);
 }
