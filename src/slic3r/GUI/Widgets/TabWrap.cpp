@@ -17,13 +17,13 @@ static constexpr int COUNT_GAP     = 4; // between the name and the number
 static constexpr int TAB_RADIUS    = 4;
 
 // The icons, DIP.
-static constexpr int ICON_CELL_WIDTH = 35; // with the line, 36 in all
+static constexpr int ICON_CELL_WIDTH = 32; // with the line, 33 in all
 static constexpr int ICON_CELL       = 34;
 static constexpr int ICON_CELL_MIN   = 24;
 static constexpr int ICON_SIZE       = 18;
 static constexpr int BADGE_HEIGHT    = 11;
 static constexpr int BADGE_TEXT      = 10; // the font's height
-static constexpr int DOT_SIZE        = 6;
+static constexpr int DOT_SIZE        = 5;
 static constexpr int BADGE_GAP       = 1;
 static constexpr int BOX_INSET       = 2; // the chosen page's box inside its cell, left and right
 

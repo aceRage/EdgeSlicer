@@ -41,12 +41,12 @@ Metrics metrics_at(int percent)
 {
     auto px = [percent](int dip) { return (dip * percent + 50) / 100; };
     Metrics m;
-    m.width    = px(35);
+    m.width    = px(32);
     m.cell     = px(34);
     m.cell_min = px(24);
     m.icon     = px(18);
     m.badge    = px(11);
-    m.dot      = px(6);
+    m.dot      = px(5);
     m.gap      = std::max(1, px(1));
     return m;
 }
@@ -320,7 +320,7 @@ TEST_CASE("TabWrap as icons: changing the look keeps the pages, the one shown an
     CHECK(f.pages->GetItemChanges(0) == 13);
     CHECK(f.pages->GetItemIcon(0) == "param_layer_height");
     CHECK(f.pages->GetColumnCount() == 1);
-    CHECK(f.pages->GetSize().x == 36);
+    CHECK(f.pages->GetSize().x == 33);
     for (wxWindow* child : f.pages->GetChildren())
         CHECK_FALSE(child->IsShown());
 
@@ -411,7 +411,7 @@ TEST_CASE("TabWrap as icons: a row's sizer learns the width with the height, in 
         column->SetDimension(0, 0, 400, 100 + height);
         INFO("height " << height);
         CHECK(f.pages->GetSize().y == height);
-        CHECK(f.pages->GetSize().x == f.pages->GetColumnCount() * 35 + 1);
+        CHECK(f.pages->GetSize().x == f.pages->GetColumnCount() * 32 + 1);
         CHECK(page->GetPosition().x == f.pages->GetSize().x);
         CHECK(page->GetSize().x == 400 - f.pages->GetSize().x);
         columns = std::max(columns, f.pages->GetColumnCount());
