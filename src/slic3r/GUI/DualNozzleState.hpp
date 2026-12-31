@@ -31,6 +31,9 @@ std::vector<double> preset_nozzle_diameters();
 
 // The machine selected in the Device tab when it is a two-extruder printer, else nullptr.
 MachineObject *selected_machine();
+// A pretend printer (PretendPrinter.hpp) is never what a plate is arranged for: its serial would go into the project. Only a
+// test copy started with SNORCA_PRETEND_ARRANGE=1 takes it, to check the arrangement window without a printer.
+bool left_out_of_arrangement(const MachineObject *obj);
 // Whether obj is the model the edited preset is for (BambuStudio get_machine_sync_status).
 bool machine_matches_preset(MachineObject *obj);
 

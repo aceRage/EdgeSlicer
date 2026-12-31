@@ -365,7 +365,7 @@ void DualNozzleSliceDialog::fill_printer_choice()
     if (dev) {
         for (const auto &kv : dev->get_my_machine_list()) {
             MachineObject *obj = kv.second;
-            if (!obj || obj->is_pretend())
+            if (!obj || DualNozzle::left_out_of_arrangement(obj))
                 continue;
             wxString name = from_u8(obj->dev_name.empty() ? obj->dev_id : obj->dev_name);
             if (!obj->is_online())
@@ -389,7 +389,7 @@ void DualNozzleSliceDialog::read_printer_state(bool refill_if_untouched)
 {
     DeviceManager *dev = wxGetApp().getDeviceManager();
     MachineObject *obj = dev ? dev->get_selected_machine() : nullptr;
-    if (obj && obj->is_pretend())
+    if (obj && DualNozzle::left_out_of_arrangement(obj))
         obj = nullptr; // its serial would go into the project with the confirmed arrangement
     DualNozzleSync::PrinterState   s;
     m_model_mismatch = obj && obj->is_multi_extruders() && !DualNozzle::machine_matches_preset(obj);

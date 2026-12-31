@@ -64,12 +64,19 @@ std::vector<double> preset_nozzle_diameters()
     return {};
 }
 
+bool left_out_of_arrangement(const MachineObject *obj)
+{
+    if (!obj->is_pretend())
+        return false;
+    wxString on;
+    return !wxGetEnv("SNORCA_PRETEND_ARRANGE", &on) || on != "1";
+}
+
 MachineObject *selected_machine()
 {
     DeviceManager *dev = wxGetApp().getDeviceManager();
     MachineObject *obj = dev ? dev->get_selected_machine() : nullptr;
-    // A pretend printer (PretendPrinter.hpp) is never what a plate is arranged for: its serial would go into the project.
-    return (obj && obj->is_multi_extruders() && !obj->is_pretend()) ? obj : nullptr;
+    return (obj && obj->is_multi_extruders() && !left_out_of_arrangement(obj)) ? obj : nullptr;
 }
 
 bool machine_matches_preset(MachineObject *obj)
