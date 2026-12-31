@@ -1624,6 +1624,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/ImageToObjectDialog.cpp                   # file-local preview helpers, as ImageTraceDialog.cpp
     GUI/Gizmos/GLGizmoSVG.cpp                     # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/GLCanvas3D.cpp                            # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
+    GUI/SettingsPageTabs.cpp                      # short file-local names (themed, colours); kept apart so the batches stay as they were
     GUI/ImGuiWrapper.cpp                          # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/IMSlider.cpp                              # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     plugin/PythonInterpreter.cpp

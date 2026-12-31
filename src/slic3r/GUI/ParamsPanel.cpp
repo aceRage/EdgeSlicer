@@ -11,8 +11,8 @@
 #include "format.hpp"
 #include "MainFrame.hpp"
 #include "GUI_App.hpp"
-#include "GLCanvas3D.hpp"
 #include "Plater.hpp"
+#include "GLCanvas3D.hpp"
 
 #include "Widgets/Label.hpp"
 #include "Widgets/TabCtrl.hpp"

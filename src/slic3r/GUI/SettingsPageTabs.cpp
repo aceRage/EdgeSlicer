@@ -6,9 +6,6 @@
 #include "ImGuiWrapper.hpp"
 #include "Widgets/StateColor.hpp"
 
-#ifndef IMGUI_DEFINE_MATH_OPERATORS
-#define IMGUI_DEFINE_MATH_OPERATORS
-#endif
 #include <imgui/imgui_internal.h>
 
 #include <wx/bitmap.h>
