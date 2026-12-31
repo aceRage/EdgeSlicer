@@ -117,7 +117,7 @@ std::vector<Seam> seams_for(const ModelBuilder &build, const std::string &seam_p
                 for (const ExtrusionLoop *source : loops) {
                     ExtrusionLoop loop     = *source;
                     float         overhang = 0.f;
-                    placer.place_seam(layer, loop, Point(0, 0), overhang);
+                    placer.place_seam(layer, loop, Point(0, 0), overhang, SeamPlacer::WallOrder{});
                     seams.push_back({ unscale(loop.first_point()), layer->slice_z, unscale<double>(po->instances().front().shift.x()) });
                 }
             }

@@ -1,5 +1,7 @@
 #include <wx/button.h>
 #include "slic3r/GUI/AgentLaunch.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "GUI_AuxiliaryList.hpp"
 #include "I18N.hpp"
 #include "wxExtensions.hpp"
@@ -147,7 +149,7 @@ void AuxiliaryList::do_import_file(AuxiliaryModelNode* folder)
 		wxFileSelectorDefaultWildcardStr, wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
 	if (dialog.ShowModal() == wxID_OK) {
 		wxArrayString sel_paths;
-		dialog.GetPaths(sel_paths);
+		AgentPicker::picked_paths(dialog, sel_paths);
 		wxDataViewItemArray file_items = m_auxiliary_model->ImportFile(folder, sel_paths);
 		if (!file_items.empty()) {
 			wxDataViewItem file_item = file_items[0];
@@ -238,7 +240,7 @@ void AuxiliaryList::on_context_menu(wxDataViewEvent& evt)
 			});
 	}
 
-	PopupMenu(menu);
+	popup_menu(this, menu);
 }
 
 void AuxiliaryList::on_begin_drag(wxDataViewEvent& evt)

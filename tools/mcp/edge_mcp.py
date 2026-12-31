@@ -6,7 +6,8 @@ MCP port phase 2 (OrcaSlicer #17819; tests/design_orca_mcp_port.md, sections 4.2
 What it does, and never more than this:
 
 * starts ``EdgeSlicer.exe --mcp --datadir <scratch>`` on a private Win32 desktop that is never shown, so no window
-  of the copy reaches the visible desktop, takes the focus or sees a mouse or a key;
+  of the copy reaches the visible desktop, takes the focus or sees a mouse or a key; the sandboxed Python plugin
+  helper gets one right on that desktop (``let_plugin_helpers_in``), without which Windows does not start it there;
 * puts the copy in a job object that ends with this script, so nothing it started outlives the run;
 * refuses a data folder inside ``%APPDATA%`` or the portable ``data_dir`` next to the executable (the app refuses
   the same on its side, before it reads anything);
@@ -37,10 +38,16 @@ Other systems have no launcher. The client (``McpClient``) is plain HTTP and wor
 
 A session, to drive a copy step by step. ``start`` holds the copy and stays in the foreground (run it in the
 background); the copy ends with it, whatever way it ends. Several copies can run at once, each with its own data
-folder.
+folder, or on one data folder when each has a name of its own (``--instance``).
 
     python edge_mcp.py start --exe <exe> --datadir <scratch> --out <folder> [--arg FILE]... [--seed-send-preset] [--port N]
-                             [--window WxH|keep]
+                             [--window WxH|keep] [--instance NAME]
+
+``--instance NAME`` goes to ``start`` and to every command for that copy: it has its own ``server.json`` (in
+``<datadir>/mcp/instance-NAME``) and its own WebView2 folder; everything else in the data folder is shared, as between
+two windows of the app, and the copy that ends last writes EdgeSlicer.conf last. A start on a folder where a copy with
+the same name, or none, already runs is refused and writes nothing. So is one with ``--seed-*`` or ``--private-hub``
+while any copy runs there; the window size in the conf is left alone then.
 
 ``start`` and ``run`` set the main window's size in the scratch data folder's EdgeSlicer.conf before the copy starts
 (``--window``, default 1700x900; ``keep`` leaves the conf alone): a narrower window has no room for Slice plate, Print
@@ -51,7 +58,9 @@ and the tab gear, and a click on a button the window has no room for is refused.
     python edge_mcp.py tools --datadir <scratch> [--brief]
     python edge_mcp.py stop  --datadir <scratch> [--discard]
 
-``ready`` waits for the copy that ``start`` is starting. ``call``, ``tools``, ``ready`` and ``stop`` exit with 0, with 1 when the tool refused (the refusal's code is printed) or the
+``ready`` waits for the copy that ``start`` is starting. When a file given with ``--arg`` makes the app ask something
+as it opens, ``ready`` returns at once with ``"ready": false``, the code ``dialog_open`` and the dialog's title (exit 1):
+read it with ``widget_list``, answer it with ``dialog_answer``, then call ``ready`` again. ``call``, ``tools``, ``ready`` and ``stop`` exit with 0, with 1 when the tool refused (the refusal's code is printed) or the
 copy did not end, with 2 for a wrong command line and with 3 when no copy answers for the data folder.
 """
 
@@ -146,8 +155,8 @@ class McpClient:
         self._lock = threading.Lock()
 
     @classmethod
-    def from_datadir(cls, datadir, **kw):
-        info = json.loads((Path(datadir) / "mcp" / "server.json").read_text(encoding="utf-8"))
+    def from_datadir(cls, datadir, instance="", **kw):
+        info = json.loads(server_file(datadir, instance).read_text(encoding="utf-8"))
         return cls(info["url"], info["token"], **kw)
 
     def post(self, method, params=None):
@@ -224,6 +233,7 @@ if IS_WINDOWS:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
 
     HANDLE = wintypes.HANDLE
@@ -282,6 +292,15 @@ if IS_WINDOWS:
     GetForegroundWindow = _proto(user32, "GetForegroundWindow", wintypes.HWND)
     GetCursorPos = _proto(user32, "GetCursorPos", wintypes.BOOL, ctypes.POINTER(wintypes.POINT))
     PostMessageW = _proto(user32, "PostMessageW", wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    GetUserObjectSecurity = _proto(user32, "GetUserObjectSecurity", wintypes.BOOL, HANDLE, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    SetUserObjectSecurity = _proto(user32, "SetUserObjectSecurity", wintypes.BOOL, HANDLE, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p)
+    SecurityToText = _proto(advapi32, "ConvertSecurityDescriptorToStringSecurityDescriptorW", wintypes.BOOL, ctypes.c_void_p,
+                            wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    TextToSecurity = _proto(advapi32, "ConvertStringSecurityDescriptorToSecurityDescriptorW", wintypes.BOOL, wintypes.LPCWSTR,
+                            wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    LocalFree = _proto(kernel32, "LocalFree", ctypes.c_void_p, ctypes.c_void_p)
     CreateCompatibleDC = _proto(gdi32, "CreateCompatibleDC", HANDLE, HANDLE)
     CreateCompatibleBitmap = _proto(gdi32, "CreateCompatibleBitmap", HANDLE, HANDLE, ctypes.c_int, ctypes.c_int)
     SelectObject = _proto(gdi32, "SelectObject", HANDLE, HANDLE, HANDLE)
@@ -313,6 +332,60 @@ if IS_WINDOWS:
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     WM_CLOSE = 0x0010
     PW_RENDERFULLCONTENT = 2
+    DESKTOP_WRITEOBJECTS = 0x0080
+    OWNER_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION = 0x1, 0x4, 0x10
+
+
+# The capability every sandboxed plugin helper has in its token and no other program uses: k_shared_runtime_capability
+# in src/slic3r/plugin/ipc/PluginSandboxWin.cpp.
+PLUGIN_HELPER_CAPABILITY = "edgeSlicerPluginRuntime"
+
+
+def capability_sid(name):
+    """The SID Windows derives from a capability's name (DeriveCapabilitySidsFromName): the SHA-256 of the upper-case
+    name in UTF-16, as eight numbers."""
+    digest = hashlib.sha256(name.upper().encode("utf-16-le")).digest()
+    return "S-1-15-3-1024-" + "-".join(str(part) for part in struct.unpack("<8I", digest))
+
+
+def object_security(handle, information=0x4):
+    """A window station's or desktop's security descriptor as text (SDDL); its access list only, unless told more."""
+    wanted, size = wintypes.DWORD(information), wintypes.DWORD(0)
+    GetUserObjectSecurity(handle, ctypes.byref(wanted), None, 0, ctypes.byref(size))
+    buffer, text = ctypes.create_string_buffer(size.value or 1), ctypes.c_void_p()
+    if (not GetUserObjectSecurity(handle, ctypes.byref(wanted), buffer, len(buffer), ctypes.byref(size)) or
+            not SecurityToText(buffer, 1, information, ctypes.byref(text), None)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return ctypes.wstring_at(text)
+    finally:
+        LocalFree(text)
+
+
+def let_plugin_helpers_in(desktop):
+    """Adds one entry to the access list of `desktop`, the private one made for a copy: DESKTOP_WRITEOBJECTS for the
+    capability of EdgeSlicer's sandboxed plugin helpers.
+
+    The helper runs in an AppContainer and inherits the copy's desktop. As soon as a process loads user32.dll, Windows
+    opens its desktop, and that needs DESKTOP_READOBJECTS and DESKTOP_WRITEOBJECTS. A new desktop already gives every
+    AppContainer the first (with ENUMERATE and SWITCHDESKTOP, taken over from the window station), but not the second,
+    so the helper ended with 0xC0000142 before its first line. The visible desktop gives every AppContainer all rights
+    but SWITCHDESKTOP; here the helper may still not create a window or a menu, set a hook, or record or play back input, any other
+    AppContainer gets nothing new, and the helper's own job object keeps it from using the copy's windows.
+
+    The window station and the visible desktop are not touched, and the entry goes with the desktop."""
+    sid = capability_sid(PLUGIN_HELPER_CAPABILITY)
+    current = object_security(desktop)
+    if sid in current:
+        return
+    changed = ctypes.c_void_p()
+    if not TextToSecurity("%s(A;;0x%x;;;%s)" % (current, DESKTOP_WRITEOBJECTS, sid), 1, ctypes.byref(changed), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not SetUserObjectSecurity(desktop, ctypes.byref(wintypes.DWORD(DACL_SECURITY_INFORMATION)), changed):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        LocalFree(changed)
 
 
 def write_png(path, bgra, width, height):
@@ -432,6 +505,178 @@ def image_name(pid):
         kernel32.CloseHandle(handle)
 
 
+# ---- the private phone hub ----------------------------------------------------------------------
+
+# What the app looks for before it runs a phone hub of its own (src/common_func/PrivateHubGuard.hpp): the first line,
+# then the folder's own path, so that a copy of the folder does not count.
+PRIVATE_HUB_MARKER = "edge_mcp_private_hub.txt"
+PRIVATE_HUB_FIRST_LINE = "made by edge_mcp.py start --private-hub"
+
+
+# ---- several copies on one data folder ---------------------------------------------------------
+
+INSTANCE_PREFIX = "instance-"  # as discovery_path() in src/slic3r/GUI/Mcp/McpToken.cpp names the folder
+
+
+def parse_instance(text):
+    """The value of --instance: what the app's --mcp-instance takes (McpLaunchGuard::instance_name_ok)."""
+    if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,31}", text):
+        raise ValueError("an instance name is 1 to 32 letters, digits, - and _ and starts with a letter or a digit: %r" % text)
+    return text
+
+
+def instance_folder(datadir, instance=""):
+    folder = Path(datadir) / "mcp"
+    return folder / (INSTANCE_PREFIX + instance) if instance else folder
+
+
+def server_file(datadir, instance=""):
+    """Where the copy publishes its port and token."""
+    return instance_folder(datadir, instance) / "server.json"
+
+
+def session_file(datadir, instance=""):
+    """What `start` writes next to the copy's own server.json while it holds the copy: its pid, the copy's pid and
+    the --out folder. It holds no token."""
+    return instance_folder(datadir, instance) / "session.json"
+
+
+def lock_file(path, create):
+    """`path` opened and locked for this process, or None when another holder has it (or, without `create`, when there is
+    no such file). The system frees the lock when the process ends, whatever way: unlike a pid in a file, it is never
+    left behind."""
+    try:
+        stream = open(path, "a+b" if create else "r+b")
+    except FileNotFoundError:
+        return None
+    try:
+        if IS_WINDOWS:
+            import msvcrt
+            os.lseek(stream.fileno(), 0, os.SEEK_SET)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        stream.close()
+        return None
+    return stream
+
+
+def _json_of(path):
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def live_copies(datadir):
+    """The copies that run, or are being started, with `datadir`: {instance: {pid, port, out, private_hub}}, with "" for
+    the one without a name. A holder of this launcher has holder.lock; one of an older launcher, or a copy that outlived
+    its holder, shows by answering at the address in its server.json. Writes nothing."""
+    folder = Path(datadir) / "mcp"
+    names = [""]
+    if folder.is_dir():
+        names += sorted(p.name[len(INSTANCE_PREFIX):] for p in folder.iterdir()
+                        if p.is_dir() and p.name.startswith(INSTANCE_PREFIX) and len(p.name) > len(INSTANCE_PREFIX))
+    found = {}
+    for name in names:
+        lock = instance_folder(datadir, name) / "holder.lock"
+        served, held = _json_of(server_file(datadir, name)), False
+        if lock.is_file():
+            stream = lock_file(lock, False)
+            held = stream is None and lock.is_file()
+            if stream is not None:
+                stream.close()
+        if not held and served:
+            try:
+                McpClient.from_datadir(datadir, name, timeout=5).initialize()
+                held = True
+            except (OSError, ValueError, KeyError, McpError):
+                pass
+        if held:
+            session = _json_of(session_file(datadir, name))
+            found[name] = {"pid": session.get("pid") or served.get("pid") or 0, "port": served.get("port") or 0,
+                           "out": session.get("out") or "", "private_hub": bool(session.get("private_hub"))}
+    return found
+
+
+def refuse_shared_start(datadir, instance, others, port=0, private_hub=False, seeds=False, out=None):
+    """Raises ValueError when a copy may not start on `datadir` beside the `others` that live_copies() found there."""
+    if not others:
+        return
+    same = next((name for name in others if name.lower() == instance.lower()), None)
+    if same is not None:
+        named = " --instance %s" % same if same else ""
+        raise ValueError(
+            "a copy%s already runs with this data folder (pid %s): %s. Nothing was started or changed. Give this one a name of its own "
+            "(--instance NAME) or another --datadir, or end the first: edge_mcp.py stop --datadir <folder>%s"
+            % (" named %s" % same if same else "", others[same]["pid"] or "not known yet, it is starting", datadir, named))
+    if private_hub or any(copy["private_hub"] for copy in others.values()):
+        raise ValueError("--private-hub needs a data folder no other copy uses, and one runs with %s" % datadir)
+    if seeds:
+        raise ValueError("--seed-send-preset and --seed-printer write into the data folder, and a copy runs with it: %s" % datadir)
+    if port and any(copy["port"] == port for copy in others.values()):
+        raise ValueError("--port %d is the port of a copy that runs with this data folder; leave it out" % port)
+    if out and any(copy["out"] and _key(copy["out"]) == _key(out) for copy in others.values()):
+        raise ValueError("--out %s is the folder of a copy that runs with this data folder; name another" % out)
+
+
+class Claim:
+    """This launcher's hold on one instance of a data folder, from before anything is written until its copy has ended.
+    Raises ValueError when the folder, or this instance of it, is taken. `others` are the copies already there."""
+
+    def __init__(self, datadir, instance="", port=0, private_hub=False, seeds=False, out=None):
+        refuse_shared_start(datadir, instance, live_copies(datadir), port, private_hub, seeds, out)
+        folder = instance_folder(datadir, instance)
+        folder.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + 2
+        self.stream = lock_file(folder / "holder.lock", True)
+        while self.stream is None and time.monotonic() < deadline:  # another start may only be looking at the file
+            time.sleep(0.1)
+            self.stream = lock_file(folder / "holder.lock", True)
+        if self.stream is None:
+            refuse_shared_start(datadir, instance, {instance: {"pid": 0, "port": 0, "out": "", "private_hub": False}})
+        self.session = session_file(datadir, instance)
+        self.others = {}
+        try:
+            self.others = {name: copy for name, copy in live_copies(datadir).items() if name.lower() != instance.lower()}
+            refuse_shared_start(datadir, instance, self.others, port, private_hub, seeds, out)  # one that came in between
+        except ValueError:
+            self.release()
+            raise
+
+    def note(self, **held):
+        self.session.write_text(json.dumps(dict(held, holder_pid=os.getpid())), encoding="utf-8")
+
+    def release(self):
+        try:
+            self.session.unlink()
+        except OSError:
+            pass
+        self.stream.close()
+
+
+def private_hub_folder(datadir, exe):
+    """Makes `datadir` a data folder a private hub may live in: a new or empty one gets the marker, one this made
+    before is used again. Raises ValueError for any other, and writes nothing then."""
+    if not IS_WINDOWS:
+        raise ValueError("--private-hub works on Windows only")
+    datadir = check_datadir(datadir, exe).resolve()
+    marker = datadir / PRIVATE_HUB_MARKER
+    if marker.is_file():
+        lines = marker.read_text(encoding="utf-8", errors="replace").splitlines()
+        if len(lines) >= 2 and lines[0] == PRIVATE_HUB_FIRST_LINE and Path(lines[1]).is_absolute() and _key(lines[1]) == _key(datadir):
+            return datadir
+        raise ValueError("--private-hub: %s is a copy of another data folder; name a new one" % datadir)
+    if datadir.exists() and (not datadir.is_dir() or any(datadir.iterdir())):
+        raise ValueError("--private-hub: %s was not made by edge_mcp.py start --private-hub; name a new folder" % datadir)
+    datadir.mkdir(parents=True, exist_ok=True)
+    marker.write_text("%s\n%s\n" % (PRIVATE_HUB_FIRST_LINE, datadir), encoding="utf-8", newline="\n")
+    return datadir
+
+
 def loopback(address):
     return address.startswith("127.") or address in ("::1", "0.0.0.0", "::")
 
@@ -451,18 +696,24 @@ class TestCopy:
         self.ended_by = ""
         self._tasks, self._wake, self._worker = [], threading.Condition(), None
         self._remote, self._images, self._sampling = {}, {}, False
+        self.private_hub = False
+        self.instance = ""
 
     # -- start --------------------------------------------------------------------------------
 
     def start(self):
         self.datadir.mkdir(parents=True, exist_ok=True)
-        stale = self.datadir / "mcp" / "server.json"
+        stale = server_file(self.datadir, self.instance)
         if stale.exists():
             stale.unlink()
         name = "EdgeAgent%d" % os.getpid()
         self.desktop = CreateDesktopW(name, None, None, 0, GENERIC_ALL, None)
         if not self.desktop:
             raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            let_plugin_helpers_in(self.desktop)
+        except OSError as err:
+            self.log("sandboxed plugin helpers will not start in this copy (0xC0000142): %s" % err)
         self.job = CreateJobObjectW(None, None)
         limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -472,13 +723,22 @@ class TestCopy:
         command = ['"%s"' % self.exe, "--mcp", "--datadir", '"%s"' % self.datadir, "--no-hub"]
         if self.port:
             command += ["--mcp-port", str(self.port)]
+        if self.private_hub:
+            command.append("--private-hub")
+        if self.instance:
+            command += ["--mcp-instance", self.instance]
         command += ['"%s"' % a if " " in a else a for a in self.args]
         env = dict(os.environ)
-        env["EDGESLICER_NO_HUB"] = "1"
+        env["EDGESLICER_NO_HUB"] = "1"  # also with a private hub: it is the app's --private-hub that allows that one
+        if self.private_hub:
+            env["EDGE_WORKLIST_NO_DISPATCH"] = "1"  # the hub's own switch: it hands no job to a window to send
         # Its own WebView2 folder in the scratch data folder. Without it this copy uses the copy's folder
         # (WebView2Copies/<install dir>), which the owner's own run of the same install also uses. WebView2 lets
         # a second process into a folder only with the same browser options, and ours differ (the switches
         # below, the theme in the user agent), so whichever started second showed blank web pages (Home, sign-in).
+        # A copy with a name has one of its own for the same reason: with the first copy's, all its pages stay blank.
+        if self.instance:
+            env["WEBVIEW2_USER_DATA_FOLDER"] = str(self.datadir / ("webview2-" + self.instance))
         env.setdefault("WEBVIEW2_USER_DATA_FOLDER", str(self.datadir / "webview2"))
         # WebView2's own background traffic (component updates, telemetry) is outside the app's reach; these are
         # the browser's documented switches for it.
@@ -527,11 +787,12 @@ class TestCopy:
         return [struct.unpack_from("<Q" if width == 8 else "<I", raw, 8 + i * width)[0] for i in range(count)]
 
     def wait_server(self, timeout=180):
-        """The endpoint's client once <datadir>/mcp/server.json names this copy's pid. Bounded."""
-        path, deadline = self.datadir / "mcp" / "server.json", time.monotonic() + timeout
+        """The endpoint's client once the copy's server.json names this copy's pid. Bounded."""
+        path, deadline = server_file(self.datadir, self.instance), time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.exited():
-                raise RuntimeError("the copy ended during start, exit code %d" % self.exit_code())
+                raise RuntimeError("the copy ended during start, exit code %d%s" % (self.exit_code(),
+                                   " (an install older than --instance does not know --mcp-instance)" if self.instance else ""))
             try:
                 info = json.loads(path.read_text(encoding="utf-8"))
                 if info.get("pid") == self.pid:
@@ -922,6 +1183,7 @@ class MacCopy:
         self._code = None
         self._sampling = False
         self._remote, self._images = {}, {}
+        self.instance = ""
         self._seen = {"samples": 0, "front_was_copy": [], "windows_shown": [], "types": set()}
         self._graphics = None
         self._old_handlers = {}
@@ -934,13 +1196,15 @@ class MacCopy:
         import signal
         import subprocess
         self.datadir.mkdir(parents=True, exist_ok=True)
-        stale = self.datadir / "mcp" / "server.json"
+        stale = server_file(self.datadir, self.instance)
         if stale.exists():
             stale.unlink()
             self.log("removed a server.json left by a copy that was ended")
         command = self.prefix + ["--mcp", "--datadir", str(self.datadir), "--no-hub"]
         if self.port:
             command += ["--mcp-port", str(self.port)]
+        if self.instance:
+            command += ["--mcp-instance", self.instance]
         command += self.args
         env = dict(os.environ, EDGESLICER_NO_HUB="1")
         output = open(self.copy_log, "ab") if self.copy_log else subprocess.DEVNULL
@@ -1312,7 +1576,7 @@ def check_inspect(copy, client, report):
     except McpError:
         no_dialog_refused = True
     # Counters that tick on their own (refusals of background work) are not the inspector's doing.
-    volatile = {"agent_test_mode", "jobs"}
+    volatile = {"agent_test_mode", "jobs", "memory", "notifications", "notifications_left_out"}  # notifications fade
     changed = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
     text = tree.get("tree", "")
     result = {"nodes": tree.get("nodes"), "omitted": tree.get("omitted", 0), "menu_items": menu_items.get("nodes"),
@@ -1356,7 +1620,8 @@ def _ref_of(client, query, text, target="all"):
 
 def check_click(copy, client, report):
     """widget_click acts inside the app, and what it leads to stays cut: File > Import asks for a file picker, which
-    is cancelled as it opens (one refusal more, no dialog left), a disabled element and a stale ref are refused, and
+    waits without being drawn: app_state lists it among the dialogs with what it asks for, it refuses a network path and
+    is gone once cancelled. A disabled element and a stale ref are refused, and
     the visible desktop's foreground window is not the copy's."""
     before = client.call("app_state")
     desk_before = copy.visible_desktop()
@@ -1369,6 +1634,16 @@ def check_click(copy, client, report):
     time.sleep(2)
     after = client.call("app_state")
     result["dialogs_after"] = after["dialogs"]
+    picker = after["dialogs"][-1].get("picker", {}) if after["dialogs"] else {}
+    try:
+        client.call("dialog_answer", {"path": "//192.0.2.1/share/cube.stl"})
+        result["network_path_refused"] = False
+    except McpError as e:
+        result["network_path_refused"] = "network_path" in str(e) or "another machine" in str(e)
+    if picker:
+        client.call("dialog_answer", {"button": "cancel"})
+        client.call("app_wait", {"for": "no_dialog", "timeout_s": 10})
+    result["dialogs_at_end"] = client.call("app_state")["dialogs"]
     result["refused_before"] = before["agent_test_mode"]["refused"]
     result["refused_after"] = after["agent_test_mode"]["refused"]
     result["picker_log"] = [l for l in client.call("app_log", {"lines": 200, "level": "warning"})["lines"] if "picker" in l][-2:]
@@ -1404,7 +1679,7 @@ def check_click(copy, client, report):
         except McpError as err:
             refusals["off_screen_button"] = "not_shown" in str(err)
     # A popup a click opens (the tab gear's, where the window has room for the gear) is in window_list, the same
-    # one widget_list lists for the target popup; it is listed, not pictured; a second click closes it.
+    # one widget_list lists for the target popup, and has a picture of its own; a second click closes it.
     gear, gear_line = _ref_of(client, "button", "Show or hide tabs", "main")
     if gear is not None and "[off-screen]" not in gear_line:
         popup = {"gear": gear_line, "click": client.call("widget_click", {"ref": gear})}
@@ -1413,22 +1688,23 @@ def check_click(copy, client, report):
         lines = [l for l in client.call("widget_list", {"target": "popup"}).get("tree", "").splitlines() if re.match(r"[[]\w+[]] popup", l)]
         popup.update(windows=listed, popup_lines=lines)
         try:
-            client.call("window_screenshot", {"target": listed[0]["ref"] if listed else "w0"})
-            popup["screenshot_refused"] = False
+            popup["picture"] = client.call("window_screenshot", {"target": listed[0]["ref"] if listed else "w0"})
         except McpError as err:
-            popup["screenshot_refused"] = "unsupported" in str(err)
+            popup["picture"] = {"error": str(err)}
         gear, _ = _ref_of(client, "button", "Show or hide tabs", "main")
         client.call("widget_click", {"ref": gear})
         time.sleep(2)
         popup["left_open"] = len([w for w in client.call("window_list")["windows"] if w.get("kind") == "popup"])
         result["popup"] = popup
         refusals["popup_listed"] = (len(listed) >= 1 and len(listed) == len(lines) and bool(listed[0].get("ref")) and
-                                    listed[0].get("width", 0) > 0 and popup["screenshot_refused"] and popup["left_open"] == 0)
+                                    listed[0].get("width", 0) > 0 and popup["left_open"] == 0)
+        refusals["popup_pictured"] = bool(listed) and popup["picture"].get("width") == listed[0].get("width")
     result["refusals"] = refusals
     result["visible_desktop_before"] = desk_before
     result["visible_desktop_after"] = copy.visible_desktop()
-    ok = (result["click_reply"].get("queued") and not after["dialogs"] and
-          result["refused_after"] == result["refused_before"] + 1 and all(refusals.values()) and
+    # `refused` counts everything the test mode cut since the start, so it moves on its own: reported, not judged.
+    ok = (result["click_reply"].get("queued") and picker.get("mode") == "open" and result["network_path_refused"] and
+          not result["dialogs_at_end"] and all(refusals.values()) and
           not result["visible_desktop_after"]["foreground_is_copy"])
     result["ok"] = bool(ok)
     report["click"] = result
@@ -1849,7 +2125,9 @@ SEND_HOST = "192.0.2.1"
 # owner allowed by name: export_gcode (D1, 2026-12-18) writes .gcode / .gcode.3mf into <datadir>/mcp/out only. Sending
 # to a printer stays forbidden.
 OUTBOUND_TOOL_PATTERN = re.compile(r"export|send|print|upload", re.IGNORECASE)
-ALLOWED_OUTBOUND_TOOLS = frozenset({"export_gcode"})
+# The others here reach no printer: a pretend one in the copy's own window, and the copy's private hub.
+ALLOWED_OUTBOUND_TOOLS = frozenset({"export_gcode", "pretend_printer_load", "pretend_printer_report", "pretend_printer_state",
+                                    "pretend_printer_remove", "private_hub_printers"})
 
 
 def outbound_tools(names):
@@ -1912,7 +2190,7 @@ def check_commands(copy, client, report, out, with_printer=False):
     * settings_set a process value and read it back with settings_get;
     * plate_slice, wait for done, view_set preview, a canvas picture of the Preview;
     * project_save into <datadir>/mcp/out, project_new, project_open of the saved file;
-    * the file rules: a path on another machine, an address, a sliced file, a relative path and .obj are refused
+    * the file rules: a path on another machine, an address, a sliced file, a relative path, an .svg and a .zip are refused
       before anything is opened; a save takes a name only; a file opened from outside the data folder is not written
       by the app's own File > Save;
     * settings_set refuses the keys of a printer's address, a program and a file; a dialog met inside a command
@@ -1968,11 +2246,18 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("open_url", "project_open", {"path": "https://example.com/cube.3mf"}, "url"),
             ("open_file_url", "project_open", {"path": "file:///" + str(benchy).replace("\\", "/")}, "url"),
             ("open_relative", "project_open", {"path": "cube.3mf"}, "relative_path"),
-            ("open_sliced", "project_open", {"path": str(out / "plate_1.gcode.3mf")}, "unsupported_type"),
+            ("open_missing_sliced", "project_open", {"path": str(out / "no_such_file.gcode.3mf")}, "no_such_file"),
+            ("import_sliced", "project_import", {"path": str(out / "plate_1.gcode.3mf")}, "unsupported_type"),
+            ("open_missing_gcode", "project_open", {"path": str(out / "no_such_file.gcode")}, "no_such_file"),
+            ("open_gcode_unc", "project_open", {"path": unc.replace(".3mf", ".gcode")}, "network_path"),
+            ("layer_command_unshown", "layer_command", {"action": "add", "layer": 2, "type": "pause"}, "not_shown"),
+            ("gcode_text_unsliced", "get_gcode_text", {}, "not_sliced"),
+            ("layer_shape_no_object", "get_layer_shape", {"object": 0, "layer": 1}, "no_such_object"),
+            ("notification_gone", "widget_click", {"ref": "n999999999.close"}, "stale_ref"),
             ("open_stl_as_project", "project_open", {"path": str(out / "cube.stl")}, "unsupported_type"),
             ("open_missing", "project_open", {"path": str(out / "no_such_file.3mf")}, "no_such_file"),
             ("import_unc", "project_import", {"path": unc.replace(".3mf", ".stl")}, "network_path"),
-            ("import_obj", "project_import", {"path": str(out / "cube.obj")}, "unsupported_type"),
+            ("import_svg", "project_import", {"path": str(out / "cube.svg")}, "unsupported_type"),
             ("import_zip", "project_import", {"path": str(out / "cube.zip")}, "unsupported_type"),
             ("save_path", "project_save", {"name": str(out / "never.3mf")}, "invalid_name"),
             ("save_up", "project_save", {"name": "..\\never"}, "invalid_name"),
@@ -2523,6 +2808,21 @@ def run(args):
 
     report = {"exe": str(args.exe), "datadir": str(args.datadir), "checks": {}}
     ok = True
+    try:
+        claim = Claim(args.datadir)
+        if claim.others:  # the checks write the conf, and judge the folder as their own
+            claim.release()
+            raise ValueError("run needs a data folder no other copy uses, and one runs with %s" % args.datadir)
+    except ValueError as err:
+        log("FAILED: %s" % err)
+        return EXIT_USAGE
+    try:
+        return _run_claimed(args, out, lines, log, report, ok)
+    finally:
+        claim.release()
+
+
+def _run_claimed(args, out, lines, log, report, ok):
     if getattr(args, "seed_send_preset", False):
         seed_send_preset(args.datadir, args.exe)
     try:
@@ -2539,10 +2839,12 @@ def run(args):
         copy.sample_outbound()
         client = copy.wait_server(args.start_timeout)
         report["tools"] = [tool["name"] for tool in client.tools()]
-        ready = client.call("app_wait", {"for": "ready", "timeout_s": 50})
+        ready, asked = wait_ready(client, max(50, args.start_timeout))
+        if not ready and asked:
+            raise RuntimeError("the start waits for an answer to %s: use start, dialog_answer and call" % ", ".join(asked))
         state = client.call("app_state")
         report["ready"], report["app_state"] = ready, state
-        log("ready: %s, tools: %s" % (ready, ", ".join(report["tools"])))
+        log("ready: %s, tools: %s" % (json.dumps(ready), ", ".join(report["tools"])))
         warning = window_warning(client, args.window)
         if warning:
             report["window_warning"] = warning
@@ -2656,7 +2958,7 @@ def run(args):
 
 # ---- a session: one copy held by `start`, driven by `call`, ended by `stop` --------------------
 
-# Exit codes of call, tools and stop.
+# Exit codes of start, call, tools, ready and stop.
 EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_NO_COPY = 0, 1, 2, 3
 
 
@@ -2664,19 +2966,15 @@ class NoCopy(RuntimeError):
     """No running copy answers for this data folder."""
 
 
-def session_file(datadir):
-    """What `start` writes next to the copy's own server.json while it holds the copy: its pid, the copy's pid and
-    the --out folder. It holds no token."""
-    return Path(datadir) / "mcp" / "session.json"
-
-
-def connect(datadir, timeout=70):
-    """The client of the copy that runs with `datadir`; raises NoCopy when there is none."""
-    path = Path(datadir) / "mcp" / "server.json"
+def connect(datadir, timeout=70, instance=""):
+    """The client of the copy that runs with `datadir`, the one named `instance`; raises NoCopy when there is none."""
+    path = server_file(datadir, instance)
     try:
-        client = McpClient.from_datadir(datadir, timeout=timeout)
+        client = McpClient.from_datadir(datadir, instance, timeout=timeout)
     except (OSError, ValueError, KeyError) as err:
-        raise NoCopy("no running copy for %s (%s: %s)" % (datadir, path, type(err).__name__))
+        others = ["--instance " + name if name else "one without --instance" for name in live_copies(datadir) if name != instance]
+        raise NoCopy("no running copy%s for %s (%s: %s)%s" % (" named " + instance if instance else "", datadir, path, type(err).__name__,
+                     "; running there: " + ", ".join(others) if others else ""))
     try:
         client.initialize()
     except (OSError, ValueError, McpError) as err:  # URLError is an OSError: nothing listens on the port any more
@@ -2746,22 +3044,49 @@ def _refusal(err):
     return {"refused": True, "code": code, "error": str(err)}
 
 
+def wait_ready(client, timeout):
+    """(ready, titles of the open dialogs) of a copy that answers. Returns early when the start waits for an answer: a file
+    given on the command line made the app ask something, and nothing goes on before it is answered. A dialog that opens
+    once the copy has started (the offer to restore unsaved work) does not hold it up. Bounded."""
+    deadline = time.monotonic() + timeout
+    while True:
+        ready, dialogs = False, []
+        try:
+            reply = client.call("app_wait", {"for": "ready", "timeout_s": max(1, min(2, int(deadline - time.monotonic())))})
+            ready = bool(isinstance(reply, dict) and reply.get("satisfied"))
+            state = client.call("app_state")
+            state = state if isinstance(state, dict) else {}
+            dialogs = [d.get("title", "") for d in state.get("dialogs", [])]
+            if ready or (dialogs and state.get("starting")):
+                return ready, dialogs
+        except McpError:  # the load keeps the UI thread busy
+            if ready:
+                return ready, dialogs
+        if time.monotonic() >= deadline:
+            return ready, dialogs
+        time.sleep(0.3)
+
+
 def command_ready(args):
-    """Waits until the copy of the data folder answers and has finished starting. 0: ready. 3: not in time."""
+    """Waits until the copy of the data folder answers and has finished starting. 0: ready. 1: it waits for an answer to a
+    dialog the file it was started with opened. 3: not in time."""
     deadline = time.monotonic() + args.timeout
     last = "no copy yet"
     while True:
         try:
-            client = connect(args.datadir, 60)
-            left = max(1, min(50, int(deadline - time.monotonic())))
-            reply = client.call("app_wait", {"for": "ready", "timeout_s": left})
-            if isinstance(reply, dict) and reply.get("satisfied"):
-                info = json.loads((Path(args.datadir) / "mcp" / "server.json").read_text(encoding="utf-8"))
-                # A dialog can be open already (the offer to restore what a copy that was ended had not saved).
-                state = client.call("app_state")
-                dialogs = [d.get("title", "") for d in state.get("dialogs", [])] if isinstance(state, dict) else []
-                _emit({"ready": True, "pid": info.get("pid"), "port": info.get("port"), "dialogs": dialogs})
-                return EXIT_OK
+            client = connect(args.datadir, 60, args.instance)
+            # A dialog can be open already (the offer to restore what a copy that was ended had not saved).
+            ready, dialogs = wait_ready(client, max(1, deadline - time.monotonic()))
+            if ready or dialogs:
+                info = json.loads(server_file(args.datadir, args.instance).read_text(encoding="utf-8"))
+                reply = {"ready": ready, "pid": info.get("pid"), "port": info.get("port"), "dialogs": dialogs}
+                if args.instance:
+                    reply["instance"] = args.instance
+                if not ready:
+                    reply.update(code="dialog_open", error="the start waits for an answer to this dialog: read it with widget_list "
+                                                           "{\"target\": \"dialog\"}, answer it with dialog_answer, then call ready again")
+                _emit(reply)
+                return EXIT_OK if ready else EXIT_REFUSED
             last = "the copy answers but has not finished starting"
         except (NoCopy, McpError, OSError, ValueError) as err:
             last = str(err)[:300]
@@ -2777,7 +3102,7 @@ def command_call(args):
     asked = arguments.get("timeout_s")
     timeout = max(args.timeout, (asked if isinstance(asked, (int, float)) and not isinstance(asked, bool) else 0) + 30)
     try:
-        client = connect(args.datadir, timeout)
+        client = connect(args.datadir, timeout, args.instance)
         value, images = client.call_with_images(args.tool, arguments)
     except NoCopy as err:
         _emit({"refused": False, "code": "no_copy", "error": str(err)})
@@ -2808,7 +3133,7 @@ def command_call(args):
 
 def command_tools(args):
     try:
-        tools = connect(args.datadir).tools()
+        tools = connect(args.datadir, instance=args.instance).tools()
     except NoCopy as err:
         _emit({"refused": False, "code": "no_copy", "error": str(err)})
         return EXIT_NO_COPY
@@ -2839,28 +3164,33 @@ def command_stop(args):
     """Asks the copy to quit. 0: it ended. 1: it refused (unsaved changes without --discard, a dialog in the way)
     or did not end in --timeout seconds. 3: there was no copy to ask."""
     try:
-        client = connect(args.datadir)
+        client = connect(args.datadir, instance=args.instance)
     except NoCopy as err:
         _emit({"ended": True, "code": "no_copy", "error": str(err)})
         return EXIT_NO_COPY
-    try:
-        reply = client.call("app_quit", {"discard": True} if args.discard else {})
-    except McpError as err:
-        _emit(dict(_refusal(err), ended=False))
-        return EXIT_REFUSED
-    except OSError as err:
-        reply = {"note": "no reply to app_quit: %s" % str(err)[:200]}
     deadline = time.monotonic() + args.timeout
+    reply = None
+    while reply is None:
+        try:
+            reply = client.call("app_quit", {"discard": True} if args.discard else {})
+        except McpError as err:
+            if _code(err) == "starting" and time.monotonic() < deadline:  # it still opens the file it was started with
+                time.sleep(1)
+                continue
+            _emit(dict(_refusal(err), ended=False))
+            return EXIT_REFUSED
+        except OSError as err:
+            reply = {"note": "no reply to app_quit: %s" % str(err)[:200]}
     client.timeout = 5
     ended = copy_gone(client)
     while not ended and time.monotonic() < deadline:
         time.sleep(0.5)
         ended = copy_gone(client)
     # The holder (`start`) removes its file once the copy's whole process tree is gone.
-    holder_done = not session_file(args.datadir).exists()
+    holder_done = not session_file(args.datadir, args.instance).exists()
     while ended and not holder_done and time.monotonic() < deadline + 10:
         time.sleep(0.5)
-        holder_done = not session_file(args.datadir).exists()
+        holder_done = not session_file(args.datadir, args.instance).exists()
     _emit({"ended": ended, "holder_ended": holder_done, "app_quit": reply})
     return EXIT_OK if ended else EXIT_REFUSED
 
@@ -2869,6 +3199,22 @@ def command_start(args):
     """Starts a copy as `run` does and holds it: returns when the copy has ended. The copy's job object belongs to
     this process, so the copy ends with it whatever way this process ends."""
     out = Path(args.out).resolve()
+    wants = dict(port=args.port, private_hub=args.private_hub, seeds=args.seed_send_preset or args.seed_printer, out=out)
+    try:  # before anything is written, --out included: that may be inside the data folder
+        refuse_shared_start(args.datadir, args.instance, live_copies(args.datadir), **wants)
+        if args.private_hub:
+            private_hub_folder(args.datadir, args.exe)
+        claim = Claim(args.datadir, args.instance, **wants)
+    except ValueError as err:
+        print("FAILED: %s" % err, flush=True)
+        return EXIT_USAGE
+    try:
+        return _start_claimed(args, out, claim)
+    finally:
+        claim.release()
+
+
+def _start_claimed(args, out, claim):
     out.mkdir(parents=True, exist_ok=True)
     log_path = out / "run.log"
     log_path.write_text("", encoding="utf-8")
@@ -2878,10 +3224,14 @@ def command_start(args):
             stream.write("%s %s\n" % (time.strftime("%H:%M:%S"), text))
         print(text, flush=True)
 
+    claim.note(pid=0, out=str(out), private_hub=args.private_hub)
     if args.seed_send_preset:
         seed_send_preset(args.datadir, args.exe)
     try:
-        log("window: %s" % set_window(args.datadir, args.exe, args.window))
+        if claim.others:
+            log("window: EdgeSlicer.conf left alone, another copy uses the data folder")
+        else:
+            log("window: %s" % set_window(args.datadir, args.exe, args.window))
         if getattr(args, "seed_printer", False):
             log("printer: %s" % seed_test_printer(args.datadir, args.exe))
     except ValueError as err:
@@ -2892,27 +3242,30 @@ def command_start(args):
     except RuntimeError as err:
         log("FAILED: %s" % err)
         return EXIT_USAGE
-    note = session_file(copy.datadir)
+    copy.private_hub = args.private_hub
+    copy.instance = args.instance
     client, code, failed = None, None, False
     try:
+        began = time.monotonic()
         copy.start()
-        note.parent.mkdir(parents=True, exist_ok=True)
-        held = {"holder_pid": os.getpid(), "pid": copy.pid, "out": str(out)}
+        held = {"pid": copy.pid, "out": str(out), "private_hub": args.private_hub}
         if getattr(copy, "pgid", 0):
             held["pgid"] = copy.pgid  # macOS: the process group that holds the copy and what it starts
-        note.write_text(json.dumps(held), encoding="utf-8")
+        claim.note(**held)
         copy.sample_outbound()
         client = copy.wait_server(args.start_timeout)
-        ready = client.call("app_wait", {"for": "ready", "timeout_s": 50})
-        info = json.loads((copy.datadir / "mcp" / "server.json").read_text(encoding="utf-8"))
+        ready, dialogs = wait_ready(client, max(50, args.start_timeout - (time.monotonic() - began)))
+        info = json.loads(server_file(copy.datadir, copy.instance).read_text(encoding="utf-8"))
         warning = window_warning(client, args.window)
         if warning:
             log(warning)
-        # The one line a caller waits for. No token: `call` reads it from server.json.
-        log("READY " + json.dumps({"pid": copy.pid, "port": info.get("port"), "datadir": str(copy.datadir),
-                                   "ready": bool(isinstance(ready, dict) and ready.get("satisfied")),
-                                   "tools": len(client.tools()),
-                                   "dialogs": [d.get("title", "") for d in client.call("app_state").get("dialogs", [])]}))
+        # The one line a caller waits for. No token: `call` reads it from server.json. "ready": false with a dialog: the
+        # copy serves, and goes on starting once the dialog is answered (see `ready`).
+        line = {"pid": copy.pid, "port": info.get("port"), "datadir": str(copy.datadir), "ready": ready,
+                "tools": len(client.tools()), "dialogs": dialogs}
+        if copy.instance:
+            line["instance"] = copy.instance
+        log("READY " + json.dumps(line))
         while not copy.exited():
             time.sleep(0.5)
         log("the copy ended")
@@ -2935,11 +3288,11 @@ def command_start(args):
                 log("ended by %s" % (copy.ended_by or "?"))
         except Exception as err:
             log("stop: %r" % err)
-        try:
-            note.unlink()
-        except OSError:
-            pass
     return EXIT_REFUSED if failed or code != 0 else EXIT_OK
+
+
+def add_instance(parser, text="the name given to `start --instance`; leave it out for the copy started without one"):
+    parser.add_argument("--instance", type=parse_instance, metavar="NAME", help=text)
 
 
 def main(argv=None):
@@ -2958,6 +3311,12 @@ def main(argv=None):
     b.add_argument("--seed-printer", action="store_true",
                    help="before the start, select the Snapmaker J1 system printer in the scratch data folder (a printer "
                         "with limits, no host)")
+    b.add_argument("--private-hub", action="store_true",
+                   help="give the copy a phone hub of its own, inside its process and on 127.0.0.1 only, so the Work "
+                        "List can be changed (private_hub_state, private_hub_printers, private_hub_request). --datadir "
+                        "must not exist yet, be empty, or have been made this way. Windows only")
+    add_instance(b, "a name for this copy, so that several run on one data folder; give the same --instance to call, "
+                    "tools, ready, stop and screenshot. Letters, digits, - and _, at most 32")
     b.add_argument("--start-timeout", type=int, default=180)
     b.add_argument("--window", type=parse_window, default=WINDOW_DEFAULT, metavar="WxH",
                    help="the main window's size, set in the scratch data folder's EdgeSlicer.conf before the start "
@@ -2967,6 +3326,7 @@ def main(argv=None):
     c = sub.add_parser("call", help="one tool call to a running copy; prints the reply as JSON. Exit 1 with the "
                                     "refusal's code when the tool refuses, 3 when no copy answers")
     c.add_argument("--datadir", required=True, help="the running copy's scratch data folder (its mcp/server.json)")
+    add_instance(c)
     c.add_argument("tool")
     c.add_argument("json", nargs="?", default="", help="the tool's arguments as a JSON object")
     c.add_argument("--args-file", help="a file with the arguments as a JSON object (no shell quoting)")
@@ -2974,14 +3334,18 @@ def main(argv=None):
     c.add_argument("--timeout", type=float, default=70, help="seconds to wait for the reply")
     t = sub.add_parser("tools", help="the running copy's tools with their argument schemas (tools/list)")
     t.add_argument("--datadir", required=True)
+    add_instance(t)
     t.add_argument("--brief", action="store_true", help="one line per tool: name(argument: type, optional?: type)")
     w = sub.add_parser("ready", help="wait until the copy `start` is starting answers and is ready. Exit 0 when it "
-                                     "is, 3 when it is not in --timeout seconds")
+                                     "is, 1 when the start waits for an answer to a dialog, 3 when it is not in "
+                                     "--timeout seconds")
     w.add_argument("--datadir", required=True)
+    add_instance(w)
     w.add_argument("--timeout", type=float, default=180, help="seconds to wait")
     e = sub.add_parser("stop", help="ask a running copy to quit (app_quit). Exit 0 when it ended, 1 when it refused "
                                     "or did not end, 3 when there was no copy")
     e.add_argument("--datadir", required=True)
+    add_instance(e)
     e.add_argument("--discard", action="store_true", help="drop unsaved changes of the scratch copy")
     e.add_argument("--timeout", type=float, default=30, help="seconds to wait for the copy to end")
     r = sub.add_parser("run", help="start a test copy, run checks against its MCP endpoint, end it")
@@ -3011,10 +3375,12 @@ def main(argv=None):
     r.add_argument("--stop-timeout", type=int, default=30)
     s = sub.add_parser("screenshot", help="save a picture of a running test copy's window (window_screenshot)")
     s.add_argument("--datadir", required=True, help="the running copy's scratch data folder (its mcp/server.json)")
+    add_instance(s)
     s.add_argument("--file", required=True, help="the .png to write, on this side; the app writes no file")
     s.add_argument("--target", default="main", help="main, canvas, dialog, or a window's ref from window_list")
     s.add_argument("--max-dim", type=int, default=0, help="long edge in pixels, 256 to 2000; default 1280")
     args = parser.parse_args(argv)
+    args.instance = getattr(args, "instance", None) or ""
     utf8_output()
     if args.command == "call":
         try:
@@ -3029,7 +3395,7 @@ def main(argv=None):
         return command_ready(args)
     if args.command == "screenshot":
         try:
-            info = connect(args.datadir).screenshot(args.file, args.target, args.max_dim or None)
+            info = connect(args.datadir, instance=args.instance).screenshot(args.file, args.target, args.max_dim or None)
         except NoCopy as err:
             _emit({"refused": False, "code": "no_copy", "error": str(err)})
             return EXIT_NO_COPY

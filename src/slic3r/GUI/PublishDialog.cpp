@@ -18,13 +18,13 @@ namespace Slic3r {
 namespace GUI {
 
 static wxString PUBLISH_STEP_STRING[STEP_COUNT] = {
-    _L("Slice all plate to obtain time and filament estimation"),
-    _L("Packing project data into 3mf file"),
-    _L("Uploading 3mf"),
-    _L("Jump to model publish web page")
+    L("Slice all plate to obtain time and filament estimation"),
+    L("Packing project data into 3mf file"),
+    L("Uploading 3mf"),
+    L("Jump to model publish web page")
 };
 
-static wxString NOTE_STRING = _L("Note: The preparation may take several minutes. Please be patient.");
+static wxString NOTE_STRING = L("Note: The preparation may take several minutes. Please be patient.");
 
 PublishDialog::PublishDialog(Plater *plater)
     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Publish"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
@@ -53,7 +53,7 @@ PublishDialog::PublishDialog(Plater *plater)
 
     m_main_sizer->Add(0, FromDIP(20), 0, wxEXPAND, 0);
 
-    m_text_note = new wxStaticText(this, wxID_ANY, NOTE_STRING, wxDefaultPosition, wxDefaultSize, 0);
+    m_text_note = new wxStaticText(this, wxID_ANY, _(NOTE_STRING), wxDefaultPosition, wxDefaultSize, 0);
     m_text_note->SetFont(Label::Body_14);
     m_text_note->SetForegroundColour(TEXT_LIGHT_GRAY);
     m_text_note->Wrap(-1);
@@ -219,7 +219,7 @@ wxBoxSizer *PublishDialog::create_publish_step_sizer()
     m_publish_steps->SetFont(Label::Body_14);
 
     for (int i = 0; i < (int) PublishStep::STEP_PUBLISH_COUNT; i++) {
-        m_publish_steps->AppendItem(PUBLISH_STEP_STRING[i]);
+        m_publish_steps->AppendItem(_(PUBLISH_STEP_STRING[i]));
     }
 
     middle_sizer->Add(0, FromDIP(30), 0, wxEXPAND, 0);

@@ -203,7 +203,7 @@ TEST_CASE("A filament pinned to a rack slot prints with that slot's size and pro
     // A slot pin: that slot, and its size.
     cfg.option<ConfigOptionFloats>("filament_rack_nozzle_diameter")->values = { 0. };
     cfg.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values = { 0, 2, 3 };
-    CHECK(filament_rack_slot_pin(cfg, 2) == 2);
+    CHECK(filament_rack_slot_in_effect(cfg, 2) == 2);
     CHECK(filament_rack_slot(cfg, 2) == 2);
     CHECK(filament_rack_slot(cfg, 3) == 3);
     CHECK(nozzle_diameter_for_filament(static_cast<const ConfigBase &>(cfg), 3) == Approx(0.2));
@@ -227,9 +227,9 @@ TEST_CASE("A filament pinned to a rack slot prints with that slot's size and pro
 
 TEST_CASE("Slot pins are stored as { 0 } when nothing is pinned", "[NozzleRackSlots][Pins]")
 {
-    CHECK(set_filament_rack_slot_pin({ 0 }, 1, 3, 2) == std::vector<int>{ 0, 2, 0 });
-    CHECK(set_filament_rack_slot_pin({ 0, 2, 0 }, 1, 3, 0) == std::vector<int>{ 0 });
-    CHECK(set_filament_rack_slot_pin({}, 0, 2, -4) == std::vector<int>{ 0 });
+    CHECK(store_filament_rack_slot({ 0 }, 1, 3, 2) == std::vector<int>{ 0, 2, 0 });
+    CHECK(store_filament_rack_slot({ 0, 2, 0 }, 1, 3, 0) == std::vector<int>{ 0 });
+    CHECK(store_filament_rack_slot({}, 0, 2, -4) == std::vector<int>{ 0 });
 }
 
 // ---- 4. Per-filament processes in the slicing config ---------------------------------------------------------------
@@ -645,6 +645,67 @@ TEST_CASE("H2C/H2D side pins are per filament: pinning one never changes another
     CHECK(manual_filament_map_from_pins({ 0, 2 }, {}, 3) == std::vector<int>{ 1, 2, 1 });
 }
 
+TEST_CASE("The side a filament is set to: its own setting, then the plate's map, then the project's", "[NozzleRackSlots][Sides]")
+{
+    const std::vector<int> project{ 1, 1, 2, 2 };
+    CHECK(filament_map_from_hand_set_sides({ 0 }, {}, project, 4).empty()); // nothing set by hand: the grouping decides
+    CHECK(filament_map_from_hand_set_sides({}, {}, {}, 4).empty());
+    CHECK(filament_map_from_hand_set_sides({ 2, 0, 0, 0 }, {}, project, 4) == std::vector<int>{ 2, 1, 2, 2 });
+    CHECK(filament_map_from_hand_set_sides({ 0 }, { 2, 2, 1, 1 }, project, 4) == std::vector<int>{ 2, 2, 1, 1 });
+    CHECK(filament_map_from_hand_set_sides({ 0, 0, 2, 0 }, { 2, 2, 1, 1 }, project, 4) == std::vector<int>{ 2, 2, 2, 1 });
+    // A filament neither names: the project's map, and the left without one.
+    CHECK(filament_map_from_hand_set_sides({ 2 }, { 1, 2 }, { 1, 1, 2 }, 4) == std::vector<int>{ 2, 2, 2, 1 });
+    // Not a side: skipped.
+    CHECK(hand_set_filament_side({ 7 }, { 2 }, 0) == 2);
+    CHECK(hand_set_filament_side({ 0 }, { 0 }, 0) == 0);
+    CHECK(hand_set_filament_side({}, {}, 3) == 0);
+}
+
+TEST_CASE("H2C: a filament set to the right gets the right rack's choices while the project's map still has it on the left",
+          "[NozzleRackSlots][Sides][PresetBundle]")
+{
+    PresetBundle &b = h2c_bundle({ "", "0.4,0.4,0.6" });
+    // The filament menu's question: how many rack slots, and which sizes, does this filament's side have?
+    auto slots = [](const DynamicPrintConfig &full, unsigned int filament) { return rack_slot_count(full, nozzle_for_filament(full, filament)); };
+    auto *pins = b.project_config.option<ConfigOptionInts>("filament_side_pin", true);
+
+    for (size_t filaments : { size_t(3), size_t(1) }) { // one filament: by its number it would print on the left
+        CAPTURE(filaments);
+        b.set_num_filaments(unsigned(filaments));
+        b.project_config.option<ConfigOptionInts>("filament_map", true)->values = std::vector<int>(filaments, 1);
+        pins->values = { 0 };
+
+        // Nothing set by hand: the project's config as it is.
+        CHECK(b.hand_set_filament_sides({}).empty());
+        CHECK(b.full_config_for_hand_set_sides({}) == b.full_config());
+        CHECK(b.filament_nozzles_for_hand_set_sides({}) == b.filament_nozzles());
+        CHECK(slots(b.full_config_for_hand_set_sides({}), 1) == 0);
+
+        // Its own side setting.
+        pins->values = set_filament_side_pin(pins->values, 0, filaments, 2);
+        CHECK(slots(b.full_config(), 1) == 0); // the project's map alone: no menu (the fault)
+        const DynamicPrintConfig by_pin = b.full_config_for_hand_set_sides({});
+        CHECK(slots(by_pin, 1) == 3);
+        CHECK(filament_rack_pin_choices(by_pin, 1).size() == 2);
+        CHECK(b.filament_nozzles_for_hand_set_sides({})[0] == 1);
+
+        // The plate's manual map; a side setting goes before it.
+        pins->values = { 0 };
+        CHECK(slots(b.full_config_for_hand_set_sides(std::vector<int>(filaments, 2)), 1) == 3);
+        CHECK(b.filament_nozzles_for_hand_set_sides(std::vector<int>(filaments, 2)) == std::vector<size_t>(filaments, 1));
+        pins->values = set_filament_side_pin(pins->values, 0, filaments, 1);
+        CHECK(slots(b.full_config_for_hand_set_sides(std::vector<int>(filaments, 2)), 1) == 0);
+    }
+
+    // Side settings left over from an H2C project mean nothing on a one-extruder printer.
+    pins->values = { 2, 0, 0 };
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab X1 Carbon 0.4 nozzle", true));
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    CHECK(b.hand_set_filament_sides({ 2, 2, 2 }).empty());
+    pins->values = { 0 };
+    b.set_num_filaments(3);
+}
+
 // ---- Chip scope (owner hand test 2026-11-04, H2C 0.4 with a "0.8,0.4,0.4,0.4,0.4,0.6" rack, tests/h2c_mixedslice.3mf) ----------
 // The per-filament values were filled for the project's global filament map (the last sliced one, 1,2,2,2) while the plate's own
 // map (2,2,2,1) put filament 4 on the left 0.4: it kept the right 0.8's 0.82 mm walls, Print::validate refused it, and as the
@@ -754,6 +815,81 @@ TEST_CASE("Per-filament values record their tool and follow the plate's filament
         CHECK(strings_of(cfg, "nozzle_region_values").empty());
         CHECK(strings_of(cfg, "nozzle_filament_tool").empty());
         CHECK_FALSE(realign_nozzle_filament_values(cfg));
+    }
+}
+
+TEST_CASE("On a two-nozzle Bambu printer the per-filament values follow any map as if they were filled for it", "[NozzleRackSlots][ChipScope]")
+{
+    const auto machine = [](const std::vector<int> &map) {
+        DynamicPrintConfig cfg = left04_right08(map.size(), map);
+        cfg.set_key_value("extruder_variant_list", new ConfigOptionStrings({ "Direct Drive Standard,Direct Drive High Flow",
+                                                                            "Direct Drive Standard,Direct Drive High Flow" }));
+        return cfg;
+    };
+    // Every map of three filaments, those that leave a nozzle empty among them.
+    std::vector<std::vector<int>> maps;
+    for (int i = 0; i < 8; ++i)
+        maps.push_back({ 1 + (i & 1), 1 + ((i >> 1) & 1), 1 + ((i >> 2) & 1) });
+    const DynamicPrintConfig right = right08_process(machine(maps.front()));
+    for (const std::vector<int> &from : maps)
+        for (const std::vector<int> &to : maps) {
+            INFO("filled for " << from[0] << from[1] << from[2] << ", printed on " << to[0] << to[1] << to[2]);
+            DynamicPrintConfig moved = machine(from), exact = machine(to);
+            REQUIRE(fill_nozzle_process_slots(moved, { nullptr, &right }));
+            REQUIRE(fill_nozzle_process_slots(exact, { nullptr, &right }));
+            moved.option<ConfigOptionInts>("filament_map")->values = to;
+            realign_nozzle_filament_values(moved);
+            CHECK(moved.diff(exact) == t_config_option_keys());
+        }
+}
+
+TEST_CASE("On an H2C with several rack sizes the per-filament values follow any map as if they were filled for it", "[NozzleRackSlots][ChipScope][RackDecision]")
+{
+    // Left and right size, and what filament 3 is pinned to: a size only the rack has, one both sides have, or nothing.
+    struct Case { double left, right, pin; };
+    const Case c = GENERATE(Case{ 0.4, 0.4, 0.6 }, Case{ 0.6, 0.4, 0.6 }, Case{ 0.4, 0.4, 0.4 }, Case{ 0.2, 0.4, 0. });
+    // Whether the left nozzle, the right one and the rack's 0.6 have a process of their own.
+    const int own = GENERATE(range(1, 8));
+    DYNAMIC_SECTION(c.left << "/" << c.right << ", pin " << c.pin << ", processes " << own)
+    {
+        const auto machine = [&c](const std::vector<int> &map) {
+            DynamicPrintConfig cfg = left04_right08(map.size(), map);
+            cfg.set_key_value("nozzle_diameter", new ConfigOptionFloats({ c.left, c.right }));
+            cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable({ 1, 6 }));
+            cfg.set_key_value("extruder_rack_nozzle_diameter", new ConfigOptionStrings({ "", "0.4,0.4,0.6" }));
+            cfg.set_key_value("extruder_variant_list", new ConfigOptionStrings({ "Direct Drive Standard,Direct Drive High Flow",
+                                                                                "Direct Drive Standard,Direct Drive High Flow" }));
+            cfg.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+            cfg.set_key_value("filament_rack_nozzle_diameter", new ConfigOptionFloats({ 0., 0., c.pin }));
+            return cfg;
+        };
+        std::vector<std::vector<int>> maps;
+        for (int i = 0; i < 8; ++i)
+            maps.push_back({ 1 + (i & 1), 1 + ((i >> 1) & 1), 1 + ((i >> 2) & 1) });
+        const auto process = [&](int walls, double width, double speed) {
+            DynamicPrintConfig cfg = machine(maps.front());
+            cfg.set_key_value("wall_loops", new ConfigOptionInt(walls));
+            cfg.set_key_value("outer_wall_line_width", new ConfigOptionFloatOrPercent(width, false));
+            cfg.option<ConfigOptionFloats>("outer_wall_speed", true)->values = { speed };
+            return cfg;
+        };
+        const DynamicPrintConfig left = process(3, 0.45, 90.), right = process(4, 0.47, 80.), coarse = process(5, 0.66, 70.);
+        const std::vector<const DynamicPrintConfig *> sources{ own & 1 ? &left : nullptr, own & 2 ? &right : nullptr };
+        const std::vector<NozzleToolSource>           rack{ { "T2:0.6", own & 4 ? &coarse : nullptr } };
+        for (const std::vector<int> &from : maps)
+            for (const std::vector<int> &to : maps) {
+                INFO("filled for " << from[0] << from[1] << from[2] << ", printed on " << to[0] << to[1] << to[2]);
+                DynamicPrintConfig moved = machine(from), exact = machine(to);
+                const bool         filled = fill_nozzle_process_slots(moved, sources, nullptr, &rack);
+                CHECK(fill_nozzle_process_slots(exact, sources, nullptr, &rack) == filled);
+                moved.option<ConfigOptionInts>("filament_map")->values = to;
+                realign_nozzle_filament_values(moved);
+                CHECK(moved.diff(exact) == t_config_option_keys());
+                if (own == 7 && c.pin == 0.6 && to[2] == 2)
+                    CHECK(outer_wall_speed_of(moved, 2) == Approx(70.));
+                if (own == 7 && to[0] == 2)
+                    CHECK(outer_wall_speed_of(moved, 0) == Approx(80.));
+            }
     }
 }
 
@@ -1308,4 +1444,282 @@ TEST_CASE("H3C preset bundle: pinning a filament to a slot gives that slot a pro
     b.prune_nozzle_processes();
     CHECK(nozzle_slot_process_names(b.project_config).count("T1.9") == 0);
     CHECK(b.full_config().option<ConfigOptionInts>("nozzle_filament_process_slot")->values.empty());
+}
+
+// ---- A slot kept for another printer (owner report 2026-12-30) ----------------------------------------------------------------
+// Filament 1 on rack slot 2 of an H2C, then an H2D selected: the slice stopped with "set to print on Right slot 2, but that rack
+// has 0 nozzles". On a printer without a rack the slot has no effect and is only remembered.
+
+namespace {
+
+// `counts`: the nozzles each extruder can hold; filament 2 has slot 2.
+DynamicPrintConfig config_with_slot(const std::vector<int> &counts, const std::string &map_mode)
+{
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    cfg.set_num_filaments(3);
+    cfg.option<ConfigOptionFloats>("nozzle_diameter", true)->values             = std::vector<double>(counts.size(), 0.4);
+    cfg.option<ConfigOptionBool>("single_extruder_multi_material", true)->value = counts.size() == 1;
+    cfg.option<ConfigOptionInts>("filament_map", true)->values                  = counts.size() == 2 ? std::vector<int>{ 1, 2, 2 } : std::vector<int>{ 1, 1, 1 };
+    cfg.set_deserialize_strict({ { "filament_map_mode", map_mode } });
+    cfg.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable(counts));
+    cfg.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values = { 0, 2, 0 };
+    return cfg;
+}
+
+std::string rack_error(const DynamicPrintConfig &cfg)
+{
+    PrintConfig print_config;
+    print_config.apply(cfg, true);
+    return validate_rack_nozzle_diameters(print_config, { 0, 1, 2 });
+}
+
+} // namespace
+
+TEST_CASE("A saved rack slot has no effect on a printer without a rack", "[NozzleRackSlots][Pins][OtherPrinter]")
+{
+    const std::string mode = GENERATE(as<std::string>{}, "Auto For Flush", "Manual");
+    // H2D, X1C, U1.
+    const std::vector<int> counts = GENERATE(std::vector<int>{ 1, 1 }, std::vector<int>{ 1 }, std::vector<int>{ 1, 1, 1, 1 });
+    CAPTURE(mode, counts.size());
+    const DynamicPrintConfig cfg = config_with_slot(counts, mode);
+    CHECK_FALSE(printer_has_nozzle_rack(cfg));
+    CHECK(saved_filament_rack_slot(cfg, 2) == 2);
+    CHECK(has_saved_filament_rack_slots(cfg));
+    CHECK(filament_rack_slot_in_effect(cfg, 2) == 0);
+    CHECK_FALSE(has_filament_rack_slots_in_effect(cfg));
+    CHECK(rack_error(cfg).empty());
+    CHECK(rack_slots_in_use(cfg, { 0, 1, 2 }).empty()); // what the send checks read
+    CHECK_FALSE(has_used_rack_pins(cfg, { 0, 1, 2 }));
+
+    // As a project that never had a slot.
+    DynamicPrintConfig none = cfg;
+    none.option<ConfigOptionInts>("filament_rack_nozzle_slot")->values = { 0 };
+    CHECK(rack_pin_extruders(cfg, 2) == rack_pin_extruders(none, 2));
+    CHECK(nozzle_diameter_for_filament(static_cast<const ConfigBase &>(cfg), 2) == nozzle_diameter_for_filament(static_cast<const ConfigBase &>(none), 2));
+    CHECK(entry_ids(cfg) == entry_ids(none));
+    PrintConfig print_config;
+    print_config.apply(cfg, true);
+    std::vector<int> grouped{ 0, 1, 1 };
+    CHECK(pin_rack_nozzle_diameters(print_config, { nozzle(0, 0, "0.4"), nozzle(1, 1, "0.4") }, { 0, 1, 2 }, grouped) == 0);
+    CHECK(grouped == std::vector<int>{ 0, 1, 1 });
+}
+
+TEST_CASE("On a printer with a rack a slot that is not there still refuses the slice", "[NozzleRackSlots][Pins][OtherPrinter]")
+{
+    DynamicPrintConfig cfg = config_with_slot({ 1, 6 }, "Manual");
+    CHECK(filament_rack_slot_in_effect(cfg, 2) == 2);
+    CHECK(rack_error(cfg).empty()); // the machine's own rack of six
+    cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { "", "0.4" };
+    CHECK(has(rack_error(cfg), "slot 2"));
+    CHECK(has(rack_error(cfg), "has 1 nozzles"));
+    // A Hybrid extruder without rack sizes: the rack is not set up, the slot is not dropped in silence.
+    cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override")->values = { "", "" };
+    cfg.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = { int(nvtStandard), int(nvtHybrid) };
+    CHECK(filament_rack_slot_in_effect(cfg, 2) == 2);
+    CHECK(has(rack_error(cfg), "has 0 nozzles"));
+    // The H3C: one extruder with a rack.
+    const DynamicPrintConfig h3c = config_with_slot({ 9 }, "Auto For Flush");
+    CHECK(filament_rack_slot_in_effect(h3c, 2) == 2);
+    CHECK(rack_error(h3c).empty());
+    // A config that does not say how many nozzles an extruder holds: its rack text does.
+    DynamicPrintConfig plain;
+    plain.set_deserialize_strict({ { "nozzle_diameter", "0.4,0.4" }, { "filament_rack_nozzle_slot", "0,2" } });
+    CHECK(filament_rack_slot_in_effect(plain, 2) == 0);
+    plain.set_key_value("extruder_rack_nozzle_diameter", new ConfigOptionStrings({ "", "0.4,0.4" }));
+    CHECK(filament_rack_slot_in_effect(plain, 2) == 2);
+}
+
+TEST_CASE("A rack slot is remembered from the H2C over the H2D and back, also through a saved project", "[NozzleRackSlots][Pins][OtherPrinter][PresetBundle]")
+{
+    PresetBundle &b = h2c_bundle({});
+    b.project_config.option<ConfigOptionInts>("filament_side_pin", true)->values = { 0, 2, 0 };
+    b.note_filament_routing_layout();
+    b.set_filament_rack_slot(1, 2);
+    REQUIRE(b.filament_rack_slot_choice(1) == 2);
+
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2D 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H2D", true));
+    CHECK_FALSE(b.update_filament_routing_for_printer());
+    CHECK(b.filament_rack_slot_choice(1) == 0); // what the badge and the menu show
+    const DynamicPrintConfig full = b.full_config();
+    CHECK(filament_rack_slot_in_effect(full, 2) == 0);
+    CHECK(saved_filament_rack_slot(full, 2) == 2); // what the project file gets
+    CHECK(rack_error(full).empty());
+    CHECK(b.project_config.option<ConfigOptionInts>("filament_side_pin")->values == std::vector<int>{ 0, 2, 0 }); // still on the right
+
+    SECTION("back on the H2C")
+    {
+        REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2C 0.4 nozzle", true));
+        CHECK_FALSE(b.update_filament_routing_for_printer());
+        CHECK(b.filament_rack_slot_choice(1) == 2);
+    }
+    SECTION("saved and opened on the H2D, then back on the H2C")
+    {
+        const std::vector<std::string> filaments = b.filament_presets;
+        b.project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot")->values = { 0 }; // the open project knows no slot
+        b.load_config_model("rack_slot.3mf", full);
+        CHECK(b.printers.get_edited_preset().name == "Bambu Lab H2D 0.4 nozzle");
+        CHECK(b.filament_rack_slot_choice(1) == 0);
+        REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2C 0.4 nozzle", true));
+        b.update_filament_routing_for_printer();
+        CHECK(b.filament_rack_slot_choice(1) == 2);
+        b.filament_presets = filaments;
+    }
+    b.set_filament_rack_slot(1, 0);
+    b.project_config.option<ConfigOptionInts>("filament_side_pin", true)->values = { 0 };
+}
+
+TEST_CASE("A filament put on the left of a printer without a rack gives its remembered slot up", "[NozzleRackSlots][Pins][OtherPrinter]")
+{
+    // Filaments 1 and 3 have a slot.
+    const std::vector<int> saved{ 2, 0, 5 };
+    CHECK(rack_choices_given_up(saved, { { { 2, 1, 2 }, { 0, 1, 2 } } }).empty());
+    CHECK(rack_choices_given_up(saved, { { { 1, 1, 2 }, { 0, 1, 2 } } }) == std::vector<unsigned int>{ 0 });
+    // A filament the plate does not use keeps it: its place in the map says nothing.
+    CHECK(rack_choices_given_up(saved, { { { 1, 1, 1 }, { 1, 2 } } }) == std::vector<unsigned int>{ 2 });
+    // Another plate has it on the right.
+    CHECK(rack_choices_given_up(saved, { { { 1, 1, 2 }, { 0 } }, { { 2, 1, 2 }, { 0 } } }).empty());
+    // An automatic plate has no map.
+    CHECK(rack_choices_given_up(saved, { { {}, { 0, 1, 2 } } }).empty());
+    // What the project keeps: a slot or a size.
+    DynamicPrintConfig project;
+    CHECK(saved_filament_rack_choices(project).empty());
+    project.set_key_value("filament_rack_nozzle_slot", new ConfigOptionInts({ 0 }));
+    project.set_key_value("filament_rack_nozzle_diameter", new ConfigOptionFloats({ 0., 0.6, 0. }));
+    CHECK(saved_filament_rack_choices(project) == std::vector<int>{ 0, 1, 0 });
+    project.set_key_value("filament_rack_nozzle_slot", new ConfigOptionInts({ 2, 0, 0, 5 }));
+    CHECK(saved_filament_rack_choices(project) == std::vector<int>{ 1, 1, 0, 1 });
+}
+
+// ---- A size kept for another printer: "Right 0.6" of an H2C stopped the slice on an H2D ------------------------------------------
+
+namespace {
+
+// `counts`: the nozzles each extruder can hold; the first filament is pinned to `size` and filament 1 is on `side`.
+DynamicPrintConfig config_with_size(const std::vector<int> &counts, const std::string &map_mode, double size, int side = 2)
+{
+    DynamicPrintConfig cfg = config_with_slot(counts, map_mode);
+    cfg.option<ConfigOptionInts>("filament_rack_nozzle_slot")->values                = { 0 };
+    cfg.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true)->values    = { size, 0., 0. };
+    cfg.option<ConfigOptionStrings>("extruder_variant_list", true)->values           = std::vector<std::string>(counts.size(), "Direct Drive Standard,Direct Drive High Flow");
+    if (counts.size() == 2)
+        cfg.option<ConfigOptionInts>("filament_map")->values = { side, 1, 2 };
+    return cfg;
+}
+
+} // namespace
+
+TEST_CASE("A saved rack nozzle size has no effect on a printer without a rack", "[NozzleRackSlots][Pins][OtherPrinter]")
+{
+    const std::string      mode   = GENERATE(as<std::string>{}, "Auto For Flush", "Manual");
+    const std::vector<int> counts = GENERATE(std::vector<int>{ 1, 1 }, std::vector<int>{ 1 }, std::vector<int>{ 1, 1, 1, 1 });
+    // The project's rack text can be the H2C's too (a project sliced for another printer on the command line).
+    const bool             rack_text = GENERATE(false, true);
+    CAPTURE(mode, counts.size(), rack_text);
+    DynamicPrintConfig cfg = config_with_size(counts, mode, 0.6);
+    if (counts.size() == 2)
+        REQUIRE(is_bambu_grouping_machine(cfg, 2)); // an H2D: where the slice was refused
+    if (rack_text)
+        cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = std::vector<std::string>(counts.size(), "0.4,0.4,0.6");
+    CHECK_FALSE(printer_takes_rack_sizes(cfg));
+    CHECK(saved_filament_rack_size(cfg, 1) == Approx(0.6));
+    CHECK(has_saved_filament_rack_sizes(cfg));
+    CHECK(filament_rack_size_in_effect(cfg, 1) == 0.);
+    CHECK(filament_rack_pin(cfg, 1) == 0.);
+    CHECK(filament_rack_pin_choices(cfg, 1).empty());
+    CHECK_FALSE(has_used_rack_pins(cfg, { 0, 1, 2 }));
+    CHECK(rack_pin_extruders(cfg, 1).empty());
+    CHECK_FALSE(tied_to_rack_nozzle(cfg, 0, 1));
+    CHECK(nozzle_diameter_for_filament(static_cast<const ConfigBase &>(cfg), 1) == Approx(0.4));
+    PrintConfig print_config;
+    print_config.apply(cfg, true);
+    CHECK(nozzle_diameter_for_filament(print_config, 1) == Approx(0.4));
+    CHECK(rack_error(cfg).empty());
+
+    DynamicPrintConfig none = cfg;
+    none.option<ConfigOptionFloats>("filament_rack_nozzle_diameter")->values = { 0. };
+    CHECK(entry_ids(cfg) == entry_ids(none));
+}
+
+TEST_CASE("On a printer with a rack a saved rack nozzle size works and refuses as before", "[NozzleRackSlots][Pins][OtherPrinter]")
+{
+    // The left extruder of an H2C has no rack.
+    DynamicPrintConfig left = config_with_size({ 1, 6 }, "Manual", 0.6, 1);
+    REQUIRE(is_bambu_grouping_machine(left, 2));
+    left.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { "", "0.4,0.4,0.6" };
+    CHECK(filament_rack_size_in_effect(left, 1) == Approx(0.6));
+    CHECK(rack_error(left) == "Filament 1 asks for a 0.6 mm rack nozzle, but the Left extruder has none.");
+    // On the right it prints with the 0.6; a size the rack has not is refused.
+    DynamicPrintConfig right = config_with_size({ 1, 6 }, "Manual", 0.6);
+    right.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { "", "0.4,0.4,0.6" };
+    CHECK(rack_error(right).empty());
+    CHECK(nozzle_diameter_for_filament(static_cast<const ConfigBase &>(right), 1) == Approx(0.6));
+    CHECK(has_used_rack_pins(right, { 0 }));
+    right.option<ConfigOptionStrings>("extruder_rack_nozzle_override")->values = { "", "0.4,0.4" };
+    CHECK(rack_error(right) == "Filament 1 asks for a 0.6 mm rack nozzle, but extruder 2's rack has none.");
+    // A printer preset that lists rack nozzles without the count takes sizes as well.
+    DynamicPrintConfig listed = config_with_size({ 1, 1 }, "Manual", 0.6);
+    listed.option<ConfigOptionStrings>("extruder_rack_nozzle_diameter", true)->values = { "", "0.4,0.6" };
+    CHECK(printer_takes_rack_sizes(listed));
+    CHECK(nozzle_diameter_for_filament(static_cast<const ConfigBase &>(listed), 1) == Approx(0.6));
+}
+
+TEST_CASE("A rack nozzle size chosen on the H2C does not stop the H2D, also through a saved project", "[NozzleRackSlots][Pins][OtherPrinter][PresetBundle]")
+{
+    PresetBundle &b = h2c_bundle({});
+    b.project_config.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values   = { "", "0.4,0.4,0.6" };
+    b.project_config.option<ConfigOptionInts>("filament_side_pin", true)->values                  = { 0, 2, 0 };
+    b.project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true)->values    = { 0., 0.6, 0. };
+    b.note_filament_routing_layout();
+    REQUIRE(b.filament_rack_size_choice(1) == Approx(0.6)); // the badge and the menu of the H2C
+    CHECK(b.filament_rack_size_choice(0) == 0.);
+
+    // The plate's map as the GUI hands it over: filament 2 on the right.
+    const auto on_the_right = [](DynamicPrintConfig cfg) {
+        cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,2,1" } });
+        return cfg;
+    };
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2D 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H2D", true));
+    b.project_config.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values.clear(); // each printer has its own rack
+    CHECK_FALSE(b.update_filament_routing_for_printer());
+    CHECK(b.filament_rack_size_choice(1) == 0.);
+    const DynamicPrintConfig full = on_the_right(b.full_config());
+    REQUIRE(is_bambu_grouping_machine(full, 2));
+    CHECK(saved_filament_rack_size(full, 2) == Approx(0.6));
+    CHECK(filament_rack_size_in_effect(full, 2) == 0.);
+    CHECK(rack_error(full).empty());
+
+    SECTION("back on the H2C")
+    {
+        REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2C 0.4 nozzle", true));
+        b.project_config.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { "", "0.4,0.4,0.6" };
+        CHECK_FALSE(b.update_filament_routing_for_printer());
+        CHECK(b.filament_rack_size_choice(1) == Approx(0.6));
+        CHECK(rack_error(on_the_right(b.full_config())).empty());
+    }
+    SECTION("saved and opened on the H2D")
+    {
+        const std::vector<std::string> filaments = b.filament_presets;
+        b.project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter")->values = { 0. }; // the open project knows no size
+        b.load_config_model("rack_size.3mf", full);
+        CHECK(b.printers.get_edited_preset().name == "Bambu Lab H2D 0.4 nozzle");
+        CHECK(b.filament_rack_size_choice(1) == 0.);
+        CHECK(rack_error(on_the_right(b.full_config())).empty());
+        b.filament_presets = filaments;
+    }
+    CHECK(b.forget_filament_rack_choice(1));
+    CHECK_FALSE(b.forget_filament_rack_choice(1));
+    CHECK_FALSE(has_saved_filament_rack_sizes(b.project_config));
+    b.project_config.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values.clear();
+    b.project_config.option<ConfigOptionInts>("filament_side_pin", true)->values = { 0 };
+    b.project_config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+}
+
+TEST_CASE("Problems with the rack settings lead to the Extruder settings window", "[NozzleRackSlots][JumpTo]")
+{
+    for (const char *key : { "extruder_rack_nozzle_diameter", "extruder_rack_nozzle_override", "filament_rack_nozzle_diameter", "filament_rack_nozzle_slot" })
+        CHECK(is_extruder_settings_key(key));
+    CHECK_FALSE(is_extruder_settings_key("enable_prime_tower"));
+    CHECK_FALSE(is_extruder_settings_key("nozzle_diameter"));
 }

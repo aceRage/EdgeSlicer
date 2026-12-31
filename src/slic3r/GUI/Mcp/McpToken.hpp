@@ -31,14 +31,16 @@ bool write_private_file(const boost::filesystem::path& path, const std::string& 
 
 // <datadir>/mcp/server.json: {url, port, pid, version, token} with the effective token, for the
 // stdio bridge and the developer harness. OrcaSlicer windows that share a configuration folder share
-// the file: the one that wrote it last owns it.
-boost::filesystem::path discovery_path(const boost::filesystem::path& datadir);
-bool write_discovery(const boost::filesystem::path& datadir, const nlohmann::json& info, std::string& err);
+// the file: the one that wrote it last owns it. Edge: a copy started with --mcp-instance has a file of its own,
+// <datadir>/mcp/instance-<instance>/server.json, which edge_mcp.py finds by the same name. `instance` is a name that
+// passed McpLaunchGuard::instance_name_ok(), or "" for the copy without one.
+boost::filesystem::path discovery_path(const boost::filesystem::path& datadir, const std::string& instance = {});
+bool write_discovery(const boost::filesystem::path& datadir, const nlohmann::json& info, std::string& err, const std::string& instance = {});
 // The parsed file, or null when it is missing or not a JSON object.
-nlohmann::json load_discovery(const boost::filesystem::path& datadir);
+nlohmann::json load_discovery(const boost::filesystem::path& datadir, const std::string& instance = {});
 // Removes the file only when this process wrote it, so a window that stops never hides another
 // window's server from the stdio bridge.
-void remove_discovery(const boost::filesystem::path& datadir);
+void remove_discovery(const boost::filesystem::path& datadir, const std::string& instance = {});
 // Whether the file names `port` and a running process other than this one: another window that
 // shares the configuration folder serves agents there.
 bool discovery_held_by_other(const boost::filesystem::path& datadir, int port);

@@ -136,6 +136,30 @@ TEST_CASE("ZAA: the raycast clamp", "[ContourZ]")
     }
 }
 
+TEST_CASE("Curved tops: a piece of a move keeps the flow of the move", "[ContourZ][CurvedTops]")
+{
+    using Catch::Matchers::WithinAbs;
+    ContourZSamples samples;
+    samples.points     = { Point::new_scale(0., 0.), Point::new_scale(10., 0.), Point::new_scale(10., 10.) };
+    samples.z          = { 0.f, 1.f, 0.5f };
+    samples.flow       = { 1.2f, 2.f, 1.6f };
+    samples.curved_top = true;
+    samples.build_index();
+    CHECK_THAT(samples.flow_at(Point::new_scale(10., 0.)), WithinAbs(2., 1e-6));
+    CHECK_THAT(samples.flow_at(Point::new_scale(2.5, 0.)), WithinAbs(1.4, 1e-5));
+    CHECK_THAT(samples.flow_at(Point::new_scale(10., 7.5)), WithinAbs(1.7, 1e-5));
+    CHECK_THAT(samples.z_at(Point::new_scale(2.5, 0.)), WithinAbs(0.25, 1e-5));
+    // The emitter takes the mean of the two ends of a move. Cut anywhere, the pieces add up to the whole.
+    for (double cut : { 0.1, 3., 9.9 }) {
+        const double middle = samples.flow_at(Point::new_scale(cut, 0.));
+        CHECK_THAT(cut * 0.5 * (1.2 + middle) + (10. - cut) * 0.5 * (middle + 2.), WithinAbs(10. * 0.5 * (1.2 + 2.), 1e-4));
+    }
+    // Without a flow of its own a path prints at 1.
+    samples.flow.clear();
+    samples.build_index();
+    CHECK_THAT(samples.flow_at(Point::new_scale(2.5, 0.)), WithinAbs(1., 1e-6));
+}
+
 TEST_CASE("ZAA: perimeters are never raised", "[ContourZ]")
 {
     const double height = 0.2, min_z = 0.05;

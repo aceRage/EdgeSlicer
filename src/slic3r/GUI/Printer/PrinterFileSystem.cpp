@@ -1,4 +1,5 @@
 #include "PrinterFileSystem.h"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
@@ -1271,7 +1272,7 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
             wxLogMessage("PrinterFileSystem::Reconnect Connecting");
             SendChangedEvent(EVT_STATUS_CHANGED, m_status);
             Bambu_Tunnel tunnel = nullptr;
-            int ret = Bambu_Create(&tunnel, url.c_str());
+            int ret = Slic3r::AgentTestMode::refuse("printer storage connection") ? -1 : Bambu_Create(&tunnel, url.c_str());
             if (ret == 0) {
                 Bambu_SetLogger(tunnel, DumpLog, this);
                 ret = Bambu_Open(tunnel);

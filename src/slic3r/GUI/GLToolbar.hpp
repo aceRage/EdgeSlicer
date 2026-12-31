@@ -400,6 +400,12 @@ public:
     bool is_any_item_pressed() const;
 
     unsigned int get_items_count() const { return (unsigned int)m_items.size(); }
+    // Edge: the item at a canvas pixel: its index, -2 between two items, -1 outside the bar.
+    int item_at(const Vec2d& pos, const GLCanvas3D& parent) const { return contains_mouse(pos, parent); }
+    std::string item_name(int id) const
+    {
+        return id >= 0 && id < int(m_items.size()) && !m_items[id]->is_separator() ? m_items[id]->get_name() : std::string();
+    }
     int get_item_id(const std::string& name) const;
 
     void force_left_action(int item_id, GLCanvas3D& parent) { do_action(GLToolbarItem::Left, item_id, parent, false); }

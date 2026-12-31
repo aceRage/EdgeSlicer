@@ -3,6 +3,7 @@
 #include "ImageFill.hpp"
 
 #include "Model.hpp"
+#include "I18N.hpp"
 #include "PNGReadWrite.hpp"
 
 #include "ColorSolver.hpp"
@@ -809,22 +810,22 @@ ImageFillResult image_fill_compute(const indexed_triangle_set                   
                                    const ImageFillUVs                            &uvs)
 {
     ImageFillResult res;
-    if (mesh.indices.empty()) { res.error = "The part has no triangles."; return res; }
+    if (mesh.indices.empty()) { res.error = L("The part has no triangles."); return res; }
     if (filament_ids.empty() || filament_ids.size() != filament_colors.size()) {
-        res.error = "No filaments were allowed for the image fill.";
+        res.error = L("No filaments were allowed for the image fill.");
         return res;
     }
 
     const ImageAsset *img = nullptr;
     if (!params.asset.empty()) {
         img = assets.pixels(params.asset);
-        if (img == nullptr) { res.error = "The image could not be decoded."; return res; }
+        if (img == nullptr) { res.error = L("The image could not be decoded."); return res; }
     } else if (!params.gradient.enabled) {
-        res.error = "No image and no gradient was chosen.";
+        res.error = L("No image and no gradient was chosen.");
         return res;
     }
     if (params.projection == ImageFillProjection::MeshUV && uvs.size() != mesh.indices.size()) {
-        res.error = "This part has no texture coordinates to project through.";
+        res.error = L("This part has no texture coordinates to project through.");
         return res;
     }
 
@@ -848,7 +849,7 @@ ImageFillResult image_fill_compute(const indexed_triangle_set                   
         TriangleSelector sel(tm);
         sel.deserialize(existing, /*needs_reset=*/false);
         const indexed_triangle_set picked = sel.get_facets(EnforcerBlockerType(params.selection_state));
-        if (picked.indices.empty()) { res.error = "Nothing is painted with the selected filament."; return res; }
+        if (picked.indices.empty()) { res.error = L("Nothing is painted with the selected filament."); return res; }
         // A leaf belongs to its source triangle; the cheap and exact test is "does this original
         // facet contain any picked leaf", done by centroid containment against the source facet.
         std::fill(selected.begin(), selected.end(), false);
@@ -873,8 +874,8 @@ ImageFillResult image_fill_compute(const indexed_triangle_set                   
             if (it != by_verts.end()) { selected[it->second] = true; ++hit; }
         }
         if (hit == 0) {
-            res.error = "The face selection is finer than the part's own triangles; paint whole "
-                        "facets, or apply the image to the whole part.";
+            res.error = L("The face selection is finer than the part's own triangles; paint whole "
+                          "facets, or apply the image to the whole part.");
             return res;
         }
     }
@@ -897,9 +898,9 @@ ImageFillResult image_fill_compute(const indexed_triangle_set                   
     }
     if (facing_facets == 0) {
         res.error = params.faces == ImageFillFaces::Through
-                        ? "No face of the part is square-on to that axis; try another axis."
-                        : "No face of the part faces that axis; try another axis, the other side "
-                          "of it, or \"Project through (both sides)\".";
+                        ? L("No face of the part is square-on to that axis; try another axis.")
+                        : L("No face of the part faces that axis; try another axis, the other side "
+                            "of it, or \"Project through (both sides)\".");
         return res;
     }
 
@@ -971,7 +972,7 @@ ImageFillResult image_fill_compute(const indexed_triangle_set                   
     present.reserve(res.leaves_total);
     for (size_t i = 0; i < res.leaves_total; ++i)
         if (has_sample[i]) present.push_back(samples[i]);
-    if (present.empty()) { res.error = "The image did not cover any of the part."; return res; }
+    if (present.empty()) { res.error = L("The image did not cover any of the part."); return res; }
 
     res.palette = image_fill_quantise(present, 256);
     image_fill_solve(res.palette, filament_colors, filament_ids);
@@ -1015,11 +1016,11 @@ ImageFillResult image_fill_from_face_colors(const indexed_triangle_set          
     size_t per = 1;
     for (int i = 0; i < depth; ++i) per *= 4;
     if (mesh.indices.empty() || face_colors.size() != mesh.indices.size() * per) {
-        res.error = "The per-face colour list does not match the mesh.";
+        res.error = L("The per-face colour list does not match the mesh.");
         return res;
     }
     if (filament_ids.empty() || filament_ids.size() != filament_colors.size()) {
-        res.error = "No filaments were allowed for the image fill.";
+        res.error = L("No filaments were allowed for the image fill.");
         return res;
     }
     res.palette = image_fill_quantise(face_colors, 256);

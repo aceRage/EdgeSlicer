@@ -11,6 +11,7 @@
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteAccess.hpp"
@@ -110,21 +111,22 @@ GuardState AutomationRuntime::guards_on_ui() const
 {
     GuardState g;
     g.suspended = m_suspended;
+    g.starting  = m_starting;
     // The gate is closed for a quit and for a rebuild; a rebuild is `suspended`.
     g.closing   = m_stopping || wxTheApp == nullptr || wxGetApp().is_closing() || (!m_suspended && RemoteAccess::gui_closing());
     if (m_modals) {
         wxDialog* const top = m_modals->top();
-        g.modal             = top != nullptr;
-        g.top_dialog        = m_modals->serial(top);
+        g.modal             = m_modals->any_open(); // a held menu too
+        g.top_dialog        = m_modals->top_serial();
         // Edge: the refusal and the blocked_by_dialog reply name the open dialogs. This runs on the UI
         // thread, where the tracker may be read, so the description is taken here.
-        if (top != nullptr) {
+        if (g.modal) {
             g.dialogs = m_modals->snapshot();
             m_modals->publish(); // a dialog's buttons are not there yet when it is entered
         }
         // EndModal() hides a wx dialog at once. A dialog the system draws is never "shown" as wx sees it (it has no
         // wx window), so for one of those this says nothing: it is open for as long as it is on the stack.
-        g.top_closing = top != nullptr && !top->IsShown() && !is_native_dialog(top);
+        g.top_closing = m_modals->in_dialog() && !top->IsShown() && !is_native_dialog(top);
     }
     return g;
 }
@@ -148,6 +150,9 @@ bool AutomationRuntime::start(std::string& err)
         m_core->set_runtime(this);
         BOOST_LOG_TRIVIAL(info) << "Automation runtime started";
     }
+    // Canvas ImGui items are recorded only while the MCP runtime is up, so widget_list can name them.
+    if (wxGetApp().imgui() != nullptr)
+        wxGetApp().imgui()->set_item_recording(true);
     return true;
 }
 
@@ -156,8 +161,12 @@ void AutomationRuntime::stop()
     if (m_core == nullptr || m_stopping.exchange(true))
         return;
     BOOST_LOG_TRIVIAL(info) << "Automation runtime stopping";
+    if (wxGetApp().imgui() != nullptr)
+        wxGetApp().imgui()->set_item_recording(false);
     if (m_ready_timer)
         m_ready_timer->Stop();
+    // What opened a held menu or picker goes on as if it was dismissed.
+    m_modals->release_holds(true);
     // Wake everything that waits, so running calls return.
     m_invoker->shutdown();
     m_jobs.wake_all();
@@ -186,6 +195,7 @@ void AutomationRuntime::resume()
 
 void AutomationRuntime::mark_ready()
 {
+    m_starting = false;
     if (m_ready || m_ready_timer)
         return;
     // Starting on Home, the Prepare canvas loads OpenGL at idle after post_init(). When the hidden canvas can't get

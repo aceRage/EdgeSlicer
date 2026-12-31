@@ -65,10 +65,24 @@ public:
         {}
     Extruder*            extruder()             { return m_extruder; }
     const Extruder*      extruder()     const   { return m_extruder; }
+    // While the loaded tool is still heating up, retractions write nothing and leave its state alone (lifts still work):
+    // filament must not move in a cold nozzle, and Klipper stops the print when it is asked to.
+    void                 hold_retraction(bool hold) { m_hold_retraction = hold; }
 
     void                 apply_print_config(const PrintConfig &print_config);
     // Extruders are expected to be sorted in an increasing order.
     void                 set_extruders(std::vector<unsigned int> extruder_ids);
+    // Bambu printers with several filament paths: the path each filament is on, a hotend (H3C, P3C) or an extruder (H2D, H2C,
+    // X2D), asked again at every change to it. The filaments of a path then share their retraction, see
+    // Extruder::set_shared_retraction(). Unset: all filaments of a SEMM printer share one, others have one each.
+    // Set after set_extruders().
+    void                 set_filament_paths(std::function<size_t(unsigned int)> path_of_filament);
+    // What each filament's tool may reach, by 0-based filament (scaled, bed coordinates), on a printer whose filaments keep
+    // their own tool; instead of extruder_printable_area through the filament map. An empty polygon or none: as without.
+    void                 set_filament_printable_areas(std::vector<Polygon> areas) { m_filament_printable_areas = std::move(areas); }
+    bool                 retraction_per_path() const { return bool(m_path_of_filament); }
+    // Only with set_filament_paths(): how far the path that `extruder_id` goes to is retracted.
+    double               retracted_in_path_of(unsigned int extruder_id) const { return Extruder::shared_retracted(m_path_of_filament(extruder_id)); }
     const std::vector<Extruder>& extruders() const { return m_extruders; }
     std::vector<unsigned int> extruder_ids() const { 
         std::vector<unsigned int> out; 
@@ -174,6 +188,9 @@ public:
     // speed (mm/s): when > 0, the unretract runs at it instead of the current extruder's deretraction speed.
     std::string unretract(double extra = 0., double speed = 0.);
     std::string lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
+    // Edge: emit a queued z-hop now as a straight lift. lift() only records the hop for the next writer
+    // travel; the Type 2 tower's crossing travel is raw G-code, so the hop has to land before it.
+    std::string apply_pending_lift();
     std::string unlift();
     // Edge (nozzle-change run-in): unlift() and unretract(extra) as one move, so the filament is restored while
     // the nozzle comes down; the feedrate keeps the Z part within its limit and the E part within `speed` (mm/s, 0:
@@ -193,6 +210,8 @@ public:
     double      get_zhop() const { return m_lifted; }
     // EdgeSlicer, curved tops: forget a z-hop lift() asked for but no travel has made yet.
     void        cancel_pending_lift() { m_to_lift = 0.; }
+    // A z-hop lift() asked for that the next travel makes.
+    bool        has_pending_lift() const { return m_to_lift > 0.; }
     // Edge (min_layer_time_pause): G-code that parks the head at `park` (bed coordinates) and brings it back,
     // returned as {there, back} so the caller can put the dwell between them. `there` retracts (unless the
     // filament already is), lifts to at least `clearance` above the layer (never above `max_z` when it is
@@ -239,9 +258,13 @@ public:
     // ends_retraction (by object): the blocks start and end at least that far retracted. The blocks of one object follow each
     // other with no travel between, so they could end un-retracted, or retracted as far as their last filament asks for,
     // which is not the filament they started with.
-    void set_neutral_object_blocks(bool on, double ends_retraction = 0.)
+    // both_ways (object filament overrides): a block may also end further retracted than it started, because the travel to
+    // the next object retracts by that object's own length. What it has too much is given back before the end label and
+    // retracted again after it. Only for a plate whose objects set their own retraction or z-hop.
+    void set_neutral_object_blocks(bool on, double ends_retraction = 0., bool both_ways = false)
     {
         m_neutral_object_blocks        = on;
+        m_object_blocks_both_ways      = on && both_ways;
         m_object_block_ends_retraction = on ? ends_retraction : 0.;
         m_object_block_z_left    = false;
         m_object_block_give_back = 0.;
@@ -251,11 +274,19 @@ public:
     // than the block started: the same object's next block goes on in this one instead.
     void join_next_object_block() { m_object_block_joined = true; }
     bool neutral_object_blocks() const { return m_neutral_object_blocks; }
+    bool object_blocks_both_ways() const { return m_object_blocks_both_ways; }
+    // both_ways, after the last block's end label and before a tool change or the prime tower: an object's longer
+    // retraction, back to what the filament itself retracts at most. Empty otherwise.
+    std::string end_object_retraction();
     // How far the filament was retracted at the start of the block that is open (neutral blocks only).
-    double object_block_start_retraction() const { return m_object_block_start_retracted; }
+    double object_block_start_retraction() const { return m_object_block_start_retracted - m_object_block_start_extra; }
     // True once after a neutral block that left the head at another Z than it found it, with no z-hop pending that would
     // write the Z anyway: the next travel must name its Z, a printer that dropped the block is still at the old one.
     bool take_object_block_z_left() { bool left = m_object_block_z_left; m_object_block_z_left = false; return left; }
+    // Object filament overrides: G-code that must sit outside every object label block, so that skipping an object
+    // (Bambu M624 / M625 drop the whole block) never takes it along. Called with false right after an end label is
+    // written and with true right before a start label is written. Unset on a plate without overrides.
+    void set_object_label_hook(std::function<std::string(bool)> hook) { m_object_label_hook = std::move(hook); }
 
     //BBS:
     void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
@@ -276,10 +307,12 @@ public:
     // Returns whether this flavor supports separate print and travel acceleration.
     static bool supports_separate_travel_acceleration(GCodeFlavor flavor);
   private:
+    bool            m_hold_retraction = false; // see hold_retraction()
     // Per-nozzle process P4: see set_output_tools().
     std::vector<int> m_output_tools;
 	// Extruders are sorted by their ID, so that binary search is possible.
     std::vector<Extruder> m_extruders;
+    std::function<size_t(unsigned int)> m_path_of_filament;
     bool            m_single_extruder_multi_material;
     Extruder*       m_extruder;
     unsigned int    m_last_acceleration;
@@ -334,18 +367,25 @@ public:
     // non-rectangular beds such as delta/circular printers.
     Polygon              m_bed_printable_area;
     std::vector<Polygon> m_extruder_printable_areas;
+    // Per filament, instead of the areas above: set_filament_printable_areas().
+    std::vector<Polygon> m_filament_printable_areas;
 
     std::string m_gcode_label_objects_start;
     std::string m_gcode_label_objects_end;
     bool        m_neutral_object_blocks { false };
+    bool        m_object_blocks_both_ways { false };
     double      m_object_block_start_retracted { 0. };
+    double      m_object_block_start_extra { 0. };
     double      m_object_block_start_z { 0. };
     std::string give_back_object_block_retraction();
+    // Un-retracts to `length` still retracted. Nothing when the filament is not retracted further than that.
+    std::string unretract_to(double length, const std::string &comment);
     double      m_object_block_give_back { 0. }; // retracted for the last block only, 0 once un-retracted or changed
     bool        m_object_block_z_left { false };
     bool        m_object_block_joined { false };
     double      m_object_block_ends_retraction { 0. };
     std::string retract_at_object_block_end();
+    std::function<std::string(bool)> m_object_label_hook;
 
     //SoftFever
     bool            m_is_bbl_printers = false;

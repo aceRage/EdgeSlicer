@@ -53,7 +53,7 @@ void FinBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
     }
     if (m_result.mesh.indices.empty()) {
         wxGetApp().notification_manager()->push_plater_warning_notification(
-            (boost::format(_u8L("Could not bake the fins of \"%1%\": %2%.")) % m_name % m_result.error).str());
+            (boost::format(_u8L("Could not bake the fins of \"%1%\": %2%.")) % m_name % _u8L(m_result.error)).str());
         return;
     }
 

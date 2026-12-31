@@ -667,6 +667,7 @@ TEST_CASE("Nearest-wall brim is not printed twice by the instance brims", "[Skir
 // layer with a draft shield, even at height 0), and per-object skirts print with their own object.
 // Upstream arranges the cubes; Edge places them: 5 mm apart by layer (per-object skirts join), and
 // 60 mm apart by object, past the extruder clearance, where each object keeps its own skirt.
+// By object with a combined draft shield is left out: that plate is refused (next test).
 TEST_CASE("Skirt is emitted once per layer it spans", "[SkirtBrim][Orca14333][slow]")
 {
     const int object_layers = 100; // 20mm cube at 0.2mm layers
@@ -679,6 +680,8 @@ TEST_CASE("Skirt is emitted once per layer it spans", "[SkirtBrim][Orca14333][sl
         const bool by_object  = std::string(print_seq) == "by object";
         const bool per_object = std::string(skirt_type) == "perobject";
         const bool draft      = std::string(draft_shield) == "enabled";
+        if (by_object && !per_object && draft)
+            return;
         Print print;
         Model model;
         place_two_cubes(by_object ? 60. : 5., false, {
@@ -694,6 +697,145 @@ TEST_CASE("Skirt is emitted once per layer it spans", "[SkirtBrim][Orca14333][sl
         const int layers = draft ? object_layers : skirt_height;
         // By object, every object prints its own per-object skirt; the combined skirt prints with the first one.
         CHECK(role_passes(gcode(print), "skirt") == (by_object && per_object ? 2 * layers : layers));
+    }
+}
+
+// Edge: two 20 mm wide blocks of the given heights, 80 mm apart, printed by object in this order. Nothing is validated.
+using SkirtSettings = std::vector<std::pair<const char *, const char *>>;
+static void place_blocks_by_object(const std::vector<double> &heights, const SkirtSettings &settings, Print &print, Model &model)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "print_sequence", "by object" },
+        { "layer_height",   0.2 },
+        { "nozzle_height",  2.5 },
+        { "skirt_loops",    1 },
+        { "skirt_distance", 3 },
+        { "brim_type",      "no_brim" },
+        { "gcode_comments", 1 },
+        // Relative E, which validate() wants reset at each layer.
+        { "layer_change_gcode", "G92 E0" },
+    });
+    for (const auto &[key, value] : settings)
+        config.set_deserialize_strict(key, value);
+    for (size_t i = 0; i < heights.size(); ++i) {
+        ModelObject *object = model.add_object();
+        object->name = "block" + std::to_string(i);
+        object->add_volume(make_cube(20., 20., heights[i]));
+        object->add_instance()->set_offset(Vec3d(50. + 100. * double(i), 50., 0.));
+        object->ensure_on_bed();
+        print.auto_assign_extruders(object);
+    }
+    print.apply(model, config);
+    print.set_status_silent();
+}
+
+// Edge: a skirt round the whole plate is built with the first object. Taller than the nozzle tip is long, the head runs into it
+// when it goes down inside it for the next one. Two 20 mm cubes got 100 layers of shield before the second, without a word.
+TEST_CASE("By object refuses a skirt round the plate that the head cannot pass", "[SkirtBrim][ByObjectShield]")
+{
+    struct Case
+    {
+        const char         *name;
+        std::vector<double> heights;
+        SkirtSettings       settings;
+        bool                refused;
+    };
+    const Case cases[] = {
+        { "draft shield, two cubes",           { 20., 20. }, { { "draft_shield", "enabled" } }, true },
+        { "draft shield, the tall one first",  { 20., 2. },  { { "draft_shield", "enabled" } }, true },
+        // What the last object adds is laid as by layer.
+        { "draft shield, the tall one last",   { 2., 20. },  { { "draft_shield", "enabled" } }, false },
+        { "draft shield, flat objects",        { 2., 2. },   { { "draft_shield", "enabled" } }, false },
+        { "draft shield, one object",          { 20. },      { { "draft_shield", "enabled" } }, false },
+        { "draft shield per object",           { 20., 20. }, { { "draft_shield", "enabled" }, { "skirt_type", "perobject" } }, false },
+        { "draft shield without loops",        { 20., 20. }, { { "draft_shield", "enabled" }, { "skirt_loops", "0" } }, false },
+        { "draft shield, by layer",            { 20., 20. }, { { "draft_shield", "enabled" }, { "print_sequence", "by layer" } }, false },
+        { "a skirt of 20 layers",              { 20., 20. }, { { "skirt_height", "20" } }, true },
+        { "a skirt of 3 layers",               { 20., 20. }, { { "skirt_height", "3" } }, false },
+    };
+    for (const Case &c : cases)
+        DYNAMIC_SECTION(c.name) {
+            Print print;
+            Model model;
+            place_blocks_by_object(c.heights, c.settings, print, model);
+            const StringObjectException error = print.validate();
+            INFO(error.string);
+            CHECK(error.string.empty() == !c.refused);
+            CHECK(error.opt_key == (c.refused ? "skirt_type" : ""));
+            if (print.skirt_per_object())
+                continue;
+            // The harm itself: how tall the skirt around the plate stands when the head comes down to the bed again.
+            print.process();
+            const std::string gcode = Slic3r::Test::gcode(print);
+            double            skirt_top = 0., z = 0., highest_while_starting = 0.;
+            GCodeReader       reader;
+            reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+                const double new_z = line.new_Z(self);
+                if (new_z < z && new_z < 0.5)
+                    highest_while_starting = std::max(highest_while_starting, skirt_top);
+                z = new_z;
+                if (line.extruding(self) && line.comment().find("skirt") != std::string_view::npos)
+                    skirt_top = std::max(skirt_top, z);
+            });
+            CHECK((highest_while_starting >= 2.5) == c.refused);
+        }
+}
+
+// Edge: the message above sends people to per-object skirts, so the clearance check has to count all of such a shield: every loop
+// of it, outside the brim. It counted one line and no brim.
+TEST_CASE("By object keeps the head clear of per-object draft shields", "[SkirtBrim][ByObjectShield]")
+{
+    const int  loops  = GENERATE(1, 4);
+    const bool brim   = GENERATE(false, true);
+    const bool single = GENERATE(false, true);
+    DYNAMIC_SECTION(loops << " loops" << (brim ? ", brim" : "") << (single ? ", one above the first layer" : "")) {
+        const double clearance = 40.;
+        // The closest the check accepts.
+        double gap = 0.;
+        auto place = [&](Print &print, Model &model) {
+            place_two_cubes(gap, false, {
+                { "skirt_loops",               loops },
+                { "skirt_distance",            3 },
+                { "skirt_type",                "perobject" },
+                { "draft_shield",              "enabled" },
+                { "single_loop_draft_shield",  single ? 1 : 0 },
+                { "print_sequence",            "by object" },
+                { "layer_height",              0.2 },
+                { "brim_type",                 brim ? "outer_only" : "no_brim" },
+                { "brim_width",                6 },
+                { "extruder_clearance_radius", clearance },
+                { "layer_change_gcode",        "G92 E0" },
+            }, print, model, false);
+        };
+        for (gap = clearance; gap < 120.; gap += 0.5) {
+            Print print;
+            Model model;
+            place(print, model);
+            if (print.validate().string.empty())
+                break;
+        }
+        REQUIRE(gap < 120.);
+        INFO("accepted " << gap << " mm apart");
+        Print print;
+        Model model;
+        place(print, model);
+        print.process();
+        REQUIRE(print.skirt_brim_groups().size() == 2);
+        // The loops above the first layer: the innermost one alone, or all of them.
+        double right_edge = -DBL_MAX, left_edge = DBL_MAX;
+        for (const Print::SkirtBrimGroup &group : print.skirt_brim_groups()) {
+            REQUIRE(group.skirt.entities.size() == size_t(loops));
+            BoundingBox box;
+            for (size_t i = single ? group.skirt.entities.size() - 1 : 0; i < group.skirt.entities.size(); ++i)
+                box.merge(group.skirt.entities[i]->as_polyline().bounding_box());
+            REQUIRE(box.defined);
+            if (group.instances.front().object_id == print.get_object(0)->id())
+                right_edge = unscale<double>(box.max.x());
+            else
+                left_edge = unscale<double>(box.min.x());
+        }
+        CHECK(left_edge - right_edge > clearance - 0.5);
     }
 }
 

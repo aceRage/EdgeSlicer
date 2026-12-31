@@ -384,7 +384,7 @@ void HomeVendors::ask_secret(const std::string& id, const std::string& key)
     if (slot == slots.end())
         return;
     const wxString title   = wxString::FromUTF8(c->spec.name);
-    const wxString message = wxString::Format(_L("%s for %s. Leave it empty to forget it."), wxString::FromUTF8(slot->second), title) + "\n" +
+    const wxString message = wxString::Format(_L("%s for %s. Leave it empty to forget it."), _(wxString::FromUTF8(slot->second)), title) + "\n" +
                              (secure_store() ? _L("It is kept in your system's credential store, not in EdgeSlicer's settings.")
                                              : _L("This system has no credential store, so it is kept only until EdgeSlicer closes."));
     wxString value;
@@ -423,7 +423,7 @@ void HomeVendors::send_state()
         ensure_cache(c);
         json slots = json::array();
         for (const auto& [key, label] : Vendors::secret_slots(c.spec))
-            slots.push_back({{"key", key}, {"label", label}, {"set", has_secret(c.spec.id, key)}});
+            slots.push_back({{"key", key}, {"label", _u8L(label)}, {"set", has_secret(c.spec.id, key)}});
         connectors.push_back({{"id", c.spec.id},
                               {"name", c.spec.name},
                               {"vendor", c.spec.vendor},
@@ -738,7 +738,7 @@ void HomeVendors::import_from_link(const std::string& preset)
     url.erase(url.find_last_not_of(" \t\r\n") + 1);
     std::string why;
     if (!Vendors::is_importable_link(url, &why)) {
-        notice(_u8L("That link can't be used:") + " " + why, true);
+        notice(_u8L("That link can't be used:") + " " + _u8L(why), true);
         return;
     }
     m_import_busy = true;
@@ -755,7 +755,7 @@ void HomeVendors::import_from_link(const std::string& preset)
                 return;
             m_import_busy = false;
             if (!ok)
-                notice(_u8L("The connector could not be fetched:") + " " + error, true);
+                notice(_u8L("The connector could not be fetched:") + " " + _u8L(error), true);
             else
                 confirm_import(text, host);
         });
@@ -778,7 +778,7 @@ void HomeVendors::confirm_import(const std::string& text, const std::string& ori
         return;
     }
     if (!r.ok) {
-        notice(_u8L("That is not a connector this version can use:") + " " + r.error, true);
+        notice(_u8L("That is not a connector this version can use:") + " " + _u8L(r.error), true);
         return;
     }
     wxString message = wxString::Format(_L("Import the connector \"%s\" for %s?"), wxString::FromUTF8(r.spec.name),
@@ -1052,7 +1052,7 @@ void HomeVendors::sync(const std::string& id, bool full, bool quiet)
             m_thumbs_asked.clear();
             send_state();
             if (!r.error.empty() && !quiet) // a sync the user did not start only logs (above)
-                notice(c->spec.name + ": " + r.error, !r.partial);
+                notice(c->spec.name + ": " + _u8L(r.error), !r.partial);
         });
     }).detach();
 }
@@ -1075,7 +1075,7 @@ void HomeVendors::test(const json& spec_json)
             if (alive.expired())
                 return;
             if (!t.ok)
-                notice(name + ": " + t.error, true);
+                notice(name + ": " + _u8L(t.error), true);
             else {
                 std::string text = name + ": " + _u8L("connected.") + " " + std::to_string(t.items) + " " + _u8L("models on the first page");
                 if (t.total >= 0)

@@ -12,6 +12,7 @@
 
 #include "libslic3r/ProjectTask.hpp" // FilamentInfo
 
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -42,6 +43,52 @@ bool is_external_spool(const FilamentInfo& f);
 // mapping without an external spool returns `current` (the dialog's AMS setting), so every job
 // that does not use an external spool sends exactly what it always did.
 bool use_ams(const std::vector<FilamentInfo>& result, bool current);
+
+// ---- A job sent without the AMS: the printer has none, or "Enable AMS" is off ----
+//
+// On a printer whose spool holders each feed their own nozzle such a job still needs a mapping: it
+// says which holder every filament comes from. BambuStudio (do_ams_mapping, get_ams_mapping_result)
+// maps it like any other job, against the holders only, and refuses to send one without a mapping.
+// These printers are the two-extruder ones (holder 254 = left, 255 = right) and those with a nozzle
+// rack on one toolhead (holders 255 down to 247, the H3C). Every other printer has one holder and
+// needs no mapping.
+
+// True when `obj` is such a printer and the job says enough to map it: on a two-extruder printer
+// the extruder of every filament (`filament_map`, as for auto_map). False = send as before.
+bool spool_holders_feed_nozzles(const MachineObject* obj, const std::vector<FilamentInfo>& filaments, const std::vector<int>& filament_map);
+
+// The mapping of such a job, one entry per filament in the order of `filaments`. On a two-extruder
+// printer a filament can only come from the holder of the extruder it was sliced for, so it gets
+// that one whatever the printer says is on it (holder_notices() tells when that looks wrong). With a
+// nozzle rack several holders are possible: the filaments are matched by material and colour, as
+// against AMS slots, and one that no holder fits keeps tray_id -1. Call it only when
+// spool_holders_feed_nozzles() is true.
+void map_to_spool_holders(MachineObject* obj, const std::vector<FilamentInfo>& filaments, const std::vector<int>& filament_map,
+                          const std::vector<int>& physical_extruder_map, std::vector<FilamentInfo>& result);
+
+// use_ams of such a job, BambuStudio's rule: false without an AMS and for the holders 254 / 255, true
+// for a nozzle rack's other holders while an AMS is attached.
+bool spool_holders_use_ams(bool has_ams, const std::vector<FilamentInfo>& result);
+
+// The material the printer says is on each spool holder (holder id -> "PLA"); a holder without an
+// identified spool is left out.
+std::map<int, std::string> spool_holder_types(const MachineObject* obj);
+
+// What the person should know before such a job is sent (BambuStudio on_ok_btn). None of it stops the job.
+struct HolderNotice
+{
+    enum Kind {
+        SharedHolder,  // filaments of different colour or material on one holder: nothing changes the spool
+        OtherMaterial, // the holder is set to another material than the filaments were sliced as
+    };
+    Kind             kind { SharedHolder };
+    int              holder { -1 };  // the holder's id (254, 255, ...)
+    std::vector<int> filaments;      // 0-based filament ids
+    std::string      held_type;      // OtherMaterial: on the holder
+    std::string      sliced_type;    // OtherMaterial: in the slice
+};
+std::vector<HolderNotice> holder_notices(const std::vector<FilamentInfo>& result, const std::vector<FilamentInfo>& filaments,
+                                         const std::map<int, std::string>& holder_types);
 
 // SelectMachineDialog::filaments_mapped_to_wrong_extruder: the 0-based filament ids whose mapped
 // tray sits in an AMS, or an external spool holder, that feeds another extruder than the sliced

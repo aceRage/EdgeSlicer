@@ -11,6 +11,7 @@
 // grouping, paging and labels come from AmsDualLayout.hpp, which the unit tests cover.
 
 #include "../wxExtensions.hpp"
+#include "../AgentRegions.hpp"
 #include "../AmsDualLayout.hpp"
 #include "AMSItem.hpp"
 #include "Button.hpp"
@@ -60,7 +61,7 @@ struct DualModel
     std::vector<DualExtruderView> extruders;
 };
 
-class AMSDualView : public wxWindow
+class AMSDualView : public wxWindow, public HasAgentRegions
 {
 public:
     AMSDualView(wxWindow *parent, wxWindowID id = wxID_ANY);
@@ -92,6 +93,9 @@ public:
     void PaintTo(wxDC &dc) { render(dc); }
     void msw_rescale();
     bool Enable(bool enable = true) override;
+    // What a click does something on, as last painted, for the automation: "ams_unit", "ams_humidity", "ams_slot"
+    // (checked when selected), its pencil "ams_slot_edit" and its label "ams_slot_reread" (reads the tag again).
+    std::vector<AgentRegion> agent_regions() const override;
 
 private:
     enum class HitKind { UnitIcon, Tile, Pencil, Label, Humidity };

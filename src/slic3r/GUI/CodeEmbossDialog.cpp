@@ -519,7 +519,7 @@ void CodeEmbossDialog::refresh_preview()
         m_info->SetLabel(info);
         wxString warnings;
         for (const std::string &w : result.warnings)
-            warnings += (warnings.empty() ? "" : "\n") + from_u8(w);
+            warnings += (warnings.empty() ? "" : "\n") + _(w);
         if (p.module_size < 0.8)
             warnings += (warnings.empty() ? "" : "\n") + _L("Modules smaller than 0.8 mm may not print sharply enough to be scanned.");
         m_warning->SetLabel(warnings);
@@ -528,7 +528,7 @@ void CodeEmbossDialog::refresh_preview()
         blank.SetRGB(wxRect(0, 0, px, px), 200, 200, 200);
         m_preview->SetBitmap(wxBitmap(blank));
         m_info->SetLabel(wxEmptyString);
-        m_warning->SetLabel(from_u8(result.error));
+        m_warning->SetLabel(_(result.error));
     }
     m_info->Wrap(px);
     m_warning->Wrap(px);

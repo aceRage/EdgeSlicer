@@ -20,6 +20,7 @@ namespace Slic3r {
 
 class ConfigBase;
 class DynamicPrintConfig;
+namespace MultiNozzleUtils { class LayeredNozzleGroupResult; }
 
 // The non-empty entries of nozzle_process_presets, or an empty list when it names none.
 std::vector<std::string> nozzle_process_preset_names(const ConfigBase &config);
@@ -47,12 +48,17 @@ std::vector<int> filament_nozzle_assignment_stored(std::vector<int> assignment);
 // filaments could not put filament 3 on T3, the 0 read back as filament_map's T2).
 int filament_nozzle_assignment_value(size_t filament, int tool, size_t filament_count, size_t nozzle_count);
 
-// The printer's filament routing layout: extruder count, rack sizes, one nozzle fed by many filaments. The project's
+// The printer's filament routing layout: extruder count, one nozzle fed by many filaments. The project's
 // filament -> extruder state (filament_map, side and rack pins, tool assignment, the synced device state) belongs to one
 // layout; a printer of another layout (H3C one extruder + rack, H2C two extruders, U1 four toolheads) must not inherit it.
 std::string filament_routing_layout(const ConfigBase &printer_config);
 // Back to the defaults for `filament_count` filaments: what a fresh project has on any printer. Returns whether anything changed.
 bool reset_filament_routing(DynamicConfig &project_config, size_t filament_count);
+// A plate's or project's filament_map made before a filament was added or for another printer (an H2C map on a P3C):
+// grows it to `filament_count` with the new filaments on extruder 1 (BambuStudio PartPlate::on_filament_added; never
+// shrinks, a deleted filament's entry is erased where it is deleted) and turns a value outside 1..extruder_count into 1,
+// as Print::apply does for the slice. Returns whether the map changed.
+bool fit_filament_map(std::vector<int> &filament_map, size_t filament_count, size_t extruder_count);
 
 // Copy each extruder's chosen process into that extruder's slots of per_nozzle_process_options() in
 // `config` (a full print config). sources[e] is extruder e's process, nullptr for the plate's process.
@@ -75,19 +81,34 @@ bool reset_filament_routing(DynamicConfig &project_config, size_t filament_count
 //   Without it the result is exactly P8's.
 // Returns false (config untouched but for an empty nozzle_filament_process_slot, nozzle_filament_tool and per-filament width
 // and region arrays) when no extruder has a source or the printer takes no process per nozzle (supports_nozzle_processes).
+// - `rack_sources`, when given, are the processes of the rack's other sizes (nozzle_slot_tools): each filament's source is
+//   then worked out here. On a two-nozzle Bambu printer a rack size a filament is pinned to gets its slots whether or not
+//   the map has the filament there, and its values are kept (nozzle_tool_values), so the filament can move to it.
+struct NozzleToolSource
+{
+    std::string               tool;    // nozzle_tool_entry_id
+    const DynamicPrintConfig *process; // nullptr = the plate's
+};
 bool fill_nozzle_process_slots(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &sources,
-                               const std::vector<const DynamicPrintConfig *> *filament_sources = nullptr);
+                               const std::vector<const DynamicPrintConfig *> *filament_sources = nullptr,
+                               const std::vector<NozzleToolSource> *rack_sources = nullptr);
 
 // Chip-scope fix (owner hand test 2026-11-04, H2C mixed rack): the per-filament arrays fill_nozzle_process_slots() writes
 // (nozzle_*_line_width, nozzle_region_values, nozzle_filament_process_slot) are worked out for the filament map the config
 // had then, and record per filament the tool they were for (nozzle_filament_tool). The GUI and the CLI apply the plate's own
 // map (a manual grouping, the dual-nozzle confirm) only afterwards, so a filament the plate puts on another nozzle kept the
 // widths of the old one (a 0.82 mm wall on the left 0.4 nozzle, refused by Print::validate; the project could never slice).
-// This moves each such filament's entries to its tool now: those of another filament worked out for that tool, else the
-// plate's widths for its nozzle (nozzle_width_for, scaled to its size), the plate's region values and its extruder's slots.
+// This gives such a job the values the fill works out for the map it has now, from nozzle_tool_values (each extruder's and
+// each rack size's, kept by the fill). Other printers have none; there each moved filament takes the entries of
+// another filament worked out for its tool, else the plate's widths for its nozzle (nozzle_width_for, scaled to its size),
+// the plate's region values and its extruder's slots.
 // Returns whether an entry changed. Called by Print::apply() with the final config. Without sources the fill also empties the
 // per-filament arrays (a project file carries those of the fill it was saved with).
 bool realign_nozzle_filament_values(DynamicPrintConfig &config);
+// nozzle_filament_process_slot for the flow types (filament_volume_type) `config` has now: the fill took each filament's slot
+// for the type it had then, and the slice changes the type to that of the nozzle the grouping took. Each filament stays in the
+// slots of its own process. Returns whether an entry changed.
+bool follow_filament_flow_in_process_slots(ConfigBase &config);
 // Mixed color sublayer (owner hand test on #937): the per-filament per-nozzle arrays (line widths, first-layer and fallback
 // widths, region values, layer heights, process slots) have one entry per physical filament. A mixed (virtual) filament
 // prints through its components' nozzle (nozzle_filament_of), so append one entry per mixed filament, copied from that
@@ -405,6 +426,16 @@ std::map<std::string, std::string> nozzle_slot_process_names(const ConfigBase &c
 std::vector<std::string>           serialize_nozzle_slot_process_names(const std::map<std::string, std::string> &names);
 // A size tool's version of nozzle_process_missing_error().
 std::string nozzle_size_group_missing_error(const ConfigBase &config, size_t extruder, double diameter);
+
+// ---- Safety net: the grouping and the nozzle the walls were cut for ----
+//
+// The slice's grouping must print each filament with the nozzle its walls were cut for. An automatic map is decided before the
+// cut for that (Print::apply(), FilamentMapDecision.hpp), but the two can still differ: Nozzle Manual without rack pins, which
+// is regrouped after the cut, or an early decision that failed. Returns a message when the nozzle that prints has another size,
+// or a process that would have cut other lines; empty otherwise. `full_config` holds the per-filament values the slice was cut
+// with.
+std::string grouped_extruder_mismatch(const PrintConfig &config, const ConfigBase &full_config,
+                                      const MultiNozzleUtils::LayeredNozzleGroupResult &group);
 
 } // namespace Slic3r
 

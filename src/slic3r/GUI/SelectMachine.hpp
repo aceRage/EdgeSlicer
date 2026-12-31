@@ -94,7 +94,9 @@ enum PrintDialogStatus {
     // Two-extruder Bambu jobs: waiting for / refused by the printer's get_auto_nozzle_mapping answer
     // (BambuStudio PrintStatusRackNozzleMappingWaiting / PrintStatusRackNozzleMappingError).
     PrintStatusNozzleMappingWaiting,
-    PrintStatusNozzleMappingFailed
+    PrintStatusNozzleMappingFailed,
+    // The plate changed, or the printer it was sliced for, while the dialog was open.
+    PrintStatusSliceOutdated
 };
 
 class Material
@@ -197,6 +199,7 @@ class SelectMachineDialog : public DPIDialog
 private:
     int                                 m_current_filament_id{0};
     int                                 m_print_plate_idx{0};
+    SlicedPlate::Check                  m_outdated_slice; // kept until the dialog opens again: it shows the old slice
     int                                 m_print_plate_total{0};
     int                                 m_timeout_count{0};
     int                                 m_print_error_code{0};
@@ -223,6 +226,7 @@ private:
     wxString                            m_nm_note;      // note shown with the ready-to-send status
     bool                                m_nm_note_warn{ false };
     bool                                m_nm_note_active{ false }; // status being shown carries the note
+    bool                                m_confirmed_tray_dropped{ false }; // apply_confirmed_trays() left one out
     wxHyperlinkCtrl*                    m_link_change_arrangement{ nullptr };
     wxColour                            m_colour_def_color{wxColour(255, 255, 255)};
     wxColour                            m_colour_bold_color{wxColour(38, 46, 48)};
@@ -236,6 +240,8 @@ private:
     std::vector<MachineObject*>         m_list;
     std::vector<FilamentInfo>           m_filaments;
     std::vector<FilamentInfo>           m_ams_mapping_result;
+    bool                                m_maps_spool_holders{ false }; // m_ams_mapping_result names spool holders: the job goes
+                                                                       // without the AMS, on a printer that still needs a mapping
     std::shared_ptr<BBLStatusBarSend>   m_status_bar;
     std::unique_ptr<Worker>             m_worker;
 
@@ -253,6 +259,7 @@ protected:
     MaterialHash                        m_materialList;
     Plater *                            m_plater{nullptr};
     wxBoxSizer*                         m_sizer_options{ nullptr };
+    wxBoxSizer*                         m_sizer_options_nozzles{ nullptr }; // the option of two-nozzle printers
     wxBoxSizer*                         m_sizer_thumbnail{ nullptr };
     
     wxBoxSizer*                         m_sizer_main{ nullptr };
@@ -358,6 +365,8 @@ public:
     void update_user_printer();
     void reset_ams_material();
     void update_show_status();
+    // Keeps m_maps_spool_holders, and the mapping onto the spool holders it stands for, up to date.
+    void update_spool_holder_mapping(MachineObject* obj_, bool without_ams);
     void update_ams_check(MachineObject* obj);
     void on_rename_click(wxMouseEvent& event);
     void on_rename_enter();
@@ -403,9 +412,6 @@ public:
     void update_timelapse_enable_status();
     bool is_same_printer_model();
     bool is_blocking_printing(MachineObject* obj_);
-    // tag_nozzle_diameter / printer_nozzle_diameter: the preset's and the printer's diameter of the
-    // first used extruder that differs. A diameter the printer has not reported counts as a match.
-    bool is_same_nozzle_diameters(float& tag_nozzle_diameter, float& printer_nozzle_diameter) const;
     bool is_same_nozzle_type(const Extder& extruder, std::string& filament_type) const;
     bool has_tips(MachineObject* obj);
     bool is_timeout();

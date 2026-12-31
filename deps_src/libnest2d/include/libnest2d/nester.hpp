@@ -90,6 +90,12 @@ public:
     bool is_virt_object{ false };
     bool is_wipe_tower{ false };
     bool has_tried_with_excluded{ false };
+    // EdgeSlicer: the turns this item may be placed at, added to its own rotation, first choice
+    // first. Empty: the placer's configured rotations.
+    std::vector<Radians> allowed_rotations;
+    // Take the first of allowed_rotations that finds a place. Otherwise they are scored, and a later
+    // one has to be clearly better than the first.
+    bool prefer_first_rotation{ false };
 
     /// The type of the shape which was handed over as the template argument.
     using ShapeType = RawShape;

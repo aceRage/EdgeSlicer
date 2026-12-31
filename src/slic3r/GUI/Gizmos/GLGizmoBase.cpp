@@ -187,6 +187,15 @@ ColorRGBA            GLGizmoBase::GRABBER_UNIFORM_COL       = {0, 1.0, 1.0, 1.0f
 ColorRGBA            GLGizmoBase::GRABBER_UNIFORM_HOVER_COL = {0, 0.7, 0.7, 1.0f};
 
 
+const ColorRGBA& GLGizmoBase::axis_color(size_t axis) { return ui_colors().axes[axis]; }
+
+ColorRGBA GLGizmoBase::axis_hover_color(size_t axis)
+{
+    const ColorRGBA& color = axis_color(axis);
+    const float      gb    = axis == size_t(X) ? 1.4f : 1.2f;
+    return { color.r() * 1.2f, color.g() * gb, color.b() * gb, 1.0f };
+}
+
 void GLGizmoBase::update_render_colors()
 {
     GLGizmoBase::AXES_COLOR = { {
@@ -400,37 +409,37 @@ void GLGizmoBase::render_cross_mark(const Vec3f &target, bool is_single)
         render_line(
             {target(0) - half_length, target(1), target(2)}, 
             {target(0) + half_length, target(1), target(2)},
-            ColorRGBA::X()); // ORCA match axis colors
+            ui_colors().axes[X]); // ORCA match axis colors
     }
     else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0) + half_length, target(1), target(2)},
-            ColorRGBA::X()); // ORCA match axis colors
+            ui_colors().axes[X]); // ORCA match axis colors
     }
     // draw line for y axis
     if (!is_single) {
         render_line(
             {target(0), target(1) - half_length, target(2)}, 
             {target(0), target(1) + half_length, target(2)},
-            ColorRGBA::Y()); // ORCA match axis colors
+            ui_colors().axes[Y]); // ORCA match axis colors
     } else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0), target(1) + half_length, target(2)},
-            ColorRGBA::Y()); // ORCA match axis colors
+            ui_colors().axes[Y]); // ORCA match axis colors
     }
     // draw line for z axis
     if (!is_single) {
         render_line(
             {target(0), target(1), target(2) - half_length}, 
             {target(0), target(1), target(2) + half_length},
-            ColorRGBA::Z()); // ORCA match axis colors
+            ui_colors().axes[Z]); // ORCA match axis colors
     } else {
         render_line(
             {target(0), target(1), target(2)}, 
             {target(0), target(1), target(2) + half_length},
-            ColorRGBA::Z()); // ORCA match axis colors
+            ui_colors().axes[Z]); // ORCA match axis colors
     }
 }
 
@@ -552,11 +561,11 @@ void GLGizmoBase::GizmoImguiSetNextWIndowPos(float &x, float y, int flag, float 
 void GLGizmoBase::GizmoImguiSetNextWIndowPos(float &x, float y, float w, float h, int flag, float pivot_x, float pivot_y)
 {
     if (abs(w) > 0.01f) {
-        if (x + w > m_parent.get_canvas_size().get_width()) {
-            if (w > m_parent.get_canvas_size().get_width()) {
+        if (x + w > m_parent.get_free_right()) {
+            if (w > m_parent.get_free_right()) {
                 x = 0;
             } else {
-                x = m_parent.get_canvas_size().get_width() - w;
+                x = m_parent.get_free_right() - w;
             }
         }
     }
@@ -644,16 +653,15 @@ void GLGizmoBase::dock_setup_next_window(float &x, float &y, float bottom_limit,
         // when m_dock_size_to_content is set) and anchor the window's right edge
         // to the canvas right edge at the top of the dock zone. Collapsed, the
         // window is just the title row and auto-resize shrinks to it by itself.
-        const Size  cnv_size   = m_parent.get_canvas_size();
         const float collapse_h = m_parent.is_collapse_toolbar_on_left() ? 0.f
                                                                         : m_parent.get_collapse_toolbar_height();
         const float top = std::max(y, collapse_h + m_imgui->scaled(0.3f));
-        m_imgui->set_next_window_pos((float) cnv_size.get_width(), top, ImGuiCond_Always, 1.0f, 0.0f);
+        m_imgui->set_next_window_pos(m_parent.get_free_right(), top, ImGuiCond_Always, 1.0f, 0.0f);
         return;
     }
 
     const Size  cnv_size = m_parent.get_canvas_size();
-    const float cnv_w    = (float) cnv_size.get_width();
+    const float cnv_w    = m_parent.get_free_right();
     const float cnv_h    = (float) cnv_size.get_height();
 
     // A panel that has no width of its own (it was AlwaysAutoResize) is sized

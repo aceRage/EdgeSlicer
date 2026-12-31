@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,9 +102,13 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
             } else if (shared->generation && shared->generation() != generation) {
                 error   = "The UI was recreated (language change) before the call ran; it was not run, so it is safe to retry";
                 not_run = true;
-            } else if (guard == GuardClass::Mutate && g.modal) {
-                error   = "A modal dialog is open; answer it first (widget_list, dialog_answer)";
-                details = {{"dialogs", shared->open_dialogs ? shared->open_dialogs() : g.dialogs}};
+            } else if (g.modal && (guard == GuardClass::Mutate || (g.starting && !runs_while_starting(tool, true)))) {
+                const nlohmann::json dialogs = shared->open_dialogs ? shared->open_dialogs() : g.dialogs;
+                error   = open_dialog_message(dialogs);
+                details = open_dialog_details(dialogs);
+            } else if (g.starting && !runs_while_starting(tool, g.modal)) {
+                error   = "EdgeSlicer is still opening the file it was started with: app_wait {for:\"ready\"} first";
+                details = {{"code", "starting"}};
             } else if (guard == GuardClass::Mutate && !shared->running_tools.empty())
                 error = "Busy: " + shared->running_tools.front() + " is still running; only inspection and dialog tools can run now";
         }
@@ -198,9 +203,10 @@ void UiInvoker::require_mutate() const
     // are running in.
     if (m_shared->guards_on_ui) {
         const GuardState g = m_shared->guards_on_ui();
-        if (g.modal)
-            throw ToolFailure("A modal dialog is open; answer it first (widget_list, dialog_answer)",
-                              {{"dialogs", m_shared->open_dialogs ? m_shared->open_dialogs() : g.dialogs}});
+        if (g.modal) {
+            const nlohmann::json dialogs = m_shared->open_dialogs ? m_shared->open_dialogs() : g.dialogs;
+            throw ToolFailure(open_dialog_message(dialogs), open_dialog_details(dialogs));
+        }
     }
     if (m_shared->running_tools.size() > 1)
         throw ToolFailure("Busy: " + m_shared->running_tools.front() +
@@ -226,6 +232,31 @@ void UiInvoker::shutdown()
 bool UiInvoker::is_shutdown() const { return m_shared->stopped; }
 
 nlohmann::json UiInvoker::open_dialogs() const { return m_shared->open_dialogs ? m_shared->open_dialogs() : nlohmann::json::array(); }
+
+bool runs_while_starting(const std::string& command, bool modal)
+{
+    static const std::set<std::string> always{"app_state", "app_wait", "app_log", "window_list", "widget_list", "window_screenshot", "menu_list"};
+    static const std::set<std::string> in_dialog{"dialog_answer", "widget_click", "widget_set", "widget_key", "menu_choose"};
+    return always.count(command) != 0 || (modal && in_dialog.count(command) != 0);
+}
+
+std::string open_dialog_message(const nlohmann::json& dialogs)
+{
+    if (dialogs.is_array() && !dialogs.empty() && dialogs.back().is_object()) {
+        if (dialogs.back().value("menu", false))
+            return "A menu is open; pick an entry or dismiss it first (menu_list, menu_choose)";
+        if (dialogs.back().contains("picker"))
+            return "A file or folder picker is waiting; answer it first (dialog_answer {path}, or {button:\"cancel\"})";
+    }
+    return "A modal dialog is open; answer it first (widget_list, dialog_answer)";
+}
+
+nlohmann::json open_dialog_details(const nlohmann::json& dialogs)
+{
+    const bool        any  = dialogs.is_array() && !dialogs.empty() && dialogs.back().is_object();
+    const std::string code = any && dialogs.back().value("menu", false) ? "menu_open" : any && dialogs.back().contains("picker") ? "picker_open" : "dialog_open";
+    return {{"code", code}, {"dialogs", dialogs}};
+}
 
 bool topmost_dialog_is_native(const nlohmann::json& dialogs)
 {
