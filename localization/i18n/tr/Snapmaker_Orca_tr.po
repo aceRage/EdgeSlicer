@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -20669,6 +20669,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Hiçbir makara tutucu, filament %s malzemesine ayarlı değil. Yukarıdaki "
+"filamente tıklayın ve makarasının takılı olduğu tutucuyu seçin."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20781,6 +20789,20 @@ msgid ""
 msgstr ""
 "G Kodu oluşturulurken seçilen yazıcı türü mevcut seçili yazıcıyla tutarlı "
 "değil. Dilimleme için aynı yazıcı tipini kullanmanız tavsiye edilir."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamentlerin (%s) hepsi %s makara tutucusundan yazdırılır. Yazıcı makarayı "
+"değiştirmek için kendiliğinden durmaz."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Yazıcıda %s var (makara tutucu %s), ancak filament %s, %s olarak dilimlendi."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -62080,26 +62102,12 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "Filament Yönetimi"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu görünümü tarafından gizlenen ayarlar"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya "
-#~ "sağ tıklayın. Değiştirdiğiniz ayarlar görünür kalır."
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr ""
-#~ "Buradaki tüm sayfaları gizlediniz, bu yüzden hepsi gösteriliyor. "
-#~ "Değiştirmek için bir sayfanın sekmesine sağ tıklayın."
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Bambu görünümü tarafından gizlenen ayarlar"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

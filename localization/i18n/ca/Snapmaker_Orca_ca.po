@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -21025,6 +21025,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Cap portabobines està configurat amb el material del filament %s. Feu clic "
+"al filament de dalt i trieu el portabobines on hi ha la seva bobina."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -21142,6 +21150,21 @@ msgstr ""
 "El tipus d'impressora seleccionat en generar el Codi-G no és coherent amb la "
 "impressora seleccionada actualment. Es recomana utilitzar el mateix tipus "
 "d'impressora per laminar."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Els filaments %s s’imprimeixen tots des del portabobines %s. La impressora "
+"no s’atura per si sola per canviar la bobina."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"La impressora té %s al portabobines %s, però el filament %s s’ha laminat com "
+"a %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -63479,29 +63502,14 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "Gestió de filaments"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Configuració amagada per la vista Bambu"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest "
 #~ "projecte."
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "La vostra selecció: feu clic amb el botó dret en un ajust, un títol de "
-#~ "secció o una pàgina per amagar-los. Els ajustos que heu canviat es "
-#~ "continuen veient."
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr ""
-#~ "Heu amagat totes les pàgines, per això es mostren totes. Feu clic amb el "
-#~ "botó dret a la pestanya d'una pàgina per canviar-ho."
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Configuració amagada per la vista Bambu"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

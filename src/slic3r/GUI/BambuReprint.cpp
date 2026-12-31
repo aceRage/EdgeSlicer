@@ -603,6 +603,27 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
         in.blocked_ams_ids = pr.blocked_ams_ids;
         if (problems.empty())
             BambuSendMapping::compose(ev.result, filaments, in, ev.ams_mapping, ev.ams_mapping2, ev.ams_mapping_info);
+    } else if (!ev.use_ams && pr.maps_spool_holders) {
+        // No AMS in the job, and every nozzle has its own spool holder: the job names the holder of
+        // each filament. Slot choices are for the AMS and do not apply.
+        ev.spool_holders = true;
+        ev.result        = automatic;
+        for (const Filament& f : job.filaments) {
+            const auto it = std::find_if(ev.result.begin(), ev.result.end(), [&f](const FilamentInfo& r) { return r.id == f.id; });
+            if (it == ev.result.end() || it->tray_id < 0)
+                problems.push_back({ f.id, "unmapped",
+                                     filament_label(f) + " has no spool holder: none that feeds a nozzle is set to " + f.type +
+                                         ". Set the spool on the printer or on the Device page, or pick the holder in the send dialog on the PC" });
+        }
+        if (problems.empty()) {
+            ev.holders_use_ams = BambuSendMapping::spool_holders_use_ams(pr.has_ams, ev.result);
+            BambuSendMapping::ComposeInput in;
+            in.project_filament_count = job.project_filament_count;
+            in.filament_ids           = job.filament_ids;
+            if (job.dual()) in.nozzle_filament_map = job.filament_map;
+            in.blocked_ams_ids = pr.blocked_ams_ids;
+            BambuSendMapping::compose(ev.result, filaments, in, ev.ams_mapping, ev.ams_mapping2, ev.ams_mapping_info);
+        }
     } else if (!ev.use_ams && !filaments.empty()) {
         // SelectMachineDialog::on_ok_btn with use_ams off: only the first filament, no trays.
         json a = json::array(), it;
@@ -621,7 +642,7 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
         bool right_used       = false;
         for (const Filament& f : job.filaments) right_used = right_used || f.extruder == 1;
         qc.right_nozzle_used  = right_used;
-        qc.has_ams_mapping    = ev.use_ams && !ev.result.empty();
+        qc.has_ams_mapping    = !ev.result.empty();
         if (problems.empty() && BambuNozzleMapping::query_applies(qc)) {
             BambuNozzleMapping::RequestInput rin;
             rin.calibration              = ev.flow_cali ? 1 : 0;
@@ -711,7 +732,22 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
     json warnings = json::array();
     if (nozzles.level != SendNozzleCheck::Level::Ok) warnings.push_back(nozzle_note + ".");
     if (job.timelapse_warning) warnings.push_back("This slice cannot record a timelapse (spiral vase or by-object printing).");
-    if (!ev.use_ams && job.filaments.size() > 1)
+    if (ev.spool_holders) {
+        std::map<int, std::string> holder_types, holder_names;
+        for (const Tray& t : pr.trays) {
+            holder_names[t.tray_id] = t.name;
+            if (t.ready) holder_types[t.tray_id] = t.type;
+        }
+        for (const BambuSendMapping::HolderNotice& n : BambuSendMapping::holder_notices(ev.result, filaments, holder_types)) {
+            std::string ids;
+            for (int id : n.filaments) ids += (ids.empty() ? "" : ", ") + std::to_string(id + 1);
+            const std::string holder = "spool holder " + (holder_names.count(n.holder) ? holder_names[n.holder] : BambuExtruderMap::tray_display_name(n.holder, 0));
+            if (n.kind == BambuSendMapping::HolderNotice::SharedHolder)
+                warnings.push_back("Filaments " + ids + " all print from " + holder + ". The printer does not stop by itself to change the spool.");
+            else
+                warnings.push_back("The printer has " + n.held_type + " on " + holder + ", but filament " + ids + " was sliced as " + n.sliced_type + ".");
+        }
+    } else if (!ev.use_ams && job.filaments.size() > 1)
         warnings.push_back("With the AMS off the printer feeds every filament from the external spool.");
     p["warnings"]       = warnings;
     p["nozzle_mapping"] = { { "applies", !ev.nozzle_mapping_request.empty() } };
@@ -757,6 +793,7 @@ Printer snapshot(MachineObject* obj, const Job& job)
         pr.nozzle_hrc.push_back(hrc);
     }
     pr.trays   = trays_of(obj, job.physical_extruder_map);
+    pr.maps_spool_holders = BambuSendMapping::spool_holders_feed_nozzles(obj, job.filament_infos(), job.filament_map);
     pr.blocked_ams_ids = obj->mapping_blocked_ams_ids();
     pr.nozzles = DualNozzle::printer_state(obj).nozzles;
     return pr;
@@ -777,6 +814,23 @@ Env app_env()
     return env;
 }
 
+std::vector<FilamentInfo> automatic_mapping(MachineObject* obj, const Job& job, const Request& req)
+{
+    std::vector<FilamentInfo> automatic;
+    if (!obj || !job.error.empty()) return automatic;
+    if (!(obj->has_ams() && flag(req.use_ams, true))) {
+        BambuSendMapping::map_to_spool_holders(obj, job.filament_infos(), job.filament_map, job.physical_extruder_map, automatic);
+    } else if (obj->is_support_ams_mapping()) {
+        // The send dialog's automatic mapping, on the live printer (MachineObject::ams_filament_mapping
+        // per side, BambuSendMapping::auto_map); SelectMachineDialog::do_ams_mapping resets an unusable
+        // result rather than half using it.
+        const int rc = BambuSendMapping::auto_map(obj, job.filament_infos(), job.filament_map, job.physical_extruder_map, automatic);
+        if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(automatic))
+            for (FilamentInfo& r : automatic) { r.tray_id = -1; r.distance = 99999; }
+    }
+    return automatic;
+}
+
 Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req)
 {
     if (!obj) {
@@ -785,16 +839,7 @@ Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req)
         ev.error  = "no such printer";
         return ev;
     }
-    // The send dialog's automatic mapping, on the live printer (MachineObject::ams_filament_mapping
-    // per side, BambuSendMapping::auto_map); SelectMachineDialog::do_ams_mapping resets an unusable
-    // result rather than half using it.
-    std::vector<FilamentInfo> automatic;
-    if (job.error.empty() && obj->has_ams() && obj->is_support_ams_mapping()) {
-        const int rc = BambuSendMapping::auto_map(obj, job.filament_infos(), job.filament_map, job.physical_extruder_map, automatic);
-        if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(automatic))
-            for (FilamentInfo& r : automatic) { r.tray_id = -1; r.distance = 99999; }
-    }
-    return evaluate(snapshot(obj, job), job, req, app_env(), automatic);
+    return evaluate(snapshot(obj, job), job, req, app_env(), automatic_mapping(obj, job, req));
 }
 
 } // namespace BambuReprint

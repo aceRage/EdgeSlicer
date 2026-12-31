@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -20332,6 +20332,14 @@ msgstr "フィラメントとAMSのスロットのマッピング関係を指定
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"フィラメント %s の材料に設定されたスプールホルダーがありません。上のフィラメ"
+"ントをクリックして、そのスプールがあるホルダーを選んでください。"
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr "フィラメント %sがAMSスロット%sのフィラメントと一致していません。"
@@ -20438,6 +20446,21 @@ msgid ""
 msgstr ""
 "G-code生成時に選択されたプリンタータイプが現在選択されているプリンターと一致"
 "しません。スライスには同じプリンタータイプの使用を推奨します。"
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"フィラメント %s はすべてスプールホルダー %s から印刷されます。プリンターはス"
+"プール交換のために自動では停止しません。"
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"プリンターには %s がスプールホルダー %s にありますが、フィラメント %s は %s "
+"としてスライスされています。"
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -60794,28 +60817,14 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "フィラメント管理"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambuビューで非表示の設定"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありま"
 #~ "せん。"
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表"
-#~ "示にできます。変更した設定は表示されたままになります。"
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr ""
-#~ "すべてのページが非表示にされているため、すべて表示しています。変更するに"
-#~ "は、ページのタブを右クリックしてください。"
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Bambuビューで非表示の設定"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

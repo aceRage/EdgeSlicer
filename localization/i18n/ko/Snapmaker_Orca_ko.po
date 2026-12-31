@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -20168,6 +20168,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"필라멘트 %s의 재료로 설정된 스풀 홀더가 없습니다. 위의 필라멘트를 클릭하고 해"
+"당 스풀이 있는 홀더를 선택하세요."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20275,6 +20283,21 @@ msgid ""
 msgstr ""
 "Gcode를 생성할 때 선택한 프린터 유형이 현재 선택한 프린터와 일치하지 않습니"
 "다. 슬라이싱에 동일한 프린터 유형을 사용하는 것이 좋습니다."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"필라멘트 %s은(는) 모두 스풀 홀더 %s에서 출력됩니다. 프린터는 스풀 교체를 위"
+"해 스스로 멈추지 않습니다."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"프린터에는 %s이(가) 스풀 홀더 %s에 있지만, 필라멘트 %s은(는) %s(으)로 슬라이"
+"스되었습니다."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -60158,27 +60181,13 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "필라멘트 관리"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu 보기에서 숨긴 설정"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "%s 압출기에는 이 프로젝트의 직경에 맞는 사용 가능한 노즐이 없습니다."
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으"
-#~ "로 클릭하여 숨기세요. 변경한 설정은 계속 표시됩니다."
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr ""
-#~ "모든 페이지를 숨겼기 때문에 전부 표시됩니다. 변경하려면 페이지 탭을 마우"
-#~ "스 오른쪽 버튼으로 클릭하세요."
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Bambu 보기에서 숨긴 설정"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

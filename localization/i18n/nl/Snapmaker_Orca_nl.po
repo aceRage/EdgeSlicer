@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -21067,6 +21067,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Geen spoelhouder is ingesteld op het materiaal van filament %s. Klik "
+"hierboven op het filament en kies de houder waar de spoel op zit."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -21184,6 +21192,20 @@ msgstr ""
 "Het printertype dat bij het genereren van de G-code is geselecteerd, komt "
 "niet overeen met de momenteel geselecteerde printer. Het wordt aanbevolen "
 "hetzelfde printertype te gebruiken voor het slicen."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamenten %s printen allemaal vanaf spoelhouder %s. De printer stopt niet "
+"vanzelf om de spoel te wisselen."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"De printer heeft %s op spoelhouder %s, maar filament %s is geslicet als %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -63407,30 +63429,14 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "Filamentbeheer"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Instellingen die door de Bambu-weergave zijn verborgen"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit "
 #~ "project."
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "Uw eigen keuze: klik met de rechtermuisknop op een instelling, een "
-#~ "sectietitel of een pagina om die te verbergen. Instellingen die u hebt "
-#~ "gewijzigd, blijven zichtbaar."
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr ""
-#~ "U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond. "
-#~ "Klik met de rechtermuisknop op het tabblad van een pagina om dat te "
-#~ "wijzigen."
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Instellingen die door de Bambu-weergave zijn verborgen"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

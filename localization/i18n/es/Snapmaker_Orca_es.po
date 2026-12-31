@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -21073,6 +21073,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Ningún portabobinas está configurado con el material del filamento %s. Haga "
+"clic en el filamento de arriba y elija el portabobinas donde está su bobina."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -21191,6 +21199,21 @@ msgstr ""
 "El tipo de impresora seleccionado cuando se genera el G-Code no tiene "
 "consistencia con la impresora seleccionada actualmente. Es recomendable que "
 "use el mismo tipo de impresora para laminar."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Los filamentos %s se imprimen todos desde el portabobinas %s. La impresora "
+"no se detiene por sí sola para cambiar la bobina."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"La impresora tiene %s en el portabobinas %s, pero el filamento %s se laminó "
+"como %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -63647,29 +63670,14 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "Gestión de filamentos"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Ajustes ocultos por la vista Bambu"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "El extrusor %s no tiene ninguna boquilla utilizable del diámetro de este "
 #~ "proyecto."
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "Su propia selección: haga clic con el botón derecho en un ajuste, un "
-#~ "título de sección o una página para ocultarlos. Los ajustes que haya "
-#~ "cambiado siguen visibles."
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr ""
-#~ "Ha ocultado todas las páginas, por eso se muestran todas. Haga clic con "
-#~ "el botón derecho en la pestaña de una página para cambiarlo."
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Ajustes ocultos por la vista Bambu"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

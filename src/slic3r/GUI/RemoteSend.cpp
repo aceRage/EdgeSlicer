@@ -207,15 +207,20 @@ static std::vector<int> preset_physical_extruder_map()
 // SelectMachineDialog::do_ams_mapping + get_ams_mapping_result, through the code they share
 // (BambuSendMapping): the three JSON strings PrintJob forwards (v0 tray list, v1 ams/slot list,
 // per-filament info). A two-nozzle plate maps each side against its own AMS units (or, on a side
-// without one, its external spool). Empty when nothing maps. Returns the mapping.
+// without one, its external spool). Empty when nothing maps. Returns the mapping. `spool_holders`:
+// the job goes without the AMS, so only the printer's spool holders count.
 static std::vector<FilamentInfo> ams_mapping(MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::string& v0, std::string& v1,
-                                             std::string& info)
+                                             std::string& info, bool spool_holders = false)
 {
     const std::vector<int>    fil_map = plate_filament_map();
     std::vector<FilamentInfo> result;
-    const int                 rc = BambuSendMapping::auto_map(obj, filaments, fil_map, preset_physical_extruder_map(), result);
-    if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(result))
-        for (FilamentInfo& r : result) { r.tray_id = -1; r.distance = 99999; }
+    if (spool_holders) {
+        BambuSendMapping::map_to_spool_holders(obj, filaments, fil_map, preset_physical_extruder_map(), result);
+    } else {
+        const int rc = BambuSendMapping::auto_map(obj, filaments, fil_map, preset_physical_extruder_map(), result);
+        if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(result))
+            for (FilamentInfo& r : result) { r.tray_id = -1; r.distance = 99999; }
+    }
 
     PresetBundle*                  bundle = wxGetApp().preset_bundle;
     BambuSendMapping::ComposeInput in;
@@ -501,7 +506,14 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
                 ps.task_use_ams = BambuSendMapping::use_ams(mapped, ps.task_use_ams);
         } else if (!ps.task_use_ams) {
             const std::vector<FilamentInfo> fils = plate_filaments(plate);
-            if (!fils.empty()) {
+            if (BambuSendMapping::spool_holders_feed_nozzles(obj, fils, plate_filament_map())) {
+                // No AMS in the job, and every nozzle has its own spool holder: name the holder of each filament.
+                std::vector<FilamentInfo> mapped = ams_mapping(obj, fils, ps.ams_mapping, ps.ams_mapping2, ps.ams_mapping_info, true);
+                if (!obj->is_valid_mapping_result(mapped))
+                    return { 409, "a filament of this plate has no spool holder: none that feeds a nozzle is set to its material. Set the spool on the "
+                                  "printer or on the Device page, or pick the holder in the send dialog on the PC" };
+                ps.task_use_ams = BambuSendMapping::spool_holders_use_ams(obj->has_ams(), mapped);
+            } else if (!fils.empty()) {
                 json a = json::array(), it;
                 it["sourceColor"]  = fils[0].color.size() >= 9 ? fils[0].color.substr(1, 8) : fils[0].color;
                 it["filamentType"] = fils[0].type;
@@ -1276,6 +1288,8 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
         // A two-extruder job printing from an external spool: BambuStudio's use_ams rule.
         if (job->dual() && ps.task_use_ams)
             ps.task_use_ams = BambuSendMapping::use_ams(ev->result, true);
+        else if (ev->spool_holders)
+            ps.task_use_ams = ev->holders_use_ams;
         ps.nozzles_info              = ev->nozzles_info;
         ps.auto_offset_cali          = ev->auto_offset_cali;
         ps.ams_mapping               = ev->ams_mapping;

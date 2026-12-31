@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -19251,6 +19251,13 @@ msgstr "请在发送打印前点击上方各个耗材丝，指定其所对应的
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"没有料架设置为耗材丝 %s 的材料。请点击上方的耗材丝，选择其料卷所在的料架。"
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -19351,6 +19358,17 @@ msgid ""
 msgstr ""
 "生成G代码时选择的打印机类型与当前选择的打印机不一致。建议您使用相同的打印机类"
 "型进行切片。"
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr "耗材丝 %s 都从料架 %s 打印。打印机不会自动停下来更换料卷。"
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr "打印机的 %s 位于料架 %s，但耗材丝 %s 是按 %s 切片的。"
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -56743,24 +56761,12 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "耗材管理"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "被Bambu视图隐藏的设置"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "%s挤出机没有符合本项目直径的可用喷嘴。"
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "您自己的选择：右键单击设置、分区标题或页面即可将其隐藏。您改过的设置保持可"
-#~ "见。"
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr "您隐藏了所有页面，因此全部显示。右键单击页面标签可更改。"
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "被Bambu视图隐藏的设置"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

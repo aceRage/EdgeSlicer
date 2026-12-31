@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -19278,6 +19278,12 @@ msgstr "請在傳送列印前點擊上方各個線材，指定其所對應的 AM
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr "沒有料架設定為線材 %s 的材料。請點擊上方的線材，選擇其線盤所在的料架。"
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -19379,6 +19385,17 @@ msgid ""
 msgstr ""
 "產生 G-code 時選擇的列印設備類型與目前選擇的列印設備不一致。建議您使用相同的"
 "列印設備類型進行切片。"
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr "線材 %s 都從料架 %s 列印。印表機不會自動停下來更換線盤。"
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr "印表機的 %s 位於料架 %s，但線材 %s 是以 %s 切片的。"
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -56889,24 +56906,12 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "線材管理"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu 檢視隱藏的設定"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "您自己的選擇：在設定、區段標題或頁面上按右鍵即可將其隱藏。您變更過的設定保"
-#~ "持可見。"
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr "您隱藏了所有頁面，因此全部顯示。在頁面標籤上按右鍵即可變更。"
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Bambu 檢視隱藏的設定"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

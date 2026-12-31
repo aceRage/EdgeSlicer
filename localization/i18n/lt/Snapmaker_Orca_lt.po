@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -20829,6 +20829,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Nė vienas ritės laikiklis nenustatytas gijos %s medžiagai. Spustelėkite giją "
+"viršuje ir pasirinkite laikiklį, ant kurio yra jos ritė."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20944,6 +20952,21 @@ msgstr ""
 "G-kodo generavimo metu pasirinktas spausdintuvo tipas neatitinka šiuo metu "
 "pasirinkto spausdintuvo. Rekomenduojame sluoksniavimui naudoti tą patį "
 "spausdintuvo tipą."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Gijos %s visos spausdinamos iš ritės laikiklio %s. Spausdintuvas pats "
+"nesustoja ritei pakeisti."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Spausdintuve yra %s ant ritės laikiklio %s, bet gija %s buvo susluoksniuota "
+"kaip %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -62629,27 +62652,12 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "Gijų valdymas"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu rodinio paslėpti nustatymai"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "Jūsų pasirinkimas: dešiniuoju pelės klavišu spustelėkite nustatymą, "
-#~ "skyriaus antraštę arba puslapį, kad paslėptumėte. Jūsų pakeisti "
-#~ "nustatymai lieka matomi."
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr ""
-#~ "Paslėpėte visus puslapius, todėl rodomi visi. Norėdami pakeisti, "
-#~ "dešiniuoju pelės klavišu spustelėkite puslapio kortelę."
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Bambu rodinio paslėpti nustatymai"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

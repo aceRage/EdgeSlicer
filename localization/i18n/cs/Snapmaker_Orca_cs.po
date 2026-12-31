@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:42-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -20610,6 +20610,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Žádný držák cívky není nastaven na materiál filamentu %s. Klikněte na "
+"filament výše a vyberte držák, na kterém je jeho cívka."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20721,6 +20729,20 @@ msgid ""
 msgstr ""
 "Vybraný typ tiskárny při generování G-kódu není shodný s aktuálně vybranou "
 "tiskárnou. Doporučuje se použít stejný typ tiskárny pro slicování."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamenty %s se všechny tisknou z držáku cívky %s. Tiskárna se sama "
+"nezastaví kvůli výměně cívky."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Tiskárna má %s na držáku cívky %s, ale filament %s byl slicován jako %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -61640,28 +61662,13 @@ msgstr ""
 #~ msgid "Filament Management"
 #~ msgstr "Správa filamentů"
 
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Nastavení skrytá zobrazením Bambu"
+
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr ""
 #~ "Extruder %s nemá žádnou použitelnou trysku s průměrem tohoto projektu."
-
-#~ msgid ""
-#~ "Your own choice: right-click a setting, a section title or a page to hide "
-#~ "it. Settings you have changed stay visible."
-#~ msgstr ""
-#~ "Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce "
-#~ "nebo stránku je skryjete. Nastavení, která jste změnili, zůstávají "
-#~ "viditelná."
-
-#~ msgid ""
-#~ "You hid every page here, so all of them show. Right-click a page's tab to "
-#~ "change that."
-#~ msgstr ""
-#~ "Skryli jste tu všechny stránky, proto se zobrazují všechny. Změníte to "
-#~ "kliknutím pravým tlačítkem na kartu stránky."
-
-#~ msgid "Settings hidden by the Bambu view"
-#~ msgstr "Nastavení skrytá zobrazením Bambu"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "
