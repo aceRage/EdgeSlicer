@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6734,6 +6734,13 @@ msgstr "EdgeSlicer – A nyelvváltás sikertelen"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Az egyéni beállításnézet elrendezését nem sikerült menteni. Az EdgeSlicer "
+"bezárásáig megmarad."
 
 msgid "Change Region"
 msgstr "Régió váltása"
@@ -16054,6 +16061,24 @@ msgstr ""
 "rendszerbeállítástól, az objektum felülbírálja, vagy keresésből nyitottad "
 "meg."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Ezt a beállítást elrejtette. Azért látható, mert az értéke eltér a "
+"rendszerbeállítástól, vagy az objektum felülírja."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Ezt a beállítást elrejtette. Azért látható, mert az értéke még nincs mentve."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Ezt a beállítást elrejtette. Azért látható, mert megnyitotta."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Rejtett"
+
 msgid "Not in Bambu Studio"
 msgstr "Nincs a Bambu Studióban"
 
@@ -16127,6 +16152,10 @@ msgstr "Anyagbeállítások"
 msgid "Basic"
 msgstr "Alap"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Egyéni"
+
 msgid "The most used settings."
 msgstr "A leggyakrabban használt beállítások."
 
@@ -16140,8 +16169,16 @@ msgstr ""
 "A Bambu Studio által mutatott beállítások, az EdgeSlicer elrendezésében. A "
 "módosított beállítások láthatók maradnak."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "Saját választás: kattintson a jobb gombbal egy beállításra, szakaszcímre vagy oldalra az elrejtéséhez, vagy használja a fogaskereket. A módosított beállítások láthatók maradnak."
+
 msgid "Settings view"
 msgstr "Beállításnézet"
+
+msgid "Customize view"
+msgstr "Nézet testreszabása"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Aktuális tálca eltávolítása (ha nem az utolsó)"
@@ -22763,20 +22800,36 @@ msgstr ""
 "Kattints a gombra az aktuális módosítás elvetéséhez és a mentett értékre "
 "való visszaállításhoz."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "A Bambu nézet által elrejtett beállítások"
+msgid "Settings hidden by the settings view"
+msgstr "A beállításnézet által elrejtett beállítások"
 
 msgid "Show all"
 msgstr "Összes megjelenítése"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "A beállításnézet átváltása Haladóra: minden beállítás."
+msgid "You hid every page here, so all of them show."
+msgstr "Itt minden oldalt elrejtett, ezért mind látható."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d rejtett beállítás ezen az oldalon"
+msgstr[1] "%d rejtett beállítás ezen az oldalon"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Még %d EdgeSlicer-beállítás ezen az oldalon"
 msgstr[1] "Még %d EdgeSlicer-beállítás ezen az oldalon"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Megjelenítés a beállításnézet váltásáig. Kattintson egyre a jobb gombbal, "
+"hogy végleg újra látható legyen."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "A beállításnézet átváltása Haladóra: minden beállítás."
 
 msgid "Process Settings"
 msgstr "Folyamatbeállítások"
@@ -62075,6 +62128,80 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "A hivatkozás túl sokszor irányít át."
 
+msgid "Hide the extruder pages"
+msgstr "Az extruderoldalak elrejtése"
+
+msgid "Show the extruder pages"
+msgstr "Az extruderoldalak megjelenítése"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "A(z) „%s” oldal elrejtése"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "A(z) „%s” oldal megjelenítése"
+
+msgid "Hide this section"
+msgstr "A szakasz elrejtése"
+
+msgid "Show this section"
+msgstr "A szakasz megjelenítése"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "A(z) „%s” szakasz elrejtése"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "A(z) „%s” szakasz megjelenítése"
+
+msgid "Show this setting again"
+msgstr "A beállítás megjelenítése újra"
+
+msgid "Hide this setting"
+msgstr "A beállítás elrejtése"
+
+msgid "changed: stays visible"
+msgstr "módosítva: látható marad"
+
+msgid "on objects and parts"
+msgstr "objektumoknál és alkatrészeknél"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d rejtett"
+msgstr[1] "%d rejtett"
+
+msgid "Start from"
+msgstr "Kiindulás"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "A nézet, amelyre ez épül. Amit elrejt és hozzáad, megmarad, ha másikat választ."
+
+msgid "Filter settings"
+msgstr "Beállítások szűrése"
+
+msgid "Reset this page"
+msgstr "Oldal visszaállítása"
+
+msgid "Reset all"
+msgstr "Összes visszaállítása"
+
+msgid "One page has to stay visible."
+msgstr "Egy oldalnak láthatónak kell maradnia."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "Újra megjeleníti mindazt, amit a folyamat-, filament- és nyomtatóbeállításokban elrejtett?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "Az OK és az Alkalmaz a beállításokat is az egyéni nézetre váltja."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62456,6 +62583,23 @@ msgstr ""
 "Tudtad, hogy a vetemedésre hajlamos anyagok (például ABS) nyomtatásakor az "
 "asztal hőmérsékletének megfelelő növelése csökkentheti a vetemedés "
 "valószínűségét?"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Saját választás: kattintson a jobb gombbal egy beállításra, szakaszcímre "
+#~ "vagy oldalra az elrejtéséhez. A módosított beállítások láthatók maradnak."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Itt minden oldalt elrejtett, ezért mind látható. A módosításhoz "
+#~ "kattintson a jobb gombbal egy oldal fülére."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "A Bambu nézet által elrejtett beállítások"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

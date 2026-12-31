@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -6714,6 +6714,13 @@ msgstr "EdgeSlicer - Не вдалося перемкнути мову"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Не вдалося зберегти компонування власного вигляду налаштувань. Воно діє до "
+"закриття EdgeSlicer."
 
 msgid "Change Region"
 msgstr "Змінити регіон"
@@ -16044,6 +16051,25 @@ msgstr ""
 "Не показується в Bambu Studio. Показано, бо відрізняється від системного "
 "пресета, його перевизначає об'єкт або ви відкрили його з пошуку."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Ви приховали це налаштування. Воно показане, бо його значення відрізняється "
+"від системного профілю або його перевизначає об'єкт."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Ви приховали це налаштування. Воно показане, бо його значення ще не "
+"збережено."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Ви приховали це налаштування. Воно показане, бо ви його відкрили."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Приховано"
+
 msgid "Not in Bambu Studio"
 msgstr "Немає в Bambu Studio"
 
@@ -16116,6 +16142,10 @@ msgstr "Налаштування матеріалу"
 msgid "Basic"
 msgstr "Базовий"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Власний"
+
 msgid "The most used settings."
 msgstr "Найуживаніші налаштування."
 
@@ -16129,8 +16159,16 @@ msgstr ""
 "Налаштування, які показує Bambu Studio, у компонуванні EdgeSlicer. Змінені "
 "вами налаштування залишаються видимими."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "Ваш власний вибір: клацніть правою кнопкою налаштування, заголовок розділу або сторінку, щоб приховати їх, або скористайтеся шестернею. Змінені вами налаштування залишаються видимими."
+
 msgid "Settings view"
 msgstr "Вигляд налаштувань"
+
+msgid "Customize view"
+msgstr "Налаштувати вигляд"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Видалити поточну пластину (якщо вона не остання)"
@@ -22714,14 +22752,22 @@ msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 "Натисніть, щоб скасувати поточну зміну та повернутися до збереженоїзначення."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Налаштування, приховані режимом Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Налаштування, приховані виглядом налаштувань"
 
 msgid "Show all"
 msgstr "Показати все"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Перемкнути вигляд налаштувань на «Розширений»: усі налаштування."
+msgid "You hid every page here, so all of them show."
+msgstr "Ви приховали всі сторінки, тому показано всі."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d приховане налаштування на цій сторінці"
+msgstr[1] "%d приховані налаштування на цій сторінці"
+msgstr[2] "%d прихованих налаштувань на цій сторінці"
+msgstr[3] "%d прихованого налаштування на цій сторінці"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -22730,6 +22776,16 @@ msgstr[0] "Ще %d налаштування EdgeSlicer на цій сторін�
 msgstr[1] "Ще %d налаштування EdgeSlicer на цій сторінці"
 msgstr[2] "Ще %d налаштувань EdgeSlicer на цій сторінці"
 msgstr[3] "Ще %d налаштувань EdgeSlicer на цій сторінці"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Показати їх, доки ви не зміните вигляд налаштувань. Клацніть налаштування "
+"правою кнопкою, щоб повернути його назавжди."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Перемкнути вигляд налаштувань на «Розширений»: усі налаштування."
 
 msgid "Process Settings"
 msgstr "Налаштування процесу"
@@ -61803,6 +61859,82 @@ msgstr "Посилання на цей комп'ютер або локальну
 msgid "The link redirects too many times."
 msgstr "Посилання перенаправляє забагато разів."
 
+msgid "Hide the extruder pages"
+msgstr "Приховати сторінки екструдерів"
+
+msgid "Show the extruder pages"
+msgstr "Показати сторінки екструдерів"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Приховати сторінку «%s»"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Показати сторінку «%s»"
+
+msgid "Hide this section"
+msgstr "Приховати цей розділ"
+
+msgid "Show this section"
+msgstr "Показати цей розділ"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Приховати розділ «%s»"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Показати розділ «%s»"
+
+msgid "Show this setting again"
+msgstr "Знову показувати це налаштування"
+
+msgid "Hide this setting"
+msgstr "Приховати це налаштування"
+
+msgid "changed: stays visible"
+msgstr "змінено: залишається видимим"
+
+msgid "on objects and parts"
+msgstr "для об'єктів і частин"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d приховане"
+msgstr[1] "%d приховані"
+msgstr[2] "%d прихованих"
+msgstr[3] "%d прихованого"
+
+msgid "Start from"
+msgstr "Почати з"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "Вигляд, на якому заснований цей. Приховане й додане вами зберігається, якщо вибрати інший."
+
+msgid "Filter settings"
+msgstr "Фільтр налаштувань"
+
+msgid "Reset this page"
+msgstr "Скинути цю сторінку"
+
+msgid "Reset all"
+msgstr "Скинути все"
+
+msgid "One page has to stay visible."
+msgstr "Одна сторінка має залишатися видимою."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "Знову показати все, що ви приховали в налаштуваннях процесу, філаменту та принтера?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "Кнопки «OK» і «Застосувати» також перемикають налаштування на власний вигляд."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62185,6 +62317,24 @@ msgstr ""
 "Чи знаєте ви, що під час друку матеріалами, схильними до деформації, такими "
 "як ABS, відповідне підвищення температури нагрівального столу може зменшити "
 "ймовірність деформації?"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Ваш власний вибір: клацніть правою кнопкою налаштування, заголовок "
+#~ "розділу або сторінку, щоб приховати їх. Змінені вами налаштування "
+#~ "залишаються видимими."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Ви приховали всі сторінки, тому показано всі. Щоб змінити це, клацніть "
+#~ "правою кнопкою вкладку сторінки."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Налаштування, приховані режимом Bambu"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

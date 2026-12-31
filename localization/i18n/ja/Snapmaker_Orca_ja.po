@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6557,6 +6557,13 @@ msgstr "EdgeSlicer - 言語の切り替えに失敗しました"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"カスタム設定表示のレイアウトを保存できませんでした。EdgeSlicerを終了するまで"
+"は保持されます。"
 
 msgid "Change Region"
 msgstr "地域を変更"
@@ -15669,6 +15676,24 @@ msgstr ""
 "Bambu Studioには表示されません。システムプリセットと異なる、オブジェクトで上"
 "書きされている、または検索から開いたため表示しています。"
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"この設定は非表示にされています。値がシステムプリセットと異なるか、オブジェク"
+"トで上書きされているため表示しています。"
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"この設定は非表示にされています。値がまだ保存されていないため表示しています。"
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "この設定は非表示にされています。開いたため表示しています。"
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "非表示"
+
 msgid "Not in Bambu Studio"
 msgstr "Bambu Studioにはない項目"
 
@@ -15738,6 +15763,10 @@ msgstr "材料設定"
 msgid "Basic"
 msgstr "基本"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "カスタム"
+
 msgid "The most used settings."
 msgstr "よく使う設定です。"
 
@@ -15751,8 +15780,16 @@ msgstr ""
 "Bambu Studioが表示する設定を、EdgeSlicerのレイアウトで表示します。変更した設"
 "定は表示されたままになります。"
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示にできます（歯車からも設定できます）。変更した設定は表示されたままになります。"
+
 msgid "Settings view"
 msgstr "設定の表示"
+
+msgid "Customize view"
+msgstr "表示をカスタマイズ"
 
 msgid "Remove current plate (if not last one)"
 msgstr "現在のプレートを削除（最後でない場合）"
@@ -22163,19 +22200,34 @@ msgstr "現在値をデフォルト値に戻します"
 msgid "Click to drop current modify and reset to saved value."
 msgstr "クリックして値をリセットします"
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambuビューで非表示の設定"
+msgid "Settings hidden by the settings view"
+msgstr "設定の表示によって非表示になっている設定"
 
 msgid "Show all"
 msgstr "すべて表示"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
+msgid "You hid every page here, so all of them show."
+msgstr "すべてのページが非表示にされているため、すべて表示しています。"
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "このページで%d個の設定が非表示"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "このページにはEdgeSlicerの設定がほかに%d件あります"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"設定の表示を切り替えるまで表示します。常に表示するには、設定を右クリックして"
+"ください。"
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
 
 msgid "Process Settings"
 msgstr "プロセス設定"
@@ -60099,6 +60151,79 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "リンクのリダイレクトが多すぎます。"
 
+msgid "Hide the extruder pages"
+msgstr "押出機のページを非表示"
+
+msgid "Show the extruder pages"
+msgstr "押出機のページを表示"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "ページ「%s」を非表示"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "ページ「%s」を表示"
+
+msgid "Hide this section"
+msgstr "このセクションを非表示"
+
+msgid "Show this section"
+msgstr "このセクションを表示"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "セクション「%s」を非表示"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "セクション「%s」を表示"
+
+msgid "Show this setting again"
+msgstr "この設定を再び表示"
+
+msgid "Hide this setting"
+msgstr "この設定を非表示"
+
+msgid "changed: stays visible"
+msgstr "変更済み：表示されたまま"
+
+msgid "on objects and parts"
+msgstr "オブジェクトとパーツ用"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d個が非表示"
+
+msgid "Start from"
+msgstr "基にする表示"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "この表示の基になる表示です。別のものを選んでも、非表示にした項目と追加した項目は残ります。"
+
+msgid "Filter settings"
+msgstr "設定を絞り込む"
+
+msgid "Reset this page"
+msgstr "このページをリセット"
+
+msgid "Reset all"
+msgstr "すべてリセット"
+
+msgid "One page has to stay visible."
+msgstr "少なくとも1ページは表示しておく必要があります。"
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "プロセス、フィラメント、プリンターの設定で非表示にしたものを、すべて再び表示しますか？"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OKまたは適用を押すと、設定がカスタム表示に切り替わります。"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -60460,6 +60585,23 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表"
+#~ "示にできます。変更した設定は表示されたままになります。"
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "すべてのページが非表示にされているため、すべて表示しています。変更するに"
+#~ "は、ページのタブを右クリックしてください。"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambuビューで非表示の設定"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

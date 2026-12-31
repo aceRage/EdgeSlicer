@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -6493,6 +6493,13 @@ msgstr "EdgeSlicer - 언어 전환 실패"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"사용자 지정 설정 보기의 레이아웃을 저장하지 못했습니다. EdgeSlicer를 닫을 때"
+"까지는 유지됩니다."
 
 msgid "Change Region"
 msgstr "지역 변경"
@@ -15555,6 +15562,23 @@ msgstr ""
 "Bambu Studio에는 표시되지 않는 설정입니다. 시스템 사전 설정과 다르거나, 객체"
 "에서 재정의했거나, 검색에서 열었기 때문에 표시됩니다."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"숨긴 설정입니다. 값이 시스템 사전 설정과 다르거나 객체에서 재정의되어 표시됩"
+"니다."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "숨긴 설정입니다. 값이 아직 저장되지 않아 표시됩니다."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "숨긴 설정입니다. 직접 열었기 때문에 표시됩니다."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "숨김"
+
 msgid "Not in Bambu Studio"
 msgstr "Bambu Studio에 없음"
 
@@ -15626,6 +15650,10 @@ msgstr "재료 설정"
 msgid "Basic"
 msgstr "기본"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "사용자 지정"
+
 msgid "The most used settings."
 msgstr "가장 많이 사용하는 설정입니다."
 
@@ -15639,8 +15667,16 @@ msgstr ""
 "Bambu Studio에서 표시하는 설정을 EdgeSlicer의 배치로 보여 줍니다. 변경한 설정"
 "은 계속 표시됩니다."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으로 클릭하여 숨기세요. 톱니바퀴를 사용해도 됩니다. 변경한 설정은 계속 표시됩니다."
+
 msgid "Settings view"
 msgstr "설정 보기"
+
+msgid "Customize view"
+msgstr "보기 사용자 지정"
 
 msgid "Remove current plate (if not last one)"
 msgstr "현재 플레이트 제거(마지막 플레이트가 아닌 경우)"
@@ -21989,19 +22025,34 @@ msgstr "현재 값을 재설정하고 전역 값에 연결하려면 클릭합니
 msgid "Click to drop current modify and reset to saved value."
 msgstr "현재 수정 내용을 삭제하고 저장된 값으로 재설정하려면 클릭하세요."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu 보기에서 숨긴 설정"
+msgid "Settings hidden by the settings view"
+msgstr "설정 보기에서 숨긴 설정"
 
 msgid "Show all"
 msgstr "모두 표시"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "설정 보기를 '고급'(모든 설정)으로 전환합니다."
+msgid "You hid every page here, so all of them show."
+msgstr "모든 페이지를 숨겼기 때문에 전부 표시됩니다."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "이 페이지에 숨긴 설정 %d개"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "이 페이지에 EdgeSlicer 설정 %d개 더 있음"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"설정 보기를 바꿀 때까지 표시합니다. 계속 표시하려면 설정을 마우스 오른쪽 버튼"
+"으로 클릭하세요."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "설정 보기를 '고급'(모든 설정)으로 전환합니다."
 
 msgid "Process Settings"
 msgstr "프로세스 설정"
@@ -59458,6 +59509,79 @@ msgstr "이 컴퓨터나 로컬 네트워크로의 링크는 허용되지 않습
 msgid "The link redirects too many times."
 msgstr "링크가 너무 여러 번 리디렉션됩니다."
 
+msgid "Hide the extruder pages"
+msgstr "압출기 페이지 숨기기"
+
+msgid "Show the extruder pages"
+msgstr "압출기 페이지 표시"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "\"%s\" 페이지 숨기기"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "\"%s\" 페이지 표시"
+
+msgid "Hide this section"
+msgstr "이 섹션 숨기기"
+
+msgid "Show this section"
+msgstr "이 섹션 표시"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "\"%s\" 섹션 숨기기"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "\"%s\" 섹션 표시"
+
+msgid "Show this setting again"
+msgstr "이 설정 다시 표시"
+
+msgid "Hide this setting"
+msgstr "이 설정 숨기기"
+
+msgid "changed: stays visible"
+msgstr "변경됨: 계속 표시"
+
+msgid "on objects and parts"
+msgstr "객체 및 부품용"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d개 숨김"
+
+msgid "Start from"
+msgstr "기준 보기"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "이 보기의 바탕이 되는 보기입니다. 다른 보기를 선택해도 숨기거나 추가한 항목은 유지됩니다."
+
+msgid "Filter settings"
+msgstr "설정 필터"
+
+msgid "Reset this page"
+msgstr "이 페이지 초기화"
+
+msgid "Reset all"
+msgstr "모두 초기화"
+
+msgid "One page has to stay visible."
+msgstr "한 페이지는 표시되어 있어야 합니다."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "프로세스, 필라멘트, 프린터 설정에서 숨긴 항목을 모두 다시 표시할까요?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "확인 및 적용을 누르면 설정이 사용자 지정 보기로 전환됩니다."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -59833,6 +59957,23 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으"
+#~ "로 클릭하여 숨기세요. 변경한 설정은 계속 표시됩니다."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "모든 페이지를 숨겼기 때문에 전부 표시됩니다. 변경하려면 페이지 탭을 마우"
+#~ "스 오른쪽 버튼으로 클릭하세요."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu 보기에서 숨긴 설정"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

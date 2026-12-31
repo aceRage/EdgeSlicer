@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5693,6 +5693,11 @@ msgid "EdgeSlicer - Switching language failed"
 msgstr ""
 
 msgid "*"
+msgstr ""
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
 msgstr ""
 
 msgid "Change Region"
@@ -14097,6 +14102,21 @@ msgid ""
 "the object overrides it, or you opened it from search."
 msgstr ""
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr ""
+
 msgid "Not in Bambu Studio"
 msgstr ""
 
@@ -14166,6 +14186,10 @@ msgstr ""
 msgid "Basic"
 msgstr ""
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr ""
+
 msgid "The most used settings."
 msgstr ""
 
@@ -14177,7 +14201,15 @@ msgid ""
 "changed stay visible."
 msgstr ""
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+
 msgid "Settings view"
+msgstr ""
+
+msgid "Customize view"
 msgstr ""
 
 msgid "Remove current plate (if not last one)"
@@ -19666,20 +19698,34 @@ msgstr ""
 msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 
-msgid "Settings hidden by the Bambu view"
+msgid "Settings hidden by the settings view"
 msgstr ""
 
 msgid "Show all"
 msgstr ""
 
-msgid "Switch the settings view to Advanced: every setting."
+msgid "You hid every page here, so all of them show."
 msgstr ""
+
+#, possible-c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] ""
+msgstr[1] ""
 
 #, possible-c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr ""
 
 msgid "Process Settings"
 msgstr ""
@@ -51120,6 +51166,80 @@ msgid "Links to this computer or a local network are not accepted."
 msgstr ""
 
 msgid "The link redirects too many times."
+msgstr ""
+
+msgid "Hide the extruder pages"
+msgstr ""
+
+msgid "Show the extruder pages"
+msgstr ""
+
+#, possible-c-format
+msgid "Hide page \"%s\""
+msgstr ""
+
+#, possible-c-format
+msgid "Show page \"%s\""
+msgstr ""
+
+msgid "Hide this section"
+msgstr ""
+
+msgid "Show this section"
+msgstr ""
+
+#, possible-c-format
+msgid "Hide section \"%s\""
+msgstr ""
+
+#, possible-c-format
+msgid "Show section \"%s\""
+msgstr ""
+
+msgid "Show this setting again"
+msgstr ""
+
+msgid "Hide this setting"
+msgstr ""
+
+msgid "changed: stays visible"
+msgstr ""
+
+msgid "on objects and parts"
+msgstr ""
+
+#, possible-c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Start from"
+msgstr ""
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+
+msgid "Filter settings"
+msgstr ""
+
+msgid "Reset this page"
+msgstr ""
+
+msgid "Reset all"
+msgstr ""
+
+msgid "One page has to stay visible."
+msgstr ""
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+
+msgid "OK and Apply also switch the settings to the Custom view."
 msgstr ""
 
 #. hint:Precise wall

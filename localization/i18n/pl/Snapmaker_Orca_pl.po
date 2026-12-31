@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -6743,6 +6743,13 @@ msgstr "EdgeSlicer — przełączenie języka nie powiodło się"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Nie udało się zapisać układu własnego widoku ustawień. Zostanie zachowany do "
+"zamknięcia EdgeSlicer."
 
 msgid "Change Region"
 msgstr "Zmień region"
@@ -16068,6 +16075,27 @@ msgstr ""
 "Niewidoczne w Bambu Studio. Pokazywane, ponieważ różni się od profilu "
 "systemowego, obiekt je nadpisuje lub otwarto je z wyszukiwania."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"To ustawienie zostało przez ciebie ukryte. Jest widoczne, ponieważ jego "
+"wartość różni się od profilu systemowego lub zastępuje ją obiekt."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"To ustawienie zostało przez ciebie ukryte. Jest widoczne, ponieważ jego "
+"wartość nie jest jeszcze zapisana."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+"To ustawienie zostało przez ciebie ukryte. Jest widoczne, ponieważ zostało "
+"przez ciebie otwarte."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Ukryte"
+
 msgid "Not in Bambu Studio"
 msgstr "Brak w Bambu Studio"
 
@@ -16141,6 +16169,10 @@ msgstr "Ustawienia materiału"
 msgid "Basic"
 msgstr "Podstawowe"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Własny"
+
 msgid "The most used settings."
 msgstr "Najczęściej używane ustawienia."
 
@@ -16154,8 +16186,16 @@ msgstr ""
 "Ustawienia pokazywane przez Bambu Studio, w układzie EdgeSlicer. Zmienione "
 "przez ciebie ustawienia pozostają widoczne."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "Twój własny wybór: kliknij prawym przyciskiem ustawienie, tytuł sekcji lub stronę, aby je ukryć, albo użyj koła zębatego. Zmienione przez ciebie ustawienia pozostają widoczne."
+
 msgid "Settings view"
 msgstr "Widok ustawień"
+
+msgid "Customize view"
+msgstr "Dostosuj widok"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Usuń bieżący stół (jeśli nie jest ostatnim)"
@@ -22744,14 +22784,21 @@ msgstr "Kliknij, aby przywrócić bieżącą wartość do wartości globalnej."
 msgid "Click to drop current modify and reset to saved value."
 msgstr "Kliknij, aby odrzucić bieżące zmiany i przywrócić zapisaną wartość."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Ustawienia ukryte przez widok Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Ustawienia ukryte przez widok ustawień"
 
 msgid "Show all"
 msgstr "Pokaż wszystko"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Przełącz widok ustawień na „Zaawansowane”: wszystkie ustawienia."
+msgid "You hid every page here, so all of them show."
+msgstr "Wszystkie strony są ukryte, dlatego widać je wszystkie."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d ukryte ustawienie na tej stronie"
+msgstr[1] "%d ukryte ustawienia na tej stronie"
+msgstr[2] "%d ukrytych ustawień na tej stronie"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -22759,6 +22806,16 @@ msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Jeszcze %d ustawienie EdgeSlicer na tej stronie"
 msgstr[1] "Jeszcze %d ustawienia EdgeSlicer na tej stronie"
 msgstr[2] "Jeszcze %d ustawień EdgeSlicer na tej stronie"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Pokaż je do czasu zmiany widoku ustawień. Kliknij ustawienie prawym "
+"przyciskiem, aby pokazać je na stałe."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Przełącz widok ustawień na „Zaawansowane”: wszystkie ustawienia."
 
 msgid "Process Settings"
 msgstr "Ustawienia procesu"
@@ -61981,6 +62038,81 @@ msgstr "Linki do tego komputera lub sieci lokalnej nie są akceptowane."
 msgid "The link redirects too many times."
 msgstr "Link przekierowuje zbyt wiele razy."
 
+msgid "Hide the extruder pages"
+msgstr "Ukryj strony ekstruderów"
+
+msgid "Show the extruder pages"
+msgstr "Pokaż strony ekstruderów"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Ukryj stronę „%s”"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Pokaż stronę „%s”"
+
+msgid "Hide this section"
+msgstr "Ukryj tę sekcję"
+
+msgid "Show this section"
+msgstr "Pokaż tę sekcję"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Ukryj sekcję „%s”"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Pokaż sekcję „%s”"
+
+msgid "Show this setting again"
+msgstr "Pokaż to ustawienie ponownie"
+
+msgid "Hide this setting"
+msgstr "Ukryj to ustawienie"
+
+msgid "changed: stays visible"
+msgstr "zmienione: pozostaje widoczne"
+
+msgid "on objects and parts"
+msgstr "dla obiektów i części"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d ukryte"
+msgstr[1] "%d ukryte"
+msgstr[2] "%d ukrytych"
+
+msgid "Start from"
+msgstr "Punkt wyjścia"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "Widok, na którym opiera się ten. To, co ukryjesz i dodasz, pozostaje po wybraniu innego."
+
+msgid "Filter settings"
+msgstr "Filtruj ustawienia"
+
+msgid "Reset this page"
+msgstr "Resetuj tę stronę"
+
+msgid "Reset all"
+msgstr "Resetuj wszystko"
+
+msgid "One page has to stay visible."
+msgstr "Jedna strona musi pozostać widoczna."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "Pokazać ponownie wszystko, co jest ukryte w ustawieniach procesu, filamentu i drukarki?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK i Zastosuj przełączają też ustawienia na własny widok."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62365,6 +62497,24 @@ msgstr ""
 "Czy wiesz, że przy drukowaniu materiałami podatnymi na odkształcenia, takimi "
 "jak ABS, odpowiednie zwiększenie temperatury stołu grzewczego może "
 "zmniejszyć prawdopodobieństwo odkształceń?"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Twój własny wybór: kliknij prawym przyciskiem ustawienie, tytuł sekcji "
+#~ "lub stronę, aby je ukryć. Zmienione przez ciebie ustawienia pozostają "
+#~ "widoczne."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Wszystkie strony są ukryte, dlatego widać je wszystkie. Aby to zmienić, "
+#~ "kliknij prawym przyciskiem kartę strony."
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Ustawienia ukryte przez widok Bambu"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "
