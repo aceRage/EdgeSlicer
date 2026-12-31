@@ -6,6 +6,7 @@
 #include "BambuSendDiagnosis.hpp"
 #include "BitmapCache.hpp"
 #include "DeviceManager.hpp"
+#include "DualNozzleState.hpp"
 #include "GUI_App.hpp"
 #include "HMS.hpp"
 #include "I18N.hpp"
@@ -403,10 +404,18 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
     if (!obj->is_online()) return { 409, obj->dev_name + " is offline" };
     if (obj->is_lan_mode_printer() && !obj->has_access_right()) return { 409, obj->dev_name + " needs its access code entered on the PC first" };
     if (obj->is_in_printing()) return { 409, obj->dev_name + " is busy printing" };
-    std::string profile_model;
-    if (!same_printer_model(obj, &profile_model) && !req.force)
-        return { 409, "the plate was sliced for printer model " + profile_model + " but " + obj->dev_name + " reports " + obj->printer_type +
-                          "; send with force=1 to ignore" };
+    // What the send dialog asks before it lets the plate go: the nozzle sizes and rack slots of the slice against those the
+    // printer reports. A print is refused where the dialog refuses; what it only warns about (and anything on an upload, which
+    // starts nothing) is said in one message with the model, so force=1 never goes past something the person was not told.
+    const SendNozzleCheck nozzles     = DualNozzle::check_send_nozzles(obj, plate);
+    const std::string     nozzle_note = send_nozzle_sentence(nozzles, obj->dev_name, obj->is_multi_extruders());
+    if (nozzles.level == SendNozzleCheck::Level::Refuse && req.mode != "upload")
+        return { 409, nozzle_note + "; change the nozzles, then slice and send again" };
+    std::string profile_model, notes;
+    if (!same_printer_model(obj, &profile_model))
+        notes = "the plate was sliced for printer model " + profile_model + " but " + obj->dev_name + " reports " + obj->printer_type;
+    if (!nozzle_note.empty()) notes += (notes.empty() ? "" : "; ") + nozzle_note;
+    if (!notes.empty() && !req.force) return { 409, notes + BambuReprint::FORCE_HINT };
 
     // preselect() made this the selected (connected) printer; a late caller still gets that here.
     if (!dm->get_selected_machine() || dm->get_selected_machine()->dev_id != obj->dev_id)
@@ -472,7 +481,7 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
             br.mode    = "print";
             br.mapping = req.ams_mapping;
             br.use_ams = 1;
-            br.force   = req.force;
+            br.force   = true; // the nozzle sizes are asked about above; this passes nothing else
             const BambuReprint::Evaluation ev = BambuReprint::evaluate(obj, job, br);
             if (ev.status != 200) return { ev.status, ev.error };
             if (!ev.can_send) {
@@ -1172,6 +1181,7 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
     br.use_ams            = req.use_ams;
     br.nozzle_offset_cali = req.nozzle_offset_cali;
     br.force              = req.force;
+    br.preview            = preview != nullptr;
 
     auto       ev         = std::make_shared<BambuReprint::Evaluation>();
     auto       p          = std::make_shared<Prepared>();
@@ -1484,14 +1494,28 @@ static std::pair<int, std::string> preview_plate_bambu(const Request& req, const
     br.use_ams            = req.use_ams;
     br.nozzle_offset_cali = req.nozzle_offset_cali;
     br.force              = req.force;
+    br.preview            = true;
     auto              ev       = std::make_shared<BambuReprint::Evaluation>();
     auto              editable = std::make_shared<bool>(false);
     const std::string printer  = req.printer;
-    if (!on_main([ev, job, br, printer, editable]() {
+    if (!on_main([ev, job, br, printer, plate = req.plate, editable]() {
             DeviceManager* dm  = wxGetApp().getDeviceManager();
             MachineObject* obj = dm ? find_machine(dm, printer) : nullptr;
             if (!obj) { ev->status = 404; ev->error = "no such printer: " + printer; return; }
             *ev       = BambuReprint::evaluate(obj, *job, br);
+            // The file says the sizes, only the project says the rack slots: a send of the plate asks both.
+            if (ev->status == 200) {
+                const SendNozzleCheck nozzles =
+                    DualNozzle::check_send_nozzles(obj, wxGetApp().plater()->get_partplate_list().get_plate(plate));
+                const std::string note = send_nozzle_sentence(nozzles, obj->dev_name, obj->is_multi_extruders());
+                if (nozzles.level == SendNozzleCheck::Level::Refuse && br.mode != "upload") {
+                    ev->status = 409;
+                    ev->error  = note + "; change the nozzles, then slice and send again";
+                } else if (nozzles.level != SendNozzleCheck::Level::Ok) {
+                    json& warnings = ev->preview["warnings"];
+                    if (std::find(warnings.begin(), warnings.end(), json(note + ".")) == warnings.end()) warnings.push_back(note + ".");
+                }
+            }
             *editable = obj->is_support_ams_mapping() && obj->has_ams();
         }, 20000))
         return { 503, "the slicer is busy" };

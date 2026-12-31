@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:37-0600\n"
+"POT-Creation-Date: 2026-12-31 09:39-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -12108,6 +12108,12 @@ msgstr "Preparazione della stampa"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Dati file di stampa anormali. Eseguire nuovamente l'elaborazione"
 
+msgid "The job is not sent to these printers:"
+msgstr "Il lavoro non viene inviato a queste stampanti:"
+
+msgid "Do you want to continue?"
+msgstr "Vuoi continuare?"
+
 msgid "There is no device available to send printing."
 msgstr "Non è disponibile alcun dispositivo per inviare la stampa."
 
@@ -18553,9 +18559,6 @@ msgstr "Strati superiori curvi su una testina non verificata"
 msgid "I understand the risk, continue"
 msgstr "Comprendo il rischio, continua"
 
-msgid "Do you want to continue?"
-msgstr "Vuoi continuare?"
-
 msgid "Confirm slicing"
 msgstr "Conferma elaborazione"
 
@@ -21106,33 +21109,6 @@ msgstr ""
 "Ci sono alcuni filamenti sconosciuti nelle mappature AMS. Si prega di "
 "verificare se sono i filamenti richiesti. Se sono a posto, fai clic su "
 "\"Conferma\" per iniziare a stampare."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Questo lavoro è stato elaborato per dimensioni di ugello che la stampante "
-"non ha su quell'estrusore: %s. Cambia le dimensioni ugello nella barra "
-"laterale di Prepara (o sincronizzale dalla stampante) ed elabora di nuovo."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "ugello nel profilo: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "ugello memorizzato: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Il diametro dell'ugello nel file di elaborazione non è coerente con l'ugello "
-"savato. Se di recente hai sostituito l'ugello, vai su Dispositivo > Parti "
-"Stampante per modificare le impostazioni."
 
 #, c-format
 msgid ""
@@ -44915,6 +44891,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "ugello nel profilo: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "ugello memorizzato: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50927,9 +50907,6 @@ msgstr "nessun AMS"
 msgid "external spool (%s)"
 msgstr "bobina esterna (%s)"
 
-msgid "no usable nozzle"
-msgstr "nessun ugello utilizzabile"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50985,10 +50962,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filamento %d: lo slot %s non è più caricato."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"L'estrusore %s non ha nessun ugello utilizzabile del diametro di questo "
-"progetto."
+"Questo lavoro è stato elaborato per dimensioni di ugello che la stampante "
+"non ha su quell'estrusore: %s. Cambia le dimensioni ugello nella barra "
+"laterale di Prepara (o sincronizzale dalla stampante) ed elabora di nuovo."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Il diametro dell'ugello nel file di elaborazione non è coerente con l'ugello "
+"savato. Se di recente hai sostituito l'ugello, vai su Dispositivo > Parti "
+"Stampante per modificare le impostazioni."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "ugello nel profilo: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -63084,6 +63078,43 @@ msgstr "I link a questo computer o a una rete locale non sono accettati."
 msgid "The link redirects too many times."
 msgstr "Il link viene reindirizzato troppe volte."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"L'estrusore (%1%) non ha nessun ugello utilizzabile. Controllalo prima di "
+"stampare."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"L'estrusore (%1%) e il suo rack non hanno nessun ugello utilizzabile da %2% "
+"mm, quello usato da questo progetto. Aggiungine uno prima di stampare."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"La stampante non indica la dimensione dell'ugello dell'estrusore (%1%). "
+"Questo progetto usa %2% mm: controlla l'ugello prima di stampare."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"L'estrusore (%1%) ha un ugello da %2% mm, questo progetto usa %3% mm. "
+"Cambialo prima di stampare."
+
+msgid "no usable nozzle"
+msgstr "nessun ugello utilizzabile"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "ha %1% mm, serve %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63471,6 +63502,12 @@ msgstr ""
 "Sapevi che quando stampi materiali soggetti a deformazione come l'ABS, "
 "aumentare in modo appropriato la temperatura del piatto riscaldato può "
 "ridurre la probabilità di deformazione."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "L'estrusore %s non ha nessun ugello utilizzabile del diametro di questo "
+#~ "progetto."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 09:37-0600\n"
+"POT-Creation-Date: 2026-12-31 09:39-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -10392,6 +10392,12 @@ msgstr ""
 msgid "Abnormal print file data. Please slice again"
 msgstr ""
 
+msgid "The job is not sent to these printers:"
+msgstr ""
+
+msgid "Do you want to continue?"
+msgstr ""
+
 msgid "There is no device available to send printing."
 msgstr ""
 
@@ -16018,9 +16024,6 @@ msgstr ""
 msgid "I understand the risk, continue"
 msgstr ""
 
-msgid "Do you want to continue?"
-msgstr ""
-
 msgid "Confirm slicing"
 msgstr ""
 
@@ -18086,27 +18089,6 @@ msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
 "start printing."
-msgstr ""
-
-#, possible-c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-
-#, possible-c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr ""
-
-#, possible-c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr ""
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
 msgstr ""
 
 #, possible-c-format
@@ -35968,6 +35950,10 @@ msgstr ""
 msgid "nozzle in preset: %s %s"
 msgstr ""
 
+#, possible-c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr ""
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -40831,9 +40817,6 @@ msgstr ""
 msgid "external spool (%s)"
 msgstr ""
 
-msgid "no usable nozzle"
-msgstr ""
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -40877,7 +40860,20 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr ""
 
 #, possible-c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+
+#, possible-c-format
+msgid "nozzle in preset: %.1f %s"
 msgstr ""
 
 #, possible-boost-format
@@ -51192,6 +51188,35 @@ msgid "Links to this computer or a local network are not accepted."
 msgstr ""
 
 msgid "The link redirects too many times."
+msgstr ""
+
+#, possible-boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+
+msgid "no usable nozzle"
+msgstr ""
+
+#, possible-boost-format
+msgid "has %1% mm, needs %2% mm"
 msgstr ""
 
 #. hint:Precise wall

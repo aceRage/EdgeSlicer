@@ -11,6 +11,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp" // NOT_GENERATE_TIMELAPSE
 #include "libslic3r/Model.hpp"
+#include "libslic3r/NozzleOverride.hpp"        // check_send_nozzles
 #include "libslic3r/Print.hpp"                // Print::get_hrc_by_nozzle_type
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -498,13 +499,6 @@ static std::string model_name(const std::string& code)
     return n.empty() ? code : n;
 }
 
-static std::string diameter_text(double d)
-{
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "%.2g mm", d);
-    return buf;
-}
-
 Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const Env& env, const std::vector<FilamentInfo>& automatic)
 {
     Evaluation ev;
@@ -539,22 +533,21 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
         return refuse(409, "this job was sliced for a " + std::string(job.dual() ? "two" : "one") + "-nozzle printer and " + name + " has " +
                                (pr.extruder_count > 1 ? "two" : "one"));
 
-    // --- the nozzles: diameter per extruder, and hardness (the dialog's confirm-before-send checks)
-    const size_t extruders = job.dual() ? 2 : 1;
-    if (!req.force)
-        for (size_t e = 0; e < extruders && e < job.nozzle_diameters.size(); ++e) {
-            bool used = !job.dual();
-            for (const Filament& f : job.filaments) used = used || f.extruder == (int) e;
-            if (!used || e >= pr.diameters.size() || pr.diameters[e].empty()) continue;
-            const double want  = job.nozzle_diameters[e];
-            bool         match = false;
-            for (double d : pr.diameters[e]) match = match || std::fabs(d - want) < 0.01;
-            if (!match)
-                return refuse(409, "this job was sliced for a " + diameter_text(want) + " nozzle" +
-                                       (job.dual() ? " on the " + side_word((int) e) + " extruder" : std::string()) + ", and " + name +
-                                       " has " + diameter_text(pr.diameters[e].front()) + "; change the nozzle, or re-slice for it");
-        }
-    if (!req.force && env.required_hrc)
+    // --- the nozzles: diameter per extruder, and hardness (the dialog's confirm-before-send checks). As there, another
+    // mounted size is a warning the person may go past, a size the printer's rack lacks and too soft a nozzle are not.
+    // An upload starts nothing: everything is a warning there.
+    const bool       starts = req.mode != "upload";
+    std::vector<int> used_filaments;
+    for (const Filament& f : job.filaments) used_filaments.push_back(f.id + 1);
+    const SendNozzleCheck nozzles = check_send_nozzles(job.nozzle_diameters, pr.diameters,
+                                                       extruders_of_used_filaments(used_filaments, job.filament_map, job.nozzle_diameters.size()),
+                                                       pr.nozzle_rack);
+    const std::string     nozzle_note = send_nozzle_sentence(nozzles, name, job.dual());
+    if (nozzles.level == SendNozzleCheck::Level::Refuse && starts)
+        return refuse(409, nozzle_note + "; change the nozzle, or slice again for one it has");
+    if (nozzles.level != SendNozzleCheck::Level::Ok && !req.force && !req.preview)
+        return refuse(409, nozzle_note + "; change the nozzle, or slice again for it" + FORCE_HINT);
+    if (env.required_hrc && (starts || !req.force))
         for (const Filament& f : job.filaments) {
             const size_t logical = f.extruder < 0 ? 0 : (size_t) f.extruder;
             if (logical >= pr.nozzle_hrc.size() || pr.nozzle_hrc[logical] == 0) continue; // nozzle type not reported
@@ -716,6 +709,7 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
                       { "use_ams", { { "value", ev.use_ams }, { "shown", pr.has_ams } } },
                       { "nozzle_offset_cali", { { "value", ev.auto_offset_cali != 0 }, { "shown", job.dual() } } } };
     json warnings = json::array();
+    if (nozzles.level != SendNozzleCheck::Level::Ok) warnings.push_back(nozzle_note + ".");
     if (job.timelapse_warning) warnings.push_back("This slice cannot record a timelapse (spiral vase or by-object printing).");
     if (!ev.use_ams && job.filaments.size() > 1)
         warnings.push_back("With the AMS off the printer feeds every filament from the external spool.");
@@ -727,32 +721,6 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
 }
 
 // ------------------------------------------------------------- the live printer ----
-
-// The nozzle diameters the printer has on each logical extruder: the extruder nozzle, and on an
-// H2C the rack nozzles too (they belong to the main extruder). Empty when it reports none.
-static std::vector<std::vector<double>> printer_diameters(MachineObject* obj, const std::vector<int>& pem, size_t extruders)
-{
-    std::vector<std::vector<double>> out(extruders);
-    for (const Nozzle& n : obj->m_nozzle_data.nozzles) {
-        if (!n.is_normal()) continue;
-        const int physical = n.on_rack() ? 0 : (n.id & 0xF);
-        const int logical  = extruders > 1 ? BambuExtruderMap::physical_to_logical(pem, physical) : 0;
-        if (logical >= 0 && logical < (int) extruders && n.diameter > 0.f) out[logical].push_back(n.diameter);
-    }
-    bool any = false;
-    for (const auto& v : out) any = any || !v.empty();
-    if (any) return out;
-    // No nozzle report: the extruder's current nozzle, when the printer said what it is (the send
-    // dialog makes the same check against extders[0], and only when the type is known).
-    for (size_t logical = 0; logical < extruders; ++logical) {
-        const int physical = extruders > 1 ? BambuExtruderMap::logical_to_physical(pem, (int) logical) : 0;
-        if (physical >= 0 && physical < (int) obj->m_extder_data.extders.size()) {
-            const Extder& e = obj->m_extder_data.extders[physical];
-            if (e.current_nozzle_type != ntUndefine && e.current_nozzle_diameter > 0.f) out[logical].push_back(e.current_nozzle_diameter);
-        }
-    }
-    return out;
-}
 
 Printer snapshot(MachineObject* obj, const Job& job)
 {
@@ -778,7 +746,7 @@ Printer snapshot(MachineObject* obj, const Job& job)
     pr.sdcard            = (int) obj->get_sdcard_state();
     if (!pr.model.empty()) pr.compatible_models = DeviceManager::get_compatible_machine(pr.model);
     const size_t extruders = job.dual() ? 2 : 1;
-    pr.diameters = printer_diameters(obj, job.physical_extruder_map, extruders);
+    pr.diameters = DualNozzle::reported_nozzle_sizes(obj, job.physical_extruder_map, extruders);
     for (size_t logical = 0; logical < extruders; ++logical) {
         const int physical = extruders > 1 ? BambuExtruderMap::logical_to_physical(job.physical_extruder_map, (int) logical) : 0;
         int       hrc      = 0;

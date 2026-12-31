@@ -275,7 +275,7 @@ void register_pretend_printer_tools(CommandCatalog& catalog)
         "the printer prints; `fan_switch`, `fan_minus`, `fan_plus`, which work from the page's next update on), `device_lamp` "
         "switches, `device_axis` moves, as do the buttons named z_up_10 ... extruder_down; an axis that is not at home then "
         "asks to go home first. The camera's own buttons are not listed. The "
-        "Prepare tab's plate arrangement leaves a pretend printer out.",
+        "Prepare tab's plate arrangement leaves a pretend printer out, unless the copy was started with SNORCA_PRETEND_ARRANGE=1 (two extruders).",
         object_schema({{"sample", enum_prop({"x1c", "a1", "h2d", "h3c"}, "Which printer")}}, {"sample"}), load));
     NativeCommand push = change_tool(
         "pretend_printer_report", L("Send a report from the pretend printer"), "The GUI",
