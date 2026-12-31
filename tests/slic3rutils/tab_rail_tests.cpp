@@ -106,6 +106,7 @@ struct Fixture
         frame = new wxFrame(nullptr, wxID_ANY, "pages", wxDefaultPosition, wxSize(1000, 900));
         panel = new wxWindow(frame, wxID_ANY, wxDefaultPosition, wxSize(420, 800));
         pages = new ProbeRail(panel);
+        pages->SetMinSize(wxDefaultSize); // wx makes the size a window is created with its least one
         pages->Bind(wxEVT_TAB_SEL_CHANGED, [this](wxCommandEvent& e) { changed.push_back(e.GetInt()); });
         pages->SetChangesTooltip([](int count) { return wxString::Format("%d changed", count); });
         for (const std::string& name : kPages)
