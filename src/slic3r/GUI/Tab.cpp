@@ -12285,14 +12285,33 @@ void Page::ensure_view_footer()
     });
     sizer->Add(text, 0, wxALIGN_CENTER_VERTICAL);
     sizer->AddSpacer(footer->FromDIP(6));
-    sizer->Add(show_all, 0, wxALIGN_CENTER_VERTICAL);
-    sizer->Add(customize, 0, wxALIGN_CENTER_VERTICAL);
+    auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+    buttons->Add(show_all, 0, wxALIGN_CENTER_VERTICAL);
+    buttons->Add(customize, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(buttons, 0, wxALIGN_CENTER_VERTICAL);
     footer->SetSizer(sizer);
     m_vsizer->Add(footer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, footer->FromDIP(10));
     m_view_footer        = footer;
     m_view_footer_text   = text;
     m_view_footer_button = show_all;
     m_view_footer_customize = customize;
+}
+
+void Page::fit_view_footer()
+{
+    // In the sidebar a long translation has no room beside its buttons: they go below the text, which wraps.
+    auto*     sizer = static_cast<wxBoxSizer*>(m_view_footer->GetSizer());
+    auto*     text  = static_cast<Label*>(m_view_footer_text.get());
+    const int room  = m_view_footer->GetParent()->GetClientSize().x - 2 * m_view_footer->FromDIP(10);
+    if (sizer == nullptr || text == nullptr || room <= 0)
+        return;
+    text->Wrap(-1);
+    sizer->SetOrientation(wxHORIZONTAL);
+    if (sizer->CalcMin().x > room) {
+        sizer->SetOrientation(wxVERTICAL);
+        text->Wrap(room);
+    }
+    m_view_footer->InvalidateBestSize();
 }
 
 void Page::update_view_footer(const ViewFilter& filter)
@@ -12323,7 +12342,7 @@ void Page::update_view_footer(const ViewFilter& filter)
     if (!m_view_footer)
         return;
     if (m_view_footer_text)
-        static_cast<wxStaticText*>(m_view_footer_text.get())
+        static_cast<Label*>(m_view_footer_text.get())
             ->SetLabel(ignored ? _L("You hid every page here, so all of them show.") :
                        custom  ? wxString::Format(_L_PLURAL("%d setting hidden on this page", "%d settings hidden on this page", hidden), hidden) :
                                  wxString::Format(_L_PLURAL("%d more EdgeSlicer setting on this page",
@@ -12338,6 +12357,7 @@ void Page::update_view_footer(const ViewFilter& filter)
         m_view_footer_customize->Show(custom);
     if (m_view_footer->IsShown() != show || show) {
         m_view_footer->Show(show);
+        fit_view_footer();
         m_view_footer->Layout();
         if (wxWindow* parent = m_view_footer->GetParent())
             parent->Layout();
