@@ -2138,6 +2138,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,                   under_top_infill_density))
     ((ConfigOptionEnum<UnderTopInfillScope>, under_top_infill_scope))
     ((ConfigOptionFloat,                     under_top_infill_min_width))
+    // Light wall protection (LightWallProtection.hpp): beside flush_into_infill, which it goes with.
+    ((ConfigOptionBool,                      flush_light_wall_protection))
+    ((ConfigOptionFloat,                     flush_light_wall_depth))
+    ((ConfigOptionPercent,                   flush_light_wall_brightness))
     // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): filament travel values set for an
     // object (object config) or for every object (Process tab). A negative number or Follow = the filament's own value.
     // Read by GCode only (ObjectFilamentOverrides).
@@ -2385,10 +2389,6 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // BBS
     ((ConfigOptionBool,                flush_into_infill))
     ((ConfigOptionBool,                flush_into_support))
-    // EdgeSlicer, light wall protection (LightWallProtection.hpp).
-    ((ConfigOptionBool,                flush_light_wall_protection))
-    ((ConfigOptionFloat,               flush_light_wall_depth))
-    ((ConfigOptionPercent,             flush_light_wall_brightness))
     // BBS
     ((ConfigOptionFloat,              tree_support_branch_distance))
     ((ConfigOptionFloat,              tree_support_tip_diameter))
