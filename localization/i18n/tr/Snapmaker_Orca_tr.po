@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:43-0600\n"
+"POT-Creation-Date: 2026-12-31 16:38-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -61562,6 +61562,12 @@ msgstr "Bu bilgisayara veya yerel ağa giden bağlantılar kabul edilmiyor."
 
 msgid "The link redirects too many times."
 msgstr "Bağlantı çok fazla kez yönlendiriyor."
+
+msgid "Fold all on this page"
+msgstr "Bu sayfadaki tümünü daralt"
+
+msgid "Unfold all on this page"
+msgstr "Bu sayfadaki tümünü genişlet"
 
 msgid "Hide the extruder pages"
 msgstr "Ekstruder sayfalarını gizle"

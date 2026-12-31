@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:43-0600\n"
+"POT-Creation-Date: 2026-12-31 16:38-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -62109,6 +62109,12 @@ msgstr "Nuorodos į šį kompiuterį ar vietinį tinklą nepriimamos."
 
 msgid "The link redirects too many times."
 msgstr "Nuoroda peradresuoja per daug kartų."
+
+msgid "Fold all on this page"
+msgstr "Suskleisti viską šiame puslapyje"
+
+msgid "Unfold all on this page"
+msgstr "Išskleisti viską šiame puslapyje"
 
 msgid "Hide the extruder pages"
 msgstr "Slėpti ekstruderių puslapius"
