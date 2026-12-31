@@ -187,7 +187,7 @@ bool apply_move(Arrangement &arrangement, Placements &places, Section section, M
     case Move::LeftColumn:
     case Move::RightColumn: {
         const size_t to    = arrangement.own_column(section);
-        int          outer = -1;
+        int          outer = 0; // the UV editor docks at 0
         for (size_t i = 0; i < COUNT; ++i)
             if (i != to && !arrangement.column(i).empty() && !places[i].floating)
                 outer = std::max(outer, places[i].layer);

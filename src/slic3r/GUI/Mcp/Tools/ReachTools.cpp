@@ -505,6 +505,7 @@ void register_reach_tools(CommandCatalog& catalog)
                     if (sel != MainFrame::tp3DEditor && sel != MainFrame::tpPreview)
                         frame->select_tab(MainFrame::tp3DEditor);
                 }
+                plater.reveal_sidebar_section(SidebarSections::Section::Process);
                 if (row.object)
                     select_row(plater, row);
                 if (region == "global")

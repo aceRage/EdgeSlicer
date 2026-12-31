@@ -3374,6 +3374,9 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
     //BBS: GUI refactor
     //wxGetApp().mainframe->select_tab(this);
     wxGetApp().mainframe->select_tab((wxPanel*)m_parent);
+    // The process, object and plate settings are in the sidebar, which may be collapsed or behind another window.
+    if (m_parent == wxGetApp().params_panel())
+        wxGetApp().plater()->reveal_sidebar_section(SidebarSections::Section::Process);
 
     // The strip lists the shown pages only: its items are matched with the pages by title, as everywhere else here. Their
     // numbers differ from m_pages' as soon as an earlier page is hidden (Speed in Basic).

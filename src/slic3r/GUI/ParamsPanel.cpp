@@ -222,6 +222,10 @@ ParamsPanel::ParamsPanel( wxWindow* parent, wxWindowID id, const wxPoint& pos, c
         m_top_panel = new StaticBox(this, wxID_ANY, wxDefaultPosition);
         m_top_panel->SetBackgroundColor(0xF8F8F8);
         m_top_panel->SetBackgroundColor2(0xF1F1F1);
+        // Of the project shown: the window's one Process panel moves between their sidebars.
+        m_top_panel->Bind(wxEVT_CONTEXT_MENU, [this](wxContextMenuEvent &e) {
+            wxGetApp().sidebar().popup_section_menu(SidebarSections::Section::Process, m_top_panel, e.GetPosition());
+        });
 
         m_process_icon = new ScalableButton(m_top_panel, wxID_ANY, "process");
 
@@ -529,14 +533,14 @@ TabRailLayout::Side ParamsPanel::page_icons_side() const
     GLCanvas3D *canvas = plater != nullptr ? plater->get_current_canvas3D() : nullptr;
     if (canvas == nullptr || canvas->get_wxglcanvas() == nullptr)
         return Side::None;
-    const auto docked = plater->get_sidebar_docking_state();
+    const auto docked = plater->get_section_docking_state(SidebarSections::Section::Process);
     if (docked == Sidebar::None)
         return Side::None;
     const bool left = docked == Sidebar::Left;
     if (!canvas->get_wxglcanvas()->IsShownOnScreen())
         return left ? Side::Left : Side::Right;
-    // Another pane (the UV editor) can be docked between the two.
-    const wxRect sidebar = plater->sidebar().GetScreenRect(), view = canvas->get_wxglcanvas()->GetScreenRect();
+    // Another pane (the UV editor, another column of the sidebar) can be docked between the two.
+    const wxRect sidebar = plater->sidebar().column_window(SidebarSections::Section::Process)->GetScreenRect(), view = canvas->get_wxglcanvas()->GetScreenRect();
     const int    between = left ? view.GetLeft() - sidebar.GetRight() : sidebar.GetLeft() - view.GetRight();
     return std::abs(between) > FromDIP(24) ? Side::None : left ? Side::Left : Side::Right;
 }
