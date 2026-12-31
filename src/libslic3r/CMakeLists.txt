@@ -703,6 +703,8 @@ set(lisbslic3r_sources
     StartupProfile.hpp
     Preset.cpp
     Preset.hpp
+    CustomView.cpp
+    CustomView.hpp
     SettingsView.cpp
     SettingsView.hpp
     PresetFlowVariant.cpp
