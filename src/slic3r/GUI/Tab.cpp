@@ -70,6 +70,7 @@
 #include "Widgets/Label.hpp"
 #include "Widgets/TabCtrl.hpp"
 #include "Widgets/TabWrap.hpp"
+#include "SettingsPageIcons.hpp"
 #include "MarkdownTip.hpp"
 #include "Search.hpp"
 #include "BedShapeDialog.hpp"
@@ -603,6 +604,14 @@ void Tab::create_preset_tab()
         tabs->SetChangesColour(m_modified_label_clr);
         tabs->SetChangesTooltip([](int count) {
             return wxString::Format(_L_PLURAL("%d setting changed", "%d settings changed", count), count);
+        });
+        tabs->SetIconLoader([tabs](const std::string &icon, int size, const wxColour &ink) {
+            const wxBitmap bitmap = create_scaled_bitmap(icon, tabs, size);
+            if (!ink.IsOk() || !bitmap.IsOk())
+                return bitmap;
+            wxImage image = bitmap.ConvertToImage();
+            image.SetRGB(wxRect(image.GetSize()), ink.Red(), ink.Green(), ink.Blue()); // its transparency stays
+            return wxBitmap(image, -1, bitmap.GetScaleFactor());
         });
         m_tabctrl = tabs;
     }
@@ -2508,7 +2517,8 @@ void Tab::msw_rescale()
     if (m_presets_choice)
         m_presets_choice->msw_rescale();
 
-    m_tabctrl->SetMinSize(wxSize(20 * m_em_unit, -1));
+    if (m_tabctrl->GetParent() == this) // the icons are as wide as they need
+        m_tabctrl->SetMinSize(wxSize(20 * m_em_unit, -1));
 
     // rescale buttons and cached bitmaps
     for (const auto btn : m_scaled_buttons)
@@ -10389,6 +10399,8 @@ void Tab::rebuild_page_tree()
                         std::make_pair(0x6B6B6C, (int) StateColor::NotChecked),
                         std::make_pair(p->get_item_colour(), (int) StateColor::Normal)));
         m_tabctrl->SetItemChanges(curr_item, p->m_changed_count);
+        const auto own_icon = m_category_icon.find(p->title());
+        m_tabctrl->SetItemIcon(curr_item, settings_page_icon(into_u8(p->title()), own_icon != m_category_icon.end() ? own_icon->second : std::string()));
         if (translate_category(p->title(), m_type) == selected)
             item = curr_item;
         curr_item++;
@@ -11104,6 +11116,38 @@ void Tab::set_expanded(bool value)
             m_main_sizer->Hide(m_presets_choice);
         m_main_sizer->Hide(m_tabctrl);
     }
+    show_page_icons(value);
+}
+
+void Tab::place_page_strip(wxSizer *beside)
+{
+    auto *tabs = dynamic_cast<TabWrap *>(m_tabctrl);
+    if (tabs == nullptr)
+        return;
+    wxSizer *const target = beside != nullptr ? beside : m_main_sizer;
+    if (tabs->GetContainingSizer() == target)
+        return;
+    if (tabs->GetContainingSizer() != nullptr)
+        tabs->GetContainingSizer()->Detach(tabs);
+    if (beside != nullptr) {
+        tabs->Reparent(m_parent);
+        tabs->SetMinSize(wxDefaultSize);
+        tabs->SetLook(TabWrap::Look::Icons);
+        tabs->Show(IsShown());
+        beside->Add(tabs, 0, wxEXPAND);
+    } else {
+        tabs->Reparent(this);
+        tabs->SetMinSize(wxSize(20 * m_em_unit, -1));
+        tabs->SetLook(TabWrap::Look::Tabs);
+        tabs->Show();
+        m_main_sizer->Add(tabs, 1, wxEXPAND);
+    }
+}
+
+void Tab::show_page_icons(bool show)
+{
+    if (m_tabctrl != nullptr && m_tabctrl->GetParent() != this)
+        m_tabctrl->Show(show);
 }
 
 // BBS: new layout

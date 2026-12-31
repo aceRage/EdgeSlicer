@@ -452,14 +452,21 @@ void ParamsPanel::create_layout()
 
     //m_top_sizer->Add( m_right_sizer, 1, wxEXPAND, 5 );
     // BBS: new layout
-    m_left_sizer->AddSpacer(6 * em_unit(this) / 10);
+    m_page_gap = m_left_sizer->AddSpacer(6 * em_unit(this) / 10);
+    m_page_row = new wxBoxSizer(wxHORIZONTAL);
+    m_page_strips = new wxBoxSizer(wxHORIZONTAL);
+    m_page_row->Add(m_page_strips, 0, wxEXPAND);
+    place_page_strips();
+    m_left_sizer->Add(m_page_row, 1, wxEXPAND);
 #if __WXOSX__
-    m_left_sizer->Add(m_tmp_panel, 1, wxEXPAND | wxALL, 0);
+    m_page_row->Add(m_tmp_panel, 1, wxEXPAND | wxALL, 0);
     m_tmp_panel->GetSizer()->Add(m_page_header, 0, wxEXPAND);
     m_tmp_panel->GetSizer()->Add( m_page_view, 1, wxEXPAND );
 #else
-    m_left_sizer->Add(m_page_header, 0, wxEXPAND);
-    m_left_sizer->Add( m_page_view, 1, wxEXPAND );
+    auto *page = new wxBoxSizer(wxVERTICAL);
+    page->Add(m_page_header, 0, wxEXPAND);
+    page->Add( m_page_view, 1, wxEXPAND );
+    m_page_row->Add(page, 1, wxEXPAND);
 #endif
 
     //this->SetSizer( m_top_sizer );
@@ -471,6 +478,34 @@ void ParamsPanel::rebuild_panels()
     refresh_tabs();
     free_sizers();
     create_layout();
+}
+
+void ParamsPanel::place_page_strips()
+{
+    if (m_top_panel == nullptr || m_page_row == nullptr) // the settings windows keep their tabs
+        return;
+    const bool icons = wxGetApp().app_config->get(SETTING_SETTINGS_PAGES) == OPTION_SETTINGS_PAGES_ICONS;
+#if __WXOSX__
+    wxWindow *page = m_tmp_panel;
+#else
+    wxWindow *page = m_page_header;
+#endif
+    for (wxPanel *panel : {m_tab_print, m_tab_print_plate, m_tab_print_object, m_tab_print_part, m_tab_print_layer})
+        if (auto *tab = dynamic_cast<Tab *>(panel)) {
+            tab->place_page_strip(icons ? m_page_strips : nullptr);
+            if (icons)
+                tab->page_strip()->MoveBeforeInTabOrder(page);
+        }
+    m_page_gap->Show(!icons);
+}
+
+void ParamsPanel::update_page_strips()
+{
+    if (m_top_panel == nullptr || m_page_row == nullptr)
+        return;
+    wxWindowUpdateLocker freeze(this);
+    place_page_strips();
+    wxGetApp().sidebar().relayout_params_section();
 }
 
 void ParamsPanel::refresh_tabs()
@@ -595,6 +630,8 @@ void ParamsPanel::set_active_tab(wxPanel* tab)
             {m_tab_printer, m_staticline_printer}})) {
         if (!t.first) continue;
         t.first->Show(tab == t.first);
+        if (auto *settings = dynamic_cast<Tab *>(t.first))
+            settings->show_page_icons(tab == t.first);
         if (!t.second) continue;
         t.second->Show(tab == t.first);
         //m_left_sizer->GetItem(t)->SetProportion(tab == t ? 1 : 0);
@@ -741,6 +778,9 @@ void ParamsPanel::free_sizers()
     }
 
     m_left_sizer = nullptr;
+    m_page_row = nullptr;
+    m_page_strips = nullptr;
+    m_page_gap = nullptr;
     //m_right_sizer = nullptr;
     m_mode_sizer = nullptr;
     //m_print_sizer = nullptr;

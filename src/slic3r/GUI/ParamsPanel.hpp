@@ -75,10 +75,15 @@ class ParamsPanel : public wxPanel
         void free_sizers();
         void delete_subwindows();
         void refresh_tabs();
+        void place_page_strips();
 
 	protected:
         wxBoxSizer* m_top_sizer { nullptr };
         wxBoxSizer* m_left_sizer { nullptr };
+        // Edge: the settings pages' icons and the page on their right, and the space above it that only the tabs need.
+        wxBoxSizer* m_page_row { nullptr };
+        wxBoxSizer* m_page_strips { nullptr };
+        wxSizerItem* m_page_gap { nullptr };
         wxBoxSizer* m_mode_sizer { nullptr };
         // // BBS: new layout
         StaticBox* m_top_panel{ nullptr };
@@ -160,6 +165,9 @@ class ParamsPanel : public wxPanel
         bool is_active_and_shown_tab(wxPanel*tab);
         void update_mode();
         void msw_rescale();
+        // Edge: shows the sidebar's settings pages as the preference SETTING_SETTINGS_PAGES says, tabs or icons at the
+        // side. Works on the open window: the page shown and its scroll position stay.
+        void update_page_strips();
         void switch_to_global();
         void switch_to_object(bool with_tips = false);
         // Edge MCP: whether the Process panel's Global / Objects switch is on Objects.

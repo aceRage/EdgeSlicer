@@ -574,6 +574,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsDialog.cpp
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
+    GUI/SettingsPageIcons.hpp
     GUI/SettingsViewSelector.cpp
     GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
@@ -1056,6 +1057,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/TabWrap.cpp
     GUI/Widgets/TabWrap.hpp
     GUI/Widgets/TabWrapLayout.hpp
+    GUI/Widgets/TabRailLayout.hpp
     GUI/Widgets/TempFinishOnce.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
