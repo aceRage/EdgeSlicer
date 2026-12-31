@@ -235,6 +235,8 @@ add_executable(${_TEST_NAME}_tests
     theme_live_tests.cpp
     settings_page_strip_tests.cpp
     tab_wrap_tests.cpp
+    text_size_tests.cpp
+    tab_rail_tests.cpp
     bambu_send_diagnosis_tests.cpp
     birdseye_camera_tests.cpp
     ams_match_tests.cpp

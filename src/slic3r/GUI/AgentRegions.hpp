@@ -25,6 +25,9 @@ struct AgentRegion
     bool        hover = false;  // the window takes the part under the pointer from its movement: a click moves there first
     std::string option;         // the setting it belongs to ("wall_loops", "nozzle_diameter[1]"); a setting the tools do not change takes no click
     bool        repaint = false; // the window looks a click up in the places of its last paint: it is painted before one
+    int         item = -1;      // the row of an open drop-down list it stands for or lies in, by the item's index
+    const char* no_click = "";  // why no command clicks it, when none does
+    bool        enabled = true; // as the window draws it
 };
 
 class HasAgentRegions

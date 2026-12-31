@@ -6760,7 +6760,7 @@ void MachineObject::parse_new_info(json print)
                 // Bambu Studio DevNozzleSystemParser: bit <id> of "exist" says whether the nozzle is there (IsEmpty otherwise).
                 if (nozzle.contains("exist") && nozzle["exist"].is_number_integer() && nozzle_obj.id >= 0 && nozzle_obj.id < 31)
                     nozzle_obj.exist = ((nozzle["exist"].get<long long>() >> nozzle_obj.id) & 1) != 0;
-                if (nozzle_obj.diameter == 0.0f) {nozzle_obj.diameter = 0.4f;}
+                if (nozzle_obj.diameter == 0.0f) {nozzle_obj.diameter = 0.4f; nozzle_obj.diameter_reported = false;}
                 m_nozzle_data.nozzles.push_back(nozzle_obj);
             }
         }

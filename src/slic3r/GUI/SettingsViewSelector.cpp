@@ -65,7 +65,7 @@ SettingsViewSelector::SettingsViewSelector(wxWindow* parent)
         m_toggle->setSegmentToolTip(i, settings_view_segment_tip(i));
     m_toggle->bindSelectionCallback([this](int index) { choose(index); });
 
-    m_combo = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(settings_view_combo_width_dip), -1), 0,
+    m_combo = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(Label::RoomDIP(settings_view_combo_width_dip, this), -1), 0,
                            nullptr, wxCB_READONLY);
     for (int i = 0; i < view_choice_count; ++i)
         m_combo->Append(settings_view_segment_label(i));
@@ -185,7 +185,7 @@ void SettingsViewSelector::update_layout()
 void SettingsViewSelector::msw_rescale()
 {
     m_toggle->setButtonMinWidth(settings_view_segment_min_width_dip);
-    m_combo->SetMinSize(wxSize(FromDIP(settings_view_combo_width_dip), -1));
+    m_combo->SetMinSize(wxSize(Label::RoomDIP(settings_view_combo_width_dip, this), -1));
     m_combo->Rescale();
     m_customize->msw_rescale();
     apply_visibility();
@@ -200,6 +200,16 @@ void SettingsViewSelector::sys_color_changed()
     m_customize->SetBackgroundColour(GetBackgroundColour());
     m_customize->msw_rescale();
     Refresh();
+    if (m_height > 0)
+        set_height(m_height); // Rescale() measured the box again
+}
+
+void SettingsViewSelector::set_height(int height)
+{
+    m_height = height;
+    m_toggle->setHeight(height);
+    m_combo->SetMinSize(wxSize(m_combo->GetMinSize().x, height));
+    apply_visibility();
 }
 
 } // namespace GUI

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:03-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -10428,6 +10428,12 @@ msgstr ""
 msgid "Abnormal print file data. Please slice again"
 msgstr ""
 
+msgid "The job is not sent to these printers:"
+msgstr ""
+
+msgid "Do you want to continue?"
+msgstr ""
+
 msgid "There is no device available to send printing."
 msgstr ""
 
@@ -14055,6 +14061,9 @@ msgstr ""
 msgid "Cancel upload"
 msgstr ""
 
+msgid "Extruder settings"
+msgstr ""
+
 msgid "Jump to"
 msgstr ""
 
@@ -14288,7 +14297,9 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Your own choice: right-click a setting, a section title or a page to hide it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
 
 msgid "Settings view"
 msgstr ""
@@ -14591,9 +14602,6 @@ msgstr ""
 msgid "Bed type"
 msgstr ""
 
-msgid "Filament Management"
-msgstr ""
-
 msgid "Flushing volumes"
 msgstr ""
 
@@ -14624,13 +14632,10 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr ""
 
-msgid "Synchronize filament list from AMS"
+msgid "Click to edit preset"
 msgstr ""
 
 msgid "Manage filament presets"
-msgstr ""
-
-msgid "Click to edit preset"
 msgstr ""
 
 msgid "Spool Manager"
@@ -14791,9 +14796,6 @@ msgid "Click to change the nozzle."
 msgstr ""
 
 msgid "Empty slot"
-msgstr ""
-
-msgid "Extruder settings"
 msgstr ""
 
 msgid "Sync from printer"
@@ -14996,6 +14998,9 @@ msgstr ""
 msgid ""
 "No printer is connected. Use the AMS of %s? It may have changed since; you "
 "can change any filament in the list afterwards."
+msgstr ""
+
+msgid "Synchronize filament list from AMS"
 msgstr ""
 
 msgid "Sync filaments from CANVAS"
@@ -16157,9 +16162,6 @@ msgstr ""
 msgid "I understand the risk, continue"
 msgstr ""
 
-msgid "Do you want to continue?"
-msgstr ""
-
 msgid "Confirm slicing"
 msgstr ""
 
@@ -16303,6 +16305,16 @@ msgstr ""
 
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
+msgstr ""
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+
+msgid "Restart now"
 msgstr ""
 
 msgid "Switching the language requires application restart.\n"
@@ -16622,6 +16634,16 @@ msgstr ""
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 
+#, c-format
+msgid "%d%% (default)"
+msgstr ""
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+
 msgid "Color set"
 msgstr ""
 
@@ -16643,6 +16665,24 @@ msgid "Colorblind friendly (Red-weak)"
 msgstr ""
 
 msgid "Colorblind friendly (Blue-weak)"
+msgstr ""
+
+msgid "Settings pages"
+msgstr ""
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+
+msgid "Text tabs"
+msgstr ""
+
+msgid "Icons beside the sidebar"
 msgstr ""
 
 msgid "Privacy"
@@ -18224,30 +18264,6 @@ msgstr ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, click \"Confirm\" to "
 "start printing."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr ""
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr ""
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Your nozzle diameter in sliced file is not consistent with the saved nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
 
 #, c-format
 msgid ""
@@ -36403,6 +36419,10 @@ msgstr ""
 msgid "nozzle in preset: %s %s"
 msgstr ""
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr ""
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -41275,9 +41295,6 @@ msgstr ""
 msgid "external spool (%s)"
 msgstr ""
 
-msgid "no usable nozzle"
-msgstr ""
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -41321,7 +41338,23 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr ""
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Your nozzle diameter in sliced file is not consistent with the saved nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
 msgstr ""
 
 #, boost-format
@@ -47359,12 +47392,6 @@ msgid ""
 "EdgeSlicer now?"
 msgstr ""
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-
-msgid "Restart now"
-msgstr ""
-
 msgid "Choose a theme"
 msgstr ""
 
@@ -51690,7 +51717,9 @@ msgstr "Start from"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "The view this one is made from. What you hide and add stays when you choose another one."
+msgstr ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
 
 msgid "Filter settings"
 msgstr "Filter settings"
@@ -51707,10 +51736,41 @@ msgstr "One page has to stay visible."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Show everything again that you hid, in the process, filament and printer settings?"
+msgstr ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK and Apply also switch the settings to the Custom view."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+
+msgid "no usable nozzle"
+msgstr ""
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr ""
 
 #. hint:Precise wall
 msgid ""

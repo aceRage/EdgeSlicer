@@ -745,6 +745,7 @@ set(lisbslic3r_sources
     NozzleStripModel.cpp
     NozzleStripModel.hpp
     PrinterSectionLayout.hpp
+    SidebarLayout.hpp
     ToolSlots.cpp
     ToolSlots.hpp
     ConsistentLayerTime.cpp

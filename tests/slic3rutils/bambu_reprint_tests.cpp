@@ -21,12 +21,14 @@
 #include "slic3r/GUI/BambuReprint.hpp"
 #include "slic3r/GUI/BambuSendMapping.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DualNozzleState.hpp"
 #include "slic3r/GUI/GcodeArchive.hpp"
 
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -487,13 +489,60 @@ TEST_CASE("a Bambu reprint is refused in words when the printer cannot take it",
     SECTION("another nozzle diameter")
     {
         pr.diameters = { { 0.6 }, { 0.4 } };
-        CHECK(refusal(409).find("0.4 mm nozzle on the left extruder") != std::string::npos);
+        // A warning on the desktop: said with the words the app and the hub's page offer "Send anyway" for.
+        const std::string why = refusal(409);
+        CHECK(why.find("0.4 mm nozzle on the left extruder, and Workshop H2D has 0.6 mm there") != std::string::npos);
+        CHECK(why.find("force=1") != std::string::npos);
+        req.force = true;
+        CHECK(BambuReprint::evaluate(pr, job, req, all_on(), auto_h2d(job)).status == 200);
+        // The preview sends nothing: it shows the sheet with the warning on it.
+        req.force   = false;
+        req.preview = true;
+        const BambuReprint::Evaluation ev = BambuReprint::evaluate(pr, job, req, all_on(), auto_h2d(job));
+        CHECK(ev.status == 200);
+        CHECK(ev.can_send);
+        CHECK(ev.preview["warnings"].dump().find("0.6 mm") != std::string::npos);
+    }
+    SECTION("force goes past the nozzle size it was shown for, not past a nozzle too soft for the filament")
+    {
+        pr.diameters          = { { 0.6 }, { 0.4 } };
+        pr.nozzle_hrc         = { 20, 20 };
+        BambuReprint::Env env = all_on();
+        env.required_hrc      = [](const std::string& type) { return type == "PETG" ? 40 : 0; };
+        req.force             = true;
+        const BambuReprint::Evaluation ev = BambuReprint::evaluate(pr, job, req, env, auto_h2d(job));
+        CHECK(ev.status == 409);
+        CHECK(ev.error.find("force=1") == std::string::npos);
+    }
+    SECTION("a printer that reported no nozzle size")
+    {
+        pr.diameters = { {}, {} };
+        CHECK(BambuReprint::evaluate(pr, job, req, all_on(), auto_h2d(job)).status == 200);
+    }
+    SECTION("a rack without the size refuses the print, forced or not; an upload starts nothing and may go on")
+    {
+        pr.nozzle_rack = true;
+        pr.diameters   = { { 0.4 }, { 0.6, 0.8 } };
+        for (const bool force : { false, true }) {
+            req.force             = force;
+            const std::string why = refusal(409);
+            CHECK(why.find("0.4 mm nozzle on the right extruder, and Workshop H2D has no nozzle of that size there") != std::string::npos);
+            CHECK(why.find("force=1") == std::string::npos);
+            CHECK(why.find("anyway") == std::string::npos);
+        }
+        req.preview = true;
+        CHECK(refusal(409).find("no nozzle of that size") != std::string::npos);
+        req.preview = false;
+        req.mode    = "upload";
+        req.force   = false;
+        CHECK(refusal(409).find("force=1") != std::string::npos);
         req.force = true;
         CHECK(BambuReprint::evaluate(pr, job, req, all_on(), auto_h2d(job)).status == 200);
     }
     SECTION("an H2C rack holds the diameter: the right extruder has it")
     {
-        pr.diameters = { { 0.4 }, { 0.6, 0.4 } };
+        pr.nozzle_rack = true;
+        pr.diameters   = { { 0.4 }, { 0.6, 0.4 } };
         CHECK(BambuReprint::evaluate(pr, job, req, all_on(), auto_h2d(job)).status == 200);
     }
     SECTION("a soft nozzle for a filament that needs a hard one")
@@ -511,6 +560,79 @@ TEST_CASE("a Bambu reprint is refused in words when the printer cannot take it",
     {
         req.mapping = "1:0-3"; // the empty slot
         CHECK(refusal(400).find("empty") != std::string::npos);
+    }
+}
+
+// Every send reads the printer's sizes here; the job counts extruders from the left, the printer from the right.
+TEST_CASE("the nozzle sizes a Bambu printer reports, by the job's extruders", "[BambuReprint][NozzleSizes]")
+{
+    using Sizes = std::vector<std::vector<double>>;
+    auto sizes = [](const MachineObject& obj, const std::vector<int>& map, size_t extruders) {
+        Sizes out = DualNozzle::reported_nozzle_sizes(&obj, map, extruders);
+        for (std::vector<double>& side : out)
+            for (double& d : side) d = std::round(d * 100.) / 100.; // reported as float
+        return out;
+    };
+    auto extruder = [](int id, float diameter) {
+        Extder e;
+        e.id                      = id;
+        e.nozzle_id               = id;
+        e.current_nozzle_type     = ntHardenedSteel;
+        e.current_nozzle_diameter = diameter;
+        return e;
+    };
+    auto nozzle = [](int id, float diameter) {
+        Nozzle n;
+        n.id          = id;
+        n.nozzle_type = ntHardenedSteel;
+        n.diameter    = diameter;
+        return n;
+    };
+    MachineObject obj { nullptr, "fake-h2d", "FAKEH2D0000003", "127.0.0.1" };
+
+    SECTION("H2D: physical 0 is the right one")
+    {
+        obj.m_extder_data.extders = { extruder(0, 0.6f), extruder(1, 0.4f) };
+        CHECK(sizes(obj, { 1, 0 }, 2) == Sizes{ { 0.4 }, { 0.6 } });
+        const auto used = extruders_of_used_filaments({ 1, 2 }, { 1, 2 }, 2);
+        CHECK(check_send_nozzles({ 0.4, 0.6 }, sizes(obj, { 1, 0 }, 2), used, false).level == SendNozzleCheck::Level::Ok);
+        CHECK(check_send_nozzles({ 0.6, 0.4 }, sizes(obj, { 1, 0 }, 2), used, false).sizes.size() == 2);
+    }
+    SECTION("H2C: the rack belongs to the right one")
+    {
+        obj.m_extder_data.extders = { extruder(0, 0.6f), extruder(1, 0.4f) };
+        obj.m_nozzle_data.nozzles = { nozzle(0, 0.6f), nozzle(1, 0.4f), nozzle(0x10, 0.2f) };
+        CHECK(sizes(obj, { 1, 0 }, 2) == Sizes{ { 0.4 }, { 0.6, 0.2 } });
+    }
+    SECTION("one extruder")
+    {
+        obj.m_extder_data.extders = { extruder(0, 0.8f) };
+        CHECK(sizes(obj, {}, 1) == Sizes{ { 0.8 } });
+    }
+    SECTION("a size the report left out is not the 0.4 that stands in for it")
+    {
+        Nozzle unnamed            = nozzle(0, 0.4f);
+        unnamed.diameter_reported = false;
+        obj.m_extder_data.extders = { extruder(0, 0.4f), extruder(1, 0.6f) };
+        obj.m_nozzle_data.nozzles = { unnamed, nozzle(1, 0.6f) };
+        CHECK(sizes(obj, { 1, 0 }, 2) == Sizes{ { 0.6 }, {} });
+        obj.m_nozzle_data.nozzles.push_back(nozzle(0x10, 0.8f)); // with a rack
+        CHECK(sizes(obj, { 1, 0 }, 2) == Sizes{ { 0.6 }, { 0.8 } });
+    }
+    SECTION("a printer that names no nozzle type, as a P1")
+    {
+        obj.m_extder_data.extders                             = { extruder(0, 0.4f) };
+        obj.m_extder_data.extders.front().current_nozzle_type = ntUndefine;
+        obj.m_nozzle_data.nozzles                             = { nozzle(0, 0.4f) };
+        CHECK(sizes(obj, {}, 1) == Sizes{ {} });
+    }
+    SECTION("a printer that has not reported yet") { CHECK(sizes(obj, {}, 1) == Sizes{ {} }); }
+    SECTION("nothing reported")
+    {
+        obj.m_nozzle_data.nozzles.clear();
+        obj.m_extder_data.extders = { Extder() };
+        CHECK(sizes(obj, {}, 1) == Sizes{ {} });
+        CHECK(DualNozzle::reported_nozzle_sizes(nullptr, {}, 2) == Sizes{ {}, {} });
     }
 }
 

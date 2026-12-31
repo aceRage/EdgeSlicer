@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:03-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -11056,6 +11056,12 @@ msgstr "正在準備列印作業"
 msgid "Abnormal print file data. Please slice again"
 msgstr "列印檔案資料異常，請重新切片"
 
+msgid "The job is not sent to these printers:"
+msgstr "該工作不會傳送至以下印表機："
+
+msgid "Do you want to continue?"
+msgstr "是否繼續？"
+
 msgid "There is no device available to send printing."
 msgstr "沒有可用的機臺可以傳送列印。"
 
@@ -14805,6 +14811,9 @@ msgstr "已取消"
 msgid "Cancel upload"
 msgstr "取消上傳"
 
+msgid "Extruder settings"
+msgstr "擠出機設定"
+
 msgid "Jump to"
 msgstr "跳至"
 
@@ -15038,7 +15047,9 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "您自己的選擇：在設定、區段標題或頁面上按右鍵即可將其隱藏，也可以使用齒輪按鈕。您變更過的設定保持可見。"
+msgstr ""
+"您自己的選擇：在設定、區段標題或頁面上按右鍵即可將其隱藏，也可以使用齒輪按"
+"鈕。您變更過的設定保持可見。"
 
 msgid "Settings view"
 msgstr "設定檢視"
@@ -15359,9 +15370,6 @@ msgstr "機器已連線，目前處於工作模式"
 msgid "Bed type"
 msgstr "列印板類型"
 
-msgid "Filament Management"
-msgstr "線材管理"
-
 msgid "Flushing volumes"
 msgstr "廢料體積"
 
@@ -15396,14 +15404,11 @@ msgstr "「線材管理」中只新增一種線材時，無法使用混色匹配
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "正在更新「線材」和「混色」清單..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "從 AMS 同步線材清單"
+msgid "Click to edit preset"
+msgstr "點擊編輯預設檔設定"
 
 msgid "Manage filament presets"
 msgstr "管理線材預設"
-
-msgid "Click to edit preset"
-msgstr "點擊編輯預設檔設定"
 
 msgid "Spool Manager"
 msgstr "料盤管理器"
@@ -15569,9 +15574,6 @@ msgstr "點擊以更換噴嘴。"
 
 msgid "Empty slot"
 msgstr "空槽位"
-
-msgid "Extruder settings"
-msgstr "擠出機設定"
 
 msgid "Sync from printer"
 msgstr "從列印設備同步"
@@ -15794,6 +15796,9 @@ msgid ""
 msgstr ""
 "未連線列印設備。是否使用 %s 的 AMS？它之後可能已變動；之後可變更清單中的任何"
 "線材。"
+
+msgid "Synchronize filament list from AMS"
+msgstr "從 AMS 同步線材清單"
 
 msgid "Sync filaments from CANVAS"
 msgstr "從 CANVAS 同步線材"
@@ -17022,9 +17027,6 @@ msgstr "未經驗證的列印頭上的曲面頂層"
 msgid "I understand the risk, continue"
 msgstr "我了解風險，繼續"
 
-msgid "Do you want to continue?"
-msgstr "是否繼續？"
-
 msgid "Confirm slicing"
 msgstr "確認切片"
 
@@ -17176,6 +17178,16 @@ msgstr "無法套用圖片。"
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "已套用圖片填色：%1% 個面片，%2% 個線材。"
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr "文字大小 %s%% 將在重新啟動後生效:現在重新啟動 EdgeSlicer 嗎?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "如果專案有未儲存的變更，會先詢問您是否儲存。"
+
+msgid "Restart now"
+msgstr "立即重新啟動"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "切換語言要求重啟應用程式。\n"
@@ -17519,6 +17531,18 @@ msgstr "啟用深色模式"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "目前的佈景主題決定淺色或深色（主選單 > 佈景主題...）。"
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%%(預設)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"將 EdgeSlicer 的文字變小或變大。含文字的列和按鈕隨之調整,圖示大小不變。在系統"
+"顯示縮放的基礎上生效,重新啟動後可見。"
+
 msgid "Color set"
 msgstr "色彩組"
 
@@ -17547,6 +17571,28 @@ msgstr "色盲友善（紅色弱）"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "色盲友善（藍色弱）"
+
+msgid "Settings pages"
+msgstr "設定頁面"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"側邊欄如何顯示列印參數、物件和列印板設定的頁面（品質、強度、速度等）。\n"
+"文字分頁：在設定上方顯示帶名稱的分頁。\n"
+"側邊欄旁的圖示：從側邊欄伸入 3D 檢視的小圖示，為設定留出更多空間。將滑鼠指向"
+"圖示即可查看名稱。側邊欄浮動時顯示帶名稱的分頁。"
+
+msgid "Text tabs"
+msgstr "文字分頁"
+
+msgid "Icons beside the sidebar"
+msgstr "側邊欄旁的圖示"
 
 msgid "Privacy"
 msgstr "隱私權"
@@ -19324,31 +19370,6 @@ msgid ""
 msgstr ""
 "AMS 設定中存在一些未知的線材。請檢查是否符合所需的線材。如果符合，按『確定』"
 "以開始列印作業。"
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"此作業切片所用的噴嘴尺寸是該擠出機上列印設備沒有的：%s。請在「準備」側邊欄變"
-"更噴嘴尺寸（或從列印設備同步）後重新切片。"
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "預設中的噴嘴：%.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "記錄的噴嘴：%.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"切片檔案中的噴嘴直徑與記憶中的噴嘴不一致。如果您最近更換了噴嘴，請前往「設備 "
-"> 列印機部件」更新設定。"
 
 #, c-format
 msgid ""
@@ -40000,6 +40021,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "預設中的噴嘴：%s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "記錄的噴嘴：%.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -45285,9 +45310,6 @@ msgstr "無 AMS"
 msgid "external spool (%s)"
 msgstr "外部料盤（%s）"
 
-msgid "no usable nozzle"
-msgstr "無可用噴嘴"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -45336,8 +45358,25 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "線材 %d：槽位 %s 已無線材。"
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"此作業切片所用的噴嘴尺寸是該擠出機上列印設備沒有的：%s。請在「準備」側邊欄變"
+"更噴嘴尺寸（或從列印設備同步）後重新切片。"
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"切片檔案中的噴嘴直徑與記憶中的噴嘴不一致。如果您最近更換了噴嘴，請前往「設備 "
+"> 列印機部件」更新設定。"
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "預設中的噴嘴：%.1f %s"
 
 #, boost-format
 msgid ""
@@ -51868,12 +51907,6 @@ msgid ""
 msgstr ""
 "已套用「%s」佈景主題。其字型在重新啟動後顯示：現在重新啟動 EdgeSlicer 嗎？"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "如果專案有未儲存的變更，會先詢問您是否儲存。"
-
-msgid "Restart now"
-msgstr "立即重新啟動"
-
 msgid "Choose a theme"
 msgstr "選擇佈景主題"
 
@@ -56415,6 +56448,36 @@ msgstr "要重新顯示您在列印參數、線材和印表機設定中隱藏的
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "按「確定」或「套用」也會將設定切換到自訂檢視。"
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "%1%擠出機沒有可用噴嘴。請在列印前檢查。"
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr "%1%擠出機及其噴嘴架沒有此專案使用的 %2% mm 可用噴嘴。請在列印前加入。"
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"印表機未回報%1%擠出機的噴嘴尺寸。此專案使用 %2% mm：請在列印前檢查噴嘴。"
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr "%1%擠出機的噴嘴為 %2% mm，此專案使用 %3% mm。請在列印前更換。"
+
+msgid "no usable nozzle"
+msgstr "無可用噴嘴"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "現有 %1% mm，需要 %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -56772,6 +56835,13 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？列印 ABS 等容易翹曲的材料時，適當提高熱床溫度可降低翹曲的機率。"
+
+#~ msgid "Filament Management"
+#~ msgstr "線材管理"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
 
 #~ msgid ""
 #~ "Your own choice: right-click a setting, a section title or a page to hide "

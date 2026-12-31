@@ -1,4 +1,5 @@
 #include "2DBed.hpp"
+#include "Widgets/Label.hpp"
 #include "GUI_App.hpp"
 #include "GUI_Colors.hpp"
 
@@ -213,7 +214,7 @@ void Bed_2D::repaint(const std::vector<Vec2d>& shape)
 
 	static const auto origin_label = wxString("(0,0)");
 	dc.SetTextForeground(wxColour("#FFFFFF"));
-    dc.SetFont(wxFont(10, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
+    dc.SetFont(Label::ScaledFont(wxFont(10, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL)));
 	auto extent = dc.GetTextExtent(origin_label);
 	const auto origin_label_x = origin_px(0) + 2;                       // ORCA always draw (0,0) text in axes bounding box
 	const auto origin_label_y = origin_px(1) - extent.GetHeight() - 2;
@@ -229,7 +230,7 @@ void Bed_2D::repaint(const std::vector<Vec2d>& shape)
         std::min(m_pos(1),bb.min(1))
     ),ch);
     dc.SetTextForeground(wxColour(StateColor::darkModeColorFor("#262E30")));
-    dc.SetFont(wxFont(10, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
+    dc.SetFont(Label::ScaledFont(wxFont(10, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL)));
     dc.DrawText(grid_label, draw_bb(0), draw_bb(1) + 5);
 
 	// draw current position

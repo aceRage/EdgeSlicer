@@ -5,6 +5,7 @@
 // synced printer state in the project config.
 
 #include "libslic3r/BambuDualNozzleSync.hpp"
+#include "libslic3r/NozzleOverride.hpp" // SendNozzleCheck
 
 #include <wx/event.h>
 #include <wx/timer.h>
@@ -30,6 +31,9 @@ std::vector<double> preset_nozzle_diameters();
 
 // The machine selected in the Device tab when it is a two-extruder printer, else nullptr.
 MachineObject *selected_machine();
+// A pretend printer (PretendPrinter.hpp) is never what a plate is arranged for: its serial would go into the project. Only a
+// test copy started with SNORCA_PRETEND_ARRANGE=1 takes it, to check the arrangement window without a printer.
+bool left_out_of_arrangement(const MachineObject *obj);
 // Whether obj is the model the edited preset is for (BambuStudio get_machine_sync_status).
 bool machine_matches_preset(MachineObject *obj);
 
@@ -40,7 +44,16 @@ DualNozzleSync::PrinterState printer_state(MachineObject *obj);
 // so an H3C's nine-slot rack never reached "Sync from printer" (owner bug 2026-11-07). has_report stays false.
 DualNozzleSync::PrinterState nozzle_report_state(MachineObject *obj);
 // The nozzles obj reports, appended to s (no app needed; the part of nozzle_report_state() tests can run headless).
-void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj);
+void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *obj, bool known_sizes = false);
+
+// Per logical extruder (of `extruders`) the nozzle sizes obj reports, the mounted one first, on a printer with a nozzle rack
+// the rack's too; empty where it reported none. `physical_extruder_map`: the job's. No app needed.
+std::vector<std::vector<double>> reported_nozzle_sizes(const MachineObject *obj, const std::vector<int> &physical_extruder_map, size_t extruders);
+// The nozzle sizes the sliced plate prints with against those (check_send_nozzles()), rack slots included: what the send
+// dialog, "send to several printers" and a phone or hub send of a plate all ask. The plate need not be the current one.
+SendNozzleCheck check_send_nozzles(const MachineObject *obj, PartPlate *plate);
+// The finding in the words of the send dialogs, translated; empty when the level is Ok. `rack_printer`: obj has a nozzle rack.
+std::vector<wxString> send_nozzle_texts(const SendNozzleCheck &check, bool rack_printer);
 
 // Filaments printed on the plate, with the project's colours and filament types.
 std::vector<DualNozzleSync::ProjectFilament> plate_filaments(PartPlate *plate);
