@@ -67,6 +67,14 @@ struct Request
     // exactly one plate with that fingerprint).
     std::string worklist_job;
     std::string worklist_input_hash;
+    // Work List PR 8b: an automatic start (the scheduler's ticket, trigger "auto"). For a Bambu
+    // printer the window must already have the printer selected and connected (nothing is selected),
+    // the send must be LAN-only start_local_print, and BambuReprint::auto_start_refusal() must pass
+    // against what the hub verified: `worklist_verified` (the ticket's overrides.verified) and the
+    // job's colour policy.
+    bool           worklist_auto { false };
+    nlohmann::json worklist_verified = nlohmann::json::array();
+    bool           worklist_colour_ignore { false };
 };
 
 // Everything prepare() worked out on the GUI thread; run() only performs the transfer.

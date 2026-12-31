@@ -41,7 +41,9 @@ PrinterView printer_view(const nlohmann::json& row, Time now, Time state_since);
 struct AutoPick
 {
     std::string    job_id, printer;
-    nlohmann::json overrides = nlohmann::json::object(); // {mapping: "<filament>:<position>,..."}: the slots the check verified
+    // {mapping: "<filament>:<position>,..."}: the slots the check verified; a Bambu printer (PR 8b):
+    // {ams_mapping: "<filament>:<ams>-<slot>,...", verified: [{index, wire, type, colour}]}
+    nlohmann::json overrides = nlohmann::json::object();
 };
 
 struct AutoWait
@@ -63,13 +65,19 @@ struct AutoPlan
 //   * a printer with one of our jobs in Unknown (an interrupted or lost send) takes nothing until a
 //     person resolves it (NeedsAttention);
 //   * the job's filaments must map onto the printer's toolheads slot by slot (the mapping the check
-//     verified is what the send uses); anything else is FilamentNotChecked.
+//     verified is what the send uses); anything else is FilamentNotChecked. PR 8b: a Bambu printer's
+//     AMS slots the same way (ams_mapping + verified), whether the job's mapping is fixed or not.
 // `ctx.paused`, quiet hours, the stagger and the one-dispatch rule come in through `ctx`.
 AutoPlan plan_auto(const Document& d, const std::vector<PrinterView>& printers, const Context& ctx);
 
 // The toolhead mapping the compatibility check verified, as the send's "<filament>:<position>,..."
 // wire: every used filament on a slot of a "toolheads" printer, else "" (not fully checked).
 std::string verified_mapping(const Report& r, const Loaded& loaded);
+// PR 8b: a Bambu AMS ("ams" rows) gives "<filament>:<ams_id>-<slot_id>,..." the same way: every used
+// filament on an AMS slot whose type the printer names (never the external spool holder 254 / 255).
+// verified_slots() lists those slots as the check saw them, [{index, wire, type, colour}], for the
+// executor to compare with the live AMS right before the send ([] when verified_mapping() is "").
+nlohmann::json verified_slots(const Report& r, const Loaded& loaded);
 
 // ---- notifications (design 9) ------------------------------------------------------------------------
 

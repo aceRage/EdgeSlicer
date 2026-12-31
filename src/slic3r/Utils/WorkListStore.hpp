@@ -151,6 +151,9 @@ public:
     struct AutoTick
     {
         std::string ticket, job_id, printer; // a start to hand to a slicer window ("" = none this tick)
+        // PR 8b: the only window that may execute it (the row's `instance`), for a Bambu printer: the
+        // window whose live LAN session the row is, with the printer selected. 0 = any window.
+        long        only_pid { 0 };
     };
     // One scheduler tick (design 4.2): plans with plan_auto() on the hub's printer rows, and on a go
     // writes the job Sending with a new attempt (trigger auto, the token that authorised it), spends
