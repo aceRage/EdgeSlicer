@@ -8,6 +8,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PrintMode.hpp"
+#include "libslic3r/PrinterSectionLayout.hpp"
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
@@ -94,7 +95,7 @@ PrintModePanel::PrintModePanel(wxWindow *parent)
                            "Mirror: as Copy, the copy mirrored. Copy and Mirror keep the copy's part of the plate free."));
     m_modes = new RadioGroup(this, std::vector<wxString>{ _L("Mirror"), _L("Copy"), _L("Single"), _L("Multi") });
     m_modes->SetSelection(pm_radio_index(pmMulti));
-    mode_row->Add(m_title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(10));
+    mode_row->Add(m_title, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(PrinterSection::LABEL_GAP));
     mode_row->Add(m_modes, 0, wxALIGN_CENTER_VERTICAL);
     sizer->Add(mode_row, 0, wxEXPAND);
 
@@ -104,8 +105,8 @@ PrintModePanel::PrintModePanel(wxWindow *parent)
     auto *tool_sizer = new wxBoxSizer(wxHORIZONTAL);
     m_tool_title     = new wxStaticText(m_tool_row, wxID_ANY, _L("Nozzle / slot"));
     m_tool_title->SetFont(Label::Body_14);
-    m_tools = new ComboBox(m_tool_row, wxID_ANY, wxEmptyString, wxDefaultPosition, { -1, FromDIP(30) }, 0, nullptr, wxCB_READONLY);
-    tool_sizer->Add(m_tool_title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(10));
+    m_tools = new ComboBox(m_tool_row, wxID_ANY, wxEmptyString, wxDefaultPosition, { -1, FromDIP(PrinterSection::CONTROL_H) }, 0, nullptr, wxCB_READONLY);
+    tool_sizer->Add(m_tool_title, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(PrinterSection::LABEL_GAP));
     tool_sizer->Add(m_tools, 1, wxEXPAND);
     m_tool_row->SetSizer(tool_sizer);
     m_tool_row->Hide();
@@ -115,7 +116,7 @@ PrintModePanel::PrintModePanel(wxWindow *parent)
     m_hint = new wxStaticText(this, wxID_ANY, wxEmptyString);
     m_hint->SetFont(Label::Body_12);
     m_hint->Hide();
-    sizer->Add(m_hint, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+    sizer->Add(m_hint, 0, wxTOP, FromDIP(PrinterSection::ROW_GAP));
 
     SetSizer(sizer);
     update_colours();
@@ -204,7 +205,7 @@ bool PrintModePanel::refresh()
     default: break;
     }
     m_hint->SetLabel(hint);
-    int wrap = GetParent() != nullptr ? GetParent()->GetClientSize().GetWidth() - FromDIP(28) : 0;
+    int wrap = GetParent() != nullptr ? GetParent()->GetClientSize().GetWidth() - FromDIP(2 * PrinterSection::SIDE_MARGIN) : 0;
     if (wrap < FromDIP(150))
         wrap = FromDIP(300);
     m_hint->Wrap(wrap);
@@ -290,7 +291,7 @@ void PrintModePanel::sys_color_changed()
 void PrintModePanel::msw_rescale()
 {
     m_tools->Rescale();
-    m_tools->SetMinSize({ -1, FromDIP(30) });
+    m_tools->SetMinSize({ -1, FromDIP(PrinterSection::CONTROL_H) });
     Layout();
 }
 
