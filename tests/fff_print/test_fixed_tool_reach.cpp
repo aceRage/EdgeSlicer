@@ -377,15 +377,15 @@ TEST_CASE("Copy and Mirror: nothing is laid in the part of the bed the mode keep
             CHECK(s.noticed("Skirt shortened at the edge of the area Copy and Mirror modes keep free."));
         }
 
-        // The raft reaches 6.3 mm past the box. Away from the edge the spiral lifts of the same print swing out further than
+        // The raft reaches 6.3 mm past the boxes. Away from the edge the spiral lifts of the same print swing out further than
         // the 0.2 mm left here.
         const DynamicPrintConfig lift = with({ { "raft_layers", "2" }, { "z_hop", "0.6" }, { "z_hop_types", "Spiral Lift" }, { "retraction_minimum_travel", "0.5" } });
         Sliced                   lifts, free;
-        slice(lifts, { { limit - 26.5, 100., 1 } }, lift);
+        slice(lifts, { { limit - 26.5, 100., 1 }, { limit - 26.5, 40., 1 } }, lift);
         CHECK(lifts.refused == "");
         CHECK(lifts.error == "");
         CHECK(lifts.travel_max_x() <= limit + 0.1);
-        slice(free, { { limit - 66.5, 100., 1 } }, lift);
+        slice(free, { { limit - 66.5, 100., 1 }, { limit - 66.5, 40., 1 } }, lift);
         CHECK(free.travel_max_x() + 40. > limit + 0.5);
 
         Sliced raft;
