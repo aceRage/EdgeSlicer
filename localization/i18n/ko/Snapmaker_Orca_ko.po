@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -16179,12 +16179,15 @@ msgstr "압출기 %d의 랙: %smm(랙 순서의 슬롯)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "이 프로젝트의 노즐 크기: %smm."
 
+msgid "No process fits this nozzle size"
+msgstr "이 노즐 크기에 맞는 프로세스가 없습니다"
+
+msgid "Nozzles"
+msgstr "노즐"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "여기에서 출력되는 이 플레이트의 필라멘트: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "이 노즐 크기에 맞는 프로세스가 없습니다"
 
 msgid "Click to change the nozzle."
 msgstr "클릭하여 노즐을 변경합니다."
@@ -18312,6 +18315,30 @@ msgstr "색각 이상 친화(적색약)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "색각 이상 친화(청색약)"
+
+msgid "Settings pages"
+msgstr "설정 페이지"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"사이드바에서 프로세스, 개체, 플레이트 설정 페이지(품질, 강도, 속도 등)를 표시"
+"하는 방법입니다.\n"
+"텍스트 탭: 설정 위에 이름이 있는 탭을 표시합니다.\n"
+"사이드바 옆에 아이콘: 사이드바에서 3D 뷰로 튀어나온 작은 아이콘으로, 설정에 "
+"더 많은 공간을 남깁니다. 아이콘을 가리키면 이름이 표시됩니다. 사이드바가 떠 "
+"있는 동안에는 이름이 있는 탭이 표시됩니다."
+
+msgid "Text tabs"
+msgstr "텍스트 탭"
+
+msgid "Icons beside the sidebar"
+msgstr "사이드바 옆에 아이콘"
 
 msgid "Privacy"
 msgstr "개인 정보 보호"
@@ -57812,9 +57839,6 @@ msgstr "개인 재료 통계"
 
 msgid "IP-Address"
 msgstr "IP 주소"
-
-msgid "Nozzles"
-msgstr "노즐"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -16749,12 +16749,15 @@ msgstr "Стойка экструдера %d: %s мм (слоты в поряд�
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Размеры сопел в этом проекте: %s мм."
 
+msgid "No process fits this nozzle size"
+msgstr "Ни один процесс не подходит к этому размеру сопла"
+
+msgid "Nozzles"
+msgstr "Сопла"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Прутки на этом столе, печатающиеся здесь: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Ни один процесс не подходит к этому размеру сопла"
 
 msgid "Click to change the nozzle."
 msgstr "Нажмите, чтобы сменить сопло."
@@ -18958,6 +18961,31 @@ msgstr "Для дальтоников (слабо виден красный)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Для дальтоников (слабо виден синий)"
+
+msgid "Settings pages"
+msgstr "Страницы настроек"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Как боковая панель показывает страницы настроек процесса, моделей и стола "
+"(Качество, Сила, Скорость...).\n"
+"Текстовые вкладки: вкладки с названиями над настройками.\n"
+"Значки рядом с боковой панелью: маленькие значки, которые выступают из "
+"боковой панели в 3D-вид, поэтому настройкам остаётся больше места. Наведите "
+"указатель на значок, чтобы увидеть название. Пока панель плавающая, "
+"показываются вкладки с названиями."
+
+msgid "Text tabs"
+msgstr "Текстовые вкладки"
+
+msgid "Icons beside the sidebar"
+msgstr "Значки рядом с боковой панелью"
 
 msgid "Privacy"
 msgstr "Конфиденциальность"
@@ -60501,9 +60529,6 @@ msgstr "Личная статистика материалов"
 
 msgid "IP-Address"
 msgstr "IP-адрес"
-
-msgid "Nozzles"
-msgstr "Сопла"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -16704,12 +16704,15 @@ msgstr "Stojak ekstrudera %d: %s mm (sloty w kolejności stojaka)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Rozmiary dysz w tym projekcie: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Żaden proces nie pasuje do tego rozmiaru dyszy"
+
+msgid "Nozzles"
+msgstr "Dysze"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenty na tej płycie drukowane tutaj: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Żaden proces nie pasuje do tego rozmiaru dyszy"
 
 msgid "Click to change the nozzle."
 msgstr "Kliknij, aby zmienić dyszę."
@@ -18907,6 +18910,31 @@ msgstr "Dla daltonistów (słabe widzenie czerwieni)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Dla daltonistów (słabe widzenie błękitu)"
+
+msgid "Settings pages"
+msgstr "Strony ustawień"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Jak pasek boczny pokazuje strony ustawień procesu, obiektów i płyty (Jakość, "
+"Siła, Prędkość...).\n"
+"Karty tekstowe: karty z nazwami nad ustawieniami.\n"
+"Ikony obok paska bocznego: małe ikony, które wystają z paska bocznego do "
+"widoku 3D, dzięki czemu na ustawienia zostaje więcej miejsca. Wskaż ikonę, "
+"aby zobaczyć jej nazwę. Gdy pasek boczny jest pływający, pokazywane są karty "
+"z nazwami."
+
+msgid "Text tabs"
+msgstr "Karty tekstowe"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikony obok paska bocznego"
 
 msgid "Privacy"
 msgstr "Prywatność"
@@ -60291,9 +60319,6 @@ msgstr "Statystyki materiałów prywatnych"
 
 msgid "IP-Address"
 msgstr "Adres IP"
-
-msgid "Nozzles"
-msgstr "Dysze"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

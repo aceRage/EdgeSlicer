@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16848,12 +16848,15 @@ msgstr "Rek van extruder %d: %s mm (slots in rekvolgorde)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Mondstukmaten in dit project: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Geen proces past bij deze mondstukmaat"
+
+msgid "Nozzles"
+msgstr "Mondstukken"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenten op deze plaat die hier printen: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Geen proces past bij deze mondstukmaat"
 
 msgid "Click to change the nozzle."
 msgstr "Klik om het mondstuk te wijzigen."
@@ -19088,6 +19091,31 @@ msgstr "Kleurenblindvriendelijk (roodzwak)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Kleurenblindvriendelijk (blauwzwak)"
+
+msgid "Settings pages"
+msgstr "Instellingenpagina's"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Hoe de zijbalk de pagina's van de proces-, object- en plaatinstellingen "
+"toont (Kwaliteit, Sterkte, Snelheid...).\n"
+"Teksttabbladen: tabbladen met namen boven de instellingen.\n"
+"Pictogrammen naast de zijbalk: kleine pictogrammen die uit de zijbalk in de "
+"3D-weergave steken, waardoor er meer ruimte voor de instellingen overblijft. "
+"Wijs een pictogram aan om de naam te zien. Zolang de zijbalk zweeft, worden "
+"de tabbladen met namen getoond."
+
+msgid "Text tabs"
+msgstr "Teksttabbladen"
+
+msgid "Icons beside the sidebar"
+msgstr "Pictogrammen naast de zijbalk"
 
 msgid "Privacy"
 msgstr "Privacy"
@@ -60948,9 +60976,6 @@ msgstr "Persoonlijke materiaalstatistieken"
 
 msgid "IP-Address"
 msgstr "IP-adres"
-
-msgid "Nozzles"
-msgstr "Mondstukken"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
