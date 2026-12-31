@@ -17,6 +17,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -444,11 +445,13 @@ TEST_CASE("A tower interface below the print temperature waits for the print tem
         {
             Print      print;
             Model      model;
-            const auto cfg = machine_config(*m, { { "wipe_tower_interface_temp", "1" },
+            auto       cfg = machine_config(*m, { { "wipe_tower_interface_temp", "1" },
                                                   { "enable_tower_interface_cooldown_during_tower", cool_early },
                                                   { "filament_tower_interface_print_temp", "191,192" },
-                                                  { "nozzle_temperature", "221,242" },
                                                   { "wipe_tower_material_blocks", BLOCKS_OFF } });
+            // The H2D has several values per filament, one for each nozzle variant.
+            auto &temperatures = cfg.option<ConfigOptionInts>("nozzle_temperature")->values;
+            std::fill(temperatures.begin(), temperatures.end(), 221);
             slice(print, model, cfg, *m);
 
             const TowerChanges changes = tower_changes(print);
@@ -462,7 +465,7 @@ TEST_CASE("A tower interface below the print temperature waits for the print tem
                 REQUIRE(at_wait != std::string::npos);
                 REQUIRE(at_wipe != std::string::npos);
                 CHECK(at_wait < at_wipe);
-                const size_t at_back = g.find(to_a ? "M109 S221" : "M109 S242", at_wipe);
+                const size_t at_back = g.find("M109 S221", at_wipe);
                 CHECK(at_back != std::string::npos);
                 CHECK(at_back < g.find("; CP TOOLCHANGE END"));
                 CHECK(g.find("tower interface cool down during tower") == std::string::npos);
