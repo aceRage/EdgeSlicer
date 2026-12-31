@@ -65,6 +65,7 @@
     "preferred_orientation": "0",
     "printable_area": "0x0,260x0,260x260,0x260",
     "printable_height": "255",
+    "printer_flush_multiplier": "0.17",
     "printer_technology": "FFF",
     "printer_variant": "0.4",
     "printhost_authorization_type": "key",
