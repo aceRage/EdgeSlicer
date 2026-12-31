@@ -833,11 +833,11 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
     } else {
         // BBS: GUI refactor: move gizmo to the right
         if (abs(last_move_input_window_width) > 0.01f) {
-            if (x + last_move_input_window_width > m_glcanvas.get_canvas_size().get_width()) {
-                if (last_move_input_window_width > m_glcanvas.get_canvas_size().get_width())
+            if (x + last_move_input_window_width > m_glcanvas.get_free_right()) {
+                if (last_move_input_window_width > m_glcanvas.get_free_right())
                     x = 0;
                 else
-                    x = m_glcanvas.get_canvas_size().get_width() - last_move_input_window_width;
+                    x = m_glcanvas.get_free_right() - last_move_input_window_width;
             }
         }
 #if BBS_TOOLBAR_ON_TOP
@@ -1567,11 +1567,11 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
     } else {
         // BBS: GUI refactor: move gizmo to the right
         if (abs(last_rotate_input_window_width) > 0.01f) {
-            if (x + last_rotate_input_window_width > m_glcanvas.get_canvas_size().get_width()) {
-                if (last_rotate_input_window_width > m_glcanvas.get_canvas_size().get_width())
+            if (x + last_rotate_input_window_width > m_glcanvas.get_free_right()) {
+                if (last_rotate_input_window_width > m_glcanvas.get_free_right())
                     x = 0;
                 else
-                    x = m_glcanvas.get_canvas_size().get_width() - last_rotate_input_window_width;
+                    x = m_glcanvas.get_free_right() - last_rotate_input_window_width;
             }
         }
 #if BBS_TOOLBAR_ON_TOP
@@ -1783,11 +1783,11 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
     } else {
         //BBS: GUI refactor: move gizmo to the right
         if (abs(last_scale_input_window_width) > 0.01f) {
-            if (x + last_scale_input_window_width > m_glcanvas.get_canvas_size().get_width()) {
-                if (last_scale_input_window_width > m_glcanvas.get_canvas_size().get_width())
+            if (x + last_scale_input_window_width > m_glcanvas.get_free_right()) {
+                if (last_scale_input_window_width > m_glcanvas.get_free_right())
                     x = 0;
                 else
-                    x = m_glcanvas.get_canvas_size().get_width() - last_scale_input_window_width;
+                    x = m_glcanvas.get_free_right() - last_scale_input_window_width;
             }
         }
 #if BBS_TOOLBAR_ON_TOP

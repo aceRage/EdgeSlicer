@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -14741,11 +14741,14 @@ msgstr ""
 msgid "Nozzle sizes in this project: %s mm."
 msgstr ""
 
-#, c-format
-msgid "Filaments on this plate printing here: %s"
+msgid "No process fits this nozzle size"
 msgstr ""
 
-msgid "No process fits this nozzle size"
+msgid "Nozzles"
+msgstr ""
+
+#, c-format
+msgid "Filaments on this plate printing here: %s"
 msgstr ""
 
 msgid "Click to change the nozzle."
@@ -16613,14 +16616,15 @@ msgid ""
 "How the sidebar shows the pages of the process, object and plate settings "
 "(Quality, Strength, Speed...).\n"
 "Text tabs: tabs with names above the settings.\n"
-"Icons at the side: a narrow strip of icons left of the settings, which "
-"leaves more height for them. Point at an icon to see its name."
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
 msgstr ""
 
 msgid "Text tabs"
 msgstr ""
 
-msgid "Icons at the side"
+msgid "Icons beside the sidebar"
 msgstr ""
 
 msgid "Privacy"
@@ -50066,9 +50070,6 @@ msgid "Private Material Statistics"
 msgstr ""
 
 msgid "IP-Address"
-msgstr ""
-
-msgid "Nozzles"
 msgstr ""
 
 msgid ""

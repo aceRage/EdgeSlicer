@@ -11,6 +11,7 @@
 #include "format.hpp"
 #include "MainFrame.hpp"
 #include "GUI_App.hpp"
+#include "GLCanvas3D.hpp"
 #include "Plater.hpp"
 
 #include "Widgets/Label.hpp"
@@ -355,6 +356,11 @@ ParamsPanel::ParamsPanel( wxWindow* parent, wxWindowID id, const wxPoint& pos, c
 
     if (m_mode_region)
         m_mode_region->Bind(wxEVT_TOGGLEBUTTON, &ParamsPanel::OnToggled, this);
+    if (m_top_panel)
+        Bind(wxEVT_IDLE, [this](wxIdleEvent &e) {
+            follow_page_icons();
+            e.Skip();
+        });
     Bind(wxEVT_TOGGLEBUTTON, &ParamsPanel::OnToggled, this); // For Tab's mode switch
     //Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { wxGetApp().plater()->search(false); }, wxID_FIND);
     //m_export_to_file->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { wxGetApp().mainframe->export_config(); });
@@ -454,20 +460,14 @@ void ParamsPanel::create_layout()
     //m_top_sizer->Add( m_right_sizer, 1, wxEXPAND, 5 );
     // BBS: new layout
     m_page_gap = m_left_sizer->AddSpacer(6 * em_unit(this) / 10);
-    m_page_row = new wxBoxSizer(wxHORIZONTAL);
-    m_page_strips = new wxBoxSizer(wxHORIZONTAL);
-    m_page_row->Add(m_page_strips, 0, wxEXPAND);
-    place_page_strips();
-    m_left_sizer->Add(m_page_row, 1, wxEXPAND);
+    place_page_strips(wxGetApp().app_config->get(SETTING_SETTINGS_PAGES) == OPTION_SETTINGS_PAGES_ICONS);
 #if __WXOSX__
-    m_page_row->Add(m_tmp_panel, 1, wxEXPAND | wxALL, 0);
+    m_left_sizer->Add(m_tmp_panel, 1, wxEXPAND | wxALL, 0);
     m_tmp_panel->GetSizer()->Add(m_page_header, 0, wxEXPAND);
     m_tmp_panel->GetSizer()->Add( m_page_view, 1, wxEXPAND );
 #else
-    auto *page = new wxBoxSizer(wxVERTICAL);
-    page->Add(m_page_header, 0, wxEXPAND);
-    page->Add( m_page_view, 1, wxEXPAND );
-    m_page_row->Add(page, 1, wxEXPAND);
+    m_left_sizer->Add(m_page_header, 0, wxEXPAND);
+    m_left_sizer->Add( m_page_view, 1, wxEXPAND );
 #endif
 
     //this->SetSizer( m_top_sizer );
@@ -481,32 +481,88 @@ void ParamsPanel::rebuild_panels()
     create_layout();
 }
 
-void ParamsPanel::place_page_strips()
+void ParamsPanel::place_page_strips(bool icons)
 {
-    if (m_top_panel == nullptr || m_page_row == nullptr) // the settings windows keep their tabs
+    if (m_top_panel == nullptr || m_page_gap == nullptr) // the settings windows keep their tabs
         return;
-    const bool icons = wxGetApp().app_config->get(SETTING_SETTINGS_PAGES) == OPTION_SETTINGS_PAGES_ICONS;
-#if __WXOSX__
-    wxWindow *page = m_tmp_panel;
-#else
-    wxWindow *page = m_page_header;
-#endif
+    m_page_icons = icons;
     for (wxPanel *panel : {m_tab_print, m_tab_print_plate, m_tab_print_object, m_tab_print_part, m_tab_print_layer})
-        if (auto *tab = dynamic_cast<Tab *>(panel)) {
-            tab->place_page_strip(icons ? m_page_strips : nullptr);
-            if (icons)
-                tab->page_strip()->MoveBeforeInTabOrder(page);
-        }
+        if (auto *tab = dynamic_cast<Tab *>(panel))
+            tab->show_page_strip(!icons);
     m_page_gap->Show(!icons);
 }
 
 void ParamsPanel::update_page_strips()
 {
-    if (m_top_panel == nullptr || m_page_row == nullptr)
+    if (m_top_panel == nullptr || m_page_gap == nullptr)
+        return;
+    const bool icons = wxGetApp().app_config->get(SETTING_SETTINGS_PAGES) == OPTION_SETTINGS_PAGES_ICONS &&
+                       (!IsShownOnScreen() || page_icons_side() != TabRailLayout::Side::None);
+    if (icons == m_page_icons)
         return;
     wxWindowUpdateLocker freeze(this);
-    place_page_strips();
+    place_page_strips(icons);
     wxGetApp().sidebar().relayout_params_section();
+}
+
+TabRailLayout::Side ParamsPanel::page_icons_side() const
+{
+    using TabRailLayout::Side;
+    Plater *    plater = wxGetApp().plater();
+    GLCanvas3D *canvas = plater != nullptr ? plater->get_current_canvas3D() : nullptr;
+    if (canvas == nullptr || canvas->get_wxglcanvas() == nullptr)
+        return Side::None;
+    const auto docked = plater->get_sidebar_docking_state();
+    if (docked == Sidebar::None)
+        return Side::None;
+    const bool left = docked == Sidebar::Left;
+    if (!canvas->get_wxglcanvas()->IsShownOnScreen())
+        return left ? Side::Left : Side::Right;
+    // Another pane (the UV editor) can be docked between the two.
+    const wxRect sidebar = plater->sidebar().GetScreenRect(), view = canvas->get_wxglcanvas()->GetScreenRect();
+    const int    between = left ? view.GetLeft() - sidebar.GetRight() : sidebar.GetLeft() - view.GetRight();
+    return std::abs(between) > FromDIP(24) ? Side::None : left ? Side::Left : Side::Right;
+}
+
+TabRailLayout::Content ParamsPanel::page_icons() const
+{
+    TabRailLayout::Content content;
+    if (!m_page_icons || m_current_tab == nullptr || !m_page_view->IsShownOnScreen())
+        return content;
+    const auto *tab   = dynamic_cast<const Tab *>(m_current_tab);
+    TabCtrl *   strip = tab != nullptr ? tab->page_strip() : nullptr;
+    if (strip == nullptr)
+        return content;
+    content.side     = page_icons_side();
+    content.top      = float((m_page_header->IsShown() ? static_cast<wxWindow *>(m_page_header) : m_page_view)->GetScreenPosition().y);
+    content.selected = strip->GetSelection();
+    for (unsigned int i = 0; i < strip->GetCount(); ++i)
+        content.pages.push_back({into_u8(strip->GetItemText(i)), strip->GetItemIcon(i), strip->GetItemChanges(i)});
+    return content;
+}
+
+void ParamsPanel::select_page(int item)
+{
+    // Not in the frame that is being drawn: the page is built again.
+    if (auto *tab = dynamic_cast<Tab *>(m_current_tab); tab != nullptr && tab->page_strip() != nullptr)
+        tab->page_strip()->CallAfter([strip = tab->page_strip(), item]() { strip->SelectItem(item); });
+}
+
+void ParamsPanel::follow_page_icons()
+{
+    if (wxGetApp().plater() == nullptr || wxGetApp().plater()->is_shutting_down())
+        return;
+    if (IsShownOnScreen())
+        update_page_strips();
+    TabRailLayout::Content now = page_icons();
+    if (now == m_page_icons_seen)
+        return;
+    m_page_icons_seen = std::move(now);
+    if (GLCanvas3D *canvas = wxGetApp().plater()->get_current_canvas3D(); canvas != nullptr) {
+        canvas->set_as_dirty();
+        canvas->request_extra_frame();
+        wxWakeUpIdle();
+    }
 }
 
 void ParamsPanel::refresh_tabs()
@@ -631,8 +687,6 @@ void ParamsPanel::set_active_tab(wxPanel* tab)
             {m_tab_printer, m_staticline_printer}})) {
         if (!t.first) continue;
         t.first->Show(tab == t.first);
-        if (auto *settings = dynamic_cast<Tab *>(t.first))
-            settings->show_page_icons(tab == t.first);
         if (!t.second) continue;
         t.second->Show(tab == t.first);
         //m_left_sizer->GetItem(t)->SetProportion(tab == t ? 1 : 0);
@@ -779,8 +833,6 @@ void ParamsPanel::free_sizers()
     }
 
     m_left_sizer = nullptr;
-    m_page_row = nullptr;
-    m_page_strips = nullptr;
     m_page_gap = nullptr;
     //m_right_sizer = nullptr;
     m_mode_sizer = nullptr;

@@ -1,6 +1,5 @@
 #include "TabWrap.hpp"
 #include "Label.hpp"
-#include "../wxExtensions.hpp"
 
 #include <wx/dc.h>
 #include <wx/dcbuffer.h>
@@ -15,17 +14,6 @@ static constexpr int TAB_HEIGHT    = 26;
 static constexpr int TAB_PADDING   = 6; // the least left and right of the text, the border included
 static constexpr int COUNT_GAP     = 4; // between the name and the number
 static constexpr int TAB_RADIUS    = 4;
-
-// The icons, DIP.
-static constexpr int ICON_CELL_WIDTH = 32; // with the line, 33 in all
-static constexpr int ICON_CELL       = 34;
-static constexpr int ICON_CELL_MIN   = 24;
-static constexpr int ICON_SIZE       = 18;
-static constexpr int BADGE_HEIGHT    = 11;
-static constexpr int BADGE_TEXT      = 10; // the font's height
-static constexpr int DOT_SIZE        = 5;
-static constexpr int BADGE_GAP       = 1;
-static constexpr int BOX_INSET       = 2; // the chosen page's box inside its cell, left and right
 
 TabWrap::TabWrap(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style)
     : TabCtrl(parent, id, pos, size, style)
@@ -96,41 +84,8 @@ void TabWrap::SetChangesColour(wxColour const &colour)
     Refresh();
 }
 
-void TabWrap::SetLook(Look look)
-{
-    if (m_look == look)
-        return;
-    m_look    = look;
-    m_hover   = -1;
-    m_pressed = -1;
-    m_height  = 0;
-    updateMetrics();
-    m_rail_width = railWidth(TabRailLayout::lay_out(int(GetCount()), 0, m_metrics));
-    InvalidateBestSize();
-    if (look == Look::Icons)
-        SetSize(m_rail_width, std::max(1, int(GetCount())) * m_metrics.cell); // the size of the tabs would make more columns
-    itemsChanged();
-}
-
-void TabWrap::SetIconLoader(IconLoader loader)
-{
-    m_load_icon = std::move(loader);
-    m_icon_cache.clear();
-    Refresh();
-}
-
 void TabWrap::updateMetrics()
 {
-    m_icon_cache.clear(); // another scale or theme
-    m_line             = std::max(1, FromDIP(1));
-    m_metrics.width    = FromDIP(ICON_CELL_WIDTH);
-    m_metrics.cell     = FromDIP(ICON_CELL);
-    m_metrics.cell_min = FromDIP(ICON_CELL_MIN);
-    m_metrics.icon     = FromDIP(ICON_SIZE);
-    m_metrics.badge    = FromDIP(BADGE_HEIGHT);
-    m_metrics.dot      = FromDIP(DOT_SIZE);
-    m_metrics.gap      = std::max(1, FromDIP(BADGE_GAP));
-
     m_margin_x      = FromDIP(MARGIN_X);
     m_margin_top    = FromDIP(MARGIN_TOP);
     m_margin_bottom = FromDIP(MARGIN_BOTTOM);
@@ -149,8 +104,6 @@ void TabWrap::updateMetrics()
 #else
     m_count_font = m_font.Scaled(0.9f);
 #endif
-    m_badge_font = m_count_font;
-    m_badge_font.SetPixelSize(wxSize(0, std::max(1, FromDIP(BADGE_TEXT))));
     // A language with taller letters gets taller tabs.
     int height = 0;
     GetTextExtent("Ag", nullptr, &height, nullptr, nullptr, &m_font);
@@ -190,27 +143,8 @@ static std::vector<int> tab_widths(const std::vector<int> &names, const std::vec
     return widths;
 }
 
-int TabWrap::railWidth(const TabRailLayout::Rail &rail) const { return rail.columns * m_metrics.width + m_line; }
-
-void TabWrap::placeIcons()
-{
-    m_rail_items = int(GetCount());
-    m_rail       = TabRailLayout::lay_out(m_rail_items, GetSize().y, m_metrics);
-    if (const int width = railWidth(m_rail); width != m_rail_width) {
-        m_rail_width = width;
-        InvalidateBestSize();
-        if (GetParent() != nullptr)
-            GetParent()->PostSizeEvent(); // it lays itself out again, later
-    }
-    Refresh();
-}
-
 void TabWrap::place()
 {
-    if (m_look == Look::Icons) {
-        placeIcons();
-        return;
-    }
     m_places = TabWrapLayout::lay_out(tab_widths(m_name_widths, m_count_widths, m_padding, m_count_gap), room(GetSize().x), m_gap);
     if (const int height = heightFor(GetRowCount()); height != m_height) {
         m_height = height;
@@ -225,16 +159,6 @@ void TabWrap::place()
 
 bool TabWrap::InformFirstDirection(int direction, int size, int)
 {
-    if (m_look == Look::Icons) {
-        if (direction != wxVERTICAL || size <= 0)
-            return false;
-        const int width = railWidth(TabRailLayout::lay_out(int(GetCount()), size, m_metrics));
-        if (width == m_rail_width)
-            return false;
-        m_rail_width = width;
-        InvalidateBestSize();
-        return true;
-    }
     if (direction != wxHORIZONTAL || size <= 0 || m_name_widths.size() != GetCount())
         return false;
     const auto places = TabWrapLayout::lay_out(tab_widths(m_name_widths, m_count_widths, m_padding, m_count_gap), room(size), m_gap);
@@ -246,12 +170,7 @@ bool TabWrap::InformFirstDirection(int direction, int size, int)
     return true;
 }
 
-wxSize TabWrap::DoGetBestClientSize() const
-{
-    if (m_look == Look::Icons) // as high as its place is; it asks for no height of its own
-        return wxSize(m_rail_width, m_metrics.cell_min);
-    return wxSize(2 * (m_margin_x + m_frame) + m_tab_height, std::max(m_height, heightFor(1)));
-}
+wxSize TabWrap::DoGetBestClientSize() const { return wxSize(2 * (m_margin_x + m_frame) + m_tab_height, std::max(m_height, heightFor(1))); }
 
 void TabWrap::relayout()
 {
@@ -268,67 +187,32 @@ void TabWrap::itemsChanged()
     if (m_hover >= int(GetCount()))
         m_hover = -1;
     updateTooltip();
-    updateLabel();
-}
-
-int TabWrap::itemCount() const { return m_look == Look::Icons ? m_rail_items : int(m_places.size()); }
-
-TabRailLayout::Box TabWrap::cellOf(unsigned int item) const { return TabRailLayout::cell_box(m_rail, int(item), m_metrics); }
-
-static wxRect to_rect(const TabRailLayout::Box &box) { return {box.x, box.y, box.width, box.height}; }
-
-TabRailLayout::Mark TabWrap::GetItemMark(unsigned int item) const
-{
-    return TabRailLayout::mark_for(GetItemChanges(item), m_rail.cell, m_metrics);
-}
-
-wxRect TabWrap::GetItemIconRect(unsigned int item) const
-{
-    if (m_look != Look::Icons || int(item) >= itemCount())
-        return {};
-    return to_rect(TabRailLayout::icon_box(cellOf(item), GetItemMark(item), m_metrics));
-}
-
-wxRect TabWrap::GetItemMarkRect(unsigned int item) const
-{
-    if (m_look != Look::Icons || int(item) >= itemCount())
-        return {};
-    const TabRailLayout::Mark mark  = GetItemMark(item);
-    int                       width = 0;
-    if (mark == TabRailLayout::Mark::Number)
-        GetTextExtent(TabRailLayout::badge_text(GetItemChanges(item)), &width, nullptr, nullptr, nullptr, &m_badge_font);
-    return to_rect(TabRailLayout::mark_box(cellOf(item), mark, width, m_metrics));
 }
 
 wxRect TabWrap::GetItemRect(unsigned int item) const
 {
-    if (int(item) >= itemCount())
+    if (item >= m_places.size())
         return {};
-    if (m_look == Look::Icons)
-        return to_rect(cellOf(item));
     const TabWrapLayout::Place &p = m_places[item];
     return {m_margin_x + m_frame + p.x, m_margin_top + m_frame + p.row * (m_tab_height + m_gap), p.width, m_tab_height};
 }
 
 int TabWrap::HitTest(wxPoint const &pt) const
 {
-    for (int i = 0; i < itemCount(); ++i)
+    for (size_t i = 0; i < m_places.size(); ++i)
         if (GetItemRect(unsigned(i)).Contains(pt))
-            return i;
+            return int(i);
     return -1;
 }
 
-bool TabWrap::IsItemCut(unsigned int item) const
-{
-    return m_look == Look::Tabs && item < m_places.size() && m_name_widths[item] > nameRoom(item);
-}
+bool TabWrap::IsItemCut(unsigned int item) const { return item < m_places.size() && m_name_widths[item] > nameRoom(item); }
 
 wxString TabWrap::GetItemTooltip(unsigned int item) const
 {
-    if (int(item) >= itemCount())
+    if (item >= m_places.size())
         return {};
     wxString text;
-    if (m_look == Look::Icons || IsItemCut(item))
+    if (IsItemCut(item))
         text = GetItemText(item);
     if (const int changes = GetItemChanges(item); changes > 0 && m_changes_tooltip) {
         if (!text.empty())
@@ -347,19 +231,6 @@ void TabWrap::updateTooltip()
         UnsetToolTip();
     else
         SetToolTip(text);
-}
-
-// An icon says nothing to a screen reader: the window's label, which Windows hands to it, names the page chosen and what
-// is changed on it. It is never painted.
-void TabWrap::updateLabel()
-{
-    wxString text;
-    if (m_look == Look::Icons && GetSelection() >= 0) {
-        text = GetItemTooltip(unsigned(GetSelection()));
-        text.Replace("\n", ", ");
-    }
-    if (text != GetLabel())
-        SetLabel(text);
 }
 
 void TabWrap::setHover(int item)
@@ -411,15 +282,14 @@ void TabWrap::onKey(wxKeyEvent &event)
         if (GetCount() > 0)
             SelectItem(0);
     } else
-        SelectItem(m_look == Look::Icons ? TabRailLayout::neighbour(m_rail, m_rail_items, GetSelection(), dx, dy) :
-                                           TabWrapLayout::neighbour(m_places, GetSelection(), dx, dy));
+        SelectItem(TabWrapLayout::neighbour(m_places, GetSelection(), dx, dy));
     Refresh();
 }
 
 std::vector<Slic3r::GUI::AgentRegion> TabWrap::agent_regions() const
 {
     std::vector<Slic3r::GUI::AgentRegion> out;
-    for (unsigned i = 0; i < unsigned(itemCount()); ++i) {
+    for (unsigned i = 0; i < m_places.size(); ++i) {
         Slic3r::GUI::AgentRegion region;
         region.kind    = "tab";
         region.label   = GetItemText(i);
@@ -435,94 +305,8 @@ std::vector<Slic3r::GUI::AgentRegion> TabWrap::agent_regions() const
 // The boxes' colours: light-mode ones, mapped for dark mode and themes as they are painted.
 static wxColour shown(const char *colour) { return StateColor::darkModeColorFor(wxColour(colour)); }
 
-static wxColour ink_on(const wxColour &ground)
-{
-    return TabRailLayout::dark_ink_on(ground.Red(), ground.Green(), ground.Blue()) ? wxColour(38, 46, 48) : wxColour(254, 254, 254);
-}
-
-const wxBitmap &TabWrap::iconOf(unsigned int item, const wxColour &ink)
-{
-    const std::string name = GetItemIcon(item);
-    std::string       key  = name + (StateColor::IsDarkMode() ? "|dark" : "|light");
-    if (ink.IsOk())
-        key += "|" + std::string(ink.GetAsString(wxC2S_HTML_SYNTAX).ToUTF8());
-    const auto it = m_icon_cache.find(key);
-    if (it != m_icon_cache.end())
-        return it->second;
-    return m_icon_cache.emplace(key, name.empty() || !m_load_icon ? wxBitmap() : m_load_icon(name, ICON_SIZE, ink)).first->second;
-}
-
-void TabWrap::renderIcons(wxDC &dc)
-{
-    const wxSize size = GetSize();
-    dc.SetPen(*wxTRANSPARENT_PEN);
-    dc.SetBrush(wxBrush(shown("#EEEEEE")));
-    dc.DrawRectangle(size.x - m_line, 0, m_line, size.y);
-
-    auto fill = [&dc](const wxRect &rc, double corner, const wxColour &colour) {
-        dc.SetBrush(wxBrush(colour));
-        if (corner <= 0)
-            dc.DrawRectangle(rc);
-        else
-            dc.DrawRoundedRectangle(rc, corner);
-    };
-    const double corner = drawn_radius();
-    const int    inset  = FromDIP(BOX_INSET);
-    for (unsigned i = 0; i < unsigned(itemCount()); ++i) {
-        wxRect rc = GetItemRect(i);
-        rc.Deflate(inset, inset / 2);
-        const bool selected = int(i) == GetSelection();
-        if (selected || int(i) == m_hover)
-            fill(rc, corner, shown(selected ? "#009688" : "#EEEEEE"));
-        if (selected && m_focused && !m_by_mouse) {
-            dc.SetPen(wxPen(ink_on(shown("#009688")), border_width));
-            dc.SetBrush(*wxTRANSPARENT_BRUSH);
-            const wxRect ring = wxRect(rc).Deflate(2 * border_width);
-            if (corner <= 0)
-                dc.DrawRectangle(ring);
-            else
-                dc.DrawRoundedRectangle(ring, std::max(1., corner - 2 * border_width));
-            dc.SetPen(*wxTRANSPARENT_PEN);
-        }
-        if (GetItemMark(i) != TabRailLayout::Mark::None) {
-            const wxRect mark = GetItemMarkRect(i);
-            fill(mark, corner <= 0 ? 0. : mark.height / 2., m_changes_colour);
-        }
-    }
-}
-
-void TabWrap::drawIcons(wxDC &dc)
-{
-    for (unsigned i = 0; i < unsigned(itemCount()); ++i) {
-        const bool      selected = int(i) == GetSelection();
-        const wxRect    place    = GetItemIconRect(i);
-        const wxBitmap &icon     = iconOf(i, selected ? ink_on(shown("#009688")) : wxColour());
-        auto            centred  = [&dc](const wxString &text, const wxRect &rc) {
-            const wxSize extent = dc.GetTextExtent(text);
-            dc.DrawText(text, rc.x + (rc.width - extent.x) / 2, rc.y + (rc.height - extent.y) / 2);
-        };
-        if (icon.IsOk()) {
-            const wxSize size = ScalableBitmap::GetBmpSize(icon);
-            dc.DrawBitmap(icon, place.x + (place.width - size.x) / 2, place.y + (place.height - size.y) / 2, true);
-        } else {
-            dc.SetFont(m_font);
-            dc.SetTextForeground(selected ? ink_on(shown("#009688")) : shown("#262E30"));
-            centred(GetItemText(i).Left(1).Upper(), place);
-        }
-        if (GetItemMark(i) == TabRailLayout::Mark::Number) {
-            dc.SetFont(m_badge_font);
-            dc.SetTextForeground(ink_on(m_changes_colour));
-            centred(TabRailLayout::badge_text(GetItemChanges(i)), GetItemMarkRect(i));
-        }
-    }
-}
-
 void TabWrap::doRender(wxDC &dc)
 {
-    if (m_look == Look::Icons) {
-        renderIcons(dc);
-        return;
-    }
     if (m_places.empty())
         return;
     const double corner = drawn_radius();
@@ -556,10 +340,6 @@ void TabWrap::doRender(wxDC &dc)
 
 void TabWrap::drawTexts(wxDC &dc)
 {
-    if (m_look == Look::Icons) {
-        drawIcons(dc);
-        return;
-    }
     for (unsigned i = 0; i < m_places.size(); ++i) {
         const wxRect   rc   = GetItemRect(i);
         const wxColour text = int(i) == GetSelection() || int(i) == m_hover ? shown("#262E30") : shown("#4A4A4A");

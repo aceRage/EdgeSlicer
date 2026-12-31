@@ -29,6 +29,7 @@
 #include "Camera.hpp"
 #include "SceneRaycaster.hpp"
 #include "IMToolbar.hpp"
+#include "SettingsPageTabs.hpp"
 #include "slic3r/GUI/3DBed.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/RealisticRenderSettings.hpp"
@@ -686,6 +687,8 @@ private:
     mutable GLToolbar m_assemble_view_toolbar;
     mutable IMReturnToolbar m_return_toolbar;
     mutable float m_paint_toolbar_width;
+    // Edge: the sidebar's settings pages as icons at the edge the sidebar is at.
+    SettingsPageTabs m_page_tabs;
 
     //BBS: add canvas type for assemble view usage
     ECanvasType m_canvas_type;
@@ -1140,6 +1143,11 @@ public:
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
+    // Edge: the left and right end of the width that is free for the view's own panels: all of it, or beside the settings
+    // pages' icons (SettingsPageTabs) where those stick into the view.
+    float get_free_left() const { return m_page_tabs.inset(SettingsPageTabs::Side::Left); }
+    float get_free_right() const { return float(get_canvas_size().get_width()) - m_page_tabs.inset(SettingsPageTabs::Side::Right); }
+    const SettingsPageTabs& get_page_tabs() const { return m_page_tabs; }
 
     void update_volumes_colors_by_extruder();
 
@@ -1669,6 +1677,8 @@ private:
     };
     std::vector<ViewOption> _view_options() const;
     void _render_view_options();
+    void _place_page_tabs();
+    void _render_page_tabs();
     // Edge: the streamer mode toggle (camera button) right of the eye; see NotificationManager::set_streamer_mode().
     void _render_streamer_mode_button(float left, float top, float button_size);
     // render thumbnail using the default framebuffer

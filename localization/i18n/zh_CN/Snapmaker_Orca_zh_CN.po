@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -15505,12 +15505,15 @@ msgstr "挤出机 %d 的喷嘴架：%s mm（按喷嘴架顺序排列槽位）。
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "此项目中的喷嘴尺寸：%s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "没有适合此喷嘴尺寸的工艺"
+
+msgid "Nozzles"
+msgstr "喷嘴"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "此盘上在此处打印的耗材丝：%s"
-
-msgid "No process fits this nozzle size"
-msgstr "没有适合此喷嘴尺寸的工艺"
 
 msgid "Click to change the nozzle."
 msgstr "点击更换喷嘴。"
@@ -17500,19 +17503,20 @@ msgid ""
 "How the sidebar shows the pages of the process, object and plate settings "
 "(Quality, Strength, Speed...).\n"
 "Text tabs: tabs with names above the settings.\n"
-"Icons at the side: a narrow strip of icons left of the settings, which "
-"leaves more height for them. Point at an icon to see its name."
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
 msgstr ""
 "侧边栏如何显示工艺、对象和盘设置的页面（质量、强度、速度等）。\n"
 "文字标签：在设置上方显示带名称的标签。\n"
-"侧边图标：在设置左侧显示一条窄图标栏，为设置留出更多高度。将鼠标指向图标即可"
-"查看名称。"
+"侧边栏旁的图标：从侧边栏伸入 3D 视图的小图标，为设置留出更多空间。将鼠标指向"
+"图标即可查看名称。侧边栏浮动时显示带名称的标签。"
 
 msgid "Text tabs"
 msgstr "文字标签"
 
-msgid "Icons at the side"
-msgstr "侧边图标"
+msgid "Icons beside the sidebar"
+msgstr "侧边栏旁的图标"
 
 msgid "Privacy"
 msgstr "隐私"
@@ -54570,9 +54574,6 @@ msgstr "个人耗材丝统计"
 
 msgid "IP-Address"
 msgstr "IP地址"
-
-msgid "Nozzles"
-msgstr "喷嘴"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

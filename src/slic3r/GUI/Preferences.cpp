@@ -2603,9 +2603,9 @@ wxWindow* PreferencesDialog::create_page_general()
     add_row(sec, create_item_combobox(_L("Settings pages"), row(sec),
         _L("How the sidebar shows the pages of the process, object and plate settings (Quality, Strength, Speed...).\n"
            "Text tabs: tabs with names above the settings.\n"
-           "Icons at the side: a narrow strip of icons left of the settings, which leaves more height for them. "
-           "Point at an icon to see its name."),
-        SETTING_SETTINGS_PAGES, {_L("Text tabs"), _L("Icons at the side")}, {OPTION_SETTINGS_PAGES_TABS, OPTION_SETTINGS_PAGES_ICONS}));
+           "Icons beside the sidebar: small icons that stick out of the sidebar into the 3D view, which leaves more room for the settings. "
+           "Point at an icon to see its name. While the sidebar floats, the tabs with names are shown."),
+        SETTING_SETTINGS_PAGES, {_L("Text tabs"), _L("Icons beside the sidebar")}, {OPTION_SETTINGS_PAGES_TABS, OPTION_SETTINGS_PAGES_ICONS}));
 
     // The "User Experience" section ("Join Customer Experience Improvement Program", linking to
     // Snapmaker's privacy policy) is gone: EdgeSlicer runs no such program. What replaced it is

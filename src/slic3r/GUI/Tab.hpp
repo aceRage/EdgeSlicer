@@ -182,6 +182,7 @@ protected:
 	//wxBoxSizer*			m_hsizer;
 	//wxBoxSizer*			m_left_sizer;
 	TabCtrl*			m_tabctrl;
+	bool				m_page_strip_shown { true }; // see show_page_strip()
 	wxImageList*		m_icons;
 
 	wxScrolledWindow*	m_page_view {nullptr};
@@ -398,12 +399,9 @@ public:
 	const std::vector<PageShp>& get_pages() const { return m_pages; }
 	// Edge MCP (settings_list_pages / settings_page_select): the strip of page tabs (Quality, Strength, ...).
 	TabCtrl*	page_strip() const { return m_tabctrl; }
-	// Edge: the sidebar's settings pages as a strip of icons in `beside`, a row of the ParamsPanel left of the page, or
-	// as tabs in this tab again (nullptr). The pages, the one shown and its scroll position stay. The strips of the
-	// settings windows stay as they are.
-	void		place_page_strip(wxSizer* beside);
-	// The icons are not inside this tab, so they do not come and go with it.
-	void		show_page_icons(bool show);
+	// Edge: whether this tab shows the strip itself. Without it the pages, the one shown and the numbers are still the
+	// strip's: the icons beside the sidebar (SettingsPageTabs) read and select them there.
+	void		show_page_strip(bool show);
 	std::string	name()	 const { return m_presets->name(); }
     Preset::Type type()  const { return m_type; }
     // The tab is already constructed.

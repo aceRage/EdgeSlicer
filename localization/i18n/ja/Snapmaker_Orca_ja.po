@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16293,12 +16293,15 @@ msgstr "エクストルーダー%dのラック: %s mm（ラック内のスロッ
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "このプロジェクトのノズルサイズ: %s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "このノズルサイズに合うプロセスがありません"
+
+msgid "Nozzles"
+msgstr "ノズル"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "このプレートでここから造形するフィラメント: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "このノズルサイズに合うプロセスがありません"
 
 msgid "Click to change the nozzle."
 msgstr "クリックしてノズルを変更します。"
@@ -18463,20 +18466,22 @@ msgid ""
 "How the sidebar shows the pages of the process, object and plate settings "
 "(Quality, Strength, Speed...).\n"
 "Text tabs: tabs with names above the settings.\n"
-"Icons at the side: a narrow strip of icons left of the settings, which "
-"leaves more height for them. Point at an icon to see its name."
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
 msgstr ""
 "サイドバーでプロセス、オブジェクト、プレートの設定ページ（品質、強度、速度な"
 "ど）をどのように表示するか。\n"
 "テキストタブ：設定の上に名前付きのタブを表示します。\n"
-"横にアイコン：設定の左に細いアイコンの列を表示し、設定を縦に広く表示できま"
-"す。アイコンにマウスを合わせると名前が表示されます。"
+"サイドバーの横にアイコン：サイドバーから3Dビューに張り出す小さなアイコンで、"
+"設定をより広く表示できます。アイコンにマウスを合わせると名前が表示されます。"
+"サイドバーがフローティングのときは、名前付きのタブが表示されます。"
 
 msgid "Text tabs"
 msgstr "テキストタブ"
 
-msgid "Icons at the side"
-msgstr "横にアイコン"
+msgid "Icons beside the sidebar"
+msgstr "サイドバーの横にアイコン"
 
 msgid "Privacy"
 msgstr "プライバシー"
@@ -58432,9 +58437,6 @@ msgstr "個人の材料統計"
 
 msgid "IP-Address"
 msgstr "IPアドレス"
-
-msgid "Nozzles"
-msgstr "ノズル"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

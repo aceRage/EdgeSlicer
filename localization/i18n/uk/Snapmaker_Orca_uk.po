@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -16678,12 +16678,15 @@ msgstr "Стійка екструдера %d: %s мм (слоти в поряд�
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Розміри сопел у цьому проєкті: %s мм."
 
+msgid "No process fits this nozzle size"
+msgstr "Жоден процес не підходить для цього розміру сопла"
+
+msgid "Nozzles"
+msgstr "Сопла"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Філаменти на цій пластині, що друкуються тут: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Жоден процес не підходить для цього розміру сопла"
 
 msgid "Click to change the nozzle."
 msgstr "Натисніть, щоб змінити сопло."
@@ -18877,20 +18880,23 @@ msgid ""
 "How the sidebar shows the pages of the process, object and plate settings "
 "(Quality, Strength, Speed...).\n"
 "Text tabs: tabs with names above the settings.\n"
-"Icons at the side: a narrow strip of icons left of the settings, which "
-"leaves more height for them. Point at an icon to see its name."
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
 msgstr ""
 "Як бічна панель показує сторінки налаштувань процесу, об'єктів і пластини "
 "(Якість, Сила, Швидкість...).\n"
 "Текстові вкладки: вкладки з назвами над налаштуваннями.\n"
-"Значки збоку: вузька смуга значків ліворуч від налаштувань, яка залишає їм "
-"більше висоти. Наведіть вказівник на значок, щоб побачити його назву."
+"Значки поруч із бічною панеллю: маленькі значки, що виступають із бічної "
+"панелі в 3D-вигляд, тож для налаштувань лишається більше місця. Наведіть "
+"вказівник на значок, щоб побачити його назву. Поки панель плаває, "
+"показуються вкладки з назвами."
 
 msgid "Text tabs"
 msgstr "Текстові вкладки"
 
-msgid "Icons at the side"
-msgstr "Значки збоку"
+msgid "Icons beside the sidebar"
+msgstr "Значки поруч із бічною панеллю"
 
 msgid "Privacy"
 msgstr "Конфіденційність"
@@ -60150,9 +60156,6 @@ msgstr "Власна статистика матеріалів"
 
 msgid "IP-Address"
 msgstr "IP-адреса"
-
-msgid "Nozzles"
-msgstr "Сопла"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

@@ -576,6 +576,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
     GUI/SettingsPageIcons.hpp
+    GUI/SettingsPageTabs.cpp
+    GUI/SettingsPageTabs.hpp
     GUI/SettingsViewSelector.cpp
     GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp

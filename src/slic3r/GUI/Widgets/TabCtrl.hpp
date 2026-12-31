@@ -13,7 +13,7 @@ class TabCtrl : public StaticBox
 {
     std::vector<Button*> btns;
     std::vector<int> changes; // how many settings are changed on each item's page
-    std::vector<std::string> icons; // each item's icon in the icon strip
+    std::vector<std::string> icons; // each item's icon beside the sidebar
     wxImageList* images = nullptr;
 
     int sel = -1;
@@ -65,7 +65,7 @@ public:
     void SetItemChanges(unsigned int item, int count);
     int  GetItemChanges(unsigned int item) const;
 
-    // Edge: the icon (resources/images) that stands for the item where the strip shows icons (TabWrap can); empty for none.
+    // Edge: the icon (resources/images) that stands for the item where icons show the pages (SettingsPageTabs); empty for none.
     void        SetItemIcon(unsigned int item, const std::string &icon);
     std::string GetItemIcon(unsigned int item) const;
 
