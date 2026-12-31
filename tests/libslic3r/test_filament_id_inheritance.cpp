@@ -236,6 +236,191 @@ TEST_CASE("AMS sync picks a slot's own filament, not the generic one of its type
     b.filament_ams_list.clear();
 }
 
+namespace {
+
+// An AMS with these slots, "" for an empty one, as Sidebar::build_filament_ams_list keys it.
+void load_ams(PresetBundle &b, const std::vector<std::pair<std::string, std::string>> &slots)
+{
+    b.filament_ams_list.clear();
+    for (size_t i = 0; i < slots.size(); ++i) {
+        DynamicPrintConfig tray = slot(slots[i].first, slots[i].second);
+        tray.set_key_value("tray_name", new ConfigOptionStrings{ "A" + std::to_string(i + 1) });
+        // A colour of its own, to tell which slot a filament's colours came from.
+        tray.set_key_value("filament_multi_colors", new ConfigOptionStrings{ "#00000" + std::to_string(i + 1) });
+        b.filament_ams_list.emplace(int(i), std::move(tray));
+    }
+}
+
+std::string type_of(PresetBundle &b, size_t filament)
+{
+    const Preset *preset = b.filaments.find_preset(b.filament_presets.at(filament), false, true);
+    return preset == nullptr ? "no preset" : preset->config.opt_string("filament_type", 0u);
+}
+
+// The sidebar's sync button: "Sync" (only the changes) or "Resync".
+std::vector<PresetBundle::AmsStandIn> press_sync(PresetBundle &b, std::string &record, bool resync, unsigned int &unknowns)
+{
+    std::vector<PresetBundle::AmsStandIn> stand_ins;
+    unknowns = 0;
+    b.mark_ams_changes(record, resync);
+    REQUIRE(b.sync_ams_list(unknowns, &stand_ins) == b.filament_presets.size());
+    record = b.ams_sync_record();
+    CHECK(b.ams_multi_color_filment.size() == b.filament_presets.size());
+    return stand_ins;
+}
+
+const std::pair<std::string, std::string> EMPTY{ "", "" }, PLA{ "GFA00", "PLA" }, PETG{ "GFG99", "PETG" }, ABS{ "GFB99", "ABS" };
+
+} // namespace
+
+TEST_CASE("AMS sync gives no slot a preset of another material", "[Preset][AmsLookup]")
+{
+    PresetBundle &b = shipped();
+    select_printer(b, X1C);
+
+    // Slot 2 (PETG) was emptied, slot 3 (PLA) has not changed and moves up to PETG's place in the project.
+    b.filament_presets = { PLA_BASIC, "Generic PETG", PLA_BASIC };
+    load_ams(b, { PLA, EMPTY, PLA });
+    for (auto &entry : b.filament_ams_list)
+        entry.second.set_key_value("filament_changed", new ConfigOptionBool{ false });
+    unsigned int unknowns = 0;
+    REQUIRE(b.sync_ams_list(unknowns) == 2);
+    CHECK(type_of(b, 0) == "PLA");
+    CHECK(type_of(b, 1) == "PLA");
+    b.filament_ams_list.clear();
+}
+
+TEST_CASE("AMS sync of the changes keeps each slot's own preset when a slot is emptied or filled", "[Preset][AmsLookup]")
+{
+    PresetBundle &b = shipped();
+    select_printer(b, X1C);
+    std::string  record;
+    unsigned int unknowns = 0;
+
+    load_ams(b, { PLA, PETG, PLA, ABS });
+    press_sync(b, record, true, unknowns);
+    REQUIRE(b.filament_presets.size() == 4);
+    CHECK(type_of(b, 1) == "PETG");
+    CHECK(type_of(b, 3) == "ABS");
+    // The user gives slot 3 a preset of their own.
+    b.filament_presets[2] = "Zz own id";
+
+    SECTION("a slot emptied, then filled with something else") {
+        load_ams(b, { PLA, EMPTY, PLA, ABS });
+        press_sync(b, record, false, unknowns);
+        REQUIRE(b.filament_presets.size() == 3);
+        CHECK(b.filament_presets[0] == PLA_BASIC);
+        CHECK(b.filament_presets[1] == "Zz own id");
+        CHECK(type_of(b, 2) == "ABS");
+        CHECK(b.ams_multi_color_filment[1] == std::vector<std::string>{ "#000003" });
+
+        load_ams(b, { PLA, ABS, PLA, ABS });
+        press_sync(b, record, false, unknowns);
+        REQUIRE(b.filament_presets.size() == 4);
+        CHECK(type_of(b, 1) == "ABS");
+        CHECK(b.filament_presets[2] == "Zz own id");
+        CHECK(type_of(b, 3) == "ABS");
+    }
+
+    SECTION("the first slot emptied, the sync saved by an older version") {
+        load_ams(b, { EMPTY, PETG, PLA, ABS });
+        record = "GFA00,GFG99,GFA00,GFB99";
+        press_sync(b, record, false, unknowns);
+        REQUIRE(b.filament_presets.size() == 3);
+        CHECK(type_of(b, 0) == "PETG");
+        CHECK(b.filament_presets[1] == "Zz own id");
+        CHECK(type_of(b, 2) == "ABS");
+    }
+
+    SECTION("an AMS more than at the last sync, saved by an older version: no slot is taken for another") {
+        load_ams(b, { PETG, PLA, PETG, PLA, ABS });
+        record = "GFA00,GFG99,GFA00,GFB99";
+        press_sync(b, record, false, unknowns);
+        REQUIRE(b.filament_presets.size() == 5);
+        CHECK(type_of(b, 0) == "PETG");
+        CHECK(b.filament_presets[1] == PLA_BASIC);
+        CHECK(type_of(b, 2) == "PETG");
+        CHECK(b.filament_presets[3] == PLA_BASIC);
+        CHECK(type_of(b, 4) == "ABS");
+    }
+
+    SECTION("a filament removed from the project since") {
+        b.filament_presets.erase(b.filament_presets.begin());
+        load_ams(b, { PLA, PETG, PLA, ABS });
+        press_sync(b, record, false, unknowns);
+        REQUIRE(b.filament_presets.size() == 4);
+        CHECK(type_of(b, 0) == "PLA");
+        CHECK(type_of(b, 1) == "PETG");
+        CHECK(type_of(b, 2) == "PLA");
+        CHECK(type_of(b, 3) == "ABS");
+    }
+
+    SECTION("a preset of another material in an unchanged slot") {
+        b.filament_presets[0] = "Generic PETG";
+        load_ams(b, { PLA, PETG, PLA, ABS });
+        press_sync(b, record, false, unknowns);
+        CHECK(b.filament_presets[0] == PLA_BASIC);
+        CHECK(b.filament_presets[2] == "Zz own id");
+    }
+
+    SECTION("Resync takes the AMS's own filament for every slot") {
+        press_sync(b, record, true, unknowns);
+        CHECK(b.filament_presets[2] == PLA_BASIC);
+    }
+    b.filament_ams_list.clear();
+}
+
+TEST_CASE("AMS sync keeps the user's preset of a related nylon", "[Preset][AmsLookup]")
+{
+    PresetBundle &b = shipped();
+    select_printer(b, X1C);
+    const Preset *nylon = nullptr;
+    for (const Preset &f : b.filaments)
+        if (nylon == nullptr && f.is_compatible && f.config.opt_string("filament_type", 0u) == "PA-CF")
+            nylon = &f;
+    REQUIRE(nylon != nullptr);
+    b.filament_presets = { nylon->name };
+    load_ams(b, { { "GF_UNKNOWN", "PA6-GF" } });
+    const std::string record = b.ams_sync_record();
+    b.mark_ams_changes(record, false);
+    unsigned int unknowns = 0;
+    REQUIRE(b.sync_ams_list(unknowns) == 1);
+    CHECK(b.filament_presets[0] == nylon->name);
+    CHECK(unknowns == 0);
+    b.filament_ams_list.clear();
+}
+
+TEST_CASE("AMS sync puts a filament it does not know on a preset of its material, or says so", "[Preset][AmsLookup]")
+{
+    PresetBundle &b = shipped();
+    select_printer(b, X1C);
+    std::string  record;
+    unsigned int unknowns = 0;
+    b.filament_presets = { "Generic PETG", "Generic PETG", "Generic PETG", "Generic PETG" };
+
+    // PLA-S has no preset by that name: PLA is its material. No preset is made of the last one.
+    load_ams(b, { { "GF_UNKNOWN", "ABS" }, { "GF_UNKNOWN", "PLA-S" }, { "GF_UNKNOWN", "UNOBTAINIUM" }, PLA });
+    const std::vector<PresetBundle::AmsStandIn> stand_ins = press_sync(b, record, true, unknowns);
+    REQUIRE(b.filament_presets.size() == 4);
+    CHECK(type_of(b, 0) == "ABS");
+    CHECK(type_of(b, 1) == "PLA");
+    CHECK(b.filament_presets[3] == PLA_BASIC);
+    // Every slot keeps its own colours, the ones with a stand-in as well.
+    for (size_t i = 0; i < 4; ++i)
+        CHECK(b.ams_multi_color_filment[i] == std::vector<std::string>{ "#00000" + std::to_string(i + 1) });
+
+    CHECK(unknowns == 3);
+    REQUIRE(stand_ins.size() == 3);
+    CHECK(stand_ins[0].slot == "A1");
+    CHECK(stand_ins[0].same_material);
+    CHECK(stand_ins[1].same_material);
+    CHECK(stand_ins[2].slot == "A3");
+    CHECK(stand_ins[2].filament_type == "UNOBTAINIUM");
+    CHECK(stand_ins[2].preset == b.filament_presets[2]);
+    CHECK_FALSE(stand_ins[2].same_material);
+    b.filament_ams_list.clear();
+}
+
 TEST_CASE("A filament id saved by 2.x still finds its filament", "[Preset][FilamentId]")
 {
     PresetBundle &b = shipped();

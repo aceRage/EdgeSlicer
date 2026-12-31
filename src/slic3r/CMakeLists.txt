@@ -68,6 +68,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/calib_dlg.cpp
     GUI/calib_dlg.hpp
     GUI/Calibration.cpp
+    GUI/CalibrationButton.hpp
     GUI/Calibration.hpp
     GUI/CalibrationPanel.cpp
     GUI/CalibrationPanel.hpp
@@ -574,6 +575,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsDialog.cpp
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
+    GUI/SettingsPageIcons.hpp
+    GUI/SettingsPageTabs.cpp
+    GUI/SettingsPageTabs.hpp
     GUI/SettingsViewSelector.cpp
     GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
@@ -1056,6 +1060,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/TabWrap.cpp
     GUI/Widgets/TabWrap.hpp
     GUI/Widgets/TabWrapLayout.hpp
+    GUI/Widgets/TabRailLayout.hpp
     GUI/Widgets/TempFinishOnce.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
@@ -1619,6 +1624,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/ImageToObjectDialog.cpp                   # file-local preview helpers, as ImageTraceDialog.cpp
     GUI/Gizmos/GLGizmoSVG.cpp                     # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/GLCanvas3D.cpp                            # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
+    GUI/SettingsPageTabs.cpp                      # short file-local names (themed, colours); kept apart so the batches stay as they were
     GUI/ImGuiWrapper.cpp                          # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/IMSlider.cpp                              # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     plugin/PythonInterpreter.cpp

@@ -9,7 +9,8 @@
 //   * only AMS 2 Pro (N3F, type 3) and AMS HT (N3S, type 4) dry, and only when the firmware
 //     sets fun2 bit 5 ("is_support_remote_dry");
 //   * temperature 45-65 degC on AMS 2 Pro, 45-85 degC on AMS HT; time 1-24 h;
-//   * a filament's heat distortion temperature caps the setting while any slot holds filament;
+//   * while slots hold filament, the lowest heat distortion temperature of what they hold and of
+//     the filament picked in the list caps the setting (a type without a preset counts as PLA);
 //   * while the unit feeds a running print, the setting may not exceed the recommended
 //     temperature of what is loaded.
 // The presets are Bambu's filament_dev_ams_drying_* values from the BBL fdm_filament_*.json /
@@ -128,8 +129,16 @@ std::vector<std::string> preset_types();
 int  preset_temp(const Preset &p, int unit_type, bool printing);
 int  preset_hours(const Preset &p, int unit_type, bool printing);
 bool preset_fully_dries_on(const Preset &p, int unit_type);
-// "cooling_temp" of the start command: the filament's softening temperature, 50 when unknown.
-int  cooling_temp_for(const std::string &filament_type);
+
+// A slot of the unit with a spool in it.
+struct LoadedSlot
+{
+    std::string slot; // as the app labels it: "A2", "HT-A"
+    std::string type; // as the printer reports it, empty when it was never set
+};
+// "cooling_temp" of the start command: the softening temperature of the picked filament (50 when unknown), or the
+// lowest one of what is loaded when that is lower.
+int  cooling_temp_for(const std::string &filament_type, const std::vector<LoadedSlot> &loaded = {});
 
 // The temperature Bambu recommends for a unit: the lowest over the loaded slots of the idle
 // temperature (idle) or min(print temperature, softening, heat distortion) (printing). Empty or
@@ -142,7 +151,8 @@ enum class Issue {
     TempBelowMin,        // blocks
     MayNotFullyDry,      // warning only: this unit cannot fully dry the filament
     AbovePrintingLimit,  // blocks: unit feeds the running print and temp > recommended
-    AboveHeatDistortion, // blocks: filament inserted and temp > the filament's heat distortion temp
+    AboveHeatDistortion, // blocks: filament inserted and temp > the picked filament's heat distortion temp
+    AboveLoadedFilament, // blocks: temp > the heat distortion temp of another filament in the unit (Check::limiting)
     HoursBelowMin,       // blocks
     HoursAboveMax,       // blocks
 };
@@ -151,13 +161,22 @@ struct Check
 {
     bool               can_start = true;
     std::vector<Issue> issues;
-    int                heat_distortion = 0; // for the AboveHeatDistortion message
+    int                heat_distortion = 0; // for the AboveHeatDistortion and AboveLoadedFilament messages
+    LoadedSlot         limiting;            // AboveLoadedFilament: the slot that sets the limit
+    bool               limiting_known = true; // false: no preset for its type, PLA's limit was taken
+    int                recommended = 0;     // for the AbovePrintingLimit message
     Limits             limits;
 };
 
-// AMSDryCtrWin::update_normal_description, minus the widgets.
-Check check_request(int unit_type, const std::string &filament_type, int temp, int hours, bool printing, int recommended,
-                    bool any_filament_inserted);
+// AMSDryCtrWin::update_normal_description, and the check of every slot Bambu Studio makes on its next page, minus the
+// widgets. `printing`: the unit feeds the running print.
+Check check_request(int unit_type, const std::string &filament_type, int temp, int hours, bool printing,
+                    const std::vector<LoadedSlot> &loaded);
+
+// The start command for this unit, or null when check_request() refuses it: the one way to a start command, so none
+// leaves with a temperature a loaded filament does not stand.
+nlohmann::json start_command(const std::string &sequence_id, int ams_id, int unit_type, const std::string &filament_type, int temp,
+                             int hours, bool rotate_tray, bool printing, const std::vector<LoadedSlot> &loaded);
 
 // {"print":{"command":"ams_filament_drying","mode":1,...}} - DevFilaSystem::CtrlAmsStartDryingHour.
 nlohmann::json build_start(const std::string &sequence_id, int ams_id, const std::string &filament_type, int temp, int hours,

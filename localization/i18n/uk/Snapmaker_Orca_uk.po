@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 21:59-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -13975,6 +13975,9 @@ msgstr "Калібрування"
 msgid "No step selected"
 msgstr "Не вибрано крок"
 
+msgid "The printer is printing."
+msgstr "Принтер друкує."
+
 msgid "Auto-record Monitoring"
 msgstr "Автозапис Моніторингу"
 
@@ -16675,12 +16678,15 @@ msgstr "Стійка екструдера %d: %s мм (слоти в поряд�
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Розміри сопел у цьому проєкті: %s мм."
 
+msgid "No process fits this nozzle size"
+msgstr "Жоден процес не підходить для цього розміру сопла"
+
+msgid "Nozzles"
+msgstr "Сопла"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Філаменти на цій пластині, що друкуються тут: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Жоден процес не підходить для цього розміру сопла"
 
 msgid "Click to change the nozzle."
 msgstr "Натисніть, щоб змінити сопло."
@@ -16910,6 +16916,13 @@ msgstr ""
 "Є кілька невідомих філаментів, зіставлених із загальним пресетом. Будь "
 "ласка, оновіть EdgeSlicer або перезапустіть EdgeSlicer, щоб перевірити, чи є "
 "оновлення системних пресетів."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Для цих слотів не знайдено профілю їхнього матеріалу. Перед нарізанням "
+"виберіть для них правильний філамент:"
 
 #, c-format
 msgid ""
@@ -18859,6 +18872,31 @@ msgstr "Для дальтоніків (слабкий червоний)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Для дальтоніків (слабкий синій)"
+
+msgid "Settings pages"
+msgstr "Сторінки налаштувань"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Як бічна панель показує сторінки налаштувань процесу, об'єктів і пластини "
+"(Якість, Сила, Швидкість...).\n"
+"Текстові вкладки: вкладки з назвами над налаштуваннями.\n"
+"Значки поруч із бічною панеллю: маленькі значки, що виступають із бічної "
+"панелі в 3D-вигляд, тож для налаштувань лишається більше місця. Наведіть "
+"вказівник на значок, щоб побачити його назву. Поки панель плаває, "
+"показуються вкладки з назвами."
+
+msgid "Text tabs"
+msgstr "Текстові вкладки"
+
+msgid "Icons beside the sidebar"
+msgstr "Значки поруч із бічною панеллю"
 
 msgid "Privacy"
 msgstr "Конфіденційність"
@@ -24699,6 +24737,10 @@ msgid " and %1% more"
 msgstr " і ще %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Кайму %1% вкорочено на межі досяжності її інструмента."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Кайму %1% вкорочено на межі досяжності кожного сопла."
 
@@ -24709,6 +24751,15 @@ msgstr "Кайму %1% вкорочено на межі досяжності л�
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Кайму %1% вкорочено на межі досяжності правого сопла."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Спідницю вкорочено на межі ділянки, яку режими «Копіювати» та «Дзеркально» "
+"залишають вільною."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Спідницю вкорочено на межі досяжності її інструмента."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Спідницю вкорочено на межі досяжності кожного сопла."
@@ -24818,13 +24869,11 @@ msgstr "сопло %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Філамент %1% призначено соплу %2%, але частина того, що тут друкується "
-"(%3%), лежить поза досяжністю цього сопла (%4%): до %5$.1f мм, у точці X:"
-"%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"Інструмент філаменту %1% дістає лише до %2%, але частина друку (%3%) лежить "
+"поза цією ділянкою: до %4$.1f мм, у точці X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24832,6 +24881,26 @@ msgid ""
 msgstr ""
 "Перемістіть об'єкти ближче до середини пластини, задайте тип спідниці "
 "«Роздільна» або вимкніть спідницю."
+
+msgid "Move the object into that area."
+msgstr "Перемістіть об’єкт у цю ділянку."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Перемістіть об’єкт у цю ділянку або друкуйте його філаментом, інструмент "
+"якого туди дістає."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Філамент %1% призначено соплу %2%, але частина того, що тут друкується "
+"(%3%), лежить поза досяжністю цього сопла (%4%): до %5$.1f мм, у точці X:"
+"%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25055,6 +25124,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Підготовча вежа лежить поза досяжністю інструмента філаменту %1% (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Перемістіть підготовчу вежу ближче до середини "
+"пластини."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25133,6 +25212,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "усе, що друкується цим філаментом, або підготовча вежа"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% лежить поза досяжністю інструмента філаменту %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -48766,6 +48849,23 @@ msgid ""
 msgstr ""
 "Температура не повинна перевищувати температуру теплової деформації філаменту"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"У слоті %1% міститься %2%, який можна нагрівати щонайбільше до %3%. Знизьте "
+"температуру або спершу вийміть його з AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Для філаменту в слоті %1% (%2%) температура сушіння невідома, тому діє межа "
+"для PLA: %3%. Укажіть філамент слота або спершу вийміть його з AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Мінімальне значення часу не може бути меншим за 1."
 
@@ -55166,9 +55266,6 @@ msgstr "Зараз цей файл неможливо запустити зві�
 msgid "The printer has a paused print."
 msgstr "На принтері є призупинений друк."
 
-msgid "The printer is printing."
-msgstr "Принтер друкує."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Завершіть або скасуйте це завдання, перш ніж запускати інше."
 
@@ -60059,9 +60156,6 @@ msgstr "Власна статистика матеріалів"
 
 msgid "IP-Address"
 msgstr "IP-адреса"
-
-msgid "Nozzles"
-msgstr "Сопла"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

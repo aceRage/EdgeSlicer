@@ -157,6 +157,8 @@ void GCodeWriter::apply_print_config(const PrintConfig &print_config)
 const Polygon *GCodeWriter::active_printable_area() const
 {
     if (const Extruder *e = this->extruder()) {
+        if (e->id() < m_filament_printable_areas.size() && m_filament_printable_areas[e->id()].points.size() >= 3)
+            return &m_filament_printable_areas[e->id()];
         // Edge: our Extruder is a filament slot and has no extruder_id(); the extruder a filament
         // prints from is filament_map (1-based), as in GCode::logical_extruder_for_filament() and
         // find_reach_violations(). Printers without extruder_printable_area use the bed below.

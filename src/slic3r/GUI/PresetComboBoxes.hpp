@@ -225,6 +225,9 @@ public:
     void update() override;
     void msw_rescale() override;
     void OnSelect(wxCommandEvent& evt) override;
+    void SetLabel(const wxString& label) override;
+    // The shown preset name changed (another preset, or its "modified" mark).
+    std::function<void()> on_label_changed;
 
     // 设置按钮显示状态（用于打印机类型的combobox）
     void set_show_connection_button(bool show);
