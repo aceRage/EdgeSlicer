@@ -1,6 +1,7 @@
 // #include "libslic3r/GCodeSender.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include "CustomViewDialog.hpp"
 #include "SettingsPageStrip.hpp"
 #include "SettingsViewSelector.hpp"
 #include "BambuSetupNoticeDialog.hpp"
@@ -2457,9 +2458,15 @@ bool Tab::view_has_exceptions() const
 
 std::set<std::string> Tab::compute_view_unsaved()
 {
+    const CustomViewSets* sets = custom_view_sets();
+    return sets != nullptr && !sets->empty() ? settings_not_saved() : std::set<std::string>();
+}
+
+std::set<std::string> Tab::settings_not_saved() const
+{
     std::set<std::string> keys;
     // An object's own settings are saved with the project: only a preset has a saved state to differ from.
-    if (const CustomViewSets* sets = custom_view_sets(); sets != nullptr && !sets->empty() && dynamic_cast<TabPrintModel*>(this) == nullptr)
+    if (dynamic_cast<const TabPrintModel*>(this) == nullptr)
         for (const auto& [key, status] : m_options_list)
             if ((status & osInitValue) == 0)
                 keys.insert(SettingsViewKeys::base_key(key));
@@ -2468,8 +2475,13 @@ std::set<std::string> Tab::compute_view_unsaved()
 
 std::set<std::string> Tab::compute_view_exceptions()
 {
+    return view_has_exceptions() ? settings_off_system_preset() : std::set<std::string>();
+}
+
+std::set<std::string> Tab::settings_off_system_preset()
+{
     std::set<std::string> keys;
-    if (!view_has_exceptions() || m_presets == nullptr || m_config == nullptr)
+    if (m_presets == nullptr || m_config == nullptr)
         return keys;
     if (dynamic_cast<TabPrintModel*>(this) == nullptr && settings_view_reference(*m_presets) == nullptr) {
         // No system preset to compare with (a root user preset, or an imported preset without "inherits"):
@@ -12246,14 +12258,28 @@ void Page::ensure_view_footer()
                 static_cast<Tab*>(shown->m_tab_owner)->reveal_hidden_settings(*shown);
         });
     });
+    auto* customize = new Button(footer, _L("Customize"));
+    customize->SetBorderWidth(0);
+    customize->SetFont(Label::Body_12);
+    customize->SetPaddingSize(wxSize(footer->FromDIP(4), 0));
+    customize->SetBackgroundColor(StateColor(std::pair(m_parent->GetBackgroundColour(), (int) StateColor::Normal)));
+    customize->SetTextColor(StateColor(std::pair(StateColor::darkModeColorFor(wxColour("#009688")), (int) StateColor::Normal)));
+    customize->SetCursor(wxCursor(wxCURSOR_HAND));
+    customize->SetToolTip(_L("Customize view"));
+    customize->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        auto* tab = static_cast<Tab*>(m_tab_owner);
+        wxGetApp().CallAfter([tab, key = view_key]() { show_custom_view_dialog(tab, tab->custom_view_kind(), key); });
+    });
     sizer->Add(text, 0, wxALIGN_CENTER_VERTICAL);
     sizer->AddSpacer(footer->FromDIP(6));
     sizer->Add(show_all, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(customize, 0, wxALIGN_CENTER_VERTICAL);
     footer->SetSizer(sizer);
     m_vsizer->Add(footer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, footer->FromDIP(10));
     m_view_footer        = footer;
     m_view_footer_text   = text;
     m_view_footer_button = show_all;
+    m_view_footer_customize = customize;
 }
 
 void Page::update_view_footer(const ViewFilter& filter)
@@ -12285,7 +12311,7 @@ void Page::update_view_footer(const ViewFilter& filter)
         return;
     if (m_view_footer_text)
         static_cast<wxStaticText*>(m_view_footer_text.get())
-            ->SetLabel(ignored ? _L("You hid every page here, so all of them show. Right-click a page's tab to change that.") :
+            ->SetLabel(ignored ? _L("You hid every page here, so all of them show.") :
                        custom  ? wxString::Format(_L_PLURAL("%d setting hidden on this page", "%d settings hidden on this page", hidden), hidden) :
                                  wxString::Format(_L_PLURAL("%d more EdgeSlicer setting on this page",
                                                             "%d more EdgeSlicer settings on this page", hidden), hidden));
@@ -12295,6 +12321,8 @@ void Page::update_view_footer(const ViewFilter& filter)
                                     _L("Switch the settings view to Advanced: every setting."));
         button->Show(!ignored);
     }
+    if (m_view_footer_customize)
+        m_view_footer_customize->Show(custom);
     if (m_view_footer->IsShown() != show || show) {
         m_view_footer->Show(show);
         m_view_footer->Layout();

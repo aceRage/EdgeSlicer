@@ -1,0 +1,137 @@
+#ifndef slic3r_GUI_CustomViewDialog_hpp_
+#define slic3r_GUI_CustomViewDialog_hpp_
+
+// The "Customize view" window: what the Custom settings view shows, as a tree of pages, sections and settings with
+// check boxes. It works on a copy of the layout (libslic3r/CustomViewEdit.hpp); Apply and OK hand it to
+// GUI_App::apply_custom_view().
+
+#include "AgentRegions.hpp"
+#include "GUI_Utils.hpp"
+#include "wxExtensions.hpp"
+
+#include "libslic3r/CustomViewEdit.hpp"
+
+#include <wx/vlbox.h>
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+class Button;
+class ComboBox;
+class Label;
+class TextInput;
+
+namespace Slic3r { namespace GUI {
+
+class SegmentedToggle;
+class Tab;
+
+// What a catalogue's pages, sections and settings are called, in the same places as in it.
+struct CustomViewNames
+{
+    struct Section
+    {
+        wxString              title;
+        std::vector<wxString> rows;
+        std::vector<bool>     changed; // the setting's value is changed or not saved now: hidden, it shows anyway
+    };
+    struct Page
+    {
+        wxString             title;
+        std::vector<Section> sections;
+    };
+    std::map<CustomViewKind, std::vector<Page>> pages;
+};
+
+class CustomViewTree : public wxVListBox, public HasAgentRegions
+{
+public:
+    CustomViewTree(wxWindow* parent, CustomViewEditor& editor, const CustomViewNames& names);
+
+    void show_kind(CustomViewKind kind);
+    CustomViewKind kind() const { return m_kind; }
+    void set_filter(const wxString& text);
+    // The layout changed.
+    void update();
+    // Opens the page and selects it.
+    void go_to_page(const std::string& key);
+    // The page the selected row is of; -1 for none.
+    int  selected_page() const;
+    void rescale();
+
+    // After a click on a box: false when it was refused (no page would be left).
+    std::function<void(bool)> on_click;
+
+    std::vector<AgentRegion> agent_regions() const override;
+
+protected:
+    void    OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const override;
+    void    OnDrawBackground(wxDC& dc, const wxRect& rect, size_t n) const override;
+    wxCoord OnMeasureItem(size_t n) const override;
+
+private:
+    struct Item
+    {
+        int page = -1, section = -1, row = -1;
+        int depth() const { return row >= 0 ? 2 : section >= 0 ? 1 : 0; }
+        bool operator==(const Item& o) const { return page == o.page && section == o.section && row == o.row; }
+    };
+
+    void                       rebuild();
+    CustomViewEditor::Tick     tick_of(const Item& item) const;
+    wxString                   name_of(const Item& item) const;
+    wxString                   note_of(const Item& item) const;
+    bool                       can_open(const Item& item) const;
+    bool                       is_open(const Item& item) const;
+    void                       set_open(const Item& item, bool open);
+    void                       click(const Item& item);
+    wxRect                     box_rect(const wxRect& row, const Item& item) const;
+    wxRect                     arrow_rect(const wxRect& row, const Item& item) const;
+    void                       on_key(wxKeyEvent& event);
+    void                       on_left_down(wxMouseEvent& event);
+
+    CustomViewEditor&                                  m_editor;
+    const CustomViewNames&                             m_names;
+    CustomViewKind                                     m_kind = CustomViewKind::Process;
+    std::vector<Item>                                  m_items; // the rows on show
+    std::map<CustomViewKind, std::map<std::pair<int, int>, bool>> m_open; // (page, section or -1)
+    wxString                                           m_filter;
+    ScalableBitmap                                     m_box_on, m_box_part, m_box_off;
+};
+
+class CustomViewDialog : public DPIDialog
+{
+public:
+    // Opens at a page of a kind of settings, the first ones when empty or None.
+    CustomViewDialog(wxWindow* parent, CustomViewKind kind, const std::string& page);
+
+protected:
+    void on_dpi_changed(const wxRect& suggested_rect) override;
+
+private:
+    void apply();
+    void refresh();
+    void on_char_hook(wxKeyEvent& event);
+
+    CustomViewNames                   m_names;
+    std::unique_ptr<CustomViewEditor> m_editor;
+    std::vector<CustomViewKind>       m_kinds;
+
+    ComboBox*        m_base    = nullptr;
+    TextInput*       m_filter  = nullptr;
+    Button*          m_undo    = nullptr;
+    Button*          m_redo    = nullptr;
+    SegmentedToggle* m_kind    = nullptr;
+    CustomViewTree*  m_tree    = nullptr;
+    Label*           m_message = nullptr;
+    Button*          m_reset_page = nullptr;
+};
+
+// Opens the window over the top-level window of `from`.
+void show_custom_view_dialog(wxWindow* from, CustomViewKind kind = CustomViewKind::None, const std::string& page = std::string());
+
+}} // namespace Slic3r::GUI
+
+#endif // slic3r_GUI_CustomViewDialog_hpp_
