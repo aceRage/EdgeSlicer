@@ -39,6 +39,8 @@ public:
     void setSegmentToolTip(int index, const wxString& tip);
     // Narrower segments than the default 80 DIP (Boxed / Pill), e.g. for a crowded header row.
     void setButtonMinWidth(int width_dip);
+    // Another height than the default (Boxed / Pill), in pixels.
+    void setHeight(int height);
     int  segmentCount() const { return int(m_buttons.size()); }
 
     void bindSelectionCallback(SelectionCallback cb);

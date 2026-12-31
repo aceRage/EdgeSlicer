@@ -990,11 +990,14 @@ bool apply_cad_result(ModelVolume &volume, const CadOpResult &result)
     if (!result.ok() || !result.body || result.mesh.indices.empty())
         return false;
     const bool had_paint = !volume.supported_facets.empty() || !volume.seam_facets.empty() ||
-                           !volume.mmu_segmentation_facets.empty() || !volume.fuzzy_skin_facets.empty();
+                           !volume.mmu_segmentation_facets.empty() || !volume.fuzzy_skin_facets.empty() ||
+                           !volume.inset_facets.empty() || !volume.open_top_facets.empty();
     volume.supported_facets.reset();
     volume.seam_facets.reset();
     volume.mmu_segmentation_facets.reset();
     volume.fuzzy_skin_facets.reset();
+    volume.inset_facets.reset();
+    volume.open_top_facets.reset();
 
     volume.set_mesh(TriangleMesh(result.mesh));
     volume.calculate_convex_hull();

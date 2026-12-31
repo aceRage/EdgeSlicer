@@ -39,6 +39,11 @@ const char *print_mode_gcode_name(PrintModeType mode);
 // other modes or when the printer gives none (fewer than 4 points). The plate (CLI arrange, GUI) uses it as bed_exclude_area.
 const ConfigOptionPoints *print_mode_exclude_area(const PrintModeState &state, const ConfigBase &config);
 
+// Whether the bed's excluded area differs from the one a project of the same bed size was made with, so that its objects
+// have to move off it (command line). The area Copy / Mirror keep free never moves a project: its objects stay where they
+// were put, and one that stands in it is refused.
+bool bed_exclude_area_moves_project(const ConfigBase &config, const Pointfs &project_exclude_area);
+
 // The slicing copy of the config in a forced mode: no prime tower, and in Copy / Mirror the mode's exclusion area as
 // bed_exclude_area (so the bed checks and the exported config see the area the copy needs). No-op in Multi.
 void apply_print_mode_to_config(const PrintModeState &state, DynamicPrintConfig &config);

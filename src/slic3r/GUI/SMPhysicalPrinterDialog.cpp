@@ -1,4 +1,5 @@
 #include "SMPhysicalPrinterDialog.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "PresetComboBoxes.hpp"
 #include "PrinterCloudAuthDialog.hpp"
 
@@ -265,6 +266,7 @@ void SMPhysicalPrinterDialog::build_printhost_settings(ConfigOptionsGroup* m_opt
             auto sizer = create_sizer_with_btn(parent, &m_printhost_cafile_browse_btn, "monitor_signal_strong", _L("Browse") + " " + dots);
             m_printhost_cafile_browse_btn->Bind(wxEVT_BUTTON, [this, m_optgroup](wxCommandEvent e) {
                 static const auto filemasks = _L("Certificate files (*.crt, *.pem)|*.crt;*.pem|All files|*.*");
+                const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Setting, "printhost_cafile");
                 wxFileDialog openFileDialog(this, _L("Open CA certificate file"), "", "", filemasks, wxFD_OPEN | wxFD_FILE_MUST_EXIST);
                 if (openFileDialog.ShowModal() != wxID_CANCEL) {
                     m_optgroup->set_value("printhost_cafile", openFileDialog.GetPath(), true);
@@ -749,7 +751,7 @@ void SMPhysicalPrinterDialog::OnOK(wxEvent& event)
 
             MessageDialog msg_window(nullptr,
                                      host->get_host() + _L(" The target machine model has not been detected. Please bind manually. "),
-                                     L("Machine Bind"), wxICON_QUESTION | wxOK);
+                                     _L("Machine Bind"), wxICON_QUESTION | wxOK);
             msg_window.ShowModal();
             auto dialog        = WebPresetDialog(&wxGetApp());
             dialog.m_device_id = host->get_host();
@@ -772,7 +774,7 @@ void SMPhysicalPrinterDialog::OnOK(wxEvent& event)
         json data = devices;
         wxGetApp().device_card_notify(data);
 
-        MessageDialog msg_window_connected(nullptr, host->get_host() + _L(" connected sucessfully !\n"), L("Machine Connected"),
+        MessageDialog msg_window_connected(nullptr, host->get_host() + _L(" connected sucessfully !\n"), _L("Machine Connected"),
                                            wxICON_QUESTION | wxOK);
         msg_window_connected.ShowModal();
 

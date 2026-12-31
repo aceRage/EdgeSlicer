@@ -216,7 +216,7 @@ void GLGizmoSimplify::on_render_input_window(float x, float y, float bottom_limi
             // maximal bottom right value
             auto parent_size = m_parent.get_canvas_size();
             ImVec2 br(
-                parent_size.get_width() - (2 * m_gui_cfg->window_offset_x + m_gui_cfg->window_padding),
+                m_parent.get_free_right() - (2 * m_gui_cfg->window_offset_x + m_gui_cfg->window_padding),
                 parent_size.get_height() - (2 * m_gui_cfg->window_offset_y + m_gui_cfg->window_padding));
             if (pos.x > br.x) pos.x = br.x;
             if (pos.y > br.y) pos.y = br.y;

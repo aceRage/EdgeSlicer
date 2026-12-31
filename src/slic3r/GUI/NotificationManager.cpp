@@ -1,6 +1,7 @@
 #include "NotificationManager.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/InfillVibration.hpp"
+#include "libslic3r/ToolSlots.hpp"
 #include "libslic3r/WarningText.hpp"
 
 #include "HintNotification.hpp"
@@ -785,7 +786,9 @@ void NotificationManager::PopNotification::render_close_button(ImGuiWrapper& img
 		ImGui::SetCursorPosY(0);
     else
         ImGui::SetCursorPosY(win_size.y / 2 - button_size.y);
-	if (imgui.button(button_text.c_str(), button_size.x, button_size.y))
+	const bool close_clicked = imgui.button(button_text.c_str(), button_size.x, button_size.y);
+	imgui.record_named_item("Close");
+	if (close_clicked)
 	{
 		close();
 	}
@@ -951,6 +954,9 @@ bool NotificationManager::PopNotification::on_text_click()
 }
 void NotificationManager::PopNotification::update(const NotificationData& n)
 {
+	if (m_text1 != n.text1 || m_hypertext != n.hypertext)
+		m_serial = next_serial();
+	const_cast<NotificationData&>(m_data).target = n.target;
 	m_text1          = n.text1;
 	m_hypertext      = n.hypertext;
     m_text2          = n.text2;
@@ -964,6 +970,7 @@ void NotificationManager::PopNotification::append(const std::string& append_str)
 	// text this notification already shows is not added again (libslic3r/WarningText.hpp).
 	if (! append_unique_block(m_text1, append_str))
 		return;
+	m_serial = next_serial();
 	//m_hypertext      = n.hypertext;
 	//m_text2          = n.text2;
 	//const_cast<NotificationData&>(m_data).callback	 = n.callback;
@@ -1336,7 +1343,9 @@ void NotificationManager::URLDownloadNotification::render_close_button_inner(ImG
 	ImVec2 button_size(button_pic_size.x * 1.25f, button_pic_size.y * 1.25f);
 	ImGui::SetCursorPosX(win_size.x - m_line_height * 2.75f);
 	ImGui::SetCursorPosY(win_size.y / 2 - button_size.y);
-	if (imgui.button(button_text.c_str(), button_size.x, button_size.y))
+	const bool close_clicked = imgui.button(button_text.c_str(), button_size.x, button_size.y);
+	imgui.record_named_item("Close");
+	if (close_clicked)
 	{
 		close();
 	}
@@ -1567,9 +1576,7 @@ void NotificationManager::PrintHostUploadNotification::render_bar(ImGuiWrapper& 
 	{
 		ProgressBarNotification::render_bar(imgui, win_size_x, win_size_y, win_pos_x, win_pos_y);
 		float uploaded = m_file_size * m_percentage;
-		std::stringstream stream;
-		stream << std::fixed << std::setprecision(2) << (int)(m_percentage * 100) << "% - " << uploaded << " of " << m_file_size << "MB uploaded";
-		text = stream.str();
+		text = (boost::format(_u8L("%1%%% - %2$.2f of %3$.2fMB uploaded")) % (int)(m_percentage * 100) % uploaded % m_file_size).str();
 		ImGui::SetCursorPosX(m_left_indentation);
 		ImGui::SetCursorPosY(win_size_y / 2 + win_size_y / 6 - (m_multiline ? 0 : m_line_height / 4));
 		break;
@@ -1805,10 +1812,13 @@ void NotificationManager::push_notification(NotificationType type,
                                             const std::string& text,
                                             const std::string& hypertext,
                                             std::function<bool(wxEvtHandler*)> callback,
-                                            int timestamp)
+                                            int timestamp,
+                                            const Ops::ProblemTarget& target)
 {
 	int duration = get_standard_duration(level);
-    push_notification_data({ type, level, duration, text, hypertext, callback }, timestamp);
+	NotificationData data{ type, level, duration, text, hypertext, callback };
+	data.target = target;
+    push_notification_data(data, timestamp);
 }
 
 void NotificationManager::push_crash_report_offer(const std::string& text, const std::string& hypertext, std::function<bool(wxEvtHandler*)> callback)
@@ -1874,6 +1884,39 @@ bool select_model_instances(const std::vector<std::pair<ObjectID, ObjectID>>& ob
     return true;
 }
 
+Ops::ProblemTarget problem_target(const StringObjectException& problem)
+{
+    Ops::ProblemTarget target;
+    target.setting = problem.opt_key;
+    auto po = dynamic_cast<PrintObjectBase const *>(problem.object);
+    auto mo = po ? po->model_object() : dynamic_cast<ModelObject const *>(problem.object);
+    auto mi = dynamic_cast<ModelInstance const *>(problem.object);
+    if (mo)
+        target.objects.push_back(mo->id().id);
+    if (mi && mi->get_object()) {
+        target.objects.push_back(mi->get_object()->id().id);
+        target.instance = mi->id().id;
+    }
+    return target;
+}
+
+std::string jump_to_setting_name(const std::string& opt_key)
+{
+    if (is_extruder_settings_key(opt_key))
+        return " [" + _u8L("Extruder settings") + "]";
+    return " (" + opt_key + ")";
+}
+
+void jump_to_setting(const std::string& opt_key)
+{
+    if (is_extruder_settings_key(opt_key)) {
+        // After the click is handled: the window is modal, and the click comes from drawing the 3D view.
+        wxGetApp().CallAfter([]() { wxGetApp().sidebar().show_extruder_settings_dialog(); });
+        return;
+    }
+    wxGetApp().sidebar().jump_to_option(opt_key, Preset::TYPE_PRINT, L"");
+}
+
 void NotificationManager::push_validate_error_notification(StringObjectException const &error)
 {
     auto po = dynamic_cast<PrintObjectBase const *>(error.object);
@@ -1898,7 +1941,7 @@ void NotificationManager::push_validate_error_notification(StringObjectException
 			if (!opt.empty()) {
 				if (iter != objects.end())
 					wxGetApp().params_panel()->switch_to_object();
-				wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
+				jump_to_setting(opt);
 			}
 			else {
 				wxGetApp().mainframe->select_tab(MainFrame::tp3DEditor);
@@ -1909,8 +1952,10 @@ void NotificationManager::push_validate_error_notification(StringObjectException
     auto link = (mo || mi || !error.opt_key.empty()) ? _u8L("Jump to") : "";
     if (mo) link += std::string(" [") + mo->name + "]";
     if (mi) link += std::string(" [") + mi->get_object()->name + "]";
-    if (!error.opt_key.empty()) link += std::string(" (") + error.opt_key + ")";
-    push_notification_data({NotificationType::ValidateError, NotificationLevel::ErrorNotificationLevel, 0, _u8L("Error:") + "\n" + error.string, link, callback}, 0);
+    if (!error.opt_key.empty()) link += jump_to_setting_name(error.opt_key);
+    NotificationData data{NotificationType::ValidateError, NotificationLevel::ErrorNotificationLevel, 0, _u8L("Error:") + "\n" + error.string, link, callback};
+    data.target = problem_target(error);
+    push_notification_data(data, 0);
 	set_slicing_progress_hidden();
 }
 
@@ -1961,19 +2006,32 @@ void NotificationManager::push_slicing_error_notification(const std::string &tex
         link += "] ";
     }
     set_all_slicing_errors_gray(false);
-	push_notification_data({ NotificationType::SlicingError, NotificationLevel::ErrorNotificationLevel, 0,  _u8L("Error:") + "\n" + text, link, callback }, 0);
+	NotificationData data{ NotificationType::SlicingError, NotificationLevel::ErrorNotificationLevel, 0,  _u8L("Error:") + "\n" + text, link, callback };
+	for (const ObjectID& id : ids)
+		data.target.objects.push_back(id.id);
+	push_notification_data(data, 0);
 	set_slicing_progress_hidden();
 }
 void NotificationManager::push_slicing_warning_notification(const std::string& text, bool gray, ModelObject const * obj, ObjectID oid, int warning_step, int warning_msg_id, NotificationLevel level/* = NotificationLevel::WarningNotificationLevel*/)
 {
 	std::function<bool(wxEvtHandler*)> callback;
+	Ops::ProblemTarget target;
 	if (obj) {
-		callback = [id = obj->id()](wxEvtHandler*) {
+		target.objects.push_back(obj->id().id);
+		callback = [id = obj->id(), tool = GLGizmosManager::tool_for_slicing_warning(warning_msg_id)](wxEvtHandler*) {
 			auto& objects = wxGetApp().model().objects;
 			auto iter = std::find_if(objects.begin(), objects.end(), [id](auto o) { return o->id() == id; });
 			if (iter != objects.end()) {
 				wxGetApp().mainframe->select_tab(MainFrame::tp3DEditor);
 				wxGetApp().obj_list()->select_items({ {*iter, nullptr} });
+				if (tool != GLGizmosManager::Undefined)
+					// Once the 3D view has the selection and this canvas has drawn its frame.
+					wxGetApp().CallAfter([tool]() {
+						GLGizmosManager& gizmos = wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager();
+						// Opening the tool that is open would close it.
+						if (gizmos.get_current_type() != tool)
+							gizmos.open_gizmo(tool);
+					});
 			}
 			return false;
 		};
@@ -2000,12 +2058,14 @@ void NotificationManager::push_slicing_warning_notification(const std::string& t
 				return false;
 			};
 			link = _u8L("Machine G-code");
+			target.setting = rule->gcode_key;
 		}
 	}
 	NotificationData data { NotificationType::SlicingWarning, level, 0,  _u8L("Warning:") + "\n" + text, link, callback };
 
 	data.sub_msg_id = warning_msg_id;
 	data.ori_text = text;
+	data.target = target;
 
 	auto notification = std::make_unique<NotificationManager::ObjectIDNotification>(data, m_id_provider, m_evt_handler);
 	notification->object_id = oid;
@@ -2371,9 +2431,11 @@ void NotificationManager::push_slicing_serious_warning_notification(const std::s
         link += "] ";
     }
     set_all_slicing_warnings_gray(false);
-    push_notification_data({NotificationType::SlicingSeriousWarning, NotificationLevel::SeriousWarningNotificationLevel, 0, _u8L("Serious warning:") + "\n" + text, link,
-                            callback},
-                           0);
+    NotificationData data{NotificationType::SlicingSeriousWarning, NotificationLevel::SeriousWarningNotificationLevel, 0, _u8L("Serious warning:") + "\n" + text, link,
+                          callback};
+    for (const ObjectID &id : ids)
+        data.target.objects.push_back(id.id);
+    push_notification_data(data, 0);
     set_slicing_progress_hidden();
 }
 
@@ -2418,9 +2480,13 @@ void NotificationManager::push_slicing_serious_warning_notification(const std::s
         link += "] ";
     }
     set_all_slicing_warnings_gray(false);
-    push_notification_data({NotificationType::SlicingSeriousWarning, NotificationLevel::SeriousWarningNotificationLevel, 0, _u8L("Serious warning:") + "\n" + text, link,
-                            callback},
-                           0);
+    NotificationData data{NotificationType::SlicingSeriousWarning, NotificationLevel::SeriousWarningNotificationLevel, 0, _u8L("Serious warning:") + "\n" + text, link,
+                          callback};
+    for (const auto &pair : ids)
+        data.target.objects.push_back(pair.first.id);
+    if (ids.size() == 1)
+        data.target.instance = ids.front().second.id;
+    push_notification_data(data, 0);
     set_slicing_progress_hidden();
 }
 
@@ -2695,8 +2761,25 @@ bool NotificationManager::push_notification_data(std::unique_ptr<NotificationMan
 		}
 	}
 
+	// EdgeSlicer: the plate a slicing or validation message is about is the one that was current when it was raised.
+	std::string plate_key;
+	switch (notification->get_type()) {
+	case NotificationType::ValidateError:
+	case NotificationType::ValidateWarning:
+	case NotificationType::SlicingError:
+	case NotificationType::SlicingWarning:
+	case NotificationType::SlicingSeriousWarning:
+	case NotificationType::FilamentIncompatibleMixed:
+		if (Plater* plater = wxGetApp().plater(); plater != nullptr && plater->get_notification_manager() == this)
+			if (const PartPlate* plate = plater->get_partplate_list().get_curr_plate(); plate != nullptr)
+				plate_key = plate->plate_key();
+		break;
+	default: break;
+	}
+
 	bool retval = false;
 	if (this->activate_existing(notification.get())) {
+		m_pop_notifications.back()->set_plate_key(plate_key);
 		if (m_initialized) { // ignore update action - it cant be initialized if canvas and imgui context is not ready
 			// Precise Seam and the head clearance check already aggregate all causes; replace them on repeated warning events.
 			if (notification->get_type() == NotificationType::SlicingWarning &&
@@ -2709,6 +2792,7 @@ bool NotificationManager::push_notification_data(std::unique_ptr<NotificationMan
 		}
 	} else {
 		m_pop_notifications.emplace_back(std::move(notification));
+		m_pop_notifications.back()->set_plate_key(plate_key);
         
 		retval = true;
 	}
@@ -2995,6 +3079,217 @@ size_t NotificationManager::get_notification_count() const
 			ret++;
 	}
 	return ret;
+}
+
+// ---- EdgeSlicer: what is on screen, for the MCP commands ----
+
+std::vector<NotificationManager::ShownButton> NotificationManager::PopNotification::shown_buttons() const
+{
+	std::vector<ShownButton> out;
+	if (is_collapsed() && get_type() != NotificationType::DidYouKnowHint)
+		out.push_back({"more", _u8L("More"), {}}); // drawn in the place of the link
+	else if (!m_hypertext.empty())
+		out.push_back({"link", m_hypertext, link_refusal(m_data.type, m_data.sub_msg_id)});
+	if (m_minimize_b_visible && m_multiline)
+		out.push_back({"minimize", _u8L("Minimize"), {}});
+	out.push_back({"close", _u8L("Close"), {}});
+	return out;
+}
+
+std::vector<NotificationManager::ShownButton> NotificationManager::ProgressBarNotification::shown_buttons() const
+{
+	// Its text has no link. The cancel button stops a job of the app, which job_cancel does.
+	if (m_has_cancel_button)
+		return {{"cancel", _u8L("Cancel"), "job_cancel stops what the app is doing; an upload is not an agent's to stop"}};
+	return {{"close", _u8L("Close"), {}}};
+}
+
+std::vector<NotificationManager::ShownButton> NotificationManager::URLDownloadNotification::shown_buttons() const
+{
+	if (m_percentage >= 0.f && m_percentage < 1.f)
+		return {{"cancel", _u8L("Cancel"), "A download is not an agent's to stop"}};
+	return {{"close", _u8L("Close"), {}}};
+}
+
+std::vector<NotificationManager::ShownButton> NotificationManager::ExportFinishedNotification::shown_buttons() const
+{
+	std::vector<ShownButton> out = PopNotification::shown_buttons();
+	if (!m_eject_pending && !m_export_dir_path.empty()) // render_text() draws this link itself, not from m_hypertext
+		out.insert(out.begin(), ShownButton{"link", _u8L("Open Folder."), link_refusal(m_data.type, m_data.sub_msg_id)});
+	if (m_to_removable && !m_eject_pending)
+		out.push_back({"eject", _u8L("Eject"), "It ejects a drive"});
+	return out;
+}
+
+void NotificationManager::PopNotification::press(const std::string& button)
+{
+	if (button == "more")
+		m_multiline = true;
+	else if (button == "minimize")
+		m_multiline = false;
+	else if (button == "close") {
+		close();
+		closed_by_user();
+	} else if (button == "link" && on_text_click())
+		close();
+}
+
+std::vector<NotificationManager::ShownNotification> NotificationManager::shown_notifications() const
+{
+	// The order render_notifications() draws them in, bottom up; the list itself is sorted only there.
+	std::vector<const PopNotification*> drawn;
+	for (const std::unique_ptr<PopNotification>& notification : m_pop_notifications) {
+		if (notification->is_finished() || notification->get_state() == PopNotification::EState::Hidden)
+			continue;
+		if (m_streamer_mode) {
+			const auto* progress = dynamic_cast<const SlicingProgressNotification*>(notification.get());
+			const bool  slicing  = progress != nullptr && !progress->shown_buttons().empty() && progress->shown_buttons().front().id == "cancel";
+			if (!streamer_mode_shows(true, notification->get_type(), notification->get_data().level, slicing))
+				continue;
+		}
+		drawn.push_back(notification.get());
+	}
+	std::stable_sort(drawn.begin(), drawn.end(), [](const PopNotification* a, const PopNotification* b) {
+		if (a->get_data().level == b->get_data().level && a->is_gray() && !b->is_gray())
+			return true;
+		return int(a->get_data().level) < int(b->get_data().level);
+	});
+
+	std::vector<ShownNotification> out;
+	for (auto it = drawn.rbegin(); it != drawn.rend(); ++it) {
+		const PopNotification& n = **it;
+		ShownNotification      one;
+		one.serial    = n.serial();
+		one.type      = n.get_type();
+		one.level     = n.get_data().level;
+		one.withheld  = withholds_text(one.type);
+		one.text      = one.withheld ? std::string() : n.get_text1();
+		one.gray      = n.is_gray();
+		one.target    = n.get_data().target;
+		one.plate_key = n.plate_key();
+		one.buttons   = n.shown_buttons();
+		one.collapsed = !one.buttons.empty() && one.buttons.front().id == "more";
+		if (const auto* progress = dynamic_cast<const SlicingProgressNotification*>(&n); progress != nullptr)
+			if (std::optional<DailyTipsPanel::Shown> tip = progress->shown_tip())
+				one.tip = ShownNotification::Tip{std::move(tip->text), tip->page, tip->pages, tip->collapsed};
+		out.push_back(std::move(one));
+	}
+	return out;
+}
+
+bool NotificationManager::press_notification(uint64_t serial, const std::string& button)
+{
+	// What is pressed is looked up as it is listed, so a hidden or filtered notification is not reached.
+	bool pressable = false;
+	for (const ShownNotification& shown : shown_notifications())
+		if (shown.serial == serial)
+			for (const ShownButton& b : shown.buttons)
+				pressable = pressable || (b.id == button && b.refused.empty());
+	if (!pressable)
+		return false;
+	for (const std::unique_ptr<PopNotification>& notification : m_pop_notifications)
+		if (notification->serial() == serial) {
+			notification->press(button); // may change the list: nothing of it is used after this
+			if (Plater* plater = wxGetApp().plater(); plater != nullptr)
+				plater->get_current_canvas3D()->schedule_extra_frame(0);
+			return true;
+		}
+	return false;
+}
+
+std::string NotificationManager::link_refusal(NotificationType type, int sub_msg_id)
+{
+	switch (type) {
+	case NotificationType::SlicingWarning:
+		if (sub_msg_id == PrintStateBase::SlicingInfillVibration)
+			return "It turns the warning off in the preferences";
+		return {};
+	// Jump to an object or a setting, or open a dialog or tool of the app.
+	case NotificationType::ValidateError:
+	case NotificationType::ValidateWarning:
+	case NotificationType::SlicingError:
+	case NotificationType::SlicingSeriousWarning:
+	case NotificationType::SimplifySuggestion:
+	case NotificationType::DualNozzleArrangementNeeded:
+	case NotificationType::MixedSublayerBambuImport:
+	case NotificationType::RemovedSettingIgnored:
+	// Change the project, as the link says.
+	case NotificationType::BBLObjectInfo:
+	case NotificationType::ProjectValuesReset:
+		return {};
+	case NotificationType::BBLSeqPrintInfo:
+	case NotificationType::PrintByObjectCaution:
+		return "It turns the notice off in the preferences";
+	case NotificationType::ExportFinished:
+		return "It opens a folder outside the app";
+	case NotificationType::NewAppAvailable:
+	case NotificationType::NewAlphaAvailable:
+	case NotificationType::NewBetaAvailable:
+	case NotificationType::BBLUserPresetExceedLimit:
+	case NotificationType::DidYouKnowHint:
+		return "It may open a web page";
+	case NotificationType::PresetUpdateAvailable:
+	case NotificationType::BBLPluginUpdateAvailable:
+	case NotificationType::BBLPrinterConfigUpdateAvailable:
+		return "It starts an update";
+	case NotificationType::CrashReportOffer:
+		return "It agrees to send crash reports";
+	case NotificationType::LanAccessCodeRejected:
+		return "It opens a printer's access code";
+	default:
+		return "Where this link leads is not known to stay in the app";
+	}
+}
+
+bool NotificationManager::withholds_text(NotificationType type)
+{
+	return type == NotificationType::PrintHostUpload || type == NotificationType::URLDownload || type == NotificationType::LanAccessCodeRejected;
+}
+
+const char* NotificationManager::type_name(NotificationType type)
+{
+	switch (type) {
+	case NotificationType::CustomNotification:               return "custom";
+	case NotificationType::ExportFinished:                   return "export_finished";
+	case NotificationType::ValidateError:                    return "validate_error";
+	case NotificationType::ValidateWarning:                  return "validate_warning";
+	case NotificationType::SlicingError:                     return "slicing_error";
+	case NotificationType::SlicingSeriousWarning:            return "slicing_serious_warning";
+	case NotificationType::SlicingWarning:                   return "slicing_warning";
+	case NotificationType::PlaterError:                      return "plater_error";
+	case NotificationType::PlaterWarning:                    return "plater_warning";
+	case NotificationType::PrintHostUpload:                  return "upload";
+	case NotificationType::URLDownload:                      return "download";
+	case NotificationType::SlicingProgress:                  return "slicing_progress";
+	case NotificationType::ProgressBar:
+	case NotificationType::ProgressIndicator:                return "progress";
+	case NotificationType::DidYouKnowHint:                   return "hint";
+	case NotificationType::SimplifySuggestion:               return "simplify_suggestion";
+	case NotificationType::BBLPlateInfo:                     return "plate_info";
+	case NotificationType::BBL3MFInfo:                       return "project_file_info";
+	case NotificationType::BBLObjectInfo:                    return "object_info";
+	case NotificationType::BBLSliceEmptyLayer:               return "empty_layer";
+	case NotificationType::BBLNeedSupportON:                 return "needs_support";
+	case NotificationType::BBLGcodeOverlap:                  return "gcode_overlap";
+	case NotificationType::BBLSeqPrintInfo:
+	case NotificationType::PrintByObjectCaution:             return "print_by_object";
+	case NotificationType::PresetUpdateAvailable:
+	case NotificationType::BBLPluginUpdateAvailable:
+	case NotificationType::BBLPrinterConfigUpdateAvailable:
+	case NotificationType::NewAppAvailable:                  return "update_available";
+	case NotificationType::FilamentIncompatibleMixed:        return "mixed_filaments";
+	case NotificationType::ProjectValuesReset:               return "project_values_reset";
+	case NotificationType::DualNozzleArrangementNeeded:      return "filament_arrangement_needed";
+	case NotificationType::PresetSettingsCarried:            return "preset_settings_carried";
+	case NotificationType::NozzleHrcWarning:                 return "nozzle_hardness";
+	case NotificationType::LanAccessCodeRejected:            return "access_code_rejected";
+	case NotificationType::MixedSublayerVariableLayerHeight: return "mixed_sublayer_layer_height";
+	case NotificationType::MixedSublayerBambuImport:         return "mixed_sublayer_import";
+	case NotificationType::FlushVolumesRepaired:             return "flush_volumes_repaired";
+	case NotificationType::RemovedSettingIgnored:            return "removed_setting_ignored";
+	case NotificationType::PatternReplaced:                  return "pattern_replaced";
+	default:                                                 return "other";
+	}
 }
 
 void NotificationManager::bbl_show_plateinfo_notification(const std::string &text)

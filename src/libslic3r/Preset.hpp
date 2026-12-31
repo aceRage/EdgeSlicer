@@ -665,6 +665,15 @@ public:
 
     std::map<std::string, std::vector<Preset const *>> get_filament_presets() const;
 
+    // EdgeSlicer 2.x gave a system filament its setting_id ("GFSA00", one preset for one printer) as filament_id, where
+    // the id inherited from its base ("GFA00", the material) belongs. Files and printers still hold such ids.
+    // Returns the filament_id `id` stands for among the system filaments `in_scope` accepts: `id` itself when one of
+    // them has it as its filament_id, when none knows it, or when it could stand for more than one filament.
+    // The scope matters: an old id of one vendor can be a real id of another.
+    std::string resolve_filament_id(const std::string &id, const std::function<bool(const Preset &)> &in_scope) const;
+    // The same for the id stored with a preset: its system parent decides, else the filaments for the same printers.
+    std::string resolve_saved_filament_id(const std::string &id, const Preset *parent, const DynamicPrintConfig &config) const;
+
     // Returns a loaded preset, returns true if an existing preset was selected AND modified from config.
     // In that case the successive filament loaded for a multi material printer should not be modified, but
     // an external preset should be created instead.
@@ -704,6 +713,10 @@ public:
     void            save_current_preset(const std::string &new_name, bool detach = false, bool save_to_project = false, Preset* _curr_preset = nullptr, const Preset* _current_printer = nullptr,
                                         ProjectPresetPrinters project_printers = ProjectPresetPrinters::Keep,
                                         const std::string &bind_printer = std::string(), const std::string &new_parent = std::string());
+    // Edge: changes values of a stored user preset and writes its file, without selecting it and without touching the
+    // unsaved edits of the preset that is open: if it is this one, the same change is made there too. False, and no change,
+    // for a system, default or external preset, or a name that is not there.
+    bool            update_user_preset(const std::string &name, const std::function<void(DynamicPrintConfig&)> &change);
     // Edge: the system presets `preset` could take as its parent on `printer`, best first: the nearest layer
     // height, then the same quality name as its parent ("0.12mm Fine"), then the printer's default process,
     // then by name. Process presets only (empty otherwise).

@@ -10,6 +10,7 @@
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/Mcp/UiRefs.hpp"
 #include "slic3r/GUI/Mcp/WindowNames.hpp"
+#include "slic3r/GUI/Widgets/Button.hpp"
 
 #include <wx/app.h>
 #include <wx/aui/auibar.h>
@@ -410,6 +411,17 @@ TEST_CASE("Mcp: a field is a secret by what it is called", "[Mcp][Edge]")
     CHECK_FALSE(secret_by_name("Printer name", ""));
 }
 
+TEST_CASE("Mcp: a text field of a 3D view panel is a secret by its kind or its name", "[Mcp][Edge]")
+{
+    CHECK(secret_input("input_secret", "", "##field"));
+    CHECK(secret_input("input", "", "Access code##dialog"));
+    CHECK(secret_input("input", "api_key", "##field"));
+    CHECK(secret_input("input_multiline", "", "##token"));
+    CHECK_FALSE(secret_input("input", "position_x", "##position_x"));
+    CHECK_FALSE(secret_input("input_multiline", "", "##Text"));
+    CHECK_FALSE(secret_input("", "", "Get token")); // a button is no field
+}
+
 TEST_CASE("Mcp: a field that holds a secret shows no value", "[Mcp][Edge]")
 {
     // Starting wx sets the process locale from the environment (on macOS LC_CTYPE becomes UTF-8, where
@@ -532,10 +544,11 @@ TEST_CASE("Mcp: a toolbar's buttons are listed with label and state; its spacers
     frame->Destroy();
 }
 
-TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; other dialogs are not", "[Mcp][Edge]")
+TEST_CASE("Mcp: a file or folder picker is one the tracker holds; other dialogs are not", "[Mcp][Edge]")
 {
     McpLocaleGuard locale_guard;
     PlainWxApp wx_app;
+    ModalTracker modals;
     // The dialogs are made and never shown: nothing here calls ShowModal().
     wxFileDialog file(nullptr, "Save as");
     wxDirDialog  folder(nullptr, "Choose a folder");
@@ -545,17 +558,18 @@ TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; othe
     CHECK_FALSE(is_picker(&plain));
     CHECK(is_native_dialog(&file));
     CHECK_FALSE(is_native_dialog(&plain));
-    // A picker has no buttons a command could press, and no press reaches it.
+    // A picker has no buttons to press: dialog_answer hands it a path or cancels it (mcp_held_tests.cpp).
     CHECK(dialog_buttons(&file).empty());
     CHECK(resolve_dialog_button(&file, "ok") == wxID_NONE);
-    CHECK(press_dialog_button(&file, wxID_OK) == DialogPress::Missing);
-    CHECK(press_dialog_button(&file, wxID_CANCEL) == DialogPress::Missing);
+    CHECK(press_dialog_button(&file, wxID_OK, modals) == DialogPress::Missing);
+    CHECK(press_dialog_button(&file, wxID_CANCEL, modals) == DialogPress::Missing);
 }
 
 TEST_CASE("Mcp: a dialog's button is pressed through its own handler, and a disabled one is not", "[Mcp][Edge]")
 {
     McpLocaleGuard locale_guard;
     PlainWxApp wx_app;
+    ModalTracker modals;
     wxDialog dialog(nullptr, wxID_ANY, "Unsaved changes");
     auto*    save    = new wxButton(&dialog, wxID_SAVE, "&Save");
     auto*    discard = new wxButton(&dialog, 15100, "Do&n't save");
@@ -580,14 +594,39 @@ TEST_CASE("Mcp: a dialog's button is pressed through its own handler, and a disa
     CHECK(resolve_dialog_button(&dialog, "yes") == wxID_NONE); // hidden
     CHECK(resolve_dialog_button(&dialog, "ok") == wxID_NONE);
 
-    CHECK(press_dialog_button(&dialog, 15100) == DialogPress::Pressed);
+    CHECK(press_dialog_button(&dialog, 15100, modals) == DialogPress::Pressed);
     CHECK(discarded == 1);
     CHECK(saved == 0);
-    CHECK(press_dialog_button(&dialog, wxID_APPLY) == DialogPress::Disabled);
+    CHECK(press_dialog_button(&dialog, wxID_APPLY, modals) == DialogPress::Disabled);
     CHECK(applied == 0);
-    CHECK(press_dialog_button(&dialog, wxID_YES) == DialogPress::Missing);
+    CHECK(press_dialog_button(&dialog, wxID_YES, modals) == DialogPress::Missing);
     // Not modal here, so cancel has no dialog loop to end.
-    CHECK(press_dialog_button(&dialog, wxID_CANCEL) == DialogPress::Missing);
+    CHECK(press_dialog_button(&dialog, wxID_CANCEL, modals) == DialogPress::Missing);
+}
+
+TEST_CASE("Mcp: our own button is pressed as by a mouse: down, up, and one click", "[Mcp][Edge]")
+{
+    McpLocaleGuard locale_guard;
+    PlainWxApp wx_app;
+    ModalTracker modals;
+    wxDialog dialog(nullptr, wxID_ANY, "Cold nozzle");
+    // One acts on the click, one on the mouse going down and keeps the event to itself, as some of the app's do.
+    auto* click = new ::Button(&dialog, "Confirm");
+    auto* down  = new ::Button(&dialog, "Still load");
+    int   clicks = 0, downs = 0, ups = 0, down_clicks = 0;
+    click->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { ++clicks; });
+    down->Bind(wxEVT_LEFT_DOWN, [&](wxMouseEvent&) { ++downs; });
+    down->Bind(wxEVT_LEFT_UP, [&](wxMouseEvent& event) { ++ups; event.Skip(); });
+    down->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { ++down_clicks; });
+
+    press_button(click, modals);
+    CHECK(clicks == 1);
+    CHECK_FALSE(click->HasCapture());
+    CHECK(press_dialog_button(&dialog, down->GetId(), modals) == DialogPress::Pressed);
+    CHECK(downs == 1);
+    CHECK(ups == 1);
+    CHECK(down_clicks == 0);
+    CHECK(clicks == 1);
 }
 
 TEST_CASE("Mcp: a dialog asked to close gets its own close handler, which may refuse", "[Mcp][Edge]")

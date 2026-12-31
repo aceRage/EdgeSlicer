@@ -1,4 +1,5 @@
 #include "PluginTrust.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "ipc/PluginSandbox.hpp"
 
@@ -1054,6 +1055,11 @@ bool allow_unsandboxed(const std::string& plugin_key, const std::string& sha256,
     error.clear();
     if (plugin_key.empty()) {
         error = "unsandboxed override requires a plugin_key";
+        return false;
+    }
+    // A person's decision only: no command in a test copy records it, whatever dialog or page leads here.
+    if (AgentTestMode::refuse("running a plugin without the sandbox")) {
+        error = "agent test mode: a plugin is not allowed to run without the sandbox";
         return false;
     }
     const std::string hash = ascii_lower(sha256);

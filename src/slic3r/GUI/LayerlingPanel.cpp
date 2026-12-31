@@ -1,4 +1,5 @@
 #include "LayerlingPanel.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "LayerlingBrowser.hpp"
@@ -850,14 +851,14 @@ void LayerlingPanel::Impl::fetch_release(std::function<void(bool, const layerlin
             std::string            err;
             const bool             ok = status == 200 && layerling::parse_release_json(body, r, &err);
             if (status != 200)
-                err = "GitHub answered " + std::to_string(status);
+                err = GUI::format(_u8L("GitHub answered %1%"), status);
             wxGetApp().CallAfter([alive_, done, ok, r, err]() {
                 if (*alive_)
                     done(ok, r, err);
             });
         })
         .on_error([alive_, done](std::string, std::string error, unsigned status) {
-            const std::string err = !error.empty() ? error : "GitHub answered " + std::to_string(status);
+            const std::string err = !error.empty() ? error : GUI::format(_u8L("GitHub answered %1%"), status);
             wxGetApp().CallAfter([alive_, done, err]() {
                 if (*alive_)
                     done(false, layerling::ReleaseInfo(), err);
@@ -1047,7 +1048,7 @@ void LayerlingPanel::Impl::download(const layerling::ReleaseInfo &r, bool is_upd
                    sink->close();
                    std::string err;
                    if (status != 200)
-                       err = "GitHub answered " + std::to_string(status);
+                       err = GUI::format(_u8L("GitHub answered %1%"), status);
                    else if (sink->written != expected)
                        err = "the download is " + std::to_string(sink->written) + " bytes, GitHub said " + std::to_string(expected);
                    else if (!r.sha256.empty() && sink->digest != r.sha256)
@@ -1062,7 +1063,7 @@ void LayerlingPanel::Impl::download(const layerling::ReleaseInfo &r, bool is_upd
                })
                .on_error([this, alive_, r, zip, is_update, cancel, sink](std::string, std::string error, unsigned status) {
                    sink->close();
-                   const std::string err = *cancel ? std::string("cancelled") : !error.empty() ? error : "GitHub answered " + std::to_string(status);
+                   const std::string err = *cancel ? std::string("cancelled") : !error.empty() ? error : GUI::format(_u8L("GitHub answered %1%"), status);
                    wxGetApp().CallAfter([this, alive_, r, zip, is_update, err]() {
                        if (*alive_)
                            download_finished(r, zip, is_update, err);
@@ -1421,7 +1422,7 @@ void LayerlingPanel::Impl::on_send_button()
                          _L("On: a design of several bodies becomes one object with a part per body (each keeps its filament). "
                             "Off: each body becomes an object of its own."))
         ->Check(send_as_one_object());
-    const int chosen = toolbar->GetPopupMenuSelectionFromUser(menu, btn_send->GetPosition() + wxPoint(0, btn_send->GetSize().y));
+    const int chosen = popup_menu_selection(toolbar, menu, btn_send->GetPosition() + wxPoint(0, btn_send->GetSize().y));
     if (chosen == again && has_last)
         send_to_plate(last_export, last_export_name, last_export_link);
     else if (chosen == edit)
@@ -1446,7 +1447,7 @@ void LayerlingPanel::Impl::on_support_button()
         menu.Append(id, from_u8(l.label));
     }
     const wxPoint where  = btn_support->GetPosition() + wxPoint(0, btn_support->GetSize().y);
-    const int     chosen = toolbar->GetPopupMenuSelectionFromUser(menu, where);
+    const int     chosen = popup_menu_selection(toolbar, menu, where);
     auto          it     = urls.find(chosen);
     if (it != urls.end() && untrusted::is_safe_to_open_externally(it->second))
         Slic3r::GUI::launch_default_browser(from_u8(it->second));
@@ -1479,7 +1480,7 @@ void LayerlingPanel::Impl::on_about_button()
     auto *reset = menu.Append(id_reset, _L("Reset Layerling data..."));
     reset->Enable(browser != nullptr && browser->can_clear_data());
     const wxPoint where  = btn_about->GetPosition() + wxPoint(0, btn_about->GetSize().y);
-    const int     chosen = toolbar->GetPopupMenuSelectionFromUser(menu, where);
+    const int     chosen = popup_menu_selection(toolbar, menu, where);
     if (chosen == id_source)
         Slic3r::GUI::launch_default_browser(layerling::REPO_URL);
     else if (chosen == id_licence)
@@ -1716,7 +1717,7 @@ void LayerlingPanel::Impl::edit_selection()
     if (!ec)
         fs::create_directories(dir, ec);
     const fs::path file  = dir / u8_path(name);
-    std::string    error = ec ? std::string("no usable temporary folder") : std::string();
+    std::string    error = ec ? std::string(L("no usable temporary folder")) : std::string();
     bool           ok    = !ec;
     if (ok && format == layerling::EditFormat::Step) {
         Model tmp;
@@ -1767,17 +1768,17 @@ void LayerlingPanel::Impl::edit_selection()
         }
         ok = !all.empty() && its_write_stl_binary(path_u8(file).c_str(), stem.c_str(), all.its);
         if (!ok)
-            error = "the STL could not be written";
+            error = L("the STL could not be written");
     }
     std::string bytes;
     if (ok && !read_file(file, bytes)) {
         ok    = false;
-        error = "the file could not be read back";
+        error = L("the file could not be read back");
     }
     if (!ok) {
         BOOST_LOG_TRIVIAL(error) << "Layerling: Edit in Layerling, export failed: " << error;
         frame->select_tab(owner);
-        show_notice(format_wxstr(_L("The model could not be prepared for Layerling: %1%"), from_u8(error)), NoticeKind::Error);
+        show_notice(format_wxstr(_L("The model could not be prepared for Layerling: %1%"), _(error)), NoticeKind::Error);
         return;
     }
     BOOST_LOG_TRIVIAL(info) << "Layerling: Edit in Layerling, \"" << name << "\" (" << bytes.size() << " bytes)";
@@ -2330,7 +2331,7 @@ public:
         m_client->SetSelection(0);
         m_config = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(w, FromDIP(200)),
                                   wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
-        m_config->SetFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE)));
+        m_config->SetFont(Label::ScaledFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE))));
         auto *copy  = new wxButton(this, wxID_ANY, _L("Copy to clipboard"));
         auto *close = new wxButton(this, wxID_CANCEL, _L("Close"));
         m_copied    = new wxStaticText(this, wxID_ANY, wxEmptyString);

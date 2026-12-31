@@ -1,4 +1,5 @@
 #include "StepMeshDialog.hpp"
+#include "Widgets/Label.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 
 #include <thread>
@@ -122,7 +123,7 @@ StepMeshDialog::StepMeshDialog(wxWindow* parent, Slic3r::Step& file, double line
     wxFont font(10, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false);
     font.SetUnderlined(true);
     tips->SetForegroundColour(StateColor::darkModeColorFor(wxColour(0, 151, 137)));
-    tips->SetFont(font);
+    tips->SetFont(Label::ScaledFont(font));
     tips->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e) {
         Slic3r::GUI::launch_default_browser("https://github.com/SoftFever/OrcaSlicer/wiki/stl-transformation");
     });
@@ -346,7 +347,7 @@ void StepMeshDialog::update_mesh_number_text()
 {
     if ((m_last_linear == get_linear_defletion()) && (m_last_angle == get_angle_defletion()) && (m_mesh_number != 0))
         return;
-    wxString newText = wxString::Format(_L("Calculating, please wait..."));
+    wxString newText = _L("Calculating, please wait...");
     mesh_face_number_text->SetLabel(newText);
     stop_task();
     // The worker does not post when the cancel flag is set, so make sure the run starts with it clear.

@@ -1,3 +1,4 @@
+#include <limits>
 #include "CalibUtils.hpp"
 #include "../GUI/I18N.hpp"
 #include "../GUI/GUI_App.hpp"
@@ -130,6 +131,8 @@ std::string get_calib_mode_name(CalibMode cali_mode, int stage)
         return "ironing_flow_calib_mode";
     case CalibMode::Calib_Temp_Retract_Grid:
         return calib_temp_retract_grid_mode_name;
+    case CalibMode::Calib_First_Layer:
+        return calib_first_layer_mode_name;
     default:
         // F9: reachable from send_to_print; callers map an empty name to "unknown_calib_mode".
         return "";
@@ -276,6 +279,8 @@ CalibMode CalibUtils::get_calib_mode_by_name(const std::string name, int& cali_s
         return CalibMode::Calib_Ironing_Flow;
     else if (name == calib_temp_retract_grid_mode_name)
         return CalibMode::Calib_Temp_Retract_Grid;
+    else if (name == calib_first_layer_mode_name)
+        return CalibMode::Calib_First_Layer;
     return CalibMode::Calib_None;
 }
 
@@ -607,6 +612,8 @@ bool CalibUtils::calib_flowrate(int pass, const CalibInfo &calib_info, wxString 
     Flow   infill_flow                   = Flow(nozzle_diameter * 1.2f, layer_height, nozzle_diameter);
     double filament_max_volumetric_speed = calib_filament_flow_values(filament_config, calib_nozzle_volume_type(calib_info)).max_volumetric_speed;
     double max_infill_speed              = filament_max_volumetric_speed / (infill_flow.mm3_per_mm() * (pass == 1 ? 1.2 : 1));
+    if (filament_max_volumetric_speed <= 0.) // 0 = no limit
+        max_infill_speed = std::numeric_limits<double>::max();
 
     double internal_solid_speed          = std::floor(std::min(print_config.opt_float("internal_solid_infill_speed", 0), max_infill_speed));
     double top_surface_speed             = std::floor(std::min(print_config.opt_float("top_surface_speed", 0), max_infill_speed));
@@ -624,6 +631,7 @@ bool CalibUtils::calib_flowrate(int pass, const CalibInfo &calib_info, wxString 
         _obj->config.set_key_value("detect_thin_wall", new ConfigOptionBool(true));
         _obj->config.set_key_value("filter_out_gap_fill", new ConfigOptionFloat(0));  // OrcaSlicer parameter
         _obj->config.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+        _obj->config.set_key_value("fill_multiline", new ConfigOptionInt(1));
         _obj->config.set_key_value("top_surface_line_width", new ConfigOptionFloatOrPercent(nozzle_diameter * 1.2f, false));
         _obj->config.set_key_value("internal_solid_infill_line_width", new ConfigOptionFloatOrPercent(nozzle_diameter * 1.2f, false));
         _obj->config.set_key_value("top_surface_pattern", new ConfigOptionEnum<InfillPattern>(ipMonotonic));

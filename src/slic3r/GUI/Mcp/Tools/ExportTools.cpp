@@ -88,7 +88,7 @@ void register_export_tools(CommandCatalog& catalog)
         "stem becomes `<stem>.gcode`. Plain `.gcode` is a copy of the plate's working slice file (same bytes as "
         "`plate_list`'s `gcode_file`). `.gcode.3mf` is the plate-sliced archive File > Export plate sliced file "
         "writes. An existing file of that name is replaced only with `overwrite` true. Refused when the plate is "
-        "not sliced or not ready to export (not_sliced), for a plate that is not there (no_such_plate), and when "
+        "not sliced, changed since, or not ready to export (not_sliced), for a plate that is not there (no_such_plate), and when "
         "something other than a plain file has the name (export_failed). Only these two file types are written, "
         "only into that folder. Never sends, prints, or opens another program.",
         object_schema({{"name", prop("string", "File name, with or without .gcode / .gcode.3mf.")},
@@ -116,6 +116,12 @@ void register_export_tools(CommandCatalog& catalog)
                 if (!plate->is_slice_result_ready_for_export())
                     fail("not_sliced", "Plate " + std::to_string(index) +
                                            " is not ready to export: call plate_slice first and fix any slice errors");
+                // A plate that is not shown was not compared with the project since the last change.
+                if (!plater.recheck_sliced_plates(index).ready())
+                    fail("not_sliced", "Plate " + std::to_string(index) + " changed since it was sliced: call plate_slice again first");
+                // Before an old file of that name is removed.
+                if (plater.check_gcode_file_missing(index))
+                    fail("not_sliced", "The G-code file of plate " + std::to_string(index) + " is gone: call plate_slice first");
                 boost::system::error_code ig;
                 // Review fix: checked again here, right before the write, and the target must be a plain file or
                 // nothing. An existing file is removed before an overwrite, so a hard or symbolic link at the name

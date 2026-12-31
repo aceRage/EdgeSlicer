@@ -404,7 +404,7 @@ void GenericDownloadDialog::show_error_page(const std::string& error_msg)
 
     // Display simple error message: filename + "Download failed"
     wxString filename = wxString::FromUTF8(m_file_name.c_str());
-    wxString error_text = filename + " - Download failed";
+    wxString error_text = filename + " - " + _L("Download failed");
     
     // Set error text in simple label
     m_error_text->SetLabel(error_text);

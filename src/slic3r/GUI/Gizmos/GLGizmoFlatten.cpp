@@ -1,6 +1,7 @@
 #include "GLGizmoFlatten.hpp"
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/CanvasInput.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/Plater.hpp"
@@ -327,7 +328,7 @@ void GLGizmoFlatten::update_face_pick(const Vec2d &mouse_position)
 void GLGizmoFlatten::on_render()
 {
     // Alt pressed or released without moving the mouse still switches the mode on the next frame.
-    if (const bool alt = wxGetKeyState(WXK_ALT); alt != m_alt_down) {
+    if (const bool alt = canvas_key_down(WXK_ALT); alt != m_alt_down) {
         m_alt_down = alt;
         sync_mode();
     }

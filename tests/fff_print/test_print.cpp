@@ -2096,6 +2096,64 @@ TEST_CASE("Overhang shadow on: inner walls slow down, off stays the stock path",
     CHECK(run("1", "100%") == on);
 }
 
+// The GUI keeps the copies of an object at one size; a project or a script can give each its own.
+TEST_CASE("Copies of one object at different sizes are each printed to their own height", "[Print][Regression]")
+{
+    const bool        small_first = GENERATE(true, false);
+    const std::string parts       = GENERATE(as<std::string>{}, "one part", "two parts", "a height range");
+    CAPTURE(small_first, parts);
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "copies.stl";
+    if (parts == "two parts") {
+        // One on the other: which part prints at a height differs between the copies.
+        object->add_volume(make_cube(20., 20., 10.));
+        TriangleMesh upper = make_cube(16., 16., 10.);
+        upper.translate(2.f, 2.f, 10.f);
+        object->add_volume(upper);
+    } else
+        object->add_volume(make_cube(20., 20., 20.));
+    if (parts == "a height range") {
+        DynamicPrintConfig range;
+        range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+        range.set_key_value("wall_loops", new ConfigOptionInt(1));
+        object->layer_config_ranges[{ 14., 16. }].assign_config(std::move(range));
+    }
+    for (int i = 0; i < 2; ++i) {
+        ModelInstance *copy = object->add_instance();
+        copy->set_scaling_factor(Vec3d::Constant((i == 0) == small_first ? 0.5 : 1.));
+        copy->set_offset(Vec3d(60. + 60. * i, 100., 0.));
+    }
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height", 0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "precise_z_height", false },
+        { "raft_layers", 0 },
+        { "xy_contour_compensation", 0. },
+        { "layer_change_gcode", "G92 E0\n" },
+    });
+    Print print;
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+
+    REQUIRE(print.objects().size() == 2);
+    for (const PrintObject *printed : print.objects()) {
+        const double scale = printed->instances().front().model_instance->get_scaling_factor().z();
+        CAPTURE(scale);
+        CHECK(unscale<double>(printed->size().z()) == Approx(20. * scale));
+        CHECK(printed->layers().back()->print_z == Approx(20. * scale));
+        const bool every_layer_prints = std::all_of(printed->layers().begin(), printed->layers().end(),
+                                                    [](const Layer *layer) { return ! layer->lslices.empty(); });
+        CHECK(every_layer_prints);
+        const double top_width = (parts == "two parts" ? 16. : 20.) * scale;
+        CHECK(unscale<double>(get_extents(printed->layers().back()->lslices).size().x()) == Approx(top_width).margin(0.01));
+    }
+}
+
 // Orca #16312: shrinkage used to be derived from Print::extruders(), which is empty on the first
 // apply() before PrintObjects exist, so the first slice never compensated. Cache it from the model.
 TEST_CASE("Filament shrinkage compensation scales the sliced object", "[Print][Regression]")
@@ -2125,6 +2183,50 @@ TEST_CASE("Filament shrinkage compensation scales the sliced object", "[Print][R
             CHECK_THAT(object.layers().back()->print_z, Catch::Matchers::WithinAbs(20. * 100. / test_case.z, layer_height));
         }
     }
+}
+
+TEST_CASE("Filament shrinkage compensation keeps a part whose mesh is off its origin in place", "[Print][Regression]")
+{
+    const double off    = GENERATE(0., 40.); // where the mesh's centre lies in the object, in X
+    const double turned = GENERATE(0., 90.);
+    CAPTURE(off, turned);
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "off.stl";
+    TriangleMesh cube = make_cube(20., 20., 10.);
+    cube.translate(float(off - 10.), -10.f, 0.f);
+    // Without centring the mesh, as a project file can hold it.
+    object->add_volume(cube, false);
+    for (int i = 0; i < 2; ++i) {
+        ModelInstance *copy = object->add_instance();
+        copy->set_rotation(Vec3d(0., 0., i == 0 ? 0. : Geometry::deg2rad(turned)));
+        copy->set_offset(Vec3d(60. + 70. * i, 60., 0.));
+    }
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "filament_shrink", "80%" },
+        { "xy_contour_compensation", 0. },
+        { "layer_change_gcode", "G92 E0\n" },
+    });
+    Print print;
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+
+    int copies = 0;
+    for (const PrintObject *printed : print.objects()) {
+        const BoundingBox layer = get_extents(printed->get_layer(int(printed->layer_count() / 2))->lslices);
+        CHECK(unscale<double>(layer.size().x()) == Approx(25.).margin(0.01));
+        for (const PrintInstance &instance : printed->instances()) {
+            const Vec2d printed_at = unscale(Point(layer.center() + instance.shift));
+            const Vec3d placed_at  = object->instance_bounding_box(*object->instances[instance.model_instance->get_offset().x() < 100. ? 0 : 1]).center();
+            CHECK(printed_at.x() == Approx(placed_at.x()).margin(0.01));
+            CHECK(printed_at.y() == Approx(placed_at.y()).margin(0.01));
+            ++copies;
+        }
+    }
+    CHECK(copies == 2);
 }
 
 TEST_CASE("Filament shrinkage compensation follows the filaments the object prints with", "[Print][Regression]")
@@ -3728,9 +3830,106 @@ TEST_CASE("Objects apart from each other have no path conflict", "[Print][Confli
 
 TEST_CASE("Copies of an object printed over each other are reported as a path conflict", "[Print][ConflictChecker]")
 {
-    // Half of each copy in the other (copies right on top of each other print the same lines, which do not cross).
+    // Half of each copy in the other, then right on top of each other: the same lines, which do not cross.
     CHECK(conflict_of_cubes({ { 0., 5. } }).has_value());
+    CHECK(conflict_of_cubes({ { 0., 0. } }).has_value());
     CHECK_FALSE(conflict_of_cubes({ { 0., 30. } }).has_value());
+}
+
+namespace {
+
+struct ConflictBox
+{
+    Vec3d size;
+    Vec3d pos;
+};
+
+// The conflict result of a print of the given objects, each made of the given boxes and turned by `angle` about the
+// first corner of the plate's first object.
+ConflictResultOpt conflict_of_boxes(const std::vector<std::vector<ConflictBox>> &objects, double angle = 0.,
+                                    std::initializer_list<ConfigBase::SetDeserializeItem> options = {})
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "line_width", 0.42 },
+                                    { "outer_wall_line_width", 0.42 }, { "inner_wall_line_width", 0.42 },
+                                    { "initial_layer_line_width", 0.42 } });
+    config.set_deserialize_strict(options);
+    Slic3r::Model model;
+    Slic3r::Print print;
+    for (const std::vector<ConflictBox> &boxes : objects) {
+        ModelObject *object = model.add_object();
+        object->name        = "part " + std::to_string(model.objects.size());
+        const Vec3d origin  = boxes.front().pos;
+        for (const ConflictBox &box : boxes) {
+            TriangleMesh mesh = make_cube(box.size.x(), box.size.y(), box.size.z());
+            const Vec3d  move = box.pos - origin;
+            mesh.translate(float(move.x()), float(move.y()), float(move.z()));
+            object->add_volume(mesh);
+        }
+        ModelInstance *instance = object->add_instance();
+        instance->set_rotation(Vec3d(0., 0., angle));
+        instance->set_offset(Vec3d(80., 80., 0.) + Eigen::AngleAxisd(angle, Vec3d::UnitZ()) * origin);
+        print.auto_assign_extruders(object);
+    }
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+    return print.get_conflict_result();
+}
+
+} // namespace
+
+TEST_CASE("Objects pushed into each other with their sides in line are a path conflict", "[Print][ConflictChecker]")
+{
+    const double angle = GENERATE(0., PI / 6.);
+    CAPTURE(angle);
+    // 0.5 mm, more than a line: the walls cross only at their ends, but run along each other there.
+    CHECK(conflict_of_boxes({ { { { 20., 20., 4. }, { 0., 0., 0. } } }, { { { 20., 20., 3. }, { 19.5, 0., 0. } } } }, angle).has_value());
+    CHECK(conflict_of_boxes({ { { { 20., 20., 4. }, { 0., 0., 0. } } }, { { { 20., 20., 3. }, { 0., 19.5, 0. } } } }, angle).has_value());
+    // The same with the sides 0.1 mm out of line, which was always reported.
+    CHECK(conflict_of_boxes({ { { { 20., 20., 4. }, { 0., 0., 0. } } }, { { { 20., 20., 3. }, { 19.5, 0.1, 0. } } } }, angle).has_value());
+}
+
+TEST_CASE("Objects that only touch have no path conflict", "[Print][ConflictChecker]")
+{
+    const double angle = GENERATE(0., PI / 6.);
+    CAPTURE(angle);
+    const ConflictBox first { { 20., 20., 4. }, { 0., 0., 0. } };
+    SECTION("side by side") {
+        const double y = GENERATE(0., 0.1, 7.);
+        CAPTURE(y);
+        CHECK_FALSE(conflict_of_boxes({ { first }, { { { 20., 20., 3. }, { 20., y, 0. } } } }, angle).has_value());
+    }
+    SECTION("corner to corner") {
+        CHECK_FALSE(conflict_of_boxes({ { first }, { { { 20., 20., 3. }, { 20., 20., 0. } } } }, angle).has_value());
+    }
+    SECTION("four in a square") {
+        CHECK_FALSE(conflict_of_boxes({ { first }, { { { 20., 20., 3. }, { 20., 0., 0. } } }, { { { 20., 20., 3. }, { 0., 20., 0. } } },
+                                        { { { 20., 20., 3. }, { 20., 20., 0. } } } }, angle).has_value());
+    }
+    SECTION("in each other by less than a line") {
+        CHECK_FALSE(conflict_of_boxes({ { first }, { { { 20., 20., 3. }, { 19.8, 0., 0. } } } }, angle).has_value());
+    }
+    SECTION("parts of one object in each other, another object beside it") {
+        CHECK_FALSE(conflict_of_boxes({ { first, { { 20., 20., 4. }, { 19.5, 0., 0. } } }, { { { 20., 20., 3. }, { 39.5, 0., 0. } } } },
+                                      angle).has_value());
+    }
+    SECTION("different layer heights are not needed: a lower part under the other's ledge") {
+        // The ledge starts where the lower part ends.
+        CHECK_FALSE(conflict_of_boxes({ { first, { { 10., 20., 2. }, { 20., 0., 2. } } }, { { { 10., 20., 1.6 }, { 20., 0., 0. } } } },
+                                      angle).has_value());
+    }
+}
+
+TEST_CASE("Supports of touching objects have no path conflict", "[Print][ConflictChecker]")
+{
+    const std::string type = GENERATE(as<std::string>{}, "normal(auto)", "tree(auto)");
+    CAPTURE(type);
+    // Two tables with their tops touching: the supports under the tops stand side by side.
+    auto table = [](double x, double leg_depth) {
+        return std::vector<ConflictBox>{ { { 24., 24., 2. }, { x, 0., 6. } }, { { 6., leg_depth, 6. }, { x + 9., 9., 0. } } };
+    };
+    CHECK_FALSE(conflict_of_boxes({ table(0., 6.), table(24., 7.) }, 0., { { "enable_support", "1" }, { "support_type", type } }).has_value());
 }
 
 // OrcaSlicer #17335 runs the object steps of Print::process() on the objects together. EdgeSlicer keeps them object by

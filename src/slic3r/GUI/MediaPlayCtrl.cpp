@@ -57,6 +57,7 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl2 *media_ctrl, const w
 
     m_button_play = new Button(this, "", "media_play", wxBORDER_NONE);
     m_button_play->SetCanFocus(false);
+    m_button_play->SetName("camera_play"); // shown to the automation only: it has no label
 
     m_label_status = new Label(this, "");
     m_label_status->SetForegroundColour(wxColour("#323A3C"));
@@ -355,6 +356,12 @@ void MediaPlayCtrl::Play()
         return;
     }
 
+    if (!m_lan_ip.empty() && Slic3r::AgentTestMode::refuse_host(m_lan_ip, "printer camera connection")) {
+        m_next_retry = wxDateTime(); // no retry: it would be refused every time
+        Stop(from_u8(Slic3r::AgentTestMode::refusal("printer camera connection")));
+        return;
+    }
+
     // "New Bambu LiveView" (liveview_go2rtc, on by default): a LAN camera plays through the hub's
     // go2rtc and the Bambu player (BambuSource / live555) is never asked for anything. Setting off,
     // or a printer the own view cannot play: the Bambu-player path below, exactly as before.
@@ -561,6 +568,7 @@ void MediaPlayCtrl::TogglePlay()
 
 void MediaPlayCtrl::ToggleStream()
 {
+    if (Slic3r::AgentTestMode::refuse("the virtual camera")) return;
     std::string file_url = data_dir() + "/cameratools/url.txt";
     if (m_streaming) {
         boost::nowide::ofstream file(file_url);
@@ -640,7 +648,7 @@ void MediaPlayCtrl::ToggleStream()
             if (m != m_machine) return;
             if (url.empty() || !boost::algorithm::starts_with(url, "bambu:///")) {
                 MessageDialog(this->GetParent(), wxString::Format(_L("Virtual camera initialize failed (%s)!"), url.empty() ? _L("Network unreachable") : from_u8(url)), _L("Information"),
-                              wxICON_INFORMATION)
+                              wxOK | wxICON_INFORMATION)
                     .ShowModal();
                 return;
             }

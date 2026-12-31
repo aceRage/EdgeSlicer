@@ -1,4 +1,5 @@
 #include "MixedGradientCurveEditor.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
@@ -308,7 +309,7 @@ void MixedGradientCurveEditor::on_right_down(wxMouseEvent &evt)
             p.y = 1.f - p.y;
         notify();
     }, id_flip);
-    PopupMenu(&menu, evt.GetPosition());
+    popup_menu(this, &menu, evt.GetPosition());
 }
 
 void MixedGradientCurveEditor::on_motion(wxMouseEvent &evt)

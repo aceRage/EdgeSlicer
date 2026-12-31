@@ -68,6 +68,7 @@ void TabCtrl::SelectItem(int item)
         e.SetEventObject(b);
         b->GetEventHandler()->ProcessEvent(e);
     }
+    itemsChanged();
     sendTabCtrlEvent();
     relayout();
     Refresh();
@@ -87,9 +88,8 @@ void TabCtrl::Rescale()
 bool TabCtrl::SetFont(wxFont const& font)
 {
     StaticBox::SetFont(font);
-    bold = font.Bold();
-    for (size_t i = 0; i < btns.size(); ++i)
-        btns[i]->SetFont(i == sel ? bold : font);
+    for (Button* btn : btns)
+        btn->SetFont(font);
     return true;
 }
 
@@ -107,11 +107,14 @@ int TabCtrl::AppendItem(const wxString &item,
     btn->SetCornerRadius(0);
     btn->SetPaddingSize({TAB_BUTTON_PADDING});
     btns.push_back(btn);
+    changes.push_back(0);
+    icons.emplace_back();
     if (btns.size() > 1)
         sizer->GetItem(sizer->GetItemCount() - 1)->SetMinSize({0, 0});
     sizer->Add(btn, 0, wxALIGN_CENTER_VERTICAL | wxALL, TAB_BUTTON_SPACE * 2);
     sizer->AddStretchSpacer(1);
     relayout();
+    itemsChanged();
     return btns.size() - 1;
 }
 
@@ -129,6 +132,8 @@ bool TabCtrl::DeleteItem(int item)
     Button* btn = btns[item];
     btn->Destroy();
     btns.erase(btns.begin() + item);
+    changes.erase(changes.begin() + item);
+    icons.erase(icons.begin() + item);
     sizer->Remove(item * 2);
     if (btns.size() > 1)
         sizer->GetItem(sizer->GetItemCount() - 1)->SetMinSize({0, 0});
@@ -137,6 +142,7 @@ bool TabCtrl::DeleteItem(int item)
         sel--;  // `relayout()` uses `sel` so we need to update this before calling `relayout()`
     }
     relayout();
+    itemsChanged();
     if (selection_changed) {
         sendTabCtrlEvent();
     }
@@ -149,10 +155,14 @@ void TabCtrl::DeleteAllItems()
     sizer->Clear(true);
     sizer->AddSpacer(10);
     btns.clear();
-    if (sel >= 0) {
-        sel = -1;
+    changes.clear();
+    icons.clear();
+    const bool had_selection = sel >= 0;
+    sel = -1;
+    relayout();
+    itemsChanged();
+    if (had_selection)
         sendTabCtrlEvent();
-    }
 }
 
 unsigned int TabCtrl::GetCount() const { return btns.size(); }
@@ -166,19 +176,7 @@ void TabCtrl::SetItemText(unsigned int item, wxString const &value)
 {
     if (item >= btns.size()) return;
     btns[item]->SetLabel(value);
-}
-
-bool TabCtrl::GetItemBold(unsigned int item) const
-{
-    if (item >= btns.size()) return false;
-    return btns[item]->GetFont() == bold;
-}
-
-void TabCtrl::SetItemBold(unsigned int item, bool bold)
-{
-    if (item >= btns.size()) return;
-    btns[item]->SetFont(bold ? this->bold : GetFont());
-    btns[item]->Rescale();
+    itemsChanged();
 }
 
 void* TabCtrl::GetItemData(unsigned int item) const
@@ -204,6 +202,30 @@ void TabCtrl::SetItemTextColour(unsigned int item, const StateColor &col)
 {
     if (item >= btns.size()) return;
     btns[item]->SetTextColor(col);
+}
+
+void TabCtrl::SetItemChanges(unsigned int item, int count)
+{
+    if (item >= changes.size() || changes[item] == count) return;
+    changes[item] = count;
+    itemsChanged();
+}
+
+int TabCtrl::GetItemChanges(unsigned int item) const
+{
+    return item < changes.size() ? changes[item] : 0;
+}
+
+void TabCtrl::SetItemIcon(unsigned int item, const std::string &icon)
+{
+    if (item >= icons.size() || icons[item] == icon) return;
+    icons[item] = icon;
+    itemsChanged();
+}
+
+std::string TabCtrl::GetItemIcon(unsigned int item) const
+{
+    return item < icons.size() ? icons[item] : std::string();
 }
 
 int TabCtrl::GetFirstVisibleItem() const
@@ -248,7 +270,6 @@ void TabCtrl::relayout()
     if (item < btns.size())
         offset += btns[item]->GetMinSize().x + TAB_BUTTON_SPACE * 2;
     int  width = GetSize().x;
-    auto sizer = GetSizer();
     for (int i = 0; i < btns.size(); ++i) {
         auto size = btns[i]->GetMinSize().x + TAB_BUTTON_SPACE * 2;
         if (i < sel && offset > width) {

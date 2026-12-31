@@ -154,10 +154,13 @@ enum class SaveStrategy
     // A copy written next to the project ("Copy project to..."): nothing of the open project adopts the new file (its name,
     // its backup folder's origin.txt). Unlike Silence it still asks the SVG privacy question, as a Save does.
     AsCopy              = 1 << 13,
+    // The file stays on this computer and comes back as the same session (crash backup, project strip): it keeps the
+    // printer_identity_keys() of a printer preset saved inside the project. Every other 3MF leaves them out.
+    KeepPrinterIdentity = 1 << 14,
 
     SplitModel = 0x1000 | ProductionExt,
     Encrypted  = SecureContentExt | SplitModel,
-    Backup = 0x10000 | WithGcode | Silence | SkipStatic | SplitModel,
+    Backup = 0x10000 | WithGcode | Silence | SkipStatic | SplitModel | KeepPrinterIdentity,
 };
 
 inline SaveStrategy operator | (SaveStrategy lhs, SaveStrategy rhs)

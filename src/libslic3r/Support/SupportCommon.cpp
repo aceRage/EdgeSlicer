@@ -24,6 +24,7 @@
 #include "SupportLayer.hpp"
 #include "SupportParameters.hpp"
 #include "SupportInterlock.hpp"
+#include "Stabilizers.hpp"
 
 // #define SLIC3R_DEBUG
 
@@ -538,6 +539,19 @@ SupportGeneratorLayersPtr generate_raft_base(
     if (contacts != nullptr && contacts->print_z > std::max(slicing_params.first_print_layer_height, slicing_params.raft_contact_top_z) + EPSILON)
         // This is not the raft contact layer.
         contacts = nullptr;
+    // The side stabilizers' pillars stand on the raft beside the part: the contact layer, and with it every layer below,
+    // is laid under their feet too, except where a support column already prints at the contact layer's height.
+    if (contacts != nullptr)
+        if (Polygons feet = stabilizer_raft_feet(object); ! feet.empty()) {
+            for (const SupportGeneratorLayersPtr *layers : { &interface_layers, &base_interface_layers, &base_layers })
+                for (const SupportGeneratorLayer *layer : *layers) {
+                    if (layer->bottom_print_z() > contacts->print_z - EPSILON)
+                        break;
+                    if (layer->print_z > contacts->bottom_print_z() + EPSILON)
+                        feet = diff(feet, layer->polygons);
+                }
+            contacts->polygons = union_(contacts->polygons, feet);
+        }
     if (interfaces != nullptr && interfaces->bottom_print_z() > slicing_params.raft_interface_top_z + EPSILON)
         // This is not the raft column base layer.
         interfaces = nullptr;

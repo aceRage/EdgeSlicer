@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include "slic3r/Utils/HubHomeLogic.hpp"
 #include "slic3r/Utils/TailscaleCli.hpp"
 #include "slic3r/Utils/HubMosaic.hpp" // HubMosaic::Cell (mosaic_cell_for_host)
@@ -124,6 +126,25 @@ std::pair<int, std::string> forget_printer(const std::string& printer_id, bool r
 std::pair<int, std::string> worklist_call(const std::string& method, const std::string& sub, const std::string& body = std::string());
 void quit();
 
+// ---- the private hub of an agent's test copy (common_func/PrivateHubGuard.hpp) ----
+// `edge_mcp.py start --private-hub`: the hub runs inside this process, on 127.0.0.1 and ports the system picks, and
+// everything it stores is in the scratch data folder. Every function above then talks to it and to nothing else; the
+// rules for finding, taking over and ending the PC's hub are never reached. Off in every other start.
+namespace PrivateHub {
+// Start-up only (GUI_Run), after AgentTestMode::enable(). "" when this copy has a private hub from now on, else why not.
+std::string enable();
+bool        on();
+// Ends it and waits, bounded. The process ending does the same. Any thread but the hub's own; harmless without one.
+void        stop();
+// {on, running, why, address, port, admin_port, pid, printers: [the made-up ones, as given, with their ids]}. No token.
+nlohmann::json state();
+// The made-up printers it shows beside the copy's own (PrivateHubRules::check_printers), all of them. "" or why not.
+std::string set_printers(const nlohmann::json& printers);
+// One request over its listeners, as the PC's pages (`control`: "/hub/...") or a phone (what follows "/r/<token>")
+// send it. The token and the secret are added here and taken out of the answer. {http status, body}; 0 = no answer.
+std::pair<int, std::string> request(bool control, const std::string& method, const std::string& path, const std::string& body);
+} // namespace PrivateHub
+
 std::string hub_dir();
 // <datadir>/hub/removed_printers.json: the printers a person removed on the Printers tab, which
 // discovery must not re-add (PrintersMonitor::tombstoned).
@@ -139,6 +160,8 @@ std::string saves_dir();
 // Each of these takes captured text rather than running the command itself, so the parsing rule
 // can be exercised with no process, no socket and no real netstat/tailscale on the test machine.
 namespace Testing {
+// Puts a process that ran a private hub, now stopped, back to having none, for the tests that follow.
+void private_hub_off();
 
 // One row of `netstat -ano` for a TCP port in LISTENING state: the PID that holds it, or 0 if the
 // port does not appear as LISTENING in `text`. Local address column may be "0.0.0.0:<port>",

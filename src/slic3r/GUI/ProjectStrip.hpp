@@ -28,6 +28,8 @@
 #include <wx/bitmap.h>
 #include <wx/image.h>
 #include <wx/panel.h>
+
+#include "AgentRegions.hpp"
 #include <wx/timer.h>
 
 #include "libslic3r/PresetBundle.hpp"
@@ -42,7 +44,7 @@ namespace GUI {
 class MainFrame;
 class Plater;
 
-class ProjectStrip : public wxPanel
+class ProjectStrip : public wxPanel, public HasAgentRegions
 {
 public:
     ProjectStrip(wxWindow *parent, MainFrame *frame);
@@ -197,6 +199,8 @@ private:
     void layout_buttons();
     void apply_colours();
     Hit  hit_test(const wxPoint &pt) const;
+    // For the automation: the tiles and the header, for a right-click.
+    std::vector<AgentRegion> agent_regions() const override;
     void on_paint(wxPaintEvent &);
     void on_left_down(wxMouseEvent &);
     void on_left_up(wxMouseEvent &);
