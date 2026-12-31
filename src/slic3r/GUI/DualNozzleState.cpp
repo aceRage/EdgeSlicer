@@ -113,6 +113,7 @@ void add_reported_nozzles(DualNozzleSync::PrinterState &s, const MachineObject *
         pn.wear     = n.wear;
         pn.fila_id  = n.fila_id;
         pn.color    = n.color_m;
+        pn.size_reported = n.diameter_reported;
         s.nozzles.push_back(pn);
     }
 }
@@ -364,7 +365,7 @@ bool persist_synced_state(const DualNozzleSync::PrinterState &state)
     if (!pb || !state.has_report)
         return false;
     const std::vector<std::string> ams   = DualNozzleSync::extruder_ams_count_strings(state, 2);
-    const std::vector<std::string> stats = DualNozzleSync::extruder_nozzle_stats_strings(state, 2, preset_nozzle_diameters());
+    const std::vector<std::string> stats = DualNozzleSync::project_nozzle_stats_strings(state, 2, preset_nozzle_diameters());
     bool changed = false;
     auto *ams_opt = pb->project_config.option<ConfigOptionStrings>("extruder_ams_count", true);
     if (ams_opt && ams_opt->values != ams) {
@@ -462,7 +463,7 @@ bool allow_slice_start(Plater *plater, PartPlate *plate, bool explicit_request)
 
     const DualNozzleSync::PrinterState state  = gate_printer_state();
     const Confirmation                 stored = Confirmation::deserialize(plate->dual_nozzle_confirm());
-    const ConfirmReason reason      = needs_confirmation(stored, state, used, plate->get_manual_filament_map());
+    const ConfirmReason reason      = needs_confirmation(stored, state, used, plate->get_manual_filament_map(), preset_nozzle_diameters());
     const bool          interactive = RemoteAccess::asks_for_arrangement();
     const int           idx         = plate->get_index();
     const bool          remote      = !interactive || s_remote_approved.erase(idx) > 0;
@@ -567,7 +568,7 @@ bool confirm_before_slice(Plater *plater, bool slice_all)
         if (used.empty())
             continue;
         const Confirmation  stored = Confirmation::deserialize(plate->dual_nozzle_confirm());
-        ConfirmReason reason = needs_confirmation(stored, state, used, plate->get_manual_filament_map());
+        ConfirmReason reason = needs_confirmation(stored, state, used, plate->get_manual_filament_map(), preset_nozzle_diameters());
         if (idx == requested)
             reason = ConfirmReason::UserRequested;
         if (reason == ConfirmReason::None) {
@@ -670,7 +671,7 @@ void Watcher::check()
         std::string dev, fp;
         if (!plate || !plate->is_slice_result_valid() || !plate->dual_nozzle_sliced_for(dev, fp))
             continue;
-        if (!other && !slice_invalidated_by(dev, fp, state))
+        if (!other && !slice_invalidated_by(dev, fp, state, preset_nozzle_diameters()))
             continue;
         plate->update_slice_result_valid_state(false);
         plate->clear_dual_nozzle_sliced_for();

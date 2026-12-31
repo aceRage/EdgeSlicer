@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -50227,9 +50227,6 @@ msgstr "нет AMS"
 msgid "external spool (%s)"
 msgstr "внешняя катушка (%s)"
 
-msgid "no usable nozzle"
-msgstr "нет подходящего сопла"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50282,11 +50279,6 @@ msgstr "Пруток %d: слот %s подаёт в другой экструд
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Пруток %d: слот %s больше не загружен."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr ""
-"У экструдера %s нет подходящего сопла того диаметра, что задан в проекте."
 
 #, c-format
 msgid ""
@@ -62185,6 +62177,41 @@ msgstr "Ссылки на этот компьютер или локальную 
 msgid "The link redirects too many times."
 msgstr "Слишком много перенаправлений по ссылке."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "У экструдера (%1%) нет подходящего сопла. Проверьте его перед печатью."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"У экструдера (%1%) и в его магазине нет подходящего сопла %2% мм, которое "
+"использует этот проект. Добавьте его перед печатью."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Принтер не сообщает размер сопла экструдера (%1%). Этот проект использует "
+"%2% мм: проверьте сопло перед печатью."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"У экструдера (%1%) сопло %2% мм, а этот проект использует %3% мм. Замените "
+"его перед печатью."
+
+msgid "no usable nozzle"
+msgstr "нет подходящего сопла"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "есть %1% мм, нужно %2% мм"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62570,6 +62597,11 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "У экструдера %s нет подходящего сопла того диаметра, что задан в проекте."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

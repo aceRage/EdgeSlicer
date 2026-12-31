@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -49359,9 +49359,6 @@ msgstr "ingen AMS"
 msgid "external spool (%s)"
 msgstr "extern spole (%s)"
 
-msgid "no usable nozzle"
-msgstr "ingen användbar nozzel"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49414,11 +49411,6 @@ msgstr "Filament %d: fack %s matar den andra extrudern."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: fack %s är inte längre laddat."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr ""
-"För %s extruder finns ingen användbar nozzel med detta projekts diameter."
 
 #, c-format
 msgid ""
@@ -61286,6 +61278,43 @@ msgstr "Länkar till denna dator eller ett lokalt nätverk godtas inte."
 msgid "The link redirects too many times."
 msgstr "Länken omdirigerar för många gånger."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Extrudern (%1%) har ingen användbar nozzel. Kontrollera den innan du skriver "
+"ut."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Extrudern (%1%) och dess ställ har ingen användbar nozzel på %2% mm, som det "
+"här projektet använder. Lägg till en innan du skriver ut."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Skrivaren anger ingen nozzelstorlek för extrudern (%1%). Det här projektet "
+"använder %2% mm: kontrollera nozzeln innan du skriver ut."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Extrudern (%1%) har en nozzel på %2% mm, det här projektet använder %3% mm. "
+"Byt den innan du skriver ut."
+
+msgid "no usable nozzle"
+msgstr "ingen användbar nozzel"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "har %1% mm, behöver %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61666,6 +61695,11 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "För %s extruder finns ingen användbar nozzel med detta projekts diameter."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

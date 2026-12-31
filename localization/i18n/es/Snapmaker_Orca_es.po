@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -50724,9 +50724,6 @@ msgstr "sin AMS"
 msgid "external spool (%s)"
 msgstr "carrete externo (%s)"
 
-msgid "no usable nozzle"
-msgstr "sin boquilla utilizable"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50781,12 +50778,6 @@ msgstr "Filamento %d: la ranura %s alimenta el otro extrusor."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filamento %d: la ranura %s ya no está cargada."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr ""
-"El extrusor %s no tiene ninguna boquilla utilizable del diámetro de este "
-"proyecto."
 
 #, c-format
 msgid ""
@@ -62922,6 +62913,43 @@ msgstr "No se aceptan enlaces a este ordenador ni a una red local."
 msgid "The link redirects too many times."
 msgstr "El enlace redirige demasiadas veces."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"El extrusor (%1%) no tiene ninguna boquilla utilizable. Compruébela antes de "
+"imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"El extrusor (%1%) y su soporte no tienen ninguna boquilla utilizable de %2% "
+"mm, que es la que usa este proyecto. Añada una antes de imprimir."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"La impresora no indica el tamaño de la boquilla del extrusor (%1%). Este "
+"proyecto usa %2% mm: compruebe la boquilla antes de imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"El extrusor (%1%) tiene una boquilla de %2% mm y este proyecto usa %3% mm. "
+"Cámbiela antes de imprimir."
+
+msgid "no usable nozzle"
+msgstr "sin boquilla utilizable"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "tiene %1% mm, necesita %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63306,6 +63334,12 @@ msgstr ""
 "¿Sabía que, al imprimir materiales propensos a la deformación como el ABS, "
 "aumentar adecuadamente la temperatura de la cama caliente puede reducir la "
 "probabilidad de deformación?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "El extrusor %s no tiene ninguna boquilla utilizable del diámetro de este "
+#~ "proyecto."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -49086,9 +49086,6 @@ msgstr "bez AMS"
 msgid "external spool (%s)"
 msgstr "externí cívka (%s)"
 
-msgid "no usable nozzle"
-msgstr "žádná použitelná tryska"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49141,10 +49138,6 @@ msgstr "Filament %d: slot %s zásobuje druhý extruder."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: ve slotu %s už není nic zavedeno."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "Extruder %s nemá žádnou použitelnou trysku s průměrem tohoto projektu."
 
 #, c-format
 msgid ""
@@ -60921,6 +60914,42 @@ msgstr "Odkazy na tento počítač nebo místní síť se nepřijímají."
 msgid "The link redirects too many times."
 msgstr "Odkaz přesměrovává příliš mnohokrát."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Extruder (%1%) nemá žádnou použitelnou trysku. Zkontrolujte ji před tiskem."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Extruder (%1%) ani jeho zásobník nemají použitelnou trysku %2% mm, kterou "
+"tento projekt používá. Přidejte ji před tiskem."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Tiskárna nehlásí velikost trysky pro extruder (%1%). Tento projekt používá "
+"%2% mm: zkontrolujte trysku před tiskem."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Extruder (%1%) má trysku %2% mm, tento projekt používá %3% mm. Vyměňte ji "
+"před tiskem."
+
+msgid "no usable nozzle"
+msgstr "žádná použitelná tryska"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "má %1% mm, potřebuje %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61305,6 +61334,11 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "Extruder %s nemá žádnou použitelnou trysku s průměrem tohoto projektu."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

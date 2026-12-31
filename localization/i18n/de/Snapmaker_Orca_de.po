@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -50937,9 +50937,6 @@ msgstr "kein AMS"
 msgid "external spool (%s)"
 msgstr "externe Spule (%s)"
 
-msgid "no usable nozzle"
-msgstr "keine nutzbare Düse"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50993,12 +50990,6 @@ msgstr "Filament %d: Slot %s versorgt den anderen Extruder."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: Slot %s ist nicht mehr geladen."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr ""
-"Der Extruder „%s“ hat keine nutzbare Düse mit dem Durchmesser dieses "
-"Projekts."
 
 #, c-format
 msgid ""
@@ -63219,6 +63210,42 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "Der Link leitet zu oft weiter."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Der Extruder (%1%) hat keine nutzbare Düse. Prüfen Sie sie vor dem Druck."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Der Extruder (%1%) und sein Magazin haben keine nutzbare %2%-mm-Düse, die "
+"dieses Projekt verwendet. Fügen Sie vor dem Druck eine hinzu."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Der Drucker meldet für den Extruder (%1%) keine Düsengröße. Dieses Projekt "
+"verwendet %2% mm: Prüfen Sie die Düse vor dem Druck."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Der Extruder (%1%) hat eine %2%-mm-Düse, dieses Projekt verwendet %3% mm. "
+"Wechseln Sie sie vor dem Druck."
+
+msgid "no usable nozzle"
+msgstr "keine nutzbare Düse"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "hat %1% mm, braucht %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63608,6 +63635,12 @@ msgstr ""
 "Wussten Sie, dass beim Drucken von Materialien, die zum Verziehen neigen, "
 "wie z. B. ABS, eine entsprechende Erhöhung der Heizbetttemperatur die "
 "Wahrscheinlichkeit des Verziehens verringern kann?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "Der Extruder „%s“ hat keine nutzbare Düse mit dem Durchmesser dieses "
+#~ "Projekts."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

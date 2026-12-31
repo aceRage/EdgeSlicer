@@ -2332,7 +2332,9 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     // the intent. With type==ntUndefine the hardness compare used HRC 0 and flagged/blocked
     // essentially every filament ("nozzle mismatch" on every send). Run the checks only when
     // the printer actually reported a usable nozzle type.
-    if (obj_->m_extder_data.extders[0].current_nozzle_type != ntUndefine && (m_print_type == PrintFromType::FROM_NORMAL))
+    // The size check knows itself which nozzles were not reported, so the first one's missing type does not turn it off: the
+    // filament arrangement only warns about another size and leaves it to this step.
+    if (m_print_type == PrintFromType::FROM_NORMAL)
     {
         // Per-nozzle process P7 / P9: a printer with a nozzle rack (H2C) swaps nozzles itself, so the mounted nozzle being another
         // size is no mismatch - a size or slot the printer has no nozzle for is, and refuses the send. Elsewhere another size
@@ -2344,7 +2346,9 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
             is_printing_block = true;
         for (const wxString& text : DualNozzle::send_nozzle_texts(nozzles, obj_->has_nozzle_rack()))
             confirm_text.push_back(ConfirmBeforeSendInfo(text, ConfirmBeforeSendInfo::InfoLevel::Warning));
-
+    }
+    if (obj_->m_extder_data.extders[0].current_nozzle_type != ntUndefine && (m_print_type == PrintFromType::FROM_NORMAL))
+    {
         std::string filament_type;
         if (!is_same_nozzle_type(obj_->m_extder_data.extders[0], filament_type))
         {

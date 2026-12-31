@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -48259,9 +48259,6 @@ msgstr "AMSなし"
 msgid "external spool (%s)"
 msgstr "外部スプールホルダー (%s)"
 
-msgid "no usable nozzle"
-msgstr "使用できるノズルなし"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -48314,12 +48311,6 @@ msgstr "フィラメント%d: スロット%sはもう一方のエクストルー
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "フィラメント%d: スロット%sは装填されていません。"
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr ""
-"%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありませ"
-"ん。"
 
 #, c-format
 msgid ""
@@ -60102,6 +60093,43 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "リンクのリダイレクトが多すぎます。"
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"%1%のエクストルーダーには使用できるノズルがありません。印刷する前に確認してく"
+"ださい。"
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1%のエクストルーダーとそのラックには、このプロジェクトで使用する%2% mmのノズ"
+"ルがありません。印刷する前に追加してください。"
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"%1%のエクストルーダーのノズルサイズがプリンターから報告されていません。このプ"
+"ロジェクトは%2% mmを使用します。印刷する前にノズルを確認してください。"
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1%のエクストルーダーのノズルは%2% mmですが、このプロジェクトは%3% mmを使用し"
+"ます。印刷する前に交換してください。"
+
+msgid "no usable nozzle"
+msgstr "使用できるノズルなし"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "現在 %1% mm、必要 %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -60463,6 +60491,12 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありま"
+#~ "せん。"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

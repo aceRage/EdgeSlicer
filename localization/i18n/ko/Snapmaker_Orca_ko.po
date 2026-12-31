@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -47801,9 +47801,6 @@ msgstr "AMS 없음"
 msgid "external spool (%s)"
 msgstr "외부 스풀(%s)"
 
-msgid "no usable nozzle"
-msgstr "사용할 수 있는 노즐 없음"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -47856,10 +47853,6 @@ msgstr "필라멘트 %d: %s 슬롯은 다른 압출기에 공급합니다."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "필라멘트 %d: %s 슬롯에 더 이상 필라멘트가 장착되어 있지 않습니다."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s 압출기에는 이 프로젝트의 직경에 맞는 사용 가능한 노즐이 없습니다."
 
 #, c-format
 msgid ""
@@ -59461,6 +59454,41 @@ msgstr "이 컴퓨터나 로컬 네트워크로의 링크는 허용되지 않습
 msgid "The link redirects too many times."
 msgstr "링크가 너무 여러 번 리디렉션됩니다."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "%1% 압출기에 사용할 수 있는 노즐이 없습니다. 출력하기 전에 확인하세요."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1% 압출기와 랙에 이 프로젝트에서 사용하는 %2% mm 노즐이 없습니다. 출력하기 "
+"전에 추가하세요."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"프린터가 %1% 압출기의 노즐 크기를 보고하지 않습니다. 이 프로젝트는 %2% mm를 "
+"사용합니다. 출력하기 전에 노즐을 확인하세요."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1% 압출기의 노즐은 %2% mm인데 이 프로젝트는 %3% mm를 사용합니다. 출력하기 전"
+"에 교체하세요."
+
+msgid "no usable nozzle"
+msgstr "사용할 수 있는 노즐 없음"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "현재 %1% mm, 필요 %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -59836,6 +59864,11 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "%s 압출기에는 이 프로젝트의 직경에 맞는 사용 가능한 노즐이 없습니다."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

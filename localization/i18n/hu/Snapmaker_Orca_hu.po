@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -49997,9 +49997,6 @@ msgstr "nincs AMS"
 msgid "external spool (%s)"
 msgstr "külső tekercs (%s)"
 
-msgid "no usable nozzle"
-msgstr "nincs használható fúvóka"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50053,11 +50050,6 @@ msgstr "%d. filament: a(z) %s férőhely a másik extrudert táplálja."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "%d. filament: a(z) %s férőhely már nincs befűzve."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr ""
-"A(z) %s extruderen nincs a projekt átmérőjének megfelelő használható fúvóka."
 
 #, c-format
 msgid ""
@@ -62078,6 +62070,42 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "A hivatkozás túl sokszor irányít át."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Az extruderen (%1%) nincs használható fúvóka. Ellenőrizze nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Az extruderen (%1%) és a tárolójában nincs használható %2% mm-es fúvóka, "
+"amelyet ez a projekt használ. Tegyen be egyet nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"A nyomtató nem közli az extruder (%1%) fúvókaméretét. Ez a projekt %2% mm-t "
+"használ: ellenőrizze a fúvókát nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Az extruderen (%1%) %2% mm-es fúvóka van, ez a projekt %3% mm-t használ. "
+"Cserélje ki nyomtatás előtt."
+
+msgid "no usable nozzle"
+msgstr "nincs használható fúvóka"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "%1% mm van, %2% mm kell"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62459,6 +62487,12 @@ msgstr ""
 "Tudtad, hogy a vetemedésre hajlamos anyagok (például ABS) nyomtatásakor az "
 "asztal hőmérsékletének megfelelő növelése csökkentheti a vetemedés "
 "valószínűségét?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "A(z) %s extruderen nincs a projekt átmérőjének megfelelő használható "
+#~ "fúvóka."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

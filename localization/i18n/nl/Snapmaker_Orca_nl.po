@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -50516,9 +50516,6 @@ msgstr "geen AMS"
 msgid "external spool (%s)"
 msgstr "externe spoel (%s)"
 
-msgid "no usable nozzle"
-msgstr "geen bruikbaar mondstuk"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50572,11 +50569,6 @@ msgstr "Filament %d: slot %s voedt de andere extruder."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: slot %s is niet meer geladen."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr ""
-"De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit project."
 
 #, c-format
 msgid ""
@@ -62680,6 +62672,43 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "De link leidt te vaak om."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"De extruder (%1%) heeft geen bruikbaar mondstuk. Controleer het voordat u "
+"print."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"De extruder (%1%) en zijn rek hebben geen bruikbaar mondstuk van %2% mm, dat "
+"dit project gebruikt. Voeg er een toe voordat u print."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"De printer meldt geen mondstukmaat voor de extruder (%1%). Dit project "
+"gebruikt %2% mm: controleer het mondstuk voordat u print."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"De extruder (%1%) heeft een mondstuk van %2% mm, dit project gebruikt %3% "
+"mm. Vervang het voordat u print."
+
+msgid "no usable nozzle"
+msgstr "geen bruikbaar mondstuk"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "heeft %1% mm, nodig %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63064,6 +63093,12 @@ msgstr ""
 "Wist u dat bij het printen van materialen die gevoelig zijn voor "
 "kromtrekken, zoals ABS, een passende verhoging van de printbedtemperatuur de "
 "kans op kromtrekken kan verkleinen?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit "
+#~ "project."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

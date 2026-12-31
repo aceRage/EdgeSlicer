@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -50563,9 +50563,6 @@ msgstr "sense AMS"
 msgid "external spool (%s)"
 msgstr "bobina externa (%s)"
 
-msgid "no usable nozzle"
-msgstr "cap broquet utilitzable"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50619,11 +50616,6 @@ msgstr "Filament %d: la ranura %s alimenta l'altre extrusor."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: la ranura %s ja no està carregada."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr ""
-"L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest projecte."
 
 #, c-format
 msgid ""
@@ -62753,6 +62745,43 @@ msgstr "No s'accepten enllaços a aquest ordinador ni a una xarxa local."
 msgid "The link redirects too many times."
 msgstr "L'enllaç redirigeix massa vegades."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"L'extrusor (%1%) no té cap broquet utilitzable. Comproveu-lo abans "
+"d'imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"L'extrusor (%1%) i el seu bastidor no tenen cap broquet utilitzable de %2% "
+"mm, que és el que fa servir aquest projecte. Afegiu-ne un abans d'imprimir."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"La impressora no informa de la mida del broquet de l'extrusor (%1%). Aquest "
+"projecte fa servir %2% mm: comproveu el broquet abans d'imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"L'extrusor (%1%) té un broquet de %2% mm, i aquest projecte fa servir %3% "
+"mm. Canvieu-lo abans d'imprimir."
+
+msgid "no usable nozzle"
+msgstr "cap broquet utilitzable"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "té %1% mm, cal %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63139,6 +63168,12 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest "
+#~ "projecte."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

@@ -379,7 +379,7 @@ std::vector<std::vector<double>> reported_available_nozzle_sizes(const DualNozzl
 {
     std::vector<std::vector<double>> out(extruders);
     for (const DualNozzleSync::PrinterNozzle &nozzle : state.nozzles) {
-        if (nozzle.on_rack() && !nozzle.normal)
+        if ((nozzle.on_rack() && !nozzle.normal) || !nozzle.size_reported)
             continue;
         const int logical = state.logical_extruder_of(nozzle);
         if (logical < 0 || size_t(logical) >= extruders)

@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -45065,9 +45065,6 @@ msgstr "无AMS"
 msgid "external spool (%s)"
 msgstr "外置料盘（%s）"
 
-msgid "no usable nozzle"
-msgstr "没有可用喷嘴"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -45113,10 +45110,6 @@ msgstr "耗材丝 %d：槽位 %s 供给另一个挤出机。"
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "耗材丝 %d：槽位 %s 已不再装有耗材丝。"
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s挤出机没有符合本项目直径的可用喷嘴。"
 
 #, c-format
 msgid ""
@@ -56098,6 +56091,36 @@ msgstr "不接受指向本机或局域网的链接。"
 msgid "The link redirects too many times."
 msgstr "链接重定向次数过多。"
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "%1%挤出机没有可用喷嘴。请在打印前检查。"
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr "%1%挤出机及其喷嘴架没有本项目使用的 %2% mm 可用喷嘴。请在打印前添加。"
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"打印机未报告%1%挤出机的喷嘴尺寸。本项目使用 %2% mm：请在打印前检查喷嘴。"
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr "%1%挤出机的喷嘴为 %2% mm，本项目使用 %3% mm。请在打印前更换。"
+
+msgid "no usable nozzle"
+msgstr "没有可用喷嘴"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "现有 %1% mm，需要 %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -56450,6 +56473,10 @@ msgid ""
 msgstr ""
 "避免翘曲\n"
 "您知道吗？打印ABS等易翘曲材料时，适当提高热床温度可以降低翘曲的概率。"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s挤出机没有符合本项目直径的可用喷嘴。"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

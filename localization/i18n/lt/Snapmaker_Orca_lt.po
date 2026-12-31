@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -49911,9 +49911,6 @@ msgstr "nėra AMS"
 msgid "external spool (%s)"
 msgstr "išorinė ritė (%s)"
 
-msgid "no usable nozzle"
-msgstr "nėra tinkamo purkštuko"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49968,10 +49965,6 @@ msgstr "Gija %d: lizdas %s tiekia kitą ekstruderį."
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Gija %d: lizdas %s nebėra įkeltas."
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
 
 #, c-format
 msgid ""
@@ -61908,6 +61901,43 @@ msgstr "Nuorodos į šį kompiuterį ar vietinį tinklą nepriimamos."
 msgid "The link redirects too many times."
 msgstr "Nuoroda peradresuoja per daug kartų."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Ekstruderyje (%1%) nėra tinkamo purkštuko. Patikrinkite jį prieš "
+"spausdindami."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Ekstruderyje (%1%) ir jo stove nėra tinkamo %2% mm purkštuko, kurį naudoja "
+"šis projektas. Pridėkite jį prieš spausdindami."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Spausdintuvas nepraneša ekstruderio (%1%) purkštuko dydžio. Šis projektas "
+"naudoja %2% mm: patikrinkite purkštuką prieš spausdindami."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Ekstruderyje (%1%) yra %2% mm purkštukas, o šis projektas naudoja %3% mm. "
+"Pakeiskite jį prieš spausdindami."
+
+msgid "no usable nozzle"
+msgstr "nėra tinkamo purkštuko"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "yra %1% mm, reikia %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62293,6 +62323,10 @@ msgstr ""
 "Ar žinojote, kad spausdinant medžiagas, kurios linkusios deformuotis, "
 "pavyzdžiui, ABS, tinkamai padidinus kaitinimo pagrindo temperatūrą galima "
 "sumažinti deformavimosi tikimybę."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-30 18:06-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -41146,9 +41146,6 @@ msgstr ""
 msgid "external spool (%s)"
 msgstr ""
 
-msgid "no usable nozzle"
-msgstr ""
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -41189,10 +41186,6 @@ msgstr ""
 
 #, c-format
 msgid "Filament %d: slot %s is not loaded any more."
-msgstr ""
-
-#, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
 msgstr ""
 
 #, c-format
@@ -51533,6 +51526,35 @@ msgid "Links to this computer or a local network are not accepted."
 msgstr ""
 
 msgid "The link redirects too many times."
+msgstr ""
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+
+msgid "no usable nozzle"
+msgstr ""
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
 msgstr ""
 
 #. hint:Precise wall

@@ -293,7 +293,7 @@ void DualNozzleSliceDialog::build_ui()
         cols->Add(box, 1, wxEXPAND);
         if (side == 0) {
             auto *mid  = new wxBoxSizer(wxVERTICAL);
-            auto *swap = new Button(this, wxString::FromUTF8("\xE2\x87\x84"));
+            auto *swap = new Button(this, "", "icon_swap_groups", 0, 14); // U+21C4 is in none of our fonts
             swap->SetToolTip(_L("Swap the two extruders"));
             swap->SetMinSize(FromDIP(wxSize(36, 28)));
             swap->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { swap_sides(); });
@@ -462,7 +462,7 @@ void DualNozzleSliceDialog::sync_now()
 
 void DualNozzleSliceDialog::auto_fill()
 {
-    const Arrangement proposed = propose_arrangement(m_state, m_used, m_filament_count, m_arr.filament_map, m_keep_off);
+    const Arrangement proposed = propose_arrangement(m_state, m_used, m_filament_count, m_arr.filament_map, m_keep_off, m_diameters);
     m_arr.filament_map         = proposed.filament_map;
     for (const auto &f : m_used) {
         auto it = proposed.trays.find(f.index);
@@ -549,7 +549,9 @@ void DualNozzleSliceDialog::rebuild_columns()
         m_side_rows[side]->Clear(true);
         const int n = nozzle_count(side);
         wxString  title = side == 0 ? _L("Left extruder") : _L("Right extruder");
-        if (n >= 0)
+        if (const auto missing = nozzle_shortfall(m_state, side, m_diameters))
+            title += " (" + from_u8(nozzle_shortfall_label(*missing)) + ")";
+        else if (n >= 0)
             title += wxString::Format(" (%s)", wxString::Format(n == 1 ? _L("%d nozzle") : _L("%d nozzles"), n));
         m_side_title[side]->SetLabel(title);
 
@@ -618,7 +620,7 @@ void DualNozzleSliceDialog::rebuild_columns()
 }
 
 static wxString side_summary(const std::map<int, int> &ams, const std::map<NozzleVolumeType, int> &nozzles, bool nozzles_known,
-                             const std::string &external_type)
+                             const std::optional<NozzleShortfall> &missing, const std::string &external_type)
 {
     wxArrayString parts;
     auto ht  = ams.find(1);
@@ -631,7 +633,9 @@ static wxString side_summary(const std::map<int, int> &ams, const std::map<Nozzl
         parts.Add(_L("no AMS"));
     if (!external_type.empty())
         parts.Add(wxString::Format(_L("external spool (%s)"), from_u8(external_type)));
-    if (nozzles_known) {
+    if (missing) {
+        parts.Add(from_u8(nozzle_shortfall_label(*missing)));
+    } else if (nozzles_known) {
         int      n = 0;
         wxString types;
         for (const auto &kv : nozzles) {
@@ -639,7 +643,7 @@ static wxString side_summary(const std::map<int, int> &ams, const std::map<Nozzl
             if (!types.empty()) types += ", ";
             types += from_u8(get_nozzle_volume_type_string(kv.first));
         }
-        parts.Add(n == 0 ? _L("no usable nozzle") : wxString::Format(n == 1 ? _L("%d nozzle") : _L("%d nozzles"), n) + " (" + types + ")");
+        parts.Add(wxString::Format(n == 1 ? _L("%d nozzle") : _L("%d nozzles"), n) + " (" + types + ")");
     }
     wxString out;
     for (size_t i = 0; i < parts.size(); ++i)
@@ -671,7 +675,8 @@ void DualNozzleSliceDialog::update_status()
             if (t.external && (t.logical_extruder == 0 || t.logical_extruder == 1))
                 ext_type[t.logical_extruder] = t.tray.type.empty() ? std::string("?") : t.tray.type;
         text = wxString::Format(_L("Synced with %s. Left: %s. Right: %s."), from_u8(m_state.dev_name.empty() ? m_state.dev_id : m_state.dev_name),
-                                side_summary(ams[0], stats[0], nk, ext_type[0]), side_summary(ams[1], stats[1], nk, ext_type[1]));
+                                side_summary(ams[0], stats[0], nk, nozzle_shortfall(m_state, 0, m_diameters), ext_type[0]),
+                                side_summary(ams[1], stats[1], nk, nozzle_shortfall(m_state, 1, m_diameters), ext_type[1]));
     }
     m_status->SetLabel(text);
     m_status->SetForegroundColour(warn ? wxColour(0xFF, 0x6F, 0x00) : StateColor::darkModeColorFor(wxColour("#4A4A4A")));
@@ -699,18 +704,16 @@ void DualNozzleSliceDialog::update_issues()
     bool          blocking = false;
     for (const Issue &is : validate_arrangement(m_arr, m_state, m_used, 2, m_diameters)) {
         const wxString tray = from_u8(BambuExtruderMap::tray_display_name(is.tray.ams_id, is.tray.slot_id));
+        blocking |= is.blocking();
         switch (is.kind) {
         case Issue::Kind::TrayOnOtherExtruder:
             lines.Add(wxString::Format(_L("Filament %d: slot %s feeds the other extruder."), is.filament + 1, tray));
-            blocking = true;
             break;
         case Issue::Kind::TrayMissing:
             lines.Add(wxString::Format(_L("Filament %d: slot %s is not loaded any more."), is.filament + 1, tray));
             break;
         case Issue::Kind::NoNozzleOnExtruder:
-            lines.Add(wxString::Format(_L("The %s extruder has no usable nozzle of this project's diameter."),
-                                       is.extruder == 0 ? _L("left") : _L("right")));
-            blocking = true;
+            lines.Add(from_u8(nozzle_shortfall_text(is.nozzle)));
             break;
         }
     }
@@ -718,6 +721,8 @@ void DualNozzleSliceDialog::update_issues()
     for (size_t i = 0; i < lines.size(); ++i)
         issues_text += (i ? wxString("\n") : wxString()) + lines[i];
     m_issues->SetLabel(issues_text);
+    m_issues->SetForegroundColour(blocking ? wxColour(0xE1, 0x4E, 0x4E) : wxColour(0xFF, 0x6F, 0x00)); // red only when it stops the slice
+    m_issues->Wrap(FromDIP(700));
     m_issues->Show(!lines.empty());
     if (m_confirm_btn)
         m_confirm_btn->Enable(!blocking);
