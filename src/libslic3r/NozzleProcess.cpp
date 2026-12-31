@@ -113,10 +113,8 @@ std::string filament_routing_layout(const ConfigBase &printer_config)
     std::string out = "n=";
     const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(printer_config.option("nozzle_diameter"));
     out += std::to_string(nozzles != nullptr ? nozzles->size() : 0);
-    out += ";rack=";
-    if (const auto *racks = dynamic_cast<const ConfigOptionInts *>(printer_config.option("extruder_max_nozzle_count")))
-        for (size_t i = 0; i < racks->values.size(); ++i)
-            out += (i > 0 ? "," : "") + std::to_string(racks->values[i]);
+    // The rack is left out: an H2C and an H2D route alike, so the sides and rack slots of a project stay when it goes from one to the
+    // other. A slot has no effect on the printer without a rack (filament_rack_slot_in_effect()) and is there again on the way back.
     const auto *semm = dynamic_cast<const ConfigOptionBool *>(printer_config.option("single_extruder_multi_material"));
     if (semm != nullptr && semm->value)
         out += ";semm";
@@ -724,7 +722,7 @@ std::vector<std::vector<PinnedRackTool>> pinned_rack_tools(const DynamicPrintCon
         for (size_t f = 0; f < filaments; ++f)
             if (const std::string id = nozzle_filament_group_id(on, unsigned(f + 1)); !id.empty())
                 out[f].push_back({ id, e, nozzle_diameter_for_filament(on, unsigned(f + 1)),
-                                   sizes != nullptr && f < sizes->values.size() ? sizes->values[f] : 0., filament_rack_slot_pin(on, unsigned(f + 1)),
+                                   sizes != nullptr && f < sizes->values.size() ? sizes->values[f] : 0., filament_rack_slot_in_effect(on, unsigned(f + 1)),
                                    rack_source_of(rack_sources, id, nullptr), {} });
     }
     return out;

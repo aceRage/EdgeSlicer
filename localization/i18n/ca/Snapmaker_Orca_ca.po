@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16059,6 +16059,9 @@ msgstr "CANCEL·LAT"
 msgid "Cancel upload"
 msgstr "Cancel·lar càrrega"
 
+msgid "Extruder settings"
+msgstr "Configuració de l'extrusor"
+
 msgid "Jump to"
 msgstr "Saltar a"
 
@@ -16853,9 +16856,6 @@ msgstr "Feu clic per canviar el broquet."
 
 msgid "Empty slot"
 msgstr "Ranura buida"
-
-msgid "Extruder settings"
-msgstr "Configuració de l'extrusor"
 
 msgid "Sync from printer"
 msgstr "Sincronitzar des de la impressora"
@@ -25842,18 +25842,6 @@ msgstr ""
 "El broquet de %4% mm imprimeix sobre el llit o just per sobre, així que la "
 "primera capa es queda a la seva alçada. Imprimiu la base del model amb una "
 "sola mida de broquet, o canvieu l'alçada de capa o de la primera capa."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Imprimint per objecte amb una primera base més gruixuda per a un broquet més "
-"gros: la vora d'adherència d'un objecte que només toca el llit amb aquell "
-"broquet la imprimeix aquell broquet a l'alçada de primera capa de la placa, "
-"massa prima per aguantar bé. Imprimiu per capes, o desactiveu la vora "
-"d'adherència per a aquell objecte."
 
 #, boost-format
 msgid ""
@@ -41304,6 +41292,19 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objecte %1%: les parets del filament %2% s'imprimeixen en capes de %3% mm, "
+"massa primes per al seu broquet de %4% mm. El filament %5% imprimeix altres "
+"línies de la mateixa peça amb un broquet de %6% mm, que no pot fer capes més "
+"gruixudes. Imprimiu aquesta peça amb una sola mida de broquet o augmenteu "
+"l'alçada de capa."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -43375,6 +43376,10 @@ msgstr ""
 "impressió no s'inicia; encara es pot pujar el fitxer."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43528,6 +43533,68 @@ msgstr ""
 "Pugeu només el fitxer, torneu a provar de llegir la impressora o imprimiu "
 "igualment amb l'assignació de ranures actual de la impressora."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Enrere"
+
 msgid "Checking printer..."
 msgstr "Comprovant la impressora..."
 
@@ -43570,6 +43637,9 @@ msgid ""
 msgstr ""
 "El filament %1% s'ha laminat per a un broquet de %2% mm, però %3% té un "
 "broquet de %4% mm."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Usar QIDI Box"
@@ -54951,9 +55021,6 @@ msgstr "Repartir els colors uniformement"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Tornar a Recents, Biblioteca i les altres seccions d'Inici"
 
-msgid "Go back"
-msgstr "Enrere"
-
 msgid "Forward"
 msgstr "Endavant"
 
@@ -60944,6 +61011,17 @@ msgstr "S'ha connectat correctament amb CrealityPrint!"
 msgid "Could not connect to CrealityPrint"
 msgstr "No s'ha pogut connectar amb CrealityPrint"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "La connexió amb ESP3D funciona correctament."
 
@@ -62509,6 +62587,11 @@ msgstr ""
 "El CFS no informa de cap ranura carregada, de manera que no hi ha res a "
 "mapar. La placa s'envia exactament tal com es va laminar."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "aquest dispositiu no té adreça"
 
@@ -63056,6 +63139,18 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Imprimint per objecte amb una primera base més gruixuda per a un broquet "
+#~ "més gros: la vora d'adherència d'un objecte que només toca el llit amb "
+#~ "aquell broquet la imprimeix aquell broquet a l'alçada de primera capa de "
+#~ "la placa, massa prima per aguantar bé. Imprimiu per capes, o desactiveu "
+#~ "la vora d'adherència per a aquell objecte."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

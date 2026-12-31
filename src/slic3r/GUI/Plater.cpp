@@ -5655,9 +5655,12 @@ void Sidebar::apply_filament_side_choice(size_t filament, const SideChoice &choi
     PresetBundle *bundle = wxGetApp().preset_bundle;
     if (bundle == nullptr)
         return;
+    const bool same_side = choice.side > 0 && filament_side(filament) == choice.side;
     set_filament_side(filament, choice.side);
     if (choice.side > 0 && choice.size > 0.) {
         set_filament_rack_pin(filament, choice.size); // the size (clears a slot pin)
+    } else if (same_side && !printer_has_nozzle_rack(bundle->printer_config_with_project_sizes())) {
+        // The side it is on already, on a printer without a rack: the slot it has on another printer is not what was picked here.
     } else {
         // No size: neither a size nor a slot pin.
         bundle->set_filament_rack_slot(filament, 0);
@@ -5824,7 +5827,7 @@ void Sidebar::set_filament_rack_pin(size_t filament, double diameter)
     auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
     std::vector<double> values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), diameter);
     // Per-nozzle process P9: a size pin replaces a slot pin (the slot would decide the size).
-    const bool slot_cleared = diameter > 0. && bundle->filament_rack_slot_choice(filament) > 0 && bundle->set_filament_rack_slot(filament, 0);
+    const bool slot_cleared = diameter > 0. && bundle->set_filament_rack_slot(filament, 0);
     if (values == pins->values && !slot_cleared)
         return;
     pins->values = std::move(values);
@@ -15132,6 +15135,26 @@ static void notify_bambu_mixed_import(NotificationManager *notifications, const 
                                      });
 }
 
+// A pattern the setting does not offer was replaced while loading (ConfigOptionDef::enum_values_only). Said here for the
+// loads that show no list of replaced values: Bambu Studio projects and models taken without their settings.
+static void notify_replaced_patterns(NotificationManager *notifications, const ConfigSubstitutions &substitutions)
+{
+    if (notifications == nullptr)
+        return;
+    std::set<std::string> lines;
+    for (const ConfigSubstitution &s : substitutions)
+        if (s.opt_def != nullptr && s.opt_def->enum_values_only && s.new_value != nullptr)
+            lines.insert(into_u8(_(s.opt_def->label)) + ": " +
+                         format(_L("%1% was replaced with %2%"), "\"" + s.old_value + "\"", "\"" + s.new_value->serialize() + "\""));
+    notifications->close_notification_of_type(NotificationType::PatternReplaced); // of the project before
+    if (lines.empty())
+        return;
+    std::string text = _u8L("Some values have been replaced. Please check them:");
+    for (const std::string &line : lines)
+        text += "\n" + line;
+    notifications->push_notification(NotificationType::PatternReplaced, NotificationManager::NotificationLevel::WarningNotificationLevel, text);
+}
+
 // The minimum layer time pause was replaced by consistent layer time: says so when the project used it (its values were
 // ignored), and drops what it said about the project before.
 static void notify_removed_min_layer_time_pause(NotificationManager *notifications, bool used)
@@ -15737,6 +15760,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         notify_bambu_mixed_import(notification_manager.get(), config_loaded, config_substitutions.substitutions);
                     if (load_config || config_substitutions.had_min_layer_time_pause)
                         notify_removed_min_layer_time_pause(notification_manager.get(), config_substitutions.had_min_layer_time_pause);
+                    static const ConfigSubstitutions none_replaced;
+                    const bool lists_replaced_values = load_config && !config_loaded.empty() && !is_bambu_studio_project;
+                    if (load_config || !config_substitutions.empty())
+                        notify_replaced_patterns(notification_manager.get(), lists_replaced_values ? none_replaced : config_substitutions.substitutions);
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
                                                    project_presets.size() % (en_3mf_file_type == En3mfType::From_BBS) % file_version.to_string();
@@ -17913,14 +17940,14 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
             if (!opt.empty()) {
                 if (iter != objects.end())
 				    wxGetApp().params_panel()->switch_to_object();
-                wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
+                jump_to_setting(opt);
 		    }
 		    return false;
 	    } : std::function<bool(wxEvtHandler *)>();
         auto hypertext = (mo || mi || !warning.opt_key.empty()) ? _u8L("Jump to") : "";
         if (mo) hypertext += std::string(" [") + mo->name + "]";
         if (mi) hypertext += std::string(" [") + mi->get_object()->name + "]";
-        if (!warning.opt_key.empty()) hypertext += std::string(" (") + warning.opt_key + ")";
+        if (!warning.opt_key.empty()) hypertext += jump_to_setting_name(warning.opt_key);
 
         // BBS disable support enforcer
         //if (text == "_SUPPORTS_OFF") {
@@ -23324,6 +23351,7 @@ void Plater::reset_project_dirty_after_save()
     get_notification_manager()->close_notification_of_type(NotificationType::FlushVolumesRepaired);
     // Saved without the removed setting, or a new project.
     get_notification_manager()->close_notification_of_type(NotificationType::RemovedSettingIgnored);
+    get_notification_manager()->close_notification_of_type(NotificationType::PatternReplaced);
 }
 void Plater::reset_project_dirty_initial_presets() { p->reset_project_dirty_initial_presets(); }
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -13978,6 +13978,9 @@ msgstr ""
 msgid "Cancel upload"
 msgstr ""
 
+msgid "Extruder settings"
+msgstr ""
+
 msgid "Jump to"
 msgstr ""
 
@@ -14678,9 +14681,6 @@ msgid "Click to change the nozzle."
 msgstr ""
 
 msgid "Empty slot"
-msgstr ""
-
-msgid "Extruder settings"
 msgstr ""
 
 msgid "Sync from printer"
@@ -22041,13 +22041,6 @@ msgid ""
 "the bed makes a first slab inside its range. The %4% mm nozzle prints on or "
 "just above the bed, so the first layer stays at its height. Print the bottom "
 "of the model with one nozzle size, or change the layer or first layer height."
-msgstr ""
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
 msgstr ""
 
 #, possible-boost-format
@@ -33234,6 +33227,14 @@ msgstr ""
 
 #, possible-boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -34864,6 +34865,10 @@ msgid ""
 msgstr ""
 
 #, possible-boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, possible-boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -34979,6 +34984,68 @@ msgid ""
 "printer's current slot assignment."
 msgstr ""
 
+#, possible-boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, possible-boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, possible-boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr ""
+
 msgid "Checking printer..."
 msgstr ""
 
@@ -35012,6 +35079,9 @@ msgstr ""
 #, possible-boost-format
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
+msgstr ""
+
+msgid "This plate can be uploaded, but not started like this."
 msgstr ""
 
 msgid "Use QIDI Box"
@@ -44386,9 +44456,6 @@ msgstr ""
 msgid "Back to Recent, Library and the other Home sections"
 msgstr ""
 
-msgid "Go back"
-msgstr ""
-
 msgid "Forward"
 msgstr ""
 
@@ -49588,6 +49655,17 @@ msgstr ""
 msgid "Could not connect to CrealityPrint"
 msgstr ""
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr ""
 
@@ -50896,6 +50974,11 @@ msgstr ""
 msgid ""
 "The CFS reports no loaded slots, so there is nothing to map. The plate is "
 "sent exactly as it was sliced."
+msgstr ""
+
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
 msgstr ""
 
 msgid "this device has no address"

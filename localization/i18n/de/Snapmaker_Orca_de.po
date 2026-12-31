@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -16207,6 +16207,9 @@ msgstr "ABGEBROCHEN"
 msgid "Cancel upload"
 msgstr "Upload abbrechen"
 
+msgid "Extruder settings"
+msgstr "Extrudereinstellungen"
+
 msgid "Jump to"
 msgstr "Wechsle zu"
 
@@ -17012,9 +17015,6 @@ msgstr "Klicken, um die Düse zu wechseln."
 
 msgid "Empty slot"
 msgstr "Leerer Slot"
-
-msgid "Extruder settings"
-msgstr "Extrudereinstellungen"
 
 msgid "Sync from printer"
 msgstr "Vom Drucker synchronisieren"
@@ -26075,18 +26075,6 @@ msgstr ""
 "behält die erste Schicht ihre Höhe. Drucken Sie die Unterseite des Modells "
 "mit einer Düsengröße oder ändern Sie die Schichthöhe oder die Höhe der "
 "ersten Schicht."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Objektweises Drucken mit einem dickeren ersten Block für eine größere Düse: "
-"Der Rand eines Objekts, das das Druckbett nur mit dieser Düse berührt, wird "
-"von ihr mit der Höhe der ersten Schicht der Platte gedruckt, die zu dünn "
-"ist, um gut zu halten. Drucken Sie schichtweise oder schalten Sie den Rand "
-"für dieses Objekt aus."
 
 #, boost-format
 msgid ""
@@ -41593,6 +41581,19 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objekt %1%: Die Wände von Filament %2% werden in %3%-mm-Schichten gedruckt, "
+"zu dünn für seine %4%-mm-Düse. Filament %5% druckt andere Linien desselben "
+"Teils mit einer %6%-mm-Düse, die keine dickeren Schichten legen kann. "
+"Drucken Sie dieses Teil mit nur einer Düsengröße oder erhöhen Sie die "
+"Schichthöhe."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -43680,6 +43681,10 @@ msgstr ""
 "hochgeladen werden."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43833,6 +43838,68 @@ msgstr ""
 "Laden Sie nur die Datei hoch, versuchen Sie erneut, den Drucker zu lesen, "
 "oder drucken Sie trotzdem mit der aktuellen Slot-Zuordnung des Druckers."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Zurück"
+
 msgid "Checking printer..."
 msgstr "Drucker wird geprüft..."
 
@@ -43873,6 +43940,9 @@ msgid ""
 msgstr ""
 "Filament %1% wurde für eine %2%-mm-Düse geslict, aber %3% hat eine %4%-mm-"
 "Düse."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box verwenden"
@@ -55364,9 +55434,6 @@ msgstr ""
 "Zurück zu Zuletzt verwendet, Bibliothek und den anderen Bereichen der "
 "Startseite"
 
-msgid "Go back"
-msgstr "Zurück"
-
 msgid "Forward"
 msgstr "Vorwärts"
 
@@ -61408,6 +61475,17 @@ msgstr "Erfolgreich mit CrealityPrint verbunden!"
 msgid "Could not connect to CrealityPrint"
 msgstr "Konnte keine Verbindung zu CrealityPrint herstellen"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "Verbindung zu ESP3D funktioniert korrekt."
 
@@ -62978,6 +63056,11 @@ msgstr ""
 "Die CFS meldet keine geladenen Slots, daher gibt es nichts zuzuordnen. Die "
 "Platte wird genau so gesendet, wie sie geslict wurde."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "dieses Gerät hat keine Adresse"
 
@@ -63525,6 +63608,18 @@ msgstr ""
 "Wussten Sie, dass beim Drucken von Materialien, die zum Verziehen neigen, "
 "wie z. B. ABS, eine entsprechende Erhöhung der Heizbetttemperatur die "
 "Wahrscheinlichkeit des Verziehens verringern kann?"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Objektweises Drucken mit einem dickeren ersten Block für eine größere "
+#~ "Düse: Der Rand eines Objekts, das das Druckbett nur mit dieser Düse "
+#~ "berührt, wird von ihr mit der Höhe der ersten Schicht der Platte "
+#~ "gedruckt, die zu dünn ist, um gut zu halten. Drucken Sie schichtweise "
+#~ "oder schalten Sie den Rand für dieses Objekt aus."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

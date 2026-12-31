@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16111,6 +16111,9 @@ msgstr "ANNULLATO"
 msgid "Cancel upload"
 msgstr "Annulla caricamento"
 
+msgid "Extruder settings"
+msgstr "Impostazioni estrusore"
+
 msgid "Jump to"
 msgstr "Vai a"
 
@@ -16903,9 +16906,6 @@ msgstr "Clicca per cambiare l'ugello."
 
 msgid "Empty slot"
 msgstr "Slot vuoto"
-
-msgid "Extruder settings"
-msgstr "Impostazioni estrusore"
 
 msgid "Sync from printer"
 msgstr "Sincronizza dalla stampante"
@@ -25902,17 +25902,6 @@ msgstr ""
 "L'ugello da %4% mm stampa sul piatto o appena sopra, quindi il primo strato "
 "resta alla sua altezza. Stampa il fondo del modello con un'unica dimensione "
 "di ugello, oppure cambia l'altezza strato o quella del primo strato."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Stampa per oggetto con una prima lastra più spessa per un ugello più grande: "
-"la tesa di un oggetto che tocca il piatto solo con quell'ugello viene "
-"stampata da esso all'altezza del primo strato del piatto, troppo sottile per "
-"tenere bene. Stampa per strato, oppure disattiva la tesa per quell'oggetto."
 
 #, boost-format
 msgid ""
@@ -41500,6 +41489,19 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Oggetto %1%: le pareti del filamento %2% vengono stampate in strati da %3% "
+"mm, troppo sottili per il suo ugello da %4% mm. Il filamento %5% stampa "
+"altre linee della stessa parte con un ugello da %6% mm, che non può "
+"depositare strati più spessi. Stampa quella parte con una sola dimensione di "
+"ugello, o aumenta l'altezza dello strato."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -43591,6 +43593,10 @@ msgstr ""
 "la stampa non viene avviata; il file può comunque essere caricato."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43744,6 +43750,68 @@ msgstr ""
 "Carica solo il file, riprova a leggere la stampante, oppure stampa comunque "
 "con l'assegnazione attuale degli slot della stampante."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Indietro"
+
 msgid "Checking printer..."
 msgstr "Controllo della stampante..."
 
@@ -43785,6 +43853,9 @@ msgid ""
 msgstr ""
 "Il filamento %1% è stato elaborato per un ugello da %2% mm, ma %3% ha un "
 "ugello da %4% mm."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Usa QIDI Box"
@@ -55183,9 +55254,6 @@ msgstr "Distribuisci i colori uniformemente"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Torna a Recenti, Libreria e alle altre sezioni della pagina iniziale"
 
-msgid "Go back"
-msgstr "Indietro"
-
 msgid "Forward"
 msgstr "Avanti"
 
@@ -61170,6 +61238,17 @@ msgstr "Connessione a CrealityPrint riuscita!"
 msgid "Could not connect to CrealityPrint"
 msgstr "Impossibile connettersi a CrealityPrint"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "La connessione a ESP3D funziona correttamente."
 
@@ -62748,6 +62827,11 @@ msgstr ""
 "Il CFS non segnala slot caricati, quindi non c'è nulla da mappare. Il piatto "
 "viene inviato esattamente come è stato elaborato."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "questo dispositivo non ha un indirizzo"
 
@@ -63294,6 +63378,18 @@ msgstr ""
 "Sapevi che quando stampi materiali soggetti a deformazione come l'ABS, "
 "aumentare in modo appropriato la temperatura del piatto riscaldato può "
 "ridurre la probabilità di deformazione."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Stampa per oggetto con una prima lastra più spessa per un ugello più "
+#~ "grande: la tesa di un oggetto che tocca il piatto solo con quell'ugello "
+#~ "viene stampata da esso all'altezza del primo strato del piatto, troppo "
+#~ "sottile per tenere bene. Stampa per strato, oppure disattiva la tesa per "
+#~ "quell'oggetto."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -16099,6 +16099,9 @@ msgstr "CANCELADO"
 msgid "Cancel upload"
 msgstr "Cancelar carga"
 
+msgid "Extruder settings"
+msgstr "Ajustes del extrusor"
+
 msgid "Jump to"
 msgstr "Ir a"
 
@@ -16895,9 +16898,6 @@ msgstr "Haga clic para cambiar la boquilla."
 
 msgid "Empty slot"
 msgstr "Ranura vacía"
-
-msgid "Extruder settings"
-msgstr "Ajustes del extrusor"
 
 msgid "Sync from printer"
 msgstr "Sincronizar desde la impresora"
@@ -25898,18 +25898,6 @@ msgstr ""
 "La boquilla de %4% mm imprime sobre la cama o justo por encima, así que la "
 "primera capa mantiene su altura. Imprima la base del modelo con un solo "
 "tamaño de boquilla, o cambie la altura de capa o de la primera capa."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Impresión por objeto con una primera losa más gruesa para una boquilla "
-"mayor: el borde de adherencia de un objeto que toca la cama solo con esa "
-"boquilla lo imprime ella a la altura de la primera capa de la bandeja, "
-"demasiado fina para sujetar bien. Imprima por capas, o desactive el borde de "
-"adherencia para ese objeto."
 
 #, boost-format
 msgid ""
@@ -41406,6 +41394,19 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objeto %1%: las paredes del filamento %2% se imprimen en capas de %3% mm, "
+"demasiado finas para su boquilla de %4% mm. El filamento %5% imprime otras "
+"líneas de la misma pieza con una boquilla de %6% mm, que no puede depositar "
+"capas más gruesas. Imprima esa pieza con un solo tamaño de boquilla o "
+"aumente la altura de capa."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -43501,6 +43502,10 @@ msgstr ""
 "ranura y no se inicia la impresión; aún se puede cargar el archivo."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43654,6 +43659,68 @@ msgstr ""
 "Cargue solo el archivo, vuelva a intentar leer la impresora, o imprima de "
 "todos modos con la asignación de ranuras actual de la impresora."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Atrás"
+
 msgid "Checking printer..."
 msgstr "Comprobando la impresora..."
 
@@ -43696,6 +43763,9 @@ msgid ""
 msgstr ""
 "El filamento %1% se laminó para una boquilla de %2% mm, pero %3% tiene una "
 "boquilla de %4% mm."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Usar QIDI Box"
@@ -55110,9 +55180,6 @@ msgstr "Repartir los colores uniformemente"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Volver a Recientes, Biblioteca y las demás secciones de Inicio"
 
-msgid "Go back"
-msgstr "Atrás"
-
 msgid "Forward"
 msgstr "Adelante"
 
@@ -61107,6 +61174,17 @@ msgstr "¡Conectado a CrealityPrint correctamente!"
 msgid "Could not connect to CrealityPrint"
 msgstr "No se ha podido conectar a CrealityPrint"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "La conexión con ESP3D funciona correctamente."
 
@@ -62680,6 +62758,11 @@ msgstr ""
 "El CFS no informa de ninguna ranura cargada, así que no hay nada que "
 "asignar. La bandeja se envía exactamente como se laminó."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "este dispositivo no tiene dirección"
 
@@ -63223,6 +63306,18 @@ msgstr ""
 "¿Sabía que, al imprimir materiales propensos a la deformación como el ABS, "
 "aumentar adecuadamente la temperatura de la cama caliente puede reducir la "
 "probabilidad de deformación?"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Impresión por objeto con una primera losa más gruesa para una boquilla "
+#~ "mayor: el borde de adherencia de un objeto que toca la cama solo con esa "
+#~ "boquilla lo imprime ella a la altura de la primera capa de la bandeja, "
+#~ "demasiado fina para sujetar bien. Imprima por capas, o desactive el borde "
+#~ "de adherencia para ese objeto."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

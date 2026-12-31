@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -15927,6 +15927,9 @@ msgstr "ATŠAUKTA"
 msgid "Cancel upload"
 msgstr "Atšaukti įkėlimą"
 
+msgid "Extruder settings"
+msgstr "Ekstruderio nustatymai"
+
 msgid "Jump to"
 msgstr "Peršokti į"
 
@@ -16705,9 +16708,6 @@ msgstr "Spustelėkite, kad pakeistumėte purkštuką."
 
 msgid "Empty slot"
 msgstr "Tuščias lizdas"
-
-msgid "Extruder settings"
-msgstr "Ekstruderio nustatymai"
 
 msgid "Sync from printer"
 msgstr "Sinchronizuoti iš spausdintuvo"
@@ -25595,18 +25595,6 @@ msgstr ""
 "pagrindo arba tiesiai virš jo, todėl pirmojo sluoksnio aukštis nesikeičia. "
 "Spausdinkite modelio apačią vieno dydžio purkštukais arba pakeiskite "
 "sluoksnio ar pirmojo sluoksnio aukštį."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Spausdinimas po objektą su storesniu pirmuoju sluoksniu didesniam "
-"purkštukui: objekto, kuris pagrindą liečia tik su tuo purkštuku, kraštą jis "
-"spausdina plokštės pirmojo sluoksnio aukštyje – per plonai, kad gerai "
-"laikytų. Spausdinkite sluoksnis po sluoksnio arba išjunkite to objekto "
-"kraštą."
 
 #, boost-format
 msgid ""
@@ -40727,6 +40715,19 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objektas %1%: gijos %2% sienelės spausdinamos %3% mm sluoksniais, kurie per "
+"ploni jos %4% mm purkštukui. Gija %5% kitas tos pačios dalies linijas "
+"spausdina %6% mm purkštuku, kuris storesnių sluoksnių kloti negali. "
+"Spausdinkite tą dalį vieno dydžio purkštuku arba padidinkite sluoksnio "
+"aukštį."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -42778,6 +42779,10 @@ msgstr ""
 "nepradedamas; failą vis tiek galima įkelti."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42929,6 +42934,68 @@ msgstr ""
 "Tik įkelkite failą, pabandykite dar kartą nuskaityti spausdintuvą arba vis "
 "tiek spausdinkite su dabartiniu spausdintuvo lizdų priskyrimu."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Atgal"
+
 msgid "Checking printer..."
 msgstr "Tikrinamas spausdintuvas..."
 
@@ -42968,6 +43035,9 @@ msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr ""
 "Gija %1% susluoksniuota %2% mm purkštukui, bet %3% yra %4% mm purkštukas."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Naudoti QIDI Box"
@@ -54220,9 +54290,6 @@ msgstr "Paskirstyti spalvas tolygiai"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Atgal į „Paskutiniai“, „Biblioteka“ ir kitus „Pradžia“ skyrius"
 
-msgid "Go back"
-msgstr "Atgal"
-
 msgid "Forward"
 msgstr "Pirmyn"
 
@@ -60145,6 +60212,17 @@ msgstr "Sėkmingai prisijungta prie „CrealityPrint“!"
 msgid "Could not connect to CrealityPrint"
 msgstr "Nepavyko prisijungti prie „CrealityPrint“"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "Ryšys su ESP3D veikia tinkamai."
 
@@ -61671,6 +61749,11 @@ msgstr ""
 "CFS nepraneša apie įdėtus lizdus, todėl nėra ką susieti. Plokštė siunčiama "
 "tiksliai taip, kaip buvo susluoksniuota."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "šis įrenginys neturi adreso"
 
@@ -62210,6 +62293,18 @@ msgstr ""
 "Ar žinojote, kad spausdinant medžiagas, kurios linkusios deformuotis, "
 "pavyzdžiui, ABS, tinkamai padidinus kaitinimo pagrindo temperatūrą galima "
 "sumažinti deformavimosi tikimybę."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Spausdinimas po objektą su storesniu pirmuoju sluoksniu didesniam "
+#~ "purkštukui: objekto, kuris pagrindą liečia tik su tuo purkštuku, kraštą "
+#~ "jis spausdina plokštės pirmojo sluoksnio aukštyje – per plonai, kad gerai "
+#~ "laikytų. Spausdinkite sluoksnis po sluoksnio arba išjunkite to objekto "
+#~ "kraštą."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

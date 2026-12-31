@@ -1420,6 +1420,11 @@ PrintConfigDef::PrintConfigDef()
     // then clamped every extruder index >= filament_diameter.size() back to 0, so only
     // extruder 0 was ever reported as used.
     this->init_filament_option_keys();
+    // Every pattern option offers a part of InfillPattern. The others crash or print something else there, so a project or
+    // preset that names one gets the default pattern and the notice of replaced values.
+    for (auto &kvp : this->options)
+        if (kvp.second.enum_keys_map == &ConfigOptionEnum<InfillPattern>::get_enum_values())
+            kvp.second.enum_values_only = true;
     assign_printer_technology_to_unknown(this->options, ptFFF);
     this->init_sla_params();
     assign_printer_technology_to_unknown(this->options, ptSLA);
@@ -15620,6 +15625,31 @@ double min_object_distance(const ConfigBase &cfg)
     return ret;
 }
 
+// What vase mode needs of every region. Its values are also taken out of what each nozzle's own process sets
+// (nozzle_region_values), which would put normal walls and infill back on the parts printed with another nozzle size.
+static void apply_vase_mode_region_values(DynamicPrintConfig &config)
+{
+    config.opt<ConfigOptionInt>("wall_loops", true)->value                = 1;
+    config.opt<ConfigOptionBool>("alternate_extra_wall", true)->value     = false;
+    config.opt<ConfigOptionInt>("top_shell_layers", true)->value          = 0;
+    config.opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
+
+    auto *per_nozzle = config.option<ConfigOptionStrings>("nozzle_region_values");
+    if (per_nozzle == nullptr)
+        return;
+    for (std::string &entry : per_nozzle->values) { // lines of "key = value"
+        std::istringstream lines(entry);
+        std::string        kept;
+        for (std::string line; std::getline(lines, line);) {
+            const std::string key = line.substr(0, line.find(" = "));
+            if (key == "wall_loops" || key == "alternate_extra_wall" || key == "top_shell_layers" || key == "sparse_infill_density")
+                continue;
+            kept += (kept.empty() ? "" : "\n") + line;
+        }
+        entry = std::move(kept);
+    }
+}
+
 void DynamicPrintConfig::normalize_fdm(int used_filaments)
 {
     if (this->has("extruder")) {
@@ -15665,12 +15695,7 @@ void DynamicPrintConfig::normalize_fdm(int used_filaments)
             auto* opt_n = this->opt<ConfigOptionBoolsNullable>("filament_retract_when_changing_layer", true);
             opt_n->values.assign(opt_n->values.size(), false);  // Set all values to false.
         }
-        {
-            this->opt<ConfigOptionInt>("wall_loops", true)->value       = 1;
-            this->opt<ConfigOptionBool>("alternate_extra_wall", true)->value = false;
-            this->opt<ConfigOptionInt>("top_shell_layers", true)->value = 0;
-            this->opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
-        }
+        apply_vase_mode_region_values(*this);
     }
 
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
@@ -15741,12 +15766,7 @@ void DynamicPrintConfig::normalize_fdm_1()
             auto* opt_n = this->opt<ConfigOptionBoolsNullable>("filament_retract_when_changing_layer", true);
             opt_n->values.assign(opt_n->values.size(), false);  // Set all values to false.
         }
-        {
-            this->opt<ConfigOptionInt>("wall_loops", true)->value       = 1;
-            this->opt<ConfigOptionBool>("alternate_extra_wall", true)->value = false;
-            this->opt<ConfigOptionInt>("top_shell_layers", true)->value = 0;
-            this->opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
-        }
+        apply_vase_mode_region_values(*this);
     }
 
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
@@ -16122,6 +16142,16 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
     // --soild-fill-pattern
     if (!print_config_def.get("internal_solid_infill_pattern")->has_enum_value(cfg.internal_solid_infill_pattern.serialize())) {
         error_message.emplace("internal_solid_infill_pattern", L("invalid value ") + cfg.internal_solid_infill_pattern.serialize());
+    }
+
+    if (! print_config_def.get("ironing_pattern")->has_enum_value(cfg.ironing_pattern.serialize())) {
+        error_message.emplace("ironing_pattern", L("invalid value ") + cfg.ironing_pattern.serialize());
+    }
+    if (! print_config_def.get("support_ironing_pattern")->has_enum_value(cfg.support_ironing_pattern.serialize())) {
+        error_message.emplace("support_ironing_pattern", L("invalid value ") + cfg.support_ironing_pattern.serialize());
+    }
+    if (! print_config_def.get("stabilizer_infill_pattern")->has_enum_value(cfg.stabilizer_infill_pattern.serialize())) {
+        error_message.emplace("stabilizer_infill_pattern", L("invalid value ") + cfg.stabilizer_infill_pattern.serialize());
     }
 
     // --skirt-height

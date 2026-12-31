@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -15424,6 +15424,9 @@ msgstr "취소됨"
 msgid "Cancel upload"
 msgstr "업로드 취소"
 
+msgid "Extruder settings"
+msgstr "압출기 설정"
+
 msgid "Jump to"
 msgstr "다음으로 이동"
 
@@ -16194,9 +16197,6 @@ msgstr "클릭하여 노즐을 변경합니다."
 
 msgid "Empty slot"
 msgstr "빈 슬롯"
-
-msgid "Extruder settings"
-msgstr "압출기 설정"
 
 msgid "Sync from printer"
 msgstr "프린터에서 동기화"
@@ -24729,16 +24729,6 @@ msgstr ""
 "을 만들 수 없습니다. %4%mm 노즐이 베드 위 또는 바로 위에서 출력하므로 첫 레이"
 "어 높이를 그대로 유지합니다. 모델의 바닥을 한 가지 노즐 크기로 출력하거나 레"
 "이어 높이 또는 첫 레이어 높이를 변경하세요."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"큰 노즐을 위한 더 두꺼운 첫 층으로 객체별 출력: 해당 노즐만 베드에 닿는 객체"
-"의 브림은 그 노즐이 플레이트의 첫 레이어 높이로 출력하는데, 너무 얇아 잘 붙"
-"지 않습니다. 레이어별로 출력하거나 해당 객체의 브림을 끄세요."
 
 #, boost-format
 msgid ""
@@ -39062,6 +39052,18 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"객체 %1%: 필라멘트 %2%의 벽이 %3%mm 레이어로 출력되는데, %4%mm 노즐에는 너무 "
+"얇습니다. 필라멘트 %5%이(가) 같은 부품의 다른 선을 %6%mm 노즐로 출력하며, 이 "
+"노즐은 더 두꺼운 레이어를 출력할 수 없습니다. 이 부품을 한 가지 노즐 크기로 "
+"출력하거나 레이어 높이를 높이세요."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -41025,6 +41027,10 @@ msgstr ""
 "일은 업로드할 수 있습니다."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -41173,6 +41179,68 @@ msgstr ""
 "파일만 업로드하거나, 프린터 읽기를 다시 시도하거나, 프린터의 현재 슬롯 지정으"
 "로 그래도 출력하세요."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "뒤로 가기"
+
 msgid "Checking printer..."
 msgstr "프린터 확인 중..."
 
@@ -41213,6 +41281,9 @@ msgid ""
 msgstr ""
 "필라멘트 %1%은(는) %2%mm 노즐용으로 슬라이스되었지만 %3%의 노즐은 %4%mm입니"
 "다."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box 사용"
@@ -51995,9 +52066,6 @@ msgstr "색상 균등 배분"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "최근, 라이브러리 및 기타 홈 섹션으로 돌아가기"
 
-msgid "Go back"
-msgstr "뒤로 가기"
-
 msgid "Forward"
 msgstr "앞으로"
 
@@ -57751,6 +57819,17 @@ msgstr "CrealityPrint에 성공적으로 연결했습니다!"
 msgid "Could not connect to CrealityPrint"
 msgstr "CrealityPrint에 연결할 수 없습니다"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "ESP3D에 대한 연결이 올바르게 작동합니다."
 
@@ -59225,6 +59304,11 @@ msgstr ""
 "CFS가 장착된 슬롯이 없다고 보고하여 매핑할 것이 없습니다. 플레이트는 슬라이스"
 "한 그대로 전송됩니다."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "이 장치에는 주소가 없습니다"
 
@@ -59752,6 +59836,16 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "큰 노즐을 위한 더 두꺼운 첫 층으로 객체별 출력: 해당 노즐만 베드에 닿는 객"
+#~ "체의 브림은 그 노즐이 플레이트의 첫 레이어 높이로 출력하는데, 너무 얇아 "
+#~ "잘 붙지 않습니다. 레이어별로 출력하거나 해당 객체의 브림을 끄세요."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

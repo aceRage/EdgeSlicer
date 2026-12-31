@@ -3134,7 +3134,7 @@ void PresetBundle::update_num_filaments(unsigned int to_del_filament_id)
     for (const char *key : { "filament_rack_nozzle_slot", "filament_side_pin" })
         if (auto *slots = project_config.option<ConfigOptionInts>(key); slots != nullptr && slots->values.size() > to_del_filament_id) {
             slots->values.erase(slots->values.begin() + to_del_filament_id);
-            slots->values = set_filament_rack_slot_pin(slots->values, 0, 0, slots->values.empty() ? 0 : slots->values.front());
+            slots->values = store_filament_rack_slot(slots->values, 0, 0, slots->values.empty() ? 0 : slots->values.front());
         }
     EnsureFilamentVolumeTypesAligned(project_config, filament_presets.size());
     update_multi_material_filament_presets(to_del_filament_id, old_filament_count);
@@ -3170,7 +3170,7 @@ void PresetBundle::set_num_filaments(unsigned int n, std::vector<std::string> ne
         rack->values.resize(n);
     // Per-nozzle process P9: and the rack slot pin.
     if (auto *slots = project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot"); slots != nullptr && slots->values.size() > n)
-        slots->values = set_filament_rack_slot_pin(std::vector<int>(slots->values.begin(), slots->values.begin() + n), 0, 0, n > 0 ? slots->values.front() : 0);
+        slots->values = store_filament_rack_slot(std::vector<int>(slots->values.begin(), slots->values.begin() + n), 0, 0, n > 0 ? slots->values.front() : 0);
     // And the side pin.
     if (auto *sides = project_config.option<ConfigOptionInts>("filament_side_pin"); sides != nullptr && sides->values.size() > n)
         sides->values = set_filament_side_pin(std::vector<int>(sides->values.begin(), sides->values.begin() + n), 0, 0, n > 0 ? sides->values.front() : 0);
@@ -3215,7 +3215,7 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
         rack->values.resize(n);
     // Per-nozzle process P9: and the rack slot pin.
     if (auto *slots = project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot"); slots != nullptr && slots->values.size() > n)
-        slots->values = set_filament_rack_slot_pin(std::vector<int>(slots->values.begin(), slots->values.begin() + n), 0, 0, n > 0 ? slots->values.front() : 0);
+        slots->values = store_filament_rack_slot(std::vector<int>(slots->values.begin(), slots->values.begin() + n), 0, 0, n > 0 ? slots->values.front() : 0);
     // And the side pin.
     if (auto *sides = project_config.option<ConfigOptionInts>("filament_side_pin"); sides != nullptr && sides->values.size() > n)
         sides->values = set_filament_side_pin(std::vector<int>(sides->values.begin(), sides->values.begin() + n), 0, 0, n > 0 ? sides->values.front() : 0);
@@ -4266,13 +4266,13 @@ std::string PresetBundle::rack_nozzle_override(size_t extruder) const
 
 int PresetBundle::filament_rack_slot_choice(size_t filament) const
 {
-    return filament_rack_slot_pin(this->project_config, unsigned(filament + 1));
+    return filament_rack_slot_in_effect(this->nozzle_tool_config(), this->project_config, unsigned(filament + 1));
 }
 
 bool PresetBundle::set_filament_rack_slot(size_t filament, int slot)
 {
     auto *opt = this->project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot", true);
-    std::vector<int> values = set_filament_rack_slot_pin(opt->values, filament, this->filament_presets.size(), slot);
+    std::vector<int> values = store_filament_rack_slot(opt->values, filament, this->filament_presets.size(), slot);
     bool changed = values != opt->values;
     opt->values  = std::move(values);
     // The slot decides the size: a size pin (P4/P5 "Rack nozzle size") would only contradict it.

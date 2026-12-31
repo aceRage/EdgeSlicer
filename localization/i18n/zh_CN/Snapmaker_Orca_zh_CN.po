@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -14786,6 +14786,9 @@ msgstr "已取消"
 msgid "Cancel upload"
 msgstr "取消上传"
 
+msgid "Extruder settings"
+msgstr "挤出机设置"
+
 msgid "Jump to"
 msgstr "跳转到"
 
@@ -15520,9 +15523,6 @@ msgstr "点击更换喷嘴。"
 
 msgid "Empty slot"
 msgstr "空槽位"
-
-msgid "Extruder settings"
-msgstr "挤出机设置"
 
 msgid "Sync from printer"
 msgstr "从打印机同步"
@@ -23566,15 +23566,6 @@ msgstr ""
 "耗材丝 %2% 用 %3% mm喷嘴打印 %1% mm首层，这对该喷嘴来说太薄，难以粘牢，且从热"
 "床起任何整数层都无法构成处于其范围内的首层板层。%4% mm喷嘴在热床上或略高处打"
 "印，因此首层保持原高度。请用同一喷嘴尺寸打印模型底部，或更改层高或首层层高。"
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"逐件打印且较大喷嘴使用加厚首层板层时：仅用该喷嘴接触热床的对象，其Brim由该喷"
-"嘴以盘的首层层高打印，太薄而难以固定。请改为逐层打印，或关闭该对象的Brim。"
 
 #, boost-format
 msgid ""
@@ -36892,6 +36883,17 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"对象 %1%：耗材丝 %2% 的墙以 %3% mm 层高打印，对其 %4% mm 喷嘴来说太薄。耗材"
+"丝 %5% 用 %6% mm 喷嘴打印同一零件的其他线条，该喷嘴无法打印更厚的层。请只用一"
+"种喷嘴尺寸打印该零件，或增大层高。"
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -38734,6 +38736,10 @@ msgid ""
 msgstr "QIDI Box的回应自相矛盾，因此未选择槽位，打印不会启动；文件仍可上传。"
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -38866,6 +38872,68 @@ msgid ""
 "printer's current slot assignment."
 msgstr "仅上传文件、重试读取打印机，或按打印机当前的槽位分配仍然打印。"
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "后退"
+
 msgid "Checking printer..."
 msgstr "正在检查打印机..."
 
@@ -38900,6 +38968,9 @@ msgstr "耗材丝 %1% 是为T%2%切片的，但“按切片结果”会在T%3%�
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr "耗材丝 %1% 是为 %2% mm喷嘴切片的，但 %3% 装的是 %4% mm喷嘴。"
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "使用QIDI Box"
@@ -49018,9 +49089,6 @@ msgstr "均匀分布颜色"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "返回“最近”、模型库及首页的其他部分"
 
-msgid "Go back"
-msgstr "后退"
-
 msgid "Forward"
 msgstr "前进"
 
@@ -54490,6 +54558,17 @@ msgstr "已成功连接到 CrealityPrint！"
 msgid "Could not connect to CrealityPrint"
 msgstr "无法连接到 CrealityPrint"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "与 ESP3D 的连接正常。"
 
@@ -55868,6 +55947,11 @@ msgid ""
 msgstr ""
 "CFS报告没有已装载的槽位，因此没有可映射的内容。该盘将完全按切片结果发送。"
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "此设备没有地址"
 
@@ -56366,6 +56450,16 @@ msgid ""
 msgstr ""
 "避免翘曲\n"
 "您知道吗？打印ABS等易翘曲材料时，适当提高热床温度可以降低翘曲的概率。"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "逐件打印且较大喷嘴使用加厚首层板层时：仅用该喷嘴接触热床的对象，其Brim由该"
+#~ "喷嘴以盘的首层层高打印，太薄而难以固定。请改为逐层打印，或关闭该对象的"
+#~ "Brim。"
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 13:47-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -15911,6 +15911,9 @@ msgstr "Скасовано"
 msgid "Cancel upload"
 msgstr "Скасувати завантаження"
 
+msgid "Extruder settings"
+msgstr "Налаштування екструдера"
+
 msgid "Jump to"
 msgstr "Перейти до"
 
@@ -16693,9 +16696,6 @@ msgstr "Натисніть, щоб змінити сопло."
 
 msgid "Empty slot"
 msgstr "Порожній слот"
-
-msgid "Extruder settings"
-msgstr "Налаштування екструдера"
 
 msgid "Sync from printer"
 msgstr "Синхронізувати з принтером"
@@ -25557,17 +25557,6 @@ msgstr ""
 "утворює першої плити в межах його діапазону. Сопло %4% мм друкує на столі "
 "або трохи над ним, тому перший шар залишається на своїй висоті. Друкуйте низ "
 "моделі одним розміром сопла або змініть висоту шару чи першого шару."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Друк по об'єктах із товстішою першою плитою для більшого сопла: кайму "
-"об'єкта, що торкається столу лише цим соплом, воно друкує з висотою першого "
-"шару пластини, занадто тонкою, щоб добре триматися. Друкуйте пошарово або "
-"вимкніть кайму для цього об'єкта."
 
 #, boost-format
 msgid ""
@@ -40696,6 +40685,18 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Об'єкт %1%: стінки філаменту %2% друкуються шарами %3% мм, занадто тонкими "
+"для його сопла %4% мм. Філамент %5% друкує інші лінії тієї самої деталі "
+"соплом %6% мм, яке не може класти товщі шари. Надрукуйте цю деталь соплами "
+"одного розміру або збільште висоту шару."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -42733,6 +42734,10 @@ msgstr ""
 "починається; файл усе одно можна відвантажити."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42884,6 +42889,68 @@ msgstr ""
 "Лише відвантажте файл, спробуйте прочитати принтер ще раз або все одно "
 "друкуйте з поточним призначенням слотів принтера."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Назад"
+
 msgid "Checking printer..."
 msgstr "Перевірка принтера..."
 
@@ -42920,6 +42987,9 @@ msgstr "Філамент %1% нарізано для T%2%, але «Як нар�
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr "Філамент %1% нарізано для сопла %2% мм, але %3% має сопло %4% мм."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Використовувати QIDI Box"
@@ -54175,9 +54245,6 @@ msgstr "Розподілити кольори рівномірно"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Назад до «Нещодавніх», «Бібліотеки» та інших розділів «Домашньої»"
 
-msgid "Go back"
-msgstr "Назад"
-
 msgid "Forward"
 msgstr "Уперед"
 
@@ -60067,6 +60134,17 @@ msgstr "Успішно під'єднано до CrealityPrint!"
 msgid "Could not connect to CrealityPrint"
 msgstr "Не вдалося під'єднатися до CrealityPrint"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "Підключення до ESP3D працює коректно."
 
@@ -61570,6 +61648,11 @@ msgstr ""
 "CFS не повідомляє про заправлені слоти, тому зіставляти нічого. Пластину "
 "надіслано точно так, як її нарізано."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "цей пристрій не має адреси"
 
@@ -62105,6 +62188,17 @@ msgstr ""
 "Чи знаєте ви, що під час друку матеріалами, схильними до деформації, такими "
 "як ABS, відповідне підвищення температури нагрівального столу може зменшити "
 "ймовірність деформації?"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Друк по об'єктах із товстішою першою плитою для більшого сопла: кайму "
+#~ "об'єкта, що торкається столу лише цим соплом, воно друкує з висотою "
+#~ "першого шару пластини, занадто тонкою, щоб добре триматися. Друкуйте "
+#~ "пошарово або вимкніть кайму для цього об'єкта."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "
