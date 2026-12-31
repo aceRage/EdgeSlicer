@@ -224,7 +224,8 @@ std::optional<NozzleShortfall> nozzle_shortfall(const PrinterState &state, int e
         out.rack |= n.on_rack();
     }
     // The sizes as the send step reads them.
-    for (double d : reported_available_nozzle_sizes(state, size_t(extruder) + 1)[size_t(extruder)])
+    const std::vector<std::vector<double>> reported = reported_available_nozzle_sizes(state, size_t(extruder) + 1);
+    for (double d : reported[size_t(extruder)])
         if (std::none_of(out.sizes.begin(), out.sizes.end(), [d](double s) { return same_nozzle_diameter(s, d); }))
             out.sizes.push_back(d);
     return out;
