@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:52-0600\n"
+"POT-Creation-Date: 2026-12-31 00:03-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -13024,6 +13024,9 @@ msgstr "校正中"
 msgid "No step selected"
 msgstr "未選擇任何步驟"
 
+msgid "The printer is printing."
+msgstr "列印設備正在列印。"
+
 msgid "Auto-record Monitoring"
 msgstr "監控錄影"
 
@@ -15568,12 +15571,15 @@ msgstr "擠出機 %d 的噴嘴架：%s mm（槽位依噴嘴架順序）。"
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "此專案中的噴嘴尺寸：%s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "沒有適合此噴嘴尺寸的列印參數"
+
+msgid "Nozzles"
+msgstr "噴嘴"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "此列印板上在此列印的線材：%s"
-
-msgid "No process fits this nozzle size"
-msgstr "沒有適合此噴嘴尺寸的列印參數"
 
 msgid "Click to change the nozzle."
 msgstr "點擊以更換噴嘴。"
@@ -15782,6 +15788,11 @@ msgid ""
 msgstr ""
 "有一些未知型號的線材套用於通用預設上。請更新或者重啟 EdgeSlicer，以檢查系統預"
 "設檔有無更新。"
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr "找不到與下列槽位材料相符的預設。請在切片前為它們選擇正確的線材:"
 
 #, c-format
 msgid ""
@@ -22906,6 +22917,10 @@ msgid " and %1% more"
 msgstr " 另有 %1% 項"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% 的 Brim 在其工具可及範圍邊緣處縮短。"
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% 的 Brim 在各噴嘴可及範圍邊緣處縮短。"
 
@@ -22916,6 +22931,13 @@ msgstr "%1% 的 Brim 在左噴嘴可及範圍邊緣處縮短。"
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% 的 Brim 在右噴嘴可及範圍邊緣處縮短。"
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr "Skirt 在複製與鏡像模式留空區域的邊緣處縮短。"
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Skirt 在其工具可及範圍邊緣處縮短。"
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Skirt 在各噴嘴可及範圍邊緣處縮短。"
@@ -23022,17 +23044,33 @@ msgstr "噴嘴 %1%"
 
 #, boost-format
 msgid ""
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
+msgstr ""
+"線材 %1% 的工具只能到達 %2%，但%3%有一部分在此範圍之外：最多 %4$.1f mm，位於 "
+"X:%5$.1f, Y:%6$.1f, Z:%7$.1f。"
+
+msgid ""
+"Move the objects toward the middle of the plate, set the skirt type to Per "
+"object, or turn the skirt off."
+msgstr "請將物件移向列印板中央、將 Skirt 類型設為「逐件」，或關閉 Skirt。"
+
+msgid "Move the object into that area."
+msgstr "請將物件移到該區域內。"
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr "請將物件移到該區域內，或使用工具可到達的線材列印。"
+
+#, boost-format
+msgid ""
 "Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
 "that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
 "%8$.1f."
 msgstr ""
 "線材 %1% 指派給 %2% 噴嘴，但 %3% 有一部分超出該噴嘴可及範圍（%4%）：最多 "
 "%5$.1f mm，位置 X:%6$.1f、Y:%7$.1f、Z:%8$.1f。"
-
-msgid ""
-"Move the objects toward the middle of the plate, set the skirt type to Per "
-"object, or turn the skirt off."
-msgstr "請將物件移向列印板中央、將 Skirt 類型設為「逐件」，或關閉 Skirt。"
 
 #, boost-format
 msgid ""
@@ -23235,6 +23273,15 @@ msgstr "各擠出機可列印區域沒有共同區域，因此無法列印換料
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"換料塔超出線材 %1% 的工具可及範圍（X:%2$.0f-%3$.0f、Y:%4$.0f-%5$.0f）。請將換"
+"料塔移向列印板中央。"
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -23302,6 +23349,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "用該線材列印的所有內容，或換料塔"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% 超出線材 %2% 的工具可及範圍（%3%）。"
 
 #, boost-format
 msgid ""
@@ -44202,6 +44253,22 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "溫度不得超過線材的熱變形溫度"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"槽位 %1% 中裝有 %2%,最高只能加熱到 %3%。請降低溫度,或先將其從 AMS 中取出。"
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"槽位 %1% 中的線材(%2%)沒有已知的烘乾溫度,因此以 PLA 的上限 %3% 處理。請設定該"
+"槽位的線材,或先將其從 AMS 中取出。"
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "最短時間值不得小於 1。"
 
@@ -50127,9 +50194,6 @@ msgstr "目前無法從這裡開始列印此檔案。"
 msgid "The printer has a paused print."
 msgstr "列印設備有暫停中的列印作業。"
 
-msgid "The printer is printing."
-msgstr "列印設備正在列印。"
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "請先完成或取消該作業，再開始另一個。"
 
@@ -54680,9 +54744,6 @@ msgstr "私人材料統計"
 
 msgid "IP-Address"
 msgstr "IP 位址"
-
-msgid "Nozzles"
-msgstr "噴嘴"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

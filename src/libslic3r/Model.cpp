@@ -987,6 +987,19 @@ unsigned int Model::update_print_volume_state(const BuildVolume &build_volume)
     return num_printable;
 }
 
+std::vector<const ModelInstance*> Model::printable_instances_outside(const std::vector<BuildVolume> &build_volumes) const
+{
+    std::vector<const ModelInstance*> out;
+    for (const ModelObject *object : this->objects)
+        for (const ModelInstance *instance : object->instances)
+            if (object->printable && instance->printable &&
+                std::all_of(build_volumes.begin(), build_volumes.end(), [instance](const BuildVolume &volume) {
+                    return instance->calc_print_volume_state(volume) == ModelInstancePVS_Fully_Outside;
+                }))
+                out.push_back(instance);
+    return out;
+}
+
 bool Model::center_instances_around_point(const Vec2d &point)
 {
     BoundingBoxf3 bb;
