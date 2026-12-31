@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:02-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6561,7 +6561,9 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr "カスタム設定表示のレイアウトを保存できませんでした。EdgeSlicerを終了するまでは保持されます。"
+msgstr ""
+"カスタム設定表示のレイアウトを保存できませんでした。EdgeSlicerを終了するまで"
+"は保持されます。"
 
 msgid "Change Region"
 msgstr "地域を変更"
@@ -11675,6 +11677,12 @@ msgstr "造形タスクを準備"
 msgid "Abnormal print file data. Please slice again"
 msgstr "ファイルに異常があります、もう一度スライスしてください"
 
+msgid "The job is not sent to these printers:"
+msgstr "次のプリンターにはジョブを送信しません："
+
+msgid "Do you want to continue?"
+msgstr "続行しますか？"
+
 msgid "There is no device available to send printing."
 msgstr "造形を送信できるデバイスがありません。"
 
@@ -15539,6 +15547,9 @@ msgstr "取消し済"
 msgid "Cancel upload"
 msgstr "アップロードを取消し"
 
+msgid "Extruder settings"
+msgstr "エクストルーダー設定"
+
 msgid "Jump to"
 msgstr "確認"
 
@@ -15680,10 +15691,13 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr "この設定は非表示にされています。値がシステムプリセットと異なるか、オブジェクトで上書きされているため表示しています。"
+msgstr ""
+"この設定は非表示にされています。値がシステムプリセットと異なるか、オブジェク"
+"トで上書きされているため表示しています。"
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
-msgstr "この設定は非表示にされています。値がまだ保存されていないため表示しています。"
+msgstr ""
+"この設定は非表示にされています。値がまだ保存されていないため表示しています。"
 
 msgid "You hid this setting. It is shown because you opened it."
 msgstr "この設定は非表示にされています。開いたため表示しています。"
@@ -15781,7 +15795,9 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr "自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示にできます。変更した設定は表示されたままになります。"
+msgstr ""
+"自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示"
+"にできます。変更した設定は表示されたままになります。"
 
 msgid "Settings view"
 msgstr "設定の表示"
@@ -16116,9 +16132,6 @@ msgstr "装置は接続済みで、現在作動モードです"
 msgid "Bed type"
 msgstr "プレート"
 
-msgid "Filament Management"
-msgstr "フィラメント管理"
-
 msgid "Flushing volumes"
 msgstr "フラッシュ量"
 
@@ -16157,14 +16170,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "フィラメントと混色の一覧を更新中..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "AMSと素材を同期"
+msgid "Click to edit preset"
+msgstr "プリセットを編集"
 
 msgid "Manage filament presets"
 msgstr "フィラメントプリセットを管理"
-
-msgid "Click to edit preset"
-msgstr "プリセットを編集"
 
 msgid "Spool Manager"
 msgstr "スプール管理"
@@ -16337,9 +16347,6 @@ msgstr "クリックしてノズルを変更します。"
 
 msgid "Empty slot"
 msgstr "空きスロット"
-
-msgid "Extruder settings"
-msgstr "エクストルーダー設定"
 
 msgid "Sync from printer"
 msgstr "プリンターから同期"
@@ -16578,6 +16585,9 @@ msgid ""
 msgstr ""
 "プリンターが接続されていません。%sのAMSを使いますか？その後変更されている可能"
 "性があります。一覧のフィラメントは後で変更できます。"
+
+msgid "Synchronize filament list from AMS"
+msgstr "AMSと素材を同期"
 
 msgid "Sync filaments from CANVAS"
 msgstr "CANVASからフィラメントを同期"
@@ -17942,9 +17952,6 @@ msgstr "未確認のプリントヘッドでの曲面トップ"
 msgid "I understand the risk, continue"
 msgstr "リスクを理解して続行"
 
-msgid "Do you want to continue?"
-msgstr "続行しますか？"
-
 msgid "Confirm slicing"
 msgstr "スライスの確認"
 
@@ -18108,6 +18115,18 @@ msgstr "画像を適用できませんでした。"
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "画像塗りつぶしを適用しました: %1%面、%2%色のフィラメント。"
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"文字の大きさ %s%% は再起動後に反映されます。今すぐ EdgeSlicer を再起動します"
+"か?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "プロジェクトに未保存の変更がある場合は、先に保存するか確認します。"
+
+msgid "Restart now"
+msgstr "今すぐ再起動"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "言語を切り替えるには、再起動が必要です。\n"
@@ -18458,6 +18477,19 @@ msgstr "ダークモードを有効化"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "現在のテーマで明暗を選びます（メインメニュー > テーマ...）。"
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%%(デフォルト)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer の文字を小さくまたは大きくします。文字を含む行とボタンも合わせて変"
+"わり、アイコンの大きさは変わりません。システムの表示スケールに加えて適用さ"
+"れ、再起動後に反映されます。"
+
 msgid "Color set"
 msgstr "カラーセット"
 
@@ -18487,6 +18519,30 @@ msgstr "色覚に配慮（赤色弱）"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "色覚に配慮（青色弱）"
+
+msgid "Settings pages"
+msgstr "設定ページ"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"サイドバーでプロセス、オブジェクト、プレートの設定ページ（品質、強度、速度な"
+"ど）をどのように表示するか。\n"
+"テキストタブ：設定の上に名前付きのタブを表示します。\n"
+"サイドバーの横にアイコン：サイドバーから3Dビューに張り出す小さなアイコンで、"
+"設定をより広く表示できます。アイコンにマウスを合わせると名前が表示されます。"
+"サイドバーがフローティングのときは、名前付きのタブが表示されます。"
+
+msgid "Text tabs"
+msgstr "テキストタブ"
+
+msgid "Icons beside the sidebar"
+msgstr "サイドバーの横にアイコン"
 
 msgid "Privacy"
 msgstr "プライバシー"
@@ -20369,32 +20425,6 @@ msgstr ""
 
 #, c-format
 msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"このタスクは、プリンターのそのエクストルーダーにないノズルサイズでスライスさ"
-"れています: %s。準備のサイドバーでノズルサイズを変更（またはプリンターから同"
-"期）して、もう一度スライスしてください。"
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "プリセットのノズル: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "記憶されたノズル: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"スライスファイルのノズル直径が、記憶されたノズルと一致しません。最近ノズルを"
-"交換した場合は、デバイス > プリンターパーツ で設定を変更してください。"
-
-#, c-format
-msgid ""
 "Printing high temperature material (%s material) with %s may cause nozzle "
 "damage"
 msgstr "高温材料（%s材料）を%sで造形すると、ノズルが損傷する可能性があります"
@@ -22214,7 +22244,9 @@ msgstr "すべて表示"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr "すべてのページが非表示にされているため、すべて表示しています。変更するには、ページのタブを右クリックしてください。"
+msgstr ""
+"すべてのページが非表示にされているため、すべて表示しています。変更するには、"
+"ページのタブを右クリックしてください。"
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -22229,7 +22261,9 @@ msgstr[0] "このページにはEdgeSlicerの設定がほかに%d件あります
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr "設定の表示を切り替えるまで表示します。常に表示するには、設定を右クリックしてください。"
+msgstr ""
+"設定の表示を切り替えるまで表示します。常に表示するには、設定を右クリックして"
+"ください。"
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
@@ -42641,6 +42675,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "プリセットのノズル: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "記憶されたノズル: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -48396,9 +48434,6 @@ msgstr "AMSなし"
 msgid "external spool (%s)"
 msgstr "外部スプールホルダー (%s)"
 
-msgid "no usable nozzle"
-msgstr "使用できるノズルなし"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -48453,10 +48488,26 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "フィラメント%d: スロット%sは装填されていません。"
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありませ"
-"ん。"
+"このタスクは、プリンターのそのエクストルーダーにないノズルサイズでスライスさ"
+"れています: %s。準備のサイドバーでノズルサイズを変更（またはプリンターから同"
+"期）して、もう一度スライスしてください。"
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"スライスファイルのノズル直径が、記憶されたノズルと一致しません。最近ノズルを"
+"交換した場合は、デバイス > プリンターパーツ で設定を変更してください。"
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "プリセットのノズル: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -55445,12 +55496,6 @@ msgstr ""
 "テーマ\"%s\"を適用しました。フォントは再起動後に反映されます。今すぐ"
 "EdgeSlicerを再起動しますか？"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "プロジェクトに未保存の変更がある場合は、先に保存するか確認します。"
-
-msgid "Restart now"
-msgstr "今すぐ再起動"
-
 msgid "Choose a theme"
 msgstr "テーマを選択"
 
@@ -60245,6 +60290,43 @@ msgstr "この設定を再び表示"
 msgid "Hide this setting"
 msgstr "この設定を非表示"
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"%1%のエクストルーダーには使用できるノズルがありません。印刷する前に確認してく"
+"ださい。"
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1%のエクストルーダーとそのラックには、このプロジェクトで使用する%2% mmのノズ"
+"ルがありません。印刷する前に追加してください。"
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"%1%のエクストルーダーのノズルサイズがプリンターから報告されていません。このプ"
+"ロジェクトは%2% mmを使用します。印刷する前にノズルを確認してください。"
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1%のエクストルーダーのノズルは%2% mmですが、このプロジェクトは%3% mmを使用し"
+"ます。印刷する前に交換してください。"
+
+msgid "no usable nozzle"
+msgstr "使用できるノズルなし"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "現在 %1% mm、必要 %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -60606,6 +60688,15 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid "Filament Management"
+#~ msgstr "フィラメント管理"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありま"
+#~ "せん。"
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Bambuビューで非表示の設定"

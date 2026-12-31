@@ -47,6 +47,11 @@ class ImGuiWrapper;
 bool select_model_instances(const std::vector<std::pair<ObjectID, ObjectID>>& obj_inst_ids);
 // What a validation's error or warning points at, as the "Jump to" link of its notification does.
 Ops::ProblemTarget problem_target(const StringObjectException& problem);
+
+// The setting of a validation problem, as its "Jump to" link names it and opens it. The rack settings are on no settings tab: they
+// read "Extruder settings" and open that window. Every other one goes by its key.
+std::string jump_to_setting_name(const std::string& opt_key);
+void        jump_to_setting(const std::string& opt_key);
 enum class InfoItemType;
 
 #define BBL_NOTICE_PLATEINFO_OBJID      1024+1

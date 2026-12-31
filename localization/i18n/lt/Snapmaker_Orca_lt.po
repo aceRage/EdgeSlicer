@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:02-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -6741,7 +6741,9 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr "Nepavyko įrašyti savo nustatymų rodinio išdėstymo. Jis išliks, kol uždarysite „EdgeSlicer“."
+msgstr ""
+"Nepavyko įrašyti savo nustatymų rodinio išdėstymo. Jis išliks, kol "
+"uždarysite „EdgeSlicer“."
 
 msgid "Change Region"
 msgstr "Pakeisti regioną"
@@ -11957,6 +11959,12 @@ msgid "Abnormal print file data. Please slice again"
 msgstr ""
 "Nenormalūs spausdinimo failo duomenys. Atlikite sluoksniavimą dar kartą"
 
+msgid "The job is not sent to these printers:"
+msgstr "Užduotis nesiunčiama į šiuos spausdintuvus:"
+
+msgid "Do you want to continue?"
+msgstr "Ar norite tęsti?"
+
 msgid "There is no device available to send printing."
 msgstr "Nėra įrenginio, kuriam būtų galima siųsti spausdinti."
 
@@ -15929,6 +15937,9 @@ msgstr "ATŠAUKTA"
 msgid "Cancel upload"
 msgstr "Atšaukti įkėlimą"
 
+msgid "Extruder settings"
+msgstr "Ekstruderio nustatymai"
+
 msgid "Jump to"
 msgstr "Peršokti į"
 
@@ -16069,7 +16080,9 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr "Šį nustatymą paslėpėte. Jis rodomas, nes jo reikšmė skiriasi nuo sistemos profilio arba ją pakeičia objektas."
+msgstr ""
+"Šį nustatymą paslėpėte. Jis rodomas, nes jo reikšmė skiriasi nuo sistemos "
+"profilio arba ją pakeičia objektas."
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
 msgstr "Šį nustatymą paslėpėte. Jis rodomas, nes jo reikšmė dar neįrašyta."
@@ -16172,7 +16185,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr "Jūsų pasirinkimas: dešiniuoju pelės klavišu spustelėkite nustatymą, skyriaus antraštę arba puslapį, kad paslėptumėte. Jūsų pakeisti nustatymai lieka matomi."
+msgstr ""
+"Jūsų pasirinkimas: dešiniuoju pelės klavišu spustelėkite nustatymą, skyriaus "
+"antraštę arba puslapį, kad paslėptumėte. Jūsų pakeisti nustatymai lieka "
+"matomi."
 
 msgid "Settings view"
 msgstr "Nustatymų rodinys"
@@ -16513,9 +16529,6 @@ msgstr "Įrenginys prijungtas ir šiuo metu veikia"
 msgid "Bed type"
 msgstr "Pagrindo tipas"
 
-msgid "Filament Management"
-msgstr "Gijų valdymas"
-
 msgid "Flushing volumes"
 msgstr "Valymo tūriai"
 
@@ -16555,14 +16568,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Atnaujinamas gijų ir spalvų maišymo sąrašas..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Sinchronizuoti gijų sąrašą iš AMS"
+msgid "Click to edit preset"
+msgstr "Spustelėkite norėdami redaguoti išankstinį nustatymą"
 
 msgid "Manage filament presets"
 msgstr "Tvarkyti gijų profilius"
-
-msgid "Click to edit preset"
-msgstr "Spustelėkite norėdami redaguoti išankstinį nustatymą"
 
 msgid "Spool Manager"
 msgstr "Ričių tvarkytuvė"
@@ -16734,9 +16744,6 @@ msgstr "Spustelėkite, kad pakeistumėte purkštuką."
 
 msgid "Empty slot"
 msgstr "Tuščias lizdas"
-
-msgid "Extruder settings"
-msgstr "Ekstruderio nustatymai"
 
 msgid "Sync from printer"
 msgstr "Sinchronizuoti iš spausdintuvo"
@@ -16984,6 +16991,9 @@ msgid ""
 msgstr ""
 "Neprijungtas joks spausdintuvas. Ar naudoti spausdintuvo %s AMS? Nuo tada ji "
 "galėjo pasikeisti; vėliau galėsite pakeisti bet kurią sąrašo giją."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Sinchronizuoti gijų sąrašą iš AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Sinchronizuoti gijas iš CANVAS"
@@ -18360,9 +18370,6 @@ msgstr "Išlenkti viršūs su nepatikrinta spausdinimo galvute"
 msgid "I understand the risk, continue"
 msgstr "Suprantu riziką, tęsti"
 
-msgid "Do you want to continue?"
-msgstr "Ar norite tęsti?"
-
 msgid "Confirm slicing"
 msgstr "Patvirtinkite sluoksniavimą"
 
@@ -18525,6 +18532,20 @@ msgstr "Nepavyko pritaikyti vaizdo."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Užpildymas vaizdu pritaikytas: briaunainių paviršių – %1%, gijų – %2%."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"%s%% teksto dydis bus matomas paleidus iš naujo: paleisti EdgeSlicer iš "
+"naujo dabar?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Jei projekte yra neišsaugotų pakeitimų, pirmiausia būsite paprašyti jį "
+"išsaugoti."
+
+msgid "Restart now"
+msgstr "Paleisti iš naujo dabar"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Kalbos keitimas reikalauja programos paleidimo iš naujo.\n"
@@ -18884,6 +18905,19 @@ msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "Šviesų ar tamsų režimą lemia dabartinė tema (pagrindinis meniu > Temos...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (numatytasis)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Sumažina arba padidina EdgeSlicer tekstą. Eilutės ir mygtukai su tekstu "
+"prisitaiko, piktogramų dydis nesikeičia. Taikoma kartu su sistemos ekrano "
+"masteliu ir matoma paleidus iš naujo."
+
 msgid "Color set"
 msgstr "Spalvų rinkinys"
 
@@ -18914,6 +18948,31 @@ msgstr "Daltonikams (silpnas raudonos matymas)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Daltonikams (silpnas mėlynos matymas)"
+
+msgid "Settings pages"
+msgstr "Nustatymų puslapiai"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Kaip šoninė juosta rodo proceso, objektų ir plokštės nustatymų puslapius "
+"(Kokybė, Stiprumas, Greitis...).\n"
+"Tekstinės kortelės: kortelės su pavadinimais virš nustatymų.\n"
+"Piktogramos šalia šoninės juostos: mažos piktogramos, išsikišančios iš "
+"šoninės juostos į 3D vaizdą, todėl nustatymams lieka daugiau vietos. "
+"Užveskite žymeklį ant piktogramos, kad pamatytumėte jos pavadinimą. Kai "
+"šoninė juosta plūduriuoja, rodomos kortelės su pavadinimais."
+
+msgid "Text tabs"
+msgstr "Tekstinės kortelės"
+
+msgid "Icons beside the sidebar"
+msgstr "Piktogramos šalia šoninės juostos"
 
 msgid "Privacy"
 msgstr "Privatumas"
@@ -20874,34 +20933,6 @@ msgstr ""
 
 #, c-format
 msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Ši užduotis susluoksniuota purkštukų dydžiams, kurių spausdintuvas tame "
-"ekstruderyje neturi: %s. Pakeiskite purkštukų dydžius šoninėje juostoje "
-"rodinyje „Paruošimas“ (arba sinchronizuokite juos iš spausdintuvo) ir "
-"susluoksniuokite iš naujo."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "purkštukas profilyje: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "įsimintas purkštukas: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Purkštuko skersmuo susluoksniuotame faile neatitinka išsaugoto purkštuko "
-"skersmens. Jei pastaruoju metu pakeitėte purkštuką, eikite į Įrenginys > "
-"Spausdintuvo dalys ir pakeiskite nustatymus."
-
-#, c-format
-msgid ""
 "Printing high temperature material (%s material) with %s may cause nozzle "
 "damage"
 msgstr ""
@@ -22802,7 +22833,9 @@ msgstr "Rodyti visus"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr "Paslėpėte visus puslapius, todėl rodomi visi. Norėdami pakeisti, dešiniuoju pelės klavišu spustelėkite puslapio kortelę."
+msgstr ""
+"Paslėpėte visus puslapius, todėl rodomi visi. Norėdami pakeisti, dešiniuoju "
+"pelės klavišu spustelėkite puslapio kortelę."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -22821,7 +22854,9 @@ msgstr[2] "Šiame puslapyje dar %d EdgeSlicer nustatymų"
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr "Rodyti, kol pakeisite nustatymų rodinį. Dešiniuoju pelės klavišu spustelėkite nustatymą, kad jis vėl būtų rodomas visam laikui."
+msgstr ""
+"Rodyti, kol pakeisite nustatymų rodinį. Dešiniuoju pelės klavišu "
+"spustelėkite nustatymą, kad jis vėl būtų rodomas visam laikui."
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "Perjungti nustatymų rodinį į „Išplėstinis“: visi nustatymai."
@@ -44103,6 +44138,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "purkštukas parametre: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "įsimintas purkštukas: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50053,9 +50092,6 @@ msgstr "nėra AMS"
 msgid "external spool (%s)"
 msgstr "išorinė ritė (%s)"
 
-msgid "no usable nozzle"
-msgstr "nėra tinkamo purkštuko"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50112,8 +50148,28 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Gija %d: lizdas %s nebėra įkeltas."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Ši užduotis susluoksniuota purkštukų dydžiams, kurių spausdintuvas tame "
+"ekstruderyje neturi: %s. Pakeiskite purkštukų dydžius šoninėje juostoje "
+"rodinyje „Paruošimas“ (arba sinchronizuokite juos iš spausdintuvo) ir "
+"susluoksniuokite iš naujo."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Purkštuko skersmuo susluoksniuotame faile neatitinka išsaugoto purkštuko "
+"skersmens. Jei pastaruoju metu pakeitėte purkštuką, eikite į Įrenginys > "
+"Spausdintuvo dalys ir pakeiskite nustatymus."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "purkštukas profilyje: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -57201,14 +57257,6 @@ msgstr ""
 "Tema „%s“ pritaikyta. Jos šriftai pasirodys paleidus iš naujo: ar paleisti "
 "EdgeSlicer iš naujo dabar?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Jei projekte yra neišsaugotų pakeitimų, pirmiausia būsite paprašyti jį "
-"išsaugoti."
-
-msgid "Restart now"
-msgstr "Paleisti iš naujo dabar"
-
 msgid "Choose a theme"
 msgstr "Pasirinkite temą"
 
@@ -62054,6 +62102,43 @@ msgstr "Vėl rodyti šį nustatymą"
 msgid "Hide this setting"
 msgstr "Slėpti šį nustatymą"
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Ekstruderyje (%1%) nėra tinkamo purkštuko. Patikrinkite jį prieš "
+"spausdindami."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Ekstruderyje (%1%) ir jo stove nėra tinkamo %2% mm purkštuko, kurį naudoja "
+"šis projektas. Pridėkite jį prieš spausdindami."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Spausdintuvas nepraneša ekstruderio (%1%) purkštuko dydžio. Šis projektas "
+"naudoja %2% mm: patikrinkite purkštuką prieš spausdindami."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Ekstruderyje (%1%) yra %2% mm purkštukas, o šis projektas naudoja %3% mm. "
+"Pakeiskite jį prieš spausdindami."
+
+msgid "no usable nozzle"
+msgstr "nėra tinkamo purkštuko"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "yra %1% mm, reikia %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62439,6 +62524,13 @@ msgstr ""
 "Ar žinojote, kad spausdinant medžiagas, kurios linkusios deformuotis, "
 "pavyzdžiui, ABS, tinkamai padidinus kaitinimo pagrindo temperatūrą galima "
 "sumažinti deformavimosi tikimybę."
+
+#~ msgid "Filament Management"
+#~ msgstr "Gijų valdymas"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Bambu rodinio paslėpti nustatymai"

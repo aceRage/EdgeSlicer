@@ -1,5 +1,6 @@
 #include "AMSItem.hpp"
 #include "Label.hpp"
+#include "TextSize.hpp"
 #include "../AmsDualLayout.hpp"
 #include "../BitmapCache.hpp"
 #include "../I18N.hpp"
@@ -278,7 +279,8 @@ void AMSrefresh::paintEvent(wxPaintEvent &evt)
 
     dc.SetPen(wxPen(colour));
     dc.SetBrush(wxBrush(colour));
-    dc.SetFont(Label::Body_11);
+    // Inside the ring of the icon, which keeps its size.
+    dc.SetFont(Slic3r::GUI::TextSize::percent() > 100 ? Label::fixedFont(11) : Label::Body_11);
     //dc.SetTextForeground(StateColor::darkModeColorFor(AMS_CONTROL_BLACK_COLOUR));
     dc.SetTextForeground(colour);
     auto tsize = dc.GetTextExtent(m_refresh_id);

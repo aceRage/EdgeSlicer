@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:02-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -6685,7 +6685,9 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr "Özel ayar görünümünün düzeni kaydedilemedi. EdgeSlicer'ı kapatana kadar korunur."
+msgstr ""
+"Özel ayar görünümünün düzeni kaydedilemedi. EdgeSlicer'ı kapatana kadar "
+"korunur."
 
 msgid "Change Region"
 msgstr "Bölgeyi Değiştir"
@@ -11861,6 +11863,12 @@ msgstr "Yazdırma için hazırlanıyor"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Anormal yazdırma dosyası verileri. Lütfen tekrar dilimleyin"
 
+msgid "The job is not sent to these printers:"
+msgstr "İş bu yazıcılara gönderilmez:"
+
+msgid "Do you want to continue?"
+msgstr "Devam etmek istiyor musun?"
+
 msgid "There is no device available to send printing."
 msgstr "Baskı göndermek için kullanılabilir bir cihaz yok."
 
@@ -15801,6 +15809,9 @@ msgstr "İPTAL EDİLDİ"
 msgid "Cancel upload"
 msgstr "Yüklemeyi iptal et"
 
+msgid "Extruder settings"
+msgstr "Ekstruder ayarları"
+
 msgid "Jump to"
 msgstr "Git"
 
@@ -15944,7 +15955,9 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr "Bu ayarı gizlediniz. Değeri sistem ön ayarından farklı olduğu veya nesne tarafından değiştirildiği için gösteriliyor."
+msgstr ""
+"Bu ayarı gizlediniz. Değeri sistem ön ayarından farklı olduğu veya nesne "
+"tarafından değiştirildiği için gösteriliyor."
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
 msgstr "Bu ayarı gizlediniz. Değeri henüz kaydedilmediği için gösteriliyor."
@@ -16049,7 +16062,9 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr "Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya sağ tıklayın. Değiştirdiğiniz ayarlar görünür kalır."
+msgstr ""
+"Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya sağ "
+"tıklayın. Değiştirdiğiniz ayarlar görünür kalır."
 
 msgid "Settings view"
 msgstr "Ayar görünümü"
@@ -16390,9 +16405,6 @@ msgstr "Makine bağlandı ve şu anda çalışma modunda"
 msgid "Bed type"
 msgstr "Yatak türü"
 
-msgid "Filament Management"
-msgstr "Filament Yönetimi"
-
 msgid "Flushing volumes"
 msgstr "Yıkama hacimleri"
 
@@ -16432,14 +16444,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Filamentler ve Renk Karışımı listesi güncelleniyor..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Filament listesini AMS'den senkronize edin"
+msgid "Click to edit preset"
+msgstr "Ön ayarı düzenlemek için tıklayın"
 
 msgid "Manage filament presets"
 msgstr "Filament ön ayarlarını yönet"
-
-msgid "Click to edit preset"
-msgstr "Ön ayarı düzenlemek için tıklayın"
 
 msgid "Spool Manager"
 msgstr "Makara Yöneticisi"
@@ -16612,9 +16621,6 @@ msgstr "Nozulu değiştirmek için tıklayın."
 
 msgid "Empty slot"
 msgstr "Boş yuva"
-
-msgid "Extruder settings"
-msgstr "Ekstruder ayarları"
 
 msgid "Sync from printer"
 msgstr "Yazıcıdan senkronize et"
@@ -16864,6 +16870,9 @@ msgid ""
 msgstr ""
 "Bağlı yazıcı yok. %s AMS'si kullanılsın mı? O zamandan beri değişmiş "
 "olabilir; listedeki herhangi bir filamenti sonradan değiştirebilirsiniz."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Filament listesini AMS'den senkronize edin"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamentleri CANVAS'tan senkronize et"
@@ -18226,9 +18235,6 @@ msgstr "Doğrulanmamış bir baskı kafasında kavisli üst katmanlar"
 msgid "I understand the risk, continue"
 msgstr "Riski anlıyorum, devam et"
 
-msgid "Do you want to continue?"
-msgstr "Devam etmek istiyor musun?"
-
 msgid "Confirm slicing"
 msgstr "Dilimlemeyi onayla"
 
@@ -18391,6 +18397,18 @@ msgstr "Görüntü uygulanamadı."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Görüntüyle doldurma uygulandı: %1% yüzey parçası, %2% filament."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"%%%s metin boyutu yeniden başlatmadan sonra görünür: EdgeSlicer şimdi "
+"yeniden başlatılsın mı?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "Projede kaydedilmemiş değişiklikler varsa önce kaydetmeniz istenecek."
+
+msgid "Restart now"
+msgstr "Şimdi yeniden başlat"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Dili değiştirmek uygulamanın yeniden başlatılmasını gerektirir.\n"
@@ -18746,6 +18764,19 @@ msgstr "Koyu modu etkinleştir"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Açık mı koyu mu olacağını geçerli tema seçer (ana menü > Temalar...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%%%d (varsayılan)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer metnini küçültür veya büyütür. Metin içeren satırlar ve düğmeler "
+"uyum sağlar, simgeler boyutunu korur. Sistemin ekran ölçeklemesine eklenir "
+"ve yeniden başlatmadan sonra görünür."
+
 msgid "Color set"
 msgstr "Renk seti"
 
@@ -18776,6 +18807,30 @@ msgstr "Renk körü dostu (Kırmızı zayıflığı)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Renk körü dostu (Mavi zayıflığı)"
+
+msgid "Settings pages"
+msgstr "Ayar sayfaları"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Kenar çubuğunun işlem, nesne ve plaka ayarlarının sayfalarını nasıl "
+"gösterdiği (Kalite, Güç, Hız...).\n"
+"Metin sekmeleri: ayarların üstünde adları olan sekmeler.\n"
+"Kenar çubuğunun yanında simgeler: kenar çubuğundan 3B görünüme çıkan küçük "
+"simgeler; ayarlara daha fazla yer kalır. Adını görmek için bir simgenin "
+"üzerine gelin. Kenar çubuğu yüzerken adları olan sekmeler gösterilir."
+
+msgid "Text tabs"
+msgstr "Metin sekmeleri"
+
+msgid "Icons beside the sidebar"
+msgstr "Kenar çubuğunun yanında simgeler"
 
 msgid "Privacy"
 msgstr "Gizlilik"
@@ -20714,33 +20769,6 @@ msgstr ""
 
 #, c-format
 msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
-"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
-"yazıcıdan senkronize edin) ve yeniden dilimleyin."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "ön ayardaki nozul: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "hafızaya alınan nozul: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
-"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
-"lütfen Cihaz > Yazıcı Parçaları’na gidin."
-
-#, c-format
-msgid ""
 "Printing high temperature material (%s material) with %s may cause nozzle "
 "damage"
 msgstr ""
@@ -22610,7 +22638,9 @@ msgstr "Tümünü göster"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr "Buradaki tüm sayfaları gizlediniz, bu yüzden hepsi gösteriliyor. Değiştirmek için bir sayfanın sekmesine sağ tıklayın."
+msgstr ""
+"Buradaki tüm sayfaları gizlediniz, bu yüzden hepsi gösteriliyor. Değiştirmek "
+"için bir sayfanın sekmesine sağ tıklayın."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -22627,7 +22657,9 @@ msgstr[1] "Bu sayfada %d EdgeSlicer ayarı daha"
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr "Ayar görünümünü değiştirene kadar göster. Kalıcı olarak yeniden göstermek için birine sağ tıklayın."
+msgstr ""
+"Ayar görünümünü değiştirene kadar göster. Kalıcı olarak yeniden göstermek "
+"için birine sağ tıklayın."
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "Ayar görünümünü Gelişmiş'e geçir: tüm ayarlar."
@@ -43736,6 +43768,10 @@ msgstr "Yoğun trafik"
 msgid "nozzle in preset: %s %s"
 msgstr "önceden ayarlanmış nozul: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "hafızaya alınan nozul: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49575,9 +49611,6 @@ msgstr "AMS yok"
 msgid "external spool (%s)"
 msgstr "harici makara (%s)"
 
-msgid "no usable nozzle"
-msgstr "kullanılabilir nozul yok"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49633,8 +49666,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: %s yuvası artık yüklü değil."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
+"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
+"yazıcıdan senkronize edin) ve yeniden dilimleyin."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
+"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
+"lütfen Cihaz > Yazıcı Parçaları’na gidin."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "ön ayardaki nozul: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -56700,12 +56752,6 @@ msgstr ""
 "\"%s\" teması uygulandı. Yazı tipleri yeniden başlattıktan sonra görünür: "
 "EdgeSlicer şimdi yeniden başlatılsın mı?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "Projede kaydedilmemiş değişiklikler varsa önce kaydetmeniz istenecek."
-
-msgid "Restart now"
-msgstr "Şimdi yeniden başlat"
-
 msgid "Choose a theme"
 msgstr "Bir tema seçin"
 
@@ -61509,6 +61555,42 @@ msgstr "Bu ayarı yeniden göster"
 msgid "Hide this setting"
 msgstr "Bu ayarı gizle"
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"%1% ekstruderde kullanılabilir bir nozul yok. Yazdırmadan önce kontrol edin."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1% ekstruderde ve rafında bu projenin kullandığı %2% mm nozul yok. "
+"Yazdırmadan önce bir tane ekleyin."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Yazıcı %1% ekstruderin nozul boyutunu bildirmiyor. Bu proje %2% mm "
+"kullanıyor: yazdırmadan önce nozulu kontrol edin."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1% ekstruderde %2% mm nozul var, bu proje %3% mm kullanıyor. Yazdırmadan "
+"önce değiştirin."
+
+msgid "no usable nozzle"
+msgstr "kullanılabilir nozul yok"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "%1% mm var, %2% mm gerekli"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61892,6 +61974,13 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid "Filament Management"
+#~ msgstr "Filament Yönetimi"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Bambu görünümü tarafından gizlenen ayarlar"

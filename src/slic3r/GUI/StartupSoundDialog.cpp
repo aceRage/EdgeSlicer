@@ -125,7 +125,7 @@ StartupSoundDialog::StartupSoundDialog(wxWindow *parent, Target target)
 
     m_preview = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(520), FromDIP(220)),
                                wxTE_MULTILINE | wxTE_READONLY | wxHSCROLL);
-    m_preview->SetFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE)));
+    m_preview->SetFont(Label::ScaledFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE))));
     v_sizer->Add(m_preview, 1, wxEXPAND | wxLEFT | wxRIGHT, gap);
 
     auto *dlg_btns = new DialogButtons(this, {"OK", "Cancel"});

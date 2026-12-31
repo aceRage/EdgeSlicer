@@ -4,7 +4,6 @@
 #include "Layer.hpp"
 #include "ClipperUtils.hpp"
 #include "ParameterUtils.hpp"
-#include "../BambuFlowSupport.hpp"
 #include "../BrimFilament.hpp"
 #include "../BrimSkirtReach.hpp"
 // Ultra (dual-nozzle): filament->nozzle grouping compute.
@@ -2437,8 +2436,7 @@ void ToolOrdering::group_print_by_object_hotends(Print *print, const std::vector
     auto &full_config = const_cast<DynamicPrintConfig &>(print->full_print_config());
     if (auto *opt = full_config.option<ConfigOptionInts>("filament_map", true))
         opt->values = em;
-    if (BambuFlowSupport::apply_filament_volume_types_from_map(const_cast<PrintConfig &>(print->config())))
-        full_config.option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values = print->config().filament_volume_type.values;
+    print->follow_nozzle_flow_types(*stored);
     std::string map_str;
     for (int n : stored->get_nozzle_map())
         map_str += std::to_string(n) + " ";
@@ -3045,15 +3043,11 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
                         auto* opt = const_cast<DynamicPrintConfig*>(m_print_full_config)->option<ConfigOptionInts>("filament_map", true);
                         if (opt) opt->values = em;
                     }
-                    // Owner decision D2: on a dual-nozzle printer with High Flow support each filament slices
-                    // the column of the nozzle its extruder carries. The grouping above is what decides the
-                    // extruder (an auto-grouped filament may land on the High Flow nozzle), so the per-filament
-                    // flow type follows the final map here, before the wipe tower and G-code read it.
-                    if (BambuFlowSupport::apply_filament_volume_types_from_map(const_cast<PrintConfig&>(m_print->config()))) {
-                        if (m_print_full_config)
-                            const_cast<DynamicPrintConfig*>(m_print_full_config)->option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values =
-                                m_print->config().filament_volume_type.values;
-                    }
+                    // Owner decision D2: on a printer with High Flow support each filament slices the column of the
+                    // nozzle it prints on. The grouping above is what decides the nozzle (an auto-grouped filament may
+                    // land on the High Flow one, and a rack can hold both kinds), so the per-filament flow type follows
+                    // it here, before the wipe tower and G-code read it.
+                    m_print->follow_nozzle_flow_types(grouping);
                     // Flow variants PR 1: on the X2D (left Direct Drive, right Bowden) each filament retracts with the
                     // values of the extruder the grouping put it on. A no-op on every other printer.
                     m_print->realign_printer_variants_to_filament_map(em);

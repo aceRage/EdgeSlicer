@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:02-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -6808,7 +6808,9 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr "No se pudo guardar la disposición de la vista personalizada de ajustes. Se conserva hasta que cierre EdgeSlicer."
+msgstr ""
+"No se pudo guardar la disposición de la vista personalizada de ajustes. Se "
+"conserva hasta que cierre EdgeSlicer."
 
 msgid "Change Region"
 msgstr "Cambiar región"
@@ -12083,6 +12085,12 @@ msgstr "Preparando el trabajo de impresión"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Datos anormales del archivo de impresión. Por favor, lamine de nuevo"
 
+msgid "The job is not sent to these printers:"
+msgstr "El trabajo no se envía a estas impresoras:"
+
+msgid "Do you want to continue?"
+msgstr "¿Quieres continuar?"
+
 msgid "There is no device available to send printing."
 msgstr "No hay ningún dispositivo disponible para enviar impresiones."
 
@@ -16101,6 +16109,9 @@ msgstr "CANCELADO"
 msgid "Cancel upload"
 msgstr "Cancelar carga"
 
+msgid "Extruder settings"
+msgstr "Ajustes del extrusor"
+
 msgid "Jump to"
 msgstr "Ir a"
 
@@ -16246,10 +16257,13 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr "Ha ocultado este ajuste. Se muestra porque su valor es distinto del perfil del sistema o porque el objeto lo reemplaza."
+msgstr ""
+"Ha ocultado este ajuste. Se muestra porque su valor es distinto del perfil "
+"del sistema o porque el objeto lo reemplaza."
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
-msgstr "Ha ocultado este ajuste. Se muestra porque su valor aún no está guardado."
+msgstr ""
+"Ha ocultado este ajuste. Se muestra porque su valor aún no está guardado."
 
 msgid "You hid this setting. It is shown because you opened it."
 msgstr "Ha ocultado este ajuste. Se muestra porque lo ha abierto."
@@ -16351,7 +16365,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr "Su propia selección: haga clic con el botón derecho en un ajuste, un título de sección o una página para ocultarlos. Los ajustes que haya cambiado siguen visibles."
+msgstr ""
+"Su propia selección: haga clic con el botón derecho en un ajuste, un título "
+"de sección o una página para ocultarlos. Los ajustes que haya cambiado "
+"siguen visibles."
 
 msgid "Settings view"
 msgstr "Vista de ajustes"
@@ -16696,9 +16713,6 @@ msgstr "La máquina está conectada y actualmente en modo de trabajo"
 msgid "Bed type"
 msgstr "Tipo de cama"
 
-msgid "Filament Management"
-msgstr "Gestión de filamentos"
-
 msgid "Flushing volumes"
 msgstr "Volúmenes de limpieza"
 
@@ -16740,14 +16754,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Actualizando la lista de Filamentos y Mezcla de colores..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Sincronizar la lista de filamentos desde el AMS"
+msgid "Click to edit preset"
+msgstr "Haga clic para editar el perfil"
 
 msgid "Manage filament presets"
 msgstr "Gestionar perfiles de filamento"
-
-msgid "Click to edit preset"
-msgstr "Haga clic para editar el perfil"
 
 msgid "Spool Manager"
 msgstr "Gestor de carretes"
@@ -16924,9 +16935,6 @@ msgstr "Haga clic para cambiar la boquilla."
 
 msgid "Empty slot"
 msgstr "Ranura vacía"
-
-msgid "Extruder settings"
-msgstr "Ajustes del extrusor"
 
 msgid "Sync from printer"
 msgstr "Sincronizar desde la impresora"
@@ -17176,6 +17184,9 @@ msgstr ""
 "No hay ninguna impresora conectada. ¿Desea usar el AMS de %s? Puede que haya "
 "cambiado desde entonces; después puede cambiar cualquier filamento de la "
 "lista."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Sincronizar la lista de filamentos desde el AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Sincronizar filamentos desde CANVAS"
@@ -18577,9 +18588,6 @@ msgstr "Capas superiores curvas en un cabezal de impresión no verificado"
 msgid "I understand the risk, continue"
 msgstr "Entiendo el riesgo, continuar"
 
-msgid "Do you want to continue?"
-msgstr "¿Quieres continuar?"
-
 msgid "Confirm slicing"
 msgstr "Confirmar laminado"
 
@@ -18749,6 +18757,19 @@ msgstr "No se ha podido aplicar la imagen."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Relleno con imagen aplicado: %1% facetas, %2% filamentos."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"El tamaño del texto del %s%% se muestra tras reiniciar: ¿reiniciar "
+"EdgeSlicer ahora?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Si el proyecto tiene cambios sin guardar, se le pedirá que lo guarde antes."
+
+msgid "Restart now"
+msgstr "Reiniciar ahora"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "El cambio de idioma requiere el reinicio de la aplicación.\n"
@@ -19111,6 +19132,19 @@ msgstr "Activar el modo oscuro"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "El tema actual elige claro u oscuro (menú principal > Temas...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (predeterminado)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Hace más pequeño o más grande el texto de EdgeSlicer. Las filas y los "
+"botones con texto se adaptan, los iconos conservan su tamaño. Se suma a la "
+"escala de pantalla del sistema y se muestra tras reiniciar."
+
 msgid "Color set"
 msgstr "Juego de colores"
 
@@ -19143,6 +19177,31 @@ msgstr "Apto para daltónicos (rojo)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Apto para daltónicos (azul)"
+
+msgid "Settings pages"
+msgstr "Páginas de ajustes"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Cómo muestra la barra lateral las páginas de los ajustes del proceso, los "
+"objetos y la bandeja (Calidad, Fuerza, Velocidad...).\n"
+"Pestañas de texto: pestañas con nombres encima de los ajustes.\n"
+"Iconos junto a la barra lateral: iconos pequeños que sobresalen de la barra "
+"lateral hacia la vista 3D, lo que deja más espacio para los ajustes. Apunte "
+"a un icono para ver su nombre. Mientras la barra lateral flota, se muestran "
+"las pestañas con nombres."
+
+msgid "Text tabs"
+msgstr "Pestañas de texto"
+
+msgid "Icons beside the sidebar"
+msgstr "Iconos junto a la barra lateral"
 
 msgid "Privacy"
 msgstr "Privacidad"
@@ -21120,33 +21179,6 @@ msgstr ""
 
 #, c-format
 msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Este trabajo se laminó para tamaños de boquilla que la impresora no tiene en "
-"ese extrusor: %s. Cambie los tamaños de boquilla en la barra lateral de "
-"Preparar (o sincronícelos desde la impresora) y vuelva a laminar."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "boquilla en el perfil: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "boquilla memorizada: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"El diámetro de la boquilla en el archivo laminado no coincide con la "
-"boquilla guardada. Si ha cambiado la boquilla últimamente, vaya a "
-"Dispositivo > Piezas de la impresora para cambiar la configuración."
-
-#, c-format
-msgid ""
 "Printing high temperature material (%s material) with %s may cause nozzle "
 "damage"
 msgstr ""
@@ -23062,7 +23094,9 @@ msgstr "Mostrar todo"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr "Ha ocultado todas las páginas, por eso se muestran todas. Haga clic con el botón derecho en la pestaña de una página para cambiarlo."
+msgstr ""
+"Ha ocultado todas las páginas, por eso se muestran todas. Haga clic con el "
+"botón derecho en la pestaña de una página para cambiarlo."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -23079,7 +23113,9 @@ msgstr[1] "%d ajustes más de EdgeSlicer en esta página"
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr "Mostrarlos hasta que cambie la vista de ajustes. Haga clic con el botón derecho en uno para volver a mostrarlo de forma permanente."
+msgstr ""
+"Mostrarlos hasta que cambie la vista de ajustes. Haga clic con el botón "
+"derecho en uno para volver a mostrarlo de forma permanente."
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "Cambiar la vista de ajustes a Avanzado: todos los ajustes."
@@ -44843,6 +44879,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "Boquilla en perfil: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "boquilla memorizada: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50868,9 +50908,6 @@ msgstr "sin AMS"
 msgid "external spool (%s)"
 msgstr "carrete externo (%s)"
 
-msgid "no usable nozzle"
-msgstr "sin boquilla utilizable"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50927,10 +50964,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filamento %d: la ranura %s ya no está cargada."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"El extrusor %s no tiene ninguna boquilla utilizable del diámetro de este "
-"proyecto."
+"Este trabajo se laminó para tamaños de boquilla que la impresora no tiene en "
+"ese extrusor: %s. Cambie los tamaños de boquilla en la barra lateral de "
+"Preparar (o sincronícelos desde la impresora) y vuelva a laminar."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"El diámetro de la boquilla en el archivo laminado no coincide con la "
+"boquilla guardada. Si ha cambiado la boquilla últimamente, vaya a "
+"Dispositivo > Piezas de la impresora para cambiar la configuración."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "boquilla en el perfil: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -58129,13 +58183,6 @@ msgstr ""
 "Se ha aplicado el tema \"%s\". Sus fuentes aparecen tras reiniciar: "
 "¿reiniciar EdgeSlicer ahora?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Si el proyecto tiene cambios sin guardar, se le pedirá que lo guarde antes."
-
-msgid "Restart now"
-msgstr "Reiniciar ahora"
-
 msgid "Choose a theme"
 msgstr "Elegir un tema"
 
@@ -63071,6 +63118,43 @@ msgstr "Volver a mostrar este ajuste"
 msgid "Hide this setting"
 msgstr "Ocultar este ajuste"
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"El extrusor (%1%) no tiene ninguna boquilla utilizable. Compruébela antes de "
+"imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"El extrusor (%1%) y su soporte no tienen ninguna boquilla utilizable de %2% "
+"mm, que es la que usa este proyecto. Añada una antes de imprimir."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"La impresora no indica el tamaño de la boquilla del extrusor (%1%). Este "
+"proyecto usa %2% mm: compruebe la boquilla antes de imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"El extrusor (%1%) tiene una boquilla de %2% mm y este proyecto usa %3% mm. "
+"Cámbiela antes de imprimir."
+
+msgid "no usable nozzle"
+msgstr "sin boquilla utilizable"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "tiene %1% mm, necesita %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63455,6 +63539,15 @@ msgstr ""
 "¿Sabía que, al imprimir materiales propensos a la deformación como el ABS, "
 "aumentar adecuadamente la temperatura de la cama caliente puede reducir la "
 "probabilidad de deformación?"
+
+#~ msgid "Filament Management"
+#~ msgstr "Gestión de filamentos"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "El extrusor %s no tiene ninguna boquilla utilizable del diámetro de este "
+#~ "proyecto."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Ajustes ocultos por la vista Bambu"

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:02-0600\n"
+"POT-Creation-Date: 2026-12-31 15:41-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6797,7 +6797,9 @@ msgstr "*"
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
-msgstr "De indeling van de aangepaste instellingenweergave kon niet worden opgeslagen. Ze blijft behouden tot u EdgeSlicer sluit."
+msgstr ""
+"De indeling van de aangepaste instellingenweergave kon niet worden "
+"opgeslagen. Ze blijft behouden tot u EdgeSlicer sluit."
 
 msgid "Change Region"
 msgstr "Regio wijzigen"
@@ -12062,6 +12064,12 @@ msgstr "Print opdracht voorbereiden"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Abnormale printbestand. Slice opnieuw"
 
+msgid "The job is not sent to these printers:"
+msgstr "De taak wordt niet naar deze printers verzonden:"
+
+msgid "Do you want to continue?"
+msgstr "Wilt u doorgaan?"
+
 msgid "There is no device available to send printing."
 msgstr "Er is geen apparaat beschikbaar om de print naartoe te sturen."
 
@@ -16066,6 +16074,9 @@ msgstr "GEANNULEERD"
 msgid "Cancel upload"
 msgstr "Upload annuleren"
 
+msgid "Extruder settings"
+msgstr "Extruderinstellingen"
+
 msgid "Jump to"
 msgstr "Ga naar"
 
@@ -16213,13 +16224,18 @@ msgstr ""
 msgid ""
 "You hid this setting. It is shown because its value differs from the system "
 "preset, or the object overrides it."
-msgstr "U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde afwijkt van het systeemprofiel of omdat het object ze overschrijft."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde afwijkt "
+"van het systeemprofiel of omdat het object ze overschrijft."
 
 msgid "You hid this setting. It is shown because its value is not saved yet."
-msgstr "U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde nog niet is opgeslagen."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde nog niet "
+"is opgeslagen."
 
 msgid "You hid this setting. It is shown because you opened it."
-msgstr "U hebt deze instelling verborgen. Ze wordt getoond omdat u ze hebt geopend."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat u ze hebt geopend."
 
 msgctxt "Settings view"
 msgid "Hidden"
@@ -16319,7 +16335,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it. Settings you have changed stay visible."
-msgstr "Uw eigen keuze: klik met de rechtermuisknop op een instelling, een sectietitel of een pagina om die te verbergen. Instellingen die u hebt gewijzigd, blijven zichtbaar."
+msgstr ""
+"Uw eigen keuze: klik met de rechtermuisknop op een instelling, een "
+"sectietitel of een pagina om die te verbergen. Instellingen die u hebt "
+"gewijzigd, blijven zichtbaar."
 
 msgid "Settings view"
 msgstr "Instellingenweergave"
@@ -16664,9 +16683,6 @@ msgstr "De machine is verbonden en staat momenteel in de werkmodus"
 msgid "Bed type"
 msgstr "Printbed type"
 
-msgid "Filament Management"
-msgstr "Filamentbeheer"
-
 msgid "Flushing volumes"
 msgstr "Spoelvolumes"
 
@@ -16708,14 +16724,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "De lijst met filamenten en kleurmengsels bijwerken..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Synchroniseer filamentlijst vanuit AMS"
+msgid "Click to edit preset"
+msgstr "Klik om de instelling te veranderen"
 
 msgid "Manage filament presets"
 msgstr "Filamentvoorinstellingen beheren"
-
-msgid "Click to edit preset"
-msgstr "Klik om de instelling te veranderen"
 
 msgid "Spool Manager"
 msgstr "Spoelbeheer"
@@ -16892,9 +16905,6 @@ msgstr "Klik om het mondstuk te wijzigen."
 
 msgid "Empty slot"
 msgstr "Leeg slot"
-
-msgid "Extruder settings"
-msgstr "Extruderinstellingen"
 
 msgid "Sync from printer"
 msgstr "Synchroniseren vanaf printer"
@@ -17146,6 +17156,9 @@ msgid ""
 msgstr ""
 "Er is geen printer verbonden. De AMS van %s gebruiken? Deze kan sindsdien "
 "zijn veranderd; u kunt daarna elk filament in de lijst wijzigen."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Synchroniseer filamentlijst vanuit AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamenten synchroniseren vanaf CANVAS"
@@ -18553,9 +18566,6 @@ msgstr "Gebogen bovenkanten met een niet-geverifieerde printkop"
 msgid "I understand the risk, continue"
 msgstr "Ik begrijp het risico, doorgaan"
 
-msgid "Do you want to continue?"
-msgstr "Wilt u doorgaan?"
-
 msgid "Confirm slicing"
 msgstr "Slicen bevestigen"
 
@@ -18724,6 +18734,20 @@ msgstr "De afbeelding kan niet worden toegepast."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Afbeeldingsvulling toegepast: %1% facetten, %2% filamenten."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Een tekstgrootte van %s%% is zichtbaar na opnieuw starten: EdgeSlicer nu "
+"opnieuw starten?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Als het project niet-opgeslagen wijzigingen heeft, wordt u eerst gevraagd "
+"het op te slaan."
+
+msgid "Restart now"
+msgstr "Nu opnieuw starten"
 
 msgid "Switching the language requires application restart.\n"
 msgstr ""
@@ -19090,6 +19114,19 @@ msgstr "Donkere modus inschakelen"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Het huidige thema kiest licht of donker (hoofdmenu > Thema's...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (standaard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Maakt de tekst van EdgeSlicer kleiner of groter. Rijen en knoppen met tekst "
+"passen zich aan, pictogrammen houden hun grootte. Komt boven op de "
+"schermschaling van het systeem en is zichtbaar na opnieuw starten."
+
 msgid "Color set"
 msgstr "Kleurenset"
 
@@ -19120,6 +19157,31 @@ msgstr "Kleurenblindvriendelijk (roodzwak)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Kleurenblindvriendelijk (blauwzwak)"
+
+msgid "Settings pages"
+msgstr "Instellingenpagina's"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Hoe de zijbalk de pagina's van de proces-, object- en plaatinstellingen "
+"toont (Kwaliteit, Sterkte, Snelheid...).\n"
+"Teksttabbladen: tabbladen met namen boven de instellingen.\n"
+"Pictogrammen naast de zijbalk: kleine pictogrammen die uit de zijbalk in de "
+"3D-weergave steken, waardoor er meer ruimte voor de instellingen overblijft. "
+"Wijs een pictogram aan om de naam te zien. Zolang de zijbalk zweeft, worden "
+"de tabbladen met namen getoond."
+
+msgid "Text tabs"
+msgstr "Teksttabbladen"
+
+msgid "Icons beside the sidebar"
+msgstr "Pictogrammen naast de zijbalk"
 
 msgid "Privacy"
 msgstr "Privacy"
@@ -21110,33 +21172,6 @@ msgstr ""
 
 #, c-format
 msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Deze opdracht is gesliced voor mondstukmaten die de printer niet op die "
-"extruder heeft: %s. Wijzig de mondstukmaten in de zijbalk van Voorbereiden "
-"(of synchroniseer ze vanaf de printer) en slice opnieuw."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "mondstuk in voorinstelling: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "mondstuk onthouden: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"De dieameter van het mondstuk in het bestand komt niet overeen met het "
-"opgeslagen mondstuk. Als u uw mondstuk onlangs hebt gewijzigd, ga dan naar "
-"Apparaat > Printeronderdelen om de instellingen te wijzigen."
-
-#, c-format
-msgid ""
 "Printing high temperature material (%s material) with %s may cause nozzle "
 "damage"
 msgstr ""
@@ -23047,7 +23082,9 @@ msgstr "Alles tonen"
 msgid ""
 "You hid every page here, so all of them show. Right-click a page's tab to "
 "change that."
-msgstr "U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond. Klik met de rechtermuisknop op het tabblad van een pagina om dat te wijzigen."
+msgstr ""
+"U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond. Klik "
+"met de rechtermuisknop op het tabblad van een pagina om dat te wijzigen."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -23064,7 +23101,9 @@ msgstr[1] "Nog %d EdgeSlicer-instellingen op deze pagina"
 msgid ""
 "Show them until you change the settings view. Right-click one to show it "
 "again for good."
-msgstr "Toon ze tot u de instellingenweergave wijzigt. Klik met de rechtermuisknop op een instelling om die blijvend weer te tonen."
+msgstr ""
+"Toon ze tot u de instellingenweergave wijzigt. Klik met de rechtermuisknop "
+"op een instelling om die blijvend weer te tonen."
 
 msgid "Switch the settings view to Advanced: every setting."
 msgstr "De instellingenweergave op Geavanceerd zetten: elke instelling."
@@ -44661,6 +44700,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "mondstuk in voorinstelling: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "mondstuk onthouden: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50658,9 +50701,6 @@ msgstr "geen AMS"
 msgid "external spool (%s)"
 msgstr "externe spoel (%s)"
 
-msgid "no usable nozzle"
-msgstr "geen bruikbaar mondstuk"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50716,9 +50756,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: slot %s is niet meer geladen."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit project."
+"Deze opdracht is gesliced voor mondstukmaten die de printer niet op die "
+"extruder heeft: %s. Wijzig de mondstukmaten in de zijbalk van Voorbereiden "
+"(of synchroniseer ze vanaf de printer) en slice opnieuw."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"De dieameter van het mondstuk in het bestand komt niet overeen met het "
+"opgeslagen mondstuk. Als u uw mondstuk onlangs hebt gewijzigd, ga dan naar "
+"Apparaat > Printeronderdelen om de instellingen te wijzigen."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "mondstuk in voorinstelling: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -57906,14 +57964,6 @@ msgstr ""
 "Het thema \"%s\" is toegepast. De lettertypen verschijnen na een herstart: "
 "EdgeSlicer nu opnieuw starten?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Als het project niet-opgeslagen wijzigingen heeft, wordt u eerst gevraagd "
-"het op te slaan."
-
-msgid "Restart now"
-msgstr "Nu opnieuw starten"
-
 msgid "Choose a theme"
 msgstr "Een thema kiezen"
 
@@ -62827,6 +62877,43 @@ msgstr "Deze instelling weer tonen"
 msgid "Hide this setting"
 msgstr "Deze instelling verbergen"
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"De extruder (%1%) heeft geen bruikbaar mondstuk. Controleer het voordat u "
+"print."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"De extruder (%1%) en zijn rek hebben geen bruikbaar mondstuk van %2% mm, dat "
+"dit project gebruikt. Voeg er een toe voordat u print."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"De printer meldt geen mondstukmaat voor de extruder (%1%). Dit project "
+"gebruikt %2% mm: controleer het mondstuk voordat u print."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"De extruder (%1%) heeft een mondstuk van %2% mm, dit project gebruikt %3% "
+"mm. Vervang het voordat u print."
+
+msgid "no usable nozzle"
+msgstr "geen bruikbaar mondstuk"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "heeft %1% mm, nodig %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63211,6 +63298,15 @@ msgstr ""
 "Wist u dat bij het printen van materialen die gevoelig zijn voor "
 "kromtrekken, zoals ABS, een passende verhoging van de printbedtemperatuur de "
 "kans op kromtrekken kan verkleinen?"
+
+#~ msgid "Filament Management"
+#~ msgstr "Filamentbeheer"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit "
+#~ "project."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Instellingen die door de Bambu-weergave zijn verborgen"

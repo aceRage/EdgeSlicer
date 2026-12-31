@@ -168,6 +168,7 @@ struct Nozzle
     int   id;
     NozzleType      nozzle_type;       // 0-stainless_steel 1-hardened_steel
     float diameter = {0.4f}; // 0-0.2mm  1-0.4mm 2-0.6 mm3-0.8mm
+    bool  diameter_reported{true}; // false: the report named no size and diameter is the 0.4 stand-in
     int   max_temp = 0;
     int   wear = 0;
     NozzleVolumeType nozzle_flow{NozzleVolumeType::nvtStandard}; // Ultra: Standard / High Flow

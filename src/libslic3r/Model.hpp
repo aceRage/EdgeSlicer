@@ -581,9 +581,11 @@ public:
      */
     BoundingBoxf3           CalculateAssemblyBoundingBox() const;
     // Return minimum / maximum of a printable object transformed into the world coordinate system.
-    // All instances share the same min / max Z.
+    // The first instance's: copies usually share it, but a project or a script can give them different sizes.
     double                  min_z() const;
     double                  max_z() const;
+    // The same of one instance. Not cached.
+    std::pair<double, double> instance_min_max_z(const ModelInstance &instance) const;
 
     void invalidate_bounding_box() {
         m_bounding_box_approx_valid     = false;
