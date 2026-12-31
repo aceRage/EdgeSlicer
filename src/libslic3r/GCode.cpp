@@ -4677,6 +4677,22 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // have changed the filament maps the flow-variant slots depend on). Every temperature reader of the
     // export goes through m_config from here on.
     this->apply_print_config(print.config_with_interface_temperatures(temperature_config_storage));
+    // Spiral lifts and parking keep to what each filament's own tool may reach (Sovol M1D; in Copy / Mirror less the part of
+    // the bed the mode keeps free). The writer reads the areas through the filament map otherwise.
+    {
+        std::vector<Polygon> filament_areas;
+        if (const ExtruderAreas tools = print.fixed_tool_areas(); !tools.printable.empty())
+            for (size_t f = 0; f < print.config().filament_diameter.size(); ++f) {
+                const int      tool    = print.fixed_tool_of_filament(unsigned(f));
+                const Polygon *largest = nullptr;
+                if (tool >= 0 && size_t(tool) < tools.count())
+                    for (const Polygon &p : tools.printable[size_t(tool)])
+                        if (largest == nullptr || std::abs(p.area()) > std::abs(largest->area()))
+                            largest = &p;
+                filament_areas.push_back(largest != nullptr ? *largest : Polygon());
+            }
+        m_writer.set_filament_printable_areas(std::move(filament_areas));
+    }
     // Orca a2a9f95b6b: m_config is a FullPrintConfig, but only the print config was applied so far, so its
     // object and region options still held the hard-coded defaults. Region options read below (small area
     // infill flow compensation) never saw the process preset's value.
@@ -8878,7 +8894,7 @@ std::string GCode::generate_skirt(const Print&                     print,
         //   start from loops.second - 1 (just one loop).
         const size_t start_idx = (first_layer || !print.m_config.single_loop_draft_shield) ? loops.first : (loops.second - 1);
 
-        // Dual-nozzle printers: cut to the reach of the nozzle that lays it, the loaded filament's.
+        // Cut to the reach of the nozzle that lays it, the loaded filament's (NozzleReach).
         if (!m_nozzle_reach.empty() && m_writer.extruder() != nullptr) {
             const int nozzle = nozzle_of_filament(print, m_writer.extruder()->id(), m_layer_index);
             for (size_t i = start_idx; i < loops.second; ++i)
@@ -8999,7 +9015,8 @@ const ExtrusionEntityCollection& GCode::brim_within_reach(const Print &print,
 
 void GCode::warn_cut_to_reach(Print &print) const
 {
-    // Only printers with a left and a right nozzle get here (NozzleReach).
+    // Printers with a left and a right nozzle, or with tools of their own per filament (NozzleReach).
+    const bool fixed_tools = print.has_fixed_tools();
     if (!m_cut_brim_objects.empty()) {
         // In the plate's order, each name once; at most three.
         std::vector<std::string> objects;
@@ -9011,13 +9028,17 @@ void GCode::warn_cut_to_reach(Print &print) const
             names += (i == 0 ? "" : ", ") + objects[i];
         if (objects.size() > 3)
             names += Slic3r::format(_(L(" and %1% more")), objects.size() - 3);
-        const std::string text = m_cut_brim_nozzles.size() > 1 ? _(L("Brim of %1% shortened at the edge of each nozzle's reach.")) :
+        const std::string text = fixed_tools ? _(L("Brim of %1% shortened at the edge of its tool's reach.")) :
+                                 m_cut_brim_nozzles.size() > 1 ? _(L("Brim of %1% shortened at the edge of each nozzle's reach.")) :
                                  *m_cut_brim_nozzles.begin() == 0 ? _(L("Brim of %1% shortened at the edge of the left nozzle's reach.")) :
                                                                     _(L("Brim of %1% shortened at the edge of the right nozzle's reach."));
         print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, Slic3r::format(text, names), PrintStateBase::SlicingBrimCutToReach);
     }
     if (!m_cut_skirt_nozzles.empty())
         print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                      print.print_mode().copy_or_mirror() ?
+                                                                          _(L("Skirt shortened at the edge of the area Copy and Mirror modes keep free.")) :
+                                      fixed_tools ? _(L("Skirt shortened at the edge of its tool's reach.")) :
                                       m_cut_skirt_nozzles.size() > 1 ? _(L("Skirt shortened at the edge of each nozzle's reach.")) :
                                       *m_cut_skirt_nozzles.begin() == 0 ? _(L("Skirt shortened at the edge of the left nozzle's reach.")) :
                                                                           _(L("Skirt shortened at the edge of the right nozzle's reach.")),

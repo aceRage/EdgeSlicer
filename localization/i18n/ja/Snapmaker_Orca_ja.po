@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:12-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -24085,6 +24085,10 @@ msgid " and %1% more"
 msgstr " 他%1%件"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% のブリムは、担当ツールの到達範囲の端で短くしました。"
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% のブリムは、各ノズルの到達範囲の端で短くしました。"
 
@@ -24095,6 +24099,14 @@ msgstr "%1% のブリムは、左ノズルの到達範囲の端で短くしま�
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% のブリムは、右ノズルの到達範囲の端で短くしました。"
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"スカートは、コピーモードと反転モードが空けておく領域の端で短くしました。"
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "スカートは、担当ツールの到達範囲の端で短くしました。"
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "スカートは、各ノズルの到達範囲の端で短くしました。"
@@ -24204,13 +24216,11 @@ msgstr "ノズル%1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"フィラメント%1%は%2%ノズルに割り当てられていますが、%3%の一部がそのノズルの到"
-"達範囲（%4%）の外にあります: 最大%5$.1f mm、位置 X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f。"
+"フィラメント%1%のツールが届くのは%2%だけですが、%3%の一部がその外にあります："
+"最大 %4$.1f mm、位置 X:%5$.1f, Y:%6$.1f, Z:%7$.1f。"
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24218,6 +24228,26 @@ msgid ""
 msgstr ""
 "オブジェクトをプレートの中央に寄せるか、スカートの種類を「オブジェクトごと」"
 "にするか、スカートをオフにしてください。"
+
+msgid "Move the object into that area."
+msgstr "オブジェクトをその範囲内に移動してください。"
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"オブジェクトをその範囲内に移動するか、ツールが届くフィラメントで造形してくだ"
+"さい。"
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"フィラメント%1%は%2%ノズルに割り当てられていますが、%3%の一部がそのノズルの到"
+"達範囲（%4%）の外にあります: 最大%5$.1f mm、位置 X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f。"
 
 #, boost-format
 msgid ""
@@ -24433,6 +24463,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"プライムタワーがフィラメント%1%のツールの到達範囲（X:%2$.0f-%3$.0f, Y:%4$.0f-"
+"%5$.0f）の外にあります。プライムタワーをプレートの中央に移動してください。"
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24507,6 +24546,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "このフィラメントで造形するすべて、またはプライムタワー"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% はフィラメント%2%のツールの到達範囲（%3%）の外にあります。"
 
 #, boost-format
 msgid ""

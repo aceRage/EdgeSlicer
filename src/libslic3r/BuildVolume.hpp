@@ -98,6 +98,11 @@ public:
     const std::pair<std::vector<Vec2d>, std::vector<Vec2d>>& top_bottom_convex_hull_decomposition_bed() const { return m_top_bottom_convex_hull_decomposition_bed; }
 
 private:
+    // The state by the mesh vertices alone.
+    ObjectState  object_state_by_vertices(const indexed_triangle_set &its, const Transform3f &trafo, bool may_be_below_bed, bool ignore_bottom) const;
+    // Whether a surface of the mesh passes over the bed, also when none of its vertices does.
+    bool         crosses_bed(const indexed_triangle_set &its, const Transform3f &trafo) const;
+
     // Source definition of the print bed geometry (PrintConfig::printable_area)
     std::vector<Vec2d>  m_bed_shape;
     // Source definition of the print volume height (PrintConfig::printable_height)
