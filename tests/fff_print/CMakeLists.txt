@@ -70,6 +70,7 @@ add_executable(${_TEST_NAME}_tests
 	test_h2c_tower_wait_pos.cpp
 	test_flush_by_nozzle_held.cpp
 	test_extruder_reach_gcode.cpp
+	test_fixed_tool_reach.cpp
 	test_tower_only_flush.cpp
 	test_wipe_tower_data.cpp
 	test_object_prime_towers.cpp

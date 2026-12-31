@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 20:18-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -12987,6 +12987,9 @@ msgstr "校准中"
 msgid "No step selected"
 msgstr "未选择步骤"
 
+msgid "The printer is printing."
+msgstr "打印机正在打印。"
+
 msgid "Auto-record Monitoring"
 msgstr "监控录像"
 
@@ -15717,6 +15720,11 @@ msgid ""
 msgstr ""
 "有一些未知型号的材料，映射到通用预设。请更新或者重启 EdgeSlicer，以检查系统预"
 "设有没有更新。"
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr "未找到与以下槽位材料相符的预设。请在切片前为它们选择正确的耗材丝:"
 
 #, c-format
 msgid ""
@@ -22800,6 +22808,10 @@ msgid " and %1% more"
 msgstr " 以及另外 %1% 项"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% 的Brim在其工具可达范围边缘处缩短。"
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% 的Brim在各喷嘴可达范围边缘处缩短。"
 
@@ -22810,6 +22822,13 @@ msgstr "%1% 的Brim在左喷嘴可达范围边缘处缩短。"
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% 的Brim在右喷嘴可达范围边缘处缩短。"
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr "Skirt在复制和镜像模式留空区域的边缘处缩短。"
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Skirt在其工具可达范围边缘处缩短。"
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Skirt在各喷嘴可达范围边缘处缩短。"
@@ -22915,17 +22934,33 @@ msgstr "%1% 号喷嘴"
 
 #, boost-format
 msgid ""
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
+msgstr ""
+"耗材丝 %1% 的工具只能到达 %2%，但%3%有一部分在此范围之外：最多 %4$.1f mm，位"
+"于 X:%5$.1f, Y:%6$.1f, Z:%7$.1f。"
+
+msgid ""
+"Move the objects toward the middle of the plate, set the skirt type to Per "
+"object, or turn the skirt off."
+msgstr "请将对象移向盘中间，将Skirt类型设为“按对象”，或关闭Skirt。"
+
+msgid "Move the object into that area."
+msgstr "请将对象移到该区域内。"
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr "请将对象移到该区域内，或用工具可以到达的耗材丝打印。"
+
+#, boost-format
+msgid ""
 "Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
 "that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
 "%8$.1f."
 msgstr ""
 "耗材丝 %1% 分配给了%2%喷嘴，但%3%的一部分超出了该喷嘴可达范围（%4%）：最多 "
 "%5$.1f mm，位于 X:%6$.1f, Y:%7$.1f, Z:%8$.1f。"
-
-msgid ""
-"Move the objects toward the middle of the plate, set the skirt type to Per "
-"object, or turn the skirt off."
-msgstr "请将对象移向盘中间，将Skirt类型设为“按对象”，或关闭Skirt。"
 
 #, boost-format
 msgid ""
@@ -23128,6 +23163,15 @@ msgstr "各挤出机的可打印区域没有公共部分，因此无法打印擦
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"擦拭塔超出了耗材丝 %1% 的工具可达范围（X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f）。请"
+"将擦拭塔移向盘中间。"
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -23194,6 +23238,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "用该耗材丝打印的所有内容，或擦拭塔"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% 超出了耗材丝 %2% 的工具可达范围（%3%）。"
 
 #, boost-format
 msgid ""
@@ -44058,6 +44106,22 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "温度不应超过耗材丝的热变形温度"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"槽位 %1% 中装有 %2%,最高只能加热到 %3%。请降低温度,或先将其从 AMS 中取出。"
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"槽位 %1% 中的耗材丝(%2%)没有已知的烘干温度,因此按 PLA 的上限 %3% 处理。请设置"
+"该槽位的耗材丝,或先将其从 AMS 中取出。"
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "最小时间值不能小于 1。"
 
@@ -49948,9 +50012,6 @@ msgstr "现在无法从这里启动此文件。"
 
 msgid "The printer has a paused print."
 msgstr "打印机有一个暂停的打印任务。"
-
-msgid "The printer is printing."
-msgstr "打印机正在打印。"
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "请先完成或取消该任务，再开始新任务。"
