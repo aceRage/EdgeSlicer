@@ -9,6 +9,7 @@
 
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
+#include <boost/system/error_code.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cereal/types/polymorphic.hpp>
@@ -505,7 +506,8 @@ TEST_CASE("Resetting a static config binds enum list and nullable enum list name
         std::string reason;
         const ConfigSubstitutions substitutions =
             loaded.load_from_json(path.string(), ForwardCompatibilitySubstitutionRule::Enable, key_values, reason);
-        boost::filesystem::remove(path);
+        boost::system::error_code ec;
+        boost::filesystem::remove(path, ec);
         REQUIRE(reason.empty());
         CHECK(substitutions.empty());
         REQUIRE(loaded.has("z_hop_types"));
@@ -523,11 +525,15 @@ TEST_CASE("Resetting a static config binds enum list and nullable enum list name
         // --export-settings writes the print config with save_to_json, the same path as a preset.
         const boost::filesystem::path path = dir / "enum_list_cli_export.json";
         exported.save_to_json(path.string(), "project_settings", "project", "1.0.0.0");
-        boost::nowide::ifstream in(path.string());
-        REQUIRE(in.good());
         nlohmann::json document;
-        in >> document;
-        boost::filesystem::remove(path);
+        {
+            // Windows cannot delete a file while this stream is still open.
+            boost::nowide::ifstream in(path.string());
+            REQUIRE(in.good());
+            in >> document;
+        }
+        boost::system::error_code ec;
+        boost::filesystem::remove(path, ec);
         REQUIRE(document.contains("z_hop_types"));
         REQUIRE(document["z_hop_types"].is_array());
         REQUIRE_FALSE(document["z_hop_types"].empty());
