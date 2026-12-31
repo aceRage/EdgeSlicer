@@ -174,6 +174,8 @@ public:
     void update_filament_nozzle_summary();
     // Per-nozzle process P5: pin 0-based filament `filament` to rack nozzle size `diameter` (0 = its extruder's nozzle).
     void set_filament_rack_pin(size_t filament, double diameter);
+    // The current plate's manual filament map (1-based sides), empty on automatic grouping or before there is a plate.
+    static std::vector<int> current_plate_manual_map();
     // Per-nozzle process P9: pin 0-based filament `filament` to rack slot `slot` (1-based, 0 = any slot of its size).
     void set_filament_rack_slot(size_t filament, int slot);
     // Per-nozzle process P9: the sidebar's "Edit / Add rack slots" for 0-based extruder `extruder` (the project's rack sizes).

@@ -425,7 +425,7 @@ NozzleStrip::NozzleStrip(wxWindow *parent) : wxPanel(parent, wxID_ANY, wxDefault
 
 void NozzleStrip::apply_sizes()
 {
-    m_header->SetMinSize(-1, FromDIP(PrinterSection::NOZZLE_HEADER_H));
+    m_header->SetMinSize(-1, Label::TextDIP(PrinterSection::NOZZLE_HEADER_H, this));
     m_summary->SetMinSize(wxSize(FromDIP(10), -1));
 }
 

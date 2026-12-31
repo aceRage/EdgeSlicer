@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -11916,6 +11916,12 @@ msgstr "Підготовка завдання для друку"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Неправильні дані файлу друку. Будь ласка, наріжте знову"
 
+msgid "The job is not sent to these printers:"
+msgstr "Завдання не надсилається на ці принтери:"
+
+msgid "Do you want to continue?"
+msgstr "Ви хочете продовжувати?"
+
 msgid "There is no device available to send printing."
 msgstr "Немає пристрою для надсилання друку."
 
@@ -15908,6 +15914,9 @@ msgstr "Скасовано"
 msgid "Cancel upload"
 msgstr "Скасувати завантаження"
 
+msgid "Extruder settings"
+msgstr "Налаштування екструдера"
+
 msgid "Jump to"
 msgstr "Перейти до"
 
@@ -16678,21 +16687,21 @@ msgstr "Стійка екструдера %d: %s мм (слоти в поряд�
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Розміри сопел у цьому проєкті: %s мм."
 
+msgid "No process fits this nozzle size"
+msgstr "Жоден процес не підходить для цього розміру сопла"
+
+msgid "Nozzles"
+msgstr "Сопла"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Філаменти на цій пластині, що друкуються тут: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Жоден процес не підходить для цього розміру сопла"
 
 msgid "Click to change the nozzle."
 msgstr "Натисніть, щоб змінити сопло."
 
 msgid "Empty slot"
 msgstr "Порожній слот"
-
-msgid "Extruder settings"
-msgstr "Налаштування екструдера"
 
 msgid "Sync from printer"
 msgstr "Синхронізувати з принтером"
@@ -18311,9 +18320,6 @@ msgstr "Вигнуті верхні шари на неперевіреній д�
 msgid "I understand the risk, continue"
 msgstr "Я розумію ризик, продовжити"
 
-msgid "Do you want to continue?"
-msgstr "Ви хочете продовжувати?"
-
 msgid "Confirm slicing"
 msgstr "Підтвердіть нарізку"
 
@@ -18480,6 +18486,19 @@ msgstr "Не вдалося застосувати зображення."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Заливку зображенням застосовано: граней: %1%, філаментів: %2%."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Розмір тексту %s%% з'явиться після перезапуску: перезапустити EdgeSlicer "
+"зараз?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Якщо в проєкті є незбережені зміни, спочатку вас попросять зберегти його."
+
+msgid "Restart now"
+msgstr "Перезапустити зараз"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Для перемикання мови потрібно перезапустити програму.\n"
@@ -18839,6 +18858,19 @@ msgstr "Увімкнути темний режим"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Поточна тема вибирає світлий чи темний режим (головне меню > Теми...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (типово)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Робить текст EdgeSlicer меншим або більшим. Рядки й кнопки з текстом "
+"підлаштовуються, значки зберігають розмір. Діє разом із масштабом екрана в "
+"системі та з'являється після перезапуску."
+
 msgid "Color set"
 msgstr "Набір кольорів"
 
@@ -18869,6 +18901,31 @@ msgstr "Для дальтоніків (слабкий червоний)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Для дальтоніків (слабкий синій)"
+
+msgid "Settings pages"
+msgstr "Сторінки налаштувань"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Як бічна панель показує сторінки налаштувань процесу, об'єктів і пластини "
+"(Якість, Сила, Швидкість...).\n"
+"Текстові вкладки: вкладки з назвами над налаштуваннями.\n"
+"Значки поруч із бічною панеллю: маленькі значки, що виступають із бічної "
+"панелі в 3D-вигляд, тож для налаштувань лишається більше місця. Наведіть "
+"вказівник на значок, щоб побачити його назву. Поки панель плаває, "
+"показуються вкладки з назвами."
+
+msgid "Text tabs"
+msgstr "Текстові вкладки"
+
+msgid "Icons beside the sidebar"
+msgstr "Значки поруч із бічною панеллю"
 
 msgid "Privacy"
 msgstr "Конфіденційність"
@@ -20816,33 +20873,6 @@ msgstr ""
 "У зіставленні AMS є невідомі філаменти. Будь ласка, перевірте, чи це "
 "потрібні філаменти. Якщо все гаразд, натисніть «Підтвердити», щоб почати "
 "друк."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Це завдання нарізано для розмірів сопел, яких принтер не має на цьому "
-"екструдері: %s. Змініть розміри сопел на бічній панелі «Підготовки» (або "
-"синхронізуйте їх із принтера) і наріжте знову."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "сопло в пресеті: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "запам’ятоване сопло: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Ваш діаметр сопла в розрізаному файлі не відповідає запам’ятаному діаметру "
-"сопла. Якщо ви недавно змінили сопло, будь ласка, перейдіть до “Пристрій > "
-"Частини принтера”, щоб змінити налаштування."
 
 #, c-format
 msgid ""
@@ -44011,6 +44041,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "сопло в налаштуваннях: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "запам’ятоване сопло: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49963,9 +49997,6 @@ msgstr "без AMS"
 msgid "external spool (%s)"
 msgstr "зовнішня котушка (%s)"
 
-msgid "no usable nozzle"
-msgstr "немає придатного сопла"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50020,8 +50051,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Філамент %d: слот %s більше не заправлений."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s екструдер не має придатного сопла діаметра цього проєкту."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Це завдання нарізано для розмірів сопел, яких принтер не має на цьому "
+"екструдері: %s. Змініть розміри сопел на бічній панелі «Підготовки» (або "
+"синхронізуйте їх із принтера) і наріжте знову."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Ваш діаметр сопла в розрізаному файлі не відповідає запам’ятаному діаметру "
+"сопла. Якщо ви недавно змінили сопло, будь ласка, перейдіть до “Пристрій > "
+"Частини принтера”, щоб змінити налаштування."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "сопло в пресеті: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -57096,13 +57146,6 @@ msgstr ""
 "Тему «%s» застосовано. Її шрифти з'являться після перезапуску: перезапустити "
 "EdgeSlicer зараз?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Якщо в проєкті є незбережені зміни, спочатку вас попросять зберегти його."
-
-msgid "Restart now"
-msgstr "Перезапустити зараз"
-
 msgid "Choose a theme"
 msgstr "Виберіть тему"
 
@@ -60129,9 +60172,6 @@ msgstr "Власна статистика матеріалів"
 msgid "IP-Address"
 msgstr "IP-адреса"
 
-msgid "Nozzles"
-msgstr "Сопла"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -61872,6 +61912,41 @@ msgstr "Посилання на цей комп'ютер або локальну
 msgid "The link redirects too many times."
 msgstr "Посилання перенаправляє забагато разів."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "Екструдер (%1%) не має придатного сопла. Перевірте його перед друком."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Екструдер (%1%) і його магазин не мають придатного сопла %2% мм, яке "
+"використовує цей проєкт. Додайте його перед друком."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Принтер не повідомляє розмір сопла екструдера (%1%). Цей проєкт використовує "
+"%2% мм: перевірте сопло перед друком."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Екструдер (%1%) має сопло %2% мм, а цей проєкт використовує %3% мм. Замініть "
+"його перед друком."
+
+msgid "no usable nozzle"
+msgstr "немає придатного сопла"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "є %1% мм, потрібно %2% мм"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62254,6 +62329,10 @@ msgstr ""
 "Чи знаєте ви, що під час друку матеріалами, схильними до деформації, такими "
 "як ABS, відповідне підвищення температури нагрівального столу може зменшити "
 "ймовірність деформації?"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s екструдер не має придатного сопла діаметра цього проєкту."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

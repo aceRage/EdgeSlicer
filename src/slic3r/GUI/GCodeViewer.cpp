@@ -1841,7 +1841,7 @@ void GCodeViewer::reset()
 }
 
 //BBS: GUI refactor: add canvas width and height
-void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
+void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset)
 {
     // EDGE (Showcase S5): Preview always draws with its own settings.
     if (m_showcase.active)
@@ -1880,7 +1880,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
 
     float legend_height = 0.0f;
     if (!OpenGLManager::gl_skip("imgui_legend"))
-        render_legend(legend_height, canvas_width, canvas_height, right_margin);
+        render_legend(legend_height, canvas_width - right_inset, canvas_height, right_margin);
 
     if (m_user_mode != wxGetApp().get_mode()) {
         update_by_mode(wxGetApp().get_mode());
@@ -1897,7 +1897,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
     m_sequential_view.marker.set_z_offset(m_z_offset + 0.5f);
     // BBS fixed buttom margin. m_moves_slider.pos_y
     if (!OpenGLManager::gl_skip("marker"))
-        m_sequential_view.render(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, canvas_height - bottom_margin * m_scale, right_margin * m_scale, m_viewer.get_view_type());
+        m_sequential_view.render(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, canvas_height - bottom_margin * m_scale, right_margin * m_scale + right_inset, m_viewer.get_view_type());
 
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     if (is_legend_shown()) {
@@ -1936,7 +1936,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
 
     //BBS render slider
     if (!OpenGLManager::gl_skip("slider"))
-        render_slider(canvas_width, canvas_height);
+        render_slider(canvas_width - right_inset, canvas_height);
 }
 
 // EDGE (phone / remote preview): the toolpaths alone, with the camera the caller put on the Plater.

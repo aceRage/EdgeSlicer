@@ -716,6 +716,34 @@ DropDown::ScrollPlace DropDown::GetScrollPlace() const
     return place;
 }
 
+std::vector<DropDown::ListedRow> DropDown::GetListedRows() const
+{
+    std::vector<ListedRow> rows;
+    const int  count  = rowCount();
+    const auto column = actionColumn();
+    rows.reserve(size_t(count));
+    for (int row = 0; row < count; ++row) {
+        ListedRow r;
+        r.item = itemAt(row);
+        r.rect = wxRect(0, headerH() + offset.y + row * rowSize.y, rowSize.x, rowSize.y);
+        if (actionIcon(r.item) && column.second > column.first)
+            r.action = wxRect(column.first, r.rect.y, column.second - column.first, rowSize.y);
+        const int middle = r.rect.y + rowSize.y / 2;
+        r.in_view        = middle < GetSize().y && itemAtY(middle) == r.item;
+        rows.push_back(r);
+    }
+    return rows;
+}
+
+bool DropDown::ScrollToItem(int item)
+{
+    const int row = rowOf(item);
+    if (row < 0 || !scrollToRow(row))
+        return false;
+    paintNow();
+    return true;
+}
+
 int DropDown::headerH() const { return filter_enabled ? FromDIP(28) : 0; }
 
 int DropDown::itemAt(int row) const
@@ -846,15 +874,22 @@ void DropDown::moveHighlight(int step)
         return;
     hover_item = itemAt(n);
     kb_hover   = true;
-    // scroll the row into view
+    scrollToRow(n);
+    SetToolTip(tips[hover_item]);
+    paintNow();
+}
+
+// Scrolls the row into view. Whether the list moved.
+bool DropDown::scrollToRow(int row)
+{
+    const int before   = offset.y;
     const int viewport = GetSize().y - headerH();
-    const int row_top  = n * rowSize.y;
+    const int row_top  = row * rowSize.y;
     if (row_top + offset.y < 0)
         offset.y = -row_top;
     else if (row_top + rowSize.y + offset.y > viewport)
         offset.y = viewport - row_top - rowSize.y;
-    SetToolTip(tips[hover_item]);
-    paintNow();
+    return offset.y != before;
 }
 
 bool DropDown::IsPrintableKey(const wxKeyEvent &event)

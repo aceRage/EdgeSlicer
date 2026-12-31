@@ -2,7 +2,8 @@
 #define slic3r_PrinterSectionLayout_hpp_
 
 // The sizes of the Prepare sidebar's Printer section and the layout of its nozzle tiles, worked out without a window so
-// they can be tested. The constants are DIP: the sidebar passes them through FromDIP(). What all sections share is in
+// they can be tested. The constants are DIP: the sidebar passes them through FromDIP(), and the heights of
+// rows with text through Label::TextDIP() (Preferences > Text size) or RowHeight(), which measures the text. What all sections share is in
 // SidebarLayout.hpp.
 
 #include <algorithm>

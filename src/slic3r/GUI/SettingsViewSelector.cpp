@@ -59,7 +59,7 @@ SettingsViewSelector::SettingsViewSelector(wxWindow* parent)
         m_toggle->setSegmentToolTip(i, settings_view_segment_tip(i));
     m_toggle->bindSelectionCallback([this](int index) { choose(index); });
 
-    m_combo = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(settings_view_combo_width_dip), -1), 0,
+    m_combo = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(Label::RoomDIP(settings_view_combo_width_dip, this), -1), 0,
                            nullptr, wxCB_READONLY);
     for (int i = 0; i < 3; ++i)
         m_combo->Append(settings_view_segment_label(i));
@@ -164,7 +164,7 @@ void SettingsViewSelector::update_layout()
 void SettingsViewSelector::msw_rescale()
 {
     m_toggle->setButtonMinWidth(settings_view_segment_min_width_dip);
-    m_combo->SetMinSize(wxSize(FromDIP(settings_view_combo_width_dip), -1));
+    m_combo->SetMinSize(wxSize(Label::RoomDIP(settings_view_combo_width_dip, this), -1));
     m_combo->Rescale();
     apply_visibility();
     update_layout();

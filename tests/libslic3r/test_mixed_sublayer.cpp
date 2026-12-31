@@ -994,6 +994,7 @@ DynamicPrintConfig rack_mixed_config(const std::vector<int> &slot_pins)
     const std::vector<std::string> colours { "#FF0000", "#00FF00", "#0000FF", "#FFFF00" };
     config.option<ConfigOptionStrings>("filament_colour", true)->values                = colours;
     config.option<ConfigOptionFloats>("nozzle_diameter", true)->values                  = { 0.4 };
+    config.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable({ 4 }));
     config.option<ConfigOptionStrings>("extruder_rack_nozzle_diameter", true)->values = { "0.4,0.8,0.8,0.4" };
     config.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values          = slot_pins;
     MixedFilamentManager mgr;

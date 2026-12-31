@@ -9,6 +9,7 @@
 #include "MainFrame.hpp"
 #include "format.hpp"
 #include "Widgets/Button.hpp"
+#include "Widgets/Label.hpp"
 
 #include <wx/clipbrd.h>
 
@@ -360,7 +361,7 @@ AboutDialog::AboutDialog()
           const int fs = font.GetPointSize()-1;
           int size[] = {fs,fs,fs,fs,fs,fs,fs};
           m_html->SetFonts(font.GetFaceName(), font.GetFaceName(), size);
-          m_html->SetMinSize(wxSize(FromDIP(-1), FromDIP(16)));
+          m_html->SetMinSize(wxSize(FromDIP(-1), Label::RoomDIP(16, this)));
           m_html->SetBorders(2);
           const auto text = from_u8(
               (boost::format(

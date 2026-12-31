@@ -912,6 +912,11 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     // Snapmaker #993 (Edge): where the head physically is in Z. It differs from m_pos.z() between a layer
     // change and its travel; the Z speed cap measures from here, the lift geometry still from m_pos.
     const double head_z = this->physical_z();
+    // Edge: with the position unclear the travel goes XY first, for a head that custom G-code (a filament change, a
+    // timelapse photo) left above the layer. Left below the target it would cross the plate low, so it rises first.
+    // Not while the Z isn't known yet (after the start G-code), nor for the Z step of a layer change without a move.
+    const bool rise_first = !this->is_current_position_clear() && !m_has_deferred_z && m_pos.z() > EPSILON &&
+        m_pos.z() < point.z() - EPSILON;
     //BBS: a z_hop need to be handle when travel
     if (std::abs(m_to_lift) > EPSILON) {
         assert(std::abs(m_lifted) < EPSILON);
@@ -977,6 +982,10 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
             }
         }
 
+        // A slope or spiral lift writes nothing while the position is unclear.
+        if (rise_first && slop_move.empty())
+            slop_move = _travel_to_z(target.z(), "rise before travel Z");
+
         std::string xy_z_move;
         {
             GCodeG1Formatter w0;
@@ -1029,6 +1038,8 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     GCodeG1Formatter w;
     if (!this->is_current_position_clear() || descend_after_xy)
     {
+        if (rise_first)
+            out_string = _travel_to_z(point_on_plate.z(), "rise before travel Z");
         //force to move xy first then z after filament change, or when coming down from a lift
         w.emit_xy(Vec2d(point_on_plate.x(), point_on_plate.y()));
         this->seed_formatter_guard(w);
@@ -1036,7 +1047,7 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
         w.emit_comment(GCodeWriter::full_gcode_comment, comment);
         // The Z move happens at the target, so it is emitted and timed from there.
         m_pos = Vec3d(dest_point.x(), dest_point.y(), m_pos(2));
-        out_string = w.string() + _travel_to_z(point_on_plate.z(), comment) + this->restore_uncapped_z_feedrate();
+        out_string += w.string() + _travel_to_z(point_on_plate.z(), comment) + this->restore_uncapped_z_feedrate();
     } else {
         GCodeG1Formatter w;
         w.emit_xyz(point_on_plate);

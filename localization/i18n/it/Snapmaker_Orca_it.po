@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -12108,6 +12108,12 @@ msgstr "Preparazione della stampa"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Dati file di stampa anormali. Eseguire nuovamente l'elaborazione"
 
+msgid "The job is not sent to these printers:"
+msgstr "Il lavoro non viene inviato a queste stampanti:"
+
+msgid "Do you want to continue?"
+msgstr "Vuoi continuare?"
+
 msgid "There is no device available to send printing."
 msgstr "Non è disponibile alcun dispositivo per inviare la stampa."
 
@@ -16108,6 +16114,9 @@ msgstr "ANNULLATO"
 msgid "Cancel upload"
 msgstr "Annulla caricamento"
 
+msgid "Extruder settings"
+msgstr "Impostazioni estrusore"
+
 msgid "Jump to"
 msgstr "Vai a"
 
@@ -16888,21 +16897,21 @@ msgstr "Rack dell'estrusore %d: %s mm (slot nell'ordine del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Dimensioni ugello in questo progetto: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Nessun processo è adatto a questa dimensione di ugello"
+
+msgid "Nozzles"
+msgstr "Ugelli"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenti di questo piatto che stampano qui: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Nessun processo è adatto a questa dimensione di ugello"
 
 msgid "Click to change the nozzle."
 msgstr "Clicca per cambiare l'ugello."
 
 msgid "Empty slot"
 msgstr "Slot vuoto"
-
-msgid "Extruder settings"
-msgstr "Impostazioni estrusore"
 
 msgid "Sync from printer"
 msgstr "Sincronizza dalla stampante"
@@ -18550,9 +18559,6 @@ msgstr "Strati superiori curvi su una testina non verificata"
 msgid "I understand the risk, continue"
 msgstr "Comprendo il rischio, continua"
 
-msgid "Do you want to continue?"
-msgstr "Vuoi continuare?"
-
 msgid "Confirm slicing"
 msgstr "Conferma elaborazione"
 
@@ -18720,6 +18726,19 @@ msgstr "Impossibile applicare l'immagine."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Riempimento con immagine applicato: %1% faccette, %2% filamenti."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"La dimensione del testo %s%% sarà visibile dopo il riavvio: riavviare "
+"EdgeSlicer ora?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Se il progetto ha modifiche non salvate ti verrà chiesto di salvarlo prima."
+
+msgid "Restart now"
+msgstr "Riavvia ora"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Il cambio della lingua richiede il riavvio dell'applicazione.\n"
@@ -19078,6 +19097,19 @@ msgstr "Abilita modalità scura"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Il tema attuale sceglie chiaro o scuro (menu principale > Temi...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (predefinito)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Rende il testo di EdgeSlicer più piccolo o più grande. Le righe e i pulsanti "
+"con testo si adattano, le icone mantengono la loro dimensione. Si aggiunge "
+"al ridimensionamento dello schermo del sistema ed è visibile dopo il riavvio."
+
 msgid "Color set"
 msgstr "Set di colori"
 
@@ -19109,6 +19141,31 @@ msgstr "Adatto ai daltonici (rosso debole)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Adatto ai daltonici (blu debole)"
+
+msgid "Settings pages"
+msgstr "Pagine delle impostazioni"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Come la barra laterale mostra le pagine delle impostazioni di processo, "
+"oggetti e piatto (Qualità, Intensità, Velocità...).\n"
+"Schede di testo: schede con i nomi sopra le impostazioni.\n"
+"Icone accanto alla barra laterale: piccole icone che sporgono dalla barra "
+"laterale nella vista 3D, lasciando più spazio alle impostazioni. Punta "
+"un'icona per vederne il nome. Mentre la barra laterale è mobile, vengono "
+"mostrate le schede con i nomi."
+
+msgid "Text tabs"
+msgstr "Schede di testo"
+
+msgid "Icons beside the sidebar"
+msgstr "Icone accanto alla barra laterale"
 
 msgid "Privacy"
 msgstr "Privacy"
@@ -21078,33 +21135,6 @@ msgstr ""
 "Ci sono alcuni filamenti sconosciuti nelle mappature AMS. Si prega di "
 "verificare se sono i filamenti richiesti. Se sono a posto, fai clic su "
 "\"Conferma\" per iniziare a stampare."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Questo lavoro è stato elaborato per dimensioni di ugello che la stampante "
-"non ha su quell'estrusore: %s. Cambia le dimensioni ugello nella barra "
-"laterale di Prepara (o sincronizzale dalla stampante) ed elabora di nuovo."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "ugello nel profilo: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "ugello memorizzato: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Il diametro dell'ugello nel file di elaborazione non è coerente con l'ugello "
-"savato. Se di recente hai sostituito l'ugello, vai su Dispositivo > Parti "
-"Stampante per modificare le impostazioni."
 
 #, c-format
 msgid ""
@@ -44887,6 +44917,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "ugello nel profilo: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "ugello memorizzato: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50899,9 +50933,6 @@ msgstr "nessun AMS"
 msgid "external spool (%s)"
 msgstr "bobina esterna (%s)"
 
-msgid "no usable nozzle"
-msgstr "nessun ugello utilizzabile"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50957,10 +50988,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filamento %d: lo slot %s non è più caricato."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"L'estrusore %s non ha nessun ugello utilizzabile del diametro di questo "
-"progetto."
+"Questo lavoro è stato elaborato per dimensioni di ugello che la stampante "
+"non ha su quell'estrusore: %s. Cambia le dimensioni ugello nella barra "
+"laterale di Prepara (o sincronizzale dalla stampante) ed elabora di nuovo."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Il diametro dell'ugello nel file di elaborazione non è coerente con l'ugello "
+"savato. Se di recente hai sostituito l'ugello, vai su Dispositivo > Parti "
+"Stampante per modificare le impostazioni."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "ugello nel profilo: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -58148,13 +58196,6 @@ msgstr ""
 "Il tema \"%s\" è applicato. I suoi caratteri compaiono dopo un riavvio: "
 "riavviare EdgeSlicer ora?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Se il progetto ha modifiche non salvate ti verrà chiesto di salvarlo prima."
-
-msgid "Restart now"
-msgstr "Riavvia ora"
-
 msgid "Choose a theme"
 msgstr "Scegli un tema"
 
@@ -61233,9 +61274,6 @@ msgstr "Statistiche materiali private"
 msgid "IP-Address"
 msgstr "Indirizzo IP"
 
-msgid "Nozzles"
-msgstr "Ugelli"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -63059,6 +63097,43 @@ msgstr "I link a questo computer o a una rete locale non sono accettati."
 msgid "The link redirects too many times."
 msgstr "Il link viene reindirizzato troppe volte."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"L'estrusore (%1%) non ha nessun ugello utilizzabile. Controllalo prima di "
+"stampare."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"L'estrusore (%1%) e il suo rack non hanno nessun ugello utilizzabile da %2% "
+"mm, quello usato da questo progetto. Aggiungine uno prima di stampare."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"La stampante non indica la dimensione dell'ugello dell'estrusore (%1%). "
+"Questo progetto usa %2% mm: controlla l'ugello prima di stampare."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"L'estrusore (%1%) ha un ugello da %2% mm, questo progetto usa %3% mm. "
+"Cambialo prima di stampare."
+
+msgid "no usable nozzle"
+msgstr "nessun ugello utilizzabile"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "ha %1% mm, serve %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63446,6 +63521,12 @@ msgstr ""
 "Sapevi che quando stampi materiali soggetti a deformazione come l'ABS, "
 "aumentare in modo appropriato la temperatura del piatto riscaldato può "
 "ridurre la probabilità di deformazione."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "L'estrusore %s non ha nessun ugello utilizzabile del diametro di questo "
+#~ "progetto."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

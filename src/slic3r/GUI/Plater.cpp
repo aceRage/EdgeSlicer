@@ -244,6 +244,7 @@
 #include "BitmapCache.hpp"
 #include "ParamsDialog.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/RadioGroup.hpp"
 #include "PrintModePanel.hpp"
@@ -1376,7 +1377,7 @@ protected:
         // 3. 绘制所有标签
         wxFont font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         auto height = dc.GetCharHeight();
         if (height > m_tabHeight - 2) {
@@ -1455,7 +1456,7 @@ private:
         wxClientDC dc(const_cast<CustomNotebook*>(this));
         wxFont     font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         int textWidth, textHeight;
         dc.GetTextExtent(m_tabs[index].text, &textWidth, &textHeight);
@@ -1478,7 +1479,7 @@ private:
         wxClientDC dc(const_cast<CustomNotebook*>(this));
         wxFont     font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
         font.SetPointSize(m_textSize);
-        dc.SetFont(font);
+        dc.SetFont(::Label::ScaledFont(font));
 
         int xPos = 0;
         for (size_t i = 0; i < m_tabs.size(); ++i) {
@@ -2699,7 +2700,7 @@ static FilamentSyncTarget filament_sync_target_for_current_preset()
 }
 
 Sidebar::Sidebar(Plater *parent)
-    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(42 * wxGetApp().em_unit(), -1)), p(new priv(parent))
+    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(42 * wxGetApp().room_em_unit(), -1)), p(new priv(parent))
 {
     Slic3r::StartupPhase profile("Sidebar ctor");
     Choice::register_dynamic_list("support_filament", &dynamic_filament_list);
@@ -3092,7 +3093,7 @@ Sidebar::Sidebar(Plater *parent)
         wxStaticText* bed_type_title = new wxStaticText(p->m_bed_type_row, wxID_ANY, _L("Bed type"));
         bed_type_title->Wrap(-1);
         bed_type_title->SetFont(Label::Body_14);
-        m_bed_type_list = new ComboBox(p->m_bed_type_row, wxID_ANY, wxString(""), wxDefaultPosition, {-1, FromDIP(PrinterSection::CONTROL_H)}, 0, nullptr, wxCB_READONLY);
+        m_bed_type_list = new ComboBox(p->m_bed_type_row, wxID_ANY, wxString(""), wxDefaultPosition, {-1, ::Label::TextDIP(PrinterSection::CONTROL_H, this)}, 0, nullptr, wxCB_READONLY);
         const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
         if (bed_type_def && bed_type_def->enum_keys_map) {
             for (const auto& item : bed_type_def->enum_labels)
@@ -4317,7 +4318,7 @@ Sidebar::Sidebar(Plater *parent)
     text_ctrl->SetHint(_L("Search plate, object and part."));
     text_ctrl->SetForegroundColour(wxColour("#262E30"));
     text_ctrl->SetFont(Label::Body_13);
-    text_ctrl->SetSize(wxSize(-1, FromDIP(16))); // Centers text vertically
+    text_ctrl->SetSize(wxSize(-1, Label::RoomDIP(16, this))); // Centers text vertically
 
     text_ctrl->Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& e) {
         if (p->dia->IsShown()) {
@@ -5112,7 +5113,7 @@ void Sidebar::change_top_border_for_mode_sizer(bool increase_border)
 
 void Sidebar::msw_rescale()
 {
-    SetMinSize(wxSize(42 * wxGetApp().em_unit(), -1));
+    SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
     p->m_printer_icon->msw_rescale();
     if (p->m_printer_chevron) p->m_printer_chevron->msw_rescale();
     if (p->m_filament_chevron) p->m_filament_chevron->msw_rescale();
@@ -5165,7 +5166,7 @@ void Sidebar::msw_rescale()
     //p->object_manipulation->msw_rescale();
     p->object_settings->msw_rescale();
     p->m_search_item->Rescale();
-    p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(16)));
+    p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, Label::RoomDIP(16, this)));
     p->m_search_bar->Layout();
 
     // BBS
@@ -5428,7 +5429,7 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
     if (racks.empty())
         return;
     const int    slot   = bundle->filament_rack_slot_choice(filament);
-    const double pinned = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
+    const double pinned = bundle->filament_rack_size_choice(filament);
     // `fits`: a size or slot whose nozzle does not take the filament's thickness (2.85 mm: only a TPU285 nozzle) is greyed.
     const auto   add    = [menu](const wxString &label, bool checked, std::function<void()> action, bool fits = true) {
         const int id = wxWindow::NewControlId();
@@ -5458,6 +5459,13 @@ void Sidebar::append_filament_rack_menu(wxMenu *menu, size_t filament)
             update_filament_tool_buttons();
         }, nozzle_type_fits_filament(full, rack[k - 1].volume_type, unsigned(filament + 1)));
     }
+}
+
+std::vector<int> Sidebar::current_plate_manual_map()
+{
+    Plater    *plater = wxGetApp().plater();
+    PartPlate *plate  = plater != nullptr ? plater->get_partplate_list().get_curr_plate() : nullptr;
+    return plate != nullptr ? plate->get_manual_filament_map() : std::vector<int>();
 }
 
 int Sidebar::filament_side(size_t filament) const
@@ -5493,16 +5501,15 @@ void Sidebar::set_filament_side(size_t filament, int side)
     else if (map != old_map)
         plate->set_manual_filament_map(map);
     // A filament on the left has no rack pin.
-    if (side == 1) {
-        bundle->set_filament_rack_slot(filament, 0);
-        if (auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
-            filament < pins->values.size() && pins->values[filament] > 0.)
-            pins->values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), 0.);
-    }
+    if (side == 1)
+        bundle->forget_filament_rack_choice(filament);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " side " << (side == 1 ? "Left" : side == 2 ? "Right" : "Auto");
     plate->update_slice_result_valid_state(false);
     p->plater->set_plater_dirty(true);
     update_filament_tool_buttons();
+    // The Process tab's note lists the filaments of each side.
+    if (auto *tab_print = dynamic_cast<TabPrint *>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+        tab_print->refresh_nozzle_header();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
 
@@ -5576,7 +5583,7 @@ int Sidebar::filament_side_choice(size_t filament) const
     if (bundle == nullptr || side == 0 || choices.empty())
         return 0;
     // The size the filament is pinned to: its slot's, else its size pin, else the side's mounted size.
-    double size = filament_rack_pin(bundle->project_config, unsigned(filament + 1));
+    double size = bundle->filament_rack_size_choice(filament);
     if (const int slot = bundle->filament_rack_slot_choice(filament); slot > 0) {
         const auto racks = extruder_rack_nozzles(bundle->printer_config_with_project_sizes());
         if (size_t(side - 1) < racks.size() && size_t(slot) <= racks[side - 1].size())
@@ -5599,9 +5606,12 @@ void Sidebar::apply_filament_side_choice(size_t filament, const SideChoice &choi
     PresetBundle *bundle = wxGetApp().preset_bundle;
     if (bundle == nullptr)
         return;
+    const bool same_side = choice.side > 0 && filament_side(filament) == choice.side;
     set_filament_side(filament, choice.side);
     if (choice.side > 0 && choice.size > 0.) {
         set_filament_rack_pin(filament, choice.size); // the size (clears a slot pin)
+    } else if (same_side && !printer_has_nozzle_rack(bundle->printer_config_with_project_sizes())) {
+        // The side it is on already, on a printer without a rack: the slot or size it has on another printer is not what was picked here.
     } else {
         // No size: neither a size nor a slot pin.
         bundle->set_filament_rack_slot(filament, 0);
@@ -5687,7 +5697,7 @@ void Sidebar::update_filament_tool_buttons()
         }
         if (rack_only && f < bundle->filament_presets.size()) {
             const int    slot  = bundle->filament_rack_slot_choice(f);
-            const double size  = filament_rack_pin(bundle->project_config, unsigned(f + 1));
+            const double size  = bundle->filament_rack_size_choice(f);
             wxString     label = slot > 0 ? wxString::Format("S%d", slot) : size > 0. ? from_u8(format_nozzle_diameter_word(size)) : wxString("A");
             wxString     what  = slot > 0 ? wxString::Format(_L("rack slot %d"), slot) :
                                  size > 0. ? wxString::Format(_L("a %s mm rack nozzle"), from_u8(format_nozzle_diameter_word(size))) : _L("Auto");
@@ -5768,11 +5778,13 @@ void Sidebar::set_filament_rack_pin(size_t filament, double diameter)
     auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
     std::vector<double> values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), diameter);
     // Per-nozzle process P9: a size pin replaces a slot pin (the slot would decide the size).
-    const bool slot_cleared = diameter > 0. && bundle->filament_rack_slot_choice(filament) > 0 && bundle->set_filament_rack_slot(filament, 0);
+    const bool slot_cleared = diameter > 0. && bundle->set_filament_rack_slot(filament, 0);
     if (values == pins->values && !slot_cleared)
         return;
     pins->values = std::move(values);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process: filament " << filament + 1 << " pinned to rack nozzle size " << diameter;
+    FlowType::update_filament_volume_types_for_nozzles();
+    update_filament_tool_buttons(); // the badge names the slot or size
     wxGetApp().plater()->update_project_dirty_from_presets();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
@@ -5792,6 +5804,8 @@ void Sidebar::set_filament_rack_slot(size_t filament, int slot)
     if (!bundle->set_filament_rack_slot(filament, slot))
         return;
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " pinned to rack slot " << slot;
+    FlowType::update_filament_volume_types_for_nozzles();
+    update_filament_tool_buttons(); // the badge names the slot or size
     // The Process tab's note and selector name what each slot prints.
     if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
         if (auto *tab_print = dynamic_cast<TabPrint *>(tab))
@@ -5910,6 +5924,7 @@ void Sidebar::on_nozzle_sizes_changed()
     bundle->remember_nozzle_diameter_override(*wxGetApp().app_config);
     // Owner bugs 2026-11-06: and the whole set (sizes, flow types, rack slots) for this printer, put back at the next start.
     bundle->remember_nozzle_rack(*wxGetApp().app_config);
+    FlowType::update_filament_volume_types_for_nozzles();
     // Per-nozzle process P8: the Process tab shows the Plate while the sizes change (a tool's profile depends on its size).
     // P9 (owner bug from P8): and the same tool again afterwards, when it still exists (its profile follows the new size).
     std::string shown_tool;
@@ -6198,7 +6213,7 @@ void Sidebar::apply_printer_section_sizes()
     const int row_h = SidebarProps::RowHeight(this);
     p->m_panel_printer_title->GetSizer()->SetMinSize(-1, row_h);
     p->m_text_printer_settings->SetMinSize(wxSize(FromDIP(20), -1));
-    p->panel_printer_preset->SetMinSize(wxSize(-1, FromDIP(CARD_H)));
+    p->panel_printer_preset->SetMinSize(wxSize(-1, std::max(::Label::TextDIP(CARD_H, this), FromDIP(CARD_COVER + 4))));
     for (wxSizerItem *item : p->panel_printer_preset->GetSizer()->GetChildren())
         item->SetBorder(FromDIP(ROW_GAP));
     m_bed_type_list->SetMinSize(wxSize(-1, row_h));
@@ -6260,7 +6275,7 @@ void Sidebar::apply_filament_section_sizes()
                                 p->m_btn_del_color_mix})
         btn->SetMinSize(FromDIP(wxSize(ICON_BTN, ICON_BTN)));
     for (Button *btn : {p->m_flushing_volume_btn, p->m_btn_batch_match, p->m_apply_all_btn})
-        btn->SetMinSize(wxSize(-1, FromDIP(TEXT_BTN_H)));
+        btn->SetMinSize(wxSize(-1, ::Label::RoomDIP(TEXT_BTN_H, this)));
     p->m_filament_swatches->SetMinSize(wxSize(0, FromDIP(SWATCH)));
     p->m_apply_all_combo->SetMinSize(wxSize(-1, row_h));
     for (size_t i = 0; i < p->m_filament_gaps.size(); ++i) // the filament rows bring a border of their own
@@ -14423,7 +14438,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                    .TopDockable(false)
                                    .BottomDockable(false)
                                    .Floatable(true)
-                                   .BestSize(wxSize(42 * wxGetApp().em_unit(), 90 * wxGetApp().em_unit())));
+                                   .BestSize(wxSize(42 * wxGetApp().room_em_unit(), 90 * wxGetApp().room_em_unit())));
 
     // UV editor pane for GLGizmoTextureDisplacement's LSCM unwrap preview - a resizable/dockable
     // sibling of "sidebar"/"main" like everything else registered on this same AUI manager, not a
@@ -14439,7 +14454,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                             .Caption(_L("UV Editor"))
                                             .Right()
                                             .Hide()
-                                            .BestSize(wxSize(40 * wxGetApp().em_unit(), 40 * wxGetApp().em_unit())));
+                                            .BestSize(wxSize(40 * wxGetApp().room_em_unit(), 40 * wxGetApp().room_em_unit())));
     // Closing the pane with its own X has to reach the gizmo, or its next update would simply show the pane again.
     q->Bind(wxEVT_AUI_PANE_CLOSE, [this](wxAuiManagerEvent &evt) {
         evt.Skip();
@@ -14464,6 +14479,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         wxString   layout = wxString::FromUTF8(cfg->get("window_layout"));
         if (!layout.empty()) {
             m_aui_mgr.LoadPerspective(layout, false);
+            // The docks are made again from `best_size` when the sidebar is shown below.
+            const int saved_text_size = TextSize::parse(cfg->get(TextSize::LAYOUT_KEY));
+            sidebar.BestSize(TextSize::layout_width(sidebar.best_size.GetWidth(), saved_text_size, TextSize::percent()),
+                             sidebar.best_size.GetHeight());
 
             // The UV editor is a transient, gizmo-driven pane (see show_uv_editor()); a saved layout
             // from a session that happened to close with it open would otherwise restore it visible on
@@ -17841,6 +17860,8 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
         auto layout = m_aui_mgr.SavePerspective();
         apply_sidebar_grip();
         wxGetApp().app_config->set("window_layout", layout.utf8_string());
+        if (!TextSize::is_default() || wxGetApp().app_config->has(TextSize::LAYOUT_KEY))
+            wxGetApp().app_config->set(TextSize::LAYOUT_KEY, std::to_string(TextSize::percent()));
     }
 }
 
@@ -18128,14 +18149,14 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
             if (!opt.empty()) {
                 if (iter != objects.end())
 				    wxGetApp().params_panel()->switch_to_object();
-                wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
+                jump_to_setting(opt);
 		    }
 		    return false;
 	    } : std::function<bool(wxEvtHandler *)>();
         auto hypertext = (mo || mi || !warning.opt_key.empty()) ? _u8L("Jump to") : "";
         if (mo) hypertext += std::string(" [") + mo->name + "]";
         if (mi) hypertext += std::string(" [") + mi->get_object()->name + "]";
-        if (!warning.opt_key.empty()) hypertext += std::string(" (") + warning.opt_key + ")";
+        if (!warning.opt_key.empty()) hypertext += jump_to_setting_name(warning.opt_key);
 
         // BBS disable support enforcer
         //if (text == "_SUPPORTS_OFF") {
@@ -25046,6 +25067,8 @@ void adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool linear, i
                            (infill_flow.mm3_per_mm() * (cur_flowrate + (pass == 2 ? 0.035 : 0.05)) / cur_flowrate);
     else
         max_infill_speed = filament_max_volumetric_speed / (infill_flow.mm3_per_mm() * (pass == 1 ? 1.2 : 1));
+    if (filament_max_volumetric_speed <= 0.) // 0 = no limit
+        max_infill_speed = std::numeric_limits<double>::max();
     double internal_solid_speed = std::floor(std::min(print_config->opt_float("internal_solid_infill_speed", 0), max_infill_speed));
     double top_surface_speed = std::floor(std::min(print_config->opt_float("top_surface_speed", 0), max_infill_speed));
 
@@ -33123,8 +33146,12 @@ int Plater::select_plate(int plate_index, bool need_slice)
             plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
-        // The nozzle strip shows the selected plate's filaments.
+        // The nozzle strip shows the selected plate's filaments, and so does the Process tab's note on a two-sided printer
+        // (each plate can have a manual map of its own). "Slice all" selects every plate in turn: the note waits.
         p->sidebar->request_nozzle_strip_refresh();
+        if (!p->m_slice_all && p->sidebar->filament_sides_supported())
+            if (auto *tab_print = dynamic_cast<TabPrint *>(wxGetApp().get_tab(Preset::TYPE_PRINT)))
+                tab_print->refresh_nozzle_header();
 
         PartPlate* part_plate = p->partplate_list.get_curr_plate();
         // Selecting a plate whose G-code file was deleted enables its Slice button again.

@@ -1,15 +1,22 @@
-// override_target_takes (McpReach.hpp): which keys an object, part or height range takes; and the plate types. Part of libslic3r_gui, not
+// override_target_takes (McpReach.hpp): which keys an object, part or height range takes; the plate types; and a filament slot's colours. Part of libslic3r_gui, not
 // libslic3r_automation, because it reads libslic3r's print config, which automation_tests do not link whole.
 
 #include "McpReach.hpp"
 
 #include "libslic3r/AsciiCtype.hpp"
+#include "libslic3r/FilamentColorLibrary.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Showcase/MultiColourFilament.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
@@ -121,6 +128,44 @@ bool is_per_slot_setting(const std::string& key)
     const std::vector<std::string>& per_extruder = print_config_def.extruder_option_keys();
     return key != "default_filament_profile" && // the names of the printer's own filaments, as many as there are
            std::find(per_extruder.begin(), per_extruder.end(), key) != per_extruder.end();
+}
+
+FilamentColourRequest parse_filament_colour(const nlohmann::json& value)
+{
+    FilamentColourRequest out;
+    const auto            refuse = [&out](std::string why) {
+        out.why = "filament_colour: " + std::move(why);
+        return out;
+    };
+    static const char* const k_form = "give {slot, colours}, such as {\"slot\": 0, \"colours\": [\"#FF0000\", \"#0000FF\"]}";
+    if (!value.is_object() || !value.contains("slot") || !value.contains("colours"))
+        return refuse(k_form);
+    for (auto it = value.begin(); it != value.end(); ++it)
+        if (it.key() != "slot" && it.key() != "colours" && it.key() != "gradient")
+            return refuse("no field \"" + it.key() + "\"; " + k_form);
+    const nlohmann::json& slot = value["slot"];
+    if (!slot.is_number_integer() || slot.get<std::int64_t>() < 0 || slot.get<std::int64_t>() > kMaxFilamentMapEntry)
+        return refuse("slot is the filament's number in the sidebar's list, from 0");
+    out.slot = slot.get<int>();
+    if (value.contains("gradient")) {
+        if (!value["gradient"].is_boolean())
+            return refuse("gradient is true or false");
+        out.gradient = value["gradient"].get<bool>();
+    }
+    const nlohmann::json colours = value["colours"].is_array() ? value["colours"] : nlohmann::json::array({value["colours"]});
+    for (const nlohmann::json& colour : colours) {
+        const std::string text = colour.is_string() ? colour.get<std::string>() : std::string();
+        // Stricter than the app's own reading, which drops an alpha and takes a missing '#'.
+        const std::string hex = text.size() == 7 && text.front() == '#' ? NormalizeFilamentHexColor(text) : std::string();
+        if (hex.empty())
+            return refuse("a colour is \"#RRGGBB\", not " + colour.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        out.colours.push_back(hex);
+    }
+    const std::size_t most = std::size_t(out.gradient ? MultiColour::GRADIENT_MAX_STOPS : MultiColour::MAX_COLOURS);
+    const std::size_t least = out.gradient ? 2 : 1;
+    if (out.colours.size() < least || out.colours.size() > most)
+        return refuse(std::to_string(least) + " to " + std::to_string(most) + (out.gradient ? " colours for a gradient" : " colours"));
+    return out;
 }
 
 bool override_target_takes(OverrideTarget target, const std::string& key)

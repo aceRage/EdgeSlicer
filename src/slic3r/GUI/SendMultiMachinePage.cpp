@@ -2,6 +2,7 @@
 #include "TaskManager.hpp"
 #include "GUI.hpp"
 #include "I18N.hpp"
+#include "DualNozzleState.hpp"
 #include "libslic3r/UploadName.hpp"
 
 #include "GUI_App.hpp"
@@ -674,6 +675,10 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
 
 
     std::vector<BBL::PrintParams> print_params;
+    // The send dialog's nozzle check, per printer: one without the rack nozzles the job needs is left out, another mounted size
+    // only asks. An unreported size says nothing.
+    PartPlate* plate = m_plater->get_partplate_list().get_plate(m_print_plate_idx);
+    wxString   left_out, differ;
 
     for (auto it = m_device_items.begin(); it != m_device_items.end(); ++it) {
         auto obj = it->second->get_obj();
@@ -681,12 +686,33 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
         if (obj && obj->is_online() && !obj->can_abort() && !obj->is_in_upgrading() && it->second->get_state_selected() == 1 && it->second->state_printable <= 2) {
 
             if (!it->second->is_blocking_printing(obj)) {
+                const SendNozzleCheck nozzles = DualNozzle::check_send_nozzles(obj, plate);
+                wxString&             list    = nozzles.level == SendNozzleCheck::Level::Refuse ? left_out : differ;
+                for (const wxString& text : DualNozzle::send_nozzle_texts(nozzles, obj->has_nozzle_rack()))
+                    list += "\n" + from_u8(obj->dev_name) + ": " + text;
+                if (nozzles.level == SendNozzleCheck::Level::Refuse)
+                    continue;
                 BBL::PrintParams params = request_params(obj);
                 print_params.push_back(params);
             }
         }
     }
 
+
+    if (!left_out.empty())
+        left_out = _L("The job is not sent to these printers:") + left_out;
+    if (print_params.empty() && !left_out.empty()) {
+        MessageDialog(this, left_out, "", wxICON_WARNING | wxOK).ShowModal();
+        return;
+    }
+    if (!left_out.empty() || !differ.empty()) {
+        wxString text = left_out;
+        if (!differ.empty())
+            text += (text.empty() ? wxString() : wxString("\n")) + differ.Mid(1);
+        MessageDialog ask(this, text + "\n\n" + _L("Do you want to continue?"), "", wxICON_WARNING | wxYES_NO);
+        if (ask.ShowModal() != wxID_YES)
+            return;
+    }
 
     if (print_params.size() <= 0) {
         MessageDialog msg_wingow(nullptr, _L("There is no device available to send printing."), "", wxICON_WARNING | wxOK);

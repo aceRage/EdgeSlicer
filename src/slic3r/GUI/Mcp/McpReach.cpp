@@ -121,7 +121,12 @@ bool is_project_config_key(const std::string& key)
 
 bool is_bed_type_key(const std::string& key) { return key == "curr_bed_type"; }
 
-bool is_project_setting_key(const std::string& key) { return is_plate_position_key(key) || is_project_config_key(key) || is_bed_type_key(key); }
+bool is_filament_colour_key(const std::string& key) { return key == "filament_colour"; }
+
+bool is_project_setting_key(const std::string& key)
+{
+    return is_plate_position_key(key) || is_project_config_key(key) || is_bed_type_key(key) || is_filament_colour_key(key);
+}
 
 std::string check_project_config_value(const std::string& key, const std::vector<double>& values, std::size_t filaments,
                                        std::size_t extruders)

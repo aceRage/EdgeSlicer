@@ -1,4 +1,6 @@
 #include "WebView.hpp"
+#include "TextSize.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -837,6 +839,21 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url, wxStr
             evt.Skip();
             WebView::ApplyFlutterTheme(webView);
         });
+        // Preferences > General > Text size. Not before the first page: on Windows the view has no backend until then.
+        if (!Slic3r::GUI::text_size_is_default())
+            webView->Bind(wxEVT_WEBVIEW_NAVIGATED, [webView](wxWebViewEvent &evt) {
+                evt.Skip();
+                void *backend = webView->GetNativeBackend();
+                if (backend == nullptr)
+                    return;
+                const float zoom = Slic3r::GUI::TextSize::factor();
+#ifdef __WXMAC__
+                Slic3r::GUI::WKWebView_setPageZoom(backend, zoom);
+#else
+                if (std::abs(webView->GetZoomFactor() - zoom) > 0.005f)
+                    webView->SetZoomFactor(zoom);
+#endif
+            });
     } else {
         BOOST_LOG_TRIVIAL(fatal) << __FUNCTION__ << ": failed. Use fake web view.";
         Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_FATAL, "bury_point_create webview fail and use fakewebview", BP_WEB_VIEW);

@@ -113,10 +113,9 @@ std::string filament_routing_layout(const ConfigBase &printer_config)
     std::string out = "n=";
     const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(printer_config.option("nozzle_diameter"));
     out += std::to_string(nozzles != nullptr ? nozzles->size() : 0);
-    out += ";rack=";
-    if (const auto *racks = dynamic_cast<const ConfigOptionInts *>(printer_config.option("extruder_max_nozzle_count")))
-        for (size_t i = 0; i < racks->values.size(); ++i)
-            out += (i > 0 ? "," : "") + std::to_string(racks->values[i]);
+    // The rack is left out: an H2C and an H2D route alike, so the sides, rack slots and rack sizes of a project stay when it goes from
+    // one to the other. A slot or size has no effect on the printer without a rack (filament_rack_slot_in_effect(),
+    // filament_rack_size_in_effect()) and is there again on the way back.
     const auto *semm = dynamic_cast<const ConfigOptionBool *>(printer_config.option("single_extruder_multi_material"));
     if (semm != nullptr && semm->value)
         out += ";semm";
@@ -715,7 +714,8 @@ std::vector<std::vector<PinnedRackTool>> pinned_rack_tools(const DynamicPrintCon
     const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
     if (rack_sources.empty() || nozzles == nullptr || nozzles->size() != 2 || !is_bambu_grouping_machine(config, 2))
         return out;
-    const auto *sizes = dynamic_cast<const ConfigOptionFloats *>(config.option("filament_rack_nozzle_diameter"));
+    const auto *sizes       = dynamic_cast<const ConfigOptionFloats *>(config.option("filament_rack_nozzle_diameter"));
+    const bool  takes_sizes = printer_takes_rack_sizes(config);
     DynamicPrintConfig on = config;
     on.erase("filament_nozzle_assignment");
     on.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
@@ -724,7 +724,7 @@ std::vector<std::vector<PinnedRackTool>> pinned_rack_tools(const DynamicPrintCon
         for (size_t f = 0; f < filaments; ++f)
             if (const std::string id = nozzle_filament_group_id(on, unsigned(f + 1)); !id.empty())
                 out[f].push_back({ id, e, nozzle_diameter_for_filament(on, unsigned(f + 1)),
-                                   sizes != nullptr && f < sizes->values.size() ? sizes->values[f] : 0., filament_rack_slot_pin(on, unsigned(f + 1)),
+                                   takes_sizes && sizes != nullptr && f < sizes->values.size() ? sizes->values[f] : 0., filament_rack_slot_in_effect(on, unsigned(f + 1)),
                                    rack_source_of(rack_sources, id, nullptr), {} });
     }
     return out;
@@ -1183,6 +1183,44 @@ bool realign_nozzle_filament_values(DynamicPrintConfig &config)
             log += " filament " + std::to_string(f + 1) + ": " + was[f] + " -> " + now[f] + (donor[f] >= 0 ? "" : " (plate widths)") + ";";
     BOOST_LOG_TRIVIAL(warning) << "per-nozzle process: the plate's filament map moved filaments to other nozzles, their per-nozzle values follow:" << log;
     recorded->values = now;
+    return changed;
+}
+
+bool follow_filament_flow_in_process_slots(ConfigBase &config)
+{
+    auto       *own      = dynamic_cast<ConfigOptionInts *>(config.option("nozzle_filament_process_slot", false));
+    const auto *ids      = dynamic_cast<const ConfigOptionInts *>(config.option("print_extruder_id"));
+    const auto *variants = dynamic_cast<const ConfigOptionStrings *>(config.option("print_extruder_variant"));
+    if (own == nullptr || ids == nullptr || variants == nullptr || ids->values.size() != variants->values.size())
+        return false;
+    bool changed = false;
+    for (size_t f = 0; f < own->values.size(); ++f) {
+        const int slot = own->values[f];
+        if (slot < 0 || size_t(slot) >= ids->values.size())
+            continue;
+        // fill_nozzle_process_slots() lays an extruder's slots out in blocks of one slot per variant: the extruder's own, then
+        // one block per process of its rack.
+        const int id    = ids->values[size_t(slot)];
+        size_t    begin = size_t(slot), end = size_t(slot);
+        while (begin > 0 && ids->values[begin - 1] == id)
+            --begin;
+        while (end < ids->values.size() && ids->values[end] == id)
+            ++end;
+        const size_t block = std::set<std::string>(variants->values.begin() + begin, variants->values.begin() + end).size();
+        // Counted from the end: a process split by nozzle size gives the extruder's own slots a length of their own.
+        const size_t first = end - std::min(end - begin, ((end - 1 - size_t(slot)) / block + 1) * block);
+        // A mixed filament's entry is a copy of the one of the filament it prints through.
+        const unsigned int filament = nozzle_filament_of(config, unsigned(f + 1));
+        const int          mode     = filament_flow_mode(config, filament > 0 ? filament - 1 : unsigned(f));
+        if (process_variant_flow_mode(variants->values[size_t(slot)]) == mode)
+            continue;
+        for (size_t s = first; s < first + block && s < end; ++s)
+            if (process_variant_flow_mode(variants->values[s]) == mode) {
+                own->values[f] = int(s);
+                changed        = true;
+                break;
+            }
+    }
     return changed;
 }
 

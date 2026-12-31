@@ -30,6 +30,7 @@
 #include "wxExtensions.hpp"
 #include "GUI_Utils.hpp"
 #include "Widgets/Button.hpp"
+#include "Widgets/TabRailLayout.hpp"
 
 class SwitchButton;
 class StaticBox;
@@ -75,10 +76,20 @@ class ParamsPanel : public wxPanel
         void free_sizers();
         void delete_subwindows();
         void refresh_tabs();
+        void place_page_strips(bool icons);
+        // What the icons beside the sidebar need when the sidebar is moved, folded or scrolled or a page has changed.
+        void follow_page_icons();
+        // The edge of the 3D view the sidebar is at now; None when it is not at one.
+        TabRailLayout::Side page_icons_side() const;
 
 	protected:
         wxBoxSizer* m_top_sizer { nullptr };
         wxBoxSizer* m_left_sizer { nullptr };
+        // Edge: the space above the page that only the tabs with names need.
+        wxSizerItem* m_page_gap { nullptr };
+        // The pages are icons beside the sidebar now, and what those showed last.
+        bool m_page_icons { false };
+        TabRailLayout::Content m_page_icons_seen;
         wxBoxSizer* m_mode_sizer { nullptr };
         // // BBS: new layout
         StaticBox* m_top_panel{ nullptr };
@@ -161,6 +172,13 @@ class ParamsPanel : public wxPanel
         bool is_active_and_shown_tab(wxPanel*tab);
         void update_mode();
         void msw_rescale();
+        // Edge: shows the sidebar's settings pages as the preference SETTING_SETTINGS_PAGES says: tabs with names, or
+        // icons beside the sidebar where that is at an edge of the 3D view (else tabs too). Works on the open window: the
+        // page shown and its scroll position stay.
+        void update_page_strips();
+        // The icons' content for the 3D view's frame, with positions on the screen; no pages when there are none to show.
+        TabRailLayout::Content page_icons() const;
+        void select_page(int item);
         void switch_to_global();
         void switch_to_object(bool with_tips = false);
         // Edge MCP: whether the Process panel's Global / Objects switch is on Objects.

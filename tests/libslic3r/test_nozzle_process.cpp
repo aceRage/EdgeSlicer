@@ -997,6 +997,9 @@ TEST_CASE("Printers of another filament routing layout get a fresh filament map"
     CHECK(filament_routing_layout(h2c) != filament_routing_layout(h3c));
     CHECK(filament_routing_layout(u1) != filament_routing_layout(h3c));
     CHECK(filament_routing_layout(h2c) == filament_routing_layout(h2c_06)); // another nozzle size keeps the project's map
+    DynamicPrintConfig h2d = h2c;
+    h2d.set_deserialize_strict({ { "extruder_max_nozzle_count", "1,1" } });
+    CHECK(filament_routing_layout(h2c) == filament_routing_layout(h2d)); // the same two extruders: sides and rack slots stay
 
     DynamicPrintConfig project;
     project.set_deserialize_strict({ { "filament_map", "1,2,2,1,1,1" },

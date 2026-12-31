@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 15:40-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -11802,6 +11802,12 @@ msgstr "Förbereder utskriftsjobb"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Onormal utskrifts fil data. Vänligen bered igen"
 
+msgid "The job is not sent to these printers:"
+msgstr "Jobbet skickas inte till dessa skrivare:"
+
+msgid "Do you want to continue?"
+msgstr "Fortsätta?"
+
 msgid "There is no device available to send printing."
 msgstr "Det finns ingen enhet tillgänglig att skicka utskriften till."
 
@@ -15738,6 +15744,9 @@ msgstr "Avbruten"
 msgid "Cancel upload"
 msgstr "Avbryt uppladdning"
 
+msgid "Extruder settings"
+msgstr "Extruderinställningar"
+
 msgid "Jump to"
 msgstr "Hoppa till"
 
@@ -16513,21 +16522,21 @@ msgstr "Ställ på extruder %d: %s mm (platserna i ställets ordning)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Nozzelstorlekar i detta projekt: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Ingen process passar denna nozzelstorlek"
+
+msgid "Nozzles"
+msgstr "Nozzlar"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filament på denna platta som skrivs ut här: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Ingen process passar denna nozzelstorlek"
 
 msgid "Click to change the nozzle."
 msgstr "Klicka för att byta nozzel."
 
 msgid "Empty slot"
 msgstr "Tom plats"
-
-msgid "Extruder settings"
-msgstr "Extruderinställningar"
 
 msgid "Sync from printer"
 msgstr "Synkronisera från skrivaren"
@@ -18152,9 +18161,6 @@ msgstr "Krökta ovansidor på ett overifierat skrivhuvud"
 msgid "I understand the risk, continue"
 msgstr "Jag förstår risken, fortsätt"
 
-msgid "Do you want to continue?"
-msgstr "Fortsätta?"
-
 msgid "Confirm slicing"
 msgstr "Bekräfta beredning"
 
@@ -18315,6 +18321,17 @@ msgstr "Bilden kunde inte tillämpas."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Bildfyllningen tillämpades: %1% facetter, %2% filament."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr "Textstorleken %s%% visas efter en omstart: starta om EdgeSlicer nu?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Om projektet har osparade ändringar blir du först ombedd att spara det."
+
+msgid "Restart now"
+msgstr "Starta om nu"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Byte av språk krävs för omstart.\n"
@@ -18672,6 +18689,19 @@ msgstr "Aktivera mörkt läge"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Det aktuella temat väljer ljust eller mörkt (huvudmenyn > Teman...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (standard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Gör texten i EdgeSlicer mindre eller större. Rader och knappar med text "
+"följer med, ikoner behåller sin storlek. Läggs till systemets skärmskalning "
+"och visas efter en omstart."
+
 msgid "Color set"
 msgstr "Färguppsättning"
 
@@ -18702,6 +18732,30 @@ msgstr "Färgblindvänlig (rödsvag)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Färgblindvänlig (blåsvag)"
+
+msgid "Settings pages"
+msgstr "Inställningssidor"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Hur sidofältet visar sidorna med process-, objekt- och plattinställningar "
+"(Kvalitet, Styrka, Hastighet...).\n"
+"Textflikar: flikar med namn ovanför inställningarna.\n"
+"Ikoner bredvid sidofältet: små ikoner som sticker ut från sidofältet i 3D-"
+"vyn, vilket ger mer plats åt inställningarna. Peka på en ikon för att se "
+"dess namn. När sidofältet är flytande visas flikarna med namn."
+
+msgid "Text tabs"
+msgstr "Textflikar"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikoner bredvid sidofältet"
 
 msgid "Privacy"
 msgstr "Integritet"
@@ -20634,33 +20688,6 @@ msgstr ""
 "Det finns några okända filament i AMS-mappningen. Kontrollera om det är de "
 "filament som krävs. Om de är okej, klicka du på \"Confirm\" för att börja "
 "skriva ut."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Detta jobb bereddes för nozzelstorlekar som skrivaren inte har på den "
-"extrudern: %s. Ändra nozzelstorlekarna i sidofältet i Förbered (eller "
-"synkronisera dem från skrivaren) och bered igen."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "nozzel i förinställningen: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "nozzel memorerat: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Nozzeldiametern i den beredda filen stämmer inte med den sparade nozzeln. Om "
-"du nyligen har bytt nozzel, gå till Enhet > Skrivardelar för att ändra "
-"inställningarna."
 
 #, c-format
 msgid ""
@@ -43605,6 +43632,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "nozzel i inställning: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "nozzel memorerat: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49450,9 +49481,6 @@ msgstr "ingen AMS"
 msgid "external spool (%s)"
 msgstr "extern spole (%s)"
 
-msgid "no usable nozzle"
-msgstr "ingen användbar nozzel"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49507,9 +49535,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: fack %s är inte längre laddat."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"För %s extruder finns ingen användbar nozzel med detta projekts diameter."
+"Detta jobb bereddes för nozzelstorlekar som skrivaren inte har på den "
+"extrudern: %s. Ändra nozzelstorlekarna i sidofältet i Förbered (eller "
+"synkronisera dem från skrivaren) och bered igen."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Nozzeldiametern i den beredda filen stämmer inte med den sparade nozzeln. Om "
+"du nyligen har bytt nozzel, gå till Enhet > Skrivardelar för att ändra "
+"inställningarna."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "nozzel i förinställningen: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -56567,13 +56613,6 @@ msgstr ""
 "Temat \"%s\" har tillämpats. Dess typsnitt visas efter en omstart: starta om "
 "EdgeSlicer nu?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Om projektet har osparade ändringar blir du först ombedd att spara det."
-
-msgid "Restart now"
-msgstr "Starta om nu"
-
 msgid "Choose a theme"
 msgstr "Välj ett tema"
 
@@ -59595,9 +59634,6 @@ msgstr "Privat materialstatistik"
 msgid "IP-Address"
 msgstr "IP-adress"
 
-msgid "Nozzles"
-msgstr "Nozzlar"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -61351,6 +61387,43 @@ msgstr "Länkar till denna dator eller ett lokalt nätverk godtas inte."
 msgid "The link redirects too many times."
 msgstr "Länken omdirigerar för många gånger."
 
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Extrudern (%1%) har ingen användbar nozzel. Kontrollera den innan du skriver "
+"ut."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Extrudern (%1%) och dess ställ har ingen användbar nozzel på %2% mm, som det "
+"här projektet använder. Lägg till en innan du skriver ut."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Skrivaren anger ingen nozzelstorlek för extrudern (%1%). Det här projektet "
+"använder %2% mm: kontrollera nozzeln innan du skriver ut."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Extrudern (%1%) har en nozzel på %2% mm, det här projektet använder %3% mm. "
+"Byt den innan du skriver ut."
+
+msgid "no usable nozzle"
+msgstr "ingen användbar nozzel"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "har %1% mm, behöver %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61731,6 +61804,11 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "För %s extruder finns ingen användbar nozzel med detta projekts diameter."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

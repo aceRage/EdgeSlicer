@@ -1,4 +1,5 @@
 #include "StepMeshDialog.hpp"
+#include "Widgets/Label.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 
 #include <thread>
@@ -122,7 +123,7 @@ StepMeshDialog::StepMeshDialog(wxWindow* parent, Slic3r::Step& file, double line
     wxFont font(10, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false);
     font.SetUnderlined(true);
     tips->SetForegroundColour(StateColor::darkModeColorFor(wxColour(0, 151, 137)));
-    tips->SetFont(font);
+    tips->SetFont(Label::ScaledFont(font));
     tips->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e) {
         Slic3r::GUI::launch_default_browser("https://github.com/SoftFever/OrcaSlicer/wiki/stl-transformation");
     });

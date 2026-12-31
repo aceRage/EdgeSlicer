@@ -107,7 +107,7 @@ void TabWrap::updateMetrics()
     // A language with taller letters gets taller tabs.
     int height = 0;
     GetTextExtent("Ag", nullptr, &height, nullptr, nullptr, &m_font);
-    m_tab_height = std::max(FromDIP(TAB_HEIGHT), height + 2 * border_width + FromDIP(4));
+    m_tab_height = std::max(Label::TextDIP(TAB_HEIGHT, this), height + 2 * border_width + FromDIP(4));
 }
 
 void TabWrap::measure()

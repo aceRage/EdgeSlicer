@@ -70,6 +70,7 @@
 #include "Widgets/Label.hpp"
 #include "Widgets/TabCtrl.hpp"
 #include "Widgets/TabWrap.hpp"
+#include "SettingsPageIcons.hpp"
 #include "MarkdownTip.hpp"
 #include "Search.hpp"
 #include "BedShapeDialog.hpp"
@@ -1474,7 +1475,7 @@ void Tab::refresh_nozzle_controls()
     // P2: which filaments print on the shown nozzle (the sidebar's filament menu assigns them).
     {
         wxString on_nozzle;
-        const std::vector<size_t> nozzles = m_preset_bundle->filament_nozzles();
+        const std::vector<size_t> nozzles = m_preset_bundle->filament_nozzles_for_hand_set_sides(Sidebar::current_plate_manual_map());
         for (size_t f = 0; f < nozzles.size(); ++f)
             if (nozzles[f] == e)
                 on_nozzle += (on_nozzle.empty() ? "" : ", ") + wxString::Format("%d", int(f + 1));
@@ -10440,6 +10441,8 @@ void Tab::rebuild_page_tree()
                         std::make_pair(0x6B6B6C, (int) StateColor::NotChecked),
                         std::make_pair(p->get_item_colour(), (int) StateColor::Normal)));
         m_tabctrl->SetItemChanges(curr_item, p->m_changed_count);
+        const auto own_icon = m_category_icon.find(p->title());
+        m_tabctrl->SetItemIcon(curr_item, settings_page_icon(into_u8(p->title()), own_icon != m_category_icon.end() ? own_icon->second : std::string()));
         if (translate_category(p->title(), m_type) == selected)
             item = curr_item;
         curr_item++;
@@ -11147,7 +11150,7 @@ void Tab::set_expanded(bool value)
     if (value) {
         if (m_presets_choice)
             m_main_sizer->Show(m_presets_choice);
-        m_main_sizer->Show(m_tabctrl);
+        m_main_sizer->Show(m_tabctrl, m_page_strip_shown);
     }
     else {
         m_active_page = NULL;
@@ -11155,6 +11158,13 @@ void Tab::set_expanded(bool value)
             m_main_sizer->Hide(m_presets_choice);
         m_main_sizer->Hide(m_tabctrl);
     }
+}
+
+void Tab::show_page_strip(bool show)
+{
+    m_page_strip_shown = show;
+    m_main_sizer->Show(m_tabctrl, show);
+    m_main_sizer->Layout();
 }
 
 // BBS: new layout
