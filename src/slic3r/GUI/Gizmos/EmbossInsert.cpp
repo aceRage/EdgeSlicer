@@ -453,7 +453,7 @@ bool EmbossInsert::draw_svgs_tab(Context &ctx)
                     show_error(nullptr, GUI::format(_u8L("The SVG file is too large to be inserted into the text (limit %1% MB) (%2%)."),
                                                     limit_mb, file_name));
                 } else {
-                    show_error(nullptr, GUI::format(_u8L("The SVG file cannot be inserted into the text (%1%): %2%."), file_name, error));
+                    show_error(nullptr, GUI::format(_u8L("The SVG file cannot be inserted into the text (%1%): %2%."), file_name, _u8L(error)));
                 }
                 BOOST_LOG_TRIVIAL(warning) << "Inline SVG refused: " << error;
             } else {

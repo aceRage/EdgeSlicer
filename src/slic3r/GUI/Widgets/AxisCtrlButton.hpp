@@ -6,9 +6,28 @@
 #include <wx/combo.h>
 #include "../wxExtensions.hpp"
 #include "StateHandler.hpp"
+#include "../AgentRegions.hpp"
 
+// The dial's rings and which of its nine parts a point is in. No window in here: the unit tests run it as it is.
+namespace AxisDial {
 
-class AxisCtrlButton : public wxWindow
+struct Rings
+{
+    double outer, inner, blank, home; // radii, the largest first
+    double gap;                       // half the width of the two diagonal gaps
+};
+
+constexpr int PARTS = 9;     // 0-3 the outer ring (up, left, down, right), 4-7 the inner one, 8 home
+constexpr int NONE  = 9;     // outside the dial, or in a gap
+constexpr int KEEP  = -1;    // the thin ring around home: the part stays the one it was
+
+int         part_at(const Rings& rings, double x, double y); // from the dial's centre, y down
+wxPoint     part_centre(const Rings& rings, int part);       // from the dial's centre
+const char* part_name(int part);                             // "Y +10", "X -1", "home"
+
+} // namespace AxisDial
+
+class AxisCtrlButton : public wxWindow, public Slic3r::GUI::HasAgentRegions
 {
     wxSize minSize;
     double stretch;
@@ -60,6 +79,9 @@ public:
     void SetBitmap(ScalableBitmap &bmp);
 
     void Rescale();
+
+    // The nine parts of the dial, for the automation.
+    std::vector<Slic3r::GUI::AgentRegion> agent_regions() const override;
 
 private:
     void updateParams();

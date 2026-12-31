@@ -88,6 +88,11 @@ bool nozzle_strip_printer_has_type(const ConfigBase &printer, NozzleVolumeType t
 // "R1-R5", "T3-T4", "R1, R3", "1-3": labels that share a prefix and run in sequence are shortened.
 std::string collapse_nozzle_strip_labels(const std::vector<std::string> &labels);
 
+// The nozzles in one line, for the folded nozzle section (UTF-8, with a middle dot and a multiplication sign):
+// "L 0.4 - R 6 x 0.4", "T1-T3 0.4 - T4 0.6 HF", "0.4" for a single nozzle. Every size and every flow type other than Standard
+// is named, so nozzles that differ never read alike; empty rack positions are left out (an empty rack reads "-").
+std::string nozzle_strip_summary(const std::vector<NozzleStripTile> &tiles);
+
 // One chip of the Process tab: a tool of the selector (an extruder, or a size of its rack) with the tiles it covers.
 struct NozzleChip
 {

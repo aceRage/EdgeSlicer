@@ -85,10 +85,11 @@ inline double peak_speed(const std::string &gcode, const DynamicPrintConfig &con
     return peak;
 }
 
-// The shipped Snapmaker presets (the U1's TPU), loaded once.
-inline PresetBundle &snapmaker_bundle()
+// A vendor's shipped presets, loaded once.
+inline PresetBundle &vendor_bundle(const std::string &vendor)
 {
-    static std::unique_ptr<PresetBundle> bundle;
+    static std::map<std::string, std::unique_ptr<PresetBundle>> bundles;
+    std::unique_ptr<PresetBundle>                              &bundle = bundles[vendor];
     if (bundle)
         return *bundle;
     const std::string             saved_data_dir = data_dir();
@@ -100,7 +101,7 @@ inline PresetBundle &snapmaker_bundle()
     library->load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
                                            ForwardCompatibilitySubstitutionRule::EnableSilent);
     bundle = std::make_unique<PresetBundle>();
-    bundle->load_vendor_configs_from_json(profiles, "Snapmaker", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+    bundle->load_vendor_configs_from_json(profiles, vendor, PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
                                           library.get());
     set_data_dir(saved_data_dir);
     return *bundle;
@@ -110,7 +111,7 @@ inline PresetBundle &snapmaker_bundle()
 // Flow column (the shipped one has Standard only) with twice the flow limit, and prints with the asked-for flow type.
 inline DynamicPrintConfig u1_tpu_config(const std::string &layer_height, bool high_flow)
 {
-    PresetBundle &bundle = snapmaker_bundle();
+    PresetBundle &bundle = vendor_bundle("Snapmaker");
     bundle.printers.select_preset_by_name("Snapmaker U1 (0.4 nozzle)", true);
     bundle.prints.select_preset_by_name(layer_height + "mm Standard @Snapmaker U1 (0.4 nozzle)", true);
     bundle.filaments.select_preset_by_name("Generic TPU @U1 0.4 nozzle", true);

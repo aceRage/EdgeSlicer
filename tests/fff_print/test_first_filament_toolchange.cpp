@@ -10,7 +10,9 @@
 
 #include "test_data.hpp"
 
+#include <algorithm>
 #include <initializer_list>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -164,4 +166,52 @@ TEST_CASE("A temperature in the filament start G-code wins on a one-filament sin
     REQUIRE(after.temperatures.size() >= 2);
     CHECK(after.temperatures.front() == slicer_temp);
     CHECK(after.temperatures.back() == custom_temp);
+}
+
+// The change G-code before the first layer named the previous filament's temperature of the later layers (an X1C heated
+// to it with M104 S[old_filament_temp]); while a tower primes the filaments it named the new filament's too.
+TEST_CASE("A filament change before the first layer names the first layer temperatures", "[MultiFilament][Regression]")
+{
+    const bool priming = GENERATE(false, true);
+    DYNAMIC_SECTION((priming ? "priming on the tower" : "change after the start G-code"))
+    {
+        DynamicPrintConfig config = multifilament_config(2, {
+            { "single_extruder_multi_material",         "1" },
+            { "nozzle_temperature_initial_layer",       "215,225" },
+            { "nozzle_temperature",                     "235,245" },
+            { "machine_start_gcode",                    "T1\n" },
+            { "change_filament_gcode",                  "M118 CHANGE [previous_extruder] [next_extruder] [old_filament_temp] [new_filament_temp]\n" },
+            { "outer_wall_filament",                    "2" },
+            { "enable_prime_tower",                     priming ? "1" : "0" },
+            { "single_extruder_multi_material_priming", priming ? "1" : "0" },
+            { "wipe_tower_x",                           "15" },
+            { "wipe_tower_y",                           "15" },
+        });
+        const std::string gcode = slice_cube(config);
+        if (priming)
+            REQUIRE(gcode.find("; CP PRIMING START") != std::string::npos);
+
+        std::istringstream stream(gcode);
+        std::vector<int>   changes(3, 0); // before the first layer, on it, after it
+        size_t             layer = 0;
+        for (std::string line; std::getline(stream, line);) {
+            if (line.rfind(";LAYER_CHANGE", 0) == 0 || line.rfind("; CHANGE_LAYER", 0) == 0)
+                ++layer;
+            if (line.rfind("M118 CHANGE ", 0) != 0)
+                continue;
+            INFO("layer " << layer << ": " << line);
+            std::istringstream values(line.substr(12));
+            int                from = -1, to = -1, old_temp = 0, new_temp = 0;
+            values >> from >> to >> old_temp >> new_temp;
+            const std::vector<int> temps = layer <= 1 ? std::vector<int>{ 215, 225 } : std::vector<int>{ 235, 245 };
+            REQUIRE(to >= 0);
+            REQUIRE(to < 2);
+            CHECK(new_temp == temps[size_t(to)]);
+            if (from >= 0)
+                CHECK(old_temp == temps[size_t(from)]);
+            ++changes[std::min<size_t>(layer, 2)];
+        }
+        CHECK(changes[0] > 0);
+        CHECK(changes[2] > 0);
+    }
 }

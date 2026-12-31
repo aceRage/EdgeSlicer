@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -46,8 +47,17 @@ std::string leaf(const std::string& path)
 const std::vector<std::string>& read_extensions(FileUse use)
 {
     static const std::vector<std::string> project{".3mf"};
-    static const std::vector<std::string> model{".stl", ".3mf", ".amf", ".step", ".stp"};
-    return use == FileUse::OpenProject ? project : model;
+    // .obj / .gltf / .glb / .fbx read files next to themselves (an .mtl and its image, .bin buffers and images, an
+    // external texture). The readers take only a file inside the model's own folder (OBJ mtllib and FBX textures:
+    // ResourcePathUtils; OBJ images and glTF sidecars: uri_is_safe_relative), never another machine.
+    static const std::vector<std::string> model{".stl", ".3mf", ".amf", ".step", ".stp", ".obj", ".gltf", ".glb"
+#ifdef SLIC3R_TEXTURE_IMPORT
+                                                , ".fbx"
+#endif
+    };
+    static const std::vector<std::string> gcode{".gcode"};
+    static const std::vector<std::string> sliced{".gcode.3mf"};
+    return use == FileUse::OpenProject ? project : use == FileUse::ViewGcode ? gcode : use == FileUse::ViewSliced ? sliced : model;
 }
 
 bool is_device_name(const std::string& name)
@@ -107,8 +117,10 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows)
     }
 
     const std::string name = lower(leaf(path));
+    if (use == FileUse::PickedFile)
+        return is_program_name(name) ? refuse("unsupported_type", "A file of a type the system runs is not opened") : FileRefusal{};
     // A sliced file carries G-code, and the app opens it in its G-code viewer mode.
-    if (ends_with(name, ".gcode.3mf") || ends_with(name, ".gcode"))
+    if ((ends_with(name, ".gcode.3mf") && use != FileUse::ViewSliced) || (ends_with(name, ".gcode") && use != FileUse::ViewGcode))
         return refuse("unsupported_type", "A sliced file is not opened");
     if (ends_with(name, ".zip.amf"))
         return refuse("unsupported_type", "A zipped model file is not read");
@@ -119,7 +131,27 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows)
     for (const std::string& ext : read_extensions(use))
         list += (list.empty() ? "" : ", ") + ext;
     return refuse("unsupported_type", use == FileUse::OpenProject ? "A project is a .3mf file; project_import reads model files" :
+                                      use == FileUse::ViewGcode   ? "The G-code viewer opens a .gcode file" :
+                                      use == FileUse::ViewSliced  ? "A sliced project is a .gcode.3mf file" :
                                                                       "Model files read: " + list);
+}
+
+FileUse project_open_use(const std::string& path, bool agent_test_mode)
+{
+    const std::string name = lower(leaf(path));
+    if (!agent_test_mode)
+        return FileUse::OpenProject;
+    return ends_with(name, ".gcode") ? FileUse::ViewGcode : ends_with(name, ".gcode.3mf") ? FileUse::ViewSliced : FileUse::OpenProject;
+}
+
+bool is_program_name(const std::string& name)
+{
+    static const char* const types[] = {".exe",  ".dll", ".com", ".scr", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe",     ".js",   ".jse",
+                                        ".wsf",  ".wsh", ".hta", ".msi", ".msp", ".cpl", ".reg", ".lnk",  ".url", ".scf",     ".jar",  ".sys",
+                                        ".pif",  ".inf", ".ocx", ".so",  ".sh",  ".app", ".dmg", ".pkg",  ".run", ".command", ".dylib", ".desktop",
+                                        ".appimage"};
+    const std::string lowered = lower(name);
+    return std::any_of(std::begin(types), std::end(types), [&lowered](const char* type) { return ends_with(lowered, type); });
 }
 
 FileRefusal check_vendor_id(const std::string& vendor, const std::vector<std::string>& known)

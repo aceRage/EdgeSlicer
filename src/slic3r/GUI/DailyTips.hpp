@@ -4,9 +4,11 @@
 #include "HintNotification.hpp"
 
 //#include <wx/time.h>
+#include <cstddef>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
-#include <memory>
 
 namespace Slic3r { namespace GUI {
 
@@ -29,6 +31,15 @@ public:
     void expand(bool expand = true);
     void collapse();
     bool is_expanded();
+    // Edge (mcp gaps 22): what the panel shows, for app_state. Nothing before it was drawn for the first time.
+    struct Shown
+    {
+        std::string text; // the headline, a line break, the tip
+        std::size_t page  = 0; // of `pages`, from 1
+        std::size_t pages = 0;
+        bool        collapsed = false; // only the word "Daily Tips" is drawn
+    };
+    std::optional<Shown> shown() const;
     void on_change_color_mode(bool is_dark);
     void set_fade_opacity(float opacity);
 

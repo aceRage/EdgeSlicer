@@ -18,6 +18,7 @@
 // Not ported: preset_save / rename / delete, the filament slot commands, the Preferences commands
 // (preferences_get / preferences_set), plate settings.
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "slic3r/GUI/Mcp/McpFileRules.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
@@ -50,6 +51,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <set>
 #include <exception>
 #include <optional>
@@ -148,6 +150,23 @@ std::string setting_text(const std::string& key, const json& value)
         return out;
     }
     fail("invalid_value", key + ": give the value as text, a number, a boolean or a list of those");
+}
+
+std::size_t list_size(const ConfigOption* option)
+{
+    const auto* list = dynamic_cast<const ConfigOptionVectorBase*>(option);
+    return list != nullptr ? list->size() : 0;
+}
+
+// Edge (mcp gaps 21): one value for a setting with one per extruder or flow type would take the place of all of them.
+// The setting's field writes the one on view and leaves the others, so the caller has to say what each becomes. In
+// agent test mode only: elsewhere settings_set takes the shorter list as before.
+void refuse_shorter_list(const std::string& key, const ConfigOption* held, const ConfigOption* given)
+{
+    if (!AgentTestMode::enabled() || held == nullptr || !is_per_slot_setting(key))
+        return;
+    if (const std::string why = short_list_refusal(key, list_size(held), list_size(given), held->serialize()); !why.empty())
+        throw ToolFailure(why, {{"code", "invalid_value"}, {"key", key}, {"wanted", list_size(held)}, {"given", list_size(given)}});
 }
 
 // ---- object, part and height range targets (Edge, settings reach 2026-12-12) --------------------
@@ -360,6 +379,10 @@ json target_settings_set(const TargetArgs& t, const std::vector<std::pair<std::s
         } catch (const std::exception& e) {
             throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
         }
+        // An override starts as a copy of the process's list, so it is as long; one there already may be longer.
+        const ConfigOption* own     = h.config->has(key) ? h.config->option(key) : nullptr;
+        const ConfigOption* process = ui_bundle().prints.get_edited_preset().config.option(key);
+        refuse_shorter_list(key, list_size(own) > list_size(process) ? own : process, parsed.option(key));
         if (key == "extruder") {
             const int slot = parsed.opt_int("extruder");
             if (slot < 0 || slot > filaments)
@@ -908,7 +931,9 @@ void register_preset_tools(CommandCatalog& catalog)
         "do: they stay unsaved edits of that preset (settings_get lists them as `modified`), and nothing is saved as a "
         "preset. An undo does not revert a preset-scoped change (same as the app: preset edits are outside the project "
         "undo stack). `values` maps setting names to values: text in the form a preset file has, or a number, a "
-        "boolean, or a list for a per-filament or per-extruder setting. All are checked before any is applied. "
+        "boolean, or a list for a setting with one value per extruder or flow type (settings_get shows how many): give them "
+        "all, a shorter list drops the others' values and is refused in agent test mode (invalid_value, the count in `wanted`). "
+        "All are checked before any is applied. "
         "Refused, with code refused_key and the key's class: where a printer is reached (print_host, host_type, "
         "printhost_*, ...), what runs a program (post_process*, plugin keys) and files the app opens by itself "
         "(bed_custom_model, bed_custom_texture). The app's own preferences are not settings of a preset and cannot be "
@@ -921,7 +946,7 @@ void register_preset_tools(CommandCatalog& catalog)
         "extruder, its filament from 1, 0 for the default). null removes an override (a height range keeps its "
         "layer_height). One undo step (undo reverts it); the object list shows the object's settings row. Refused "
         "with unknown_key: a key the target does not take. The project's own keys (wipe_tower_x / wipe_tower_y, "
-        "flush_volumes_matrix, flush_multiplier, filament_map*) are set with project_set_settings, and refused here "
+        "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type, filament_colour) are set with project_set_settings, and refused here "
         "with code project_key.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 100}, {"description", "Setting name to value; null removes an object's override."}}},
@@ -972,8 +997,11 @@ void register_preset_tools(CommandCatalog& catalog)
                     } catch (const std::exception& e) {
                         throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
                     }
+                    refuse_shorter_list(key, edited.config.option(key), config.option(key));
                 }
-                preset_tab(kind).load_config(config);
+                Tab& tab = preset_tab(kind);
+                tab.load_config(config);
+                tab.refresh_page_rows(); // load_config() leaves the rows of the open page as they were
                 ui_plater().on_config_change(config);
                 PresetCollection& now    = preset_collection(ui_bundle(), kind);
                 json              result = json::object();

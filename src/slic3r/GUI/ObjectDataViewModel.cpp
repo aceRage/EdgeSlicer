@@ -43,6 +43,8 @@ static constexpr char LayerIcon[]       = "height_range_layer";
 static constexpr char WarningIcon[]     = "obj_warning";
 static constexpr char WarningManifoldIcon[] = "obj_warning";
 static constexpr char LockIcon[]            = "cut_";
+// Object filament overrides PR 6: the badge of an object with its own filament overrides.
+static constexpr char FilamentOverridesIcon[] = "spool";
 
 ObjectDataViewModelNode::ObjectDataViewModelNode(PartPlate* part_plate, wxString name) :
     m_parent(nullptr),
@@ -73,6 +75,8 @@ const std::map<InfoItemType, InfoItemAtributes> INFO_ITEMS{
             //{ InfoItemType::Sinking,             {L("Sinking"),                 "objlist_sinking"}, },
             { InfoItemType::CutConnectors,       {L("Cut connectors"),          "cut_connectors" },    },
             { InfoItemType::FuzzySkin,           {L("Paint-on fuzzy skin"),     "objlist_fuzzy_skin_paint" }, },
+            { InfoItemType::Inset,               {L("Painted insets"),     "objlist_inset_paint" }, },
+            { InfoItemType::NoTopLayers,         {L("No top layers"),       "objlist_no_top_layers" }, },
             { InfoItemType::HeightPattern,       {L("Color Pattern"),   "height_range_modifier" }, },
 };
 
@@ -113,7 +117,7 @@ ObjectDataViewModelNode::ObjectDataViewModelNode(ObjectDataViewModelNode* parent
     m_plate_idx(plate_idx)
 {
     if (type == itSettings) {
-        m_name = "Settings to modified";
+        m_name = _L("Settings to modified");
     }
     else if (type == itInstanceRoot) {
         m_name = _(_devL("Instances"));
@@ -505,6 +509,7 @@ ObjectDataViewModel::ObjectDataViewModel()
     m_warning_bmp = create_scaled_bitmap(WarningIcon);
     m_warning_manifold_bmp = create_scaled_bitmap(WarningManifoldIcon);
     m_lock_bmp = create_scaled_bitmap(LockIcon);
+    m_filament_overrides_bmp = create_scaled_bitmap(FilamentOverridesIcon);
 
     for (auto item : INFO_ITEMS)
         m_info_bmps[item.first] = create_scaled_bitmap(item.second.bmp_name);
@@ -596,7 +601,7 @@ void ObjectDataViewModel::UpdateBitmapForNode(ObjectDataViewModelNode *node)
         return fallback;
     };
 
-    if (!node->has_warning_icon() && !node->has_lock()) {
+    if (!node->has_warning_icon() && !node->has_lock() && !node->has_filament_overrides()) {
         node->SetBitmap(is_volume_node ? (
             node->is_text_volume() ? bitmap_at(m_text_volume_bmps, m_empty_bmp) :
             node->is_svg_volume() ? bitmap_at(m_svg_volume_bmps, m_empty_bmp) :
@@ -609,6 +614,8 @@ void ObjectDataViewModel::UpdateBitmapForNode(ObjectDataViewModelNode *node)
         scaled_bitmap_name += node->warning_icon_name();
     if (node->has_lock()) 
         scaled_bitmap_name += LockIcon;
+    if (node->has_filament_overrides())
+        scaled_bitmap_name += FilamentOverridesIcon;
     if (is_volume_node)
         scaled_bitmap_name += std::to_string(vol_type);
     scaled_bitmap_name += (wxGetApp().dark_mode() ? "-dm" : "-lm");
@@ -624,12 +631,17 @@ void ObjectDataViewModel::UpdateBitmapForNode(ObjectDataViewModelNode *node)
             bmps.emplace_back(node->warning_icon_name() == WarningIcon ? m_warning_bmp : m_warning_manifold_bmp);
         if (node->has_lock()) {
             if (!bmps.empty()) // ORCA: Add spacing between icons if there are multiple
-                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().em_unit() / 10) * 4));
+                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().display_em_unit() / 10) * 4));
             bmps.emplace_back(m_lock_bmp);
+        }
+        if (node->has_filament_overrides()) {
+            if (!bmps.empty())
+                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().display_em_unit() / 10) * 4));
+            bmps.emplace_back(m_filament_overrides_bmp);
         }
         if (is_volume_node) {
             if (!bmps.empty()) // ORCA: Add spacing between icons if there are multiple
-                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().em_unit() / 10) * 4));
+                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().display_em_unit() / 10) * 4));
             bmps.emplace_back(
                 node->is_text_volume() ? bitmap_at(m_text_volume_bmps, m_empty_bmp) :
                 node->is_svg_volume() ? bitmap_at(m_svg_volume_bmps, m_empty_bmp) :
@@ -2502,6 +2514,7 @@ void ObjectDataViewModel::Rescale()
     m_warning_bmp = create_scaled_bitmap(WarningIcon);
     m_warning_manifold_bmp = create_scaled_bitmap(WarningManifoldIcon);
     m_lock_bmp = create_scaled_bitmap(LockIcon);
+    m_filament_overrides_bmp = create_scaled_bitmap(FilamentOverridesIcon);
 
     for (auto item : INFO_ITEMS)
         m_info_bmps[item.first] = create_scaled_bitmap(item.second.bmp_name);
@@ -2595,6 +2608,18 @@ void ObjectDataViewModel::UpdateWarningIcon(const wxDataViewItem& item, const st
         DeleteWarningIcon(item, true);
     else
         AddWarningIcon(item, warning_icon_name);
+}
+
+void ObjectDataViewModel::UpdateFilamentOverridesIcon(const wxDataViewItem &item, bool has_overrides)
+{
+    if (!item.IsOk())
+        return;
+    ObjectDataViewModelNode *node = static_cast<ObjectDataViewModelNode *>(item.GetID());
+    if (!(node->GetType() & itObject) || node->has_filament_overrides() == has_overrides)
+        return;
+    node->SetFilamentOverrides(has_overrides);
+    UpdateBitmapForNode(node);
+    ItemChanged(item);
 }
 
 void ObjectDataViewModel::UpdateCutObjectIcon(const wxDataViewItem &item, bool has_lock)

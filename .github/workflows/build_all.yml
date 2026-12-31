@@ -128,6 +128,72 @@ jobs:
         echo "ver_pure=$ver_pure" >> $GITHUB_ENV
         echo "date=$(date +'%Y%m%d')" >> $GITHUB_ENV
       shell: bash
+
+    # UltraNet: EdgeSlicer's private clean-room Bambu network plug-in, aceRage/ultranet, under the
+    # same rules as in build_orca.yml: a read-only deploy key fetches it, the checkout leaves the
+    # workspace before anything else runs and is deleted when the build step ends, compiler output
+    # never reaches this public log, no step uploads it, and without the secret (forks) the Flatpak
+    # carries no plug-in, as before.
+    # One more rule here: flatpak-builder copies the whole workspace into .flatpak-builder, and that
+    # folder is saved in the Actions cache, which pull requests from forks can read. So the plug-in
+    # is compiled before flatpak-builder starts, and only the compiled files and their marker enter
+    # the workspace. It is compiled inside the manifest's SDK: this container is another system than
+    # the runtime the app gets.
+    - name: UltraNet - check for the deploy key
+      id: ultranet
+      shell: bash
+      env:
+        ULTRANET_DEPLOY_KEY: ${{ secrets.ULTRANET_DEPLOY_KEY }}
+      run: |
+        if [ -n "$ULTRANET_DEPLOY_KEY" ]; then
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "ULTRANET_DEPLOY_KEY is set: the UltraNet network plug-in will be built and bundled."
+        else
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::ULTRANET_DEPLOY_KEY is not set - skipping UltraNet; this Flatpak carries no network plug-in (Bambu LAN printing unavailable), exactly as before."
+        fi
+
+    - name: UltraNet - fetch (deploy key)
+      if: steps.ultranet.outputs.enabled == 'true'
+      uses: actions/checkout@v5
+      with:
+        repository: aceRage/ultranet
+        ref: main
+        ssh-key: ${{ secrets.ULTRANET_DEPLOY_KEY }}
+        persist-credentials: false
+        path: .ultranet-src
+
+    - name: UltraNet - build in the runtime's SDK and stage the binaries
+      if: steps.ultranet.outputs.enabled == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        SRC="$RUNNER_TEMP/ultranet-src"
+        OUT="$RUNNER_TEMP/ultranet-bin"
+        rm -rf "$SRC" "$OUT"
+        # Out of the workspace before anything else can see it.
+        mv "$GITHUB_WORKSPACE/.ultranet-src" "$SRC"
+        trap 'rm -rf "$SRC"' EXIT
+        EDGESLICER_VERSION="$ver_pure$EDGESLICER_VERSION_SUFFIX" bash scripts/flatpak/ultranet.sh build "$SRC" "$OUT"
+        rm -rf "$SRC"
+        bash scripts/flatpak/ultranet.sh check "$OUT"
+        for f in libbambu_networking.so libBambuSource.so ultranet.txt; do
+          cp "$OUT/$f" scripts/flatpak/ultranet/
+        done
+
+    # Everything in the workspace goes into flatpak-builder's cached state folder. Beyond the public
+    # checkout it may hold the three staged files and a nightly's version suffix, nothing else.
+    - name: UltraNet - only the compiled files are in the workspace
+      if: steps.ultranet.outputs.enabled == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        [ ! -e "$RUNNER_TEMP/ultranet-src" ] || { echo "::error::the plug-in's checkout was not deleted"; exit 1; }
+        extra=$(git -c safe.directory='*' status --porcelain --ignored --untracked-files=all | cut -c4- \
+                  | { grep -vxE 'version_suffix\.txt|scripts/flatpak/ultranet/(libbambu_networking\.so|libBambuSource\.so|ultranet\.txt)' || true; } | wc -l)
+        [ "$extra" = 0 ] || { echo "::error::$extra unexpected files in the workspace - not starting flatpak-builder"; exit 1; }
+        echo "The workspace holds the public checkout and the compiled plug-in only."
+
     - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
       with:
         bundle: EdgeSlicer_Linux_flatpak_${{ env.ver }}_${{ matrix.variant.arch }}.flatpak
@@ -161,6 +227,12 @@ jobs:
         echo "Found bundle at: $BUNDLE_PATH"
         ls -lh "$BUNDLE_PATH" || true
       shell: bash
+
+    # A plug-in that was built must be in the finished Flatpak, unchanged, and load in its runtime.
+    - name: UltraNet - verify it is in the Flatpak
+      if: steps.ultranet.outputs.enabled == 'true'
+      shell: bash
+      run: bash scripts/flatpak/ultranet.sh verify "${{ steps.find_bundle.outputs.path }}" "$RUNNER_TEMP/ultranet-bin"
 
     - name: Upload artifacts Flatpak
       uses: actions/upload-artifact@v4

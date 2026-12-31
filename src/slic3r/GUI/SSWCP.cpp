@@ -2996,7 +2996,7 @@ void SSWCP_MachineOption_Instance::sw_UploadFiletoMachine() {
         wxGetApp().CallAfter([wildcard, this, upload_url]() {
             
             wxFileDialog picFileDialog(nullptr,
-                                        L("select file"),                    // title
+                                        _L("select file"),                    // title
                                         "",                                  // default path
                                         "",                                  // default filename
                                         wildcard,                            // filter 
@@ -3089,7 +3089,7 @@ void SSWCP_MachineOption_Instance::sw_DownloadMachineFile() {
         wxGetApp().CallAfter([filename, extension, wildcard, this, download_url]() {
             
             wxFileDialog saveFileDialog(nullptr,
-                                        L("Save file"),                     // title
+                                        _L("Save file"),                     // title
                                         "",                                 // default path
                                         filename,                           // default filename
                                         wildcard,                           // filter
@@ -4404,7 +4404,7 @@ void SSWCP_SliceProject_Instance::sw_NewProject()
                     if (wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(preset_name)) {
                         wxGetApp().plater()->new_project();
                     } else {
-                        MessageDialog msg_window(nullptr, "The machine model has not been installed!", _L("Create Failed"),
+                        MessageDialog msg_window(nullptr, _L("The machine model has not been installed!"), _L("Create Failed"),
                                                  wxICON_QUESTION | wxOK);
                         msg_window.ShowModal();
                     }

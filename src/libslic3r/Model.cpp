@@ -14,9 +14,13 @@
 #include "Airbrush/AirbrushBake.hpp"
 
 #include "Format/AMF.hpp"
+#ifdef SLIC3R_TEXTURE_IMPORT
+#include "Format/AssimpImport.hpp"
+#endif
 #include "Format/DRC.hpp"
 #include "Format/GLTF.hpp"
 #include "Format/svg.hpp"
+#include "TexturePainting.hpp"
 // BBS
 #include "ImageFill.hpp"
 #include "FaceDetector.hpp"
@@ -27,6 +31,8 @@
 #include <float.h>
 #include <memory>
 #include <mutex>
+#include <tuple>
+#include <utility>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
@@ -128,6 +134,7 @@ Model& Model::assign_copy(const Model &rhs)
     // Image Fill (Phase 2): a plain value member, so it copies like any other. Costs no id.
     this->image_assets = rhs.image_assets;
     this->showcase     = rhs.showcase;
+    this->texture_mesh = rhs.texture_mesh;
 
     return *this;
 }
@@ -178,6 +185,7 @@ Model& Model::assign_copy(Model &&rhs)
     rhs.image_assets.clear();
     this->showcase = std::move(rhs.showcase);
     rhs.showcase.clear();
+    this->texture_mesh = std::move(rhs.texture_mesh);
     return *this;
 }
 
@@ -257,6 +265,29 @@ Model Model::read_from_step(const std::string&                                  
 
     return model;
 }
+
+#ifdef SLIC3R_TEXTURE_IMPORT
+// Build a plain geometry ModelObject from a textured mesh. The texture itself is carried
+// separately on Model::texture_mesh and consumed by the texture import dialog (FBX path).
+static void add_textured_mesh_to_model(Model& model, const TexturedMesh& tex_mesh, const std::string& input_file)
+{
+    std::string object_name = boost::filesystem::path(input_file).filename().string();
+
+    indexed_triangle_set its;
+    its.vertices.resize(tex_mesh.vertices.size());
+    for (size_t i = 0; i < tex_mesh.vertices.size(); ++i)
+        its.vertices[i] = Vec3f(tex_mesh.vertices[i][0], tex_mesh.vertices[i][1], tex_mesh.vertices[i][2]);
+    its.indices.resize(tex_mesh.indices.size());
+    for (size_t i = 0; i < tex_mesh.indices.size(); ++i)
+        its.indices[i] = Vec3i32(tex_mesh.indices[i][0], tex_mesh.indices[i][1], tex_mesh.indices[i][2]);
+
+    its_merge_vertices(its);
+    its_remove_degenerate_faces(its);
+    its_compactify_vertices(its);
+
+    model.add_object(object_name.c_str(), input_file.c_str(), TriangleMesh(std::move(its)));
+}
+#endif // SLIC3R_TEXTURE_IMPORT
 
 // BBS: add part plate related logic
 // BBS: backup & restore
@@ -462,8 +493,26 @@ Model Model::read_from_file(const std::string&                                  
                 message = _L("The colours in this glTF file could not be applied to the model.");
         }
     }
+#ifdef SLIC3R_TEXTURE_IMPORT
+    else if (boost::algorithm::iends_with(input_file, ".fbx")) {
+        // FBX goes through Assimp into TextureImportDialog. glTF/GLB stay on the cgltf +
+        // ObjColorDialog / ImageFill path above — do not route them through Assimp in v1.
+        auto tex_mesh = std::make_shared<TexturedMesh>();
+        result = load_assimp_textured_model(input_file, *tex_mesh, &message);
+        if (result) {
+            model.texture_mesh = tex_mesh;
+            add_textured_mesh_to_model(model, *tex_mesh, input_file);
+        } else if (!message.empty()) {
+            BOOST_LOG_TRIVIAL(error) << "Assimp: failed to load model: " << message
+                                     << ", path=" << input_file;
+        }
+    }
+    else
+        throw Slic3r::RuntimeError(_L("Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb, .gltf or .fbx extension."));
+#else
     else
         throw Slic3r::RuntimeError(_L("Unknown file format. Input file must have .stl, .obj, .amf(.xml), .glb or .gltf extension."));
+#endif
 
     if (is_cb_cancel) {
         Model empty_model;
@@ -798,6 +847,7 @@ void Model::clear_objects()
     this->objects.clear();
     object_backup_id_map.clear();
     next_object_backup_id = 1;
+    texture_mesh.reset();
 }
 
 // BBS: backup, reuse objects
@@ -937,6 +987,19 @@ unsigned int Model::update_print_volume_state(const BuildVolume &build_volume)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", print_volume {%1%, %2%, %3%} to {%4%, %5%, %6%}, got %7% printable istances")\
         %print_volume.min.x() %print_volume.min.y() %print_volume.min.z()%print_volume.max.x() %print_volume.max.y() %print_volume.max.z() %num_printable;
     return num_printable;
+}
+
+std::vector<const ModelInstance*> Model::printable_instances_outside(const std::vector<BuildVolume> &build_volumes) const
+{
+    std::vector<const ModelInstance*> out;
+    for (const ModelObject *object : this->objects)
+        for (const ModelInstance *instance : object->instances)
+            if (object->printable && instance->printable &&
+                std::all_of(build_volumes.begin(), build_volumes.end(), [instance](const BuildVolume &volume) {
+                    return instance->calc_print_volume_state(volume) == ModelInstancePVS_Fully_Outside;
+                }))
+                out.push_back(instance);
+    return out;
 }
 
 bool Model::center_instances_around_point(const Vec2d &point)
@@ -1373,6 +1436,7 @@ void Model::set_backup_path(std::string const& path)
 
 void Model::load_from(Model& model)
 {
+    this->texture_mesh.reset();
     set_backup_path(model.get_backup_path());
     model.backup_path.clear();
     object_backup_id_map = model.object_backup_id_map;
@@ -1422,6 +1486,16 @@ bool Model::is_mm_painted() const
 bool Model::is_fuzzy_skin_painted() const
 {
     return std::any_of(this->objects.cbegin(), this->objects.cend(), [](const ModelObject *mo) { return mo->is_fuzzy_skin_painted(); });
+}
+
+bool Model::is_inset_painted() const
+{
+    return std::any_of(this->objects.cbegin(), this->objects.cend(), [](const ModelObject *mo) { return mo->is_inset_painted(); });
+}
+
+bool Model::is_open_top_painted() const
+{
+    return std::any_of(this->objects.cbegin(), this->objects.cend(), [](const ModelObject *mo) { return mo->is_open_top_painted(); });
 }
 
 
@@ -1747,6 +1821,16 @@ bool ModelObject::is_fuzzy_skin_painted() const
     return std::any_of(this->volumes.cbegin(), this->volumes.cend(), [](const ModelVolume *mv) { return mv->is_fuzzy_skin_painted(); });
 }
 
+bool ModelObject::is_inset_painted() const
+{
+    return std::any_of(this->volumes.cbegin(), this->volumes.cend(), [](const ModelVolume *mv) { return mv->is_model_part() && mv->is_inset_painted(); });
+}
+
+bool ModelObject::is_open_top_painted() const
+{
+    return std::any_of(this->volumes.cbegin(), this->volumes.cend(), [](const ModelVolume *mv) { return mv->is_model_part() && mv->is_open_top_painted(); });
+}
+
 void ModelObject::sort_volumes(bool full_sort)
 {
     // sort volumes inside the object to order "Model Part, Negative Volume, Modifier, Support Blocker and Support Enforcer. "
@@ -1902,29 +1986,33 @@ void ModelObject::update_min_max_z()
     assert(! this->instances.empty());
     if (! m_min_max_z_valid && ! this->instances.empty()) {
         m_min_max_z_valid = true;
-        const Transform3d mat_instance = this->instances.front()->get_transformation().get_matrix();
-        double global_min_z = std::numeric_limits<double>::max();
-        double global_max_z = - std::numeric_limits<double>::max();
-        for (const ModelVolume *v : this->volumes)
-            if (v->is_model_part()) {
-                const Transform3d m = mat_instance * v->get_matrix();
-                const Vec3d  row_z   = m.linear().row(2).cast<double>();
-                const double shift_z = m.translation().z();
-                double this_min_z = std::numeric_limits<double>::max();
-                double this_max_z = - std::numeric_limits<double>::max();
-                for (const Vec3f &p : v->mesh().its.vertices) {
-                    double z = row_z.dot(p.cast<double>());
-                    this_min_z = std::min(this_min_z, z);
-                    this_max_z = std::max(this_max_z, z);
-                }
-                this_min_z += shift_z;
-                this_max_z += shift_z;
-                global_min_z = std::min(global_min_z, this_min_z);
-                global_max_z = std::max(global_max_z, this_max_z);
-            }
-        m_bounding_box_exact.min.z() = global_min_z;
-        m_bounding_box_exact.max.z() = global_max_z;
+        std::tie(m_bounding_box_exact.min.z(), m_bounding_box_exact.max.z()) = this->instance_min_max_z(*this->instances.front());
     }
+}
+
+std::pair<double, double> ModelObject::instance_min_max_z(const ModelInstance &instance) const
+{
+    const Transform3d mat_instance = instance.get_transformation().get_matrix();
+    double global_min_z = std::numeric_limits<double>::max();
+    double global_max_z = - std::numeric_limits<double>::max();
+    for (const ModelVolume *v : this->volumes)
+        if (v->is_model_part()) {
+            const Transform3d m = mat_instance * v->get_matrix();
+            const Vec3d  row_z   = m.linear().row(2).cast<double>();
+            const double shift_z = m.translation().z();
+            double this_min_z = std::numeric_limits<double>::max();
+            double this_max_z = - std::numeric_limits<double>::max();
+            for (const Vec3f &p : v->mesh().its.vertices) {
+                double z = row_z.dot(p.cast<double>());
+                this_min_z = std::min(this_min_z, z);
+                this_max_z = std::max(this_max_z, z);
+            }
+            this_min_z += shift_z;
+            this_max_z += shift_z;
+            global_min_z = std::min(global_min_z, this_min_z);
+            global_max_z = std::max(global_max_z, this_max_z);
+        }
+    return { global_min_z, global_max_z };
 }
 
 // A mesh containing all transformed instances of this object.
@@ -2344,6 +2432,8 @@ void ModelObject::convert_units(ModelObjectPtrs& new_objects, ConversionType con
             vol->seam_facets.assign(volume->seam_facets);
             vol->mmu_segmentation_facets.assign(volume->mmu_segmentation_facets);
             vol->fuzzy_skin_facets.assign(volume->fuzzy_skin_facets);
+            vol->inset_facets.assign(volume->inset_facets);
+            vol->open_top_facets.assign(volume->open_top_facets);
             // Airbrush P3 (A4): same triangles, same field; a unit conversion below re-bakes it.
             vol->airbrush_field = volume->airbrush_field;
 
@@ -2462,6 +2552,8 @@ void ModelVolume::reset_extra_facets()
     this->seam_facets.reset();
     this->mmu_segmentation_facets.reset();
     this->fuzzy_skin_facets.reset();
+    this->inset_facets.reset();
+    this->open_top_facets.reset();
     // Airbrush P3 (A4): the colour field goes with the paint it was baked into. A caller that keeps
     // the paint (restore_painting(), Cut::finalize()) carries the field over again.
     this->airbrush_field.reset();
@@ -2487,6 +2579,8 @@ std::optional<TriangleSelector::SavedPainting> ModelVolume::save_painting() cons
         sp.seam      = seam_facets.get_data();
         sp.mmu       = mmu_segmentation_facets.get_data();
         sp.fuzzy     = fuzzy_skin_facets.get_data();
+        sp.inset     = inset_facets.get_data();
+        sp.open_top     = open_top_facets.get_data();
         sp.airbrush_field = airbrush_field;
         return sp;
     }
@@ -2527,6 +2621,8 @@ void ModelVolume::restore_painting(const std::optional<TriangleSelector::SavedPa
     else
         remap_one(saved->mmu, mmu_segmentation_facets);
     remap_one(saved->fuzzy,     fuzzy_skin_facets);
+    remap_one(saved->inset,     inset_facets);
+    remap_one(saved->open_top,     open_top_facets);
     if (saved->airbrush_field && !keep_existing_paint && is_model_part()) {
         const TriangleSelector::TriangleSplittingData base = mmu_segmentation_facets.get_data();
         Airbrush::airbrush_carry_field(*this, *saved->airbrush_field, saved->mesh.its, saved->mmu,
@@ -2681,10 +2777,10 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
                 if (new_vol->mmu_segmentation_facets.timestamp() == volume->mmu_segmentation_facets.timestamp())
                     new_vol->mmu_segmentation_facets.reset(); // BBS: let next assign take effect
                 new_vol->mmu_segmentation_facets.assign(volume->mmu_segmentation_facets);
-                // Keep paint v2: support, seam and fuzzy skin stay the same way (same mesh); only the
+                // Keep paint v2: support, seam, fuzzy skin, inset and open tops stay the same way (same mesh); only the
                 // colour was kept before.
                 for (FacetsAnnotation ModelVolume::*layer : { &ModelVolume::supported_facets, &ModelVolume::seam_facets,
-                                                             &ModelVolume::fuzzy_skin_facets }) {
+                                                             &ModelVolume::fuzzy_skin_facets, &ModelVolume::inset_facets, &ModelVolume::open_top_facets }) {
                     if ((new_vol->*layer).timestamp() == (volume->*layer).timestamp())
                         (new_vol->*layer).reset();
                     (new_vol->*layer).assign(volume->*layer);
@@ -2774,7 +2870,7 @@ ModelObjectPtrs ModelObject::merge_volumes(std::vector<int>& vol_indeces)
     // order (only vertex indices are offset), so face f of the merged mesh maps
     // exactly to the captured per-part triangles below. Capture before
     // reset_mesh() empties the source volumes.
-    std::vector<std::string> merged_supported, merged_seam, merged_mmu, merged_fuzzy;
+    std::vector<std::string> merged_supported, merged_seam, merged_mmu, merged_fuzzy, merged_inset, merged_open_top;
     for (int i : vol_indeces) {
         auto volume = volumes[i];
         if (!volume->mesh().empty()) {
@@ -2784,6 +2880,8 @@ ModelObjectPtrs ModelObject::merge_volumes(std::vector<int>& vol_indeces)
                 merged_seam.emplace_back(volume->seam_facets.get_triangle_as_string((int)f));
                 merged_mmu.emplace_back(volume->mmu_segmentation_facets.get_triangle_as_string((int)f));
                 merged_fuzzy.emplace_back(volume->fuzzy_skin_facets.get_triangle_as_string((int)f));
+                merged_inset.emplace_back(volume->inset_facets.get_triangle_as_string((int)f));
+                merged_open_top.emplace_back(volume->open_top_facets.get_triangle_as_string((int)f));
             }
             const auto volume_matrix = volume->get_matrix();
             TriangleMesh mesh_(volume->mesh());
@@ -2807,6 +2905,8 @@ ModelObjectPtrs ModelObject::merge_volumes(std::vector<int>& vol_indeces)
         if (!merged_seam[f].empty())      vol->seam_facets.set_triangle_from_string((int)f, merged_seam[f]);
         if (!merged_mmu[f].empty())       vol->mmu_segmentation_facets.set_triangle_from_string((int)f, merged_mmu[f]);
         if (!merged_fuzzy[f].empty())     vol->fuzzy_skin_facets.set_triangle_from_string((int)f, merged_fuzzy[f]);
+        if (!merged_inset[f].empty())     vol->inset_facets.set_triangle_from_string((int)f, merged_inset[f]);
+        if (!merged_open_top[f].empty())     vol->open_top_facets.set_triangle_from_string((int)f, merged_open_top[f]);
     }
     for (int i = 0; i < volumes.size();i++) {
         if (std::find(vol_indeces.begin(), vol_indeces.end(), i) != vol_indeces.end()) {
@@ -3610,6 +3710,8 @@ size_t ModelVolume::split(unsigned int max_extruders)
             this->supported_facets.reset();
             this->seam_facets.reset();
             this->fuzzy_skin_facets.reset();
+            this->inset_facets.reset();
+            this->open_top_facets.reset();
         }
         else
             this->object->volumes.insert(this->object->volumes.begin() + (++ivolume), new ModelVolume(object, *this, std::move(mesh)));
@@ -3684,6 +3786,8 @@ void ModelVolume::assign_new_unique_ids_recursive()
     seam_facets.set_new_unique_id();
     mmu_segmentation_facets.set_new_unique_id();
     fuzzy_skin_facets.set_new_unique_id();
+    inset_facets.set_new_unique_secondary_id();
+    open_top_facets.set_new_unique_secondary_id();
     // As set_new_unique_id() already does: the undo/redo stack stores FacetsAnnotation contents keyed
     // by ObjectID, so a clone left sharing these ids with its source can be handed the source's mask
     // on an undo - after which a paint mask and the mesh it was recorded against no longer match.
@@ -4920,6 +5024,20 @@ bool model_fuzzy_skin_data_changed(const ModelObject &mo, const ModelObject &mo_
     return model_property_changed(mo, mo_new,
         [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART; },
         [](const ModelVolume &mv_old, const ModelVolume &mv_new){ return mv_old.fuzzy_skin_facets.timestamp_matches(mv_new.fuzzy_skin_facets); });
+}
+
+bool model_inset_data_changed(const ModelObject &mo, const ModelObject &mo_new)
+{
+    return model_property_changed(mo, mo_new,
+        [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART; },
+        [](const ModelVolume &mv_old, const ModelVolume &mv_new){ return mv_old.inset_facets.timestamp_matches(mv_new.inset_facets); });
+}
+
+bool model_open_top_data_changed(const ModelObject &mo, const ModelObject &mo_new)
+{
+    return model_property_changed(mo, mo_new,
+        [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART; },
+        [](const ModelVolume &mv_old, const ModelVolume &mv_new){ return mv_old.open_top_facets.timestamp_matches(mv_new.open_top_facets); });
 }
 
 bool model_brim_points_data_changed(const ModelObject& mo, const ModelObject& mo_new)

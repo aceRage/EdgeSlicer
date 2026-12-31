@@ -26,6 +26,8 @@
 #include "Jobs/Worker.hpp"
 #include "Search.hpp"
 #include "PartPlate.hpp"
+#include "SlicedPlateCheck.hpp"
+#include "Operations/PlateProblems.hpp"
 #include "GUI_App.hpp"
 #include "Jobs/PrintJob.hpp"
 #include "Jobs/SendJob.hpp"
@@ -33,6 +35,7 @@
 #include "libslic3r/PrintBase.hpp"
 
 #include "libslic3r/calib.hpp"
+#include "libslic3r/FirstLayerTest.hpp"
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 
@@ -60,6 +63,8 @@ class SlicingStatusEvent;
 enum SLAPrintObjectStep : unsigned int;
 enum class ConversionType : int;
 class Ams;
+struct NozzleStripInput;
+struct NozzleStripTile;
 
 using ModelInstancePtrs = std::vector<ModelInstance*>;
 
@@ -123,6 +128,8 @@ public:
     static int ContentMargin();
     static int IconSpacing();
     static int ElementSpacing();
+    // The height of the sidebar's title bars and boxes in pixels: it follows the text size (SidebarLayout.hpp).
+    static int RowHeight(const wxWindow *window);
 };
 
 class Sidebar : public wxPanel
@@ -167,6 +174,8 @@ public:
     void update_filament_nozzle_summary();
     // Per-nozzle process P5: pin 0-based filament `filament` to rack nozzle size `diameter` (0 = its extruder's nozzle).
     void set_filament_rack_pin(size_t filament, double diameter);
+    // The current plate's manual filament map (1-based sides), empty on automatic grouping or before there is a plate.
+    static std::vector<int> current_plate_manual_map();
     // Per-nozzle process P9: pin 0-based filament `filament` to rack slot `slot` (1-based, 0 = any slot of its size).
     void set_filament_rack_slot(size_t filament, int slot);
     // Per-nozzle process P9: the sidebar's "Edit / Add rack slots" for 0-based extruder `extruder` (the project's rack sizes).
@@ -222,6 +231,30 @@ public:
     void show_extruder_settings_dialog();
     void sync_nozzles_from_strip();
     void relayout_printer_section();
+    // The Printer section and the nozzle section inside it are folded or open as the settings say (AppConfig
+    // "printer_section_collapsed", "nozzle_section_collapsed": the same in every project tab and after a restart).
+    void apply_printer_section_folds();
+    void set_printer_section_collapsed(bool collapsed);
+    void set_nozzle_section_collapsed(bool collapsed);
+    // The Printer title bar: the word "Printer", or while folded the printer's picture and name, with the plate and the nozzles in
+    // the tooltip.
+    void update_printer_title();
+    // The folded nozzle section's line ("L 0.4 - R 6 x 0.4") and its tooltip.
+    void update_nozzle_summary(const NozzleStripInput &in, const std::vector<NozzleStripTile> &tiles);
+    // The section's sizes for the current DPI.
+    void apply_printer_section_sizes();
+    // The Filaments section is folded or open as the settings say (AppConfig "filament_section_collapsed").
+    void apply_filament_section_fold();
+    void set_filament_section_collapsed(bool collapsed);
+    // Its sizes for the current DPI and text size; one filament's row.
+    void apply_filament_section_sizes();
+    void size_filament_row(PlaterPresetComboBox *combo);
+    // The Filaments title: which buttons show, "Flushing volumes" and "Color Mixing Match" as text or as icons, and while folded
+    // the filaments' colours, with their names in the tooltip.
+    void update_filament_title();
+    void update_folded_filament_title();
+    // The single nozzle's (or the notebook's) Diameter / Flow page: the section is as tall as its tallest page.
+    void size_nozzle_notebook();
     // The Process section (ParamsPanel) and the scrolled sidebar after a part of the Process tab's header was shown, hidden or
     // changed height (the per-nozzle process chips), so the preset combo and page tabs move at once.
     void relayout_params_section();
@@ -346,7 +379,6 @@ private:
     std::vector<std::string> m_bed_type_combo_enum_values;
     ScalableButton* connection_btn = nullptr;
     ScalableButton* machine_connecting_btn = nullptr;
-    ScalableButton* ams_btn = nullptr;
 };
 
 class Plater: public wxPanel
@@ -510,6 +542,9 @@ public:
     void extract_config_from_project();
     void load_gcode();
     void load_gcode(const wxString& filename);
+    // Edge MCP (project_open with a .gcode in agent test mode): load_gcode() without asking about unsaved changes, which
+    // the caller has settled: they are dropped. False when the file is not on screen afterwards. The 3D view must be up.
+    bool load_gcode_unprompted(const wxString& filename);
     void reload_gcode_from_disk();
     void refresh_print();
 
@@ -522,6 +557,8 @@ public:
     bool is_flowrate_calib() const;
     void calib_temp(const Calib_Params& params);
     void calib_max_vol_speed(const Calib_Params& params);
+    // Opens filament slot 1's preset in the Filament tab, asking about unsaved edits of another slot first. False = cancelled.
+    bool calib_bind_filament_tab_to_slot_1();
     void calib_retraction(const Calib_Params& params);
     void calib_temp_retraction(const Calib_Params& params);
     void calib_VFA(const Calib_Params& params);
@@ -529,6 +566,8 @@ public:
     void calib_input_shaping_damp(const Calib_Params& params);
     void Calib_Cornering(const Calib_Params& params);
     void calib_ironing_flow(const Calib_Params& params);
+    // filament: the slot, from 1. The ranges are checked again against the presets the new project has.
+    void calib_first_layer(const FirstLayerTestRange& z_offsets, const FirstLayerTestRange& flows, InfillPattern pattern, int filament);
 
     BuildVolume_Type get_build_volume_type() const;
 
@@ -753,6 +792,8 @@ public:
     void send_job_finished(wxCommandEvent& evt);
     void publish_job_finished(wxCommandEvent& evt);
     void open_platesettings_dialog(wxCommandEvent& evt);
+    // The bed type chosen in that dialog, put on the current plate.
+    void change_current_plate_bed_type(BedType type);
     void on_change_color_mode(SimpleEvent& evt);
 	void eject_drive();
 
@@ -1066,6 +1107,19 @@ public:
     int select_plate(int plate_index, bool need_slice = false);
     //BBS: update progress result
     void apply_background_progress();
+    // For an export or a send of a sliced plate: true if its G-code file is missing. The plate is then turned unsliced and
+    // the Slice button enabled (PartPlate::drop_slice_without_gcode_file()).
+    bool check_gcode_file_missing(int plate_index);
+    // For everything that takes a sliced plate's G-code out of the program, right before it does: applies the project to
+    // the plate (PLATE_ALL_IDX: to every plate that has something to print), marks what is outdated and says what is not
+    // ready. The plate shown stays the plate shown.
+    SlicedPlate::Check recheck_sliced_plates(int plate_index);
+    // The same for a person at the PC: false after a message that says why not.
+    bool confirm_sliced_plates_current(int plate_index, wxWindow *parent = nullptr);
+    // For a window that opened with these plates sliced and stays open: which of them lost the slice since. Only looks,
+    // applies nothing.
+    SlicedPlate::Check outdated_since_opened(int plate_index);
+    static wxString    sliced_plates_message(const SlicedPlate::Check &check);
     //BBS: select the plate by hover_id
     int select_plate_by_hover_id(int hover_id, bool right_click = false, bool isModidyPlateName = false);
     //BBS: delete the plate, index= -1 means the current plate
@@ -1086,10 +1140,22 @@ public:
     // can tell how the slice it asked for ended (Operations/RunStatus.hpp). UI thread. Export runs are not recorded.
     // What the Slice plate / Slice all button does.
     void request_slice(bool all_plates);
+    // project_set_settings {plate}: gives the plate a filament map of its own (`map`, 1-based extruders), or with an
+    // empty one takes it away, so that the plate is grouped automatically again. As the filament's "Print on" menu does
+    // it; the caller takes the undo snapshot. Agent test mode only: false, and nothing changed, outside it.
+    bool set_plate_filament_map_for_agent(int plate, const std::vector<int>& map);
+    // project_set_settings {plate} with curr_bed_type: what OK in the Plate Settings dialog does with the bed type chosen
+    // there, for the current plate (btDefault: as the project). One undo step. Agent test mode only: false, and nothing
+    // changed, outside it.
+    bool set_current_plate_bed_type_for_agent(BedType type);
+    // The spools of the selected two-nozzle printer, for a plate whose filament map is decided when it is applied
+    // (automatic_map_before_cut()). Every other plate gets them when its slice starts.
+    void set_grouping_spools(Print &print, const DynamicPrintConfig &full_config);
     // Slicing, about to (an update of the background process is scheduled), or an automatic reslice is pending.
     bool is_slicing_any() const;
-    // Why `plate` cannot be sliced as configured (its validation error), or "" when nothing holds it back.
-    std::string plate_validation_error(int plate) const;
+    // Why `plate` cannot be sliced as configured (its validation error, with what it points at), or nothing when
+    // nothing holds it back.
+    std::optional<Ops::PlateProblem> plate_validation_error(int plate) const;
     // A background run, or a slice request refused before running (recorded finished, with the error).
     struct SliceRun
     {
@@ -1105,8 +1171,10 @@ public:
         // automatic slicing, or an export, also runs under the latest request number but is not that request's.
         bool        for_request           = false;
         int         plate                 = -1;
+        Ops::ProblemTarget target; // what `error` points at, as its notification's "Jump to" does
     };
     uint64_t                project_revision() const;
+    uint64_t                content_revision() const; // for PlateProblems::revision()
     uint64_t                slice_request_seq() const;
     // Whether a later request came while request `request_seq` was still slicing.
     bool                    slice_request_interrupted(uint64_t request_seq) const;

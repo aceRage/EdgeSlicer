@@ -43,6 +43,9 @@ AmsDual::UnitRef unit(const std::string &id, int type, int extruder, int slots)
     return u;
 }
 
+// One spool in the unit.
+std::vector<AmsDrying::LoadedSlot> in_slot(const std::string &type) { return { { "HT-A", type } }; }
+
 bool has_issue(const AmsDrying::Check &c, AmsDrying::Issue i) { return std::find(c.issues.begin(), c.issues.end(), i) != c.issues.end(); }
 
 } // namespace
@@ -334,54 +337,116 @@ TEST_CASE("Start is refused outside Bambu's limits", "[AmsDrying]")
     const int N3F = AmsDual::UNIT_N3F, N3S = AmsDual::UNIT_N3S;
 
     // Within limits, nothing to say.
-    Check c = check_request(N3F, "PLA", 45, 12, false, 45, true);
+    Check c = check_request(N3F, "PLA", 45, 12, false, in_slot("PLA"));
     CHECK(c.can_start);
     CHECK(c.issues.empty());
 
     // Hardware range.
-    c = check_request(N3F, "ABS", 70, 8, false, 65, false);
+    c = check_request(N3F, "ABS", 70, 8, false, {});
     CHECK_FALSE(c.can_start);
     CHECK(has_issue(c, Issue::TempAboveMax));
-    c = check_request(N3S, "ABS", 85, 8, false, 80, false);
+    c = check_request(N3S, "ABS", 85, 8, false, {});
     CHECK(c.can_start);
-    c = check_request(N3S, "ABS", 86, 8, false, 80, false);
+    c = check_request(N3S, "ABS", 86, 8, false, {});
     CHECK(has_issue(c, Issue::TempAboveMax));
-    c = check_request(N3S, "PLA", 44, 8, false, 45, false);
+    c = check_request(N3S, "PLA", 44, 8, false, {});
     CHECK_FALSE(c.can_start);
     CHECK(has_issue(c, Issue::TempBelowMin));
 
     // A filament this unit cannot fully dry: a warning, not a refusal.
-    c = check_request(N3F, "ABS", 65, 12, false, 65, false);
+    c = check_request(N3F, "ABS", 65, 12, false, {});
     CHECK(c.can_start);
     CHECK(has_issue(c, Issue::MayNotFullyDry));
-    c = check_request(N3F, "WHATEVER", 50, 12, false, 45, false);
+    c = check_request(N3F, "WHATEVER", 50, 12, false, {});
     CHECK(has_issue(c, Issue::MayNotFullyDry));
 
     // Hours.
-    c = check_request(N3F, "PLA", 45, 0, false, 45, false);
+    c = check_request(N3F, "PLA", 45, 0, false, {});
     CHECK_FALSE(c.can_start);
     CHECK(has_issue(c, Issue::HoursBelowMin));
-    c = check_request(N3F, "PLA", 45, 25, false, 45, false);
+    c = check_request(N3F, "PLA", 45, 25, false, {});
     CHECK_FALSE(c.can_start);
     CHECK(has_issue(c, Issue::HoursAboveMax));
-    CHECK(check_request(N3F, "PLA", 45, 24, false, 45, false).can_start);
-    CHECK(check_request(N3F, "PLA", 45, 1, false, 45, false).can_start);
+    CHECK(check_request(N3F, "PLA", 45, 24, false, {}).can_start);
+    CHECK(check_request(N3F, "PLA", 45, 1, false, {}).can_start);
 
     // Heat distortion only matters with filament inserted: PLA's is 45 degC.
-    c = check_request(N3S, "PLA", 55, 12, false, 45, true);
+    c = check_request(N3S, "PLA", 55, 12, false, in_slot("PLA"));
     CHECK_FALSE(c.can_start);
     CHECK(has_issue(c, Issue::AboveHeatDistortion));
     CHECK(c.heat_distortion == 45);
-    CHECK(check_request(N3S, "PLA", 55, 12, false, 45, false).can_start);
+    CHECK(check_request(N3S, "PLA", 55, 12, false, {}).can_start);
 
     // While the unit feeds the print, the recommended temperature is the cap.
-    c = check_request(N3S, "ABS", 80, 8, true, 75, true);
+    c = check_request(N3S, "ABS", 80, 8, true, in_slot("ABS"));
     CHECK_FALSE(c.can_start);
     CHECK(has_issue(c, Issue::AbovePrintingLimit));
-    CHECK(check_request(N3S, "ABS", 75, 8, true, 75, true).can_start);
+    CHECK(check_request(N3S, "ABS", 75, 8, true, in_slot("ABS")).can_start);
 
     // No heater, no drying.
-    CHECK_FALSE(check_request(AmsDual::UNIT_AMS, "PLA", 45, 12, false, 45, false).can_start);
+    CHECK_FALSE(check_request(AmsDual::UNIT_AMS, "PLA", 45, 12, false, {}).can_start);
+}
+
+TEST_CASE("No start command heats a loaded filament above what it stands", "[AmsDrying]")
+{
+    using namespace AmsDrying;
+    const int N3F = AmsDual::UNIT_N3F, N3S = AmsDual::UNIT_N3S;
+    // The temperature a start command would carry, 0 when there is none.
+    auto sent = [](int unit, const std::string &picked, int temp, bool printing, const std::vector<LoadedSlot> &loaded) {
+        const json j = start_command("1", 128, unit, picked, temp, 12, false, printing, loaded);
+        return j.is_null() ? 0 : j["print"]["temp"].get<int>();
+    };
+
+    // PLA in the AMS HT and "PA-CF" picked in the list: 85 degC reached the PLA.
+    CHECK(sent(N3S, "PA-CF", 85, false, in_slot("PLA")) == 0);
+    CHECK(sent(N3S, "PA-CF", 46, false, in_slot("PLA")) == 0);
+    CHECK(sent(N3S, "PA-CF", 45, false, in_slot("PLA")) == 45);
+    Check c = check_request(N3S, "PA-CF", 85, 12, false, in_slot("PLA"));
+    CHECK(has_issue(c, Issue::AboveLoadedFilament));
+    CHECK(c.heat_distortion == 45);
+    CHECK(c.limiting.slot == "HT-A");
+    CHECK(c.limiting.type == "PLA");
+    CHECK(c.limiting_known);
+
+    // What stands the heat is dried as before, and so is an empty unit's.
+    CHECK(sent(N3S, "PA-CF", 85, false, in_slot("PA-CF")) == 85);
+    CHECK(sent(N3S, "PA-CF", 85, false, in_slot("ABS")) == 85);
+    CHECK(sent(N3S, "PA-CF", 85, false, {}) == 85);
+
+    // Four slots: the one that stands the least decides, wherever it is.
+    const std::vector<LoadedSlot> mixed = { { "A1", "PETG" }, { "A2", "ABS" }, { "A3", "PLA" }, { "A4", "PETG" } };
+    CHECK(sent(N3F, "PETG", 65, false, mixed) == 0);
+    c = check_request(N3F, "PETG", 65, 12, false, mixed);
+    CHECK(c.limiting.slot == "A3");
+    CHECK(sent(N3F, "PETG", 65, false, { { "A1", "PETG" }, { "A2", "ABS" } }) == 65);
+    CHECK(sent(N3S, "ABS", 80, false, in_slot("PETG")) == 0);
+    CHECK(sent(N3S, "ABS", 75, false, in_slot("PETG")) == 75);
+    CHECK(sent(N3S, "ABS", 75, false, in_slot("TPU")) == 0);
+
+    // A spool nobody named, or of a type without a preset, may be PLA.
+    for (const char *type : { "", "PVB", "UNOBTAINIUM" }) {
+        CAPTURE(type);
+        CHECK(sent(N3S, "PA-CF", 85, false, in_slot(type)) == 0);
+        CHECK(sent(N3S, "PA-CF", 45, false, in_slot(type)) == 45);
+        c = check_request(N3S, "PA-CF", 85, 12, false, in_slot(type));
+        CHECK(has_issue(c, Issue::AboveLoadedFilament));
+        CHECK_FALSE(c.limiting_known);
+        CHECK(c.limiting.type == type);
+    }
+
+    // While the unit feeds the print, the lower limit for that holds, whatever is picked.
+    CHECK(sent(N3S, "PA-CF", 85, true, in_slot("ABS")) == 0);
+    CHECK(sent(N3S, "PA-CF", 75, true, in_slot("ABS")) == 75);
+    CHECK(sent(N3S, "PA-CF", 85, true, in_slot("PLA")) == 0);
+
+    // Nothing else a unit refuses gets a command either.
+    CHECK(sent(N3F, "ABS", 70, false, {}) == 0);
+    CHECK(sent(AmsDual::UNIT_AMS, "PLA", 45, false, {}) == 0);
+
+    // The AMS counts as cooled down once the softest filament in it is safe, not the picked one.
+    CHECK(start_command("1", 128, N3S, "PA-CF", 45, 12, false, false, in_slot("PLA"))["print"]["cooling_temp"] == 50);
+    CHECK(start_command("1", 128, N3S, "PA-CF", 85, 12, false, false, in_slot("PA-CF"))["print"]["cooling_temp"] == 150);
+    CHECK(start_command("1", 128, N3S, "PLA", 45, 12, false, false, in_slot("PA-CF"))["print"]["cooling_temp"] == 50);
 }
 
 TEST_CASE("Start and Stop send exactly what Bambu Studio sends", "[AmsDrying]")

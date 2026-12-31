@@ -151,6 +151,14 @@ wxString get_wraped_wxString(const wxString& text_in, size_t line_len = 80);
 //	~StaticLine() {}
 //};
 
+// The style a message is built with. MsgDialog makes a button only for wxOK, wxYES, wxNO and wxCANCEL, so a message asked
+// for with an icon alone, or with wxCLOSE, had no button at all and only the window's x closed it. It gets an OK.
+// Style 0 stays: a dialog derived from MessageDialog passes it to add its own buttons.
+inline long message_style_with_button(long style)
+{
+    return style == 0 || (style & (wxOK | wxYES | wxNO | wxCANCEL)) != 0 ? style : style | wxOK;
+}
+
 // Generic message dialog, used intead of wxMessageDialog
 class MessageDialog : public MsgDialog
 {

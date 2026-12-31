@@ -8,15 +8,19 @@
 // Edge (mcp gaps PR-02): get_gcode_layers reads per-layer stats from the plate's GCodeProcessorResult (Prusa Y5);
 // plate_list / plate_slice also return slice warnings as text.
 // Edge (mcp gaps PR-09): sliced plate replies also carry flush_g / filament_changes / filament_map / nozzle summary.
+// Edge (mcp gaps PR-17): plate_list / plate_slice give each plate's `problems` with what they point at.
 // Edge (mcp gaps PR-13): plate_list also returns print_history[] / was_sent (plate icon pop-up data).
 //
 // Edge (mcp gaps PR-04): plate_arrange runs Plater::arrange on one Edge plate (PREPARE_STATE_MENU), waits until
-// idle. Not ported: plate_add / delete / rename / orient and the rest, the layer view commands. job_cancel is in
-// AppTools.cpp.
+// idle. Not ported: plate rename / orient and the rest, the layer view commands. job_cancel is in AppTools.cpp.
+// Edge (mcp gaps 19): plate_add is the 3D view's Add plate button, plate_delete the cross beside a plate.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/ProblemText.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/GLToolbar.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -24,7 +28,9 @@
 #include "slic3r/GUI/Operations/RunStatus.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/RemoteAccess.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/Model.hpp"
@@ -32,6 +38,8 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+
+#include <wx/glcanvas.h>
 
 #include <nlohmann/json.hpp>
 
@@ -51,6 +59,29 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 using nlohmann::json;
 
 namespace {
+
+// The Plater, for a command that adds or takes away a plate.
+Plater& plater_for_plates()
+{
+    Plater& plater = ui_plater();
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: wait for it (app_wait) first");
+    if (!plater.get_ui_job_worker().is_idle())
+        fail("busy", "The app is busy with another task; try again");
+    return plater;
+}
+
+// The plates after such a command: how many, the current one and the objects on no plate.
+json plates_after(Plater& plater)
+{
+    PartPlateList&     plates = plater.get_partplate_list();
+    const ModelObjectPtrs& objects = plater.model().objects;
+    json               loose  = json::array();
+    for (size_t i = 0; i < objects.size(); ++i)
+        if (!objects[i]->instances.empty() && plates.find_instance(int(i), 0) < 0)
+            loose.push_back({{"index", i}, {"name", objects[i]->name}});
+    return {{"count", plates.get_plate_count()}, {"current", plates.get_curr_plate_index()}, {"objects_on_no_plate", std::move(loose)}};
+}
 
 constexpr int k_default_layer_page = 100;
 constexpr int k_maximum_layer_page = 500;
@@ -145,19 +176,53 @@ json layer_to_json(std::size_t layer_index, const GCodeLayer& layer, bool includ
     return listed;
 }
 
-// Human-readable slice warnings for a plate: Print / PrintObject step messages, G-code processor
-// SliceWarning strings, and a path-conflict note when present.
-json plate_warning_strings(PartPlate& plate, Plater& plater)
+const char* step_name(PrintStep step)
 {
-    json warnings = json::array();
-    auto push_unique = [&warnings](std::string text) {
-        if (text.empty())
-            return;
-        for (const json& existing : warnings)
-            if (existing.is_string() && existing.get<std::string>() == text)
-                return;
-        warnings.push_back(std::move(text));
-    };
+    switch (step) {
+    case psWipeTower:     return "wipe_tower";
+    case psSkirtBrim:     return "skirt_brim";
+    case psGCodeExport:   return "gcode_export";
+    case psConflictCheck: return "conflict_check";
+    default:              return "";
+    }
+}
+
+const char* step_name(PrintObjectStep step)
+{
+    switch (step) {
+    case posSlice:                    return "slice";
+    case posPerimeters:               return "perimeters";
+    case posEstimateCurledExtrusions: return "estimate_curled_extrusions";
+    case posPrepareInfill:            return "prepare_infill";
+    case posInfill:                   return "infill";
+    case posIroning:                  return "ironing";
+    case posContouring:               return "contouring";
+    case posSupportMaterial:          return "support_material";
+    case posSimplifyPath:
+    case posSimplifySupportPath:
+    case posSimplifyWall:
+    case posSimplifyInfill:           return "simplify_path";
+    case posDetectOverhangsForLift:   return "detect_overhangs_for_lift";
+    default:                          return "";
+    }
+}
+
+// What the app has said about a plate: `problems` and `warnings` (problems_json), and `checked`: "current", "outdated"
+// (the project changed since the plate was last checked) or "no". The check before a slice is not run for this: what
+// Plater noted of the last one is read (PartPlate::problems()), then the Print / PrintObject step messages, and of a
+// sliced plate the G-code processor's SliceWarnings and the path conflict.
+json plate_problems_json(PartPlate& plate, Plater& plater, bool sliced)
+{
+    std::vector<ListedProblem> problems;
+    const Ops::PlateProblems&  noted = plate.problems();
+    if (noted.slice_error())
+        problems.push_back({"slice", *noted.slice_error(), {}});
+    if (noted.validation_error())
+        problems.push_back({"check", *noted.validation_error(), {}});
+    for (const Ops::PlateProblem& check : noted.checks())
+        problems.push_back({"check", check, {}});
+    for (const Ops::PlateProblem& warning : noted.validation_warnings())
+        problems.push_back({"check", warning, {}});
 
     PrintBase* print_base = nullptr;
     plate.get_print(&print_base, nullptr, nullptr);
@@ -167,7 +232,7 @@ json plate_warning_strings(PartPlate& plate, Plater& plater)
                 print->step_state_with_warnings(static_cast<PrintStep>(step));
             for (const PrintStateBase::Warning& warning : state.warnings)
                 if (warning.current && !slicing_warning_switched_off(wxGetApp().app_config, warning.message_id))
-                    push_unique(warning.message);
+                    problems.push_back({"slice", {false, warning.message, {}}, step_name(static_cast<PrintStep>(step))});
         }
         for (const PrintObject* object : print->objects()) {
             for (int step = 0; step < static_cast<int>(posCount); ++step) {
@@ -175,12 +240,13 @@ json plate_warning_strings(PartPlate& plate, Plater& plater)
                     object->step_state_with_warnings(static_cast<PrintObjectStep>(step));
                 for (const PrintStateBase::Warning& warning : state.warnings)
                     if (warning.current)
-                        push_unique(warning.message);
+                        problems.push_back({"slice", {false, warning.message, {{object->model_object()->id().id}}},
+                                            step_name(static_cast<PrintObjectStep>(step))});
             }
         }
     }
 
-    if (GCodeProcessorResult* result = plate.get_slice_result()) {
+    if (GCodeProcessorResult* result = sliced ? plate.get_slice_result() : nullptr; result != nullptr) {
         for (GCodeProcessorResult::SliceWarning warning : result->warnings) {
             if (warning.msg == NOT_GENERATE_TIMELAPSE)
                 continue;
@@ -196,7 +262,7 @@ json plate_warning_strings(PartPlate& plate, Plater& plater)
                 }
                 text += "]";
             }
-            push_unique(std::move(text));
+            problems.push_back({"gcode", {false, std::move(text), {}}, {}});
         }
         if (result->conflict_result) {
             const auto& conflict = *result->conflict_result;
@@ -212,15 +278,30 @@ json plate_warning_strings(PartPlate& plate, Plater& plater)
                 text += " at height " + std::to_string(conflict._height) + " mm";
             if (conflict.layer >= 0)
                 text += " (layer " + std::to_string(conflict.layer) + ")";
-            push_unique(std::move(text));
+            // Its notification jumps to the second one. The pointer is only compared: the print may have changed since.
+            Ops::ProblemTarget target;
+            if (const auto* print = dynamic_cast<const Print*>(print_base); print != nullptr && conflict._obj2 != nullptr)
+                for (const PrintObject* object : print->objects())
+                    for (const PrintInstance& instance : object->instances())
+                        if (&instance == conflict._obj2) {
+                            target.objects  = {object->model_object()->id().id};
+                            target.instance = instance.model_instance != nullptr ? instance.model_instance->id().id : 0;
+                        }
+            problems.push_back({"gcode", {false, std::move(text), std::move(target)}, {}});
         }
     }
 
-    const std::string validation = plater.plate_validation_error(plate.get_index());
-    if (!validation.empty())
-        push_unique(validation);
+    // Held back for a reason none of the above gave.
+    if (const std::optional<Ops::PlateProblem> blocker = plater.plate_validation_error(plate.get_index());
+        blocker && std::none_of(problems.begin(), problems.end(), [](const ListedProblem& p) { return p.problem.error; }))
+        problems.insert(problems.begin(), {"check", *blocker, {}});
 
-    return warnings;
+    json       out     = problems_json(problems, object_lookup(plater));
+    const bool current = plate.get_index() == plater.get_partplate_list().get_curr_plate_index();
+    out["checked"]     = !noted.checked()                                                                        ? "no" :
+                         (current ? !plater.is_background_process_update_scheduled() :
+                                    noted.revision() == plater.content_revision()) ? "current" : "outdated";
+    return out;
 }
 
 json print_history_json(const PartPlate& plate)
@@ -255,13 +336,15 @@ json plate_json(PartPlateList& plates, int index, const std::vector<double>& den
                    {"printable", plate->has_printable_instances()},
                    {"sliced", plate->is_slice_result_valid()},
                    {"was_sent", plate->print_history().was_sent()},
-                   {"print_history", print_history_json(*plate)}};
+                   {"print_history", print_history_json(*plate)},
+                   {"layer_commands", layer_commands_json(plater, index)}};
     json objects = json::array();
     for (const ModelObject* object : plate->get_objects_on_this_plate())
         objects.push_back(object->name);
     out["objects"] = std::move(objects);
-    if (plate->is_slice_result_valid() && plate->get_slice_result() != nullptr) {
-        const PrintEstimatedStatistics& stats = plate->get_slice_result()->print_statistics;
+    const GCodeProcessorResult* gcode = plate_gcode(plater, index);
+    if (gcode != nullptr) {
+        const PrintEstimatedStatistics& stats = gcode->print_statistics;
         if (!stats.modes.empty())
             out["time_s"] = stats.modes.front().time;
         double mm3 = 0, grams = 0;
@@ -301,11 +384,9 @@ json plate_json(PartPlateList& plates, int index, const std::vector<double>& den
                 out["nozzle_diameter"] = nozzles->values;
         }
         // The app's own working file of the slice, in its temporary folder: nothing is exported for this.
-        out["gcode_file"]   = plate->get_tmp_gcode_path();
-        out["warnings"]     = plate_warning_strings(*plate, plater);
-    } else {
-        out["warnings"] = json::array();
+        out["gcode_file"]   = plater.only_gcode_mode() ? gcode->filename : plate->get_tmp_gcode_path();
     }
+    out.update(plate_problems_json(*plate, plater, gcode != nullptr));
     return out;
 }
 
@@ -351,8 +432,20 @@ void register_plate_tools(CommandCatalog& catalog)
         "and total), filament_map (the plate's own manual map when it has one, else the project's; "
         "filament_map_source says plate or project), filament_nozzle_map and nozzle_diameter (the current presets'), "
         "gcode_file (the app's own working copy of the G-code in its temporary folder, to read, gone when the plate is "
-        "sliced again or the app ends) and warnings (human-readable slice / G-code processor messages as text). "
-        "`slicing` says whether a slice is running.",
+        "sliced again or the app ends). "
+        "problems: what the app has told about the plate, sliced or not, errors first: level (error keeps it from slicing, or "
+        "warning), source (check: before a slice; slice: while slicing; gcode: about the G-code), text, and what the "
+        "notification's Jump to leads to when there is something: objects (index and name as in object_list, instance when one is "
+        "meant), setting (its key, with nozzle for one nozzle's own process) and the slicing step. At most 50, texts up to 1000 bytes "
+        "(cut: true; problems_left_out counts the rest). checked: current; outdated, when the project changed since the app "
+        "last checked the plate; or no: the app checks a plate when it is the current one, and reading this checks nothing. "
+        "warnings: the same texts alone. "
+        "layer_commands: the pauses, custom G-code and filament changes set at its layers (see layer_command; of a .gcode file only "
+        "what its pause and custom G-code marks say, without text or filament changes: get_gcode_text has them): z in mm, "
+        "type, `filament` (1-based) and color of a filament_change, `gcode` of custom_gcode (the first 1000 bytes, `cut` "
+        "when there is more), and `layer` (1-based) on the plate the Preview shows. `gcode_viewer` is true when a sliced "
+        "file opened with project_open is on screen instead of a project. With a .gcode file the current plate has the file's numbers, "
+        "`sliced` stays false and gcode_file is the app's copy of it; a .gcode.3mf file has its own plates, `sliced`. `slicing` says whether a slice is running.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
@@ -362,7 +455,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 json                      list    = json::array();
                 for (int i = 0; i < plates.get_plate_count(); ++i)
                     list.push_back(plate_json(plates, i, density, plater));
-                return json{{"plates", std::move(list)}, {"current", plates.get_curr_plate_index()}, {"slicing", plater.is_background_process_slicing()}};
+                return json{{"plates", std::move(list)}, {"current", plates.get_curr_plate_index()}, {"slicing", plater.is_background_process_slicing()}, {"gcode_viewer", viewing_sliced_file(plater)}};
             }));
         });
     list.group = "Plates";
@@ -388,18 +481,77 @@ void register_plate_tools(CommandCatalog& catalog)
         });
     catalog.add(select);
 
+    catalog.add(change_tool(
+        "plate_add", L("Add plate"), "Plates",
+        "Add an empty plate and make it the current one, as the Add plate button over the 3D view does (Prepare is shown). One undo "
+        "step. Agent test mode only. Refused: slicing, busy, too_many_plates. Reply: plate (its index), count, current, "
+        "objects_on_no_plate.",
+        object_schema({}), [](const json&, ToolContext& ctx) {
+            if (!AgentTestMode::enabled())
+                fail("not_test_mode", "plate_add works in agent test mode only");
+            return ToolResult::ok(ctx.run_ui([] {
+                Plater&   plater = plater_for_plates();
+                const int before = plater.get_partplate_list().get_plate_count();
+                if (!plater.can_add_plate())
+                    fail("too_many_plates", "The project has " + std::to_string(before) + " plates, the most it takes");
+                plater.select_view_3D("3D");
+                GLCanvas3D* canvas = plater.get_view3D_canvas3D();
+                if (canvas == nullptr || canvas->get_wxglcanvas() == nullptr)
+                    fail("not_ready", "The 3D view is not up yet");
+                SimpleEvent event(EVT_GLTOOLBAR_ADD_PLATE); // the button's own event
+                canvas->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                if (plater.get_partplate_list().get_plate_count() != before + 1)
+                    fail("not_ready", "The app added no plate");
+                json out     = plates_after(plater);
+                out["plate"] = before;
+                return out;
+            }));
+        }));
+
+    catalog.add(change_tool(
+        "plate_delete", L("Delete plate"), "Plates",
+        "Delete a plate, as the cross beside it in the 3D view does (Prepare is shown). Its objects stay in the project, on no plate; the plates "
+        "after it move up by one. One undo step brings it back. Agent test mode only. Refused: no_such_plate, slicing, busy, last_plate (a "
+        "project keeps one plate). Reply: deleted, count, current, objects_on_no_plate.",
+        object_schema({{"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list."}}}}, {"plate"}),
+        [](const json& args, ToolContext& ctx) {
+            if (!AgentTestMode::enabled())
+                fail("not_test_mode", "plate_delete works in agent test mode only");
+            const int index = arg_int(args, "plate", -1);
+            return ToolResult::ok(ctx.run_ui([index] {
+                Plater&   plater = plater_for_plates();
+                const int before = plater.get_partplate_list().get_plate_count();
+                if (index < 0 || index >= before)
+                    fail("no_such_plate", "No plate " + std::to_string(index) + ": the project has " + std::to_string(before));
+                if (!plater.can_delete_plate())
+                    fail("last_plate", "The project's only plate is not deleted");
+                plater.select_view_3D("3D");
+                plater.delete_plate(index);
+                if (plater.get_partplate_list().get_plate_count() != before - 1)
+                    fail("not_ready", "The app deleted no plate");
+                json out       = plates_after(plater);
+                out["deleted"] = index;
+                return out;
+            }));
+        }));
+
     NativeCommand slice = change_tool(
         "plate_slice", L("Slice"), "Plates",
         "Slice the current plate, one plate by index, or all plates, the way the Slice button does, and wait for the "
         "result; a slice that outlasts the reply comes back as a job id for `app_wait {job}`. Each plate asked for "
-        "reports ok, error (with the message), cancelled, empty or skipped; `status` is done, or superseded when "
+        "reports ok, error (with the message as error, and what the app's Jump to leads to: error_objects, each with index and name "
+        "as in object_list, and error_setting; absent when the app names none), cancelled, empty or skipped; `status` is done, or superseded when "
         "someone sliced again or changed the project while it ran. An ok plate carries time_s, filament_mm3, "
         "filament_g, filament_changes, flush_g / flush_total_g, filament_map / filament_map_source / filament_nozzle_map / nozzle_diameter "
-        "and warnings (slice messages as text). Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
+        "and warnings (slice messages as text); an ok, error or skipped plate has problems and checked as in plate_list. A skipped plate has reason and reason_code in agent test mode: check_failed (the error that "
+        "keeps it from slicing), not_reached (the slice ended before it) or gone. Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
         "printed. If the app asks something before it slices (a filament arrangement to confirm, mixed "
-        "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. Refused "
+        "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. With "
+        "`no_dialog` the filament arrangement is not asked for, as when the phone starts the slice: a plate slices with "
+        "its own filament map, or grouped automatically (other questions still come up). Refused "
         "with code `slicing` while another slice runs, and `plate_empty` for one plate with nothing to print.",
         object_schema({{"plates", {{"type", {"string", "integer"}}, {"description", "\"current\" (default), \"all\", or a plate index."}}},
+                       {"no_dialog", prop("boolean", "Slice without asking for the filament arrangement, as a slice from the phone (default false).")},
                        {"timeout_s", {{"type", "integer"}, {"minimum", 10}, {"maximum", 7200}, {"description", "Stop waiting after this long (default 1800): the call fails, the slice goes on."}}}}),
         [](const json& args, ToolContext& ctx) {
             const json which = args.is_object() && args.contains("plates") ? args["plates"] : json("current");
@@ -415,6 +567,9 @@ void register_plate_tools(CommandCatalog& catalog)
             const bool all     = which.is_string() && which.get<std::string>() == "all";
             const int  index   = which.is_number_integer() ? which.get<int>() : -1;
             const auto timeout = std::chrono::seconds(std::clamp(arg_int(args, "timeout_s", 1800), 10, 7200));
+            const bool no_dialog = arg_bool(args, "no_dialog", false);
+            if (no_dialog && !AgentTestMode::enabled())
+                fail("not_test_mode", "no_dialog works in agent test mode only");
             auto       call    = std::make_shared<SliceCall>();
 
             // Held from before the wait below, so no call admitted meanwhile changes the project under the slice.
@@ -431,7 +586,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 pause(ctx, std::chrono::milliseconds(100));
             }
 
-            const bool cancelled_first = ctx.run_ui([call, all, index, cancels_before] {
+            const bool cancelled_first = ctx.run_ui([call, all, index, cancels_before, no_dialog] {
                 Plater&        plater = ui_plater();
                 PartPlateList& plates = plater.get_partplate_list();
                 if (plater.is_background_process_slicing())
@@ -458,7 +613,13 @@ void register_plate_tools(CommandCatalog& catalog)
                 call->state.started           = std::chrono::steady_clock::now();
                 call->state.run_seq_before    = plater.slice_run_seq();
                 call->state.revision_at_start = plater.project_revision();
-                plater.request_slice(all);
+                {
+                    // The slice asks its questions inside this call (Plater::guard_before_slice_*), so the scope covers them.
+                    std::optional<RemoteAccess::NoArrangementDialogScope> quiet;
+                    if (no_dialog)
+                        quiet.emplace();
+                    plater.request_slice(all);
+                }
                 Plater& now                  = ui_plater();
                 call->state.request_seq_mine = now.slice_request_seq();
                 call->state.seen_running     = now.is_slicing_any();
@@ -487,7 +648,7 @@ void register_plate_tools(CommandCatalog& catalog)
                     for (uint64_t seq = first; seq <= plater.slice_run_seq(); ++seq)
                         if (const std::optional<Plater::SliceRun> run = plater.slice_run(seq))
                             obs.runs_since_start.push_back({run->seq, run->finished, run->cancelled, run->ok, run->error, run->revision_at_finish,
-                                                            run->request_seq_at_finish, run->request_seq_at_start, run->for_request, run->plate});
+                                                            run->request_seq_at_finish, run->request_seq_at_start, run->for_request, run->plate, run->target});
                     call->state.seen_running = call->state.seen_running || obs.slicing_any || !obs.runs_since_start.empty();
                     const Ops::TicketStatus status = Ops::slice_status(call->state, obs, std::chrono::steady_clock::now());
                     if (status == Ops::TicketStatus::Pending)
@@ -500,7 +661,10 @@ void register_plate_tools(CommandCatalog& catalog)
                             PartPlate* p = plates.get_plate(plate);
                             one.valid    = p->is_slice_result_valid();
                             one.empty    = !p->has_printable_instances();
-                            one.error    = plater.plate_validation_error(plate);
+                            if (const std::optional<Ops::PlateProblem> error = plater.plate_validation_error(plate)) {
+                                one.error  = error->text;
+                                one.target = error->target;
+                            }
                         }
                         observed.push_back(one);
                     }
@@ -512,13 +676,25 @@ void register_plate_tools(CommandCatalog& catalog)
                         const int plate = call->plates[i];
                         json      one{{"index", plate}, {"outcome", Ops::to_string(results[i].outcome)}};
                         if (!results[i].error.empty())
-                            one["error"] = results[i].error;
+                            one["error"] = reply_text(results[i].error);
+                        if (results[i].outcome == Ops::PlateOutcome::Error) {
+                            const json target = target_json(results[i].target, object_lookup(plater));
+                            for (const char* key : {"objects", "objects_left_out", "setting", "nozzle"})
+                                if (target.contains(key))
+                                    one[std::string("error_") + key] = target[key];
+                        }
+                        if ((results[i].outcome == Ops::PlateOutcome::Error || results[i].outcome == Ops::PlateOutcome::Skipped) &&
+                            plate < plates.get_plate_count())
+                            one.update(plate_problems_json(*plates.get_plate(plate), plater, false));
+                        // Edge (mcp gaps 21), in agent test mode as every addition to the replies.
+                        if (results[i].outcome == Ops::PlateOutcome::Skipped && AgentTestMode::enabled())
+                            one.update(skip_reason_json(plate < plates.get_plate_count() ? one : json()));
                         if (results[i].outcome == Ops::PlateOutcome::Ok && plate < plates.get_plate_count() &&
                             Ops::plate_result_is_own(plate, call->state, obs)) {
                             const json full = plate_json(plates, plate, density, plater);
                             for (const char* key : {"time_s", "filament_mm3", "filament_g", "filament_changes", "flush_g",
                                                     "flush_total_g", "filament_map", "filament_map_source", "filament_nozzle_map", "nozzle_diameter",
-                                                    "warnings"})
+                                                    "warnings", "problems", "problems_left_out", "checked"})
                                 if (full.contains(key))
                                     one[key] = full[key];
                         }
@@ -554,7 +730,8 @@ void register_plate_tools(CommandCatalog& catalog)
         "time (time_s), the number of tool changes and the material slots that print in it (0-based). With "
         "include_roles it also has the print time of each kind of extrusion (role_times_s), for example Perimeter "
         "or InternalInfill. The layers are returned in pages; layer_count tells how many layers the G-code has and "
-        "total_time_s is the sum of every layer's time. The plate must be sliced first (plate_slice); refused when "
+        "total_time_s is the sum of every layer's time. The plate must be sliced first (plate_slice) or show a .gcode file "
+        "opened with project_open; refused when "
         "the slice result has no move data (for example after a low-memory release).",
         object_schema({{"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list; default the current plate."}}},
                        {"first_layer",
@@ -582,10 +759,10 @@ void register_plate_tools(CommandCatalog& catalog)
                 if (index < 0 || index >= plates.get_plate_count())
                     fail("no_such_plate", "No plate " + std::to_string(index) + ": the project has " +
                                               std::to_string(plates.get_plate_count()));
-                PartPlate* plate = plates.get_plate(index);
-                if (!plate->is_slice_result_valid() || plate->get_slice_result() == nullptr)
+                const GCodeProcessorResult* gcode = plate_gcode(plater, index);
+                if (gcode == nullptr)
                     fail("not_sliced", "Plate " + std::to_string(index) + " is not sliced: call plate_slice first");
-                const GCodeProcessorResult& result = *plate->get_slice_result();
+                const GCodeProcessorResult& result = *gcode;
                 if (result.moves.empty()) {
                     if (result.moves_released)
                         fail("moves_unavailable",

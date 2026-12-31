@@ -182,7 +182,7 @@ void OrientJob::process(Ctl &ctl)
     ctl.update_status(100,
         ctl.was_canceled() ? _u8L("Orienting canceled.")
         : _u8L(ss.str().c_str()));
-    wxGetApp().plater()->show_status_message(ctl.was_canceled() ? "Orienting canceled." : ss.str());
+    wxGetApp().plater()->show_status_message(ctl.was_canceled() ? _u8L("Orienting canceled.") : ss.str());
 }
 
 OrientJob::OrientJob() : m_plater{wxGetApp().plater()} {}

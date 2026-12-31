@@ -6,6 +6,7 @@
 
 #include <boost/log/trivial.hpp>
 
+#include "I18N.hpp"
 #include "MeshBoolean.hpp"
 #include "TriangleMeshSlicer.hpp"
 
@@ -194,14 +195,14 @@ bool pushfit_can_lie(const PushFitParams &p, std::string *why)
         return false;
     };
     if (!pushfit_cutout_has_flat(p.cutout))
-        return no("The pin has no flat to lie on, so it prints upright.");
+        return no(L("The pin has no flat to lie on, so it prints upright."));
     // 45 degrees plus a hair, so the exact 0.146 D threshold counts as flat enough.
     if (pushfit_lying_overhang_deg(p) > 45. + 1e-3)
-        return no("The flat is too shallow to lie on without supports (it needs about 0.15 x the diameter), "
-                  "so the pin prints upright.");
+        return no(L("The flat is too shallow to lie on without supports (it needs about 0.15 x the diameter), "
+                    "so the pin prints upright."));
     const double w = pushfit_flat_width(p);
     if (w < std::max(0.5 * double(p.diameter), 1.5))
-        return no("The flat is too narrow to be a stable footprint, so the pin prints upright.");
+        return no(L("The flat is too narrow to be a stable footprint, so the pin prints upright."));
     if (why)
         why->clear();
     return true;
@@ -427,21 +428,21 @@ indexed_triangle_set pushfit_preview_body(const PushFitParams &p)
 std::string pushfit_validate(const PushFitParams &p, double nozzle_diameter)
 {
     if (!finite_all(p))
-        return "A pin value is not a number.";
+        return L("A pin value is not a number.");
     const double D  = double(p.diameter);
     const double R  = 0.5 * D;
     if (D < 3.)
-        return "Pin diameter must be at least 3 mm.";
+        return L("Pin diameter must be at least 3 mm.");
     if (p.length_upper < 2.f || p.length_lower < 2.f)
-        return "Pin length must be at least 2 mm on each side.";
+        return L("Pin length must be at least 2 mm on each side.");
     if (p.end_chamfer < 0.f || double(p.end_chamfer) > 0.25 * D)
-        return "End chamfer must be between 0 and a quarter of the diameter.";
+        return L("End chamfer must be between 0 and a quarter of the diameter.");
     if (p.clearance_upper < 0.f || p.clearance_lower < 0.f || p.clearance_upper > 1.f || p.clearance_lower > 1.f)
-        return "Clearance must be between 0 and 1 mm.";
+        return L("Clearance must be between 0 and 1 mm.");
     if (p.depth_clearance < 0.f || p.depth_clearance > 5.f)
-        return "Depth clearance must be between 0 and 5 mm.";
+        return L("Depth clearance must be between 0 and 5 mm.");
     if (p.mouth_chamfer < 0.f || double(p.mouth_chamfer) > 0.25 * D)
-        return "Mouth chamfer must be between 0 and a quarter of the diameter.";
+        return L("Mouth chamfer must be between 0 and a quarter of the diameter.");
 
     const bool  has_flat = pushfit_cutout_has_flat(p.cutout);
     const bool  has_slot = pushfit_cutout_has_slot(p.cutout);
@@ -449,40 +450,40 @@ std::string pushfit_validate(const PushFitParams &p, double nozzle_diameter)
 
     if (p.lip) {
         if (p.lip_height <= 0.f || double(p.lip_height) >= 0.25 * D)
-            return "Lip height must be above 0 and below a quarter of the diameter.";
+            return L("Lip height must be above 0 and below a quarter of the diameter.");
         if (p.lip_width <= 2.f * p.lip_height + 0.05f)
-            return "Lip is too narrow for its height: make it wider than twice its height.";
+            return L("Lip is too narrow for its height: make it wider than twice its height.");
         if (p.lip_position <= 0.f || p.lip_position >= 1.f)
-            return "Lip position must be between 0 and 100% of the length.";
+            return L("Lip position must be between 0 and 100% of the length.");
         for (PushFitSide s : { PushFitSide::Upper, PushFitSide::Lower }) {
-            const double L  = double(p.length(s));
-            const double zc = double(p.lip_position) * L;
-            const double hw = 0.5 * double(p.lip_width);
-            if (zc + hw > L - double(p.end_chamfer) - 1e-3)
-                return "The lip runs into the pin's end chamfer: move it towards the cut or shorten it.";
+            const double len = double(p.length(s));
+            const double zc  = double(p.lip_position) * len;
+            const double hw  = 0.5 * double(p.lip_width);
+            if (zc + hw > len - double(p.end_chamfer) - 1e-3)
+                return L("The lip runs into the pin's end chamfer: move it towards the cut or shorten it.");
             if (zc - hw < 1e-3)
-                return "The lip reaches the cut plane: move it away from the cut.";
+                return L("The lip reaches the cut plane: move it away from the cut.");
             if (p.hole_groove && zc - hw - double(p.clearance(s)) < double(p.mouth_chamfer) + 1e-3)
-                return "The lip groove runs into the hole's mouth chamfer: move the lip away from the cut.";
+                return L("The lip groove runs into the hole's mouth chamfer: move the lip away from the cut.");
         }
     }
     if (has_flat) {
         if (p.flat_depth <= 0.f || double(p.flat_depth) >= D / 3.)
-            return "Flat depth must be above 0 and below a third of the diameter.";
+            return L("Flat depth must be above 0 and below a third of the diameter.");
     }
     if (has_slot) {
         if (p.slot_width < 0.6f)
-            return "Slot width must be at least 0.6 mm.";
+            return L("Slot width must be at least 0.6 mm.");
         const double line  = 1.125 * (nozzle_diameter > 0. ? nozzle_diameter : 0.4);
         const double prong = 0.5 * (D - double(p.slot_width)) - (has_flat ? double(p.flat_depth) : 0.);
         if (prong < 2. * line - 1e-6)
-            return "The slot leaves the prongs too thin to print (each needs two lines): make the slot narrower, "
-                   "the flat shallower or the pin larger.";
+            return L("The slot leaves the prongs too thin to print (each needs two lines): make the slot narrower, "
+                     "the flat shallower or the pin larger.");
         if (p.slot_length < p.slot_width)
-            return "Slot length must be at least the slot width.";
+            return L("Slot length must be at least the slot width.");
         const float max_len = min_len - (p.lip ? 0.5f * p.lip_width : 0.5f);
         if (p.slot_length > max_len + 1e-4f)
-            return "The slot is too long: it must stop short of the cut plane.";
+            return L("The slot is too long: it must stop short of the cut plane.");
     }
     (void)R;
     return {};
@@ -494,18 +495,18 @@ std::vector<std::string> pushfit_warnings(const PushFitParams &p, double nozzle_
     std::vector<std::string> out;
     const double nozzle = nozzle_diameter > 0. ? nozzle_diameter : 0.4;
     if (thickness_upper > 0. && hole_depth(p, PushFitSide::Upper) + PUSHFIT_MIN_WALL > thickness_upper)
-        out.emplace_back("The upper hole is deeper than the upper half is thick here: shorten the pin's upper length.");
+        out.emplace_back(L("The upper hole is deeper than the upper half is thick here: shorten the pin's upper length."));
     if (thickness_lower > 0. && hole_depth(p, PushFitSide::Lower) + PUSHFIT_MIN_WALL > thickness_lower)
-        out.emplace_back("The lower hole is deeper than the lower half is thick here: shorten the pin's lower length.");
+        out.emplace_back(L("The lower hole is deeper than the lower half is thick here: shorten the pin's lower length."));
     // A separate pin is not print-in-place, so Flexi's 0.75 x nozzle floor does not apply; this is
     // the "it will need force" floor instead.
     const double floor = 0.125 * nozzle;
     if (double(std::min(p.clearance_upper, p.clearance_lower)) < floor - 1e-6)
-        out.emplace_back("The clearance is very small for this nozzle: the pin will need force to go in.");
+        out.emplace_back(L("The clearance is very small for this nozzle: the pin will need force to go in."));
     if (p.lip && !pushfit_cutout_has_slot(p.cutout) && !p.hole_groove) {
         const float interference = p.lip_height - std::min(p.clearance_upper, p.clearance_lower);
         if (interference > 0.15f + 1e-5f)
-            out.emplace_back("The lip will need force without a slot or a groove: add a slot or a groove, or lower the lip.");
+            out.emplace_back(L("The lip will need force without a slot or a groove: add a slot or a groove, or lower the lip."));
     }
     return out;
 }

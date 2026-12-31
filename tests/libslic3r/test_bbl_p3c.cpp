@@ -1,8 +1,12 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/GCode.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/GCode/PreCoolingInjector.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/NozzleRackMemory.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -13,6 +17,7 @@
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
 #include <map>
 #include <regex>
 #include <sstream>
@@ -193,6 +198,111 @@ TEST_CASE("P3C TPU 2.85 mm presets keep the Direct Drive TPU285 path", "[BblP3C]
 
     const Preset *tpu = b.filaments.find_preset("Bambu TPU 75A(2.85mm) @BBL P3C", false);
     REQUIRE(tpu != nullptr);
+}
+
+// What Print::validate says about a cube on the P3C / H3C in `filament`, with the project's rack text and slot pin.
+static std::string rack_nozzle_error(const char *model_name, const char *filament, const char *rack, int slot)
+{
+    const std::string  m   = model_name;
+    DynamicPrintConfig cfg = selected_config(("Bambu Lab " + m + " 0.4 nozzle").c_str(), ("0.20mm Standard @BBL " + m).c_str(), filament);
+    cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { rack };
+    cfg.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values        = { slot };
+    Print        print;
+    Model        plate;
+    ModelObject *object = plate.add_object();
+    object->add_volume(Test::mesh(Test::TestMesh::cube_20x20x20));
+    object->add_instance();
+    object->center_around_origin();
+    object->instances.front()->set_offset(Vec3d(120., 120., 0.));
+    object->ensure_on_bed();
+    print.is_BBL_printer() = true;
+    print.apply(plate, cfg);
+    return print.validate().string;
+}
+
+// The P3C can carry a TPU285 nozzle (its variant list offers the type) but ships with seven plain 0.4 nozzles, so a 2.85 mm
+// filament was sliced for a 1.75 mm nozzle without a word.
+TEST_CASE("P3C: a filament is refused when its nozzle does not take its thickness", "[BblP3C][TPU285][NozzleRackSlots]")
+{
+    const char *tpu285  = "Bambu TPU 75A(2.85mm) @BBL P3C";
+    const char *pla     = "Bambu PLA Basic @BBL P3C";
+    const char *shipped = "";
+    const char *kit     = "0.4,0.4,0.4,0.4,0.4,0.4,0.4:tpu285";
+    const std::string no_285 = "The Standard nozzle can not print filament 1 (2.85 mm TPU).";
+    const std::string no_175 = "The TPU285 nozzle can not print filament 1 (1.75 mm PLA).";
+
+    SECTION("shipped rack")
+    {
+        CHECK(rack_nozzle_error("P3C", tpu285, shipped, 0) == no_285);
+        CHECK(rack_nozzle_error("P3C", pla, shipped, 0).empty());
+    }
+    SECTION("a rack with the TPU285 nozzle in slot 7")
+    {
+        CHECK(rack_nozzle_error("P3C", tpu285, kit, 0).empty());
+        CHECK(rack_nozzle_error("P3C", pla, kit, 0).empty());
+    }
+    SECTION("a slot set by hand: only its nozzle counts")
+    {
+        CHECK(rack_nozzle_error("P3C", tpu285, kit, 7).empty());
+        CHECK(rack_nozzle_error("P3C", tpu285, kit, 1) == no_285);
+        CHECK(rack_nozzle_error("P3C", pla, kit, 1).empty());
+        CHECK(rack_nozzle_error("P3C", pla, kit, 7) == no_175);
+    }
+    SECTION("a nozzle size set by hand: only nozzles of that size count")
+    {
+        const auto error = [](const char *filament, double size) {
+            DynamicPrintConfig cfg = selected_config("Bambu Lab P3C 0.4 nozzle", "0.20mm Standard @BBL P3C", filament);
+            cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { "0.4,0.4,0.6,0.6:tpu285,0.8:tpu285" };
+            cfg.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true)->values  = { size };
+            PrintConfig config;
+            config.apply(cfg, true);
+            return validate_rack_nozzle_diameters(config, { 0 });
+        };
+        CHECK(error(tpu285, 0.6).empty());
+        CHECK(error(tpu285, 0.) == no_285); // sliced for the 0.4 nozzles
+        CHECK(error(pla, 0.6).empty());
+        CHECK(error(pla, 0.8) == no_175);
+    }
+    SECTION("H3C, whose shipped rack has the TPU285 nozzle in slot 8")
+    {
+        CHECK(rack_nozzle_error("H3C", "Bambu TPU 75A(2.85mm) @BBL H3C", shipped, 0).empty());
+        CHECK(rack_nozzle_error("H3C", "Bambu TPU 75A(2.85mm) @BBL H3C", shipped, 8).empty());
+        CHECK(rack_nozzle_error("H3C", "Bambu TPU 75A(2.85mm) @BBL H3C", shipped, 1) == no_285);
+        CHECK(rack_nozzle_error("H3C", "Bambu PLA Basic @BBL H3C", shipped, 0).empty());
+        CHECK(rack_nozzle_error("H3C", "Bambu PLA Basic @BBL H3C", shipped, 1).empty());
+        CHECK(rack_nozzle_error("H3C", "Bambu PLA Basic @BBL H3C", shipped, 8) == no_175);
+    }
+    SECTION("the Extruder Settings list offers the P3C a TPU285 nozzle, so the refusal can be put right")
+    {
+        selected_config("Bambu Lab P3C 0.4 nozzle", "0.20mm Standard @BBL P3C", pla);
+        const std::vector<NozzleVolumeType> types = nozzle_rack_types(p3c_bundle().nozzle_rack_limits(), 0);
+        CHECK(std::find(types.begin(), types.end(), nvtTPU285) != types.end());
+    }
+}
+
+// A size held only by nozzles of another type than the filament's present one: the first of that size was taken, also a TPU285
+// one for a 1.75 mm filament.
+TEST_CASE("P3C: the move to a rack nozzle of the wanted size keeps off nozzles of the other thickness", "[BblP3C][TPU285][NozzleRackSlots]")
+{
+    DynamicPrintConfig cfg = selected_config("Bambu Lab P3C 0.4 nozzle", "0.20mm Standard @BBL P3C", "Bambu PLA Basic @BBL P3C", 2);
+    cfg.option<ConfigOptionStrings>("extruder_rack_nozzle_override", true)->values = { "0.4:high_flow,0.4:tpu285,0.6:tpu285,0.6,0.4" };
+    cfg.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true)->values  = { 0.6, 0. };
+    PrintConfig config;
+    config.apply(cfg, true);
+    const std::vector<MultiNozzleUtils::NozzleInfo> list = grouping_nozzle_list(cfg, {});
+    REQUIRE(list.size() == 5);
+
+    std::vector<int> map = { 0, 3 }; // filament 1 on the 0.4 High Flow wants a 0.6, filament 2 on the plain 0.6 wants a 0.4
+    CHECK(pin_rack_nozzle_diameters(config, list, { 0, 1 }, map) == 2);
+    CHECK(map == std::vector<int>{ 3, 4 });
+    const auto right = MultiNozzleUtils::LayeredNozzleGroupResult::create(map, list, { 0, 1 });
+    REQUIRE(right);
+    CHECK(check_rack_nozzle_diameters(config, *right).empty());
+
+    // The same sizes with filament 1 on the TPU285 nozzle: caught after the grouping as well.
+    const auto wrong = MultiNozzleUtils::LayeredNozzleGroupResult::create({ 2, 4 }, list, { 0, 1 });
+    REQUIRE(wrong);
+    CHECK(check_rack_nozzle_diameters(config, *wrong) == "The TPU285 nozzle can not print filament 1 (1.75 mm PLA).");
 }
 
 // The P3C presets inherit the H3C scoped bases plus P3C-scoped copies of Bambu 2.9.2 bases
@@ -384,4 +494,91 @@ TEST_CASE("A P3C job with floors 80 -1 0 keeps each filament idle floor", "[BblP
         CHECK(min_s[1] >= int(floor[1]));
         CHECK(min_s[2] >= int(floor[2]));
     }
+}
+
+// A project made for an H2C (two extruders, a manual filament map) opened on a P3C, with a filament added after the map
+// was made: the map is shorter than the used filaments and may name extruder 2. Every slice threw "Group error in manual
+// mode" (user report on 2.4.9.14).
+TEST_CASE("A hand-set filament map is made whole for the manual grouping", "[BblP3C][ManualGroup]")
+{
+    const std::vector<unsigned int> used{0, 1, 2, 3};
+    SECTION("one extruder: the missing filaments and an H2C value 2 go to extruder 1")
+    {
+        CHECK(complete_manual_filament_map({1, 2, 1}, 4, used, 1, 1) == std::vector<int>{1, 1, 1, 1});
+        CHECK(complete_manual_filament_map({}, 2, {0, 1, 2}, 1, 1) == std::vector<int>{1, 1, 1});
+    }
+    SECTION("two extruders: the missing filaments go to the master extruder, the rest is kept")
+    {
+        CHECK(complete_manual_filament_map({1, 2, 1}, 4, used, 2, 2) == std::vector<int>{1, 2, 1, 2});
+        CHECK(complete_manual_filament_map({2, 1, 2, 1}, 4, used, 1, 2) == std::vector<int>{2, 1, 2, 1});
+        // A master id outside the extruders falls back into range.
+        CHECK(complete_manual_filament_map({2}, 2, {0, 1}, 0, 2) == std::vector<int>{2, 1});
+    }
+    SECTION("a map longer than the filaments is left alone")
+    {
+        CHECK(complete_manual_filament_map({1, 2, 2}, 2, {0, 1}, 1, 2) == std::vector<int>{1, 2, 2});
+    }
+}
+
+TEST_CASE("A plate filament map is fitted to the filaments and the printer's extruders", "[BblP3C][ManualGroup]")
+{
+    SECTION("an added filament goes to extruder 1 (BambuStudio PartPlate::on_filament_added)")
+    {
+        std::vector<int> map{2, 1, 2};
+        CHECK(fit_filament_map(map, 4, 2));
+        CHECK(map == std::vector<int>{2, 1, 2, 1});
+        CHECK_FALSE(fit_filament_map(map, 4, 2));
+    }
+    SECTION("an H2C map on a one-extruder printer names extruder 1 only")
+    {
+        std::vector<int> map{1, 2, 2};
+        CHECK(fit_filament_map(map, 4, 1));
+        CHECK(map == std::vector<int>{1, 1, 1, 1});
+    }
+    SECTION("never shrinks: a deleted filament's entry is erased where it is deleted")
+    {
+        std::vector<int> map{1, 2, 1};
+        CHECK_FALSE(fit_filament_map(map, 2, 2));
+        CHECK(map.size() == 3);
+    }
+}
+
+TEST_CASE("A P3C plate with a short or H2C manual filament map slices", "[BblP3C][ManualGroup][GCode]")
+{
+    DynamicPrintConfig cfg = selected_config("Bambu Lab P3C 0.4 nozzle", "0.20mm Standard @BBL P3C", "Bambu PLA Basic @BBL P3C", 3);
+    REQUIRE(cfg.option<ConfigOptionInts>("extruder_max_nozzle_count") != nullptr);
+    REQUIRE(cfg.option<ConfigOptionInts>("extruder_max_nozzle_count")->values.front() > 1);
+    cfg.set_deserialize_strict({
+        {"filament_map_mode", "Manual"},
+        {"enable_prime_tower", "1"},
+        {"wipe_tower_x", 40.},
+        {"wipe_tower_y", 200.},
+        {"wipe_tower_rotation_angle", 0},
+        {"gcode_comments", 0},
+    });
+    // Two values for three used filaments (the third was added after the map was made).
+    SECTION("a map shorter than the used filaments")
+    {
+        cfg.set_deserialize_strict({{"filament_map", "1,1"}});
+    }
+    // The H2C right extruder: Print::apply clamps it to 1 for the slice, so this guards that clamp and the grouping together.
+    SECTION("a map naming extruder 2")
+    {
+        cfg.set_deserialize_strict({{"filament_map", "2,1,2"}});
+    }
+    SECTION("both: short and naming extruder 2")
+    {
+        cfg.set_deserialize_strict({{"filament_map", "2"}});
+    }
+    Print       print;
+    Model       model;
+    std::string gcode;
+    REQUIRE_NOTHROW(gcode = slice_p3c_three_cubes(print, model, cfg));
+    CHECK(print.config().filament_map_mode.value == FilamentMapMode::fmmManual);
+    // The slice went through the grouping (the hand-set multi-nozzle branch that threw).
+    CHECK(print.get_nozzle_group_result() != nullptr);
+    CHECK_FALSE(gcode.empty());
+    // Every filament prints on the one extruder.
+    for (int e : print.config().filament_map.values)
+        CHECK(e == 1);
 }

@@ -229,6 +229,17 @@ RemoteAccess::Mode RemoteAccess::dialog_mode()
     return Mode::Interactive;
 }
 
+static int s_no_arrangement_dialog_depth = 0; // GUI thread only
+RemoteAccess::NoArrangementDialogScope::NoArrangementDialogScope() { ++s_no_arrangement_dialog_depth; }
+RemoteAccess::NoArrangementDialogScope::~NoArrangementDialogScope() { --s_no_arrangement_dialog_depth; }
+
+bool RemoteAccess::asks_for_arrangement()
+{
+    if (s_no_arrangement_dialog_depth > 0 && Slic3r::AgentTestMode::enabled())
+        return false;
+    return dialog_mode() == Mode::Interactive;
+}
+
 static long long now_ms()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -979,6 +990,8 @@ static std::string ensure_preview_loaded(int plate)
         return "this plate is not sliced";
     if (plates.get_curr_plate_index() != plate)
         plater->select_plate(plate, false);
+    if (!p->is_slice_result_valid())
+        return SlicedPlate::remote_refusal({ SlicedPlate::Verdict::Outdated, { plate } });
     // The G-code viewer's buffers are built by Preview::load_print_as_fff -> load_gcode_preview with
     // no render pass around it, and load_shells is a no-op until the preview canvas is initialised.
     if (!plater->get_preview_canvas3D()->ensure_gl_ready())
@@ -2245,7 +2258,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
         for (const auto& kv : dm->userMachineList)
             if (!kv.first.empty()) j["configured"].push_back(kv.first);
         for (const auto& kv : dm->localMachineList)
-            if (!kv.first.empty() && kv.second && kv.second->has_access_right()) j["configured"].push_back(kv.first);
+            if (!kv.first.empty() && kv.second && kv.second->has_access_right() && !kv.second->is_pretend()) j["configured"].push_back(kv.first);
         if (AppConfig* cfg = wxGetApp().app_config)
             for (const auto& kv : cfg->get_local_machines())
                 if (!kv.first.empty()) j["configured"].push_back(kv.first);
@@ -2260,7 +2273,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
         bool           removed_changed = false;
         for (const auto& kv : all) {
             MachineObject* m = kv.second;
-            if (!m) continue;
+            if (!m || m->is_pretend()) continue; // a test copy's pretend printer stays in its window
             if (PrintersMonitor::tombstoned(removed, m->dev_id, "")) {
                 if (!m->has_access_right()) continue;
                 removed_changed |= PrintersMonitor::clear_tombstone(removed, m->dev_id, "");
@@ -5131,7 +5144,7 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses/thumbnail?name={file}"}, {"description", "one video's preview picture (image/jpeg or image/png); 404 no_thumbnail when it has none"} },
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses/video?name={file}[&download=1]"}, {"description", "the video itself. A single-range Range header is honoured (206 + Content-Range; 416 when it is not in the file), Accept-Ranges: bytes is always sent, Content-Type follows the extension, download=1 adds Content-Disposition: attachment. A Moonraker printer's file is proxied with the Range passed on; a Bambu printer's is copied to this PC's temp folder on the first request (that request is answered from the part that has arrived, so playback starts at once) and every later request for it is answered from that copy. Errors before the first byte are JSON as for the list"} },
             { {"method", "POST"}, {"path", "/api/slice?plate={index}|all"}, {"description", "start slicing one plate (selects it) or all; returns a job id; 409 while slicing"} },
-            { {"method", "POST"}, {"path", "/api/plates/{index}/send"},    {"description", "form printer={id}&mode=upload|print[&confirm=1][&force=1][&dry_run=1][&bed_leveling=0|1&flow_cali=0|1&timelapse=0|1&vibration_cali=0|1&use_ams=0|1][&name=][&mapping=0:1,1:2]: send the sliced plate to a printer exactly like the desktop's Send / Print dialogs (upload = to the printer's storage, print = start it; print needs confirm=1). A Snapmaker over the LAN (printer sm:{id}) takes `mapping` = which toolhead prints each of the file's filaments, defaulting to the colour match its own app makes among the toolheads whose nozzle fits; a toolhead with another nozzle than the filament was sliced for is refused (409, also with force=1); an Elegoo CANVAS takes `mapping` = filament:tray position (or as_sliced); a Bambu print takes `ams_mapping` = the AMS slot per filament (<filament>:<ams_id>-<slot_id>, what /send/preview proposes; empty = the automatic mapping) and is then refused (409) when a picked tray cannot print that filament; returns a job id; 409 unless the plate is sliced and no other send is running"} },
+            { {"method", "POST"}, {"path", "/api/plates/{index}/send"},    {"description", "form printer={id}&mode=upload|print[&confirm=1][&force=1][&dry_run=1][&bed_leveling=0|1&flow_cali=0|1&timelapse=0|1&vibration_cali=0|1&use_ams=0|1][&name=][&mapping=0:1,1:2]: send the sliced plate to a printer exactly like the desktop's Send / Print dialogs (upload = to the printer's storage, print = start it; print needs confirm=1). A Snapmaker over the LAN (printer sm:{id}) takes `mapping` = which toolhead prints each of the file's filaments, defaulting to the colour match its own app makes among the toolheads whose nozzle fits; a toolhead with another nozzle than the filament was sliced for is refused (409, also with force=1); an Elegoo CANVAS takes `mapping` = filament:tray position (or as_sliced); a Bambu print takes `ams_mapping` = the AMS slot per filament (<filament>:<ams_id>-<slot_id>, what /send/preview proposes; empty = the automatic mapping) and is then refused (409) when a picked tray cannot print that filament; a Bambu plate sliced for another nozzle size than the mounted one needs force=1 (409 says so), and a print the nozzle rack has no nozzle for is refused (409, also with force=1); returns a job id; 409 unless the plate is sliced and no other send is running"} },
             { {"method", "POST"}, {"path", "/api/plates/{index}/send/preview"}, {"description", "form printer={id}[&mode=print|upload][&live=1][&ams_mapping=][&mapping=][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=][&force=1]: the send's mapping sheet, nothing sent: {plate, mode, printer {id, name, kind, ...}, mapping_kind ams|toolheads|canvas|none, editable, filaments [{index, type, color, grams, target (a targets id or null), auto, problems []}], targets [{id (the label, A1 / T1 / 1A), label, type|null, color|null, ready, side, wire (the target in the mapping's wire form: <ams>-<slot>, or the toolhead / tray position)}] (a U1's filaments and targets add nozzle, the diameter in mm, when known), mapping (the wire form to send back: ams_mapping for ams, mapping for toolheads / canvas), policy (the slot send policy for a CANVAS or a QIDI Box; a QIDI Box is mapping_kind none, editable false: the send always maps it material-first), problems [{filament, code, text}], options, unload_at_end {supported, value} | null, warnings [], can_send}. Every sheet has source live|cached|none, needs_live and ams_age_s (seconds since the printer's last push, null unknown). A Bambu printer adds the reprint sheet's fields (job, trays, colour / tray / side per filament; nozzle_mapping with live=1). Without live=1 a Bambu printer is never selected or connected: the sheet comes from what the PC already holds for it (source cached, when it is online, connected and pushed within 120 s), or is source none with needs_live true, editable false, no targets, can_send false and a plate-level problem printer_unknown|printer_offline|printer_not_connected|printer_state_stale; live=1 selects (connects) it on the PC as a send does. The plate's file is exported either way; a CANVAS or QIDI Box printer is read (never written). 4xx with the reason when the printer cannot take the plate at all"} },
             { {"method", "GET"},  {"path", "/api/events?since={id}"},      {"description", "what this instance's printer watcher has seen, newest last: {events, last_id, watcher}. Each event is {local_id, time, instance, printer {id, name, kind}, kind started|finished|failed|cancelled|paused|resumed|runout|error, severity info|warning|error, title, text, code?, job?}. The hub keeps the merged history of every instance at /events on the phone link. `watcher` says what the live poll has seen: {poll_ms, last_poll, last_poll_ms, printers[{id, kind, online, watched, state, seen_at?}]}, where seen_at is the poll that seeded that printer - until it has one, and until last_poll has moved past it, a change on that printer seeds the watcher instead of making an event"} },
             { {"method", "GET"},  {"path", "/api/jobs"},                   {"description", "recent jobs"} },

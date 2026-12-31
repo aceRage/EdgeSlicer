@@ -10,6 +10,7 @@
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/BrimEarsPoint.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <set>
 #include <string>
 #include <vector>
@@ -107,11 +109,11 @@ double length_of(const std::vector<Extrusion> &extrusions, const std::string &ty
 const std::string BRIM       = "Brim";
 const std::string OUTER_WALL = "Outer wall";
 
-// Two 20 mm cubes `gap` mm apart edge to edge, placed by hand (init_print() arranges). Object i gets the
+// Two 20 mm cubes (or lower boxes) `gap` mm apart edge to edge, placed by hand (init_print() arranges). Object i gets the
 // object override brim_filament_id = brim_filaments[i] and, when wall_filaments[i] > 0, the part filament
 // ("extruder") wall_filaments[i].
 void place_two_cubes(double gap, const DynamicPrintConfig &config_in, const std::vector<int> &brim_filaments,
-                     const std::vector<int> &wall_filaments, Print &print, Model &model)
+                     const std::vector<int> &wall_filaments, Print &print, Model &model, double height = 20.)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.apply(config_in);
@@ -119,7 +121,7 @@ void place_two_cubes(double gap, const DynamicPrintConfig &config_in, const std:
     for (size_t i = 0; i < 2; ++i) {
         ModelObject *object = model.add_object();
         object->name = "cube.stl";
-        object->add_volume(make_cube(20., 20., 20.));
+        object->add_volume(make_cube(20., 20., height));
         object->add_instance()->set_offset(offsets[i]);
         if (i < brim_filaments.size())
             object->config.set("brim_filament_id", brim_filaments[i]);
@@ -298,7 +300,7 @@ TEST_CASE("A chosen brim filament wins over nearest wall and prints once", "[Edg
     CHECK(chosen.second_partitioned);
     CHECK(tools_of(chosen.extrusions, BRIM).count(2) == 1);
     // With the choice, object 0's whole brim is filament 3: half the plate's brim (two equal cubes). In object
-    // mode both Default brims print in the first pass that visits them, so tool 0 there holds both.
+    // mode each Default brim prints with its own object's filament.
     const double own_brim = length_of(plain.extrusions, BRIM) / 2.;
     REQUIRE(own_brim > 0.);
     // Roughly half: the two arranged cubes trim their brims against each other, not evenly (job 2416: 405 of 763 mm).
@@ -314,9 +316,9 @@ TEST_CASE("A chosen brim filament beside a Default brim", "[EdgeBrimFilament]")
     const TwoCubeSlice mixed = slice_two_cubes(3, "object", { 3, 0 });
     CHECK(mixed.brims == 2);
     // Object 0 (walls on filament 1) has its brim on filament 3. Object 1 (walls on filament 2) stays on
-    // Default, which prints in the first pass that visits it: filament 1's, as without the choice.
-    CHECK(tools_of(plain.extrusions, BRIM) == std::set<int>{ 0 });
-    CHECK(tools_of(mixed.extrusions, BRIM) == std::set<int>{ 0, 2 });
+    // Default: its own filament lays its brim, as without the choice.
+    CHECK(tools_of(plain.extrusions, BRIM) == std::set<int>{ 0, 1 });
+    CHECK(tools_of(mixed.extrusions, BRIM) == std::set<int>{ 1, 2 });
     // Roughly half, see above; the exact check is the plate total on the next line.
     CHECK(length_of(mixed.extrusions, BRIM, 2) == Approx(length_of(plain.extrusions, BRIM) / 2.).epsilon(0.10));
     CHECK(length_of(mixed.extrusions, BRIM) == Approx(length_of(plain.extrusions, BRIM)).epsilon(0.02));
@@ -340,4 +342,205 @@ TEST_CASE("By object prints a brim-only filament", "[EdgeBrimFilament]")
     CHECK(tools_of(chosen, OUTER_WALL) == std::set<int>{ 0 });
     CHECK(length_of(chosen, BRIM, 2) == Approx(length_of(plain, BRIM) / 2.).epsilon(0.02));
     CHECK(length_of(chosen, BRIM) == Approx(length_of(plain, BRIM)).epsilon(0.02));
+}
+
+// ---- Default: each object's brim and skirt with a filament of that object's own first layer ----
+
+namespace {
+
+const std::string SKIRT = "Skirt";
+
+// One extruding move: what it is, the tool, the side of the plate (0: object 0, 1: object 1) and the height.
+struct Laid
+{
+    std::string type;
+    int         tool;
+    int         side;
+    double      z;
+    double      length;
+};
+
+struct Plate
+{
+    std::vector<Laid> laid;
+    int               tool_changes { 0 };
+
+    double length(const std::string &type, int tool, int side) const
+    {
+        double len = 0.;
+        for (const Laid &l : laid)
+            if (l.type == type && l.tool == tool && l.side == side)
+                len += l.length;
+        return len;
+    }
+    std::set<int> tools(const std::string &type, int side) const
+    {
+        std::set<int> out;
+        for (const Laid &l : laid)
+            if (l.type == type && l.side == side)
+                out.insert(l.tool);
+        return out;
+    }
+    std::set<int> layers(const std::string &type, int side) const
+    {
+        std::set<int> out;
+        for (const Laid &l : laid)
+            if (l.type == type && l.side == side)
+                out.insert(int(std::lround(l.z * 100.)));
+        return out;
+    }
+    // Nothing of `type` on this side comes after the first wall there.
+    bool before_walls(const std::string &type, int side) const
+    {
+        bool wall = false, found = false;
+        for (const Laid &l : laid)
+            if (l.side == side) {
+                wall |= l.type.find("wall") != std::string::npos;
+                if (l.type == type) {
+                    if (wall)
+                        return false;
+                    found = true;
+                }
+            }
+        return found;
+    }
+};
+
+// The two boxes of place_two_cubes(), 1 mm high and `gap` mm apart; object i prints with filament wall_filaments[i].
+Plate slice_plate(double gap, const DynamicPrintConfig &config, const std::vector<int> &wall_filaments, const std::vector<int> &brim_filaments = {},
+                  const std::vector<BrimPoint> &ears = {})
+{
+    Print print;
+    Model model;
+    place_two_cubes(gap, config, brim_filaments, wall_filaments, print, model, 1.);
+    if (!ears.empty()) {
+        for (ModelObject *object : model.objects)
+            object->brim_points = ears;
+        DynamicPrintConfig full = DynamicPrintConfig::full_print_config();
+        full.apply(config);
+        print.apply(model, full);
+    }
+    Plate             out;
+    const std::string g      = gcode(print);
+    const double      middle = 100. + gap / 2.;
+    std::string       type;
+    int               tool = 0;
+    GCodeReader       reader;
+    reader.apply_config(config);
+    reader.parse_buffer(g, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        std::string raw(line.raw());
+        while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\r'))
+            raw.pop_back();
+        const std::string_view cmd = line.cmd();
+        if (raw.rfind(";TYPE:", 0) == 0)
+            type = raw.substr(6);
+        else if (raw.rfind("; FEATURE: ", 0) == 0)
+            type = raw.substr(11);
+        else if (cmd.size() > 1 && cmd[0] == 'T' && std::isdigit(static_cast<unsigned char>(cmd[1]))) {
+            const int next = std::atoi(cmd.data() + 1);
+            out.tool_changes += next != tool;
+            tool = next;
+        } else if (line.extruding(self) && line.dist_XY(self) > 0)
+            out.laid.push_back({ type, tool, line.new_X(self) < middle ? 0 : 1, double(line.new_Z(self)), line.dist_XY(self) });
+    });
+    return out;
+}
+
+} // namespace
+
+// Without a prime tower every pass visits every object, and the first one laid all brims in its own filament.
+TEST_CASE("Each object's brim is laid by its own filament, with and without a prime tower", "[EdgeBrimFilament][Regression]")
+{
+    struct Case
+    {
+        const char *name;
+        const char *tower;
+        const char *order;
+    };
+    const Case             c     = GENERATE(Case{ "no tower", "0", "default" }, Case{ "no tower, as object list", "0", "as_obj_list" },
+                                            Case{ "tower", "1", "default" }, Case{ "tower, as object list", "1", "as_obj_list" });
+    const std::vector<int> walls = GENERATE(std::vector<int>{ 1, 2 }, std::vector<int>{ 2, 1 });
+    const std::string      brim  = GENERATE(as<std::string>{}, "outer_only", "brim_ears", "painted");
+    DYNAMIC_SECTION(c.name << ", filaments " << walls[0] << " and " << walls[1] << ", " << brim) {
+        DynamicPrintConfig config = brim_filaments_config(2);
+        config.set_deserialize_strict({ { "enable_prime_tower", c.tower }, { "print_order", c.order }, { "brim_type", brim },
+                                        { "wipe_tower_x", "90" }, { "wipe_tower_y", "140" } });
+        const std::vector<BrimPoint> ears = brim == "painted" ? std::vector<BrimPoint>{ BrimPoint(0.f, 10.f, -0.01f, 6.f) } :
+                                                                             std::vector<BrimPoint>{};
+        const Plate plate = slice_plate(60., config, walls, {}, ears);
+        for (int side = 0; side < 2; ++side) {
+            CAPTURE(side);
+            CHECK(plate.tools(OUTER_WALL, side) == std::set<int>{ walls[side] - 1 });
+            CHECK(plate.tools(BRIM, side) == std::set<int>{ walls[side] - 1 });
+            CHECK(plate.before_walls(BRIM, side));
+        }
+        // No filament is loaded for a brim.
+        config.set_deserialize_strict({ { "brim_type", "no_brim" } });
+        CHECK(plate.tool_changes == slice_plate(60., config, walls).tool_changes);
+    }
+}
+
+// Both objects' filaments, and a third for a chosen brim: a chosen brim keeps its filament, one on Default its object's.
+TEST_CASE("A chosen brim filament prints beside a Default brim without a prime tower", "[EdgeBrimFilament]")
+{
+    const int          chosen = GENERATE(1, 2, 3);
+    DynamicPrintConfig config = brim_filaments_config(3);
+    DYNAMIC_SECTION("chosen " << chosen) {
+        const Plate plate = slice_plate(60., config, { 1, 2 }, { 0, chosen });
+        CHECK(plate.tools(BRIM, 0) == std::set<int>{ 0 });
+        CHECK(plate.tools(BRIM, 1) == std::set<int>{ chosen - 1 });
+    }
+}
+
+// Object 1 has its walls in filament 2 and its bottom in filament 3: the first of them lays the brim, never filament 1.
+TEST_CASE("An object of two filaments gets its brim from its first one", "[EdgeBrimFilament][Regression]")
+{
+    DynamicPrintConfig config = brim_filaments_config(3);
+    config.set_deserialize_strict({ { "wall_filament", 2 }, { "sparse_infill_filament", 3 }, { "solid_infill_filament", 3 },
+                                    { "bottom_surface_filament", 3 } });
+    const Plate plate = slice_plate(60., config, { 1, 0 });
+    REQUIRE(plate.tools(OUTER_WALL, 0) == std::set<int>{ 0 });
+    REQUIRE(plate.tools(OUTER_WALL, 1) == std::set<int>{ 1 });
+    REQUIRE(plate.tools("Bottom surface", 1) == std::set<int>{ 2 });
+    CHECK(plate.tools(BRIM, 0) == std::set<int>{ 0 });
+    REQUIRE(plate.tools(BRIM, 1).size() == 1);
+    CHECK(plate.tools(BRIM, 1).count(0) == 0);
+    CHECK(plate.before_walls(BRIM, 0));
+    CHECK(plate.before_walls(BRIM, 1));
+}
+
+// Two brims combined into one print with one filament of the two objects', before either object's walls.
+TEST_CASE("A brim combined over two filaments prints once, before both objects", "[EdgeBrimFilament]")
+{
+    DynamicPrintConfig config = brim_filaments_config(3);
+    config.set_deserialize_strict({ { "combine_brims", 1 } });
+    // Filament 1 prints neither object.
+    const Plate plate = slice_plate(5., config, { 3, 2 });
+    const std::set<int> left = plate.tools(BRIM, 0), right = plate.tools(BRIM, 1);
+    REQUIRE(left.size() == 1);
+    CHECK(left == right);
+    CHECK(left.count(0) == 0);
+    CHECK(plate.before_walls(BRIM, 0));
+    CHECK(plate.before_walls(BRIM, 1));
+}
+
+// The skirt round each object has the same rule, on every layer of a draft shield.
+TEST_CASE("Each object's own skirt is laid by its own filament without a prime tower", "[EdgeBrimFilament][SkirtBrim][Regression]")
+{
+    const bool         shield = GENERATE(false, true);
+    DynamicPrintConfig config = brim_filaments_config(2);
+    DYNAMIC_SECTION((shield ? "draft shield" : "one layer")) {
+        config.set_deserialize_strict({ { "skirt_type", "perobject" }, { "skirt_loops", 2 }, { "skirt_distance", 2 }, { "skirt_height", 1 },
+                                        { "draft_shield", shield ? "enabled" : "disabled" } });
+        const Plate plate = slice_plate(60., config, { 1, 2 });
+        for (int side = 0; side < 2; ++side) {
+            CAPTURE(side);
+            CHECK(plate.tools(SKIRT, side) == std::set<int>{ side });
+            CHECK(plate.before_walls(SKIRT, side) == !shield);
+            if (shield)
+                CHECK(plate.layers(SKIRT, side) == plate.layers(OUTER_WALL, side));
+            else
+                CHECK(plate.layers(SKIRT, side).size() == 1);
+        }
+    }
 }

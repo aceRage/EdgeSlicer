@@ -100,6 +100,74 @@ TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundl
     CHECK(app_config.get_printer_setting("Test Printer", "curr_bed_type") == std::to_string(static_cast<int>(expected_bed_type)));
 }
 
+// Owner fault list 2026-12-27: the plate chosen for a printer was lost when another printer was selected and then the
+// first one again. The app's own "curr_bed_type" still is the previous printer's while the new one is saved.
+TEST_CASE("Each printer keeps its own plate type when the printer is switched", "[Preset][Bundle][BedType]")
+{
+    PresetBundle bundle;
+    add_inmemory_printer(bundle, "Printer A");
+    add_inmemory_printer(bundle, "Printer B");
+    AppConfig  app_config;
+    const auto text   = [](BedType type) { return std::to_string(static_cast<int>(type)); };
+    const auto stored = [&app_config](const char *printer) { return app_config.get_printer_setting(printer, "curr_bed_type"); };
+    const auto select = [&](const char *printer) {
+        REQUIRE(bundle.printers.select_preset_by_name(printer, true));
+        bundle.export_selections(app_config);
+    };
+
+    // Printer A is on the Engineering Plate, the app with it.
+    select("Printer A");
+    app_config.set("curr_bed_type", text(btEP));
+    app_config.set_printer_setting("Printer A", "curr_bed_type", text(btEP));
+
+    SECTION("a printer with a plate of its own keeps it, and so does the first one") {
+        app_config.set_printer_setting("Printer B", "curr_bed_type", text(btPTE));
+        select("Printer B");
+        CHECK(stored("Printer B") == text(btPTE));
+        app_config.set("curr_bed_type", text(btPTE)); // the sidebar follows Printer B
+        select("Printer A");
+        CHECK(stored("Printer A") == text(btEP));
+        CHECK(stored("Printer B") == text(btPTE));
+    }
+    SECTION("a printer used for the first time does not inherit the previous one's") {
+        select("Printer B");
+        CHECK(stored("Printer B").empty());
+        CHECK(stored("Printer A") == text(btEP));
+    }
+    SECTION("saving again without a switch changes nothing") {
+        select("Printer A");
+        CHECK(stored("Printer A") == text(btEP));
+    }
+}
+
+TEST_CASE("The remembered plate type of a printer falls back to its default", "[PlateBedTypes][BedType]")
+{
+    using PlateBedTypes::remember_bed_type;
+    using PlateBedTypes::remembered_bed_type;
+    AppConfig app_config;
+    app_config.set("curr_bed_type", std::to_string(static_cast<int>(btEP)));
+
+    SECTION("nothing remembered: the default, not the app's own value") {
+        CHECK(remembered_bed_type(app_config, "Printer A", btPTE) == btPTE);
+    }
+    SECTION("a remembered value that is no plate") {
+        for (const char *value : { "", "0", "-1", "99", "Engineering Plate" }) {
+            CAPTURE(value);
+            app_config.set_printer_setting("Printer A", "curr_bed_type", value);
+            CHECK(remembered_bed_type(app_config, "Printer A", btPTE) == btPTE);
+        }
+    }
+    SECTION("every plate is kept, for its own printer, and becomes the app's") {
+        for (int plate = int(btDefault) + 1; plate < int(btCount); ++plate) {
+            CAPTURE(plate);
+            remember_bed_type(app_config, "Printer A", BedType(plate));
+            CHECK(remembered_bed_type(app_config, "Printer A", btDefault) == BedType(plate));
+            CHECK(remembered_bed_type(app_config, "Printer B", btPEI) == btPEI);
+            CHECK(app_config.get("curr_bed_type") == std::to_string(plate));
+        }
+    }
+}
+
 // Bambu Studio keeps a machine's default plate in the machine model file; get_default_bed_type reads it for
 // Bambu machines, after the preset's own default_bed_type and before the plates fixed by model id.
 namespace {
@@ -308,4 +376,14 @@ TEST_CASE("A plate the printer's selector does not list becomes the printer's de
         CHECK(listed_bed_type(btGESP, {}, btPEI) == btGESP);
         CHECK(listed_bed_type(btGESP, { "not a plate" }, btPEI) == btGESP);
     }
+}
+
+TEST_CASE("Default bed type list names Smooth Cool Plate and Smooth High Temp Plate", "[Preset][BedType]")
+{
+    const ConfigOptionDef *def = print_config_def.get("curr_bed_type");
+    REQUIRE(def != nullptr);
+    REQUIRE(def->enum_labels.size() >= 6);
+    CHECK(def->enum_labels[0] == "Smooth Cool Plate");
+    CHECK(def->enum_labels[2] == "Smooth High Temp Plate");
+    CHECK(def->enum_labels[5] == "Cool Plate (SuperTack)");
 }

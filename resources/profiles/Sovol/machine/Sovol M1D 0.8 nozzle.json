@@ -513,13 +513,13 @@
         "0"
     ],
     "retract_restart_extra_toolchange": [
-        "2",
-        "2",
-        "2",
-        "2",
-        "2",
-        "2",
-        "2"
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
     ],
     "retract_when_changing_layer": [
         "1",

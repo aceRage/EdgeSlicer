@@ -149,7 +149,7 @@ SeamCloud seams_for_object(ModelObject *object, Model &model, const std::string 
                 for (const ExtrusionLoop *source : loops) {
                     ExtrusionLoop loop     = *source;
                     float         overhang = 0.f;
-                    placer.place_seam(layer, loop, Point(0, 0), overhang);
+                    placer.place_seam(layer, loop, Point(0, 0), overhang, SeamPlacer::WallOrder{});
                     cloud.points.push_back(unscale(loop.first_point()));
                 }
             }
@@ -896,7 +896,7 @@ TEST_CASE("Editing a Precise Seam helper invalidates G-code export and moves the
                 for (const ExtrusionLoop *source : loops) {
                     ExtrusionLoop loop = *source;
                     float overhang = 0.f;
-                    placer.place_seam(layer, loop, Point(0, 0), overhang);
+                    placer.place_seam(layer, loop, Point(0, 0), overhang, SeamPlacer::WallOrder{});
                     before.points.push_back(unscale(loop.first_point()));
                 }
             }
@@ -932,7 +932,7 @@ TEST_CASE("Editing a Precise Seam helper invalidates G-code export and moves the
                 for (const ExtrusionLoop *source : loops) {
                     ExtrusionLoop loop = *source;
                     float overhang = 0.f;
-                    placer2.place_seam(layer, loop, Point(0, 0), overhang);
+                    placer2.place_seam(layer, loop, Point(0, 0), overhang, SeamPlacer::WallOrder{});
                     after.points.push_back(unscale(loop.first_point()));
                 }
             }
@@ -1069,7 +1069,7 @@ TEST_CASE("The layer under the first seam of a string is aligned with it", "[Sea
                 for (const ExtrusionLoop *source : loops_of_layer) {
                     ExtrusionLoop loop     = *source;
                     float         overhang = 0.f;
-                    placer.place_seam(layer, loop, Point(0, 0), overhang);
+                    placer.place_seam(layer, loop, Point(0, 0), overhang, SeamPlacer::WallOrder{});
                     cylinder_seams.emplace_back(layer->print_z, unscale(loop.first_point()));
                 }
             }

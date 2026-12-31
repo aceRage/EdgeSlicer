@@ -295,7 +295,7 @@ public:
         m_title   = title;
         m_summary = summary;
         m_open    = open;
-        const wxString name = m_title + ", " + m_summary + ", " + (m_open ? _L("expanded") : _L("collapsed"));
+        const wxString name = m_title + ", " + (m_summary.empty() ? wxString() : m_summary + ", ") + (m_open ? _L("expanded") : _L("collapsed"));
         set_access_name(this, name);
         SetToolTip(name);
         Refresh();
@@ -437,6 +437,7 @@ TempInput *ToolTempList::make_row(const ToolTempEntry &e, TempInput::RowMode mod
     auto *c = new TempInput(m_box, wxWindow::NewControlId(), BLANK_STR, BLANK_STR, wxString("monitor_nozzle_temp"), wxString("monitor_nozzle_temp_active"),
                             wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
     c->SetMinSize(m_box->FromDIP(min_dip));
+    c->GetTextCtrl()->SetName("tool_temp_" + wxString::FromUTF8(e.badge)); // shown to the automation only: the field has no label
     c->SetMinTemp(m_min_temp);
     c->SetMaxTemp(m_max_temp);
     c->SetBorderWidth(m_box->FromDIP(2));
@@ -587,10 +588,12 @@ void ToolTempList::update_row(Row &row, const ToolTempEntry &e, int nozzle_max)
 void ToolTempList::update_header(Group &g, const std::vector<ToolTempEntry> &entries)
 {
     if (!g.header) return;
+    // With nothing read from a printer there is nothing to count.
+    const bool read = std::any_of(entries.begin(), entries.end(), [](const ToolTempEntry &e) { return e.has_temp; });
     if (g.what == ToolStripGroup::What::Rack)
-        g.header->set_text(_L("Rack"), wxString::Format(_L("%d warm"), rack_warm_count(entries)), g.open);
+        g.header->set_text(_L("Rack"), read ? wxString::Format(_L("%d warm"), rack_warm_count(entries)) : wxString(), g.open);
     else
-        g.header->set_text(_L("Tools"), wxString::Format(_L("%d of %d heating or hot"), tools_with_target_count(entries), int(entries.size())), g.open);
+        g.header->set_text(_L("Tools"), read ? wxString::Format(_L("%d of %d heating or hot"), tools_with_target_count(entries), int(entries.size())) : wxString(), g.open);
 }
 
 void ToolTempList::toggle(Group &g)
@@ -693,6 +696,16 @@ void ToolTempList::reset_values()
             r.ctrl->SetLabel(BLANK_STR);
             r.ctrl->GetTextCtrl()->SetValue(BLANK_STR);
         }
+    // The read-only cells (the rack) and the group headers too. The entries are kept for a header click or a
+    // rescale, which would put the old temperatures back.
+    for (std::vector<ToolTempEntry> *list : {&m_last_tools, &m_last_rack})
+        for (ToolTempEntry &e : *list) e = without_readings(e);
+    for (Group &g : m_groups) {
+        const std::vector<ToolTempEntry> &entries = g.what == ToolStripGroup::What::Rack ? m_last_rack : m_last_tools;
+        for (size_t i = 0; i < g.ro_cells.size() && i < entries.size(); ++i)
+            if (g.ro_cells[i]) g.ro_cells[i]->set_entry(entries[i]);
+        update_header(g, entries);
+    }
 }
 
 void ToolTempList::rescale()

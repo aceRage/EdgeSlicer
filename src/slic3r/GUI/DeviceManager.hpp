@@ -168,6 +168,7 @@ struct Nozzle
     int   id;
     NozzleType      nozzle_type;       // 0-stainless_steel 1-hardened_steel
     float diameter = {0.4f}; // 0-0.2mm  1-0.4mm 2-0.6 mm3-0.8mm
+    bool  diameter_reported{true}; // false: the report named no size and diameter is the 0.4 stand-in
     int   max_temp = 0;
     int   wear = 0;
     NozzleVolumeType nozzle_flow{NozzleVolumeType::nvtStandard}; // Ultra: Standard / High Flow
@@ -1187,6 +1188,13 @@ public:
     MachineObject(NetworkAgent* agent, std::string name, std::string id, std::string ip);
     ~MachineObject();
 
+    // EdgeSlicer, agent test mode only: a printer that does not exist (PretendPrinter.hpp). It has no network agent;
+    // every command it is told to send is refused and noted in publish_json, nothing about it is saved, and the lists
+    // the hub and the phone read leave it out. Once pretend, always pretend. make_pretend() is false, and does
+    // nothing, outside agent test mode.
+    bool make_pretend();
+    bool is_pretend() const { return m_pretend; }
+
     std::string parse_version();
     void parse_version_func();
     bool is_studio_cmd(int seq);
@@ -1220,7 +1228,12 @@ public:
     int command_ams_drying_stop();
     /* AMS Dryness Control (AMS 2 Pro / AMS HT), the payloads of DevFilaSystem::CtrlAmsStartDryingHour /
      * CtrlAmsStopDrying; see AmsDrying.hpp */
-    int command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray, int cooling_temp);
+    /* -1 without sending anything when the unit's own filaments, or its state, do not allow it (AmsDrying::check_request) */
+    int command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray);
+    /* The slots of a unit with a spool in them, with the filament each one was given */
+    std::vector<GUI::AmsDrying::LoadedSlot> ams_loaded_slots(const std::string& ams_id) const;
+    /* "Printing" for drying purposes: a job is running and this unit feeds an extruder */
+    bool ams_feeds_print(const std::string& ams_id);
     int command_ams_filament_drying_off(int ams_id);
     /* both take the blob the dialog was handed with the error; see PrintErrorCommands.hpp */
     int command_ack_proceed(const nlohmann::json& action_json);
@@ -1358,6 +1371,9 @@ public:
     int publish_json(std::string json_str, int qos = 0, int flag = 0);
     int cloud_publish_json(std::string json_str, int qos = 0, int flag = 0);
     int local_publish_json(std::string json_str, int qos = 0, int flag = 0);
+    // publish_json for a pretend printer: notes the command, counts the refusal, sends nothing. Always -1.
+    int refuse_pretend_command(const std::string& json_str) const;
+    bool m_pretend{false};
     int parse_json(std::string payload, bool key_filed_only = false);
     int publish_gcode(std::string gcode_str);
 
@@ -1463,6 +1479,8 @@ public:
     bool decode_tray_index(int tray_index, std::string& ams_id, std::string& slot_id) const;
     // Whether the printer reports that slot (Bambu Studio get_tray: a spool holder ignores the slot).
     bool slot_reported(int ams_id, int slot_id) const;
+    // Whether a spool is in that slot, as the AMS panel shows it. A spool holder has no sensor: always true.
+    bool slot_has_spool(int ams_id, int slot_id) const;
     // The slot each rack nozzle is fed from (GUI::AmsTypes::bound_slot): what the send mapping may
     // map to on a rack printer. A spool holder comes back as (holder id, 0).
     std::vector<std::pair<int, int>> rack_bound_slots() const;
@@ -1702,6 +1720,13 @@ public:
     // A known printer's connect_type / bind_state changed (LAN <-> cloud, bound <-> free) after
     // the SSDP rules: schedule a debounced, rate-limited re-fetch of the bind list.
     void note_printer_state_change(const std::string& dev_id, const std::string& connect_type, const std::string& bind_state);
+    // EdgeSlicer: the one pretend printer of a test copy (PretendPrinter.hpp), listed as a LAN printer with an access
+    // code. add_ gives nullptr outside agent test mode and takes the place of an earlier one; it selects nothing.
+    // remove_ takes it off the lists and keeps the object until exit, since open windows may still point at it.
+    MachineObject* add_pretend_printer(const std::string& dev_id, const std::string& name, const std::string& ip, const std::string& printer_type);
+    MachineObject* pretend_printer() const;
+    bool           remove_pretend_printer();
+    std::vector<MachineObject*> m_retired_pretend;
     MachineObject* insert_local_device(const BBLocalMachine& machine, std::string connection_type, std::string bind_state, std::string version, std::string access_code);
     /* disconnect all machine connections */
     void disconnect_all();

@@ -1,8 +1,10 @@
 #include "PlateBedTypes.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/trim.hpp>
@@ -75,6 +77,20 @@ BedType listed_bed_type(BedType wanted, const std::vector<std::string> &listed_k
     if (std::find(listed.begin(), listed.end(), printer_default) != listed.end())
         return printer_default;
     return listed.front();
+}
+
+BedType remembered_bed_type(const AppConfig &config, const std::string &printer_name, BedType printer_default)
+{
+    const int value = std::atoi(config.get_printer_setting(printer_name, "curr_bed_type").c_str());
+    return value > btDefault && value < btCount ? BedType(value) : printer_default;
+}
+
+void remember_bed_type(AppConfig &config, const std::string &printer_name, BedType type)
+{
+    const std::string value = std::to_string(int(type));
+    config.set("curr_bed_type", value);
+    if (config.get_printer_setting(printer_name, "curr_bed_type") != value)
+        config.set_printer_setting(printer_name, "curr_bed_type", value);
 }
 
 const std::vector<std::pair<std::string, BedType>> &cli_bed_type_keys()

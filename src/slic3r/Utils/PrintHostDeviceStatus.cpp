@@ -15,10 +15,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
+
+// Marks a text for translation without GUI/I18N.hpp (wx). The text stays English here; the PC app translates it where it shows it.
+#ifndef L
+#define L(s) s
+#endif
 
 namespace Slic3r {
 namespace PrintHostDevices {
@@ -273,23 +280,23 @@ bool can_probe(const std::string& host_type_key)
 std::string no_filament_note(const std::string& host_type_key)
 {
     if (host_type_key == "crealityprint")
-        return "This Creality printer did not report CFS slots, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        return L("This Creality printer did not report CFS slots, so there is nothing to map. The plate is sent exactly as it was sliced.");
     if (host_type_key == "elegoolink")
         // A Centauri Carbon 1 with a CANVAS reports its trays (ElegooCanvas.hpp); anything else on
         // Elegoo Link - or a CC1 without a CANVAS, or one that did not answer - has nothing to map.
-        return "Elegoo Link reports no CANVAS slot data, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        return L("Elegoo Link reports no CANVAS slot data, so there is nothing to map. The plate is sent exactly as it was sliced.");
     if (PrusaLinkStatus::speaks_prusalink(host_type_key))
         // Measured against the API, not guessed: PrusaLink's /api/v1/status reports the printer's
         // state and its two heaters, and /api/v1/job the file it is on. Neither says what filament
         // is loaded - a Buddy board has no filament-identity story at all (the MMU's slots are not
         // in this API), so there is nothing to map.
-        return "PrusaLink reports the printer's state and temperatures but not what filament is "
-               "loaded, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        return L("PrusaLink reports the printer's state and temperatures but not what filament is "
+                 "loaded, so there is nothing to map. The plate is sent exactly as it was sliced.");
     if (speaks_moonraker(host_type_key))
-        return "This printer answered, but did not say what is loaded in it. The plate is sent "
-               "exactly as it was sliced.";
-    return "This host type does not report its loaded filaments, so there is nothing to map. The "
-           "plate is sent exactly as it was sliced.";
+        return L("This printer answered, but did not say what is loaded in it. The plate is sent "
+                 "exactly as it was sliced.");
+    return L("This host type does not report its loaded filaments, so there is nothing to map. The "
+             "plate is sent exactly as it was sliced.");
 }
 
 // ------------------------------------------------------------------- the probe ----
@@ -701,7 +708,7 @@ static Status fill_from_status(const json& status, const std::string& host_type_
 {
     Status st;
     if (!status.is_object() || status.empty()) {
-        st.note = "this printer answered, but not as a Moonraker printer.";
+        st.note = L("this printer answered, but not as a Moonraker printer.");
         return st;
     }
     st.online = true;
@@ -779,7 +786,7 @@ static Status probe_prusalink(const Device& d, int timeout_s)
     st.error  = pl.error;
     if (!pl.answered) {
         st.note = pl.authorized ? ("this printer did not answer" + (pl.error.empty() ? std::string() : (": " + pl.error))) :
-                                  "this printer refused the API key or password in its preset.";
+                                  L("this printer refused the API key or password in its preset.");
         return st;
     }
     st.online = true;
@@ -797,7 +804,7 @@ Status status_from_canvas(const CanvasQueryResult& r)
     st.state  = r.print_state; // what Cmd 0 said, CANVAS or not
     if (!r.ok) {
         if (r.no_canvas)
-            st.note = "The printer reports no CANVAS attached, so there is nothing to map. The plate is sent exactly as it was sliced.";
+            st.note = L("The printer reports no CANVAS attached, so there is nothing to map. The plate is sent exactly as it was sliced.");
         else if (!r.reached)
             st.note = "this printer did not answer" + (r.error.empty() ? std::string() : (": " + r.error));
         else
@@ -827,15 +834,15 @@ Status status_from_canvas(const CanvasQueryResult& r)
         st.slots.push_back(std::move(s));
     }
     if (!st.slots_have_filaments)
-        st.note = "The CANVAS reports no loaded trays, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        st.note = L("The CANVAS reports no loaded trays, so there is nothing to map. The plate is sent exactly as it was sliced.");
     return st;
 }
 
-Status status_from_cfs(const std::string& boxs_info_json)
+Status status_from_cfs(const std::string& boxs_info_json, bool skip_external)
 {
     Status st;
     st.probed = true;
-    const CrealityPrintModel::CfsParseResult parsed = CrealityPrintModel::parse_cfs_response(boxs_info_json);
+    const CrealityPrintModel::CfsParseResult parsed = CrealityPrintModel::parse_cfs_response(boxs_info_json, skip_external);
     if (!parsed.ok) {
         st.note  = no_filament_note("crealityprint");
         st.error = parsed.error;
@@ -875,8 +882,148 @@ Status status_from_cfs(const std::string& boxs_info_json)
     if (!st.cfs)
         st.note = no_filament_note("crealityprint");
     else if (!st.slots_have_filaments)
-        st.note = "The CFS reports no loaded slots, so there is nothing to map. The plate is sent exactly as it was sliced.";
+        st.note = L("The CFS reports no loaded slots, so there is nothing to map. The plate is sent exactly as it was sliced.");
     return st;
+}
+
+Status status_from_k3(const std::string& boxs_info_json, const std::string& nozzle_state_json, const std::string& nozzle_list_json,
+                      const std::string& nozzle_filament_json)
+{
+    using namespace CrealityPrintModel;
+    const CfsParseResult cfs     = parse_cfs_response(boxs_info_json, true);
+    const bool           has_cfs = cfs.ok && cfs.box_count > 0;
+    const CfsParseResult holders = has_cfs ? CfsParseResult() : parse_k3_holder_response(boxs_info_json);
+
+    Status st;
+    if (has_cfs)
+        st = status_from_cfs(boxs_info_json, true);
+    st.probed = true;
+    st.online = true;
+    st.k3     = true;
+
+    const std::vector<K3NozzleSize> sizes   = parse_k3_nozzle_sizes(nozzle_list_json);
+    K3NozzleParseResult             nozzles = parse_k3_nozzle_state(nozzle_state_json);
+    apply_k3_nozzle_filaments(nozzles, has_cfs ? cfs : holders);
+    for (size_t i = 0; i < std::max(sizes.size(), nozzles.nozzles.size()); ++i) {
+        K3NozzleInfo    info;
+        const K3Nozzle* state = i < nozzles.nozzles.size() ? &nozzles.nozzles[i] : nullptr;
+        if (i < sizes.size()) {
+            info.diameter = sizes[i].diameter;
+            // The two lists name their nozzles by id; the place in the list only where the ids do not say.
+            for (const K3Nozzle& z : nozzles.nozzles)
+                if (z.id == sizes[i].id)
+                    state = &z;
+        }
+        if (state != nullptr) {
+            info.temperature = state->temperature;
+            info.type        = state->loaded ? state->filament_type : std::string();
+        }
+        st.k3_nozzles.push_back(std::move(info));
+    }
+
+    if (has_cfs) {
+        const std::map<std::pair<int, int>, double> fed = k3_slot_nozzle_sizes(sizes, nozzle_filament_json);
+        for (Slot& s : st.slots) {
+            const auto it = fed.find({s.cfs_box, s.cfs_material});
+            if (it != fed.end())
+                s.nozzle = it->second;
+        }
+        return st;
+    }
+    if (!holders.ok) {
+        st.note  = no_filament_note("crealityprint");
+        st.error = holders.error;
+        return st;
+    }
+
+    st.k3_holders = true;
+    int idx       = 0;
+    for (const CfsSlot& c : holders.slots) {
+        Slot s;
+        s.index        = idx;
+        s.name         = "Nozzle " + std::to_string(idx + 1) + " (T" + std::to_string(idx) + ")";
+        s.type         = c.filament_type;
+        s.sub_type     = c.brand_name;
+        s.vendor       = c.vendor;
+        s.color        = c.color_hex;
+        s.loaded       = c.loaded;
+        s.cfs_box      = -1; // read-only: start does not send a holder remap
+        s.cfs_material = -1;
+        st.slots.push_back(std::move(s));
+        ++idx;
+    }
+    st.slots_have_filaments = true; // show the four holders even when empty
+    st.note                 = L("K3 holders are shown as the printer reports them. Mapping is set when slicing: "
+                                "T0-T3 go to nozzles 1-4. The send does not remap those holders.");
+    return st;
+}
+
+bool k3_nozzle_sizes_known(const Status& st)
+{
+    return std::any_of(st.k3_nozzles.begin(), st.k3_nozzles.end(), [](const K3NozzleInfo& n) { return n.diameter > 0.0; });
+}
+
+static bool other_nozzle_size(double a, double b) { return a > 0.0 && b > 0.0 && std::abs(a - b) > 0.01; }
+
+std::vector<K3SendProblem> k3_send_problems(const Status& st, const std::vector<K3SendFilament>& filaments)
+{
+    using Kind = K3SendProblem::Kind;
+    std::vector<K3SendProblem> out;
+    if (!st.k3 || filaments.empty())
+        return out;
+    auto add = [&out](Kind kind, const K3SendFilament* f, double nozzle, bool blocks) {
+        K3SendProblem p;
+        p.kind          = kind;
+        p.filament      = f ? f->index : -1;
+        p.sliced_nozzle = f ? f->sliced_nozzle : 0.0;
+        p.nozzle        = nozzle;
+        p.blocks        = blocks;
+        out.push_back(p);
+    };
+    // "No nozzle of that size" may only refuse a start when all four nozzles were listed with a size.
+    const bool all_sizes_read = st.k3_nozzles.size() >= 4 && std::all_of(st.k3_nozzles.begin(), st.k3_nozzles.end(),
+                                                                         [](const K3NozzleInfo& n) { return n.diameter > 0.0; });
+    if (st.cfs && !st.slots_have_filaments)
+        add(Kind::NoLoadedSlots, nullptr, 0.0, false);
+    for (const K3SendFilament& f : filaments) {
+        const bool  mapped = st.cfs && f.slot >= 0 && f.slot < (int) st.slots.size();
+        const Slot* slot   = mapped ? &st.slots[size_t(f.slot)] : nullptr;
+        if (st.cfs && st.slots_have_filaments) {
+            if (!mapped)
+                add(Kind::NoSlot, &f, 0.0, true);
+            else if (!slot->loaded)
+                add(Kind::EmptySlot, &f, 0.0, false);
+        }
+        if (f.sliced_nozzle <= 0.0 || !k3_nozzle_sizes_known(st))
+            continue;
+        const bool fits_one = std::any_of(st.k3_nozzles.begin(), st.k3_nozzles.end(), [&f](const K3NozzleInfo& n) {
+            return n.diameter > 0.0 && !other_nozzle_size(n.diameter, f.sliced_nozzle);
+        });
+        if (!fits_one)
+            add(Kind::NoSuchNozzle, &f, 0.0, all_sizes_read);
+        else if (slot != nullptr && other_nozzle_size(slot->nozzle, f.sliced_nozzle))
+            add(Kind::SlotNozzle, &f, slot->nozzle, true);
+        else if (st.k3_holders && f.index >= 0 && f.index < (int) st.k3_nozzles.size() &&
+                 other_nozzle_size(st.k3_nozzles[size_t(f.index)].diameter, f.sliced_nozzle))
+            add(Kind::ToolNozzle, &f, st.k3_nozzles[size_t(f.index)].diameter, false);
+    }
+    return out;
+}
+
+int k3_auto_match(const std::string& type, const std::string& colour, double sliced_nozzle, const std::vector<Slot>& slots)
+{
+    std::vector<Slot> usable = slots;
+    for (Slot& s : usable)
+        if (other_nozzle_size(s.nozzle, sliced_nozzle))
+            s.loaded = false; // cfs_auto_match skips these; the positions stay
+    return cfs_auto_match(type, colour, usable, true);
+}
+
+bool creality_use_cfs(const Status& st, bool has_switch, bool switch_on)
+{
+    if (st.k3)
+        return st.cfs;
+    return has_switch && switch_on;
 }
 
 int cfs_auto_match(const std::string& type, const std::string& colour, const std::vector<Slot>& slots, bool cfs_order)
@@ -895,7 +1042,8 @@ int cfs_auto_match(const std::string& type, const std::string& colour, const std
 }
 
 // CrealityPrint: /info (reachability + model) then boxsInfo. Both use the caller's deadline
-// (about 1 s from the send dialog). An unreachable or silent printer returns when that expires.
+// (about 1 s from the send dialog); a K3's boxsInfo and nozzle questions share three of them. An
+// unreachable or silent printer returns when that expires.
 static Status probe_creality(const Device& d, int timeout_s)
 {
     Status st;
@@ -904,7 +1052,7 @@ static Status probe_creality(const Device& d, int timeout_s)
     std::string info_err;
     const std::string host = d.address;
     if (host.empty()) {
-        st.note = "this device has no address";
+        st.note = L("this device has no address");
         return st;
     }
     const int wait = std::max(1, timeout_s);
@@ -916,9 +1064,22 @@ static Status probe_creality(const Device& d, int timeout_s)
     st.online               = true;
     const std::string model = CrealityPrintModel::resolve_model(CrealityPrintModel::parse_model_from_info(body),
                                                                 d.printer_model);
-    if (!CrealityPrintModel::model_supports_multi_color(model) && !CrealityPrintModel::looks_like_k1_family(model)) {
+    if (!CrealityPrintModel::model_reports_filaments(model) && !CrealityPrintModel::looks_like_k1_family(model)) {
         st.note = no_filament_note("crealityprint");
         return st;
+    }
+    if (CrealityPrintModel::is_k3(model)) {
+        // The CFS and the nozzles over one connection, three times the deadline for all of it.
+        std::map<std::string, std::string> r =
+            CrealityPrint::query_ws_gets(host, 3 * wait * 1000, {"boxsInfo", "nozzleState", "nozzleList", "nozzleFilament"}, 3);
+        const Status k3st = status_from_k3(r["boxsInfo"], r["nozzleState"], r["nozzleList"], r["nozzleFilament"]);
+        BOOST_LOG_TRIVIAL(info) << "CrealityPrint: K3 answered boxsInfo " << !r["boxsInfo"].empty() << ", nozzleState "
+                                << !r["nozzleState"].empty() << ", nozzleList " << !r["nozzleList"].empty() << ", nozzleFilament "
+                                << !r["nozzleFilament"].empty() << "; "
+                                << (k3st.cfs ? "CFS" : k3st.k3_holders ? "spool holders" : "filament feed not readable") << ", "
+                                << k3st.slots.size() << " slot(s), " << k3st.k3_nozzles.size() << " nozzle(s), sizes "
+                                << (k3_nozzle_sizes_known(k3st) ? "read" : "not read");
+        return k3st;
     }
     const std::string boxs = CrealityPrint::query_boxes_info(host, wait);
     if (boxs.empty()) {
@@ -951,7 +1112,7 @@ Status probe(const Device& d, int timeout_s)
 {
     Status st;
     if (d.address.empty()) {
-        st.note = "this device has no address";
+        st.note = L("this device has no address");
         return st;
     }
     if (!can_probe(d.host_type)) {
@@ -1000,7 +1161,7 @@ Status probe(const Device& d, int timeout_s)
         j = json::parse(body);
     } catch (...) {
         st.error = "the answer was not JSON";
-        st.note  = "this printer answered something this slicer could not read.";
+        st.note  = L("this printer answered something this slicer could not read.");
         return st;
     }
     json   status = j.is_object() ? j.value("result", json::object()).value("status", json::object()) : json::object();
