@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16838,12 +16838,15 @@ msgstr "Rack de l'extrusor %d: %s mm (ranures en l'ordre del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Mides de broquet en aquest projecte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Cap procés no encaixa amb aquesta mida de broquet"
+
+msgid "Nozzles"
+msgstr "Broquets"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filaments d'aquesta placa que s'imprimeixen aquí: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Cap procés no encaixa amb aquesta mida de broquet"
 
 msgid "Click to change the nozzle."
 msgstr "Feu clic per canviar el broquet."
@@ -61024,9 +61027,6 @@ msgstr "Estadístiques de material privat"
 
 msgid "IP-Address"
 msgstr "Adreça IP"
-
-msgid "Nozzles"
-msgstr "Broquets"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

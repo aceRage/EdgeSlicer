@@ -147,6 +147,7 @@
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
 #include "libslic3r/NozzleStripModel.hpp"
+#include "libslic3r/PrinterSectionLayout.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 
@@ -1316,6 +1317,13 @@ public:
     int GetSelection() const { return m_selectedIndex; }
     // Per-nozzle process P9: the strip of tab labels above the page, to size the notebook to its pages.
     int GetTabHeight() const { return m_tabHeight; }
+    // A single page needs neither its tab nor the outline: the line above it names it.
+    void SetPlain(bool plain)
+    {
+        m_plain = plain;
+        UpdateLayout();
+        Refresh();
+    }
 
     void SetSelection(size_t index)
     {
@@ -1347,6 +1355,8 @@ protected:
         dc.SetPen(*wxTRANSPARENT_PEN);
         dc.SetBrush(wxBrush(m_bgColor));
         dc.DrawRectangle(GetClientRect());
+        if (m_plain)
+            return;
 
         // 2. 绘制标签背景区域
         dc.SetPen(wxPen(m_dividerColor, 1));
@@ -1401,7 +1411,7 @@ protected:
     void OnLeftDown(wxMouseEvent& event)
     {
         wxPoint pos = event.GetPosition();
-        if (pos.y > m_tabHeight) {
+        if (m_plain || pos.y > m_tabHeight) {
             event.Skip();
             return;
         }
@@ -1503,7 +1513,10 @@ private:
     {
         if (m_selectedIndex != -1 && m_tabs[m_selectedIndex].page) {
             wxSize size = GetSize();
-            m_tabs[m_selectedIndex].page->SetSize(2, m_tabHeight + 1, size.x - 4, size.y - m_tabHeight - 4);
+            if (m_plain)
+                m_tabs[m_selectedIndex].page->SetSize(0, 0, size.x, size.y);
+            else
+                m_tabs[m_selectedIndex].page->SetSize(2, m_tabHeight + 1, size.x - 4, size.y - m_tabHeight - 4);
             m_tabs[m_selectedIndex].page->Layout();
         }
     }
@@ -1522,6 +1535,7 @@ private:
     int m_tabHeight;
     int m_tabPadding;
     int m_roundRadius;
+    bool m_plain{false};
 #ifdef _WIN32
     int m_textSize = 10;
 #else
@@ -1623,7 +1637,7 @@ struct Sidebar::priv
     wxPanel* m_panel_printer_content = nullptr;
     // Section chevrons in the Printer / Filament Management title bars: down when the section is expanded, right when it is
     // collapsed. The state is read from the content panel (collapsed = max height 0), so every path that folds or unfolds a
-    // section only has to call update_section_chevrons() afterwards.
+    // section only has to call update_section_chevrons() afterwards. The Printer section's content is hidden instead.
     ScalableButton* m_printer_chevron = nullptr;
     ScalableButton* m_filament_chevron = nullptr;
     void update_section_chevrons()
@@ -1631,11 +1645,18 @@ struct Sidebar::priv
         auto flip = [](ScalableButton *chevron, wxWindow *content) {
             if (chevron == nullptr || content == nullptr)
                 return;
-            chevron->SetBitmap_(content->GetMaxHeight() == 0 ? "chevron_right" : "chevron_down");
+            chevron->SetBitmap_(!content->IsShown() || content->GetMaxHeight() == 0 ? "chevron_right" : "chevron_down");
         };
         flip(m_printer_chevron, m_panel_printer_content);
         flip(m_filament_chevron, m_panel_filament_content);
     }
+
+    // The printer's small picture in the title bar while the section is folded; the rows under the title bar and the sizer around them.
+    wxStaticBitmap* m_printer_title_cover = nullptr;
+    StaticBox*      m_bed_type_row = nullptr;
+    wxString        m_nozzle_summary; // "L 0.4 - R 6 x 0.4", for the folded section's tooltip
+    wxBoxSizer*     m_printer_rows = nullptr;
+    wxSizerItem*    m_printer_bottom_gap = nullptr;
 
     // nozzle notebook  and related controls
     CustomNotebook*                  m_nozzle_notebook{nullptr};
@@ -2731,7 +2752,12 @@ Sidebar::Sidebar(Plater *parent)
         p->m_printer_chevron->SetToolTip(_L("Click to collapse / expand"));
 
         p->m_printer_icon = new ScalableButton(p->m_panel_printer_title, wxID_ANY, "printer");
-        p->m_text_printer_settings = new Label(p->m_panel_printer_title, _L("Printer"), LB_PROPAGATE_MOUSE_EVENT);
+        p->m_printer_title_cover = new wxStaticBitmap(p->m_panel_printer_title, wxID_ANY, wxNullBitmap);
+        // The title bar's own grey behind a cover with a see-through background, as its label and buttons have it.
+        p->m_printer_title_cover->SetBackgroundColour(StaticBox::GetParentBackgroundColor(p->m_panel_printer_title));
+        p->m_printer_title_cover->Hide();
+        p->m_text_printer_settings = new Label(p->m_panel_printer_title, _L("Printer"),
+                                               LB_PROPAGATE_MOUSE_EVENT | wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
         p->m_text_printer_settings->SetToolTip(_L("Click to collapse / expand"));
 
         // Use ams_fila_sync icon (sync_nozzle_info.svg does not exist in resources)
@@ -2926,14 +2952,14 @@ Sidebar::Sidebar(Plater *parent)
         h_sizer_title->Add(p->m_printer_chevron, 0, wxALIGN_CENTRE | wxLEFT, FromDIP(SidebarProps::TitlebarMargin()));
         h_sizer_title->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
         h_sizer_title->Add(p->m_printer_icon, 0, wxALIGN_CENTRE, 0);
+        h_sizer_title->Add(p->m_printer_title_cover, 0, wxALIGN_CENTRE, 0);
         h_sizer_title->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
-        h_sizer_title->Add(p->m_text_printer_settings, 0, wxALIGN_CENTER);
-        h_sizer_title->AddStretchSpacer();
+        // Up to the buttons: a long printer name shortens itself there.
+        h_sizer_title->Add(p->m_text_printer_settings, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()));
         h_sizer_title->Add(p->m_printerinfo_syncbtn, 0, wxALIGN_CENTER);
         h_sizer_title->wxSizer::AddSpacer(FromDIP(10));
         h_sizer_title->Add(p->m_printer_setting, 0, wxALIGN_CENTER);
         h_sizer_title->AddSpacer(FromDIP(SidebarProps::TitlebarMargin()));
-        h_sizer_title->SetMinSize(-1, 3 * em);
 
         p->m_panel_printer_title->SetSizer(h_sizer_title);
         p->m_panel_printer_title->Layout();
@@ -2943,18 +2969,13 @@ Sidebar::Sidebar(Plater *parent)
         // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
         // close on mouse-down, so a leftover LEFT_UP would land on this title
         // and collapse the section.
-        auto toggle_printer_section = [this](wxMouseEvent &) {
-            if (p->m_panel_printer_content->GetMaxHeight() == 0)
-                p->m_panel_printer_content->SetMaxSize({-1, -1});
-            else
-                p->m_panel_printer_content->SetMaxSize({-1, 0});
-            p->update_section_chevrons();
-            m_scrolled_sizer->Layout();
-        };
-        p->m_panel_printer_title->Bind(wxEVT_LEFT_DOWN, toggle_printer_section);
-        p->m_panel_printer_title->Bind(wxEVT_LEFT_DCLICK, toggle_printer_section);
-        p->m_printer_chevron->Bind(wxEVT_LEFT_DOWN, toggle_printer_section);
-        p->m_printer_chevron->Bind(wxEVT_LEFT_DCLICK, toggle_printer_section);
+        auto toggle_printer_section = [this](auto &) { set_printer_section_collapsed(p->m_panel_printer_content->IsShown()); };
+        for (wxWindow *w : {static_cast<wxWindow *>(p->m_panel_printer_title), static_cast<wxWindow *>(p->m_printer_chevron),
+                            static_cast<wxWindow *>(p->m_printer_icon), static_cast<wxWindow *>(p->m_printer_title_cover)}) {
+            w->Bind(wxEVT_LEFT_DOWN, toggle_printer_section);
+            w->Bind(wxEVT_LEFT_DCLICK, toggle_printer_section);
+        }
+        p->m_printer_chevron->Bind(wxEVT_BUTTON, toggle_printer_section); // Space on the focused chevron
 
         // add spliter 2
         auto spliter_2 = new ::StaticLine(p->scrolled);
@@ -2973,19 +2994,19 @@ Sidebar::Sidebar(Plater *parent)
         p->panel_printer_preset = new StaticBox(p->m_panel_printer_content);
         p->panel_printer_preset->SetCornerRadius(8);
         p->panel_printer_preset->SetBorderColor(panel_bd_col);
-        p->panel_printer_preset->SetMinSize(PRINTER_PANEL_SIZE_SMALL);
         p->panel_printer_preset->Bind(wxEVT_LEFT_DOWN, [this](auto& evt) { p->combo_printer->wxEvtHandler::ProcessEvent(evt); });
 
         PlaterPresetComboBox* combo_printer = new PlaterPresetComboBox(p->panel_printer_preset, Preset::TYPE_PRINTER);
         combo_printer->SetWindowStyle(combo_printer->GetWindowStyle() & ~wxALIGN_MASK | wxALIGN_LEFT);
         combo_printer->SetBorderWidth(0);
         
-        ScalableBitmap bitmap_printer(p->panel_printer_preset, "printer_placeholder", 48);
-        p->image_printer = new wxStaticBitmap(p->panel_printer_preset, wxID_ANY, bitmap_printer.bmp(), wxDefaultPosition,
-                                                                 PRINTER_THUMBNAIL_SIZE, 0);
+        ScalableBitmap bitmap_printer(p->panel_printer_preset, "printer_placeholder", PrinterSection::CARD_COVER);
+        p->image_printer = new wxStaticBitmap(p->panel_printer_preset, wxID_ANY, bitmap_printer.bmp());
         p->image_printer->Bind(wxEVT_LEFT_DOWN, [this](auto& evt) { p->combo_printer->wxEvtHandler::ProcessEvent(evt); });
         
         p->combo_printer = combo_printer;
+        // While the section is folded, the title bar shows the name.
+        combo_printer->on_label_changed = [this]() { update_printer_title(); };
 
         // 绑定 combo 内部按钮的事件处理（按钮现在在 combo 内部）
         combo_printer->bind_edit_button_handler([this, combo_printer]() {
@@ -3023,58 +3044,39 @@ Sidebar::Sidebar(Plater *parent)
         machine_connecting_btn = nullptr;
 
         wxBoxSizer* vsizer_printer = new wxBoxSizer(wxVERTICAL);
-        wxBoxSizer* hsizer_printer = new wxBoxSizer(wxHORIZONTAL);
-
-        wxBoxSizer* vsizer = new wxBoxSizer(wxVERTICAL);
+        // The card, the bed type and the nozzles, one under the other between the same left and right edges. The gaps and sizes are
+        // set by apply_printer_section_sizes().
+        wxBoxSizer* rows   = p->m_printer_rows = new wxBoxSizer(wxVERTICAL);
         wxBoxSizer* hsizer = new wxBoxSizer(wxHORIZONTAL);
+        vsizer_printer->Add(rows, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(PrinterSection::SIDE_MARGIN));
+        p->m_printer_bottom_gap = vsizer_printer->AddSpacer(FromDIP(PrinterSection::ROW_GAP));
 
         // 简化后的布局：打印机图片 + combo_printer（内含所有按钮）
         combo_printer->SetWindowStyle(combo_printer->GetWindowStyle() & ~wxALIGN_MASK | wxALIGN_LEFT);
 
-        hsizer->Add(p->image_printer, 0, wxLEFT | wxALIGN_CENTER, FromDIP(4));
-        hsizer->Add(combo_printer, 1, wxALIGN_CENTRE | wxLEFT | wxRIGHT, FromDIP(6));
-        hsizer->AddSpacer(FromDIP(10));
+        hsizer->Add(p->image_printer, 0, wxLEFT | wxALIGN_CENTER, FromDIP(PrinterSection::ROW_GAP));
+        hsizer->Add(combo_printer, 1, wxALIGN_CENTRE | wxLEFT | wxRIGHT, FromDIP(PrinterSection::ROW_GAP));
         p->panel_printer_preset->SetSizer(hsizer);
-
-        hsizer_printer->Add(p->panel_printer_preset, 1, wxEXPAND, 0);
-        vsizer_printer->AddSpacer(FromDIP(4));
-        vsizer_printer->Add(hsizer_printer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(4));
-        vsizer_printer->AddSpacer(FromDIP(10));
+        rows->Add(p->panel_printer_preset, 0, wxEXPAND | wxTOP, FromDIP(PrinterSection::ROW_GAP));
 
         // EdgeSlicer print modes: "Print mode" under the printer row, only for a printer with print_mode_support. Made
         // hidden, with its spacing in its own item border, so every other printer's card keeps its layout.
         p->m_print_mode_panel = new PrintModePanel(p->m_panel_printer_content);
         p->m_print_mode_panel->Hide();
-        vsizer_printer->Add(p->m_print_mode_panel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(4));
-
-        /*vsizer_printer->AddSpacer(FromDIP(16));
-        hsizer_printer->Add(p->image_printer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(combo_printer, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(edit_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(FromDIP(8), 0, 0, 0, 0);
-        hsizer_printer->Add(connection_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(machine_connecting_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
-        hsizer_printer->Add(FromDIP(8), 0, 0, 0, 0);
-
-        vsizer_printer->Add(hsizer_printer, 0, wxEXPAND, 0);*/
+        rows->Add(p->m_print_mode_panel, 0, wxEXPAND | wxTOP, FromDIP(PrinterSection::ROW_GAP));
 
         // Bed type selection
         // 创建一个像打印机选择那样的容器
-        p->panel_printer_preset = new StaticBox(p->m_panel_printer_content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                                wxTAB_TRAVERSAL | wxBORDER_NONE);
-        p->panel_printer_preset->SetCornerRadius(8);
-        StateColor panel_bd_col1(std::pair<wxColour, int>(wxColour(0x00AE42), StateColor::Pressed),
-                            std::pair<wxColour, int>(wxColour(0x00AE42), StateColor::Hovered),
-                            std::pair<wxColour, int>(wxColour(0xEEEEEE), StateColor::Normal));
-        // p->panel_printer_preset->SetBorderColor(panel_bd_col1);
-        // p->panel_printer_preset->SetMinSize(PRINTER_PANEL_SIZE_SMALL);
+        p->m_bed_type_row = new StaticBox(p->m_panel_printer_content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                          wxTAB_TRAVERSAL | wxBORDER_NONE);
+        p->m_bed_type_row->SetCornerRadius(0);
 
         // 创建Bed type选择控件
         wxBoxSizer* bed_type_sizer = new wxBoxSizer(wxHORIZONTAL);
-        wxStaticText* bed_type_title = new wxStaticText(p->panel_printer_preset, wxID_ANY, _L("Bed type"));
+        wxStaticText* bed_type_title = new wxStaticText(p->m_bed_type_row, wxID_ANY, _L("Bed type"));
         bed_type_title->Wrap(-1);
         bed_type_title->SetFont(Label::Body_14);
-        m_bed_type_list = new ComboBox(p->panel_printer_preset, wxID_ANY, wxString(""), wxDefaultPosition, {-1, FromDIP(30)}, 0, nullptr, wxCB_READONLY);
+        m_bed_type_list = new ComboBox(p->m_bed_type_row, wxID_ANY, wxString(""), wxDefaultPosition, {-1, ::Label::TextDIP(PrinterSection::CONTROL_H, this)}, 0, nullptr, wxCB_READONLY);
         const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
         if (bed_type_def && bed_type_def->enum_keys_map) {
             for (const auto& item : bed_type_def->enum_labels)
@@ -3118,13 +3120,10 @@ Sidebar::Sidebar(Plater *parent)
         on_bed_type_change(BedType(bed_type_value));
 
         // 布局Bed type控件
-        bed_type_sizer->Add(bed_type_title, 0, wxLEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
-        bed_type_sizer->Add(m_bed_type_list, 1, wxLEFT | wxRIGHT | wxEXPAND, FromDIP(0));
-        p->panel_printer_preset->SetSizer(bed_type_sizer);
-
-        // 添加到垂直布局
-        vsizer_printer->Add(p->panel_printer_preset, 0, wxEXPAND | wxALL, FromDIP(4));
-        vsizer_printer->AddSpacer(FromDIP(8));
+        bed_type_sizer->Add(bed_type_title, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(PrinterSection::LABEL_GAP));
+        bed_type_sizer->Add(m_bed_type_list, 1, wxEXPAND);
+        p->m_bed_type_row->SetSizer(bed_type_sizer);
+        rows->Add(p->m_bed_type_row, 0, wxEXPAND | wxTOP, FromDIP(PrinterSection::ROW_GAP));
 
         auto& project_config = wxGetApp().preset_bundle->project_config;
         BedType bed_type = (BedType)bed_type_value;
@@ -3134,10 +3133,20 @@ Sidebar::Sidebar(Plater *parent)
         p->m_panel_printer_content->Layout();
         scrolled_sizer->Add(p->m_panel_printer_content, 0, wxEXPAND, 0);
 
+        // Nozzle section (tests/design_bambu29_mixed_nozzle_compare.md 4.2): a line that folds it, and under it one tile per physical
+        // nozzle on printers with two or more nozzles, else the notebook with the Diameter / Flow boxes.
+        p->m_nozzle_strip = new NozzleStrip(p->m_panel_printer_content);
+        p->m_nozzle_strip->on_settings = [this]() { show_extruder_settings_dialog(); };
+        p->m_nozzle_strip->on_sync     = [this]() { sync_nozzles_from_strip(); };
+        p->m_nozzle_strip->on_toggle   = [this]() { set_nozzle_section_collapsed(!p->m_nozzle_strip->is_collapsed()); };
+        p->m_nozzle_strip->tiles()->on_click = [this](int index) { on_nozzle_tile_clicked(index); };
+        p->m_nozzle_strip->tiles()->on_height_changed = [this]() { relayout_printer_section(); };
+        rows->Add(p->m_nozzle_strip, 0, wxEXPAND);
+
         // 创建Nozzle notebook的容器
-        StaticBox* nozzle_container = new StaticBox(p->m_panel_printer_content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+        StaticBox* nozzle_container = new StaticBox(p->m_nozzle_strip, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                                     wxTAB_TRAVERSAL | wxBORDER_NONE);
-        nozzle_container->SetCornerRadius(8);
+        nozzle_container->SetCornerRadius(0);
         // nozzle_container->SetBorderColor(panel_bd_col);
 
         // 创建notebook
@@ -3147,24 +3156,13 @@ Sidebar::Sidebar(Plater *parent)
         wxBoxSizer* nozzle_sizer = new wxBoxSizer(wxVERTICAL);
         nozzle_sizer->Add(p->m_nozzle_notebook, 1, wxEXPAND | wxALL, FromDIP(0));
         nozzle_container->SetSizer(nozzle_sizer);
-        nozzle_container->SetMinSize(wxSize(-1, FromDIP(80)));
-
-        // 添加到主布局
-        vsizer_printer->Add(nozzle_container, 0, wxEXPAND | wxALL, FromDIP(4));
         p->m_nozzle_container = nozzle_container;
+        p->m_nozzle_strip->set_controls(nozzle_container);
 
-        // Nozzle strip (tests/design_bambu29_mixed_nozzle_compare.md 4.2): one tile per physical nozzle, replacing the notebook on
-        // printers with two or more nozzles. Its text lines up with the bed type title (box margin 4 + title margin 10 DIP).
-        p->m_nozzle_strip = new NozzleStrip(p->m_panel_printer_content);
-        p->m_nozzle_strip->on_settings = [this]() { show_extruder_settings_dialog(); };
-        p->m_nozzle_strip->on_sync     = [this]() { sync_nozzles_from_strip(); };
-        p->m_nozzle_strip->tiles()->on_click = [this](int index) { on_nozzle_tile_clicked(index); };
-        p->m_nozzle_strip->tiles()->on_height_changed = [this]() { relayout_printer_section(); };
-        p->m_nozzle_strip->Hide();
-        vsizer_printer->Add(p->m_nozzle_strip, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(14));
-
+        apply_printer_section_sizes();
         // Initialize nozzle settings
         update_nozzle_settings();
+        apply_printer_section_folds();
     }
     profile.mark("printer section (incl. update_nozzle_settings)");
 
@@ -4474,6 +4472,8 @@ void Sidebar::attach_params_panel()
     // Every project tab switch lands here: the tab's filament list is sized again and its section laid out, whatever changed
     // while the tab was hidden (it may have been built or loaded while another tab was on screen).
     update_filament_list_height();
+    // The Printer section may have been folded in another tab.
+    apply_printer_section_folds();
 }
 
 void Sidebar::create_printer_preset()
@@ -5159,7 +5159,6 @@ void Sidebar::change_top_border_for_mode_sizer(bool increase_border)
 void Sidebar::msw_rescale()
 {
     SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
-    p->m_panel_printer_title->GetSizer()->SetMinSize(-1, 3 * wxGetApp().em_unit());
     p->m_panel_filament_title->GetSizer()
         ->SetMinSize(-1, 3 * wxGetApp().em_unit());
     p->m_printer_icon->msw_rescale();
@@ -5184,7 +5183,12 @@ void Sidebar::msw_rescale()
         p->m_print_mode_panel->msw_rescale();
     //BBS
     m_bed_type_list->Rescale();
-    m_bed_type_list->SetMinSize({-1, 3 * wxGetApp().em_unit()});
+    for (ComboBox *combo : p->m_nozzle_diameter_lists)
+        combo->Rescale();
+    for (ComboBox *combo : p->m_nozzle_flow_lists)
+        combo->Rescale();
+    apply_printer_section_sizes();
+    update_printer_thumbnail();
 #if 0
     if (p->mode_sizer)
         p->mode_sizer->msw_rescale();
@@ -5197,6 +5201,7 @@ void Sidebar::msw_rescale()
     //                                                            } )
     //    combo->msw_rescale();
     p->combo_printer->msw_rescale();
+    size_nozzle_notebook();
     for (PlaterPresetComboBox* combo : p->combos_filament)
         combo->msw_rescale();
 
@@ -6132,7 +6137,7 @@ void Sidebar::relayout_params_section()
 
 void Sidebar::request_nozzle_strip_refresh()
 {
-    if (p->m_nozzle_strip == nullptr || !p->m_nozzle_strip->IsShown() || m_nozzle_strip_refresh_pending)
+    if (p->m_nozzle_strip == nullptr || m_nozzle_strip_refresh_pending)
         return;
     m_nozzle_strip_refresh_pending = true;
     wxGetApp().CallAfter([this]() {
@@ -6141,13 +6146,133 @@ void Sidebar::request_nozzle_strip_refresh()
     });
 }
 
+// "Right slot 3: 0.6 mm, High Flow"
+static wxString nozzle_tile_text(const NozzleStripInput &in, const NozzleStripTile &t)
+{
+    wxString name = nozzle_strip_extruder_name(in, t.extruder);
+    if (t.slot > 0)
+        name += " " + wxString::Format(_L("slot %d"), t.slot);
+    return name + ": " + (t.empty() ? _L("empty") : from_u8(format_diameter_to_str(t.diameter)) + " mm, " + nozzle_type_name(t.volume_type));
+}
+
+void Sidebar::update_nozzle_summary(const NozzleStripInput &in, const std::vector<NozzleStripTile> &tiles)
+{
+    const bool single  = tiles.size() == 1;
+    wxString   summary = from_u8(nozzle_strip_summary(tiles));
+    wxString   lines;
+    bool       warning = false;
+    if (single && !tiles.front().empty()) {
+        summary = from_u8(format_diameter_to_str(tiles.front().diameter)) + " mm, " + nozzle_type_name(tiles.front().volume_type);
+        lines   = summary;
+    }
+    for (const NozzleStripTile &t : tiles) {
+        const bool misfit = !t.usable && !t.empty();
+        warning |= misfit;
+        if (!single)
+            lines += (lines.empty() ? "" : "\n") + nozzle_tile_text(in, t);
+        if (misfit)
+            lines += "\n" + _L("No process fits this nozzle size");
+    }
+    p->m_nozzle_strip->set_title(p->m_nozzle_notebook->GetPageCount() == 1 && single ? _L("Nozzle") : _L("Nozzles"));
+    p->m_nozzle_strip->set_summary(summary, lines, warning);
+    p->m_nozzle_summary = summary;
+    update_printer_title();
+}
+
+void Sidebar::update_printer_title()
+{
+    if (p->m_text_printer_settings == nullptr || p->m_panel_printer_content == nullptr || p->combo_printer == nullptr)
+        return;
+    const bool folded = !p->m_panel_printer_content->IsShown();
+    wxString   tip    = _L("Click to collapse / expand");
+    if (folded) {
+        const wxString name = p->combo_printer->GetLabel();
+        wxString       info = name;
+        if (m_bed_type_list != nullptr && !m_bed_type_list->GetLabel().empty())
+            info += "\n" + _L("Bed type") + ": " + m_bed_type_list->GetLabel();
+        if (!p->m_nozzle_summary.empty())
+            info += "\n" + _L("Nozzles") + ": " + p->m_nozzle_summary;
+        tip = info + "\n" + tip;
+        p->m_text_printer_settings->SetLabelText(name.empty() ? _L("Printer") : name);
+    } else
+        p->m_text_printer_settings->SetLabelText(_L("Printer"));
+    const bool cover = folded && p->m_printer_title_cover->GetBitmap().IsOk();
+    p->m_printer_title_cover->Show(cover);
+    p->m_printer_icon->Show(!cover);
+    // Not the chevron: its tooltip says what a click does.
+    for (wxWindow *w : {static_cast<wxWindow *>(p->m_panel_printer_title), static_cast<wxWindow *>(p->m_printer_icon),
+                        static_cast<wxWindow *>(p->m_printer_title_cover), static_cast<wxWindow *>(p->m_text_printer_settings)})
+        if (w->GetToolTipText() != tip)
+            w->SetToolTip(tip);
+    p->m_panel_printer_title->Layout();
+}
+
+void Sidebar::set_printer_section_collapsed(bool collapsed)
+{
+    wxGetApp().app_config->set_bool("printer_section_collapsed", collapsed);
+    apply_printer_section_folds();
+}
+
+void Sidebar::set_nozzle_section_collapsed(bool collapsed)
+{
+    wxGetApp().app_config->set_bool("nozzle_section_collapsed", collapsed);
+    apply_printer_section_folds();
+}
+
+void Sidebar::apply_printer_section_folds()
+{
+    if (p->m_panel_printer_content == nullptr || p->m_nozzle_strip == nullptr)
+        return;
+    const AppConfig *config  = wxGetApp().app_config;
+    const bool       section = config->get_bool("printer_section_collapsed");
+    const bool       nozzles = config->get_bool("nozzle_section_collapsed");
+    if (section == !p->m_panel_printer_content->IsShown() && nozzles == p->m_nozzle_strip->is_collapsed())
+        return;
+    wxWindowUpdateLocker no_updates(p->scrolled);
+    // A control about to be hidden does not keep the keyboard.
+    if (wxWindow *focus = wxWindow::FindFocus(); section && focus != nullptr && p->m_panel_printer_content->IsDescendant(focus))
+        p->m_printer_chevron->SetFocus();
+    p->m_panel_printer_content->Show(!section);
+    p->m_nozzle_strip->set_collapsed(nozzles);
+    // The rows keep an old width while they are hidden: the tiles are laid out for the one they get now, so the sections below
+    // move once.
+    if (const int width = p->scrolled->GetClientSize().x - 2 * FromDIP(PrinterSection::SIDE_MARGIN); !section && width > FromDIP(2 * PrinterSection::TILE_MIN_W))
+        p->m_nozzle_strip->fit_width(width);
+    p->update_section_chevrons();
+    update_printer_title();
+    relayout_printer_section();
+}
+
+void Sidebar::apply_printer_section_sizes()
+{
+    using namespace PrinterSection;
+    p->m_panel_printer_title->GetSizer()->SetMinSize(-1, std::max(::Label::TextDIP(TITLE_H, this), FromDIP(TITLE_COVER + 2)));
+    p->m_text_printer_settings->SetMinSize(wxSize(FromDIP(20), -1));
+    p->panel_printer_preset->SetMinSize(wxSize(-1, std::max(::Label::TextDIP(CARD_H, this), FromDIP(CARD_COVER + 4))));
+    for (wxSizerItem *item : p->panel_printer_preset->GetSizer()->GetChildren())
+        item->SetBorder(FromDIP(ROW_GAP));
+    m_bed_type_list->SetMinSize(wxSize(-1, ::Label::TextDIP(CONTROL_H, this)));
+    if (wxSizerItem *rows = p->m_panel_printer_content->GetSizer()->GetItem(p->m_printer_rows))
+        rows->SetBorder(FromDIP(SIDE_MARGIN));
+    for (wxSizerItem *item : p->m_printer_rows->GetChildren())
+        item->SetBorder(FromDIP(ROW_GAP)); // above each row; the nozzle line has its space inside
+    p->m_printer_bottom_gap->AssignSpacer(0, FromDIP(ROW_GAP));
+    for (ComboBox *combo : p->m_nozzle_diameter_lists)
+        combo->SetMinSize(wxSize(-1, ::Label::TextDIP(CONTROL_H, this)));
+    for (ComboBox *combo : p->m_nozzle_flow_lists)
+        combo->SetMinSize(wxSize(-1, ::Label::TextDIP(CONTROL_H, this)));
+}
+
 void Sidebar::refresh_nozzle_strip()
 {
     PresetBundle *bundle = wxGetApp().preset_bundle;
-    if (bundle == nullptr || p->m_nozzle_strip == nullptr || !p->m_nozzle_strip->IsShown())
+    if (bundle == nullptr || p->m_nozzle_strip == nullptr)
         return;
     const NozzleStripInput             in     = current_nozzle_strip_input();
     const std::vector<NozzleStripTile> tiles  = current_nozzle_strip_tiles(in, true);
+    update_nozzle_summary(in, tiles);
+    if (!p->m_nozzle_strip->tiles_active())
+        return;
     const std::vector<std::string>     colors = p->plater != nullptr ? p->plater->get_extruder_colors_from_plater_config(nullptr, false) :
                                                                        std::vector<std::string>();
     std::vector<NozzleTileView>        views;
@@ -6167,12 +6292,7 @@ void Sidebar::refresh_nozzle_strip()
             }
             filaments += (filaments.empty() ? "" : ", ") + wxString::Format("%d", int(f + 1));
         }
-        // "Right slot 3: 0.6 mm, High Flow"
-        wxString name = nozzle_strip_extruder_name(in, t.extruder);
-        if (t.slot > 0)
-            name += " " + wxString::Format(_L("slot %d"), t.slot);
-        v.tooltip = t.empty() ? name + ": " + _L("empty") :
-                                name + ": " + from_u8(format_diameter_to_str(t.diameter)) + " mm, " + nozzle_type_name(t.volume_type);
+        v.tooltip = nozzle_tile_text(in, t);
         if (!filaments.empty())
             v.tooltip += "\n" + wxString::Format(_L("Filaments on this plate printing here: %s"), filaments);
         if (!t.usable && !t.empty())
@@ -6230,6 +6350,13 @@ void Sidebar::on_nozzle_tile_clicked(int index)
         const int id = wxWindow::NewControlId();
         menu.Append(id, _L("Sync from printer"));
         menu.Bind(wxEVT_MENU, [this](wxCommandEvent &) { wxGetApp().CallAfter([this]() { sync_nozzles_from_strip(); }); }, id);
+    }
+    // The menu opens under its tile: asked for while a section is folded, the tiles are shown first.
+    if (!p->m_nozzle_strip->tiles()->IsShownOnScreen()) {
+        if (!p->m_panel_printer_content->IsShown())
+            set_printer_section_collapsed(false);
+        if (p->m_nozzle_strip->is_collapsed())
+            set_nozzle_section_collapsed(false);
     }
     NozzleTileRow *row = p->m_nozzle_strip->tiles();
     const wxRect   r   = row->tile_rect(index);
@@ -11313,6 +11440,7 @@ void Sidebar::on_bed_type_change(BedType bed_type)
     }
     if (sel_idx >= 0 && sel_idx < int(m_bed_type_list->GetCount()))
         m_bed_type_list->SetSelection(sel_idx);
+    update_printer_title();
 }
 
 std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject* obj)
@@ -12237,6 +12365,23 @@ void Sidebar::sync_nozzle_flow_combos()
     }
 }
 
+void Sidebar::size_nozzle_notebook()
+{
+    if (p->m_nozzle_notebook == nullptr || p->m_nozzle_container == nullptr || p->m_nozzle_notebook->GetPageCount() == 0)
+        return;
+    int page_h = 0;
+    for (size_t k = 0; k < p->m_nozzle_notebook->GetPageCount(); ++k)
+        if (wxWindow *page = p->m_nozzle_notebook->GetPage(k))
+            page_h = std::max(page_h, page->GetSizer() != nullptr ? page->GetSizer()->CalcMin().y : page->GetBestSize().y);
+    const int need = p->m_nozzle_notebook->GetPageCount() == 1 ? page_h : p->m_nozzle_notebook->GetTabHeight() + 1 + page_h + 4 + FromDIP(4);
+    p->m_nozzle_notebook->SetMinSize(wxSize(-1, need));
+    p->m_nozzle_notebook->InvalidateBestSize();
+    p->m_nozzle_container->SetMinSize(wxSize(-1, need));
+    p->m_nozzle_container->InvalidateBestSize();
+    p->m_nozzle_container->Layout();
+    p->m_nozzle_strip->InvalidateBestSize();
+}
+
 void Sidebar::update_nozzle_settings(bool switch_machine)
 {
     if (!p->m_nozzle_notebook)
@@ -12246,6 +12391,11 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     auto* nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(
         wxGetApp().preset_bundle->printers.get_edited_preset().config.option("nozzle_diameter"));
     size_t new_nozzle_count = nozzle_diameter ? nozzle_diameter->values.size() : 1;
+
+    auto focus_printer_combo = [this]() {
+        if (p->m_panel_printer_content == nullptr || p->m_panel_printer_content->IsShown()) // not into the folded section
+            p->combo_printer->SetFocus();
+    };
 
     // Snapmaker #769: record focus before DeleteAllPages destroys the focused control, and keep the
     // notebook from repainting page by page while it is rebuilt (this now also runs after every printer
@@ -12267,20 +12417,16 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             p->m_nozzle_diameter_lists.clear();
             p->m_nozzle_edit_btns.clear();
             p->m_nozzle_flow_lists.clear();
-            p->m_nozzle_container->Hide();
-            p->m_nozzle_strip->Show();
+            p->m_nozzle_strip->use_tiles(true);
             refresh_nozzle_strip();
             relayout_printer_section();
             if (switch_machine)
-                p->combo_printer->SetFocus();
+                focus_printer_combo();
             else if (focus_was_in_notebook)
                 p->combo_printer->GetParent()->SetFocus();
             return;
         }
-        if (p->m_nozzle_strip->IsShown()) {
-            p->m_nozzle_strip->Hide();
-            p->m_nozzle_container->Show();
-        }
+        p->m_nozzle_strip->use_tiles(false);
     }
 
     wxWindowUpdateLocker noUpdates(p->m_nozzle_notebook);
@@ -12294,6 +12440,11 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     p->m_nozzle_diameter_lists.clear();
     p->m_nozzle_edit_btns.clear();
     p->m_nozzle_flow_lists.clear();
+    // One nozzle: the section's line names it. With several, the boxes keep some distance to the notebook's outline.
+    p->m_nozzle_notebook->SetPlain(new_nozzle_count == 1);
+    const int page_margin = new_nozzle_count == 1 ? 0 : FromDIP(PrinterSection::LABEL_GAP);
+    const int label_gap   = FromDIP(PrinterSection::LABEL_GAP);
+    const int box_h       = ::Label::TextDIP(PrinterSection::CONTROL_H, this);
 
     // Recreate pages for new nozzle count
     // Create tabs for each nozzle
@@ -12317,7 +12468,7 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
         
         diameter_label->SetFont(Label::Body_14);
 
-        ComboBox* diameter_combo = new ComboBox(nozzle_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, {-1, FromDIP(32)}, 0,
+        ComboBox* diameter_combo = new ComboBox(nozzle_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, {-1, box_h}, 0,
                                                 nullptr, wxCB_READONLY);
         
 
@@ -12502,16 +12653,15 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
 
         p->m_nozzle_diameter_lists.push_back(diameter_combo);
 
-        diameter_sizer->AddSpacer(15);
-        diameter_sizer->Add(diameter_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
-        diameter_sizer->AddSpacer(10);
-        diameter_sizer->Add(diameter_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
+        diameter_sizer->AddSpacer(page_margin);
+        diameter_sizer->Add(diameter_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
+        diameter_sizer->Add(diameter_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
 
         wxStaticText* flow_label = new wxStaticText(nozzle_panel, wxID_ANY, _L("Flow"));
         flow_label->SetForegroundColour(is_dark ? wxColor(194, 194, 194) : wxColor(0, 0, 0));
         flow_label->SetFont(Label::Body_14);
 
-        ComboBox* flow_combo = new ComboBox(nozzle_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, {-1, FromDIP(32)}, 0,
+        ComboBox* flow_combo = new ComboBox(nozzle_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, {-1, box_h}, 0,
                                             nullptr, wxCB_READONLY);
         const bool supports_high_flow = GUI::FlowType::printer_supports_high_flow();
         flow_combo->AppendString(_L("Standard"));
@@ -12521,15 +12671,14 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             flow_combo->Enable(false);
         const std::vector<std::string> nozzle_flows = GUI::FlowType::nozzle_volume_types();
         flow_combo->SetSelection(i < nozzle_flows.size() && nozzle_flows[i] == FLOW_MODE_HIGH_FLOW ? 1 : 0);
-        flow_combo->Bind(wxEVT_COMBOBOX, [flow_combo, i](wxCommandEvent&) {
+        flow_combo->Bind(wxEVT_COMBOBOX, [this, flow_combo, i](wxCommandEvent&) {
             GUI::FlowType::set_nozzle_volume_type(i, flow_combo->GetSelection() == 1 ? FLOW_MODE_HIGH_FLOW : FLOW_MODE_STANDARD);
+            request_nozzle_strip_refresh(); // the summary names the flow type
         });
         p->m_nozzle_flow_lists.push_back(flow_combo);
 
-        diameter_sizer->AddSpacer(10);
-        diameter_sizer->Add(flow_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
-        diameter_sizer->AddSpacer(10);
-        diameter_sizer->Add(flow_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
+        diameter_sizer->Add(flow_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
+        diameter_sizer->Add(flow_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, page_margin);
 
         tab_sizer->Add(diameter_sizer, 1, wxEXPAND | wxALIGN_CENTER_VERTICAL);
 
@@ -12575,15 +12724,14 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             rack_sync->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
             rack_sync->SetToolTip(_L("Read the rack's nozzles from the connected printer (the Device page's state; nothing is sent)."));
             rack_sync->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { wxGetApp().CallAfter([this]() { sync_nozzle_sizes_from_bambu_printer(); }); });
-            rack_sizer->AddSpacer(15);
-            rack_sizer->Add(rack_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
-            rack_sizer->AddSpacer(10);
+            rack_sizer->AddSpacer(page_margin);
+            rack_sizer->Add(rack_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
             rack_sizer->Add(rack_value, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
             rack_sizer->Add(rack_edit, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-            rack_sizer->Add(rack_sync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
+            rack_sizer->Add(rack_sync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, page_margin);
             // As tall as the Diameter row.
-            rack_sizer->SetMinSize(wxSize(-1, FromDIP(32)));
-            panel_sizer->Add(rack_sizer, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(4));
+            rack_sizer->SetMinSize(wxSize(-1, box_h));
+            panel_sizer->Add(rack_sizer, 0, wxEXPAND | wxTOP, FromDIP(PrinterSection::ROW_GAP));
         }
 
         nozzle_panel->SetSizer(panel_sizer);
@@ -12622,34 +12770,13 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     // Per-nozzle process P9 (owner hand test 2026-11-02): the notebook sized its pages to a fixed 80 px container, which crushed
     // the Rack row under Right Nozzle. Size the notebook and its container to the tallest page (tab strip + page + the 4 px
     // UpdateLayout keeps), then lay the printer section and the sidebar out again.
-    {
-        int page_h = 0;
-        for (size_t k = 0; k < p->m_nozzle_notebook->GetPageCount(); ++k)
-            if (wxWindow *page = p->m_nozzle_notebook->GetPage(k))
-                page_h = std::max(page_h, page->GetSizer() != nullptr ? page->GetSizer()->CalcMin().y : page->GetBestSize().y);
-        const int need = p->m_nozzle_notebook->GetTabHeight() + 1 + page_h + 4 + FromDIP(4);
-        p->m_nozzle_notebook->SetMinSize(wxSize(-1, need));
-        if (wxWindow *container = p->m_nozzle_notebook->GetParent()) {
-            container->SetMinSize(wxSize(-1, std::max(FromDIP(80), need)));
-            container->InvalidateBestSize();
-            container->Layout();
-        }
-        p->m_nozzle_notebook->InvalidateBestSize();
-        if (p->m_panel_printer_content != nullptr) {
-            p->m_panel_printer_content->InvalidateBestSize();
-            p->m_panel_printer_content->Layout();
-        }
-        if (p->scrolled != nullptr) {
-            p->scrolled->Layout();
-            if (auto *sw = dynamic_cast<wxScrolledWindow *>(p->scrolled))
-                sw->FitInside();
-        }
-        Layout();
-    }
+    size_nozzle_notebook();
+    refresh_nozzle_strip(); // the summary
+    relayout_printer_section();
     p->m_nozzle_notebook->Layout();
 
     if (switch_machine) {
-        p->combo_printer->SetFocus();
+        focus_printer_combo();
     } else if (focus_was_in_notebook) {
         // The focused control was destroyed by the rebuild.
         p->combo_printer->GetParent()->SetFocus();
@@ -12827,6 +12954,16 @@ void Sidebar::update_printer_thumbnail()
     auto& preset_bundle = wxGetApp().preset_bundle;
     Preset & selected_preset = preset_bundle->printers.get_edited_preset();
 
+    // The card's picture, and the smaller one of the folded section's title bar.
+    auto show_covers = [this](const std::function<wxBitmap(int)> &cover) {
+        const wxBitmap card  = cover(PrinterSection::CARD_COVER);
+        const wxBitmap title = cover(PrinterSection::TITLE_COVER);
+        p->image_printer->SetBitmap(card);
+        p->m_printer_title_cover->SetBitmap(title);
+        p->panel_printer_preset->Layout();
+        update_printer_title();
+    };
+
     auto        inherit    = selected_preset.inherits();
     std::string model_name = inherit == "" ? selected_preset.name : inherit;
 
@@ -12834,7 +12971,7 @@ void Sidebar::update_printer_thumbnail()
     if (model_name.find("Snapmaker") != std::string::npos) {
         std::string png_name = model_name.substr(0, model_name.find_last_of("(") - 1) + "_cover.png";
         try {
-            p->image_printer->SetBitmap(create_scaled_bitmap(png_name, this, 48));
+            show_covers([this, &png_name](int size) { return create_scaled_bitmap(png_name, this, size); });
             return;
         } catch (std::exception&) {}
     }
@@ -12852,19 +12989,19 @@ void Sidebar::update_printer_thumbnail()
             vendor_dir = model.substr(0, model.find_first_of(" "));
         const boost::filesystem::path cover = boost::filesystem::path(resources_dir()) / "profiles" / vendor_dir / (model + "_cover.png");
         wxImage img;
-        if (boost::filesystem::exists(cover) && img.LoadFile(wxString::FromUTF8(cover.string()), wxBITMAP_TYPE_PNG)) {
-            const int box = FromDIP(48);
-            const int w = img.GetWidth(), h = img.GetHeight();
-            if (w > 0 && h > 0) {
+        if (boost::filesystem::exists(cover) && img.LoadFile(wxString::FromUTF8(cover.string()), wxBITMAP_TYPE_PNG) &&
+            img.GetWidth() > 0 && img.GetHeight() > 0) {
+            show_covers([this, &img](int size) {
+                const int    box   = FromDIP(size);
+                const int    w     = img.GetWidth(), h = img.GetHeight();
                 const double scale = std::min(double(box) / w, double(box) / h);
-                img.Rescale(std::max(1, int(w * scale)), std::max(1, int(h * scale)), wxIMAGE_QUALITY_HIGH);
-                p->image_printer->SetBitmap(wxBitmap(img));
-                return;
-            }
+                return wxBitmap(img.Scale(std::max(1, int(w * scale)), std::max(1, int(h * scale)), wxIMAGE_QUALITY_HIGH));
+            });
+            return;
         }
     }
 
-    p->image_printer->SetBitmap(create_scaled_bitmap("printer_placeholder", this, 48));
+    show_covers([this](int size) { return create_scaled_bitmap("printer_placeholder", this, size); });
 }
 
 void Sidebar::auto_calc_flushing_volumes(const int modify_id)
@@ -20250,6 +20387,7 @@ void Plater::priv::on_select_bed_type(wxCommandEvent &evt)
     // index (out-of-bounds crash for other, longer combos).
     if (combo != sidebar->get_bed_type_combox())
         return;
+    sidebar->update_printer_title();
     int selection = combo->GetSelection();
     const std::vector<std::string>& combo_values = sidebar->get_bed_type_combo_enum_values();
     std::string bed_type_name = (combo_values.size() > (size_t)selection)

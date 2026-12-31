@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -15505,12 +15505,15 @@ msgstr "挤出机 %d 的喷嘴架：%s mm（按喷嘴架顺序排列槽位）。
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "此项目中的喷嘴尺寸：%s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "没有适合此喷嘴尺寸的工艺"
+
+msgid "Nozzles"
+msgstr "喷嘴"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "此盘上在此处打印的耗材丝：%s"
-
-msgid "No process fits this nozzle size"
-msgstr "没有适合此喷嘴尺寸的工艺"
 
 msgid "Click to change the nozzle."
 msgstr "点击更换喷嘴。"
@@ -54565,9 +54568,6 @@ msgstr "个人耗材丝统计"
 
 msgid "IP-Address"
 msgstr "IP地址"
-
-msgid "Nozzles"
-msgstr "喷嘴"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

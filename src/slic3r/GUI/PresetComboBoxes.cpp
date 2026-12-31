@@ -1193,6 +1193,13 @@ static void run_wizard(ConfigWizard::StartPage sp)
     wxGetApp().run_wizard(ConfigWizard::RR_USER, sp);
 }
 
+void PlaterPresetComboBox::SetLabel(const wxString& label)
+{
+    PresetComboBox::SetLabel(label);
+    if (on_label_changed)
+        on_label_changed();
+}
+
 void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
 {
     auto selected_item = evt.GetSelection();

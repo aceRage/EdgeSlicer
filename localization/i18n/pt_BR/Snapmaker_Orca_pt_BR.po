@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -16736,12 +16736,15 @@ msgstr "Rack da extrusora %d: %s mm (slots na ordem do rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Tamanhos de bico neste projeto: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Nenhum processo serve para este tamanho de bico"
+
+msgid "Nozzles"
+msgstr "Bicos"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamentos desta placa impressos aqui: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Nenhum processo serve para este tamanho de bico"
 
 msgid "Click to change the nozzle."
 msgstr "Clique para trocar o bico."
@@ -60675,9 +60678,6 @@ msgstr "Estatísticas de Material Privado"
 
 msgid "IP-Address"
 msgstr "Endereço IP"
-
-msgid "Nozzles"
-msgstr "Bicos"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

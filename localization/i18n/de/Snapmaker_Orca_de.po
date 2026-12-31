@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -16997,12 +16997,15 @@ msgstr "Magazin des Extruders %d: %s mm (Slots in Magazinreihenfolge)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Düsengrößen in diesem Projekt: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Kein Prozess passt zu dieser Düsengröße"
+
+msgid "Nozzles"
+msgstr "Düsen"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamente dieser Platte, die hier drucken: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Kein Prozess passt zu dieser Düsengröße"
 
 msgid "Click to change the nozzle."
 msgstr "Klicken, um die Düse zu wechseln."
@@ -61489,9 +61492,6 @@ msgstr "Private Materialstatistik"
 
 msgid "IP-Address"
 msgstr "IP-Adresse"
-
-msgid "Nozzles"
-msgstr "Düsen"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

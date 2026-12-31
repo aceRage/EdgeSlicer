@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -16963,12 +16963,15 @@ msgstr "Rack de l’extrudeur %d : %s mm (emplacements dans l’ordre du rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Tailles de buse dans ce projet : %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Aucun traitement ne convient à cette taille de buse"
+
+msgid "Nozzles"
+msgstr "Buses"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filaments de cette plaque imprimant ici : %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Aucun traitement ne convient à cette taille de buse"
 
 msgid "Click to change the nozzle."
 msgstr "Cliquez pour changer la buse."
@@ -61714,9 +61717,6 @@ msgstr "Statistiques de matériaux privés"
 
 msgid "IP-Address"
 msgstr "Adresse IP"
-
-msgid "Nozzles"
-msgstr "Buses"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

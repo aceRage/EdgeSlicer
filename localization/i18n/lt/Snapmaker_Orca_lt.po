@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -16690,12 +16690,15 @@ msgstr "Ekstruderio %d stovas: %s mm (lizdai stovo tvarka)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Purkštukų dydžiai šiame projekte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Šiam purkštuko dydžiui netinka joks procesas"
+
+msgid "Nozzles"
+msgstr "Purkštukai"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Šios plokštės gijos, spausdinamos čia: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Šiam purkštuko dydžiui netinka joks procesas"
 
 msgid "Click to change the nozzle."
 msgstr "Spustelėkite, kad pakeistumėte purkštuką."
@@ -60225,9 +60228,6 @@ msgstr "Asmeninė medžiagų statistika"
 
 msgid "IP-Address"
 msgstr "IP adresas"
-
-msgid "Nozzles"
-msgstr "Purkštukai"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16888,12 +16888,15 @@ msgstr "Rack dell'estrusore %d: %s mm (slot nell'ordine del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Dimensioni ugello in questo progetto: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Nessun processo è adatto a questa dimensione di ugello"
+
+msgid "Nozzles"
+msgstr "Ugelli"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenti di questo piatto che stampano qui: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Nessun processo è adatto a questa dimensione di ugello"
 
 msgid "Click to change the nozzle."
 msgstr "Clicca per cambiare l'ugello."
@@ -61251,9 +61254,6 @@ msgstr "Statistiche materiali private"
 
 msgid "IP-Address"
 msgstr "Indirizzo IP"
-
-msgid "Nozzles"
-msgstr "Ugelli"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

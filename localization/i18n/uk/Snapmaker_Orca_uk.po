@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -16678,12 +16678,15 @@ msgstr "Стійка екструдера %d: %s мм (слоти в поряд�
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Розміри сопел у цьому проєкті: %s мм."
 
+msgid "No process fits this nozzle size"
+msgstr "Жоден процес не підходить для цього розміру сопла"
+
+msgid "Nozzles"
+msgstr "Сопла"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Філаменти на цій пластині, що друкуються тут: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Жоден процес не підходить для цього розміру сопла"
 
 msgid "Click to change the nozzle."
 msgstr "Натисніть, щоб змінити сопло."
@@ -60147,9 +60150,6 @@ msgstr "Власна статистика матеріалів"
 
 msgid "IP-Address"
 msgstr "IP-адреса"
-
-msgid "Nozzles"
-msgstr "Сопла"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

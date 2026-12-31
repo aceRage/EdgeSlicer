@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -16880,12 +16880,15 @@ msgstr "Rack del extrusor %d: %s mm (ranuras en el orden del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Tamaños de boquilla en este proyecto: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Ningún proceso se adapta a este tamaño de boquilla"
+
+msgid "Nozzles"
+msgstr "Boquillas"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamentos de esta bandeja que se imprimen aquí: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Ningún proceso se adapta a este tamaño de boquilla"
 
 msgid "Click to change the nozzle."
 msgstr "Haga clic para cambiar la boquilla."
@@ -61189,9 +61192,6 @@ msgstr "Estadísticas de material privado"
 
 msgid "IP-Address"
 msgstr "Dirección IP"
-
-msgid "Nozzles"
-msgstr "Boquillas"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

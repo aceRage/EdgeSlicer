@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -16693,12 +16693,15 @@ msgstr "A(z) %d. extruder tartója: %s mm (férőhelyek a tartó sorrendjében).
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Fúvókaméretek ebben a projektben: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Ehhez a fúvókamérethez nincs megfelelő folyamat"
+
+msgid "Nozzles"
+msgstr "Fúvókák"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Az ezen a tálcán itt nyomtatódó filamentek: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Ehhez a fúvókamérethez nincs megfelelő folyamat"
 
 msgid "Click to change the nozzle."
 msgstr "Kattints a fúvóka cseréjéhez."
@@ -60366,9 +60369,6 @@ msgstr "Saját anyagstatisztika"
 
 msgid "IP-Address"
 msgstr "IP-cím"
-
-msgid "Nozzles"
-msgstr "Fúvókák"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

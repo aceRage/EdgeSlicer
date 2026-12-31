@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -16568,12 +16568,15 @@ msgstr "%d numaralı ekstruderin rafı: %s mm (yuvalar raf sırasıyla)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Bu projedeki nozul boyutları: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Bu nozul boyutuna uyan işlem yok"
+
+msgid "Nozzles"
+msgstr "Nozullar"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Bu plakada burada basılan filamentler: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Bu nozul boyutuna uyan işlem yok"
 
 msgid "Click to change the nozzle."
 msgstr "Nozulu değiştirmek için tıklayın."
@@ -59708,9 +59711,6 @@ msgstr "Özel Malzeme İstatistikleri"
 
 msgid "IP-Address"
 msgstr "IP Adresi"
-
-msgid "Nozzles"
-msgstr "Nozullar"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

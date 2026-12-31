@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:32-0600\n"
+"POT-Creation-Date: 2026-12-30 20:50-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16293,12 +16293,15 @@ msgstr "エクストルーダー%dのラック: %s mm（ラック内のスロッ
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "このプロジェクトのノズルサイズ: %s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "このノズルサイズに合うプロセスがありません"
+
+msgid "Nozzles"
+msgstr "ノズル"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "このプレートでここから造形するフィラメント: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "このノズルサイズに合うプロセスがありません"
 
 msgid "Click to change the nozzle."
 msgstr "クリックしてノズルを変更します。"
@@ -58429,9 +58432,6 @@ msgstr "個人の材料統計"
 
 msgid "IP-Address"
 msgstr "IPアドレス"
-
-msgid "Nozzles"
-msgstr "ノズル"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
