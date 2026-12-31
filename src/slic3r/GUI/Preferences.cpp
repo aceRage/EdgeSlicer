@@ -8,6 +8,7 @@
 #include "SelectionHighlightStyle.hpp"
 #include "CostsDialog.hpp"
 #include "MainFrame.hpp"
+#include "ParamsPanel.hpp"
 #include "Plater.hpp"
 #include "GLCanvas3D.hpp"
 #include "FreeCADBridge.hpp"
@@ -177,6 +178,13 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxWindow *pa
         app_config->set(param, config_name_index[e.GetSelection()]);
         if (param == TextSize::CONFIG_KEY)
             CallAfter([this]() { offer_text_size_restart(); }); // after the drop-down has closed
+        if (param == SETTING_SETTINGS_PAGES) {
+            // After the drop-down list has closed.
+            wxGetApp().CallAfter([]() {
+                if (ParamsPanel *params = wxGetApp().params_panel(); params != nullptr)
+                    params->update_page_strips();
+            });
+        }
         if (param == "ui_color_set") {
             set_ui_color_set(app_config->get(param));
             sync_ui_color_legacy();
@@ -2623,6 +2631,12 @@ wxWindow* PreferencesDialog::create_page_general()
         "ui_color_set",
         {_L("Default"), _L("Colorblind friendly (Green-weak)"), _L("Colorblind friendly (Red-weak)"), _L("Colorblind friendly (Blue-weak)")},
         {"default", "deutan", "protan", "tritan"}));
+    add_row(sec, create_item_combobox(_L("Settings pages"), row(sec),
+        _L("How the sidebar shows the pages of the process, object and plate settings (Quality, Strength, Speed...).\n"
+           "Text tabs: tabs with names above the settings.\n"
+           "Icons beside the sidebar: small icons that stick out of the sidebar into the 3D view, which leaves more room for the settings. "
+           "Point at an icon to see its name. While the sidebar floats, the tabs with names are shown."),
+        SETTING_SETTINGS_PAGES, {_L("Text tabs"), _L("Icons beside the sidebar")}, {OPTION_SETTINGS_PAGES_TABS, OPTION_SETTINGS_PAGES_ICONS}));
 
     // The "User Experience" section ("Join Customer Experience Improvement Program", linking to
     // Snapmaker's privacy policy) is gone: EdgeSlicer runs no such program. What replaced it is

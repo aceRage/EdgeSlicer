@@ -108,6 +108,7 @@ int TabCtrl::AppendItem(const wxString &item,
     btn->SetPaddingSize({TAB_BUTTON_PADDING});
     btns.push_back(btn);
     changes.push_back(0);
+    icons.emplace_back();
     if (btns.size() > 1)
         sizer->GetItem(sizer->GetItemCount() - 1)->SetMinSize({0, 0});
     sizer->Add(btn, 0, wxALIGN_CENTER_VERTICAL | wxALL, TAB_BUTTON_SPACE * 2);
@@ -132,6 +133,7 @@ bool TabCtrl::DeleteItem(int item)
     btn->Destroy();
     btns.erase(btns.begin() + item);
     changes.erase(changes.begin() + item);
+    icons.erase(icons.begin() + item);
     sizer->Remove(item * 2);
     if (btns.size() > 1)
         sizer->GetItem(sizer->GetItemCount() - 1)->SetMinSize({0, 0});
@@ -154,6 +156,7 @@ void TabCtrl::DeleteAllItems()
     sizer->AddSpacer(10);
     btns.clear();
     changes.clear();
+    icons.clear();
     const bool had_selection = sel >= 0;
     sel = -1;
     relayout();
@@ -211,6 +214,18 @@ void TabCtrl::SetItemChanges(unsigned int item, int count)
 int TabCtrl::GetItemChanges(unsigned int item) const
 {
     return item < changes.size() ? changes[item] : 0;
+}
+
+void TabCtrl::SetItemIcon(unsigned int item, const std::string &icon)
+{
+    if (item >= icons.size() || icons[item] == icon) return;
+    icons[item] = icon;
+    itemsChanged();
+}
+
+std::string TabCtrl::GetItemIcon(unsigned int item) const
+{
+    return item < icons.size() ? icons[item] : std::string();
 }
 
 int TabCtrl::GetFirstVisibleItem() const
