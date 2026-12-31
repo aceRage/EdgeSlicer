@@ -321,7 +321,8 @@ TEST_CASE("Custom view file: no layout file", "[CustomView]")
         CHECK_FALSE(content.ok);
         CHECK(content.layout == CustomViewLayout());
     }
-    CHECK_FALSE(CustomViewFile::parse(R"({ "layouts": {}, "a": ")" + std::string(CustomViewFile::max_size, 'a') + "\" }").ok);
+    const std::string too_long = "{ \"layouts\": {}, \"a\": \"" + std::string(CustomViewFile::max_size, 'a') + "\" }";
+    CHECK_FALSE(CustomViewFile::parse(too_long).ok);
     // Odd values inside one are passed over.
     const CustomViewFile::Content odd = CustomViewFile::parse(
         R"({ "version": "x", "active": 4, "layouts": { "default": { "base": 5, "process": [], "filament": { "sections": { "A": 1, "B": { "hidden": [2, "", "C"] } } } } } })");
