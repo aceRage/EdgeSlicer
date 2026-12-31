@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14664,11 +14664,14 @@ msgstr ""
 msgid "Nozzle sizes in this project: %s mm."
 msgstr ""
 
-#, possible-c-format
-msgid "Filaments on this plate printing here: %s"
+msgid "No process fits this nozzle size"
 msgstr ""
 
-msgid "No process fits this nozzle size"
+msgid "Nozzles"
+msgstr ""
+
+#, possible-c-format
+msgid "Filaments on this plate printing here: %s"
 msgstr ""
 
 msgid "Click to change the nozzle."
@@ -17973,6 +17976,12 @@ msgstr ""
 
 #, possible-c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+
+#, possible-c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -18059,6 +18068,17 @@ msgid ""
 "The printer type selected when generating G-code is not consistent with the "
 "currently selected printer. It is recommended that you use the same printer "
 "type for slicing."
+msgstr ""
+
+#, possible-c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+
+#, possible-c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
 msgstr ""
 
 msgid ""
@@ -49639,9 +49659,6 @@ msgid "Private Material Statistics"
 msgstr ""
 
 msgid "IP-Address"
-msgstr ""
-
-msgid "Nozzles"
 msgstr ""
 
 msgid ""

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -16179,12 +16179,15 @@ msgstr "압출기 %d의 랙: %smm(랙 순서의 슬롯)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "이 프로젝트의 노즐 크기: %smm."
 
+msgid "No process fits this nozzle size"
+msgstr "이 노즐 크기에 맞는 프로세스가 없습니다"
+
+msgid "Nozzles"
+msgstr "노즐"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "여기에서 출력되는 이 플레이트의 필라멘트: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "이 노즐 크기에 맞는 프로세스가 없습니다"
 
 msgid "Click to change the nozzle."
 msgstr "클릭하여 노즐을 변경합니다."
@@ -20059,6 +20062,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"필라멘트 %s의 재료로 설정된 스풀 홀더가 없습니다. 위의 필라멘트를 클릭하고 해"
+"당 스풀이 있는 홀더를 선택하세요."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20166,6 +20177,21 @@ msgid ""
 msgstr ""
 "Gcode를 생성할 때 선택한 프린터 유형이 현재 선택한 프린터와 일치하지 않습니"
 "다. 슬라이싱에 동일한 프린터 유형을 사용하는 것이 좋습니다."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"필라멘트 %s은(는) 모두 스풀 홀더 %s에서 출력됩니다. 프린터는 스풀 교체를 위"
+"해 스스로 멈추지 않습니다."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"프린터에는 %s이(가) 스풀 홀더 %s에 있지만, 필라멘트 %s은(는) %s(으)로 슬라이"
+"스되었습니다."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -57812,9 +57838,6 @@ msgstr "개인 재료 통계"
 
 msgid "IP-Address"
 msgstr "IP 주소"
-
-msgid "Nozzles"
-msgstr "노즐"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

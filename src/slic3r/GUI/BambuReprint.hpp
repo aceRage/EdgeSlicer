@@ -151,6 +151,8 @@ struct Evaluation
     std::vector<FilamentInfo> result;         // the final mapping, one entry per job filament
     // Options, resolved the way the send dialog resolves its checkboxes.
     bool        bed_leveling { true }, flow_cali { true }, timelapse { false }, use_ams { true };
+    bool        spool_holders { false };      // `result` was made without the AMS, from the spool holders
+    bool        holders_use_ams { false };    // the use_ams such a job carries (BambuSendMapping::spool_holders_use_ams)
     int         auto_offset_cali { 0 };       // 0 off, 2 auto (dual-nozzle only)
     bool        has_sdcard { false };
     // The strings PrintJob hands the plug-in.
@@ -177,6 +179,8 @@ struct Printer
     std::vector<int>                 nozzle_hrc;  // per logical extruder: the current nozzle's hardness, 0 unknown
     std::vector<Tray>                trays;
     std::vector<DualNozzleSync::PrinterNozzle> nozzles; // for the nozzle-mapping request
+    bool                             maps_spool_holders { false }; // this job, sent without the AMS, still names a spool holder
+                                                              // per filament (BambuSendMapping::spool_holders_feed_nozzles)
     std::set<std::string>            blocked_ams_ids; // MachineObject::mapping_blocked_ams_ids (H3C AMS 3H)
 };
 
@@ -189,7 +193,8 @@ struct Env
 };
 
 // The send dialog's checks and mapping for `job` on `pr`. `automatic` is the dialog's automatic
-// mapping on that printer (BambuSendMapping::auto_map), one entry per job filament. A refusal sets
+// mapping on that printer (BambuSendMapping::auto_map, or map_to_spool_holders for a job sent
+// without the AMS on a printer that needs one), one entry per job filament. A refusal sets
 // status and error (the printer is offline, busy, of another model, has another nozzle, has no
 // storage...); mapping problems leave status 200 with can_send false and the problems in the
 // preview, so the phone can show them and let the person pick other trays.
@@ -198,7 +203,11 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
 // GUI thread: the live pieces.
 Printer    snapshot(MachineObject* obj, const Job& job);
 Env        app_env();
-// snapshot() + the automatic mapping on `obj` + app_env() + evaluate().
+// The mapping `job` starts from on `obj`: the send dialog's automatic one, or without the AMS (the
+// printer has none, or `req` turns it off) the spool holders' where the printer needs that. Empty
+// when the job goes without a mapping.
+std::vector<FilamentInfo> automatic_mapping(MachineObject* obj, const Job& job, const Request& req);
+// snapshot() + automatic_mapping() + app_env() + evaluate().
 Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req);
 
 } // namespace BambuReprint

@@ -1663,6 +1663,7 @@ void SelectMachineDialog::prepare(int print_plate_idx)
 {
     m_print_plate_idx = print_plate_idx;
     m_outdated_slice  = {};
+    m_maps_spool_holders = false;
 }
 
 void SelectMachineDialog::update_ams_status_msg(wxString msg, bool is_warning)
@@ -1785,7 +1786,8 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     m_nm_note_active = !m_nm_note.empty() &&
                        (status == PrintDialogStatus::PrintStatusAmsMappingSuccess || status == PrintDialogStatus::PrintStatusAmsMappingValid ||
                         status == PrintDialogStatus::PrintStatusAmsMappingByOrder || status == PrintDialogStatus::PrintStatusTimelapseWarning ||
-                        status == PrintDialogStatus::PrintStatusTimelapseNoSdcard);
+                        status == PrintDialogStatus::PrintStatusTimelapseNoSdcard ||
+                        (m_maps_spool_holders && status == PrintDialogStatus::PrintStatusReadingFinished));
 
     // m_comboBox_printer
     if (status == PrintDialogStatus::PrintStatusRefreshingMachineList)
@@ -1861,6 +1863,8 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         Enable_Refresh_Button(true);
     } else if (status == PrintDialogStatus::PrintStatusAmsMappingInvalid) {
         wxString msg_text = _L("Please click each filament above to specify its mapping AMS slot before sending the print job");
+        if (!params.empty()) // a job without the AMS, on a printer whose nozzles each have a spool holder
+            msg_text = wxString::Format(_L("No spool holder is set to the material of filament %s. Click the filament above and pick the holder its spool is on."), params[0]);
         update_print_status_msg(msg_text, true, false);
         Enable_Send_Button(false);
         Enable_Refresh_Button(true);
@@ -2225,7 +2229,7 @@ void SelectMachineDialog::on_worklist_btn(wxCommandEvent&)
     wl.choice.options = opts;
     // The AMS slot per filament the dialog had matched ("<filament>:<ams_id>-<slot_id>"); empty when
     // the AMS is not used, which leaves the mapping automatic.
-    const bool use_ams = m_checkbox_list.count("use_ams") && m_checkbox_list["use_ams"] && m_checkbox_list["use_ams"]->GetValue();
+    const bool use_ams = !m_maps_spool_holders && m_checkbox_list.count("use_ams") && m_checkbox_list["use_ams"] && m_checkbox_list["use_ams"]->GetValue();
     std::string wire;
     if (use_ams)
         for (const FilamentInfo& f : m_ams_mapping_result) {
@@ -2286,6 +2290,10 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
         std::string info;
 
         DeviceManager::check_filaments_in_blacklist(filament_brand, filament_type, in_blacklist, action, info);
+
+        // The list is about feeding through an AMS, which this job does not do.
+        if (m_maps_spool_holders)
+            in_blacklist = false;
 
         if (in_blacklist && action == "warning") {
             wxString prohibited_error = wxString::FromUTF8(info);
@@ -2380,6 +2388,26 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
         wxString tpu_tips = prohibited_error;
         show_errors(tpu_tips);
         return;
+    }
+
+    // A job without the AMS: every filament prints from the spool holder of its nozzle. Tell when that
+    // cannot give what was sliced (BambuStudio on_ok_btn).
+    if (m_maps_spool_holders) {
+        const bool rack_printer = obj_->is_rack_printer();
+        for (const BambuSendMapping::HolderNotice& n :
+             BambuSendMapping::holder_notices(m_ams_mapping_result, m_filaments, BambuSendMapping::spool_holder_types(obj_))) {
+            wxString ids;
+            for (int id : n.filaments)
+                ids += (ids.empty() ? "" : ", ") + wxString::Format("%d", id + 1);
+            const wxString holder = wxGetApp().transition_tridid(n.holder, rack_printer);
+            has_slice_warnings    = true;
+            if (n.kind == BambuSendMapping::HolderNotice::SharedHolder)
+                confirm_text.push_back(ConfirmBeforeSendInfo(wxString::Format(
+                    _L("Filaments %s all print from spool holder %s. The printer does not stop by itself to change the spool."), ids, holder)));
+            else
+                confirm_text.push_back(ConfirmBeforeSendInfo(wxString::Format(
+                    _L("The printer has %s on spool holder %s, but filament %s was sliced as %s."), from_u8(n.held_type), holder, ids, from_u8(n.sliced_type))));
+        }
     }
 
     if (has_unknown_filament) {
@@ -2634,7 +2662,7 @@ void SelectMachineDialog::on_send_print()
     std::string ams_mapping_array;
     std::string ams_mapping_array2;
     std::string ams_mapping_info;
-    if (m_checkbox_list["use_ams"]->GetValue())
+    if (m_checkbox_list["use_ams"]->GetValue() || m_maps_spool_holders)
         get_ams_mapping_result(ams_mapping_array,ams_mapping_array2, ams_mapping_info);
     else {
         json mapping_info_json = json::array();
@@ -2796,6 +2824,8 @@ void SelectMachineDialog::on_send_print()
     } else {
         m_print_job->task_use_ams = false;
     }
+    if (m_maps_spool_holders)
+        m_print_job->task_use_ams = BambuSendMapping::spool_holders_use_ams(obj_->has_ams(), m_ams_mapping_result);
 
     BOOST_LOG_TRIVIAL(info) << "print_job: timelapse_option = " << timelapse_option;
     BOOST_LOG_TRIVIAL(info) << "print_job: use_ams = " << m_print_job->task_use_ams;
@@ -3236,6 +3266,7 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
     m_ams_mapping_res  = false;
     m_ams_mapping_valid  = false;
     m_ams_mapping_result.clear();
+    m_maps_spool_holders = false;
 
     auto selection = m_comboBox_printer->GetSelection();
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
@@ -3338,6 +3369,41 @@ void SelectMachineDialog::update_ams_check(MachineObject* obj)
     }
 }
 
+void SelectMachineDialog::update_spool_holder_mapping(MachineObject* obj_, bool without_ams)
+{
+    const std::vector<int> fil_map = sliced_filament_map();
+    const bool maps = without_ams && m_print_type == PrintFromType::FROM_NORMAL &&
+                      BambuSendMapping::spool_holders_feed_nozzles(obj_, m_filaments, fil_map);
+    if (maps != m_maps_spool_holders) { // the AMS was switched on or off: the other mapping starts afresh
+        m_maps_spool_holders = maps;
+        m_ams_mapping_result.clear();
+    }
+    if (!maps)
+        return;
+    m_confirmed_tray_dropped = false;
+    // With a nozzle rack the person may have picked a holder: keep that while the printer still has it.
+    if (obj_->is_rack_printer() && !m_ams_mapping_result.empty()) {
+        auto unmapped = [this]() {
+            return std::count_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(), [](const FilamentInfo& f) { return f.tray_id < 0; });
+        };
+        const auto before = unmapped();
+        obj_->is_valid_mapping_result(m_ams_mapping_result);
+        if (unmapped() != before)
+            sync_ams_mapping_result(m_ams_mapping_result);
+        return;
+    }
+    std::vector<FilamentInfo> mapped;
+    BambuSendMapping::map_to_spool_holders(obj_, m_filaments, fil_map, printer_physical_extruder_map(), mapped);
+    const bool same = mapped.size() == m_ams_mapping_result.size() &&
+                      std::equal(mapped.begin(), mapped.end(), m_ams_mapping_result.begin(), [](const FilamentInfo& a, const FilamentInfo& b) {
+                          return a.id == b.id && a.tray_id == b.tray_id && a.type == b.type && a.color == b.color && a.colors == b.colors;
+                      });
+    if (same)
+        return;
+    m_ams_mapping_result = mapped;
+    sync_ams_mapping_result(m_ams_mapping_result);
+}
+
 void SelectMachineDialog::update_show_status()
 {
     // refreshing return
@@ -3438,9 +3504,14 @@ void SelectMachineDialog::update_show_status()
     }
 
 
+    // Without the AMS (none, or "Enable AMS" off) a printer whose spool holders each feed their own
+    // nozzle still needs a mapping: the holder of every filament.
+    const bool ams_in_use = obj_->has_ams() && m_checkbox_list["use_ams"]->GetValue();
+    update_spool_holder_mapping(obj_, !ams_in_use);
+
     // do ams mapping if no ams result
     bool clean_ams_mapping = false;
-    if (m_ams_mapping_result.empty()) {
+    if (m_ams_mapping_result.empty() && !m_maps_spool_holders) {
         if (m_checkbox_list["use_ams"]->GetValue()) {
             do_ams_mapping(obj_);
         } else {
@@ -3448,7 +3519,7 @@ void SelectMachineDialog::update_show_status()
         }
     }
 
-    if (!obj_->has_ams() || !m_checkbox_list["use_ams"]->GetValue()) {
+    if (!ams_in_use && !m_maps_spool_holders) {
         clean_ams_mapping = true;
     }
 
@@ -3502,7 +3573,7 @@ void SelectMachineDialog::update_show_status()
     }
 
     // no ams
-    if (!obj_->has_ams() || !m_checkbox_list["use_ams"]->GetValue()) {
+    if (!ams_in_use && !m_maps_spool_holders) {
         if (!has_tips(obj_)) {
             if (has_timelapse_warning()) {
                 show_status(PrintDialogStatus::PrintStatusTimelapseWarning);
@@ -3514,7 +3585,7 @@ void SelectMachineDialog::update_show_status()
         return;
     }
 
-    if (!m_checkbox_list["use_ams"]->GetValue()) {
+    if (!m_checkbox_list["use_ams"]->GetValue() && !m_maps_spool_holders) {
         m_ams_mapping_result.clear();
         sync_ams_mapping_result(m_ams_mapping_result);
 
@@ -3583,6 +3654,18 @@ void SelectMachineDialog::update_show_status()
             m_nm_note      = m_nm_note.empty() ? rematched : rematched + " " + m_nm_note;
             m_nm_note_warn = true;
         }
+    }
+
+    if (m_maps_spool_holders) {
+        wxString missing;
+        for (const FilamentInfo& r : m_ams_mapping_result)
+            if (r.tray_id < 0)
+                missing += (missing.empty() ? "" : ", ") + wxString::Format("%d", r.id + 1);
+        if (!missing.empty())
+            show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid, { missing });
+        else if (!has_tips(obj_))
+            show_status(has_timelapse_warning() ? PrintDialogStatus::PrintStatusTimelapseWarning : PrintDialogStatus::PrintStatusReadingFinished);
+        return;
     }
 
     if (!obj_->is_support_ams_mapping()) {
@@ -4026,11 +4109,15 @@ void SelectMachineDialog::reset_and_sync_ams_list()
                 pos.y += item->GetRect().height;
                 m_mapping_popup.Move(pos);
 
-                if (obj_ && obj_->has_ams() && m_checkbox_list["use_ams"]->GetValue() && obj_->dev_id == m_printer_last_select) {
+                const bool ams_in_use = obj_->has_ams() && m_checkbox_list["use_ams"]->GetValue();
+                // Without the AMS there is only a choice on a nozzle rack: a two-extruder printer has one holder per nozzle.
+                const bool pick_holder = m_maps_spool_holders && obj_->is_rack_printer();
+                if ((ams_in_use || pick_holder) && obj_->dev_id == m_printer_last_select) {
                     m_mapping_popup.set_parent_item(item);
                     m_mapping_popup.set_current_filament_id(extruder);
                     m_mapping_popup.set_tag_texture(materials[extruder]);
-                    m_mapping_popup.update_ams_data(obj_->amsList, mapping_spools(obj_), filament_physical_extruder(extruder), obj_->rack_bound_slots(),
+                    m_mapping_popup.update_ams_data(ams_in_use ? obj_->amsList : std::map<std::string, Ams*>(), mapping_spools(obj_),
+                                                    filament_physical_extruder(extruder), obj_->rack_bound_slots(),
                                                     obj_->is_multi_extruders());
                     m_mapping_popup.Popup();
                 }

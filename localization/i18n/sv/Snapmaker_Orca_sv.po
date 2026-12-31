@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -16513,12 +16513,15 @@ msgstr "Ställ på extruder %d: %s mm (platserna i ställets ordning)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Nozzelstorlekar i detta projekt: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Ingen process passar denna nozzelstorlek"
+
+msgid "Nozzles"
+msgstr "Nozzlar"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filament på denna platta som skrivs ut här: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Ingen process passar denna nozzelstorlek"
 
 msgid "Click to change the nozzle."
 msgstr "Klicka för att byta nozzel."
@@ -20512,6 +20515,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Ingen spolhållare är inställd på materialet för filament %s. Klicka på "
+"filamentet ovan och välj hållaren där dess spole sitter."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20625,6 +20636,19 @@ msgstr ""
 "Den skrivar typ som valdes vid generering av G-kod överensstämmer inte med "
 "den för tillfället valda skrivaren. Vi rekommenderar att du använder samma "
 "skrivartyp för beredning."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamenten %s skrivs alla ut från spolhållare %s. Skrivaren stannar inte av "
+"sig själv för att byta spole."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr "Skrivaren har %s på spolhållare %s, men filament %s bereddes som %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -59594,9 +59618,6 @@ msgstr "Privat materialstatistik"
 
 msgid "IP-Address"
 msgstr "IP-adress"
-
-msgid "Nozzles"
-msgstr "Nozzlar"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

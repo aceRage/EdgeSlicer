@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -16963,12 +16963,15 @@ msgstr "Rack de l’extrudeur %d : %s mm (emplacements dans l’ordre du rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Tailles de buse dans ce projet : %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Aucun traitement ne convient à cette taille de buse"
+
+msgid "Nozzles"
+msgstr "Buses"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filaments de cette plaque imprimant ici : %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Aucun traitement ne convient à cette taille de buse"
 
 msgid "Click to change the nozzle."
 msgstr "Cliquez pour changer la buse."
@@ -21092,6 +21095,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Aucun porte-bobine n’est réglé sur le matériau du filament %s. Cliquez sur "
+"le filament ci-dessus et choisissez le porte-bobine où se trouve sa bobine."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -21211,6 +21222,21 @@ msgstr ""
 "Le type d'imprimante sélectionné lors de la génération du G-Code n'est pas "
 "cohérent avec l'imprimante actuellement sélectionnée. Il est recommandé "
 "d'utiliser le même type d'imprimante pour la découpe."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Les filaments %s s’impriment tous depuis le porte-bobine %s. L’imprimante ne "
+"s’arrête pas d’elle-même pour changer la bobine."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"L’imprimante a du %s sur le porte-bobine %s, mais le filament %s a été "
+"découpé comme %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -61694,9 +61720,6 @@ msgstr "Statistiques de matériaux privés"
 
 msgid "IP-Address"
 msgstr "Adresse IP"
-
-msgid "Nozzles"
-msgstr "Buses"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

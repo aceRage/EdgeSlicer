@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16838,12 +16838,15 @@ msgstr "Rack de l'extrusor %d: %s mm (ranures en l'ordre del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Mides de broquet en aquest projecte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Cap procés no encaixa amb aquesta mida de broquet"
+
+msgid "Nozzles"
+msgstr "Broquets"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filaments d'aquesta placa que s'imprimeixen aquí: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Cap procés no encaixa amb aquesta mida de broquet"
 
 msgid "Click to change the nozzle."
 msgstr "Feu clic per canviar el broquet."
@@ -20910,6 +20913,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Cap portabobines està configurat amb el material del filament %s. Feu clic "
+"al filament de dalt i trieu el portabobines on hi ha la seva bobina."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -21027,6 +21038,21 @@ msgstr ""
 "El tipus d'impressora seleccionat en generar el Codi-G no és coherent amb la "
 "impressora seleccionada actualment. Es recomana utilitzar el mateix tipus "
 "d'impressora per laminar."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Els filaments %s s’imprimeixen tots des del portabobines %s. La impressora "
+"no s’atura per si sola per canviar la bobina."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"La impressora té %s al portabobines %s, però el filament %s s’ha laminat com "
+"a %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -61005,9 +61031,6 @@ msgstr "Estadístiques de material privat"
 
 msgid "IP-Address"
 msgstr "Adreça IP"
-
-msgid "Nozzles"
-msgstr "Broquets"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

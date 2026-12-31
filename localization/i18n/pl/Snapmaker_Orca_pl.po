@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -16704,12 +16704,15 @@ msgstr "Stojak ekstrudera %d: %s mm (sloty w kolejności stojaka)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Rozmiary dysz w tym projekcie: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Żaden proces nie pasuje do tego rozmiaru dyszy"
+
+msgid "Nozzles"
+msgstr "Dysze"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenty na tej płycie drukowane tutaj: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Żaden proces nie pasuje do tego rozmiaru dyszy"
 
 msgid "Click to change the nozzle."
 msgstr "Kliknij, aby zmienić dyszę."
@@ -20726,6 +20729,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Żaden uchwyt szpuli nie jest ustawiony na materiał filamentu %s. Kliknij "
+"filament powyżej i wybierz uchwyt, na którym jest jego szpula."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20838,6 +20849,20 @@ msgid ""
 msgstr ""
 "Typ drukarki wybrany podczas generowania G-code nie jest zgodny z aktualnie "
 "wybraną drukarką. Zaleca się używanie tego samego typu drukarki do cięcia."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamenty %s są drukowane z jednego uchwytu szpuli %s. Drukarka nie zatrzyma "
+"się sama, aby zmienić szpulę."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Drukarka ma %s na uchwycie szpuli %s, ale filament %s został pocięty jako %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -60291,9 +60316,6 @@ msgstr "Statystyki materiałów prywatnych"
 
 msgid "IP-Address"
 msgstr "Adres IP"
-
-msgid "Nozzles"
-msgstr "Dysze"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

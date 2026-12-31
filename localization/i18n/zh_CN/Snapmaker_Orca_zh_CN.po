@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -15505,12 +15505,15 @@ msgstr "挤出机 %d 的喷嘴架：%s mm（按喷嘴架顺序排列槽位）。
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "此项目中的喷嘴尺寸：%s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "没有适合此喷嘴尺寸的工艺"
+
+msgid "Nozzles"
+msgstr "喷嘴"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "此盘上在此处打印的耗材丝：%s"
-
-msgid "No process fits this nozzle size"
-msgstr "没有适合此喷嘴尺寸的工艺"
 
 msgid "Click to change the nozzle."
 msgstr "点击更换喷嘴。"
@@ -19153,6 +19156,13 @@ msgstr "请在发送打印前点击上方各个耗材丝，指定其所对应的
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"没有料架设置为耗材丝 %s 的材料。请点击上方的耗材丝，选择其料卷所在的料架。"
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -19253,6 +19263,17 @@ msgid ""
 msgstr ""
 "生成G代码时选择的打印机类型与当前选择的打印机不一致。建议您使用相同的打印机类"
 "型进行切片。"
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr "耗材丝 %s 都从料架 %s 打印。打印机不会自动停下来更换料卷。"
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr "打印机的 %s 位于料架 %s，但耗材丝 %s 是按 %s 切片的。"
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -54549,9 +54570,6 @@ msgstr "个人耗材丝统计"
 
 msgid "IP-Address"
 msgstr "IP地址"
-
-msgid "Nozzles"
-msgstr "喷嘴"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16293,12 +16293,15 @@ msgstr "エクストルーダー%dのラック: %s mm（ラック内のスロッ
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "このプロジェクトのノズルサイズ: %s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "このノズルサイズに合うプロセスがありません"
+
+msgid "Nozzles"
+msgstr "ノズル"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "このプレートでここから造形するフィラメント: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "このノズルサイズに合うプロセスがありません"
 
 msgid "Click to change the nozzle."
 msgstr "クリックしてノズルを変更します。"
@@ -20220,6 +20223,14 @@ msgstr "フィラメントとAMSのスロットのマッピング関係を指定
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"フィラメント %s の材料に設定されたスプールホルダーがありません。上のフィラメ"
+"ントをクリックして、そのスプールがあるホルダーを選んでください。"
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr "フィラメント %sがAMSスロット%sのフィラメントと一致していません。"
@@ -20326,6 +20337,21 @@ msgid ""
 msgstr ""
 "G-code生成時に選択されたプリンタータイプが現在選択されているプリンターと一致"
 "しません。スライスには同じプリンタータイプの使用を推奨します。"
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"フィラメント %s はすべてスプールホルダー %s から印刷されます。プリンターはス"
+"プール交換のために自動では停止しません。"
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"プリンターには %s がスプールホルダー %s にありますが、フィラメント %s は %s "
+"としてスライスされています。"
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -58410,9 +58436,6 @@ msgstr "個人の材料統計"
 
 msgid "IP-Address"
 msgstr "IPアドレス"
-
-msgid "Nozzles"
-msgstr "ノズル"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -15522,12 +15522,15 @@ msgstr "擠出機 %d 的噴嘴架：%s mm（槽位依噴嘴架順序）。"
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "此專案中的噴嘴尺寸：%s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "沒有適合此噴嘴尺寸的列印參數"
+
+msgid "Nozzles"
+msgstr "噴嘴"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "此列印板上在此列印的線材：%s"
-
-msgid "No process fits this nozzle size"
-msgstr "沒有適合此噴嘴尺寸的列印參數"
 
 msgid "Click to change the nozzle."
 msgstr "點擊以更換噴嘴。"
@@ -19180,6 +19183,12 @@ msgstr "請在傳送列印前點擊上方各個線材，指定其所對應的 AM
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr "沒有料架設定為線材 %s 的材料。請點擊上方的線材，選擇其線盤所在的料架。"
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -19281,6 +19290,17 @@ msgid ""
 msgstr ""
 "產生 G-code 時選擇的列印設備類型與目前選擇的列印設備不一致。建議您使用相同的"
 "列印設備類型進行切片。"
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr "線材 %s 都從料架 %s 列印。印表機不會自動停下來更換線盤。"
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr "印表機的 %s 位於料架 %s，但線材 %s 是以 %s 切片的。"
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -54679,9 +54699,6 @@ msgstr "私人材料統計"
 
 msgid "IP-Address"
 msgstr "IP 位址"
-
-msgid "Nozzles"
-msgstr "噴嘴"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

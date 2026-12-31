@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -16678,12 +16678,15 @@ msgstr "Стійка екструдера %d: %s мм (слоти в поряд�
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Розміри сопел у цьому проєкті: %s мм."
 
+msgid "No process fits this nozzle size"
+msgstr "Жоден процес не підходить для цього розміру сопла"
+
+msgid "Nozzles"
+msgstr "Сопла"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Філаменти на цій пластині, що друкуються тут: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Жоден процес не підходить для цього розміру сопла"
 
 msgid "Click to change the nozzle."
 msgstr "Натисніть, щоб змінити сопло."
@@ -20694,6 +20697,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Жоден тримач котушки не налаштований на матеріал філаменту %s. Натисніть на "
+"філамент вище й виберіть тримач, на якому стоїть його котушка."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20807,6 +20818,20 @@ msgstr ""
 "Тип принтера, вибраний під час створення G-коду, не відповідає поточному "
 "Вибраному принтеру. Рекомендується використовувати той самий тип принтера "
 "для нарізки."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Філаменти %s друкуються з одного тримача котушки %s. Принтер сам не "
+"зупиниться для заміни котушки."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"У принтері %s на тримачі котушки %s, але філамент %s було нарізано як %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -60128,9 +60153,6 @@ msgstr "Власна статистика матеріалів"
 
 msgid "IP-Address"
 msgstr "IP-адреса"
-
-msgid "Nozzles"
-msgstr "Сопла"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

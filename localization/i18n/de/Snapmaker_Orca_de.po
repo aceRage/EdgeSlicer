@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -16997,12 +16997,15 @@ msgstr "Magazin des Extruders %d: %s mm (Slots in Magazinreihenfolge)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Düsengrößen in diesem Projekt: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Kein Prozess passt zu dieser Düsengröße"
+
+msgid "Nozzles"
+msgstr "Düsen"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamente dieser Platte, die hier drucken: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Kein Prozess passt zu dieser Düsengröße"
 
 msgid "Click to change the nozzle."
 msgstr "Klicken, um die Düse zu wechseln."
@@ -21102,6 +21105,15 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Kein Spulenhalter ist auf das Material von Filament %s eingestellt. Klicken "
+"Sie oben auf das Filament und wählen Sie den Halter, auf dem seine Spule "
+"sitzt."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -21223,6 +21235,21 @@ msgstr ""
 "Der ausgewählte Druckertyp beim Generieren des G-Codes stimmt nicht mit dem "
 "derzeit ausgewählten Drucker überein. Es wird empfohlen, für das Slicing "
 "denselben Druckertyp zu verwenden."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Die Filamente %s werden alle vom Spulenhalter %s gedruckt. Der Drucker hält "
+"nicht von selbst an, um die Spule zu wechseln."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Der Drucker hat %s auf Spulenhalter %s, aber Filament %s wurde als %s "
+"geslict."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -61470,9 +61497,6 @@ msgstr "Private Materialstatistik"
 
 msgid "IP-Address"
 msgstr "IP-Adresse"
-
-msgid "Nozzles"
-msgstr "Düsen"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 20:18-0600\n"
+"POT-Creation-Date: 2026-12-31 04:27-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -16690,12 +16690,15 @@ msgstr "Ekstruderio %d stovas: %s mm (lizdai stovo tvarka)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Purkštukų dydžiai šiame projekte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Šiam purkštuko dydžiui netinka joks procesas"
+
+msgid "Nozzles"
+msgstr "Purkštukai"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Šios plokštės gijos, spausdinamos čia: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Šiam purkštuko dydžiui netinka joks procesas"
 
 msgid "Click to change the nozzle."
 msgstr "Spustelėkite, kad pakeistumėte purkštuką."
@@ -20715,6 +20718,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Nė vienas ritės laikiklis nenustatytas gijos %s medžiagai. Spustelėkite giją "
+"viršuje ir pasirinkite laikiklį, ant kurio yra jos ritė."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20830,6 +20841,21 @@ msgstr ""
 "G-kodo generavimo metu pasirinktas spausdintuvo tipas neatitinka šiuo metu "
 "pasirinkto spausdintuvo. Rekomenduojame sluoksniavimui naudoti tą patį "
 "spausdintuvo tipą."
+
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Gijos %s visos spausdinamos iš ritės laikiklio %s. Spausdintuvas pats "
+"nesustoja ritei pakeisti."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Spausdintuve yra %s ant ritės laikiklio %s, bet gija %s buvo susluoksniuota "
+"kaip %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -60206,9 +60232,6 @@ msgstr "Asmeninė medžiagų statistika"
 
 msgid "IP-Address"
 msgstr "IP adresas"
-
-msgid "Nozzles"
-msgstr "Purkštukai"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

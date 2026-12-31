@@ -208,6 +208,7 @@ add_executable(${_TEST_NAME}_tests
     bambu_rack_temps_tests.cpp
     bambu_fans_tests.cpp
     bambu_ams_report_tests.cpp
+    bambu_spool_holder_mapping_tests.cpp
     calibration_button_tests.cpp
     printer_timelapse_tests.cpp
     skip_objects_tests.cpp
