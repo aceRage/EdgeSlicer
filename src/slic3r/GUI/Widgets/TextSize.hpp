@@ -43,6 +43,7 @@ inline int parse(const std::string &stored)
 namespace detail { inline int current = DEFAULT_PERCENT; }
 // The text size this process runs with.
 inline int  percent() { return detail::current; }
+inline bool is_default() { return detail::current == DEFAULT_PERCENT; }
 inline void set_percent(int value) { detail::current = is_valid(value) ? value : DEFAULT_PERCENT; }
 
 // `points` is the size at 100 %. A reduced text never goes below MIN_POINTS, unless it is smaller than that at 100 % already.
@@ -60,6 +61,20 @@ inline int scale_up(int value, int percent)
 }
 inline int em(int display_em, int percent) { return scale_up(display_em, percent); }
 inline int box(int pixels, int percent) { return scale_up(pixels, percent); }
+// For a box that also holds an icon or an arrow, and has to stay as wide or high as at 100 %: grows, never shrinks.
+inline int room(int pixels, int percent) { return scale_up(pixels, std::max(percent, DEFAULT_PERCENT)); }
+
+// The width a sidebar saved at text size `saved` gets at text size `percent`: its rows need more room in a larger text,
+// and it goes back when the text does. A reduced text keeps the width, which then shows more of each row.
+constexpr const char *LAYOUT_KEY = "window_layout_text_size"; // AppConfig: the text size "window_layout" was saved at
+inline int layout_width(int pixels, int saved, int percent)
+{
+    const int from = std::max(saved, DEFAULT_PERCENT), to = std::max(percent, DEFAULT_PERCENT);
+    return pixels <= 0 || from == to ? pixels : (pixels * to + from / 2) / from;
+}
+
+// The width of a settings field in em. The arrow and the paddings in it keep their size, so a reduced text gets one em more.
+inline int field_width_em(int width_em, int percent) { return percent < DEFAULT_PERCENT ? width_em + 1 : width_em; }
 
 // The 3D view's ImGui font in pixels, in half pixel steps.
 inline float imgui_font(float pixels, int percent)

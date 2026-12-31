@@ -128,10 +128,10 @@ static wxImage fail_image;
 #define TASK_BUTTON_SIZE (wxSize(FromDIP(48), FromDIP(24)))
 #define TASK_BUTTON_SIZE2 (wxSize(-1, FromDIP(24)))
 #define Z_BUTTON_SIZE (wxSize(FromDIP(52), FromDIP(52)))
-#define MISC_BUTTON_PANEL_SIZE (wxSize(FromDIP(136), FromDIP(55)))
-#define MISC_BUTTON_1FAN_SIZE (wxSize(FromDIP(132), FromDIP(51)))
-#define MISC_BUTTON_2FAN_SIZE (wxSize(FromDIP(66), FromDIP(51)))
-#define MISC_BUTTON_3FAN_SIZE (wxSize(FromDIP(44), FromDIP(51)))
+#define MISC_BUTTON_PANEL_SIZE (wxSize(FromDIP(136), Label::RoomDIP(55, this)))
+#define MISC_BUTTON_1FAN_SIZE (wxSize(FromDIP(132), Label::RoomDIP(51, this)))
+#define MISC_BUTTON_2FAN_SIZE (wxSize(FromDIP(66), Label::RoomDIP(51, this)))
+#define MISC_BUTTON_3FAN_SIZE (wxSize(FromDIP(44), Label::RoomDIP(51, this)))
 #define TEMP_CTRL_MIN_SIZE (wxSize(FromDIP(122), FromDIP(52)))
 // The two nozzle rows of a two-nozzle printer are a little shorter so the column does not grow
 // by a full row (Bambu Studio does the same, 52 -> 48).
@@ -1571,9 +1571,9 @@ wxBoxSizer *StatusBasePanel::create_bed_control(wxWindow *parent)
     auto        panel         = new wxPanel(parent, wxID_ANY);
     panel->SetBackgroundColour(*wxWHITE);
 
-    panel->SetSize(wxSize(FromDIP(52), -1));
-    panel->SetMinSize(wxSize(FromDIP(52), -1));
-    panel->SetMaxSize(wxSize(FromDIP(52), -1));
+    panel->SetSize(wxSize(Label::RoomDIP(52, this), -1));
+    panel->SetMinSize(wxSize(Label::RoomDIP(52, this), -1));
+    panel->SetMaxSize(wxSize(Label::RoomDIP(52, this), -1));
 
 
 
@@ -1655,9 +1655,9 @@ wxBoxSizer *StatusBasePanel::create_extruder_control(wxWindow *parent)
     panel->SetBackgroundColour(*wxWHITE);
 
 
-    panel->SetSize(wxSize(FromDIP(52), -1));
-    panel->SetMinSize(wxSize(FromDIP(52), -1));
-    panel->SetMaxSize(wxSize(FromDIP(52), -1));
+    panel->SetSize(wxSize(Label::RoomDIP(52, this), -1));
+    panel->SetMinSize(wxSize(Label::RoomDIP(52, this), -1));
+    panel->SetMaxSize(wxSize(Label::RoomDIP(52, this), -1));
 
     StateColor e_ctrl_bg(std::pair<wxColour, int>(BUTTON_PRESS_COL, StateColor::Pressed), std::pair<wxColour, int>(BUTTON_NORMAL1_COL, StateColor::Normal));
     StateColor e_ctrl_bd(std::pair<wxColour, int>(BUTTON_HOVER_COL, StateColor::Hovered), std::pair<wxColour, int>(BUTTON_NORMAL1_COL, StateColor::Normal));

@@ -131,3 +131,29 @@ TEST_CASE("Text size: an unknown value cannot be made current", "[TextSize]")
     CHECK(TextSize::percent() == 100);
     TextSize::set_percent(before);
 }
+
+TEST_CASE("Text size: boxes that hold an icon keep their size in a smaller text", "[TextSize]")
+{
+    CHECK(TextSize::room(96, 80) == 96);
+    CHECK(TextSize::room(96, 100) == 96);
+    CHECK(TextSize::room(96, 120) == 116);
+    CHECK(TextSize::field_width_em(12, 100) == 12);
+    CHECK(TextSize::field_width_em(12, 120) == 12);
+    CHECK(TextSize::field_width_em(12, 80) == 13);
+}
+
+TEST_CASE("Text size: the saved sidebar width follows a larger text and comes back", "[TextSize]")
+{
+    // Unchanged setting: the user's own width stays, whatever the size.
+    for (int percent : TextSize::PERCENTS)
+        for (int width : {-1, 0, 300, 420, 777})
+            CHECK(TextSize::layout_width(width, percent, percent) == width);
+    // Smaller texts keep it too.
+    CHECK(TextSize::layout_width(420, 100, 80) == 420);
+    CHECK(TextSize::layout_width(420, 80, 95) == 420);
+    CHECK(TextSize::layout_width(420, 100, 120) == 504);
+    for (int width = 200; width < 900; ++width) {
+        CHECK(TextSize::layout_width(TextSize::layout_width(width, 100, 120), 120, 80) == width);
+        CHECK(TextSize::layout_width(TextSize::layout_width(width, 100, 110), 110, 100) == width);
+    }
+}

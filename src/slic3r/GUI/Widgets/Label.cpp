@@ -40,6 +40,11 @@ int Label::TextDIP(int dip, const wxWindow *window)
     return Slic3r::GUI::TextSize::box(wxWindow::FromDIP(dip, window), Slic3r::GUI::TextSize::percent());
 }
 
+int Label::RoomDIP(int dip, const wxWindow *window)
+{
+    return Slic3r::GUI::TextSize::room(wxWindow::FromDIP(dip, window), Slic3r::GUI::TextSize::percent());
+}
+
 wxFont Label::sysFont(int size, bool bold)
 {
     return ScaledFont(fixedFont(size, bold));

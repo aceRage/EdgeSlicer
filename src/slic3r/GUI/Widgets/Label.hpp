@@ -70,6 +70,8 @@ public:
     static wxFont ScaledFont(wxFont font);
     // FromDIP() for the height or width of something that holds text: follows the text size.
     static int TextDIP(int dip, const wxWindow *window);
+    // The same for something that holds an icon too: grows with a larger text, keeps its size with a smaller one.
+    static int RoomDIP(int dip, const wxWindow *window);
 
     static wxSize split_lines(wxDC &dc, int width, const wxString &text, wxString &multiline_text);
 };

@@ -14,6 +14,10 @@
 
 wxDEFINE_EVENT(wxCUSTOMEVT_NOTEBOOK_SEL_CHANGED, wxCommandEvent);
 
+// Tabs get narrower with a smaller text size but not wider with a larger one (a longer name still widens its own tab):
+// in a window of 1700 pixels they would push the slice and print buttons out.
+static int tab_width_em(wxWindow *win) { return std::min(em_unit(win), display_em_unit(win)); }
+
 ButtonsListCtrl::ButtonsListCtrl(wxWindow *parent, wxBoxSizer* side_tools) :
     wxControl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE | wxTAB_TRAVERSAL)
 {
@@ -131,7 +135,7 @@ void ButtonsListCtrl::Rescale()
     int em = em_unit(this);
     for (Button* btn : m_pageButtons) {
         //BBS
-        btn->SetMinSize({(btn->GetLabel().empty() ? 40 : 132) * em / 10, 36 * em / 10});
+        btn->SetMinSize({(btn->GetLabel().empty() ? 40 : 132) * tab_width_em(this) / 10, 36 * em / 10});
         btn->Rescale();
     }
     if (m_trailing_tool) {
@@ -188,7 +192,7 @@ bool ButtonsListCtrl::InsertPage(size_t n, const wxString &text, bool bSelect /*
 
     int em = em_unit(this);
     //BBS set size for button
-    btn->SetMinSize({(text.empty() ? 40 : 136) * em / 10, 36 * em / 10});
+    btn->SetMinSize({(text.empty() ? 40 : 136) * tab_width_em(this) / 10, 36 * em / 10});
 
     StateColor bg_color = StateColor(
         std::pair{wxColour(107, 107, 108), (int) StateColor::Hovered},

@@ -38,6 +38,7 @@
 #include "PluginsConfigDialog.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 #include "slic3r/plugin/PluginPickerLogic.hpp"
 #include "libslic3r/Preset.hpp"
 #include <boost/log/trivial.hpp>
@@ -337,7 +338,7 @@ void Field::PostInitialize()
 
 // Values of width to alignments of fields
 int Field::def_width()			{ return 8; }
-int Field::def_width_wider()	{ return 12; }
+int Field::def_width_wider()	{ return TextSize::field_width_em(12, TextSize::percent()); }
 int Field::def_width_thinner()	{ return 4; }
 
 void Field::on_kill_focus()

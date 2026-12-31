@@ -242,6 +242,7 @@
 #include "BitmapCache.hpp"
 #include "ParamsDialog.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/RadioGroup.hpp"
 #include "PrintModePanel.hpp"
@@ -4354,7 +4355,7 @@ Sidebar::Sidebar(Plater *parent)
     text_ctrl->SetHint(_L("Search plate, object and part."));
     text_ctrl->SetForegroundColour(wxColour("#262E30"));
     text_ctrl->SetFont(Label::Body_13);
-    text_ctrl->SetSize(wxSize(-1, FromDIP(16))); // Centers text vertically
+    text_ctrl->SetSize(wxSize(-1, Label::RoomDIP(16, this))); // Centers text vertically
 
     text_ctrl->Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& e) {
         if (p->dia->IsShown()) {
@@ -5213,7 +5214,7 @@ void Sidebar::msw_rescale()
     //p->object_manipulation->msw_rescale();
     p->object_settings->msw_rescale();
     p->m_search_item->Rescale();
-    p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(16)));
+    p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, Label::RoomDIP(16, this)));
     p->m_search_bar->Layout();
 
     // BBS
@@ -14404,6 +14405,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         wxString   layout = wxString::FromUTF8(cfg->get("window_layout"));
         if (!layout.empty()) {
             m_aui_mgr.LoadPerspective(layout, false);
+            // The docks are made again from `best_size` when the sidebar is shown below.
+            const int saved_text_size = TextSize::parse(cfg->get(TextSize::LAYOUT_KEY));
+            sidebar.BestSize(TextSize::layout_width(sidebar.best_size.GetWidth(), saved_text_size, TextSize::percent()),
+                             sidebar.best_size.GetHeight());
 
             // The UV editor is a transient, gizmo-driven pane (see show_uv_editor()); a saved layout
             // from a session that happened to close with it open would otherwise restore it visible on
@@ -17770,6 +17775,8 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
         }
         auto layout = m_aui_mgr.SavePerspective();
         wxGetApp().app_config->set("window_layout", layout.utf8_string());
+        if (!TextSize::is_default() || wxGetApp().app_config->has(TextSize::LAYOUT_KEY))
+            wxGetApp().app_config->set(TextSize::LAYOUT_KEY, std::to_string(TextSize::percent()));
     }
 }
 
