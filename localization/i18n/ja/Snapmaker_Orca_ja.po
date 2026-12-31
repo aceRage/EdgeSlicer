@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 21:59-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -15534,6 +15534,9 @@ msgstr "取消し済"
 msgid "Cancel upload"
 msgstr "アップロードを取消し"
 
+msgid "Extruder settings"
+msgstr "エクストルーダー設定"
+
 msgid "Jump to"
 msgstr "確認"
 
@@ -16308,9 +16311,6 @@ msgstr "クリックしてノズルを変更します。"
 
 msgid "Empty slot"
 msgstr "空きスロット"
-
-msgid "Extruder settings"
-msgstr "エクストルーダー設定"
 
 msgid "Sync from printer"
 msgstr "プリンターから同期"

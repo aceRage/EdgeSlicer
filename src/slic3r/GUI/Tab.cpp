@@ -1473,7 +1473,7 @@ void Tab::refresh_nozzle_controls()
     // P2: which filaments print on the shown nozzle (the sidebar's filament menu assigns them).
     {
         wxString on_nozzle;
-        const std::vector<size_t> nozzles = m_preset_bundle->filament_nozzles();
+        const std::vector<size_t> nozzles = m_preset_bundle->filament_nozzles_for_hand_set_sides(Sidebar::current_plate_manual_map());
         for (size_t f = 0; f < nozzles.size(); ++f)
             if (nozzles[f] == e)
                 on_nozzle += (on_nozzle.empty() ? "" : ", ") + wxString::Format("%d", int(f + 1));

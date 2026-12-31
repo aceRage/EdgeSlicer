@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 21:59-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16056,6 +16056,9 @@ msgstr "CANCEL·LAT"
 msgid "Cancel upload"
 msgstr "Cancel·lar càrrega"
 
+msgid "Extruder settings"
+msgstr "Configuració de l'extrusor"
+
 msgid "Jump to"
 msgstr "Saltar a"
 
@@ -16853,9 +16856,6 @@ msgstr "Feu clic per canviar el broquet."
 
 msgid "Empty slot"
 msgstr "Ranura buida"
-
-msgid "Extruder settings"
-msgstr "Configuració de l'extrusor"
 
 msgid "Sync from printer"
 msgstr "Sincronitzar des de la impressora"

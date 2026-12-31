@@ -188,7 +188,7 @@ std::vector<FilamentVolumeType> filament_volume_types_before_grouping(const Conf
         const size_t       e  = rack_pin_extruder(config, id, size_t(map_opt->values[f] - 1));
         if (e >= racks.size() || racks[e].empty() || e >= nvt_opt->values.size() || nvt_opt->values[e] == int(nvtHybrid))
             continue;
-        if (const int slot = filament_rack_slot_pin(config, id); slot > 0 && size_t(slot) <= racks[e].size()) {
+        if (const int slot = filament_rack_slot_in_effect(config, id); slot > 0 && size_t(slot) <= racks[e].size()) {
             out[f] = slicing_flow_of_nozzle(racks[e][size_t(slot - 1)].volume_type);
             continue;
         }

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 21:59-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -16096,6 +16096,9 @@ msgstr "CANCELADO"
 msgid "Cancel upload"
 msgstr "Cancelar carga"
 
+msgid "Extruder settings"
+msgstr "Ajustes del extrusor"
+
 msgid "Jump to"
 msgstr "Ir a"
 
@@ -16895,9 +16898,6 @@ msgstr "Haga clic para cambiar la boquilla."
 
 msgid "Empty slot"
 msgstr "Ranura vacía"
-
-msgid "Extruder settings"
-msgstr "Ajustes del extrusor"
 
 msgid "Sync from printer"
 msgstr "Sincronizar desde la impresora"

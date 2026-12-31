@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 21:59-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -15916,6 +15916,9 @@ msgstr "MEGSZAKÍTVA"
 msgid "Cancel upload"
 msgstr "Feltöltés megszakítása"
 
+msgid "Extruder settings"
+msgstr "Extruderbeállítások"
+
 msgid "Jump to"
 msgstr "Ugrás ide:"
 
@@ -16708,9 +16711,6 @@ msgstr "Kattints a fúvóka cseréjéhez."
 
 msgid "Empty slot"
 msgstr "Üres férőhely"
-
-msgid "Extruder settings"
-msgstr "Extruderbeállítások"
 
 msgid "Sync from printer"
 msgstr "Szinkronizálás a nyomtatóról"

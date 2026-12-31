@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 21:59-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -15908,6 +15908,9 @@ msgstr "Скасовано"
 msgid "Cancel upload"
 msgstr "Скасувати завантаження"
 
+msgid "Extruder settings"
+msgstr "Налаштування екструдера"
+
 msgid "Jump to"
 msgstr "Перейти до"
 
@@ -16693,9 +16696,6 @@ msgstr "Натисніть, щоб змінити сопло."
 
 msgid "Empty slot"
 msgstr "Порожній слот"
-
-msgid "Extruder settings"
-msgstr "Налаштування екструдера"
 
 msgid "Sync from printer"
 msgstr "Синхронізувати з принтером"

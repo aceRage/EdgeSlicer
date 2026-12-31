@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 21:59-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -15421,6 +15421,9 @@ msgstr "취소됨"
 msgid "Cancel upload"
 msgstr "업로드 취소"
 
+msgid "Extruder settings"
+msgstr "압출기 설정"
+
 msgid "Jump to"
 msgstr "다음으로 이동"
 
@@ -16194,9 +16197,6 @@ msgstr "클릭하여 노즐을 변경합니다."
 
 msgid "Empty slot"
 msgstr "빈 슬롯"
-
-msgid "Extruder settings"
-msgstr "압출기 설정"
 
 msgid "Sync from printer"
 msgstr "프린터에서 동기화"

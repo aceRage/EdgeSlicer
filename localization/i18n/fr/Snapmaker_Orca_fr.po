@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 21:59-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -16176,6 +16176,9 @@ msgstr "Annulé"
 msgid "Cancel upload"
 msgstr "Annuler le téléversement"
 
+msgid "Extruder settings"
+msgstr "Réglages de l’extrudeur"
+
 msgid "Jump to"
 msgstr "Sauter à"
 
@@ -16978,9 +16981,6 @@ msgstr "Cliquez pour changer la buse."
 
 msgid "Empty slot"
 msgstr "Emplacement vide"
-
-msgid "Extruder settings"
-msgstr "Réglages de l’extrudeur"
 
 msgid "Sync from printer"
 msgstr "Synchroniser depuis l’imprimante"
