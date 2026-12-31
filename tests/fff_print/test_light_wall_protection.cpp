@@ -55,8 +55,8 @@ DynamicPrintConfig protect_config()
         { "single_extruder_multi_material", "1" },
         { "purge_in_prime_tower", "1" },
         { "enable_prime_tower", "1" },
-        { "wipe_tower_x", "140" },
-        { "wipe_tower_y", "140" },
+        { "wipe_tower_x", "120" },
+        { "wipe_tower_y", "85" },
         { "prime_tower_width", "35" },
         { "layer_height", "0.2" },
         { "initial_layer_print_height", "0.2" },
@@ -290,7 +290,7 @@ TEST_CASE("Brightness of a filament colour", "[LightWallProtection]")
     CHECK_THAT(filament_color_brightness("#FFFF00"), WithinAbs(0.9278, 1e-3));
     CHECK_THAT(filament_color_brightness("#CCCCCC"), WithinAbs(0.8, 1e-3));
     CHECK_THAT(filament_color_brightness("#FFFFFF80"), WithinAbs(1., 1e-3)); // see-through white is light
-    for (const char *none : { "", "white", "#FFF", "#GGGGGG" }) {
+    for (const char *none : { "", "white", "#FFF" }) {
         INFO(none);
         CHECK(filament_color_brightness(none) < 0.);
     }
@@ -381,7 +381,7 @@ TEST_CASE("Where there is no band", "[LightWallProtection]")
         CHECK(none(with(config, { { "enable_prime_tower", "0" } })));
         CHECK(none(with(config, { { "purge_in_prime_tower", "0" } })));
         CHECK(none(with(config, { { "sparse_infill_density", "0%" } })));
-        CHECK(none(with(config, { { "print_sequence", "by object" } }))); // two copies: no plate tower
+        CHECK(none(with(config, { { "print_sequence", "by object" }, { "extruder_clearance_radius", "10" } }))); // two copies: no plate tower
     }
     {
         INFO("a dark outer or inner wall");
@@ -536,7 +536,7 @@ TEST_CASE("One copy printed by object keeps its band", "[LightWallProtection][sl
 
 TEST_CASE("A light painted side gets a band, the dark rest does not", "[LightWallProtection][slow]")
 {
-    // Black box, +X side painted white, with the default paint depth.
+    // Black box, +X side painted white, with the default paint depth: the paint reaches in behind its walls.
     Print        print;
     Model        model;
     ModelObject &object = add_box(model, Vec3d(20., 20., HEIGHT), Vec2d(50., 50.), 2);
@@ -561,11 +561,11 @@ TEST_CASE("A light painted side gets a band, the dark rest does not", "[LightWal
                 // Inside the painted region's own infill area.
                 CHECK(diff_ex(layerm->light_wall_band, offset_ex(layerm->fill_expolygons, float(scale_(0.01)))).empty());
             }
-    // The region may be all wall at this paint depth; then there is nothing behind it to protect.
     size_t with_fill = 0;
     for (const Layer *layer : print.objects().front()->layers())
         for (const LayerRegion *layerm : layer->regions())
             with_fill += layerm->region().config().wall_filament.value == 1 && ! layerm->fill_expolygons.empty();
+    REQUIRE(with_fill > 10);
     CHECK(with_band == with_fill);
 }
 

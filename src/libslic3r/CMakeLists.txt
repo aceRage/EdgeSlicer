@@ -740,6 +740,7 @@ set(lisbslic3r_sources
     ProjectSwapGuard.hpp
     NozzleStripModel.cpp
     NozzleStripModel.hpp
+    PrinterSectionLayout.hpp
     ToolSlots.cpp
     ToolSlots.hpp
     ConsistentLayerTime.cpp

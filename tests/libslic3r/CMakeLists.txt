@@ -4,6 +4,7 @@ add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_3mf.cpp
 	test_auto_drop.cpp
+	test_build_volume_crossing.cpp
 	test_3mf_metadata.cpp
 	test_model_rotate_center.cpp
 	test_apply_transform.cpp
@@ -217,6 +218,7 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_rack_slots.cpp
 	test_h2c_rack_group_id.cpp
 	test_nozzle_strip_model.cpp
+	test_printer_section_layout.cpp
 	test_nozzle_rack_memory.cpp
 	test_mixed_filament_color_golden.cpp
 	test_triangle_selector.cpp

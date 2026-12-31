@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 17:51-0600\n"
+"POT-Creation-Date: 2026-12-30 21:11-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -14020,6 +14020,9 @@ msgstr "Kalibruojama"
 msgid "No step selected"
 msgstr "Nepasirinktas žingsnis"
 
+msgid "The printer is printing."
+msgstr "Spausdintuvas spausdina."
+
 msgid "Auto-record Monitoring"
 msgstr "Automatinio įrašymo stebėjimas"
 
@@ -16687,12 +16690,15 @@ msgstr "Ekstruderio %d stovas: %s mm (lizdai stovo tvarka)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Purkštukų dydžiai šiame projekte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Šiam purkštuko dydžiui netinka joks procesas"
+
+msgid "Nozzles"
+msgstr "Purkštukai"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Šios plokštės gijos, spausdinamos čia: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Šiam purkštuko dydžiui netinka joks procesas"
 
 msgid "Click to change the nozzle."
 msgstr "Spustelėkite, kad pakeistumėte purkštuką."
@@ -16922,6 +16928,13 @@ msgstr ""
 "Yra keletas nežinomų gijų, priskirtų bendram išankstiniam nustatymui. "
 "Atnaujinkite EdgeSlicer arba paleiskite EdgeSlicer iš naujo, kad patikrintų, "
 "ar yra sistemos išankstinių nustatymų atnaujinimas."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Šiems lizdams nerasta jų medžiagos nustatymų. Prieš sluoksniuodami parinkite "
+"jiems tinkamą giją:"
 
 #, c-format
 msgid ""
@@ -24730,6 +24743,10 @@ msgid " and %1% more"
 msgstr " ir dar %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% kraštas sutrumpintas ties jo įrankio pasiekiamumo riba."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% kraštas sutrumpintas ties kiekvieno purkštuko pasiekiamumo riba."
 
@@ -24740,6 +24757,15 @@ msgstr "%1% kraštas sutrumpintas ties kairiojo purkštuko pasiekiamumo riba."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% kraštas sutrumpintas ties dešiniojo purkštuko pasiekiamumo riba."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Apvadas sutrumpintas ties srities, kurią režimai „Kopijuoti“ ir „Atspindys“ "
+"palieka laisvą, riba."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Apvadas sutrumpintas ties jo įrankio pasiekiamumo riba."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Apvadas sutrumpintas ties kiekvieno purkštuko pasiekiamumo riba."
@@ -24853,13 +24879,11 @@ msgstr "purkštukas %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Gija %1% priskirta %2% purkštukui, bet dalis to, kas spausdinama (%3%), yra "
-"už šio purkštuko pasiekiamos srities (%4%): iki %5$.1f mm, ties X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f."
+"Gijos %1% įrankis pasiekia tik %2%, bet dalis spaudinio (%3%) yra už šios "
+"srities: iki %4$.1f mm, ties X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24867,6 +24891,26 @@ msgid ""
 msgstr ""
 "Perkelkite objektus arčiau plokštės vidurio, nustatykite apvado tipą "
 "„Objektui“ arba išjunkite apvadą."
+
+msgid "Move the object into that area."
+msgstr "Perkelkite objektą į tą sritį."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Perkelkite objektą į tą sritį arba spausdinkite jį gija, kurios įrankis jį "
+"pasiekia."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Gija %1% priskirta %2% purkštukui, bet dalis to, kas spausdinama (%3%), yra "
+"už šio purkštuko pasiekiamos srities (%4%): iki %5$.1f mm, ties X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25086,6 +25130,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Valymo bokštas yra už srities, kurią pasiekia gijos %1% įrankis (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Patraukite valymo bokštą arčiau plokštės vidurio."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25162,6 +25215,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "viskas, ką ji spausdina, arba valymo bokštas"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% yra už srities, kurią pasiekia gijos %2% įrankis (%3%)."
 
 #, boost-format
 msgid ""
@@ -48841,6 +48898,24 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Temperatūra neturi viršyti gijos šiluminio deformavimo temperatūros"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Lizde %1% yra %2%, kurią galima kaitinti ne daugiau kaip iki %3%. "
+"Sumažinkite temperatūrą arba pirmiausia išimkite ją iš AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Lizde %1% esančios gijos (%2%) džiovinimo temperatūra nežinoma, todėl "
+"taikoma PLA riba: %3%. Nustatykite lizdo giją arba pirmiausia išimkite ją iš "
+"AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Mažiausia laiko reikšmė negali būti mažesnė nei 1."
 
@@ -55272,9 +55347,6 @@ msgstr "Šio failo dabar iš čia paleisti negalima."
 msgid "The printer has a paused print."
 msgstr "Spausdintuve yra pristabdytas spaudinys."
 
-msgid "The printer is printing."
-msgstr "Spausdintuvas spausdina."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Prieš pradėdami kitą užduotį, užbaikite arba atšaukite šią."
 
@@ -60187,9 +60259,6 @@ msgstr "Asmeninė medžiagų statistika"
 
 msgid "IP-Address"
 msgstr "IP adresas"
-
-msgid "Nozzles"
-msgstr "Purkštukai"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

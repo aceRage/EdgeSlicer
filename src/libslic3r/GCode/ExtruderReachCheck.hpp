@@ -1,7 +1,7 @@
 #ifndef slic3r_GCode_ExtruderReachCheck_hpp_
 #define slic3r_GCode_ExtruderReachCheck_hpp_
 
-// After export: the finished G-code against what each nozzle of a dual-nozzle printer reaches (ExtruderAreas).
+// After export: the finished G-code against what each nozzle of a printer with several nozzles reaches (ExtruderAreas).
 //
 // The checks before slicing (Print::validate) and the filament grouping look at the objects only. Support, brim and
 // skirt are laid later and can end up in a strip their nozzle does not reach. Idea and rules after Bambu Studio's
@@ -52,7 +52,9 @@ constexpr double REACH_TOLERANCE_Z  = 0.01;
 ReachCheckResult find_reach_misses(const std::vector<GCodeProcessorResult::MoveVertex> &moves, const ExtruderAreas &areas,
                                    const Vec2d &plate_origin, const std::function<int(int, int)> &extruder_of);
 
-// Whether the check runs for this print: Bambu's grouping printers with a strip or a height only one nozzle reaches.
+// Whether the check runs for this print: Bambu's grouping printers with a strip or a height only one nozzle reaches, and
+// printers whose filaments keep their own tool (Sovol M1D) when the tools reach different parts of the bed, or when Copy or
+// Mirror keeps a part of it free (Print::fixed_tool_areas()).
 bool extruder_reach_check_applies(const Print &print);
 
 // Throws SlicingError naming the part, its object and the nozzle when the G-code extrudes where the nozzle cannot reach.

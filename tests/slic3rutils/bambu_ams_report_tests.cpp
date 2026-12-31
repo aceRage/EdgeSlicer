@@ -939,3 +939,41 @@ TEST_CASE("An axis is at home when the printer says so or says nothing", "[Bambu
     for (const std::string& axis : axes)
         CHECK(obj.is_axis_at_home(axis));
 }
+
+// What the drying window and the start command take as loaded, read from a report: every spool in the unit, each with
+// the filament it was given.
+TEST_CASE("The drying check sees every spool a report puts in the unit", "[BambuAmsReport][AmsDrying]")
+{
+    MachineObject obj { nullptr, "fake-h2d", "FAKEH2D00000001", "127.0.0.1" };
+    json petg = tray(1, true);
+    petg["tray_type"]     = "PETG";
+    petg["tray_info_idx"] = "GFG99";
+    json unnamed = tray(3, true);
+    unnamed["tray_type"]     = "";
+    unnamed["tray_info_idx"] = "";
+    json pro = unit("0", "3", 4, 0), ht = unit("128", "4", 1, 1); // AMS 2 Pro, AMS HT
+    pro["tray"] = json::array({ tray(0, false), petg, tray(2, true), unnamed });
+    json print;
+    print["ams"]["ams"]             = json::array({ pro, ht });
+    print["ams"]["ams_exist_bits"]  = "11";
+    print["ams"]["tray_exist_bits"] = "1000e"; // A2, A3, A4 and the AMS HT's slot
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+
+    const std::vector<AmsDrying::LoadedSlot> loaded = obj.ams_loaded_slots("0");
+    REQUIRE(loaded.size() == 3);
+    CHECK(loaded[0].slot == "A2");
+    CHECK(loaded[0].type == "PETG");
+    CHECK(loaded[1].slot == "A3");
+    CHECK(loaded[1].type == "PLA");
+    CHECK(loaded[2].slot == "A4");
+    CHECK(loaded[2].type.empty());
+    const std::vector<AmsDrying::LoadedSlot> in_ht = obj.ams_loaded_slots("128");
+    REQUIRE(in_ht.size() == 1);
+    CHECK(in_ht[0].type == "PLA");
+    CHECK(obj.ams_loaded_slots("7").empty());
+
+    // Refused before anything is sent, whatever the caller asks for.
+    CHECK(obj.command_ams_filament_drying_start(128, "PA-CF", 85, 12, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(0, "PETG", 65, 12, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(7, "PLA", 45, 12, false) == -1);
+}

@@ -63,6 +63,8 @@ class SlicingStatusEvent;
 enum SLAPrintObjectStep : unsigned int;
 enum class ConversionType : int;
 class Ams;
+struct NozzleStripInput;
+struct NozzleStripTile;
 
 using ModelInstancePtrs = std::vector<ModelInstance*>;
 
@@ -225,6 +227,20 @@ public:
     void show_extruder_settings_dialog();
     void sync_nozzles_from_strip();
     void relayout_printer_section();
+    // The Printer section and the nozzle section inside it are folded or open as the settings say (AppConfig
+    // "printer_section_collapsed", "nozzle_section_collapsed": the same in every project tab and after a restart).
+    void apply_printer_section_folds();
+    void set_printer_section_collapsed(bool collapsed);
+    void set_nozzle_section_collapsed(bool collapsed);
+    // The Printer title bar: the word "Printer", or while folded the printer's picture and name, with the plate and the nozzles in
+    // the tooltip.
+    void update_printer_title();
+    // The folded nozzle section's line ("L 0.4 - R 6 x 0.4") and its tooltip.
+    void update_nozzle_summary(const NozzleStripInput &in, const std::vector<NozzleStripTile> &tiles);
+    // The section's sizes for the current DPI.
+    void apply_printer_section_sizes();
+    // The single nozzle's (or the notebook's) Diameter / Flow page: the section is as tall as its tallest page.
+    void size_nozzle_notebook();
     // The Process section (ParamsPanel) and the scrolled sidebar after a part of the Process tab's header was shown, hidden or
     // changed height (the per-nozzle process chips), so the preset combo and page tabs move at once.
     void relayout_params_section();
