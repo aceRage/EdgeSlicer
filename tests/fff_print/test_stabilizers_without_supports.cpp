@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
@@ -149,7 +150,172 @@ size_t role_lines(const std::map<std::string, size_t> &roles, const std::string 
     return it == roles.end() ? 0 : it->second;
 }
 
+// A 10 x 10 mm post with a 40 x 10 mm bar across its top: something to support as well.
+TriangleMesh tee_mesh()
+{
+    TriangleMesh post(its_make_cube(10., 10., 32.));
+    TriangleMesh bar(its_make_cube(40., 10., 4.));
+    bar.translate(-15.f, 0.f, 30.f);
+    post.merge(bar);
+    return post;
+}
+
+void slice_objects(Sliced &s, const DynamicPrintConfig &config, const std::vector<TriangleMesh> &meshes)
+{
+    for (size_t i = 0; i < meshes.size(); ++i) {
+        ModelObject *object = s.model.add_object();
+        object->name = "part" + std::to_string(i);
+        object->add_volume(meshes[i]);
+        object->add_instance();
+        object->center_around_origin();
+        object->instances.front()->set_offset(Vec3d(60. + 80. * i, 100., 0.));
+        object->ensure_on_bed();
+        s.print.auto_assign_extruders(object);
+    }
+    s.print.apply(s.model, config);
+    s.print.set_status_silent();
+    s.print.process();
+}
+
+// Support lines at the object's first layer, and at every raft layer, with nothing right below them, mm. `close`
+// bridges the open spaces of a sparse raft layer.
+struct InAir
+{
+    double foot_length = 0.;
+    double foot        = 0.;
+    double raft        = 0.;
+};
+
+InAir support_in_air(const PrintObject &po)
+{
+    auto length = [](const Polylines &lines) {
+        double sum = 0.;
+        for (const Polyline &pl : lines)
+            sum += unscaled(pl.length());
+        return sum;
+    };
+    const double foot_z   = po.layers().front()->print_z;
+    const double raft_top = po.slicing_parameters().raft_contact_top_z;
+    InAir        out;
+    Polygons     top;    // what prints between the raft's top layer and the object's first layer
+    Polygons     below;  // the raft layer before
+    for (const SupportLayer *sl : po.support_layers()) {
+        if (sl->print_z > foot_z + EPSILON)
+            break;
+        const Polylines lines = sl->support_fills.as_polylines();
+        if (sl->print_z > foot_z - EPSILON) {
+            out.foot_length += length(lines);
+            // Closed over the open pattern of a support column beside the raft; 0.3 mm past an edge is not in the air.
+            out.foot        += length(diff_pl(lines, offset(offset(union_(top), scaled<float>(1.5)), - scaled<float>(1.2))));
+            continue;
+        }
+        const Polygons covered = union_(sl->support_fills.polygons_covered_by_width());
+        if (! below.empty())
+            out.raft += length(diff_pl(lines, below));
+        // Closed over the raft base's open pattern (2.5 mm apart).
+        below = offset(offset(covered, scaled<float>(2.)), - scaled<float>(1.7));
+        if (sl->print_z > raft_top - EPSILON)
+            append(top, covered);
+    }
+    return out;
+}
+
 } // namespace
+
+// Rust port finding A60: the struts' pillars stand beside the part, and the raft ended before them.
+TEST_CASE("Side stabilizers on a raft stand on the raft", "[StabilizersNoSupport][Raft]")
+{
+    for (int raft_layers : { 1, 2, 3 })
+        for (const char *expansion : { "0", "2" }) {
+            DYNAMIC_SECTION("raft layers " << raft_layers << ", expansion " << expansion)
+            {
+                DynamicPrintConfig config = pin_config(false, true);
+                config.set_deserialize_strict({ { "raft_layers", raft_layers }, { "raft_first_layer_expansion", expansion } });
+                Sliced s;
+                slice_objects(s, config, { pin_mesh() });
+                const PrintObject &po = s.object();
+                REQUIRE(po.has_raft());
+                const InAir air = support_in_air(po);
+                CHECK(air.foot_length > 5.);
+                CHECK(air.foot < 0.1);
+                CHECK(air.raft < 0.1);
+
+                // The first layer of the pillars reaches down to the raft over the raft contact distance.
+                const Layer &first = *po.layers().front();
+                const double gap   = first.bottom_z() - po.slicing_parameters().raft_contact_top_z;
+                CHECK(gap > 0.05);
+                size_t paths = 0;
+                for (const SupportLayer *sl : po.support_layers())
+                    if (const ExtrusionEntityCollection flat = sl->support_fills.flatten(); std::abs(sl->print_z - first.print_z) < EPSILON)
+                        for (const ExtrusionEntity *ee : flat.entities)
+                            if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(ee))
+                                for (const ExtrusionPath &path : loop->paths) {
+                                    ++paths;
+                                    CHECK_THAT(path.height, WithinAbs(std::min(first.height + gap, 0.4), 1e-4));
+                                }
+                CHECK(paths > 0);
+            }
+        }
+}
+
+TEST_CASE("Side stabilizers stand on the raft beside every kind of support", "[StabilizersNoSupport][Raft]")
+{
+    const std::vector<std::pair<std::string, std::string>> supports = {
+        { "normal(auto)", "default" }, { "tree(auto)", "organic" }, { "tree(auto)", "tree_slim" }, { "tree(auto)", "tree_hybrid" } };
+    for (const auto &[type, style] : supports)
+        for (int raft_layers : { 1, 3 }) {
+            DYNAMIC_SECTION(type << " " << style << ", raft layers " << raft_layers)
+            {
+                DynamicPrintConfig config = pin_config(true, true);
+                config.set_deserialize_strict({ { "support_type", type }, { "support_style", style }, { "raft_layers", raft_layers },
+                                                { "raft_first_layer_expansion", "0" }, { "support_on_build_plate_only", "0" } });
+                // By object, two parts: each raft grows under its own struts.
+                config.set_deserialize_strict({ { "print_sequence", "by object" } });
+                Sliced s;
+                slice_objects(s, config, { tee_mesh(), pin_mesh() });
+                // The support columns and branches leave some ends of their own past the lines below them.
+                config.set_deserialize_strict({ { "stabilizer_supports", "off" } });
+                Sliced alone;
+                slice_objects(alone, config, { tee_mesh(), pin_mesh() });
+                REQUIRE(s.print.objects().size() == 2);
+                REQUIRE(alone.print.objects().size() == 2);
+                for (size_t i = 0; i < 2; ++i) {
+                    INFO("part" << i);
+                    const InAir air      = support_in_air(*s.print.objects()[i]);
+                    const InAir supports = support_in_air(*alone.print.objects()[i]);
+                    CHECK(air.foot_length > supports.foot_length + 5.);
+                    // The raft's top layer is an open pattern, 0.5 mm between its lines: at its rim a foot's line can
+                    // cross a part of one such space. A foot beside the raft has several mm in the air.
+                    CHECK(air.foot < supports.foot + 1.);
+                }
+            }
+        }
+}
+
+TEST_CASE("The raft is as it was without stabilizers, and no stabilizer needs a raft", "[StabilizersNoSupport][Raft]")
+{
+    DynamicPrintConfig config = pin_config(false, false);
+    config.set_deserialize_strict({ { "raft_layers", "2" } });
+    Sliced without, with;
+    slice_objects(without, config, { pin_mesh() });
+    config.set_deserialize_strict({ { "stabilizer_supports", "auto" } });
+    slice_objects(with, config, { pin_mesh() });
+    auto area_at = [](const PrintObject &po, size_t i) { return area(union_(po.support_layers()[i]->support_fills.polygons_covered_by_width())); };
+    REQUIRE(without.object().support_layers().size() >= 2);
+    REQUIRE(with.object().support_layers().size() > without.object().support_layers().size());
+    // Only the feet are added: the raft grows, by less than the struts' own square around the part.
+    for (size_t i = 0; i < 2; ++i) {
+        CAPTURE(i);
+        CHECK(area_at(with.object(), i) > area_at(without.object(), i));
+        CHECK(area_at(with.object(), i) < 6. * area_at(without.object(), i));
+    }
+
+    Sliced bed;
+    slice_objects(bed, pin_config(false, true), { pin_mesh() });
+    CHECK(stabilizer_raft_feet(bed.object()).empty());
+    CHECK(stabilizer_raft_feet(without.object()).empty());
+    CHECK_FALSE(stabilizer_raft_feet(with.object()).empty());
+}
 
 TEST_CASE("Side stabilizers generate with Enable supports off", "[StabilizersNoSupport]")
 {

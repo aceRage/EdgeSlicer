@@ -7,6 +7,7 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpCustomView.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
@@ -250,6 +251,44 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK_FALSE(check("view_set", R"({"view_type": "summary"})").empty());
     CHECK(check("view_set", R"({"user_mode": "develop"})").empty());
     CHECK_FALSE(check("view_set", R"({"user_mode": "expert"})").empty());
+    CHECK(check("view_set", R"({"settings_view": "custom"})").empty());
+    CHECK_FALSE(check("view_set", R"({"settings_view": "simple"})").empty());
+    CHECK(check("view_set", R"({"custom_view": {"base": "bambu", "reset": true, "hide": [{"page": "Others"}], "show": [{"type": "printer", "setting": "nozzle_type"}]}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"base": "custom"}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"hide": ["Others"]}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"order": []}})").empty());
+}
+
+TEST_CASE("view_set edits the Custom settings view by name", "[Mcp][McpReach][CustomView]")
+{
+    using namespace Slic3r;
+    CustomViewCatalogue catalogue;
+    catalogue.process = {{"Quality", {{"Layer height", {{{"layer_height"}, comSimple}}}, {"#1", {{{"seam_gap", "seam_position"}, comAdvanced}}}}},
+                         {"Others", {{"Notes", {{{"notes"}, comAdvanced}}}}}};
+    catalogue.printer = {{"extruder", {{"Retraction", {{{"retraction_length#0"}, comSimple}}}}}, {"Motion ability", {{"Speed", {{{"machine_max_speed_x"}, comSimple}}}}}};
+    CustomViewEditor editor(catalogue, {}, false, false);
+    const auto       edit = [&editor](const char* text) { return edit_custom_view(editor, json::parse(text)).code; };
+
+    CHECK(edit(R"({"base": "basic", "hide": [{"page": "others"}, {"page": "quality", "section": "#1"}, {"type": "printer", "setting": "retraction_length"}]})").empty());
+    CHECK(editor.layout().base == ViewChoice::Basic);
+    CHECK(editor.layout().process.page_hidden("Others"));
+    CHECK(editor.layout().process.section_hidden("Quality", "#1"));
+    CHECK(editor.layout().printer.hidden_keys == std::set<std::string>{"retraction_length"});
+    // The last page can go when another one comes in the same call.
+    CHECK(edit(R"({"hide": [{"page": "Quality"}]})") == "last_page");
+    CHECK(edit(R"({"hide": [{"page": "Quality"}], "show": [{"page": "Others"}]})").empty());
+    // A row by its second setting: the row goes, under the name of its first.
+    CHECK(edit(R"({"reset": true, "base": "advanced", "hide": [{"setting": "seam_position"}]})").empty());
+    CHECK(editor.layout().process.hidden_keys == std::set<std::string>{"seam_gap"});
+    CHECK(editor.layout().printer.empty());
+
+    CHECK(edit(R"({"hide": [{"page": "Speed"}]})") == "no_such_page");
+    CHECK(edit(R"({"hide": [{"page": "Quality", "section": "Ironing"}]})") == "no_such_section");
+    CHECK(edit(R"({"hide": [{"setting": "wall_loops"}]})") == "no_such_setting");
+    CHECK(edit(R"({"hide": [{}]})") == "invalid_argument");
+    CHECK(edit(R"({"hide": [{"page": "Quality", "setting": "layer_height"}]})") == "invalid_argument");
+    CHECK(edit(R"({"base": "custom"})") == "invalid_argument");
+    CHECK(edit("{}") == "invalid_argument");
 }
 
 TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")

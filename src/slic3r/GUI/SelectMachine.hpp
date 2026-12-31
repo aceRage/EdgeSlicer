@@ -240,6 +240,8 @@ private:
     std::vector<MachineObject*>         m_list;
     std::vector<FilamentInfo>           m_filaments;
     std::vector<FilamentInfo>           m_ams_mapping_result;
+    bool                                m_maps_spool_holders{ false }; // m_ams_mapping_result names spool holders: the job goes
+                                                                       // without the AMS, on a printer that still needs a mapping
     std::shared_ptr<BBLStatusBarSend>   m_status_bar;
     std::unique_ptr<Worker>             m_worker;
 
@@ -257,6 +259,7 @@ protected:
     MaterialHash                        m_materialList;
     Plater *                            m_plater{nullptr};
     wxBoxSizer*                         m_sizer_options{ nullptr };
+    wxBoxSizer*                         m_sizer_options_nozzles{ nullptr }; // the option of two-nozzle printers
     wxBoxSizer*                         m_sizer_thumbnail{ nullptr };
     
     wxBoxSizer*                         m_sizer_main{ nullptr };
@@ -362,6 +365,8 @@ public:
     void update_user_printer();
     void reset_ams_material();
     void update_show_status();
+    // Keeps m_maps_spool_holders, and the mapping onto the spool holders it stands for, up to date.
+    void update_spool_holder_mapping(MachineObject* obj_, bool without_ams);
     void update_ams_check(MachineObject* obj);
     void on_rename_click(wxMouseEvent& event);
     void on_rename_enter();
@@ -407,9 +412,6 @@ public:
     void update_timelapse_enable_status();
     bool is_same_printer_model();
     bool is_blocking_printing(MachineObject* obj_);
-    // tag_nozzle_diameter / printer_nozzle_diameter: the preset's and the printer's diameter of the
-    // first used extruder that differs. A diameter the printer has not reported counts as a match.
-    bool is_same_nozzle_diameters(float& tag_nozzle_diameter, float& printer_nozzle_diameter) const;
     bool is_same_nozzle_type(const Extder& extruder, std::string& filament_type) const;
     bool has_tips(MachineObject* obj);
     bool is_timeout();

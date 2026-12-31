@@ -164,6 +164,7 @@ class ParamsPanel : public wxPanel
 
         void rebuild_panels();
         void create_layout();
+        void size_title_bar();
         //clear the right page
         void clear_page();
         void OnActivate();

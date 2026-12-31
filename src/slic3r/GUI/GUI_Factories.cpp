@@ -2810,12 +2810,13 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
         PresetBundle *bundle   = wxGetApp().preset_bundle;
         const int     filament = active_filament_menu_id;
         if (filament >= 0 && size_t(filament) < bundle->filament_presets.size()) {
-            const DynamicPrintConfig  full    = bundle->full_config();
+            // The side the filament is set to, not the last sliced map's.
+            const DynamicPrintConfig  full    = bundle->full_config_for_hand_set_sides(Sidebar::current_plate_manual_map());
             const std::vector<double> choices = filament_rack_pin_choices(full, unsigned(filament + 1));
             if (!choices.empty()) {
                 wxMenu *rack_menu = new wxMenu();
                 auto    pinned    = [filament]() {
-                    return filament_rack_pin(wxGetApp().preset_bundle->project_config, unsigned(filament + 1));
+                    return wxGetApp().preset_bundle->filament_rack_size_choice(size_t(filament));
                 };
                 append_menu_check_item(rack_menu, wxID_ANY, _L("The extruder's nozzle size"), "",
                     [filament](wxCommandEvent &) { plater()->sidebar().set_filament_rack_pin(size_t(filament), 0.); }, rack_menu,
@@ -2861,7 +2862,7 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
         PresetBundle *bundle   = wxGetApp().preset_bundle;
         const int     filament = active_filament_menu_id;
         if (filament >= 0 && size_t(filament) < bundle->filament_presets.size()) {
-            const DynamicPrintConfig full     = bundle->full_config();
+            const DynamicPrintConfig full     = bundle->full_config_for_hand_set_sides(Sidebar::current_plate_manual_map());
             const size_t             extruder = nozzle_for_filament(full, unsigned(filament + 1));
             const size_t             slots    = rack_slot_count(full, extruder);
             if (slots > 0) {

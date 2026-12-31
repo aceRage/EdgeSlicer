@@ -111,14 +111,17 @@ PrintObject::PrintObject(Print* print, ModelObject* model_object, const Transfor
     // requiring less bits to represent Clipper coordinates.
 
 	// Snug bounding box of a rotated and scaled object by the 1st instantion, without the instance translation applied.
-	// All the instances share the transformation matrix with the exception of translation in XY and rotation by Z,
+	// The instances usually share the transformation matrix with the exception of translation in XY and rotation by Z,
 	// therefore a bounding box from 1st instance of a ModelObject is good enough for calculating the object center,
 	// snug height and an approximate bounding box in XY.
-    BoundingBoxf3  bbox        = model_object->raw_bounding_box();
+    // Edge: a copy of another size or tilt is measured by itself.
+    const ModelInstance &own_instance = *instances.front().model_instance;
+    const bool     own_shape   = !Geometry::same_shape_up_to_z_rotation(model_object->instances.front()->get_matrix(), own_instance.get_matrix());
+    BoundingBoxf3  bbox        = own_shape ? model_object->instance_bounding_box(own_instance, true) : model_object->raw_bounding_box();
     Vec3d 		   bbox_center = bbox.center();
     
 	// We may need to rotate the bbox / bbox_center from the original instance to the current instance.
-	double z_diff = Geometry::rotation_diff_z(model_object->instances.front()->get_rotation(), instances.front().model_instance->get_rotation());
+	double z_diff = own_shape ? 0. : Geometry::rotation_diff_z(model_object->instances.front()->get_rotation(), own_instance.get_rotation());
 	if (std::abs(z_diff) > EPSILON) {
 		auto z_rot  = Eigen::AngleAxisd(z_diff, Vec3d::UnitZ());
 		bbox 		= bbox.transformed(Transform3d(z_rot));
@@ -129,7 +132,7 @@ PrintObject::PrintObject(Print* print, ModelObject* model_object, const Transfor
     m_center_offset = Point::new_scale(bbox_center.x(), bbox_center.y());
     // Size of the transformed mesh. This bounding may not be snug in XY plane, but it is snug in Z.
     m_size = (bbox.size() * (1. / SCALING_FACTOR)).cast<coord_t>();
-    m_max_z = scaled(model_object->instance_bounding_box(0).max(2));
+    m_max_z = scaled((own_shape ? model_object->instance_bounding_box(own_instance) : model_object->instance_bounding_box(0)).max(2));
 
     this->set_instances(std::move(instances));
 }
@@ -900,7 +903,7 @@ std::optional<double> PrintObject::floating_gap() const
     if (m_layers.empty() || m_model_object == nullptr || m_model_object->instances.empty() || !m_layers.front()->lslices.empty())
         return std::nullopt;
     // A sliver of an object resting on the bed can leave the first layer empty too; that is not floating.
-    if (m_model_object->min_z() < AUTO_DROP_FLOATING_Z)
+    if (this->model_min_max_z().first < AUTO_DROP_FLOATING_Z)
         return std::nullopt;
     for (const Layer *layer : m_layers)
         if (!layer->lslices.empty())
@@ -1085,7 +1088,7 @@ void PrintObject::contour_z()
     Point                    center_offset = this->center_offset();
     Geometry::Transformation trans         = inst->get_transformation();
 
-    double z = this->m_model_object->min_z();
+    double z = this->model_min_max_z().first;
     trans.set_offset(Vec3d(-unscale<double>(center_offset.x()), -unscale<double>(center_offset.y()), 0));
     mesh.transform(trans.get_matrix());
 
@@ -6265,11 +6268,25 @@ double PrintObject::print_z_max() const
     return scale_(m_slicing_params.object_print_z_max);
 }
 
+std::pair<double, double> PrintObject::model_min_max_z() const
+{
+    const ModelObject   &object = *this->model_object();
+    const ModelInstance *own    = m_instances.empty() ? nullptr : m_instances.front().model_instance;
+    // The object's cached value is the first instance's, or all of them together (ModelObject::bounding_box_exact()).
+    if (own != nullptr && object.instances.size() > 1) {
+        const Eigen::RowVector4d row = own->get_transformation().get_matrix().matrix().row(2);
+        for (const ModelInstance *other : object.instances)
+            if ((other->get_transformation().get_matrix().matrix().row(2) - row).cwiseAbs().maxCoeff() > 1e-5)
+                return object.instance_min_max_z(*own);
+    }
+    return { object.min_z(), object.max_z() };
+}
+
 void PrintObject::update_slicing_parameters()
 {
     // Orca: updated function call for XYZ shrinkage compensation
     if (!m_slicing_params.valid) {
-          m_slicing_params = SlicingParameters::create_from_config(this->print()->config(), m_config, this->model_object()->max_z(),
+          m_slicing_params = SlicingParameters::create_from_config(this->print()->config(), m_config, this->model_min_max_z().second,
                                                                    this->object_extruders(), this->print()->shrinkage_compensation());
       }
 }

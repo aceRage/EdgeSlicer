@@ -703,6 +703,10 @@ set(lisbslic3r_sources
     StartupProfile.hpp
     Preset.cpp
     Preset.hpp
+    CustomView.cpp
+    CustomView.hpp
+    CustomViewEdit.cpp
+    CustomViewEdit.hpp
     SettingsView.cpp
     SettingsView.hpp
     PresetFlowVariant.cpp
@@ -741,6 +745,7 @@ set(lisbslic3r_sources
     NozzleStripModel.cpp
     NozzleStripModel.hpp
     PrinterSectionLayout.hpp
+    SidebarLayout.hpp
     ToolSlots.cpp
     ToolSlots.hpp
     ConsistentLayerTime.cpp

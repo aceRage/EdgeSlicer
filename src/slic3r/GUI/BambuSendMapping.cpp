@@ -1,5 +1,6 @@
 #include "BambuSendMapping.hpp"
 
+#include "AmsTypes.hpp"
 #include "DeviceManager.hpp"
 #include "SelectMachine.hpp" // CloudTaskNozzleId, FilamentMapNozzleId, get_nozzle_volume_type_cloud_string
 #include "libslic3r/BambuExtruderMap.hpp"
@@ -72,6 +73,114 @@ int auto_map(MachineObject* obj,const std::vector<FilamentInfo>& filaments, cons
     std::sort(result.begin(), result.end(), [](const FilamentInfo& a, const FilamentInfo& b) { return a.id < b.id; });
     obj->strip_blocked_mapping(result); // never a rack AMS slot (H3C AMS 3H) yet
     return rc;
+}
+
+// The logical extruder (0 = left, 1 = right) a filament was sliced for, -1 when the job does not say.
+static int logical_extruder(const FilamentInfo& f, const std::vector<int>& filament_map)
+{
+    const int logical = (f.id >= 0 && f.id < (int) filament_map.size()) ? filament_map[f.id] - 1 : -1;
+    return logical == 0 || logical == 1 ? logical : -1;
+}
+
+bool spool_holders_feed_nozzles(const MachineObject* obj, const std::vector<FilamentInfo>& filaments, const std::vector<int>& filament_map)
+{
+    if (!obj || filaments.empty())
+        return false;
+    if (obj->is_multi_extruders())
+        return std::all_of(filaments.begin(), filaments.end(),
+                           [&filament_map](const FilamentInfo& f) { return logical_extruder(f, filament_map) >= 0; });
+    return obj->is_rack_printer() && filament_map.empty();
+}
+
+void map_to_spool_holders(MachineObject* obj, const std::vector<FilamentInfo>& filaments, const std::vector<int>& filament_map,
+                          const std::vector<int>& physical_extruder_map, std::vector<FilamentInfo>& result)
+{
+    result.clear();
+    if (!spool_holders_feed_nozzles(obj, filaments, filament_map))
+        return;
+    if (!obj->is_multi_extruders()) {
+        // A nozzle rack: the usual matching with every AMS left out, by asking for the units of an
+        // extruder that does not exist. The holders a rack nozzle is fed from stay candidates.
+        const int no_ams = 0xFF;
+        obj->ams_filament_mapping(filaments, result, std::vector<int>(), no_ams);
+        obj->strip_blocked_mapping(result);
+        return;
+    }
+    for (const FilamentInfo& f : filaments) {
+        const int    physical = BambuExtruderMap::logical_to_physical(physical_extruder_map, logical_extruder(f, filament_map));
+        const int    holder   = BambuExtruderMap::external_spool_ams_id(physical);
+        FilamentInfo r;
+        if (!obj->external_spool_mapping_info(holder, r)) {
+            // No identified spool on the holder ("?" on the Device page): what the job was sliced with.
+            r         = f;
+            r.tray_id = holder;
+            r.ams_id  = std::to_string(holder);
+            r.slot_id = "0";
+            if (!r.color.empty() && r.color.front() == '#')
+                r.color.erase(0, 1); // a spool's colour is "RRGGBBAA", a sliced filament's "#RRGGBBAA"
+        }
+        r.id       = f.id;
+        r.distance = 0.f;
+        result.push_back(r);
+    }
+}
+
+bool spool_holders_use_ams(bool has_ams, const std::vector<FilamentInfo>& result)
+{
+    return has_ams && std::any_of(result.begin(), result.end(),
+                                  [](const FilamentInfo& f) { return f.tray_id >= 0 && !f.ams_id.empty() && !is_external_spool(f); });
+}
+
+std::map<int, std::string> spool_holder_types(const MachineObject* obj)
+{
+    std::map<int, std::string> out;
+    if (!obj)
+        return out;
+    for (AmsTray t : obj->is_rack_printer() ? obj->vir_slots : obj->external_spools())
+        if (t.is_tray_info_ready())
+            out[std::atoi(t.id.c_str())] = t.get_filament_type();
+    return out;
+}
+
+std::vector<HolderNotice> holder_notices(const std::vector<FilamentInfo>& result, const std::vector<FilamentInfo>& filaments,
+                                         const std::map<int, std::string>& holder_types)
+{
+    std::map<int, std::vector<const FilamentInfo*>> by_holder; // holder -> the job's filaments on it
+    for (const FilamentInfo& r : result) {
+        if (r.tray_id < 0 || r.ams_id != std::to_string(r.tray_id) || !AmsTypes::is_rack_virtual_slot(r.tray_id))
+            continue; // not a spool holder (their ids are 247..255, 254 / 255 included)
+        for (const FilamentInfo& f : filaments)
+            if (f.id == r.id)
+                by_holder[r.tray_id].push_back(&f);
+    }
+    std::vector<HolderNotice> out;
+    for (const auto& [holder, on_it] : by_holder) {
+        HolderNotice shared;
+        shared.holder = holder;
+        bool differ   = false;
+        for (const FilamentInfo* f : on_it) {
+            shared.filaments.push_back(f->id);
+            differ = differ || f->type != on_it.front()->type || f->color != on_it.front()->color;
+        }
+        if (differ)
+            out.push_back(shared);
+
+        const auto held = holder_types.find(holder);
+        if (held == holder_types.end() || held->second.empty())
+            continue;
+        for (const FilamentInfo* f : on_it) {
+            if (f->type == held->second)
+                continue;
+            HolderNotice n;
+            n.kind        = HolderNotice::OtherMaterial;
+            n.holder      = holder;
+            n.filaments   = { f->id };
+            n.held_type   = held->second;
+            n.sliced_type = f->type;
+            out.push_back(n);
+        }
+    }
+    return out;
 }
 
 std::vector<int> wrong_extruder(MachineObject* obj, const std::vector<FilamentInfo>& result, const std::vector<int>& filament_map,

@@ -64,6 +64,9 @@ void check_test(const Setup &setup, double layer_height, bool high_flow)
     config.apply(filament, true);
     config.option<ConfigOptionInts>("filament_flow_step_size", true)->values      = { 2 };
     config.option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values = { int(type) };
+    // The filament's type is that of the nozzle it prints on; an H3C slices the type of its nozzle.
+    for (int &nozzle : config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values)
+        nozzle = int(type);
     config.set_deserialize_strict({ { "machine_start_gcode", "" }, { "enable_prime_tower", "0" }, { "enable_arc_fitting", "0" } });
 
     Print        print;

@@ -188,6 +188,7 @@
 #include "BitmapCache.hpp"
 #include "Notebook.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 #include "Widgets/SideButton.hpp"
 #include "Widgets/ProgressDialog.hpp"
 
@@ -974,9 +975,10 @@ private:
             version  = std::string("V") + EDGESLICER_FULL_VERSION;
             betaText = wxEmptyString; // the title already says EdgeSlicer; a second line saying so again was redundant (2026-09-05)
 
-            titleFont   = Label::sysFont(22, true); // bold, like the wordmark
-            versionFont = Label::Body_13;
-            loadingFont = Label::Body_11;
+            // Drawn into the splash picture, which keeps its size.
+            titleFont   = Label::fixedFont(22, true); // bold, like the wordmark
+            versionFont = Label::fixedFont(13);
+            loadingFont = Label::fixedFont(11);
         }
     }
     m_constant_text;
@@ -1497,6 +1499,13 @@ void GUI_App::run_test_crash_if_asked()
     }).detach();
 }
 
+static void warn_custom_view(const wxString& text)
+{
+    if (Plater* plater = wxGetApp().plater(); plater != nullptr && plater->get_notification_manager() != nullptr)
+        plater->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                              NotificationManager::NotificationLevel::WarningNotificationLevel, into_u8(text));
+}
+
 void GUI_App::post_init()
 {
     assert(initialized());
@@ -1510,6 +1519,9 @@ void GUI_App::post_init()
     // ZIP work-folder clean-up (on by default, 30 days): a low-priority background pass once the
     // event loop runs, so it never delays the window.
     CallAfter([]() { ZipCleanup::start(ZipCleanup::Mode::Auto); });
+    if (get_view_choice() == ViewChoice::Custom)
+        if (const auto state = custom_view().state(); state == CustomViewStore::State::Damaged || state == CustomViewStore::State::Unreadable)
+            CallAfter([]() { warn_custom_view(_L("The layout file of the Custom settings view cannot be read, so no settings are hidden.")); });
 #ifdef EDGE_PYTHON_PLUGINS
     // Plugin imports (PR 3): the same kind of pass for <cache>/EdgeSlicer/PluginImports.
     CallAfter([]() { PluginImportCleanup::start(PluginImportCleanup::Mode::Auto); });
@@ -3623,6 +3635,12 @@ bool GUI_App::on_init_inner()
 
     // The UI theme (docs/themes.md) hands over its colours, fonts and shapes before any are made.
     Theme::load(app_config->get("ui_theme"));
+    // Preferences > General > Text size: before the first font, and only here. A change shows after a restart.
+    TextSize::set_percent(TextSize::parse(app_config->get(TextSize::CONFIG_KEY)));
+    app_config->set(TextSize::CONFIG_KEY, std::to_string(TextSize::percent())); // so Preferences shows what is running
+    m_em_unit = TextSize::em(m_display_em_unit, TextSize::percent());
+    if (TextSize::percent() != TextSize::DEFAULT_PERCENT)
+        BOOST_LOG_TRIVIAL(warning) << "Text size: " << TextSize::percent() << " %";
     ::Label::initSysFont();
 
     // Set initialization of image handlers before any UI actions - See GH issue #7469
@@ -5193,14 +5211,14 @@ void GUI_App::init_fonts()
     m_normal_font = Label::Body_10;
 
 #ifdef __WXMAC__
-    m_small_font.SetPointSize(11);
-    m_bold_font.SetPointSize(13);
+    m_small_font.SetFractionalPointSize(TextSize::font_points(11, TextSize::percent()));
+    m_bold_font.SetFractionalPointSize(TextSize::font_points(13, TextSize::percent()));
 #endif /*__WXMAC__*/
 
     // wxSYS_OEM_FIXED_FONT and wxSYS_ANSI_FIXED_FONT use the same as
     // DEFAULT in wxGtk. Use the TELETYPE family as a work-around
     m_code_font = wxFont(wxFontInfo().Family(wxFONTFAMILY_TELETYPE));
-    m_code_font.SetPointSize(m_small_font.GetPointSize());
+    m_code_font.SetFractionalPointSize(m_small_font.GetFractionalPointSize());
 }
 
 void GUI_App::update_fonts(const MainFrame *main_frame)
@@ -5217,7 +5235,8 @@ void GUI_App::update_fonts(const MainFrame *main_frame)
     m_bold_font     = m_normal_font.Bold();
     m_link_font     = m_bold_font.Underlined();
     m_em_unit       = main_frame->em_unit();
-    m_code_font.SetPointSize(m_small_font.GetPointSize());
+    m_display_em_unit = main_frame->display_em_unit();
+    m_code_font.SetFractionalPointSize(m_small_font.GetFractionalPointSize());
 }
 
 void GUI_App::set_label_clr_modified(const wxColour& clr)
@@ -5298,7 +5317,8 @@ bool GUI_App::tabs_as_menu() const
 
 wxSize GUI_App::get_min_size() const
 {
-    return wxSize(76*m_em_unit, 49 * m_em_unit);
+    // Icons and margins do not shrink with the text.
+    return wxSize(76 * room_em_unit(), 49 * room_em_unit());
 }
 
 float GUI_App::toolbar_icon_scale(const bool is_limited/* = false*/) const
@@ -5306,7 +5326,7 @@ float GUI_App::toolbar_icon_scale(const bool is_limited/* = false*/) const
 #ifdef __APPLE__
     const float icon_sc = 1.0f; // for Retina display will be used its own scale
 #else
-    const float icon_sc = m_em_unit * 0.1f;
+    const float icon_sc = m_display_em_unit * 0.1f;
 #endif // __APPLE__
 
     //return icon_sc;
@@ -5331,7 +5351,7 @@ void GUI_App::set_auto_toolbar_icon_scale(float scale) const
 #ifdef __APPLE__
     const float icon_sc = 1.0f; // for Retina display will be used its own scale
 #else
-    const float icon_sc = m_em_unit * 0.1f;
+    const float icon_sc = m_display_em_unit * 0.1f;
 #endif // __APPLE__
 
     long int_val = std::min(int(std::lround(scale / icon_sc * 100)), 100);
@@ -5387,10 +5407,18 @@ void GUI_App::relaunch_when_idle(int attempt)
         m_relaunch_pending = false;
         return;
     }
-    // The dialog that asked is closing; closing the main window under a modal one is asking for trouble.
-    if (!mainframe->IsEnabled() && attempt < 40) {
-        wxMilliSleep(25);
-        CallAfter([this, attempt]() { relaunch_when_idle(attempt + 1); });
+    // The dialog that asked is closing. The main window refuses to close while one is modal, and a dialog stays modal until
+    // its event loop has returned, after the main window is enabled again. A queued call would run inside that loop and keep
+    // it from returning, so wait with a timer.
+    if ((!mainframe->IsEnabled() || any_modal_dialog_showing()) && attempt < 100) {
+        wxTimer* timer = new wxTimer(); // owns itself
+        timer->Bind(wxEVT_TIMER, [this, timer, attempt](wxTimerEvent&) {
+            CallAfter([this, timer, attempt]() {
+                delete timer;
+                relaunch_when_idle(attempt + 1);
+            });
+        });
+        timer->StartOnce(50);
         return;
     }
     // The same close File > Quit does: it asks about the unsaved project and can be cancelled.
@@ -8882,7 +8910,8 @@ bool GUI_App::developer_mode_on()
 
 ConfigOptionMode GUI_App::get_mode()
 {
-    return effective_level(get_view_choice(), developer_mode_on());
+    const ViewChoice choice = get_view_choice();
+    return effective_level(choice, developer_mode_on(), choice == ViewChoice::Custom ? custom_view_base() : ViewChoice::Advanced);
 }
 
 std::string GUI_App::get_mode_str()
@@ -8896,15 +8925,27 @@ void GUI_App::save_mode(const /*ConfigOptionMode*/int mode)
 {
     // The level only: settings_view is kept. comDevelop (no caller since Preferences stopped using it)
     // means Advanced with Developer mode on.
-    app_config->set("user_mode", mode == comSimple ? "simple" : "advanced");
     if (mode == comDevelop)
         app_config->set_bool("developer_mode", true);
+    if (get_view_choice() == ViewChoice::Custom) {
+        // The level is the base's there.
+        const ViewChoice base = custom_view_base();
+        const ViewChoice want = mode == comSimple ? ViewChoice::Basic : base == ViewChoice::Basic ? ViewChoice::Advanced : base;
+        if (want != base) {
+            change_custom_view([want](CustomViewLayout& layout) { layout.base = want; });
+            return;
+        }
+    }
+    app_config->set("user_mode", mode == comSimple ? "simple" : "advanced");
     update_mode();
 }
 
 SettingsView GUI_App::get_settings_view()
 {
-    return settings_view_from_string(app_config->get("settings_view"));
+    const SettingsView view = settings_view_from_string(app_config->get("settings_view"));
+    if (view == SettingsView::Custom)
+        return custom_view_base() == ViewChoice::Bambu ? SettingsView::Bambu : SettingsView::Default;
+    return view;
 }
 
 ViewChoice GUI_App::get_view_choice()
@@ -8912,11 +8953,86 @@ ViewChoice GUI_App::get_view_choice()
     return view_choice(app_config->get("user_mode"), app_config->get("settings_view"));
 }
 
+CustomViewStore& GUI_App::custom_view()
+{
+    if (!m_custom_view_open) {
+        m_custom_view_open = true;
+        m_custom_view.open(data_dir() + "/custom_view.json");
+    }
+    return m_custom_view;
+}
+
+ViewChoice GUI_App::custom_view_base()
+{
+    return custom_view().has_layout() ? m_custom_view.layout().base : view_choice(app_config->get("user_mode"), std::string());
+}
+
+static void show_custom_view_not_saved(const std::string& why)
+{
+    show_error(nullptr, _L("The layout of the Custom settings view could not be saved. It is kept until you close EdgeSlicer.") + "\n\n" +
+                            from_u8(why));
+}
+
+// A damaged file was replaced: says where it is, and that there is a backup.
+static void tell_damaged_custom_view(CustomViewStore& store)
+{
+    const std::string kept = store.take_damaged_copy();
+    if (kept.empty())
+        return;
+    const auto name = [](const std::string& path) { return from_u8(boost::filesystem::path(path).filename().string()); };
+    wxString   text = wxString::Format(_L("The layout file of the Custom settings view was damaged. It is kept as %s in the configuration folder, and a new one was started."),
+                                     name(kept));
+    boost::system::error_code ec;
+    if (boost::filesystem::exists(store.backup_path(), ec))
+        text += " " + wxString::Format(_L("%s holds an earlier layout: \"Customize view\" can import it."), name(store.backup_path()));
+    warn_custom_view(text);
+}
+
+void GUI_App::change_custom_view(const std::function<void(CustomViewLayout&)>& change, bool backup)
+{
+    const SettingsView     view = get_settings_view();
+    const ConfigOptionMode mode = get_mode();
+    std::string            why;
+    const bool             saved = custom_view().update(change, &why, backup);
+    if (get_view_choice() == ViewChoice::Custom) {
+        // The base's level, for a build that does not know this view.
+        app_config->set("user_mode", view_choice_config(ViewChoice::Custom, custom_view_base()).user_mode);
+        if (view != get_settings_view() || mode != get_mode())
+            update_mode();
+        else {
+            for (Tab* tab : tabs_list)
+                tab->update_mode();
+            for (Tab* tab : model_tabs_list)
+                tab->update_mode();
+        }
+    }
+    tell_damaged_custom_view(m_custom_view);
+    if (!saved)
+        show_custom_view_not_saved(why);
+}
+
+void GUI_App::apply_custom_view(const CustomViewLayout& layout)
+{
+    // What was opened from search and is hidden now goes too.
+    m_settings_view_revealed.clear();
+    change_custom_view([&layout](CustomViewLayout& in_use) { in_use = layout; }, true);
+    save_view_choice(ViewChoice::Custom);
+}
+
 void GUI_App::save_view_choice(ViewChoice choice)
 {
-    if (choice == get_view_choice())
+    const ViewChoice before = get_view_choice();
+    if (choice == before)
         return;
-    const ViewChoiceConfig cfg = view_choice_config(choice);
+    std::string why;
+    bool        saved = true;
+    if (choice == ViewChoice::Custom) {
+        custom_view().refresh(); // another EdgeSlicer may have changed it
+        // The first time it starts from the view shown. A file that cannot be read says so with the first change too.
+        if (!m_custom_view.has_layout())
+            saved = m_custom_view.update([before](CustomViewLayout& layout) { layout.base = before; }, &why);
+    }
+    const ViewChoiceConfig cfg = view_choice_config(choice, choice == ViewChoice::Custom ? custom_view_base() : ViewChoice::Advanced);
     BOOST_LOG_TRIVIAL(info) << "Settings view: user_mode " << cfg.user_mode << ", settings_view "
                             << (cfg.settings_view.empty() ? std::string("(none)") : cfg.settings_view);
     // Developer mode (a separate flag) is left as it is.
@@ -8927,6 +9043,9 @@ void GUI_App::save_view_choice(ViewChoice choice)
         app_config->set("settings_view", cfg.settings_view);
     m_settings_view_revealed.clear();
     update_mode();
+    tell_damaged_custom_view(m_custom_view);
+    if (!saved)
+        show_custom_view_not_saved(why);
 }
 
 // Update view mode according to selected menu

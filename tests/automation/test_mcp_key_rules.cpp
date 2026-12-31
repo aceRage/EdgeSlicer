@@ -111,6 +111,20 @@ TEST_CASE("Mcp keys: the clipboard keys of a text field are known", "[Mcp][McpKe
     CHECK_FALSE(clipboard_key(key("a", false, true)));
 }
 
+TEST_CASE("Mcp keys: the tree of Customize view takes the keys it uses", "[Mcp][McpKeys]")
+{
+    for (const char* name : {"left", "right", "up", "down", "home", "end", "pageup", "pagedown", "space"}) {
+        INFO(name);
+        CHECK(refused("check_tree", key(name)).empty());
+        CHECK(refused("check_tree", key(name, true)) == "unsupported");
+    }
+    for (const char* name : {"enter", "a", "delete", "tab", "escape"}) {
+        INFO(name);
+        CHECK(refused("check_tree", key(name)) == "unsupported");
+    }
+    CHECK(refused("check_tree", key("z", false, true)) == "refused_shortcut");
+}
+
 TEST_CASE("Mcp keys: a key is no way around a refused click", "[Mcp][McpKeys]")
 {
     for (const char* kind : {"button", "checkbox", "switch", "toggle", "radio", "tab", "label", "slider", "choice", "canvas", "dialog", "window", "panel"})

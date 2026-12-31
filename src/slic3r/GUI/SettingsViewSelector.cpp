@@ -1,10 +1,12 @@
 #include "SettingsViewSelector.hpp"
 
+#include "CustomViewDialog.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/SegmentedToggle.hpp"
+#include "Widgets/StaticBox.hpp"
 #include "Widgets/StateColor.hpp"
 
 #include "libslic3r/SettingsView.hpp"
@@ -16,7 +18,7 @@ namespace GUI {
 
 namespace {
 
-// Segment order: index == int(ViewChoice) for Basic, Advanced and Bambu.
+// Segment order: index == int(ViewChoice).
 constexpr int settings_view_segment_min_width_dip = 56;
 constexpr int settings_view_combo_width_dip       = 96;
 
@@ -25,7 +27,8 @@ wxString settings_view_segment_label(int index)
     switch (index) {
     case 0: return _L("Basic");
     case 1: return _L("Advanced");
-    default: return "Bambu"; // a name, not translated
+    case 2: return "Bambu"; // a name, not translated
+    default: return _CTX(L_CONTEXT("Custom", "Settings view"), "Settings view");
     }
 }
 
@@ -34,8 +37,10 @@ wxString settings_view_segment_tip(int index)
     switch (index) {
     case 0: return _L("The most used settings.");
     case 1: return _L("Every setting.");
-    default:
+    case 2:
         return _L("The settings Bambu Studio shows, in EdgeSlicer's layout. Settings you have changed stay visible.");
+    default:
+        return _L("Your own choice: right-click a setting, a section title or a page to hide it, or use the gear. Settings you have changed stay visible.");
     }
 }
 
@@ -44,34 +49,46 @@ wxString settings_view_segment_tip(int index)
 SettingsViewSelector::SettingsViewSelector(wxWindow* parent)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE)
 {
-    SetBackgroundColour(parent->GetBackgroundColour());
+    // The header row is a StaticBox, which paints a colour of its own.
+    SetBackgroundColour(StaticBox::GetParentBackgroundColor(parent));
     SetName(_L("Settings view"));
     SetToolTip(_L("Settings view"));
 
     std::vector<wxString> labels;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < view_choice_count; ++i)
         labels.push_back(settings_view_segment_label(i));
 
     m_toggle = new SegmentedToggle(this, labels, 0, SegmentedToggle::Style::Pill);
     m_toggle->setButtonMinWidth(settings_view_segment_min_width_dip);
     m_toggle->SetName(_L("Settings view"));
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < view_choice_count; ++i)
         m_toggle->setSegmentToolTip(i, settings_view_segment_tip(i));
     m_toggle->bindSelectionCallback([this](int index) { choose(index); });
 
-    m_combo = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(settings_view_combo_width_dip), -1), 0,
+    m_combo = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(Label::RoomDIP(settings_view_combo_width_dip, this), -1), 0,
                            nullptr, wxCB_READONLY);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < view_choice_count; ++i)
         m_combo->Append(settings_view_segment_label(i));
     m_combo->SetName(_L("Settings view"));
-    m_combo->SetToolTip(_L("Settings view") + "\n\n" + _L("Basic") + ": " + settings_view_segment_tip(0) + "\n" + _L("Advanced") + ": " +
-                        settings_view_segment_tip(1) + "\nBambu: " + settings_view_segment_tip(2));
+    wxString tip = _L("Settings view") + "\n";
+    for (int i = 0; i < view_choice_count; ++i)
+        tip += "\n" + settings_view_segment_label(i) + ": " + settings_view_segment_tip(i);
+    m_combo->SetToolTip(tip);
     m_combo->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { choose(m_combo->GetSelection()); });
-
 
     auto* sizer = new wxBoxSizer(wxHORIZONTAL);
     sizer->Add(m_toggle, 0, wxALIGN_CENTER_VERTICAL);
     sizer->Add(m_combo, 0, wxALIGN_CENTER_VERTICAL);
+    m_customize = new ScalableButton(this, wxID_ANY, "settings_view_gear", wxEmptyString, wxDefaultSize, wxDefaultPosition,
+                                     wxBU_EXACTFIT | wxNO_BORDER, true);
+    m_customize->SetBackgroundColour(GetBackgroundColour());
+    m_customize->SetName(_L("Customize view"));
+    m_customize->SetToolTip(_L("Customize view"));
+    m_customize->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        CallAfter([this]() { show_custom_view_dialog(this); });
+    });
+    m_customize->Hide();
+    sizer->Add(m_customize, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
     SetSizer(sizer);
 
     // The header rows are crowded (the sidebar also holds Global / Objects and three icons): fall back to
@@ -86,7 +103,7 @@ SettingsViewSelector::SettingsViewSelector(wxWindow* parent)
 
 void SettingsViewSelector::choose(int index)
 {
-    if (index < 0 || index > 2)
+    if (index < 0 || index >= view_choice_count)
         return;
     const ViewChoice choice = ViewChoice(index);
     // Re-entrancy: save_view_choice() refreshes every tab, which calls update_from_app() on this control.
@@ -99,7 +116,11 @@ void SettingsViewSelector::update_from_app()
     m_toggle->setSelected(int(choice));
     if (m_combo->GetSelection() != int(choice))
         m_combo->SetSelection(int(choice));
+    const bool room_changes = m_customize->IsShown() != (choice == ViewChoice::Custom);
+    m_customize->Show(choice == ViewChoice::Custom);
     apply_visibility();
+    if (room_changes)
+        update_layout();
 }
 
 void SettingsViewSelector::apply_visibility()
@@ -164,18 +185,31 @@ void SettingsViewSelector::update_layout()
 void SettingsViewSelector::msw_rescale()
 {
     m_toggle->setButtonMinWidth(settings_view_segment_min_width_dip);
-    m_combo->SetMinSize(wxSize(FromDIP(settings_view_combo_width_dip), -1));
+    m_combo->SetMinSize(wxSize(Label::RoomDIP(settings_view_combo_width_dip, this), -1));
     m_combo->Rescale();
+    m_customize->msw_rescale();
     apply_visibility();
     update_layout();
 }
 
 void SettingsViewSelector::sys_color_changed()
 {
-    SetBackgroundColour(GetParent()->GetBackgroundColour());
+    SetBackgroundColour(StaticBox::GetParentBackgroundColor(GetParent()));
     m_toggle->SetBackgroundColour(GetParent()->GetBackgroundColour());
     m_combo->Rescale();
+    m_customize->SetBackgroundColour(GetBackgroundColour());
+    m_customize->msw_rescale();
     Refresh();
+    if (m_height > 0)
+        set_height(m_height); // Rescale() measured the box again
+}
+
+void SettingsViewSelector::set_height(int height)
+{
+    m_height = height;
+    m_toggle->setHeight(height);
+    m_combo->SetMinSize(wxSize(m_combo->GetMinSize().x, height));
+    apply_visibility();
 }
 
 } // namespace GUI

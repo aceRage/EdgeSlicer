@@ -63,6 +63,9 @@ public:
     // EdgeSlicer settings views: the level a widget-only row (no option) shows from; comSimple (every
     // level) unless set. A row with options takes its first option's mode instead (line_mode()).
     ConfigOptionMode widget_mode{comSimple};
+    // The key the Custom settings view hides this row by where that is no longer its first option's (an object tab
+    // dropped that option); empty otherwise. See line_view_key().
+    std::string	view_key;
 
     size_t		full_width {0}; 
     widget_t	widget {nullptr};
@@ -127,6 +130,8 @@ ConfigOptionMode line_mode(const Line& line);
 const t_config_option_key* line_first_option_id(const Line& line);
 // The ids of a line's options ("key" or "key#index"); empty for a widget-only row or a separator.
 std::vector<std::string> line_option_ids(const Line& line);
+// The key the Custom settings view hides a row by: its first option's, without "#index". Empty for a widget-only row.
+std::string line_view_key(const Line& line);
 // The filter of a plain level (Basic / Advanced / Developer, no settings view): today's `mode <= level`.
 inline ViewFilter view_filter_for_level(ConfigOptionMode mode) { ViewFilter f; f.level = mode; return f; }
 
@@ -161,6 +166,13 @@ public:
     std::function<void(wxWindow* win)> rescale_near_label_widget { nullptr };
 
     std::function<void(const t_config_option_key& opt_key)> edit_custom_gcode { nullptr };
+
+    // The section's name in the Custom settings view's file (libslic3r/CustomView.hpp), set by Page::new_optgroup().
+    std::string     view_key;
+    // Opens the settings view's menu over `where`, for a row or (nullptr) the section. False: there is none to open.
+    std::function<bool(const Line* line, wxWindow* where)> m_on_view_menu { nullptr };
+    // Whether that menu would open now.
+    std::function<bool()> m_has_view_menu { nullptr };
     
     wxFont			sidetext_font {wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT) };
     wxFont			label_font {wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT) };
@@ -251,6 +263,8 @@ protected:
     t_optionfield_map		m_fields;
     bool					m_disabled {false};
     wxGridSizer*			m_grid_sizer {nullptr};
+    // The Custom settings view took this section of widgets off the page shown.
+    bool					m_hidden_by_view {false};
 	// "true" if option is created in preset tabs
 	bool					m_use_custom_ctrl{ false };
 
@@ -335,6 +349,9 @@ public:
     // Settings views (SettingsView.hpp): the level plus the optional Bambu key filter.
     bool        is_visible(const ViewFilter& filter);
     bool        update_visibility(const ViewFilter& filter);
+    // Custom settings view: the rows it hides now because of what the user hid, without those the printer or another
+    // setting hides anyway.
+    std::vector<const Line*> lines_hidden_by_user(const ViewFilter& filter) const;
     void        msw_rescale();
     void        sys_color_changed();
     void        refresh();

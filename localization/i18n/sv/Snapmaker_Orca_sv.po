@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 06:47-0600\n"
+"POT-Creation-Date: 2026-12-31 16:26-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6202,6 +6202,13 @@ msgstr ""
 "Kraschrapporter är på. Inställningar > Allmän > Integritet stänger av dem "
 "igen."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Layoutfilen för den egna inställningsvyn kan inte läsas, så inga "
+"inställningar är dolda."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6632,6 +6639,25 @@ msgstr "EdgeSlicer – språkbytet misslyckades"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Layouten för den egna inställningsvyn kunde inte sparas. Den behålls tills "
+"du stänger EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Layoutfilen för den egna inställningsvyn var skadad. Den finns kvar som %s i "
+"konfigurationsmappen, och en ny har påbörjats."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s innehåller en tidigare layout: ”Anpassa vyn” kan importera den."
 
 msgid "Change Region"
 msgstr "Byt region"
@@ -11802,6 +11828,12 @@ msgstr "Förbereder utskriftsjobb"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Onormal utskrifts fil data. Vänligen bered igen"
 
+msgid "The job is not sent to these printers:"
+msgstr "Jobbet skickas inte till dessa skrivare:"
+
+msgid "Do you want to continue?"
+msgstr "Fortsätta?"
+
 msgid "There is no device available to send printing."
 msgstr "Det finns ingen enhet tillgänglig att skicka utskriften till."
 
@@ -15738,6 +15770,9 @@ msgstr "Avbruten"
 msgid "Cancel upload"
 msgstr "Avbryt uppladdning"
 
+msgid "Extruder settings"
+msgstr "Extruderinställningar"
+
 msgid "Jump to"
 msgstr "Hoppa till"
 
@@ -15877,6 +15912,25 @@ msgstr ""
 "systemförinställningen, objektet åsidosätter den eller du öppnade den från "
 "sökningen."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Du har dolt den här inställningen. Den visas eftersom värdet skiljer sig "
+"från systemprofilen eller för att objektet åsidosätter det."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Du har dolt den här inställningen. Den visas eftersom värdet inte är sparat "
+"ännu."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Du har dolt den här inställningen. Den visas eftersom du öppnade den."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Dold"
+
 msgid "Not in Bambu Studio"
 msgstr "Finns inte i Bambu Studio"
 
@@ -15950,6 +16004,10 @@ msgstr "Materialinställningar"
 msgid "Basic"
 msgstr "Grundläggande"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Egen"
+
 msgid "The most used settings."
 msgstr "De mest använda inställningarna."
 
@@ -15963,8 +16021,19 @@ msgstr ""
 "De inställningar som Bambu Studio visar, i EdgeSlicers layout. Inställningar "
 "som du har ändrat visas fortfarande."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Ditt eget val: högerklicka på en inställning, en sektionsrubrik eller en "
+"sida för att dölja den, eller använd kugghjulet. Inställningar som du har "
+"ändrat visas fortfarande."
+
 msgid "Settings view"
 msgstr "Inställningsvy"
+
+msgid "Customize view"
+msgstr "Anpassa vyn"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Ta bort aktuell platta (om den inte är den sista)"
@@ -16303,9 +16372,6 @@ msgstr "Maskinen har anslutits och är för närvarande i arbetsläge"
 msgid "Bed type"
 msgstr "Typ av byggplatta"
 
-msgid "Filament Management"
-msgstr "Filamenthantering"
-
 msgid "Flushing volumes"
 msgstr "Rensnings volymer"
 
@@ -16346,14 +16412,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Uppdaterar listan över filament och färgblandningar..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Synkronisera filament listan från AMS"
+msgid "Click to edit preset"
+msgstr "Tryck för att redigera inställningar"
 
 msgid "Manage filament presets"
 msgstr "Hantera filamentförinställningar"
-
-msgid "Click to edit preset"
-msgstr "Tryck för att redigera inställningar"
 
 msgid "Spool Manager"
 msgstr "Spolhanterare"
@@ -16528,9 +16591,6 @@ msgstr "Klicka för att byta nozzel."
 
 msgid "Empty slot"
 msgstr "Tom plats"
-
-msgid "Extruder settings"
-msgstr "Extruderinställningar"
 
 msgid "Sync from printer"
 msgstr "Synkronisera från skrivaren"
@@ -16778,6 +16838,9 @@ msgid ""
 msgstr ""
 "Ingen skrivare är ansluten. Använda AMS på %s? Den kan ha ändrats sedan "
 "dess; du kan ändra vilket filament som helst i listan efteråt."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Synkronisera filament listan från AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Synkronisera filament från CANVAS"
@@ -18155,9 +18218,6 @@ msgstr "Krökta ovansidor på ett overifierat skrivhuvud"
 msgid "I understand the risk, continue"
 msgstr "Jag förstår risken, fortsätt"
 
-msgid "Do you want to continue?"
-msgstr "Fortsätta?"
-
 msgid "Confirm slicing"
 msgstr "Bekräfta beredning"
 
@@ -18318,6 +18378,17 @@ msgstr "Bilden kunde inte tillämpas."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Bildfyllningen tillämpades: %1% facetter, %2% filament."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr "Textstorleken %s%% visas efter en omstart: starta om EdgeSlicer nu?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Om projektet har osparade ändringar blir du först ombedd att spara det."
+
+msgid "Restart now"
+msgstr "Starta om nu"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Byte av språk krävs för omstart.\n"
@@ -18674,6 +18745,19 @@ msgstr "Aktivera mörkt läge"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Det aktuella temat väljer ljust eller mörkt (huvudmenyn > Teman...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (standard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Gör texten i EdgeSlicer mindre eller större. Rader och knappar med text "
+"följer med, ikoner behåller sin storlek. Läggs till systemets skärmskalning "
+"och visas efter en omstart."
 
 msgid "Color set"
 msgstr "Färguppsättning"
@@ -20539,6 +20623,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Ingen spolhållare är inställd på materialet för filament %s. Klicka på "
+"filamentet ovan och välj hållaren där dess spole sitter."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20653,6 +20745,19 @@ msgstr ""
 "den för tillfället valda skrivaren. Vi rekommenderar att du använder samma "
 "skrivartyp för beredning."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamenten %s skrivs alla ut från spolhållare %s. Skrivaren stannar inte av "
+"sig själv för att byta spole."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr "Skrivaren har %s på spolhållare %s, men filament %s bereddes som %s."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20661,33 +20766,6 @@ msgstr ""
 "Det finns några okända filament i AMS-mappningen. Kontrollera om det är de "
 "filament som krävs. Om de är okej, klicka du på \"Confirm\" för att börja "
 "skriva ut."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Detta jobb bereddes för nozzelstorlekar som skrivaren inte har på den "
-"extrudern: %s. Ändra nozzelstorlekarna i sidofältet i Förbered (eller "
-"synkronisera dem från skrivaren) och bered igen."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "nozzel i förinställningen: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "nozzel memorerat: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Nozzeldiametern i den beredda filen stämmer inte med den sparade nozzeln. Om "
-"du nyligen har bytt nozzel, gå till Enhet > Skrivardelar för att ändra "
-"inställningarna."
 
 #, c-format
 msgid ""
@@ -22553,20 +22631,36 @@ msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 "Klicka för att släppa aktuell modifiering och återställa till sparat värde."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Inställningar som döljs av Bambu-vyn"
+msgid "Settings hidden by the settings view"
+msgstr "Inställningar som inställningsvyn döljer"
 
 msgid "Show all"
 msgstr "Visa alla"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Växla inställningsvyn till Avancerat: alla inställningar."
+msgid "You hid every page here, so all of them show."
+msgstr "Du har dolt alla sidor här, därför visas alla."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d dold inställning på den här sidan"
+msgstr[1] "%d dolda inställningar på den här sidan"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d EdgeSlicer-inställning till på denna sida"
 msgstr[1] "%d EdgeSlicer-inställningar till på denna sida"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Visa dem tills du byter inställningsvy. Högerklicka på en för att visa den "
+"igen för gott."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Växla inställningsvyn till Avancerat: alla inställningar."
 
 msgid "Process Settings"
 msgstr "Processinställningar"
@@ -43681,6 +43775,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "nozzel i inställning: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "nozzel memorerat: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49526,9 +49624,6 @@ msgstr "ingen AMS"
 msgid "external spool (%s)"
 msgstr "extern spole (%s)"
 
-msgid "no usable nozzle"
-msgstr "ingen användbar nozzel"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49583,9 +49678,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: fack %s är inte längre laddat."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"För %s extruder finns ingen användbar nozzel med detta projekts diameter."
+"Detta jobb bereddes för nozzelstorlekar som skrivaren inte har på den "
+"extrudern: %s. Ändra nozzelstorlekarna i sidofältet i Förbered (eller "
+"synkronisera dem från skrivaren) och bered igen."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Nozzeldiametern i den beredda filen stämmer inte med den sparade nozzeln. Om "
+"du nyligen har bytt nozzel, gå till Enhet > Skrivardelar för att ändra "
+"inställningarna."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "nozzel i förinställningen: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -56643,13 +56756,6 @@ msgstr ""
 "Temat \"%s\" har tillämpats. Dess typsnitt visas efter en omstart: starta om "
 "EdgeSlicer nu?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Om projektet har osparade ändringar blir du först ombedd att spara det."
-
-msgid "Restart now"
-msgstr "Starta om nu"
-
 msgid "Choose a theme"
 msgstr "Välj ett tema"
 
@@ -61424,6 +61530,160 @@ msgstr "Länkar till denna dator eller ett lokalt nätverk godtas inte."
 msgid "The link redirects too many times."
 msgstr "Länken omdirigerar för många gånger."
 
+msgid "Hide the extruder pages"
+msgstr "Dölj extrudersidorna"
+
+msgid "Show the extruder pages"
+msgstr "Visa extrudersidorna"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Dölj sidan ”%s”"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Visa sidan ”%s”"
+
+msgid "Hide this section"
+msgstr "Dölj den här sektionen"
+
+msgid "Show this section"
+msgstr "Visa den här sektionen"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Dölj sektionen ”%s”"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Visa sektionen ”%s”"
+
+msgid "Show this setting again"
+msgstr "Visa den här inställningen igen"
+
+msgid "Hide this setting"
+msgstr "Dölj den här inställningen"
+
+msgid "changed: stays visible"
+msgstr "ändrad: visas fortfarande"
+
+msgid "on objects and parts"
+msgstr "på objekt och delar"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d dold"
+msgstr[1] "%d dolda"
+
+msgid "Start from"
+msgstr "Utgå från"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Vyn som den här bygger på. Det du döljer och lägger till finns kvar när du "
+"väljer en annan."
+
+msgid "Filter settings"
+msgstr "Filtrera inställningar"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Läser in en layout från en fil. Den används när du klickar på OK eller "
+"Applicera."
+
+msgid "Save the layout shown here to a file."
+msgstr "Sparar layouten som visas här i en fil."
+
+msgid "Reset this page"
+msgstr "Återställ den här sidan"
+
+msgid "Reset all"
+msgstr "Återställ allt"
+
+msgid "One page has to stay visible."
+msgstr "En sida måste vara synlig."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Visa allt igen som du har dolt i process-, filament- och "
+"skrivarinställningarna?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK och Applicera växlar också inställningarna till den egna vyn."
+
+msgid "Settings view layout"
+msgstr "Layout för inställningsvyn"
+
+msgid "Import a settings view layout"
+msgstr "Importera en layout för inställningsvyn"
+
+msgid "The file cannot be read."
+msgstr "Filen kan inte läsas."
+
+msgid "The file holds no settings view layout."
+msgstr "Filen innehåller ingen layout för inställningsvyn."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Layouten kommer från ett nyare EdgeSlicer. Det som den här versionen inte "
+"känner till utelämnas."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Layouten är inläst. Klicka på OK eller Applicera för att använda den, eller "
+"Ångra för att ta tillbaka den."
+
+msgid "Export the settings view layout"
+msgstr "Exportera layouten för inställningsvyn"
+
+msgid "The file could not be saved."
+msgstr "Filen kunde inte sparas."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Extrudern (%1%) har ingen användbar nozzel. Kontrollera den innan du skriver "
+"ut."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Extrudern (%1%) och dess ställ har ingen användbar nozzel på %2% mm, som det "
+"här projektet använder. Lägg till en innan du skriver ut."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Skrivaren anger ingen nozzelstorlek för extrudern (%1%). Det här projektet "
+"använder %2% mm: kontrollera nozzeln innan du skriver ut."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Extrudern (%1%) har en nozzel på %2% mm, det här projektet använder %3% mm. "
+"Byt den innan du skriver ut."
+
+msgid "no usable nozzle"
+msgstr "ingen användbar nozzel"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "har %1% mm, behöver %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61804,6 +62064,17 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#~ msgid "Filament Management"
+#~ msgstr "Filamenthantering"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Inställningar som döljs av Bambu-vyn"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "För %s extruder finns ingen användbar nozzel med detta projekts diameter."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

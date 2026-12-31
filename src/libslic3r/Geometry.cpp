@@ -749,6 +749,16 @@ Eigen::Quaterniond rotation_xyz_diff(const Vec3d &rot_xyz_from, const Vec3d &rot
         Eigen::AngleAxisd(-rot_xyz_from.x(), Vec3d::UnitX()) * Eigen::AngleAxisd(-rot_xyz_from.y(), Vec3d::UnitY()) * Eigen::AngleAxisd(-rot_xyz_from.z(), Vec3d::UnitZ());
 }
 
+bool same_shape_up_to_z_rotation(const Transform3d &a, const Transform3d &b)
+{
+    // b = R * a with an orthogonal R that keeps Z: M^T * M and the Z row are the same.
+    const Eigen::Matrix3d ma        = a.linear();
+    const Eigen::Matrix3d mb        = b.linear();
+    const double          tolerance = 1e-5 * std::max(1., ma.squaredNorm());
+    return (ma.transpose() * ma - mb.transpose() * mb).cwiseAbs().maxCoeff() < tolerance &&
+           (ma.row(2) - mb.row(2)).cwiseAbs().maxCoeff() < tolerance;
+}
+
 // This should only be called if it is known, that the two rotations only differ in rotation around the Z axis.
 double rotation_diff_z(const Vec3d &rot_xyz_from, const Vec3d &rot_xyz_to)
 {

@@ -34,6 +34,7 @@ add_executable(${_TEST_NAME}_tests
     test_run_status.cpp
     test_mcp_token.cpp
     test_objectlist_exit_unbind.cpp
+    test_custom_view_keys.cpp
     )
 
 target_link_libraries(${_TEST_NAME}_tests test_common libslic3r_automation libslic3r)
