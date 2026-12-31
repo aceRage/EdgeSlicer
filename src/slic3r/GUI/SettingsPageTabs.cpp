@@ -157,6 +157,10 @@ int SettingsPageTabs::render(ImGuiWrapper &imgui, bool dark, const ImVec4 &chang
         std::string text = page.name;
         if (page.changes > 0)
             text += "\n" + into_u8(wxString::Format(_L_PLURAL("%d setting changed", "%d settings changed", page.changes), page.changes));
+        // Beside the icons: at the mouse the view's right edge pushes it over the icon below.
+        const bool left = m_rail.side == Side::Left;
+        const Box  cell = cell_box(m_rail, hovered);
+        ImGui::SetNextWindowPos({left ? cell.right() + m.space : cell.x - m.space, cell.y + cell.height / 2}, ImGuiCond_Always, {left ? 0.f : 1.f, 0.5f});
         imgui.tooltip(text, ImGui::GetFontSize() * 20.f);
     }
     return clicked;

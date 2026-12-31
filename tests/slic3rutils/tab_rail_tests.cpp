@@ -300,6 +300,28 @@ TEST_CASE("Page icons in the view: a click gives the page, at both edges", "[Tab
     }
 }
 
+TEST_CASE("Page icons in the view: the name is beside the icons, not on them, at both edges", "[TabRail]")
+{
+    for (const Side side : {Side::Left, Side::Right}) {
+        View v(side);
+        v.content.pages[4].changes = 3;
+        v.frame();
+        v.frame();
+        v.point_at(4);
+        for (int i = 0; i < 4; ++i) // its size is known after the first
+            v.frame();
+        const ImGuiWindow* tip = nullptr;
+        for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            if ((window->Flags & ImGuiWindowFlags_Tooltip) != 0 && window->WasActive)
+                tip = window;
+        REQUIRE(tip != nullptr);
+        const Box name{tip->Pos.x, tip->Pos.y, tip->Size.x, tip->Size.y};
+        CHECK(name.width > 20);
+        CHECK_FALSE(name.meets(v.tabs.rail().box));
+        CHECK(inside(name, {0, 0, v.width, v.height}));
+    }
+}
+
 TEST_CASE("Page icons in the view: rounded outside, joined inside, and the icons asked for", "[TabRail]")
 {
     for (const Side side : {Side::Left, Side::Right})
