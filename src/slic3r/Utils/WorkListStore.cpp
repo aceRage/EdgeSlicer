@@ -1,4 +1,5 @@
 #include "WorkListStore.hpp"
+#include "WorkListDispatch.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -141,7 +142,8 @@ Route parse_route(const std::string& method, const std::string& rest)
     else if (get && rest == "/history") r.kind = Route::Kind::History;
     else if (post && rest == "/jobs") r.kind = Route::Kind::Add;
     else if (post && rest == "/pause") r.kind = Route::Kind::Pause;
-    else if (post && rest.compare(0, 6, "/jobs/") == 0) {
+    else if (post && rest == "/tickets/redeem") r.kind = Route::Kind::Redeem;
+    else if ((post || get) && rest.compare(0, 6, "/jobs/") == 0) {
         std::string tail = rest.substr(6), verb;
         const size_t slash = tail.find('/');
         if (slash != std::string::npos) {
@@ -150,9 +152,17 @@ Route parse_route(const std::string& method, const std::string& rest)
         }
         if (!valid_job_id(tail)) return Route();
         r.id = tail;
-        if (verb.empty()) r.kind = Route::Kind::Edit;
+        if (get) {
+            if (verb == "payload") r.kind = Route::Kind::Payload;
+            else return Route();
+        } else if (verb.empty()) r.kind = Route::Kind::Edit;
         else if (verb == "move") r.kind = Route::Kind::Move;
         else if (verb == "remove") r.kind = Route::Kind::Remove;
+        else if (verb == "start") r.kind = Route::Kind::Start;
+        else if (verb == "outcome") r.kind = Route::Kind::Outcome;
+        else if (verb == "handoff") r.kind = Route::Kind::HandOff;
+        else if (verb == "requeue") r.kind = Route::Kind::Requeue;
+        else if (verb == "printed") r.kind = Route::Kind::Printed;
         else return Route();
     } else if (post && rest.compare(0, 10, "/printers/") == 0 && rest.size() > 22 &&
                rest.compare(rest.size() - 12, 12, "/plate_clear") == 0) {
@@ -259,6 +269,12 @@ json Store::list_locked(Time now) const
                                         { "active", !spent && !expired }, { "used", t.used }, { "voided", t.voided },
                                         { "void_reason", t.void_reason } };
     }
+    // PR 5: the last dry run per job, and whether a dispatch is in flight.
+    for (json& row : o["jobs"]) {
+        const auto d = m_dry_runs.find(row.value("id", std::string()));
+        if (d != m_dry_runs.end()) row["dry_run"] = d->second;
+    }
+    o["dispatch_running"] = dispatch_running_locked(now);
     o["settings"] = { { "stagger_s", m_doc.settings.stagger_s } };
     o["caps"]     = { { "open_jobs", open_jobs(m_doc) }, { "max_open_jobs", MAX_OPEN_JOBS }, { "payload_bytes", payload_bytes(m_doc) },
                       { "max_payload_bytes", MAX_PAYLOAD_BYTES } };
@@ -523,6 +539,379 @@ Reply Store::plate_clear(const std::string& printer_id, const json& printer_row,
     ++m_doc.rev;
     if (!save_locked()) return err(500, "write_failed", "The Work List could not be saved.");
     return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev }, { "printer", printer_id }, { "created", now } } };
+}
+
+// ---- PR 5: a person's Start, the dispatch ticket, following the printer ----------------------------------
+
+static Time wl_int(const json& j, const char* key, Time def)
+{
+    if (!j.is_object() || !j.contains(key) || !j[key].is_number_integer()) return def;
+    return j[key].get<Time>();
+}
+
+static bool wl_true(const json& j, const char* key) { return j.is_object() && j.contains(key) && j[key].is_boolean() && j[key].get<bool>(); }
+
+// The words a refused Start shows (the page maps the code too; this is the fallback text).
+static std::string start_refusal_text(Block b)
+{
+    switch (b) {
+    case Block::OnHold: return "This job is on hold. Release the hold first.";
+    case Block::ModelMismatch: return "This file was sliced for another printer model.";
+    case Block::ManualOnly: return "This printer cannot be started from the Work List. Use Hand off or Export.";
+    case Block::LanePaused: return "This printer's lane is paused after a failed or cancelled print.";
+    case Block::NeedsSlicer: return "Starting needs an EdgeSlicer window open on this PC.";
+    case Block::PrinterOffline: return "The printer is offline.";
+    case Block::StatusUnknown: return "The printer's status is not known right now. Wait until it reports again.";
+    case Block::PrinterBusy: return "The printer is busy.";
+    case Block::NeedsAttention: return "The printer reports an error, or the job needs a look.";
+    case Block::NozzleMismatch: return "The printer's nozzle does not match the one this file was sliced for.";
+    case Block::FilamentMismatch: return "The filament loaded does not match this file.";
+    case Block::PlateNotCleared: return "The plate-clear confirmation is not valid any more. Check the plate and tick it again.";
+    case Block::DispatchBusy: return "Another job is being sent right now. Try again in a moment.";
+    default: return "This job cannot start right now.";
+    }
+}
+
+bool Store::dispatch_running_locked(Time now) const
+{
+    for (const InFlight& f : m_inflight) {
+        const Time limit = f.redeemed ? SEND_DEADLINE_S : TICKET_TTL_S;
+        if (now <= 0 || now - f.made <= limit) return true;
+    }
+    return false;
+}
+
+bool Store::dispatch_running(Time now) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return dispatch_running_locked(now);
+}
+
+// Done / HandedOff (and "It printed"): the job leaves the list for History, its payload is dropped.
+void Store::finish_to_history_locked(size_t index, Time now)
+{
+    if (index >= m_doc.jobs.size()) return;
+    HistoryRow h = history_row(m_doc.jobs[index]);
+    if (h.finished_at == 0) h.finished_at = now;
+    m_history.push_back(h);
+    prune_history(m_history, now);
+    save_history_locked();
+    const std::string id = m_doc.jobs[index].id;
+    m_doc.jobs.erase(m_doc.jobs.begin() + (std::ptrdiff_t) index);
+    drop_payload(id);
+    m_dry_runs.erase(id);
+}
+
+Reply Store::start(const std::string& id, const json& body, const json& printer_row, bool executor_available, Time now)
+{
+    if (!body.is_object()) return err(400, "bad_request", "The request must be a JSON object.");
+    if (!wl_true(body, "confirm")) return err(400, "confirm_required", "Starting needs the confirm sheet's Start.");
+    std::lock_guard<std::mutex> lock(m_mutex);
+    WL_CHECK_REV(body);
+    auto it = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == id; });
+    if (it == m_doc.jobs.end()) return err(404, "no_job", "No such job.");
+    Job& job = *it;
+    if (!is_waiting(job.state)) return err(409, "not_startable", "Only a job waiting in the list can be started.");
+    // Which printer: the job's own, or the one the person picked for a pool job.
+    std::string printer = job.target_printer;
+    const std::string asked = sval(body, "printer");
+    if (printer.empty()) printer = asked;
+    else if (!asked.empty() && asked != printer) return err(409, "wrong_printer", "This job is for another printer.");
+    if (printer.empty()) return err(400, "printer_required", "Pick the printer this job should start on.");
+    if (!valid_target_id(printer)) return err(400, "not_a_target", "That printer cannot take Work List jobs.");
+    if (!printer_row.is_object()) return err(404, "unknown_printer", "That printer is not known to this hub.");
+    if (printer_row.contains("stale") && !(printer_row["stale"].is_boolean() && !printer_row["stale"].get<bool>()))
+        return err(409, "status_unknown", "The printer's status is out of date; wait until it reports again.");
+    const Printer p = printer_from_row(printer_row, now);
+    if (p.id != printer) return err(404, "unknown_printer", "That printer is not known to this hub.");
+    // Bambu without a LAN route (and anything else that cannot be sent): never automated (design 4.1).
+    if (!capability(p).can_send)
+        return err(409, "manual_only", "This printer cannot be started from the Work List. Use Hand off or Export.");
+    if (!wl_true(body, "plate_clear"))
+        return err(400, "plate_not_confirmed", "Tick \"The plate is clear\" after checking the printer's plate.");
+    // The click supplies the plate token: offered only while the printer is idle / finished and watched.
+    if (!can_confirm_plate(p)) {
+        const Block b = !p.online ? Block::PrinterOffline : (state_busy(p.state) ? Block::PrinterBusy : Block::StatusUnknown);
+        return err(409, block_name(b), start_refusal_text(b));
+    }
+    const std::string by    = sval(body, "by") == "phone" ? "phone" : "desktop";
+    PlateToken        token = make_token(p, by, now);
+    const auto        rule_it = m_doc.rules.find(printer);
+    const Rule        rule    = rule_it == m_doc.rules.end() ? Rule() : rule_it->second;
+    Context           ctx;
+    ctx.now                = now;
+    ctx.paused             = m_doc.paused;
+    ctx.dispatch_running   = dispatch_running_locked(now);
+    ctx.executor_available = executor_available;
+    if (ctx.dispatch_running) return err(409, block_name(Block::DispatchBusy), start_refusal_text(Block::DispatchBusy));
+    const Decision d = decide(job, p, rule, &token, Compat(), ctx, Trigger::Manual);
+    if (!d.start) return err(409, block_name(d.reason), start_refusal_text(d.reason));
+
+    const bool dry_run = wl_true(body, "dry_run");
+    InFlight   f;
+    f.ticket  = WorkListDispatch::new_ticket();
+    f.job_id  = job.id;
+    f.printer = printer;
+    f.dry_run = dry_run;
+    f.made    = now;
+    json ov   = json::object();
+    for (const char* k : { "mapping", "ams_mapping" })
+        if (body.contains(k) && body[k].is_string() && body[k].get<std::string>().size() < 2000) ov[k] = body[k];
+    f.overrides = ov;
+    f.attempt_id = WorkListDispatch::new_ticket().substr(0, 12);
+    if (!dry_run) {
+        // Persisted before anything leaves the PC (design 4.3): a hub that stops now finds Unknown.
+        Attempt a;
+        a.id         = f.attempt_id;
+        a.printer    = printer;
+        a.started_at = now;
+        a.file       = job.payload_name;
+        EventArgs ea;
+        ea.attempt = a;
+        ea.now     = now;
+        const Job before = job;
+        if (!apply(job, Event::Dispatch, ea)) return err(409, "not_startable", "This job cannot be started now.");
+        token.used             = true;
+        const auto old_token   = m_doc.tokens.find(printer);
+        const bool had_token   = old_token != m_doc.tokens.end();
+        const PlateToken saved = had_token ? old_token->second : PlateToken();
+        m_doc.tokens[printer]  = token;
+        ++m_doc.rev;
+        if (!save_locked()) {
+            job = before;
+            if (had_token) m_doc.tokens[printer] = saved;
+            else m_doc.tokens.erase(printer);
+            --m_doc.rev;
+            return err(500, "write_failed", "The Work List could not be saved.");
+        }
+    }
+    m_dry_runs.erase(job.id);
+    m_inflight.push_back(f);
+    return Reply{ 200, { { "ok", true }, { "ticket", f.ticket }, { "attempt", f.attempt_id }, { "printer", printer }, { "dry_run", dry_run },
+                         { "rev", m_doc.rev } } };
+}
+
+Reply Store::redeem(const json& body, Time now)
+{
+    const std::string ticket = sval(body, "ticket");
+    if (!WorkListDispatch::valid_ticket(ticket)) return err(400, "bad_ticket", "That is not a dispatch ticket.");
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto f = std::find_if(m_inflight.begin(), m_inflight.end(), [&](const InFlight& x) { return x.ticket == ticket; });
+    if (f == m_inflight.end() || f->redeemed) return err(410, "ticket_gone", "This ticket was used already or is unknown.");
+    if (now - f->made > TICKET_TTL_S) return err(410, "ticket_expired", "This ticket expired.");
+    auto it = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == f->job_id; });
+    if (it == m_doc.jobs.end()) {
+        m_inflight.erase(f);
+        return err(410, "no_job", "The job is gone.");
+    }
+    if (!f->dry_run && (it->state != State::Sending || it->attempt.id != f->attempt_id)) {
+        m_inflight.erase(f);
+        return err(409, "not_sending", "The job is no longer being sent.");
+    }
+    if (f->dry_run && !is_waiting(it->state)) {
+        m_inflight.erase(f);
+        return err(409, "not_startable", "The job is not waiting any more.");
+    }
+    f->redeemed = true;
+    f->made     = now; // the send deadline counts from here
+    const std::string path = it->payload_name.empty() ? std::string() : ustr(upath(job_dir(it->id)) / upath(it->payload_name));
+    return Reply{ 200, { { "ok", true }, { "job", job_to_json(*it) }, { "printer", f->printer }, { "attempt", f->attempt_id },
+                         { "dry_run", f->dry_run }, { "overrides", f->overrides }, { "payload_path", path },
+                         { "payload_name", it->payload_name }, { "payload_size", it->payload_size }, { "payload_sha256", it->payload_sha256 } } };
+}
+
+Reply Store::outcome_locked(const std::string& id, const json& body, Time now)
+{
+    const std::string attempt = sval(body, "attempt"), result = sval(body, "result");
+    auto f = std::find_if(m_inflight.begin(), m_inflight.end(), [&](const InFlight& x) { return x.job_id == id && x.attempt_id == attempt; });
+    if (f == m_inflight.end()) return err(409, "no_dispatch", "No send of this job is waiting for an answer.");
+    const bool dry = f->dry_run;
+    m_inflight.erase(f);
+    std::string error = sval(body, "error");
+    if (error.size() > 1000) error.resize(1000);
+    if (dry) {
+        m_dry_runs[id] = { { "ok", result == "dry_run" }, { "error", error }, { "at", now },
+                           { "details", body.contains("details") && body["details"].is_object() ? body["details"] : json::object() } };
+        return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev }, { "dry_run", true } } };
+    }
+    auto it = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == id; });
+    if (it == m_doc.jobs.end() || it->state != State::Sending || it->attempt.id != attempt)
+        return err(409, "not_sending", "The job is no longer being sent.");
+    EventArgs ea;
+    ea.now = now;
+    Event e = Event::SendLost;
+    if (result == "sent") e = Event::SendOk;
+    else if (result == "failed") e = Event::SendFailed;
+    else if (result == "lost" || result == "dry_run") e = Event::SendLost; // a dry run answer to a real send: look at it
+    else return err(400, "bad_result", "result must be sent, failed, lost or dry_run.");
+    if (!apply(*it, e, ea)) return err(409, "not_sending", "The job is no longer being sent.");
+    it->attempt.error = error;
+    if (e == Event::SendOk) {
+        it->attempt.sent_at = now;
+        const std::string file = sval(body, "file");
+        if (!file.empty() && file.size() < 400) it->attempt.file = file;
+    }
+    const std::string archive = sval(body, "archive_id"), uid = sval(body, "history_uid");
+    if (!archive.empty() && archive.size() < 200) it->attempt.archive_id = archive;
+    if (!uid.empty() && uid.size() < 200) it->attempt.history_uid = uid;
+    ++m_doc.rev;
+    if (!save_locked()) return err(500, "write_failed", "The Work List could not be saved.");
+    return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev }, { "state", state_name(it->state) } } };
+}
+
+Reply Store::outcome(const std::string& id, const json& body, Time now)
+{
+    if (!body.is_object()) return err(400, "bad_request", "The request must be a JSON object.");
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return outcome_locked(id, body, now);
+}
+
+void Store::dispatch_undelivered(const std::string& ticket, const std::string& why, Time now)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto f = std::find_if(m_inflight.begin(), m_inflight.end(), [&](const InFlight& x) { return x.ticket == ticket; });
+    if (f == m_inflight.end()) return;
+    const std::string id = f->job_id, attempt = f->attempt_id;
+    outcome_locked(id, { { "attempt", attempt }, { "result", f->dry_run ? "dry_run_failed" : "failed" }, { "error", why } }, now);
+}
+
+Reply Store::payload(const std::string& id) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == id; });
+    if (it == m_doc.jobs.end()) return err(404, "no_job", "No such job.");
+    if (it->payload_name.empty() || !keeps_payload(it->state)) return err(404, "no_payload", "This job has no file any more.");
+    const std::string path = ustr(upath(job_dir(it->id)) / upath(it->payload_name));
+    boost::system::error_code ec;
+    if (!fs::is_regular_file(upath(path), ec)) return err(404, "no_payload", "This job's file is missing.");
+    return Reply{ 200, { { "ok", true }, { "path", path }, { "name", it->payload_name }, { "size", it->payload_size },
+                         { "sha256", it->payload_sha256 }, { "title", it->title }, { "target_printer", it->target_printer },
+                         { "state", state_name(it->state) }, { "job", job_to_json(*it) } } };
+}
+
+Reply Store::hand_off(const std::string& id, const json& body, Time now)
+{
+    if (!body.is_object()) return err(400, "bad_request", "The request must be a JSON object.");
+    std::lock_guard<std::mutex> lock(m_mutex);
+    WL_CHECK_REV(body);
+    auto it = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == id; });
+    if (it == m_doc.jobs.end()) return err(404, "no_job", "No such job.");
+    EventArgs ea;
+    ea.now = now;
+    if (!apply(*it, Event::HandOff, ea)) return err(409, "not_waiting", "Only a job waiting in the list can be handed off.");
+    finish_to_history_locked((size_t) (it - m_doc.jobs.begin()), now);
+    ++m_doc.rev;
+    if (!save_locked()) return err(500, "write_failed", "The Work List could not be saved.");
+    return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev } } };
+}
+
+Reply Store::requeue(const std::string& id, const json& body)
+{
+    if (!body.is_object()) return err(400, "bad_request", "The request must be a JSON object.");
+    std::lock_guard<std::mutex> lock(m_mutex);
+    WL_CHECK_REV(body);
+    auto it = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == id; });
+    if (it == m_doc.jobs.end()) return err(404, "no_job", "No such job.");
+    if (!apply(*it, Event::Requeue, EventArgs())) return err(409, "not_requeueable", "Only a failed, cancelled or unknown job can be queued again.");
+    m_dry_runs.erase(id);
+    ++m_doc.rev;
+    if (!save_locked()) return err(500, "write_failed", "The Work List could not be saved.");
+    return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev } } };
+}
+
+Reply Store::printed(const std::string& id, const json& body, Time now)
+{
+    if (!body.is_object()) return err(400, "bad_request", "The request must be a JSON object.");
+    std::lock_guard<std::mutex> lock(m_mutex);
+    WL_CHECK_REV(body);
+    auto it = std::find_if(m_doc.jobs.begin(), m_doc.jobs.end(), [&](const Job& j) { return j.id == id; });
+    if (it == m_doc.jobs.end()) return err(404, "no_job", "No such job.");
+    EventArgs ea;
+    ea.now = now;
+    if (!apply(*it, Event::ResolvedPrinted, ea)) return err(409, "not_unknown", "Only a job whose send is in doubt can be marked as printed.");
+    finish_to_history_locked((size_t) (it - m_doc.jobs.begin()), now);
+    ++m_doc.rev;
+    if (!save_locked()) return err(500, "write_failed", "The Work List could not be saved.");
+    return Reply{ 200, { { "ok", true }, { "rev", m_doc.rev } } };
+}
+
+int Store::observe_printers(const json& rows, Time now)
+{
+    std::map<std::string, Printer> printers;
+    if (rows.is_array())
+        for (const json& r : rows)
+            if (r.is_object()) {
+                Printer p = printer_from_row(r, now);
+                // A row the hub marks stale says nothing.
+                if (r.contains("stale") && !(r["stale"].is_boolean() && !r["stale"].get<bool>())) p.watched = false;
+                if (!p.id.empty()) printers[p.id] = p;
+            }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    int  changed = 0;
+    bool tokens_changed = false;
+    // Tickets nobody redeemed: nothing left the PC, the attempt failed.
+    for (size_t i = 0; i < m_inflight.size();) {
+        const InFlight f = m_inflight[i];
+        if (!f.redeemed && now - f.made > TICKET_TTL_S) {
+            outcome_locked(f.job_id, { { "attempt", f.attempt_id }, { "result", f.dry_run ? "dry_run_failed" : "failed" },
+                                       { "error", "No EdgeSlicer window picked the job up." } }, now);
+            changed += f.dry_run ? 0 : 1;
+            continue; // outcome_locked removed it
+        }
+        if (f.redeemed && now - f.made > SEND_DEADLINE_S) {
+            outcome_locked(f.job_id, { { "attempt", f.attempt_id }, { "result", f.dry_run ? "dry_run_failed" : "lost" },
+                                       { "error", "No word from the EdgeSlicer window that was sending it. Check the printer." } }, now);
+            changed += f.dry_run ? 0 : 1;
+            continue;
+        }
+        ++i;
+    }
+    // Sending jobs with nothing in flight (an executor that never answered after a hub restart is
+    // handled by recover_after_restart): Unknown once the deadline has passed.
+    for (Job& j : m_doc.jobs)
+        if (j.state == State::Sending && now - j.attempt.started_at > SEND_DEADLINE_S + TICKET_TTL_S &&
+            std::none_of(m_inflight.begin(), m_inflight.end(), [&](const InFlight& f) { return f.job_id == j.id; })) {
+            EventArgs ea;
+            ea.now = now;
+            if (apply(j, Event::SendLost, ea)) {
+                j.attempt.error = "No word from the EdgeSlicer window that was sending it. Check the printer.";
+                ++changed;
+            }
+        }
+    for (size_t i = 0; i < m_doc.jobs.size();) {
+        Job&       j  = m_doc.jobs[i];
+        const auto pi = printers.find(j.attempt.printer);
+        if (j.state != State::Printing || pi == printers.end()) { ++i; continue; }
+        const Follow f = follow(j, pi->second, now);
+        EventArgs    ea;
+        ea.now = now;
+        if (f == Follow::SeenPrinting) {
+            j.attempt.seen_printing = true;
+            ++changed;
+        } else if (f == Follow::Finished && apply(j, Event::PrinterFinished, ea)) {
+            finish_to_history_locked(i, now);
+            ++changed;
+            continue;
+        } else if (f == Follow::Failed && apply(j, Event::PrinterFailed, ea)) {
+            j.attempt.error = "The printer reported the print as failed.";
+            ++changed;
+        } else if (f == Follow::Cancelled && apply(j, Event::PrinterCancelled, ea)) {
+            ++changed;
+        }
+        ++i;
+    }
+    for (auto& kv : m_doc.tokens) {
+        const auto pi = printers.find(kv.first);
+        if (pi == printers.end()) continue;
+        const PlateToken before = kv.second;
+        observe(kv.second, pi->second, now);
+        if (before.voided != kv.second.voided) tokens_changed = true;
+    }
+    if (changed > 0 || tokens_changed) {
+        ++m_doc.rev;
+        save_locked();
+    }
+    return changed;
 }
 
 } // namespace WorkList

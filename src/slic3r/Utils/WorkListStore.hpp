@@ -18,6 +18,7 @@
 
 #include "WorkList.hpp"
 
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -39,7 +40,9 @@ struct Reply
 // id segment (the hub decodes it; the store checks it).
 struct Route
 {
-    enum class Kind { None, List, History, Add, Edit, Move, Remove, Pause, PlateClear };
+    enum class Kind { None, List, History, Add, Edit, Move, Remove, Pause, PlateClear,
+                      // PR 5
+                      Start, Redeem, Outcome, Payload, HandOff, Requeue, Printed };
     Kind        kind { Kind::None };
     std::string id;
 };
@@ -80,6 +83,44 @@ public:
     // hub's row for it (null when none); `stale` rows and rows that are not watched are refused.
     Reply plate_clear(const std::string& printer_id, const nlohmann::json& printer_row, const std::string& by, Time now);
 
+    // ---- PR 5: a person's Start, the dispatch ticket, following the printer -------------------------
+
+    // POST jobs/<id>/start: {rev, printer?, confirm: true, plate_clear: true, mapping?, ams_mapping?,
+    // dry_run?, by?}. `printer_row` is the hub's row for the printer (the job's own, or the pool
+    // printer the person picked); `executor_available` says a slicer window can execute it. Runs the
+    // manual start decision with the token the click supplies (design 4.2, 4.5): on a go the job is
+    // Sending with a new attempt (persisted before anything leaves the PC), the token is spent and a
+    // single-use ticket is returned for the executor. A dry run changes nothing in the list: it only
+    // makes the ticket. Only one dispatch runs at a time on a hub.
+    Reply start(const std::string& id, const nlohmann::json& body, const nlohmann::json& printer_row, bool executor_available, Time now);
+    // POST tickets/redeem: {ticket}. Single use, at most TICKET_TTL_S old. Answers the job as stored,
+    // the printer, the payload's path (loopback only), the overrides and whether it is a dry run.
+    Reply redeem(const nlohmann::json& body, Time now);
+    // POST jobs/<id>/outcome: {attempt, result: sent | failed | lost | dry_run, error?, archive_id?,
+    // history_uid?, file?}. The executor's word on its send.
+    Reply outcome(const std::string& id, const nlohmann::json& body, Time now);
+    // GET jobs/<id>/payload: {path, name, size, sha256, title} for Export and Hand off (loopback).
+    Reply payload(const std::string& id) const;
+    // POST jobs/<id>/handoff: {rev}. The person sent it on by hand (Bambu Connect, a card): the job
+    // leaves the list for History and its payload is dropped. Only a waiting job.
+    Reply hand_off(const std::string& id, const nlohmann::json& body, Time now);
+    // POST jobs/<id>/requeue: {rev}. Failed / Cancelled / Unknown -> Queued.
+    Reply requeue(const std::string& id, const nlohmann::json& body);
+    // POST jobs/<id>/printed: {rev}. Unknown -> Done ("It printed"), to History.
+    Reply printed(const std::string& id, const nlohmann::json& body, Time now);
+
+    // The hub's printer poll: follows every Printing job (WorkList::follow) to Done / Failed /
+    // Cancelled, turns a Sending job without word from its executor for SEND_DEADLINE_S into
+    // Unknown, and lets the plate tokens observe the rows. `rows` is the printers.json array.
+    // Returns how many jobs changed (the list is saved when any did).
+    int  observe_printers(const nlohmann::json& rows, Time now);
+    // A dispatch is in flight (a ticket not yet answered): the hub then asks the printers often.
+    bool dispatch_running(Time now) const;
+    // The executor could not be reached at all: the attempt failed before anything left the PC.
+    void dispatch_undelivered(const std::string& ticket, const std::string& why, Time now);
+
+    static constexpr Time TICKET_TTL_S = 60;
+
     // For tests and the hub's own log.
     Document           snapshot() const;
     std::string        notice() const;
@@ -96,6 +137,21 @@ private:
     std::string job_dir(const std::string& id) const;
     void        drop_payload(const std::string& id);
     std::string new_job_id();
+    bool        dispatch_running_locked(Time now) const;
+    void        finish_to_history_locked(size_t index, Time now);
+    Reply       outcome_locked(const std::string& id, const nlohmann::json& body, Time now);
+
+    // One dispatch in flight per hub: its ticket (until redeemed), job, attempt and deadline.
+    struct InFlight
+    {
+        std::string    ticket, job_id, attempt_id, printer;
+        bool           dry_run { false }, redeemed { false };
+        nlohmann::json overrides = nlohmann::json::object();
+        Time           made { 0 };
+    };
+    std::vector<InFlight> m_inflight;
+    // The last dry run's word per job (memory only, shown on the row).
+    std::map<std::string, nlohmann::json> m_dry_runs;
 
     std::string             m_dir;
     mutable std::mutex      m_mutex;

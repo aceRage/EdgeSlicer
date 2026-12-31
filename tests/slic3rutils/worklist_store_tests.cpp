@@ -78,8 +78,18 @@ TEST_CASE("work list store: routes", "[WorkList]")
     r = parse_route("POST", "/printers/sm%3AU1-0001/plate_clear");
     CHECK(r.kind == Route::Kind::PlateClear);
     CHECK(r.id == "sm%3AU1-0001");
-    // There is no start, dispatch or rule route before PR 5 / PR 7.
-    for (const char* bad : { "/jobs/abc/start", "/jobs/abc/dispatch", "/rules", "/jobs/../x", "/jobs/a b", "/printers//plate_clear",
+    // PR 5: start, outcome, hand off, requeue, printed, the ticket and the payload.
+    CHECK(parse_route("POST", "/jobs/abc/start").kind == Route::Kind::Start);
+    CHECK(parse_route("POST", "/jobs/abc/outcome").kind == Route::Kind::Outcome);
+    CHECK(parse_route("POST", "/jobs/abc/handoff").kind == Route::Kind::HandOff);
+    CHECK(parse_route("POST", "/jobs/abc/requeue").kind == Route::Kind::Requeue);
+    CHECK(parse_route("POST", "/jobs/abc/printed").kind == Route::Kind::Printed);
+    CHECK(parse_route("POST", "/tickets/redeem").kind == Route::Kind::Redeem);
+    CHECK(parse_route("GET", "/jobs/abc/payload").kind == Route::Kind::Payload);
+    CHECK(parse_route("POST", "/jobs/abc/payload").kind == Route::Kind::None);
+    CHECK(parse_route("GET", "/jobs/abc/start").kind == Route::Kind::None);
+    // There is no dispatch or rule route (the rules are PR 7).
+    for (const char* bad : { "/jobs/abc/dispatch", "/rules", "/jobs/../x", "/jobs/a b", "/printers//plate_clear",
                              "/printers/a/b/plate_clear", "/jobs/abc/move/x", "/nothing" })
         CHECK(parse_route("POST", bad).kind == Route::Kind::None);
     CHECK(parse_route("GET", "/jobs").kind == Route::Kind::None);
@@ -353,4 +363,265 @@ TEST_CASE("work list store: sha256 of a file", "[WorkList]")
     TempDir t;
     CHECK(Store::sha256_file(t.write("abc.txt", "abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     CHECK(Store::sha256_file((t.path / "none").string()).empty());
+}
+
+// ---- PR 5: manual Start, the dispatch ticket, following the printer ------------------------------------
+
+namespace {
+
+json u1_follow_row(const std::string& status, const std::string& task, Time at)
+{
+    json r         = u1_row();
+    r["status"]    = status;
+    r["task"]      = task;
+    r["status_at"] = at;
+    return r;
+}
+
+json start_body(long long rev)
+{
+    return json{ { "rev", rev }, { "confirm", true }, { "plate_clear", true } };
+}
+
+} // namespace
+
+TEST_CASE("work list store: a manual start needs the confirm sheet and a ready printer", "[WorkList]")
+{
+    TempDir           t;
+    const std::string file = t.write("Bracket.gcode", "G28\n");
+    Store             s(t.store());
+    s.load(NOW);
+    const std::string id = s.add(add_body(0, file), u1_row(), "desktop", NOW).body["id"];
+    const long long   rev = rev_of(s);
+
+    json no_confirm = start_body(rev);
+    no_confirm.erase("confirm");
+    CHECK(s.start(id, no_confirm, u1_row(), true, NOW).body["code"] == "confirm_required");
+    json no_plate = start_body(rev);
+    no_plate["plate_clear"] = false;
+    CHECK(s.start(id, no_plate, u1_row(), true, NOW).body["code"] == "plate_not_confirmed");
+    CHECK(s.start(id, start_body(rev - 1), u1_row(), true, NOW).body["code"] == "stale");
+    CHECK(s.start(id, start_body(rev), u1_row("sm:U1-0001", "printing"), true, NOW).body["code"] == "printer_busy");
+    CHECK(s.start(id, start_body(rev), json(), true, NOW).body["code"] == "unknown_printer");
+    json stale_row     = u1_row();
+    stale_row["stale"] = true;
+    CHECK(s.start(id, start_body(rev), stale_row, true, NOW).body["code"] == "status_unknown");
+    CHECK(s.start(id, start_body(rev), u1_row(), false, NOW).body["code"] == "needs_slicer");
+    json other         = start_body(rev);
+    other["printer"]   = "sm:U1-0002";
+    CHECK(s.start(id, other, u1_row(), true, NOW).body["code"] == "wrong_printer");
+    // Nothing changed so far.
+    CHECK(rev_of(s) == rev);
+    CHECK(s.snapshot().jobs[0].state == State::Queued);
+    CHECK_FALSE(s.dispatch_running(NOW));
+}
+
+TEST_CASE("work list store: Bambu without a LAN route is never started (manual only)", "[WorkList]")
+{
+    TempDir           t;
+    const std::string file = t.write("Box.gcode.3mf", "PK");
+    Store             s(t.store());
+    s.load(NOW);
+    json bambu = { { "id", "01P00A000000001" }, { "kind", "bambu" }, { "model", "Bambu Lab P1S" }, { "online", true },
+                   { "watched", true }, { "print_status", "IDLE" }, { "status_at", NOW - 2 }, { "lan_mode", false }, { "stale", false } };
+    json body  = add_body(0, file, json{ { "printer", "01P00A000000001" } });
+    body["job"]["sliced_for"]["printer_model"] = "Bambu Lab P1S";
+    const Reply a = s.add(body, bambu, "desktop", NOW);
+    REQUIRE(a.status == 200);
+    const Reply r = s.start(a.body["id"], start_body(rev_of(s)), bambu, true, NOW);
+    CHECK(r.status == 409);
+    CHECK(r.body["code"] == "manual_only");
+    // Hand off is the way: the job goes to History and its file is dropped.
+    const std::string path = s.payload_path(a.body["id"]);
+    REQUIRE(s.payload(a.body["id"]).status == 200);
+    CHECK(s.hand_off(a.body["id"], json{ { "rev", rev_of(s) } }, NOW).status == 200);
+    CHECK(s.snapshot().jobs.empty());
+    CHECK_FALSE(fs::exists(path));
+    const Reply h = s.history();
+    REQUIRE(h.body["rows"].size() == 1);
+    CHECK(h.body["rows"][0]["result"] == "handed_off");
+}
+
+TEST_CASE("work list store: start, redeem once, sent, follow the printer to Done", "[WorkList]")
+{
+    TempDir           t;
+    const std::string file = t.write("Bracket.gcode", "G28\n");
+    Store             s(t.store());
+    s.load(NOW);
+    const std::string id = s.add(add_body(0, file), u1_row(), "desktop", NOW).body["id"];
+    json body            = start_body(rev_of(s));
+    body["mapping"]      = "0:1";
+    const Reply st       = s.start(id, body, u1_row(), true, NOW);
+    REQUIRE(st.status == 200);
+    const std::string ticket = st.body["ticket"], attempt = st.body["attempt"];
+    CHECK(ticket.size() == 32);
+    CHECK(s.snapshot().jobs[0].state == State::Sending);
+    CHECK(s.snapshot().jobs[0].attempt.printer == "sm:U1-0001");
+    CHECK(s.snapshot().tokens.at("sm:U1-0001").used); // the click's token is spent
+    CHECK(s.dispatch_running(NOW));
+    // One dispatch at a time.
+    const std::string id2 = s.add(add_body(rev_of(s), file), u1_row(), "desktop", NOW).body["id"];
+    CHECK(s.start(id2, start_body(rev_of(s)), u1_row(), true, NOW).body["code"] == "dispatch_busy");
+
+    // The ticket is single use.
+    CHECK(s.redeem(json{ { "ticket", "nope" } }, NOW).status == 400);
+    const Reply rd = s.redeem(json{ { "ticket", ticket } }, NOW + 1);
+    REQUIRE(rd.status == 200);
+    CHECK(rd.body["overrides"]["mapping"] == "0:1");
+    CHECK(rd.body["dry_run"] == false);
+    CHECK(read(rd.body["payload_path"].get<std::string>()) == "G28\n");
+    CHECK(s.redeem(json{ { "ticket", ticket } }, NOW + 1).status == 410);
+
+    // A wrong attempt is refused; the right one moves it to Printing.
+    CHECK(s.outcome(id, json{ { "attempt", "x" }, { "result", "sent" } }, NOW + 5).status == 409);
+    REQUIRE(s.outcome(id, json{ { "attempt", attempt }, { "result", "sent" }, { "archive_id", "20261218-1" } }, NOW + 5).status == 200);
+    CHECK(s.snapshot().jobs[0].state == State::Printing);
+    CHECK(s.snapshot().jobs[0].attempt.archive_id == "20261218-1");
+    CHECK_FALSE(s.dispatch_running(NOW + 5));
+
+    // The printer still shows the previous print finished: that is not ours.
+    CHECK(s.observe_printers(json::array({ u1_follow_row("complete", "last.gcode", NOW + 10) }), NOW + 10) == 0);
+    CHECK(s.snapshot().jobs[0].state == State::Printing);
+    // Printing our file latches; then complete -> Done, History, payload dropped.
+    CHECK(s.observe_printers(json::array({ u1_follow_row("printing", "Bracket.gcode", NOW + 20) }), NOW + 20) == 1);
+    CHECK(s.snapshot().jobs[0].attempt.seen_printing);
+    const std::string path = s.payload_path(id);
+    CHECK(s.observe_printers(json::array({ u1_follow_row("complete", "Bracket.gcode", NOW + 30) }), NOW + 30) == 1);
+    REQUIRE(s.snapshot().jobs.size() == 1); // only the second job is left
+    CHECK(s.snapshot().jobs[0].id == id2);
+    CHECK_FALSE(fs::exists(path));
+    const Reply h = s.history();
+    REQUIRE(h.body["rows"].size() == 1);
+    CHECK(h.body["rows"][0]["result"] == "done");
+    CHECK(h.body["rows"][0]["archive_id"] == "20261218-1");
+}
+
+TEST_CASE("work list store: failed and lost sends, requeue and It printed", "[WorkList]")
+{
+    TempDir           t;
+    const std::string file = t.write("Bracket.gcode", "G28\n");
+    Store             s(t.store());
+    s.load(NOW);
+    const std::string id = s.add(add_body(0, file), u1_row(), "desktop", NOW).body["id"];
+
+    // Refused before anything left the PC -> Failed, keeps its file, can be queued again.
+    Reply st = s.start(id, start_body(rev_of(s)), u1_row(), true, NOW);
+    REQUIRE(st.status == 200);
+    REQUIRE(s.redeem(json{ { "ticket", st.body["ticket"] } }, NOW).status == 200);
+    REQUIRE(s.outcome(id, json{ { "attempt", st.body["attempt"] }, { "result", "failed" }, { "error", "refused" } }, NOW + 1).status == 200);
+    CHECK(s.snapshot().jobs[0].state == State::Failed);
+    CHECK(s.snapshot().jobs[0].attempt.error == "refused");
+    CHECK_FALSE(s.payload_path(id).empty());
+    CHECK(s.printed(id, json{ { "rev", rev_of(s) } }, NOW).status == 409); // only Unknown
+    REQUIRE(s.requeue(id, json{ { "rev", rev_of(s) } }).status == 200);
+    CHECK(s.snapshot().jobs[0].state == State::Queued);
+
+    // Went wrong after the upload began -> Unknown; "It printed" -> History.
+    st = s.start(id, start_body(rev_of(s)), u1_row(), true, NOW + 2);
+    REQUIRE(st.status == 200);
+    REQUIRE(s.redeem(json{ { "ticket", st.body["ticket"] } }, NOW + 2).status == 200);
+    REQUIRE(s.outcome(id, json{ { "attempt", st.body["attempt"] }, { "result", "lost" } }, NOW + 3).status == 200);
+    CHECK(s.snapshot().jobs[0].state == State::Unknown);
+    CHECK(s.requeue(id, json{ { "rev", rev_of(s) - 1 } }).status == 409); // stale
+    REQUIRE(s.printed(id, json{ { "rev", rev_of(s) } }, NOW + 4).status == 200);
+    CHECK(s.snapshot().jobs.empty());
+    CHECK(s.history().body["rows"][0]["result"] == "done");
+}
+
+TEST_CASE("work list store: a printer failing or cancelling the print keeps the job", "[WorkList]")
+{
+    TempDir           t;
+    const std::string file = t.write("Bracket.gcode", "G28\n");
+    Store             s(t.store());
+    s.load(NOW);
+    const std::string id = s.add(add_body(0, file), u1_row(), "desktop", NOW).body["id"];
+    const Reply       st = s.start(id, start_body(rev_of(s)), u1_row(), true, NOW);
+    REQUIRE(s.redeem(json{ { "ticket", st.body["ticket"] } }, NOW).status == 200);
+    REQUIRE(s.outcome(id, json{ { "attempt", st.body["attempt"] }, { "result", "sent" } }, NOW + 1).status == 200);
+    s.observe_printers(json::array({ u1_follow_row("printing", "bracket", NOW + 10) }), NOW + 10);
+    // A stale row says nothing.
+    json old = u1_follow_row("cancelled", "Bracket.gcode", NOW + 20);
+    old["stale"] = true;
+    CHECK(s.observe_printers(json::array({ old }), NOW + 20) == 0);
+    CHECK(s.observe_printers(json::array({ u1_follow_row("cancelled", "Bracket.gcode", NOW + 30) }), NOW + 30) == 1);
+    CHECK(s.snapshot().jobs[0].state == State::Cancelled);
+    CHECK_FALSE(s.payload_path(id).empty());
+}
+
+TEST_CASE("work list store: tickets expire and silent executors end in Unknown", "[WorkList]")
+{
+    TempDir           t;
+    const std::string file = t.write("Bracket.gcode", "G28\n");
+    Store             s(t.store());
+    s.load(NOW);
+    const std::string id = s.add(add_body(0, file), u1_row(), "desktop", NOW).body["id"];
+
+    // Never redeemed: Failed (nothing left the PC).
+    Reply st = s.start(id, start_body(rev_of(s)), u1_row(), true, NOW);
+    REQUIRE(st.status == 200);
+    CHECK(s.redeem(json{ { "ticket", st.body["ticket"] } }, NOW + Store::TICKET_TTL_S + 1).status == 410);
+    CHECK(s.observe_printers(json::array(), NOW + Store::TICKET_TTL_S + 1) == 1);
+    CHECK(s.snapshot().jobs[0].state == State::Failed);
+    REQUIRE(s.requeue(id, json{ { "rev", rev_of(s) } }).status == 200);
+
+    // Redeemed, then silence past the send deadline: Unknown.
+    st = s.start(id, start_body(rev_of(s)), u1_follow_row("standby", "last.gcode", NOW + 98), true, NOW + 100);
+    REQUIRE(st.status == 200);
+    REQUIRE(s.redeem(json{ { "ticket", st.body["ticket"] } }, NOW + 100).status == 200);
+    CHECK(s.observe_printers(json::array(), NOW + 200) == 0);
+    CHECK(s.observe_printers(json::array(), NOW + 101 + SEND_DEADLINE_S) == 1);
+    CHECK(s.snapshot().jobs[0].state == State::Unknown);
+
+    // An undelivered dispatch fails at once.
+    REQUIRE(s.requeue(id, json{ { "rev", rev_of(s) } }).status == 200);
+    const Time later = NOW + 5000;
+    st = s.start(id, start_body(rev_of(s)), u1_follow_row("standby", "last.gcode", later - 2), true, later);
+    REQUIRE(st.status == 200);
+    s.dispatch_undelivered(st.body["ticket"], "no window", later);
+    CHECK(s.snapshot().jobs[0].state == State::Failed);
+    CHECK_FALSE(s.dispatch_running(later));
+}
+
+TEST_CASE("work list store: a dry run changes nothing in the list", "[WorkList]")
+{
+    TempDir           t;
+    const std::string file = t.write("Bracket.gcode", "G28\n");
+    Store             s(t.store());
+    s.load(NOW);
+    const std::string id  = s.add(add_body(0, file), u1_row(), "desktop", NOW).body["id"];
+    const long long   rev = rev_of(s);
+    json body             = start_body(rev);
+    body["dry_run"]       = true;
+    const Reply st        = s.start(id, body, u1_row(), true, NOW);
+    REQUIRE(st.status == 200);
+    CHECK(st.body["dry_run"] == true);
+    CHECK(rev_of(s) == rev);
+    CHECK(s.snapshot().jobs[0].state == State::Queued);
+    CHECK(s.snapshot().tokens.count("sm:U1-0001") == 0);
+    const Reply rd = s.redeem(json{ { "ticket", st.body["ticket"] } }, NOW);
+    REQUIRE(rd.status == 200);
+    CHECK(rd.body["dry_run"] == true);
+    REQUIRE(s.outcome(id, json{ { "attempt", st.body["attempt"] }, { "result", "dry_run" } }, NOW + 1).status == 200);
+    const Reply l = s.list(NOW + 1);
+    CHECK(l.body["jobs"][0]["state"] == "queued");
+    CHECK(l.body["jobs"][0]["dry_run"]["ok"] == true);
+    CHECK(l.body["dispatch_running"] == false);
+}
+
+TEST_CASE("work list store: a pool job starts on the picked printer of its model", "[WorkList]")
+{
+    TempDir           t;
+    const std::string file = t.write("Bracket.gcode", "G28\n");
+    Store             s(t.store());
+    s.load(NOW);
+    const Reply a = s.add(add_body(0, file, json{ { "model", "Snapmaker U1" } }), json(), "desktop", NOW);
+    REQUIRE(a.status == 200);
+    const std::string id = a.body["id"];
+    CHECK(s.start(id, start_body(rev_of(s)), u1_row(), true, NOW).body["code"] == "printer_required");
+    json body       = start_body(rev_of(s));
+    body["printer"] = "sm:U1-0001";
+    const Reply st  = s.start(id, body, u1_row(), true, NOW);
+    REQUIRE(st.status == 200);
+    CHECK(s.snapshot().jobs[0].attempt.printer == "sm:U1-0001");
+    CHECK(s.snapshot().jobs[0].target_printer.empty()); // still a pool job
 }

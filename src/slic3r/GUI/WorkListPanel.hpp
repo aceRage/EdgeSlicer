@@ -21,8 +21,10 @@ namespace GUI {
 // "Work List" tab (tests/design_work_list_queue.md, PR 3): the hub's print queue as lanes per
 // printer or one list (resources/web/orca/worklist.html). The page is fed over the "wx" script
 // channel; this panel talks to the hub's loopback /hub/worklist routes (RemoteHub::worklist_call)
-// on worker threads. Behind Developer mode until PR 5 (D22). It can list, reorder, edit, hold,
-// remove, confirm a plate, pause and add sliced files; it starts nothing.
+// on worker threads. Behind Developer mode (D22). It can list, reorder, edit, hold, remove,
+// confirm a plate, pause and add sliced files, and (PR 5) start a job by hand after the confirm
+// sheet, hand it off to Bambu Connect, export its file, queue it again or mark it printed.
+// Nothing starts by itself.
 class WorkListPanel : public wxPanel
 {
 public:
@@ -44,6 +46,13 @@ private:
     // and the list is read again.
     void call(const std::string& action, const std::string& method, const std::string& sub, const nlohmann::json& body);
     void add_files(const std::string& printer_id);
+    // PR 5: the confirm sheet for a Start (the job's own file read back and matched against the
+    // printer: RemoteSend::preview_payload), answered with window.__worklistSheet(payload).
+    void start_preview(const std::string& job_id, const std::string& printer);
+    // PR 5: Hand off to Bambu Connect / Export a copy of the job's file. Both read the file's
+    // place from the hub on a worker, then act on the GUI thread.
+    void hand_off(const std::string& job_id, long long rev);
+    void export_file(const std::string& job_id);
     // The files' adds on a worker (rev read once, one retry on a stale rev each), then one sentence
     // for the page. `from` names the way in for the log: header, lane or drop.
     void add_paths(const std::vector<std::string>& paths, const std::string& printer_id, const char* from);

@@ -168,6 +168,11 @@ struct Filament
     int         index { 0 };
     std::string type, colour;
     double      grams { 0 };
+    // The tool the G-code prints it on (its T number, 0-based) when the project put the filament on
+    // another tool than its own number (GcodeArchive::Filament::tool); -1 = `index`. `index` is what
+    // a mapping names; the tool is what the printer's toolhead map and the nozzle checks need.
+    int         tool { -1 };
+    int         gcode_tool() const { return tool >= 0 ? tool : index; }
 };
 
 struct Attempt
@@ -175,6 +180,15 @@ struct Attempt
     std::string id, printer;
     Time        started_at { 0 };
     std::string archive_id, history_uid;
+    // PR 5: what following the printer needs. `file` is the name the printer was given (its job
+    // name is matched against it); `seen_printing` latches once the printer showed this job busy, so
+    // a row still showing the previous print's "finished" never finishes the new job; `sent_at` is
+    // when the executor said the start was accepted; `error` is the executor's or printer's words
+    // for a failed or lost send.
+    std::string file;
+    bool        seen_printing { false };
+    Time        sent_at { 0 };
+    std::string error;
 };
 
 struct Job
@@ -308,6 +322,24 @@ struct EventArgs
 
 // Applies the event when the transition is allowed; false (and the job unchanged) otherwise.
 bool apply(Job& j, Event e, const EventArgs& a = {});
+
+// ---- following a started job (PR 5) -------------------------------------------------------------------
+constexpr Time FOLLOW_FRESH_S  = 120;     // a printer row older than this says nothing about the job
+constexpr Time SEND_DEADLINE_S = 20 * 60; // a send with no word from its executor after this is Unknown
+
+// Is `printer_job` (what the printer row names as its job) the file we sent? Folders, the
+// extensions (.gcode, .gcode.3mf, .3mf) and case are ignored, and a name the printer cut short
+// (Bambu keeps the first 100 bytes) still matches. An empty name on either side matches: the
+// printer does not say.
+bool job_name_matches(const std::string& printer_job, const std::string& sent_file);
+
+enum class Follow { None, SeenPrinting, Finished, Failed, Cancelled };
+const char* follow_name(Follow f);
+// What a printer row says about a Printing job: only a watched, online row of the attempt's
+// printer at most FOLLOW_FRESH_S old counts. Busy with our file -> SeenPrinting (once). After that:
+// finished or idle -> Finished, failed -> Failed, cancelled -> Cancelled, busy with another file ->
+// Finished (ours must have ended for it to start). Before the latch nothing ends the job.
+Follow follow(const Job& j, const Printer& p, Time now);
 
 // ---- the stored document (design 6.2) ----------------------------------------------------------------
 struct HistoryRow

@@ -558,6 +558,66 @@ bool apply(Job& j, Event e, const EventArgs& a)
     return false;
 }
 
+// ---- following a started job (PR 5) --------------------------------------------------------------------
+
+// The stem of a job or file name: no folders, no .gcode / .gcode.3mf / .3mf, lower case, trimmed.
+static std::string follow_stem(const std::string& name)
+{
+    std::string s = name;
+    const size_t slash = s.find_last_of("/\\");
+    if (slash != std::string::npos) s = s.substr(slash + 1);
+    s = lower(trim(s));
+    for (const char* ext : { ".gcode.3mf", ".3mf", ".gcode" }) {
+        const size_t n = std::strlen(ext);
+        if (s.size() > n && s.compare(s.size() - n, n, ext) == 0) {
+            s.resize(s.size() - n);
+            break;
+        }
+    }
+    return trim(s);
+}
+
+bool job_name_matches(const std::string& printer_job, const std::string& sent_file)
+{
+    const std::string a = follow_stem(printer_job), b = follow_stem(sent_file);
+    if (a.empty() || b.empty()) return true;
+    if (a == b) return true;
+    // A name the printer cut short: the longer one starts with the shorter, and the shorter is not
+    // a mere fragment.
+    const std::string& shortn = a.size() < b.size() ? a : b;
+    const std::string& longn  = a.size() < b.size() ? b : a;
+    return shortn.size() >= 16 && longn.compare(0, shortn.size(), shortn) == 0;
+}
+
+const char* follow_name(Follow f)
+{
+    switch (f) {
+    case Follow::None: return "none";
+    case Follow::SeenPrinting: return "seen_printing";
+    case Follow::Finished: return "finished";
+    case Follow::Failed: return "failed";
+    case Follow::Cancelled: return "cancelled";
+    }
+    return "none";
+}
+
+Follow follow(const Job& j, const Printer& p, Time now)
+{
+    if (j.state != State::Printing || j.attempt.printer.empty() || p.id != j.attempt.printer) return Follow::None;
+    if (!p.watched || !p.online) return Follow::None;
+    if (p.status_at <= 0 || p.status_at > now + CLOCK_SKEW_S || now - p.status_at > FOLLOW_FRESH_S) return Follow::None;
+    const bool ours = job_name_matches(p.job, j.attempt.file);
+    if (state_busy(p.state)) {
+        if (ours) return j.attempt.seen_printing ? Follow::None : Follow::SeenPrinting;
+        return j.attempt.seen_printing ? Follow::Finished : Follow::None;
+    }
+    if (!j.attempt.seen_printing) return Follow::None; // still the previous print's state
+    if (p.state == "finished" || p.state == "idle") return Follow::Finished;
+    if (p.state == "failed") return Follow::Failed;
+    if (p.state == "cancelled") return Follow::Cancelled;
+    return Follow::None; // "" (unknown): wait for a word
+}
+
 // ---- JSON -----------------------------------------------------------------------------------------------------
 
 static json nozzles_json(const std::vector<double>& v)
@@ -588,8 +648,10 @@ json job_to_json(const Job& j)
     o["payload"]       = { { "name", j.payload_name }, { "size", j.payload_size }, { "sha256", j.payload_sha256 },
                            { "thumbnail", j.has_thumbnail } };
     json fil = json::array();
-    for (const Filament& f : j.filaments)
+    for (const Filament& f : j.filaments) {
         fil.push_back({ { "index", f.index }, { "type", f.type }, { "colour", f.colour }, { "grams", f.grams } });
+        if (f.tool >= 0) fil.back()["tool"] = f.tool;
+    }
     o["sliced_for"]       = { { "printer_model", j.model }, { "nozzles", nozzles_json(j.nozzles) }, { "bed_type", j.bed_type } };
     o["filaments"]        = fil;
     o["estimated_time_s"] = j.estimated_time_s;
@@ -602,7 +664,9 @@ json job_to_json(const Job& j)
     o["state"]            = state_name(j.state);
     o["block_reason"]     = block_name(j.block_reason);
     o["attempt"] = { { "id", j.attempt.id }, { "printer", j.attempt.printer }, { "started_at", j.attempt.started_at },
-                     { "archive_id", j.attempt.archive_id }, { "history_uid", j.attempt.history_uid } };
+                     { "archive_id", j.attempt.archive_id }, { "history_uid", j.attempt.history_uid },
+                     { "file", j.attempt.file }, { "seen_printing", j.attempt.seen_printing }, { "sent_at", j.attempt.sent_at },
+                     { "error", j.attempt.error } };
     o["source"]      = j.source;
     o["input_hash"]  = j.input_hash;
     o["note"]        = j.note;
@@ -643,6 +707,8 @@ bool job_from_json(const json& in, Job& j)
             fl.type   = str_of(f, "type");
             fl.colour = str_of(f, "colour");
             fl.grams  = num_of(f, "grams", 0);
+            const long long tool = int_of(f, "tool", -1);
+            fl.tool   = tool >= 0 && tool < 64 ? (int) tool : -1;
             j.filaments.push_back(fl);
         }
     j.estimated_time_s = int_of(in, "estimated_time_s", 0);
@@ -671,6 +737,10 @@ bool job_from_json(const json& in, Job& j)
         j.attempt.started_at = int_of(a, "started_at", 0);
         j.attempt.archive_id = str_of(a, "archive_id");
         j.attempt.history_uid = str_of(a, "history_uid");
+        j.attempt.file          = str_of(a, "file");
+        j.attempt.seen_printing = bool_of(a, "seen_printing", false);
+        j.attempt.sent_at       = int_of(a, "sent_at", 0);
+        j.attempt.error         = str_of(a, "error");
     }
     j.source      = str_of(in, "source", "desktop") == "phone" ? "phone" : "desktop";
     j.input_hash  = str_of(in, "input_hash");

@@ -125,6 +125,69 @@ Message parse_message(const std::string& raw)
         m.body = body;
         return m;
     }
+    // PR 5. <rev>:<id> forms.
+    for (const auto& [prefix, kind] : { std::pair<const char*, Message::Kind>{ "worklist_handoff:", Message::Kind::HandOff },
+                                        { "worklist_requeue:", Message::Kind::Requeue },
+                                        { "worklist_printed:", Message::Kind::Printed } }) {
+        const size_t n = std::strlen(prefix);
+        if (raw.compare(0, n, prefix) != 0) continue;
+        const std::string rest = raw.substr(n);
+        const size_t      a    = rest.find(':');
+        long long         rev  = 0;
+        if (a == std::string::npos || !parse_rev(rest.substr(0, a), rev) || !plain_id(rest.substr(a + 1))) return m;
+        m.kind = kind;
+        m.rev  = rev;
+        m.id   = rest.substr(a + 1);
+        return m;
+    }
+    if (raw.compare(0, 16, "worklist_export:") == 0) {
+        const std::string id = raw.substr(16);
+        if (!plain_id(id) || id.empty()) return m;
+        m.kind = Message::Kind::Export;
+        m.id   = id;
+        return m;
+    }
+    const bool preview = raw.compare(0, 23, "worklist_start_preview:") == 0;
+    if (preview || raw.compare(0, 15, "worklist_start:") == 0) {
+        const json j = json::parse(raw.substr(preview ? 23 : 15), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return m;
+        if (!j.contains("id") || !j["id"].is_string() || j["id"].get<std::string>().empty() || !plain_id(j["id"].get<std::string>())) return m;
+        std::string printer;
+        if (j.contains("printer")) {
+            if (!j["printer"].is_string()) return m;
+            printer = j["printer"].get<std::string>();
+            if (!printer.empty() && !WorkList::valid_target_id(printer)) return m;
+        }
+        // A wire the send takes: digits, ':', '-' and ',' only.
+        auto wire_ok = [](const json& v) {
+            if (!v.is_string() || v.get<std::string>().size() > 2000) return false;
+            for (char c : v.get<std::string>())
+                if (!((c >= '0' && c <= '9') || c == ':' || c == '-' || c == ',')) return false;
+            return true;
+        };
+        if (preview) {
+            m.kind    = Message::Kind::StartPreview;
+            m.id      = j["id"].get<std::string>();
+            m.printer = printer;
+            return m;
+        }
+        if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
+        // The tick is the person's: it must be there and true. The page never sends a dry run or a force.
+        if (!j.contains("plate_clear") || !j["plate_clear"].is_boolean() || !j["plate_clear"].get<bool>()) return m;
+        json body = { { "rev", j["rev"] }, { "confirm", true }, { "plate_clear", true } };
+        if (!printer.empty()) body["printer"] = printer;
+        for (const char* k : { "mapping", "ams_mapping" })
+            if (j.contains(k)) {
+                if (!wire_ok(j[k])) return m;
+                body[k] = j[k];
+            }
+        m.kind    = Message::Kind::Start;
+        m.id      = j["id"].get<std::string>();
+        m.rev     = j["rev"].get<long long>();
+        m.printer = printer;
+        m.body    = body;
+        return m;
+    }
     return m;
 }
 
@@ -410,8 +473,9 @@ json page_rows(const json& rows, long long now)
         std::string model = str("model_key");
         if (model.empty()) model = str("model");
         std::string state = !p.online ? "offline" : stale || p.state.empty() ? "unknown" : p.state;
-        out.push_back({ { "id", id }, { "name", name }, { "model", model }, { "online", p.online }, { "state", state },
-                        { "plate_offered", !stale && WorkList::can_confirm_plate(p) } });
+        out.push_back({ { "id", id }, { "name", name }, { "model", model }, { "kind", p.kind }, { "online", p.online }, { "state", state },
+                        { "plate_offered", !stale && WorkList::can_confirm_plate(p) },
+                        { "can_send", WorkList::capability(p).can_send } });
     }
     return out;
 }
