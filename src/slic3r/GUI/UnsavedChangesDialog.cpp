@@ -6,11 +6,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 #include <boost/algorithm/string.hpp>
 #include <boost/optional.hpp>
 
 #include <wx/tokenzr.h>
+#include <wx/checkbox.h>
+#include <wx/stattext.h>
 
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -805,6 +808,22 @@ UnsavedChangesDialog::UnsavedChangesDialog(const wxString &caption, const wxStri
     wxGetApp().UpdateDlgDarkUI(this);
 }
 
+UnsavedChangesDialog::UnsavedChangesDialog(const wxString &caption, const wxString &header, Preset::Type type, SyncExtruderParams params)
+    : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe),
+                wxID_ANY,
+                caption,
+                wxDefaultPosition,
+                wxDefaultSize,
+                wxCAPTION | wxCLOSE_BOX)
+    , m_sync_mode(true)
+    , m_sync_params(std::move(params))
+{
+    (void) type;
+    build_sync(header);
+    this->CenterOnScreen();
+    wxGetApp().UpdateDlgDarkUI(this);
+}
+
 UnsavedChangesDialog::UnsavedChangesDialog(Preset::Type type, PresetCollection *dependent_presets, const std::string &new_selected_preset, bool no_transfer)
     : m_new_selected_preset_name(new_selected_preset)
     , DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe),
@@ -824,6 +843,18 @@ UnsavedChangesDialog::UnsavedChangesDialog(Preset::Type type, PresetCollection *
 
 inline int UnsavedChangesDialog::ShowModal()
 {
+    // The copy dialog is a Yes/No choice. It must not take the unsaved-changes auto-transfer path.
+    if (m_sync_mode) {
+        if (RemoteAccess::dialog_mode() != RemoteAccess::Mode::Interactive) {
+            m_exit_action = Action::Discard;
+            RemoteAccess::get().note_attention("UnsavedChangesDialog", "discard");
+            return wxID_NO;
+        }
+        const int result = wxDialog::ShowModal();
+        if (m_exit_action == Action::Undef)
+            m_exit_action = Action::Discard;
+        return result;
+    }
     // Ultra: a phone/agent request is running on the GUI thread — nobody can click. Carry
     // the modifications over where that is offered (preset switch), otherwise let them go
     // (project load: the previous project was just saved with them).
@@ -2502,6 +2533,124 @@ std::string DiffPresetDialog::get_right_preset_name(Preset::Type type)
     return Preset::remove_suffix_modified(get_selection(cb));
 }
 
+}
+
+void UnsavedChangesDialog::build_sync(const wxString &header)
+{
+    SetBackgroundColour(*wxWHITE);
+    std::string icon_path = (boost::format("%1%/images/EdgeSlicerTitle.ico") % resources_dir()).str();
+    SetIcon(wxIcon(encode_path(icon_path.c_str()), wxBITMAP_TYPE_ICO));
+
+    auto *main = new wxBoxSizer(wxVERTICAL);
+    m_action_line = new wxStaticText(this, wxID_ANY, header, wxDefaultPosition, wxDefaultSize, 0);
+    m_action_line->SetFont(::Label::Body_13);
+    m_action_line->Wrap(FromDIP(520));
+    main->Add(m_action_line, 0, wxALL, FromDIP(16));
+
+    m_sync_modified_only = new wxCheckBox(this, wxID_ANY, _L("Only show modified values"));
+    m_sync_modified_only->SetValue(false);
+    m_sync_modified_only->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { refresh_sync_rows(); });
+    main->Add(m_sync_modified_only, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
+
+    m_sync_list = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(560), FromDIP(320)), wxVSCROLL);
+    m_sync_list->SetScrollRate(0, FromDIP(8));
+    auto *list = new wxBoxSizer(wxVERTICAL);
+
+    auto *header_row = new wxBoxSizer(wxHORIZONTAL);
+    header_row->Add(new wxStaticText(m_sync_list, wxID_ANY, _L("Setting")), 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(28));
+    for (size_t c = 0; c < m_sync_params.titles.size(); ++c) {
+        auto *title = new wxStaticText(m_sync_list, wxID_ANY, m_sync_params.titles[c]);
+        title->SetFont(::Label::Body_12);
+        header_row->Add(title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        title->SetMinSize(wxSize(FromDIP(72), -1));
+    }
+    list->Add(header_row, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
+
+    for (const auto &item : m_sync_params.positions) {
+        const std::string &key = item.first;
+        const SyncExtruderParams::Positions &positions = item.second;
+        if (m_sync_params.config == nullptr || m_sync_params.source < 0 ||
+            size_t(m_sync_params.source) >= positions.index.size())
+            continue;
+        const int from = positions.index[size_t(m_sync_params.source)];
+        if (from < 0)
+            continue;
+        const bool modified = m_sync_params.modified.count(key) > 0;
+        const wxString label = m_sync_params.labels.count(key) ? m_sync_params.labels.at(key) : from_u8(key);
+        const wxString from_value = get_string_value(key + "#" + std::to_string(from), *m_sync_params.config);
+
+        for (size_t c = 0; c < positions.index.size(); ++c) {
+            if (int(c) == m_sync_params.source || positions.index[c] < 0)
+                continue;
+            auto *row = new wxPanel(m_sync_list, wxID_ANY);
+            auto *row_sizer = new wxBoxSizer(wxHORIZONTAL);
+            auto *check = new ::CheckBox(row);
+            check->SetValue(m_sync_params.ticked.count(key) > 0);
+            row_sizer->Add(check, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+            auto *name = new wxStaticText(row, wxID_ANY, label + "  " + m_sync_params.titles[c]);
+            name->SetFont(::Label::Body_13);
+            if (modified)
+                name->SetForegroundColour(wxGetApp().get_label_clr_modified());
+            row_sizer->Add(name, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+            auto *value = new wxStaticText(row, wxID_ANY, from_value + "  ->  " +
+                get_string_value(key + "#" + std::to_string(positions.index[c]), *m_sync_params.config));
+            value->SetFont(::Label::Body_12);
+            row_sizer->Add(value, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+            row->SetSizer(row_sizer);
+            list->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(2));
+            m_sync_checks.push_back({ check, key, positions.index[c], row, modified });
+        }
+    }
+
+    m_sync_list->SetSizer(list);
+    main->Add(m_sync_list, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
+
+    auto *buttons = new wxBoxSizer(wxHORIZONTAL);
+    buttons->AddStretchSpacer(1);
+    auto *no = new Button(this, _L("No"));
+    auto *yes = new Button(this, _L("Yes"));
+    yes->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
+    no->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+        m_exit_action = Action::Discard;
+        EndModal(wxID_NO);
+    });
+    yes->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+        m_exit_action = Action::Transfer;
+        EndModal(wxID_YES);
+    });
+    buttons->Add(no, 0, wxRIGHT, FromDIP(8));
+    buttons->Add(yes, 0, wxRIGHT, FromDIP(16));
+    main->Add(buttons, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(12));
+
+    SetSizer(main);
+    Fit();
+    SetMinSize(wxSize(FromDIP(580), FromDIP(420)));
+}
+
+void UnsavedChangesDialog::refresh_sync_rows()
+{
+    const bool modified_only = m_sync_modified_only != nullptr && m_sync_modified_only->GetValue();
+    for (SyncCheck &item : m_sync_checks) {
+        if (item.row == nullptr)
+            continue;
+        const bool show = !modified_only || item.modified;
+        item.row->Show(show);
+        if (!show && item.check != nullptr)
+            item.check->SetValue(false);
+    }
+    if (m_sync_list != nullptr) {
+        m_sync_list->FitInside();
+        m_sync_list->Layout();
+    }
+}
+
+std::vector<std::pair<std::string, int>> UnsavedChangesDialog::get_sync_selection() const
+{
+    std::vector<std::pair<std::string, int>> selection;
+    for (const SyncCheck &item : m_sync_checks)
+        if (item.check != nullptr && item.check->GetValue() && item.row != nullptr && item.row->IsShown())
+            selection.emplace_back(item.key, item.index);
+    return selection;
 }
 
 }    // namespace Slic3r::GUI
