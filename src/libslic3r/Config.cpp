@@ -668,6 +668,8 @@ bool ConfigBase::set_deserialize_nothrow(const t_config_option_key &opt_key_src,
         auto iter = std::find(substitutions_ctxt.unrecogized_keys.begin(), substitutions_ctxt.unrecogized_keys.end(), opt_key_src);
         if (iter == substitutions_ctxt.unrecogized_keys.end())
             substitutions_ctxt.unrecogized_keys.push_back(opt_key_src);
+        if (opt_key_src == "min_layer_time_pause" && atof_decimal_point(value_src) > 0.)
+            substitutions_ctxt.had_min_layer_time_pause = true;
         return true;
     }
     // Orca: Bambu Studio's Global monotonic line is Monotonic line with global fill.
@@ -814,7 +816,8 @@ bool ConfigBase::set_deserialize_raw(const t_config_option_key &opt_key_src, con
     	substituted = result == ConfigHelpers::DeserializationResult::Substituted;
     } else {
 		//bool test = (opt_key == "filament_end_gcode");
-		success = opt->deserialize(value, append);
+		// A name the enum has but this option does not offer (support ironing with "lightning") is an unknown value here.
+		success = (! optdef->enum_values_only || optdef->has_enum_value(value)) && opt->deserialize(value, append);
 	    if (! success && substitutions_ctxt.rule != ForwardCompatibilitySubstitutionRule::Disable &&
 	        // Only allow substitutions of an enum value by another enum value or a boolean value with an enum value.
 	        // That means, we expect enum values being added in the future and possibly booleans being converted to enums.

@@ -1,4 +1,6 @@
 #include "ImageTrace.hpp"
+#include "format.hpp"
+#include "I18N.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -984,18 +986,18 @@ bool decode_trace_image(const std::string &data, TraceImage &out, std::string *e
         return false;
     };
     if (data.empty())
-        return fail("The image file is empty.");
+        return fail(L("The image file is empty."));
     if (data.size() > IMAGE_TRACE_MAX_FILE_SIZE)
-        return fail("The image file is too large.");
+        return fail(L("The image file is too large."));
     int w = 0, h = 0;
     if (!trace_image_dimensions(data, w, h))
-        return fail("Unsupported image format. Use a PNG or JPG image.");
+        return fail(L("Unsupported image format. Use a PNG or JPG image."));
     if (w > IMAGE_TRACE_MAX_SIDE || h > IMAGE_TRACE_MAX_SIDE || uint64_t(w) * uint64_t(h) > IMAGE_TRACE_MAX_PIXELS)
-        return fail("The image is too large (" + std::to_string(w) + " x " + std::to_string(h) + " px).");
+        return fail(Slic3r::format(_u8L("The image is too large (%1% x %2% px)."), std::to_string(w), std::to_string(h)));
     bool is_jpeg = uint8_t(data[0]) == 0xFF && uint8_t(data[1]) == 0xD8;
     bool ok      = is_jpeg ? decode_jpeg_data(data, out) : decode_png_data(data, out);
     if (!ok || out.empty() || out.width != w || out.height != h)
-        return fail("The image could not be decoded.");
+        return fail(L("The image could not be decoded."));
     return true;
 }
 
@@ -1066,7 +1068,7 @@ ImageTraceResult trace_image(const TraceImage &image, const ImageTraceParams &pa
 {
     ImageTraceResult result;
     if (image.empty()) {
-        result.error = "The image is empty.";
+        result.error = L("The image is empty.");
         return result;
     }
     const ImageTraceParams p = sanitize(params_in);
@@ -1138,7 +1140,7 @@ ImageTraceResult trace_image(const TraceImage &image, const ImageTraceParams &pa
         const bool remove_bg = p.remove_background && !has_alpha;
         Palette    pal       = compute_palette(analysis, p.colors + (remove_bg ? 1 : 0), remove_bg);
         if (pal.centers.empty()) {
-            result.error = "The image has no visible pixels.";
+            result.error = L("The image has no visible pixels.");
             return result;
         }
         int background = -1;
@@ -1223,7 +1225,7 @@ ImageTraceResult trace_image(const TraceImage &image, const ImageTraceParams &pa
         Polygons rings    = march(level.field, iso, mm_per_px, MAX_RINGS, too_many);
         if (too_many) {
             result.too_detailed = true;
-            result.error        = "The image is too detailed (noise or a photo?). Raise the smoothing, remove specks or use fewer colours.";
+            result.error        = L("The image is too detailed (noise or a photo?). Raise the smoothing, remove specks or use fewer colours.");
             return result;
         }
         ExPolygons shape = union_ex(rings, pftEvenOdd);
@@ -1238,7 +1240,7 @@ ImageTraceResult trace_image(const TraceImage &image, const ImageTraceParams &pa
         traced.push_back({std::move(shape), level.color});
     }
     if (traced.empty()) {
-        result.error = "Nothing to trace with these settings. Change the threshold or the number of colours.";
+        result.error = L("Nothing to trace with these settings. Change the threshold or the number of colours.");
         return result;
     }
 
@@ -1269,10 +1271,10 @@ ImageTraceResult trace_image(const TraceImage &image, const ImageTraceParams &pa
         result.layers.push_back(std::move(layer));
     }
     if (p.colors > 1 && result.colors_found > count)
-        result.warnings.push_back("Some colours had no shape left after removing specks.");
+        result.warnings.push_back(L("Some colours had no shape left after removing specks."));
     if (result.too_detailed) {
-        result.error = "The trace is too detailed for an SVG part. Raise the smoothing, the simplification or remove specks, "
-                       "or lower the resolution.";
+        result.error = L("The trace is too detailed for an SVG part. Raise the smoothing, the simplification or remove specks, "
+                         "or lower the resolution.");
         return result;
     }
     if (!write_svg)

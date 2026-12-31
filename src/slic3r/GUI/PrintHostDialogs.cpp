@@ -467,7 +467,8 @@ static wxString third_party_slot_tile_label(const PrintHostDevices::Status& st, 
 static int mapping_auto_match_choice(const PrintHostDevices::Status& st, const SendPlateFilament& f)
 {
     if (st.cfs) {
-        const int idx = PrintHostDevices::cfs_auto_match(f.type, f.colour, st.slots, true);
+        const int idx = st.k3 ? PrintHostDevices::k3_auto_match(f.type, f.colour, f.sliced_nozzle, st.slots) :
+                                PrintHostDevices::cfs_auto_match(f.type, f.colour, st.slots, true);
         return idx >= 0 ? idx + 1 : 0;
     }
     return PrintHostDevices::auto_match_slot(st.slots, f.colour, f.type, st.qidi_box);
@@ -726,19 +727,31 @@ void PrintHostSendDialog::apply_device_status()
             if (!text.IsEmpty())
                 text += "  ";
             const std::string variant = m_device_status.cfs_variant.empty() ? std::string("CFS") : m_device_status.cfs_variant;
-            text += format_wxstr(_L("%1%: each filament is fed from the slot picked below. \"As sliced\" leaves the printer on the external spool."),
-                                 from_u8(variant));
+            if (m_device_status.k3)
+                text += format_wxstr(_L("%1%: each filament is fed from the slot picked below."), from_u8(variant));
+            else
+                text += format_wxstr(_L("%1%: each filament is fed from the slot picked below. \"As sliced\" leaves the printer on the external spool."),
+                                     from_u8(variant));
         } else if (m_device_status.qidi_box && m_device_status.slots_have_filaments) {
             if (!text.IsEmpty())
                 text += "  ";
             text += _L("QIDI Box: each filament is fed from the slot picked below. A print is only started "
                        "once every filament has a slot.");
+        } else if (m_device_status.k3_holders && !m_device_status.note.empty()) {
+            if (!text.IsEmpty())
+                text += "  ";
+            text += _(from_u8(m_device_status.note));
         } else if ((m_device_status.happy_hare || m_device_status.afc) && m_device_status.slots_have_filaments) {
             if (!text.IsEmpty())
                 text += "  ";
             // Read-only on purpose: no gate or lane mapping goes out at print start.
             text += _L("Happy Hare / AFC: the gates or lanes are shown as the printer reports them. The slicer does not "
                        "set which one feeds each filament; the printer's own tool-to-gate map does.");
+        }
+        if (m_device_status.k3) {
+            if (!text.IsEmpty())
+                text += "\n";
+            text += k3_nozzle_note();
         }
         // A printer that may carry a QIDI Box and did not answer: nobody knows what its Box would
         // feed, so a print is not started without the person saying so.
@@ -923,6 +936,8 @@ public:
 // qidi_send_policy decides; this only asks the person where it says to.
 bool PrintHostSendDialog::confirm_qidi_start()
 {
+    if (m_device_status.k3 && !confirm_k3_start())
+        return false;
     using PrintHostDevices::QidiSendPolicy;
     const QidiSendPolicy policy = PrintHostDevices::qidi_send_policy(qidi_send_facts());
     // What this send saw in the Box, slot by slot, for the log a report comes with.
@@ -1028,12 +1043,125 @@ bool PrintHostSendDialog::confirm_qidi_start()
     return false;
 }
 
+std::vector<PrintHostDevices::K3SendProblem> PrintHostSendDialog::k3_problems() const
+{
+    if (!m_device_status.k3)
+        return {};
+    const std::vector<int>                        positions = mapping_choice_positions();
+    std::vector<PrintHostDevices::K3SendFilament> filaments;
+    for (const SendPlateFilament& p : m_plate_filaments) {
+        if (!p.used)
+            continue;
+        PrintHostDevices::K3SendFilament f;
+        f.index         = p.index;
+        f.sliced_nozzle = p.sliced_nozzle;
+        for (size_t i = 0; i < positions.size() && i < m_mapping_filament.size(); ++i)
+            if (m_mapping_filament[i] == p.index)
+                f.slot = positions[i];
+        filaments.push_back(f);
+    }
+    return PrintHostDevices::k3_send_problems(m_device_status, filaments);
+}
+
+wxString PrintHostSendDialog::k3_problem_lines(const std::vector<PrintHostDevices::K3SendProblem>& problems) const
+{
+    using Kind = PrintHostDevices::K3SendProblem::Kind;
+    wxString out;
+    for (const PrintHostDevices::K3SendProblem& p : problems) {
+        const wxString sliced = from_u8(format_diameter_to_str(p.sliced_nozzle));
+        const wxString nozzle = from_u8(format_diameter_to_str(p.nozzle));
+        wxString       line;
+        switch (p.kind) {
+        case Kind::NoSlot: line = format_wxstr(_L("Filament %1% has no CFS slot."), p.filament + 1); break;
+        case Kind::SlotNozzle:
+            line = format_wxstr(_L("Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm nozzle."), p.filament + 1,
+                                sliced, nozzle);
+            break;
+        case Kind::NoSuchNozzle:
+            line = format_wxstr(_L("Filament %1% was sliced for a %2% mm nozzle, and the printer reports no nozzle of that size."),
+                                p.filament + 1, sliced);
+            break;
+        case Kind::ToolNozzle:
+            line = format_wxstr(_L("Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% mm nozzle at position %4%."),
+                                p.filament + 1, sliced, nozzle, p.filament + 1);
+            break;
+        case Kind::EmptySlot: line = format_wxstr(_L("The printer reports the CFS slot of filament %1% as empty."), p.filament + 1); break;
+        case Kind::NoLoadedSlots: line = _L("The printer reports no loaded CFS slot."); break;
+        }
+        if (!out.IsEmpty())
+            out += "\n";
+        out += line;
+    }
+    return out;
+}
+
+wxString PrintHostSendDialog::k3_nozzle_note() const
+{
+    wxString nozzles;
+    for (size_t i = 0; i < m_device_status.k3_nozzles.size(); ++i) {
+        const PrintHostDevices::K3NozzleInfo& n = m_device_status.k3_nozzles[i];
+        wxString                              what;
+        auto                                  add = [&what](const wxString& part) {
+            if (!what.IsEmpty())
+                what += ", ";
+            what += part;
+        };
+        if (n.diameter > 0.)
+            add(format_wxstr(_L("%1% mm"), from_u8(format_diameter_to_str(n.diameter))));
+        else if (n.diameter == 0.)
+            add(_L("none fitted"));
+        if (!n.type.empty())
+            add(from_u8(n.type));
+        if (what.IsEmpty())
+            continue;
+        if (!nozzles.IsEmpty())
+            nozzles += "; ";
+        nozzles += format_wxstr(_L("Nozzle %1%: %2%"), i + 1, what);
+    }
+    if (!PrintHostDevices::k3_nozzle_sizes_known(m_device_status)) {
+        if (!nozzles.IsEmpty())
+            nozzles += "\n";
+        nozzles += _L("The printer did not report its nozzle sizes, so they are not checked against the sliced ones.");
+    }
+    return nozzles;
+}
+
+// CrealityPrint does not start a K3 whose nozzles or CFS slots do not fit the plate. The same here, but
+// only for what the printer positively reported (k3_send_problems): an answer that could not be read
+// never keeps a print from starting.
+bool PrintHostSendDialog::confirm_k3_start()
+{
+    const std::vector<PrintHostDevices::K3SendProblem> problems = k3_problems();
+    if (problems.empty())
+        return true;
+    std::vector<PrintHostDevices::K3SendProblem> blocking;
+    for (const PrintHostDevices::K3SendProblem& p : problems)
+        if (p.blocks)
+            blocking.push_back(p);
+    if (!blocking.empty()) {
+        MessageDialog(this,
+                      _L("The print was not started:") + "\n\n" + k3_problem_lines(blocking) + "\n\n" +
+                          _L("Correct this and try again, or press Upload to send the file without starting it."),
+                      _L("Creality K3"), wxOK | wxICON_WARNING)
+            .ShowModal();
+        BOOST_LOG_TRIVIAL(warning) << "PrintHostSendDialog: K3 print not started, " << blocking.size() << " blocking problem(s), first kind "
+                                   << (int) blocking.front().kind;
+        return false;
+    }
+    QidiStartQuestion q(this, k3_problem_lines(problems) + "\n\n" + _L("Start the print anyway?"), _L("Go back"), _L("Print anyway"), false,
+                        _L("Creality K3"));
+    const bool        anyway = q.ShowModal() == wxID_IGNORE;
+    BOOST_LOG_TRIVIAL(warning) << "PrintHostSendDialog: K3 start questioned (" << problems.size() << " problem(s), first kind "
+                               << (int) problems.front().kind << "), " << (anyway ? "printed anyway" : "not started");
+    return anyway;
+}
+
 // Every host but CrealityPrint: blocking with a busy cursor, exactly as the devices dialog's Test
 // does - a modal send dialog can afford one short request. This is main's behaviour, unchanged, for
 // U1 / Moonraker / QIDI / Elegoo / PrusaLink / Flashforge and every host that is not probed.
 //
-// CrealityPrint only: /info and then a port-9999 boxsInfo WebSocket, each with a 1 s deadline, on a
-// joinable worker owned by the dialog. Upload / Upload and Print stay disabled while "Checking
+// CrealityPrint only: /info and then a port-9999 boxsInfo WebSocket, each with a 1 s deadline (a K3
+// is asked for its nozzles there too, 3 s for all of it), on a joinable worker owned by the dialog. Upload / Upload and Print stay disabled while "Checking
 // printer..." is up so an early press cannot send an empty filament_mapping(). The worker never
 // touches `this`: its result is posted to the UI thread and dropped there when the dialog closed
 // (token->alive) or the person picked another device meanwhile (token->gen).
@@ -1041,7 +1169,7 @@ void PrintHostSendDialog::refresh_device_status()
 {
     m_device_status = PrintHostDevices::Status();
     // A Creality probe still out for the previous pick: drop its result, then wait for it (bounded
-    // by its two 1 s deadlines) so only one worker is ever alive.
+    // by its deadlines, 2 s or a K3's 4 s) so only one worker is ever alive.
     if (m_probe_token) {
         std::lock_guard<std::mutex> lock(m_probe_token->mtx);
         ++m_probe_token->gen;
@@ -1107,10 +1235,10 @@ void PrintHostSendDialog::refresh_device_status()
             BOOST_LOG_TRIVIAL(error) << "PrintHostSendDialog: Creality probe failed: " << e.what();
             st.probed = true;
             st.error  = e.what();
-            st.note   = "this printer did not answer";
+            st.note   = L("this printer did not answer");
         } catch (...) {
             st.probed = true;
-            st.note   = "this printer did not answer";
+            st.note   = L("this printer did not answer");
         }
         {
             std::lock_guard<std::mutex> lock(token->mtx);
@@ -1230,8 +1358,8 @@ void PrintHostSendDialog::rebuild_third_party_map_rows()
     model.slots     = third_party_slots_from(m_device_status.slots, m_device_status.mmu_grouped());
     model.read_only = third_party_map_read_only();
     model.mapping.resize(model.filaments.size(), -1);
-    // Always fill the visual auto-match, including read-only (K3): the cards show the match, but
-    // encode_filament_mapping() / filament_mapping() return empty when read_only.
+    // Always filled, including read-only: the cards show the match, but encode_filament_mapping() /
+    // filament_mapping() return empty when read_only.
     for (size_t i = 0; i < model.filaments.size(); ++i) {
         const SendPlateFilament* f = plate_filament(model.filaments[i].index);
         if (!f)
@@ -1255,6 +1383,10 @@ void PrintHostSendDialog::rebuild_third_party_map_rows()
                 if (m_device_status.slots[p].index == model.filaments[i].index)
                     model.mapping[i] = (int) p;
         }
+        // A K3 without a CFS likewise: T<n> prints from holder n, whatever its colour.
+        if (m_device_status.k3_holders)
+            model.mapping[i] = model.filaments[i].index >= 0 && model.filaments[i].index < (int) m_device_status.slots.size() ?
+                                   model.filaments[i].index : -1;
     }
 
     m_filament_map = new ThirdPartyFilamentMapPanel(m_mapping_panel);
@@ -1295,7 +1427,9 @@ void PrintHostSendDialog::rebuild_creality_options()
     };
 
     m_creality_sizer->Add(new wxStaticText(m_creality_panel, wxID_ANY, _L("Print options") + ":"), 0, wxBOTTOM, FromDIP(4));
-    if (m_device_status.cfs) {
+    // Not on a K3: with a CFS it always feeds from it (creality_use_cfs). The switch the other models
+    // share, and what it remembers, stay as they are.
+    if (m_device_status.cfs && !m_device_status.k3) {
         m_creality_use_cfs = add(_L("Use CFS"),
                                  _L("Feed the filaments from the CFS slots picked above. Untick it to print from the "
                                     "external spool instead."),
@@ -1320,7 +1454,8 @@ std::map<std::string, std::string> PrintHostSendDialog::extendedInfo() const
     const bool creality = m_creality_use_cfs || m_creality_calibrate || m_device_status.cfs;
     if (!creality)
         return out;
-    const bool use_cfs = m_creality_use_cfs && m_creality_use_cfs->GetValue();
+    const bool use_cfs = PrintHostDevices::creality_use_cfs(m_device_status, m_creality_use_cfs != nullptr,
+                                                            m_creality_use_cfs && m_creality_use_cfs->GetValue());
     out["useCFS"]         = use_cfs ? "1" : "0";
     out["enableSelfTest"] = (m_creality_calibrate && m_creality_calibrate->GetValue()) ? "1" : "0";
     if (!use_cfs)
@@ -1460,6 +1595,20 @@ void PrintHostSendDialog::update_mapping_note()
         } else {
             append_unique_mapping_lines(text, third_party_mismatch_warning());
         }
+    }
+    // A K3 says before the click what keeps the print from starting, or will be asked about.
+    if (m_device_status.k3) {
+        std::vector<PrintHostDevices::K3SendProblem> problems = k3_problems();
+        const bool blocked = std::any_of(problems.begin(), problems.end(), [](const PrintHostDevices::K3SendProblem& p) { return p.blocks; });
+        // mapping_warning() above already named the slot whose nozzle has another size.
+        problems.erase(std::remove_if(problems.begin(), problems.end(),
+                                      [](const PrintHostDevices::K3SendProblem& p) {
+                                          return p.kind == PrintHostDevices::K3SendProblem::Kind::SlotNozzle;
+                                      }),
+                       problems.end());
+        append_unique_mapping_lines(text, k3_problem_lines(problems));
+        if (blocked)
+            append_unique_mapping_lines(text, _L("This plate can be uploaded, but not started like this."));
     }
     const bool     was  = m_mapping_note->IsShown();
     m_mapping_note->SetLabel(text);
@@ -1705,7 +1854,7 @@ void PrintHostSendDialog::init()
     //     });
     // }
 
-    add_button(wxID_CANCEL,false, L("Cancel"));
+    add_button(wxID_CANCEL,false, _L("Cancel"));
     update_print_button();
     finalize();
 

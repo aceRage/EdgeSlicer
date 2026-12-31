@@ -44,7 +44,7 @@ std::string shutting_down_reply()
 
 } // namespace
 
-McpEndpoint::McpEndpoint(AutomationRuntime& runtime) : m_runtime(runtime) {}
+McpEndpoint::McpEndpoint(AutomationRuntime& runtime, std::string instance) : m_runtime(runtime), m_instance(std::move(instance)) {}
 
 McpEndpoint::~McpEndpoint() { close(); }
 
@@ -107,7 +107,7 @@ bool McpEndpoint::open(int port, std::string& err)
                           {"pid", int(getpid())},
                           {"version", Snapmaker_VERSION},
                           {"token", token}},
-                         m_discovery_error))
+                         m_discovery_error, m_instance))
         // Serving anyway: a client configured with the URL and token still connects; the launcher, which needs
         // the file, sees the reason in app_state.
         BOOST_LOG_TRIVIAL(warning) << "MCP server: " << m_discovery_error;
@@ -133,7 +133,7 @@ void McpEndpoint::close()
     // them before the endpoint goes away.
     m_http->stop(false);
     m_http.reset();
-    remove_discovery(path_from_utf8(data_dir()));
+    remove_discovery(path_from_utf8(data_dir()), m_instance);
     BOOST_LOG_TRIVIAL(info) << "MCP server endpoint closed";
 }
 
@@ -152,7 +152,9 @@ json McpEndpoint::describe() const
         out["url"]            = "http://127.0.0.1:" + std::to_string(port()) + "/mcp";
         out["token_source"]   = m_token_source;
         out["token_file"]     = path_to_utf8(mcp_dir(path_from_utf8(data_dir())) / "token");
-        out["discovery_file"] = path_to_utf8(discovery_path(path_from_utf8(data_dir())));
+        out["discovery_file"] = path_to_utf8(discovery_path(path_from_utf8(data_dir()), m_instance));
+        if (!m_instance.empty())
+            out["instance"] = m_instance;
         if (!m_discovery_error.empty())
             out["discovery_error"] = m_discovery_error;
     }

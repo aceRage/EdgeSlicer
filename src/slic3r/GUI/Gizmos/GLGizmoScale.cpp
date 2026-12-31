@@ -1,5 +1,6 @@
 #include "GLGizmoScale.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/CanvasInput.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Plater.hpp"
 
@@ -83,6 +84,8 @@ std::string GLGizmoScale3D::get_tooltip() const
 
 bool GLGizmoScale3D::on_mouse(const wxMouseEvent &mouse_event)
 {
+    // The grabbers first: they turn this event's position into the scale and offset applied below.
+    const bool used = use_grabbers(mouse_event);
     if (mouse_event.Dragging()) {
         if (m_dragging) {
             // Apply new temporary scale factors
@@ -101,7 +104,7 @@ bool GLGizmoScale3D::on_mouse(const wxMouseEvent &mouse_event)
             selection.scale_and_translate(get_scale(), get_offset(), transformation_type);
         }
     }
-    return use_grabbers(mouse_event);
+    return used;
 }
 
 void GLGizmoScale3D::data_changed(bool is_serializing)
@@ -176,7 +179,7 @@ void GLGizmoScale3D::on_start_dragging()
         m_starting.drag_position = grabbers_transform * m_grabbers[m_hover_id].center;
         m_starting.plane_center  = grabbers_transform * m_grabbers[4].center; // plane_center = bottom center
         m_starting.plane_nromal  = (grabbers_transform * m_grabbers[5].center - grabbers_transform * m_grabbers[4].center).normalized();
-        m_starting.ctrl_down = wxGetKeyState(WXK_CONTROL);
+        m_starting.ctrl_down = canvas_key_down(WXK_CONTROL);
         m_starting.box           = m_bounding_box;
 
         m_starting.center              = m_center;
@@ -227,7 +230,7 @@ void GLGizmoScale3D::update_grabbers_data()
     m_instance_center = (selection.is_single_full_instance() || selection.is_single_volume_or_modifier()) ? selection.get_first_volume()->get_instance_offset() : m_center;
 
     const Vec3d box_half_size   = 0.5 * m_bounding_box.size();
-    bool        ctrl_down     = wxGetKeyState(WXK_CONTROL);
+    bool        ctrl_down     = canvas_key_down(WXK_CONTROL);
 
 
     bool single_instance = selection.is_single_full_instance();
@@ -235,20 +238,20 @@ void GLGizmoScale3D::update_grabbers_data()
 
     // x axis
     m_grabbers[0].center = Vec3d(-(box_half_size.x()), 0.0, -box_half_size.z());
-    m_grabbers[0].color  = (ctrl_down && m_hover_id == 1) ? CONSTRAINED_COLOR : AXES_COLOR[0];
+    m_grabbers[0].color  = (ctrl_down && m_hover_id == 1) ? CONSTRAINED_COLOR : axis_color(X);
     m_grabbers[1].center = Vec3d(box_half_size.x(), 0.0, -box_half_size.z());
-    m_grabbers[1].color  = (ctrl_down && m_hover_id == 0) ? CONSTRAINED_COLOR : AXES_COLOR[0];
+    m_grabbers[1].color  = (ctrl_down && m_hover_id == 0) ? CONSTRAINED_COLOR : axis_color(X);
     // y axis
     m_grabbers[2].center = Vec3d(0.0, -(box_half_size.y()), -box_half_size.z());
-    m_grabbers[2].color  = (ctrl_down && m_hover_id == 3) ? CONSTRAINED_COLOR : AXES_COLOR[1];
+    m_grabbers[2].color  = (ctrl_down && m_hover_id == 3) ? CONSTRAINED_COLOR : axis_color(Y);
     m_grabbers[3].center = Vec3d(0.0, box_half_size.y(), -box_half_size.z());
-    m_grabbers[3].color  = (ctrl_down && m_hover_id == 2) ? CONSTRAINED_COLOR : AXES_COLOR[1];
+    m_grabbers[3].color  = (ctrl_down && m_hover_id == 2) ? CONSTRAINED_COLOR : axis_color(Y);
     // z axis do not show 4
     m_grabbers[4].center  = Vec3d(0.0, 0.0, -(box_half_size.z()));
     m_grabbers[4].enabled = false;
 
     m_grabbers[5].center = Vec3d(0.0, 0.0, box_half_size.z());
-    m_grabbers[5].color  = (ctrl_down && m_hover_id == 4) ? CONSTRAINED_COLOR : AXES_COLOR[2];
+    m_grabbers[5].color  = (ctrl_down && m_hover_id == 4) ? CONSTRAINED_COLOR : axis_color(Z);
     // uniform
     m_grabbers[6].center = Vec3d(-box_half_size.x(), -box_half_size.y(), -box_half_size.z());
     m_grabbers[6].color  = (ctrl_down && m_hover_id == 8) ? CONSTRAINED_COLOR : GRABBER_UNIFORM_COL;
@@ -260,7 +263,7 @@ void GLGizmoScale3D::update_grabbers_data()
     m_grabbers[9].color  = (ctrl_down && m_hover_id == 7) ? CONSTRAINED_COLOR : GRABBER_UNIFORM_COL;
     for (int i = 0; i < 6; ++i) {
         //m_grabbers[i].color       = AXES_COLOR[i / 2];
-        m_grabbers[i].hover_color = AXES_HOVER_COLOR[i / 2];
+        m_grabbers[i].hover_color = axis_hover_color(i / 2);
     }
     for (int i = 6; i < 10; ++i) {
         //m_grabbers[i].color       = GRABBER_UNIFORM_COL;
@@ -511,7 +514,7 @@ double GLGizmoScale3D::calc_ratio(const UpdateData& data) const
         ratio = (len_starting_vec + proj) / len_starting_vec;
     }
 
-    if (wxGetKeyState(WXK_SHIFT))
+    if (canvas_key_down(WXK_SHIFT))
         ratio = m_snap_step * (double)std::round(ratio / m_snap_step);
 
     return ratio;

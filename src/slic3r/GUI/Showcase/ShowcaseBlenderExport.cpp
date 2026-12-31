@@ -9,6 +9,7 @@
 // toolpaths, filaments, HDRI and pictures are gathered for it.
 
 #include "ShowcaseView.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include "ShowcaseRenderer.hpp"
 #include "ShowcaseTextures.hpp"
@@ -218,7 +219,7 @@ void ShowcaseView::on_blender_menu(wxWindow *anchor)
     menu.Append(ID_OPEN, _L("Open in Blender"));
     menu.AppendSeparator();
     menu.Append(ID_INSTALL, _L("Install the Blender add-on..."));
-    const int picked = anchor->GetPopupMenuSelectionFromUser(menu, wxPoint(0, anchor->GetSize().GetHeight()));
+    const int picked = popup_menu_selection(anchor, menu, wxPoint(0, anchor->GetSize().GetHeight()));
     if (picked == ID_EXPORT)
         on_export_blender(false);
     else if (picked == ID_OPEN)

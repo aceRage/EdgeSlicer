@@ -12,6 +12,7 @@
 #include "ShortestPath.hpp"
 #include "SupportCommon.hpp"
 #include "SupportInterlock.hpp"
+#include "Stabilizers.hpp"
 #include "SupportMergePlan.hpp"
 #include "SVG.hpp"
 #include "TreeSupportCommon.hpp"
@@ -1423,6 +1424,12 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
             raft_areas.push_back(expoly);
     }
 
+    // The side stabilizers' pillars stand on the raft too, as in generate_raft_base().
+    if (Polygons feet = stabilizer_raft_feet(*m_object); ! feet.empty()) {
+        append(raft_areas, union_ex(feet));
+        raft_areas = union_ex(raft_areas);
+    }
+
     // Orca: these styles size every raft layer by the first layer expansion, see ConfigManipulation.
     raft_areas = offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion));
 
@@ -2429,6 +2436,8 @@ void TreeSupport::draw_circles()
             for (size_t idx = range.begin(); idx < range.end(); ++idx) {
                 const Layer &layer = *m_object->get_layer(int(idx));
                 contact_surfaces[idx] = collect_region_slices_by_type(layer, stTop);
+                // Tops that print open (NoTopLayers.hpp) hold supports all the same.
+                polygons_append(contact_surfaces[idx], to_polygons(layer.open_tops_made));
                 polygons_append(contact_surfaces[idx], collect_region_slices_by_type(layer, stBottom));
                 contact_surfaces_bbox[idx] = get_extents(contact_surfaces[idx]);
             }

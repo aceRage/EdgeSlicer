@@ -105,6 +105,12 @@ public:
         // Paint Split (GLGizmoPaintSplit): split off a painted or picked region. Appended after
         // SplitToFit so the EType values before it are unchanged; its button sits after Split to Fit's.
         PaintSplit,
+        // Inset (GLGizmoInset): paint areas to sink into the part. Appended after PaintSplit so the EType
+        // values before it are unchanged; its button sits after Fuzzy skin's.
+        Inset,
+        // No top layers (GLGizmoNoTopLayers): paint tops that print without a shell. Appended after Inset so the
+        // EType values before it are unchanged; its button sits after Inset's.
+        NoTopLayers,
         //SlaSupports,
         // BBS
         //FaceRecognition,
@@ -278,6 +284,8 @@ public:
     bool is_enabled() const { return m_enabled; }
     // ORCA
     bool is_mouse_over_toolbar_icon(const Vec2d& mouse_pos) const { return get_gizmo_from_mouse(mouse_pos) != Undefined; }
+    // Edge: the tool whose toolbar icon is at this canvas pixel, or Undefined.
+    EType gizmo_at(const Vec2d& mouse_pos) const { return get_gizmo_from_mouse(mouse_pos); }
     void set_enabled(bool enable) { m_enabled = enable; }
 
     void set_icon_dirty() { m_icons_texture_dirty = true; }
@@ -287,6 +295,9 @@ public:
     void refresh_on_off_state();
     void reset_all_states();
     bool open_gizmo(EType type);
+    // The tool a warning of the slicer is about (PrintStateBase::SlicingNotificationType), Undefined for most: its
+    // notification opens it on the object.
+    static EType tool_for_slicing_warning(int message_id);
     bool check_gizmos_closed_except(EType) const;
 
     void set_hover_id(int id);
@@ -322,7 +333,9 @@ public:
             return nullptr;
     }
 
-    bool is_paint_gizmo();
+    bool is_paint_gizmo() const;
+    // Edge: an airbrush stroke or fill is not in the model yet (it is baked in the background).
+    bool paint_pending() const;
     // Whether an open `type` holds per-facet state of the selected object's meshes (its paint, or Paint
     // Split's selection), so an action that replaces those meshes must wait for it to close.
     static bool owns_mesh_annotations(EType type);

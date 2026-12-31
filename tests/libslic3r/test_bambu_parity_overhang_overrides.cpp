@@ -127,8 +127,16 @@ TEST_CASE("The filament overhang overrides are defined as in Bambu Studio", "[Ba
         CHECK(is_filament_flow_variant_option(key));
         CHECK(std::find(filament_keys.begin(), filament_keys.end(), key) != filament_keys.end());
     }
-    // D6: the process "totally" bucket is not revived.
-    CHECK_FALSE(print_config_def.has("overhang_totally_speed"));
+    // Orca #18556 (owner decision 2026-12-28, in place of D6's "no process bucket"): the process has a 100% speed of its
+    // own, off by default and stored per flow variant as the other overhang speeds of the process are.
+    const ConfigOptionDef *process = print_config_def.get("overhang_totally_speed");
+    REQUIRE(process != nullptr);
+    CHECK(process->type == coFloatsOrPercents);
+    CHECK_FALSE(process->nullable);
+    CHECK(process->default_value->serialize() == "0");
+    CHECK(is_process_flow_variant_option("overhang_totally_speed"));
+    const auto &print_keys = Preset::print_options();
+    CHECK(std::find(print_keys.begin(), print_keys.end(), "overhang_totally_speed") != print_keys.end());
     // In the static print config the G-code reads.
     PrintConfig print_config;
     CHECK(print_config.has("override_process_overhang_speed"));
@@ -335,4 +343,44 @@ TEST_CASE("A project 3MF keeps the filament overhang overrides", "[BambuParity][
     CHECK(ovr.speed[3] == Approx(12.));
     CHECK(ovr.totally == Approx(9.));
     CHECK(ovr.bridge == Approx(21.));
+}
+
+// ---- overhang_totally_speed, the process one (Orca #18556) ----
+
+TEST_CASE("A process preset's 100% overhang speed loads as a scalar and per variant", "[OverhangOverrides][Config][orca18556]")
+{
+    std::string key = "overhang_totally_speed", value = "10";
+    PrintConfigDef::handle_legacy(key, value);
+    CHECK(key == "overhang_totally_speed");
+
+    auto loaded = [](const std::string &json_value) {
+        return load_json_text("process.json", R"({ "type": "process", "name": "Overhang test", "overhang_totally_speed": )" + json_value + " }")
+            .opt_serialize("overhang_totally_speed");
+    };
+    CHECK(loaded(R"("50")") == "50");
+    CHECK(loaded(R"(["10"])") == "10");
+    CHECK(loaded(R"(["10", "20", "30"])") == "10,20,30");
+    CHECK(loaded(R"("50%")") == "50%");
+    // The stock presets that hold it are read in test_print_settings_carry.cpp, with the bundles.
+}
+
+TEST_CASE("The speed of a fully overhanging wall that is not straight", "[OverhangOverrides][orca18556]")
+{
+    const FilamentOverhangOverride off;
+    // The process value, at most the reference speed; 0 is none.
+    CHECK(overhang_curve_speed(off, 10., 60., false, 30.) == Approx(10.));
+    CHECK(overhang_curve_speed(off, 100., 60., false, 30.) == Approx(60.));
+    CHECK(overhang_curve_speed(off, 0., 60., false, 30.) == 0.);
+    // With the curled slowdown at most the 4/4 speed, whose 0 is the wall speed.
+    CHECK(overhang_curve_speed(off, 40., 60., true, 30.) == Approx(30.));
+    CHECK(overhang_curve_speed(off, 40., 60., true, 0.) == Approx(40.));
+    CHECK(overhang_curve_speed(off, 0., 60., true, 30.) == 0.);
+
+    // The filament's own 100% speed wins; at 0 the process one applies.
+    FilamentOverhangOverride on;
+    on.on      = true;
+    on.totally = 8.;
+    CHECK(overhang_curve_speed(on, 10., 60., false, 30.) == 0.);
+    on.totally = 0.;
+    CHECK(overhang_curve_speed(on, 10., 60., false, 30.) == Approx(10.));
 }

@@ -49,7 +49,7 @@ TabVisibilityPopup::TabVisibilityPopup(wxWindow*                                
     for (size_t i = 0; i < m_rows.size(); ++i) {
         const Row& row  = m_rows[i];
         auto*      line = new wxBoxSizer(wxHORIZONTAL);
-        auto*      box  = new CheckBox(m_panel);
+        auto*      box  = new ::CheckBox(m_panel);
         box->SetBackgroundColour(bg);
         box->SetValue(row.locked || row.shown);
         box->Enable(!row.locked);
@@ -131,7 +131,7 @@ void TabVisibilityPopup::popup_at(const wxPoint& pos)
     TabVisibilityPopupBase::Popup(nullptr);
 #else
     wxWindow* focus = nullptr;
-    for (CheckBox* b : m_boxes)
+    for (::CheckBox* b : m_boxes)
         if (b->IsEnabled()) {
             focus = b;
             break;
@@ -142,7 +142,7 @@ void TabVisibilityPopup::popup_at(const wxPoint& pos)
 
 void TabVisibilityPopup::toggle(size_t row)
 {
-    CheckBox* b = m_boxes[row];
+    ::CheckBox* b = m_boxes[row];
     b->SetValue(!b->GetValue());
     if (m_on_toggle)
         m_on_toggle(m_rows[row].key, b->GetValue());
@@ -152,7 +152,7 @@ void TabVisibilityPopup::show_all()
 {
     if (m_on_show_all)
         m_on_show_all();
-    for (CheckBox* b : m_boxes)
+    for (::CheckBox* b : m_boxes)
         b->SetValue(true);
 }
 

@@ -2,6 +2,7 @@
 #define slic3r_GCode_hpp_
 
 #include "libslic3r.h"
+#include "BrimSkirtReach.hpp"
 #include "ExPolygon.hpp"
 #include "GCodeWriter.hpp"
 #include "InfillVibration.hpp"
@@ -16,6 +17,7 @@
 #include "GCode/LayerTimeSpeedSmoothingFilter.hpp"
 #include "GCode/MinLayerTimePause.hpp"
 #include "GCode/MultiAcePurge.hpp"
+#include "GCode/ObjectFilamentOverrides.hpp"
 #include "GCode/RetractWhenCrossingPerimeters.hpp"
 #include "GCode/SpiralVase.hpp"
 #include "GCode/ToolOrdering.hpp"
@@ -67,7 +69,13 @@ public:
     // so the "last use" check stays print-wide-index-correct regardless of which object or
     // support layer we are on.
     std::string pre_toolchange(GCode &gcodegen, double print_z);
-    std::string post_toolchange(GCode &gcodegen);
+    // Heats the new tool to its print temperature and waits for it (tool_change_temprature_wait). change_gcode is the
+    // printer's own change G-code as written into the file: with standby_temperature_delta 0 nothing more is written when
+    // that already waited for the temperature. priming: the tool pushes filament right after the change, so it is waited
+    // for whatever tool_change_temprature_wait says, unless change_gcode waited.
+    // first_layer: the next extrusion is on the first layer, whatever layer was printed last (the change to the next
+    // object of a print by object).
+    std::string post_toolchange(GCode &gcodegen, const std::string &change_gcode, bool priming, bool first_layer = false);
     // Edge (U1 tower pre-cool): what fills the Type 2 tower's [tower_precool_gcode] for the current (outgoing) tool:
     // "M400" and "M104 S<max(precool target, standby)> T<tool> ;cooldown tower pre-cool" (no trailing newline), or
     // nothing. Call before the tool change, with the print_z pre_toolchange() will get.
@@ -77,7 +85,7 @@ private:
     // The temperature pre_toolchange() parks the current tool at: 0 on its last use, its idle_temperature, or its print
     // temperature + standby_temperature_delta; std::nullopt when it writes no line.
     std::optional<int> standby_temperature(GCode &gcodegen, double print_z) const;
-    int _get_temp(const GCode &gcodegen) const;
+    int _get_temp(const GCode &gcodegen, bool first_layer = false) const;
 };
 
 class Wipe {
@@ -150,8 +158,8 @@ public:
         m_is_first_print(true),
         m_last_wipe_tower_print_z(print_config.z_offset.value),
         m_z_offset(print_config.z_offset.value),
-        m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(print_config)),
-        m_sparse_layers_combined(wipe_tower_sparse_layers_combined(print_config))
+        m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(print_config, position != nullptr)),
+        m_sparse_layers_combined(wipe_tower_sparse_layers_combined(print_config, position != nullptr))
     {
         // Precomputed rather than accumulated while emitting, so that the clearance validator and
         // the emitter cannot disagree about where the compacted tower sits on any given layer.
@@ -176,6 +184,10 @@ public:
                             bool local_z_unplanned = false,
                             double local_z_nominal_layer_z = -1.);
     bool is_empty_wipe_tower_gcode(GCode &gcodegen, int extruder_id, bool finish_layer);
+    // Whether this layer needs a change to extruder_id that tool_change() would leave out without a word: the tower has
+    // ended, it prints nothing on this layer, or it planned to finish the layer with extruder_id already loaded.
+    // The caller then changes the tool itself. Any other disagreement with the plan still throws.
+    bool misses_tool_change(const GCode &gcodegen, int extruder_id) const;
     // The filament the next planned tool change of this layer starts from, or -1 when none is left.
     int planned_current_tool() const
     {
@@ -315,7 +327,8 @@ std::string              format_nozzle_change_block(int  old_filament_id,
 // above num_tools (out_of_range set), give initial_tool unchanged. Free function so libslic3r_tests can reach it
 // (tests/libslic3r/test_bed_leveling_tool.cpp).
 int resolve_bed_leveling_extruder(int setting, int num_tools, int initial_tool, bool *out_of_range = nullptr);
-// The nozzle temperature for that tool from the per-filament list the start G-code indexes: the tool's own entry,
+// The nozzle temperature for that tool from the list the start G-code indexes, which is by tool where the filaments are on
+// other tools (GCodeWriter::output_tools()): the tool's own entry,
 // else (no filament for that tool) initial_tool's, read as the placeholder parser reads nozzle_temperature[initial_tool]
 // (an index past the list reads entry 0). 0 for an empty list.
 int bed_leveling_nozzle_temperature(const std::vector<int> &nozzle_temperatures, int leveling_tool, int initial_tool);
@@ -441,19 +454,39 @@ public:
     void            shared_pass_visit(double member_print_z);
     std::string     shared_pass_lift(ExtrusionRole role = erNone);
     std::string     shared_pass_travel_to(const Point& point, ExtrusionRole role, const std::string& comment, double target_z);
+    // Retract where the nozzle is, before a visit's or the layer end's way up.
+    std::string     shared_pass_retract(ExtrusionRole role);
+    // The travel acceleration and jerk of the first layer (0: leave them).
+    void            first_layer_travel_limits(unsigned int &acceleration, double &jerk) const;
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, ExtrusionRole role = erNone);
     // extra: Bambu Studio's extra_retract, filament pushed on top of the unretract (nothing when nothing is retracted).
     std::string     unretract(double extra = 0., double speed = 0.) { return m_writer.unlift() + m_writer.unretract(extra, speed); }
     // Orca #15144: defer_temp_wait (wait_for_temp_on_wipe_tower) raises the new filament's target ahead
     // of the tool change and leaves the blocking wait to the wipe tower.
-    std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false);
+    // priming: a change of the prime tower's priming lines (see OozePrevention::post_toolchange()).
+    std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false,
+                                 bool priming = false);
+    // Print by object, after the start G-code: M104 S0 for the tools that only later objects print with.
+    std::string     switch_off_later_objects_tools(const std::vector<unsigned int> &printed, const std::vector<unsigned int> &first_object);
+    // set_extruder() without the object pressure advance restore (object filament overrides PR 2).
+    std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming);
     // Emit PA for this filament's active flow variant (Standard / High-Flow), not raw column = id.
     // reset_adaptive=false keeps the two set_extruder sites that historically skipped the reset.
     std::string     set_filament_pressure_advance(unsigned filament_id, bool reset_adaptive = true);
     // Orca: Adaptive PA. Tell the adaptive PA processor a tool change has just set the PA to `pa`.
     // Returns G-code to append right after that PA command (empty outside the layer pipeline).
     std::string     reset_adaptive_pa(double pa);
+    // Object filament overrides PR 2: the filament's own pressure advance again when an object's is in force (before
+    // the wipe tower, a tool change and the end G-code); empty otherwise.
+    std::string     object_override_pa_baseline();
+    // Object filament overrides PR 3: the filament's own fans again (a fan tag for CoolingBuffer) when an object's are
+    // in force (before the wipe tower and a tool change); empty otherwise, and outside the cooling pipeline.
+    std::string     object_override_fan_baseline();
+    // Object filament overrides PR 5: the filament's own nozzle temperature again (M104, no wait) when an object's
+    // in-layer temperature (case C, the opt-in) is in force: before the wipe tower, a tool change, the layer 1 -> 2
+    // switch and the end G-code. Empty otherwise.
+    std::string     object_override_temperature_baseline();
     bool is_BBL_Printer();
     // Orca #12781: Print::wipe_tower_type(), Type2 without a print.
     WipeTowerType wipe_tower_type() const;
@@ -564,13 +597,24 @@ private:
         const LayerTools &layer_tools,
         const Layer& layer,
         unsigned int extruder_id,
-        std::vector<coordf_t> &skirt_done);
+        std::vector<coordf_t> &skirt_done,
+        std::optional<Polygons> &skirt_cut);
     std::string generate_object_skirt_group(const Print &print,
         const PrintObject &object,
         size_t instance_id,
         const LayerTools &layer_tools,
         const Layer& layer,
         unsigned int extruder_id);
+    // `brim` as it is, or `cut`: its part within reach of the nozzle that prints extruder_id. `area`: what the lines
+    // fill, empty when not known.
+    const ExtrusionEntityCollection& brim_within_reach(const Print &print,
+        unsigned int extruder_id,
+        const ExtrusionEntityCollection &brim,
+        const ExPolygons &area,
+        const std::vector<ObjectID> &objects,
+        ExtrusionEntityCollection &cut);
+    // One notice for the plate's cut brims and one for its cut skirts.
+    void        warn_cut_to_reach(Print &print) const;
     std::string generate_object_brim(const Print &print,
         const PrintObject &object,
         size_t instance_id,
@@ -593,10 +637,9 @@ private:
         const size_t                     single_object_idx = size_t(-1),
         // BBS
         const bool                       prime_extruder = false);
-    // Edge (min_layer_time_pause): the park-and-return block that ends a layer whose pause target is `target`
-    // seconds (see GCode/MinLayerTimePause.hpp), or empty when there is nowhere to park.
-    // Edge (consistent layer time PR 3): clt_wait != cltwOff makes it the mode's wait block (cltwPrimeTower parks
-    // over the prime tower when there is one), with extra_retract mm taken and given back at the park position.
+    // Edge (consistent layer time PR 3): the park-and-return block a layer waits in for the rest of `target` seconds (see
+    // GCode/MinLayerTimePause.hpp), or empty when there is nowhere to park. clt_wait is not cltwOff; cltwPrimeTower parks
+    // over the prime tower when there is one. extra_retract mm are taken and given back at the park position.
     // Edge (consistent layer time PR 4): builds m_min_layer_pause_sites once; the point over the tower's middle the time
     // tower's wait stands at (none without a reachable tower).
     void                 ensure_min_layer_pause_sites(const Print &print);
@@ -605,9 +648,10 @@ private:
     // extrusion instead of standing (the DWELL tag line carries the span, CoolingBuffer writes the moves).
     // Edge (consistent layer time PR 8): clt_dip lets the wait carry the nozzle temperature dip (the time tower is printed
     // after it); consistent_layer_time_dip() decides whether it does.
+    // wait_tolerance >= 0: the wait of a print the mode cannot even out the speeds of (consistent_layer_time_wait_target()).
     std::string min_layer_time_pause_block(const Print &print, const std::vector<LayerToPrint> &layers, size_t single_object_idx, double target,
-                                           ConsistentLayerTimeWait clt_wait = cltwOff, double extra_retract = 0., bool tower_shuttle = false,
-                                           bool clt_dip = false);
+                                           ConsistentLayerTimeWait clt_wait, double extra_retract, bool tower_shuttle, bool clt_dip,
+                                           double wait_tolerance = -1.);
     // The nozzle temperature dip for a consistent layer time wait of this extruder (filament), or none: dip 0, a Bambu
     // Lab printer (design 8.4, v1), a calibration print, a print mode, the filament still at its first layer temperature,
     // a hotend cooling or heating rate that is missing or 0, or no room above the filament's lowest temperature.
@@ -652,12 +696,16 @@ private:
     using ConstExtrusionEntitiesPtr = std::vector<const ExtrusionEntity*>;
     // Orca: pass the complete collection of region perimeters to the extrude loop to check whether the wipe before external loop
     // should be executed
-    std::string     extrude_entity(const ExtrusionEntity &entity, std::string description = "", double speed = -1.,
+    // wall_order: where a wall stands in the print order, for its staggered seam. Only extrude_perimeters() knows it; the
+    // others pass an empty one, which staggers without looking at the order.
+    std::string     extrude_entity(const ExtrusionEntity &entity, std::string description, double speed,
+                                   const SeamPlacer::WallOrder& wall_order,
                                    const ConstExtrusionEntitiesPtr& region_perimeters = {},
                                    const WipeInwardSupport* wipe_support = nullptr);
     // Orca: pass the complete collection of region perimeters to the extrude loop to check whether the wipe before external loop
     // should be executed, and which of them the loop is (loop_in_region), so that it is not taken for its own neighbour
-    std::string     extrude_loop(ExtrusionLoop loop, std::string description, double speed = -1.,
+    std::string     extrude_loop(ExtrusionLoop loop, std::string description, double speed,
+                                 const SeamPlacer::WallOrder& wall_order,
                                  const ConstExtrusionEntitiesPtr& region_perimeters = {},
                                  const Point* start_point = nullptr, const WipeInwardSupport* wipe_support = nullptr,
                                  const ExtrusionEntity* loop_in_region = nullptr);
@@ -748,7 +796,7 @@ private:
 		const size_t                     				 single_object_instance_idx);
 
     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
-    std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+    std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing, bool waves = false);
     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
 
     // BBS
@@ -770,7 +818,89 @@ private:
     // reads on every path, resolved in apply_print_config (the only place the
     // filament options of m_config change during an export).
     ResolvedFilamentFlow                m_filament_flow;
+    // Per filament: the flow (mm3/s) the custom G-codes get for one without a flow limit (filament_max_volumetric_speed
+    // 0), which they would write as F0. Set by _do_export.
+    std::vector<double>                 m_no_limit_flow;
     DynamicConfig                       m_calib_config;
+    // Object filament overrides (PR 1): each object's z-hop / retraction / wipe values, written into the active
+    // filament's slot of m_config and m_writer.config while the object prints (one ObjectOverrideVisit per visit).
+    ObjectFilamentOverrides             m_obj_filament_overrides;
+    // PR 2: the object pressure advance last written (none = the filament's own is in force) and its filament.
+    std::optional<double>               m_obj_pa_written;
+    unsigned int                        m_obj_pa_filament { 0 };
+    // PR 2: the flow-cap marker for the layer-time stages (consistent layer time, layer time speed smoothing) is
+    // written only while one of them runs; the last value written (-1 = the filament's own cap).
+    bool                                m_obj_cap_marker_on { false };
+    double                              m_obj_cap_marker { -1. };
+    int                                 m_obj_cap_marker_layer { -1 };
+    // PR 3: some object sets a fan value, so the fan tags are written; the values of the last tag written (empty = the
+    // filament's own, ObjectFilamentOverrides::fan_tag()). CoolingBuffer keeps the last tag's values in force too.
+    bool                                m_obj_fan_tag_on { false };
+    std::string                         m_obj_fan_written;
+    std::string                         close_role_based_fan_regions();
+    // PR 4: the overhang fan threshold of the object being printed (OverhangFanThreshold), or `filament_threshold`.
+    int                                 object_overhang_fan_threshold(int filament_threshold) const;
+    std::string                         object_override_extrusion_state();
+    // Review #1573 (a): the object's pressure advance, written after the travel's label change so that it sits inside
+    // the object's own label block; object_override_label_hook() writes the filament's again outside every block.
+    std::string                         object_override_visit_state();
+    std::string                         object_override_label_hook(bool start);
+    std::optional<double>               object_override_wanted_pa(unsigned int filament);
+    std::optional<int>                  object_override_wanted_temperature(unsigned int filament);
+    std::string                         object_override_pa_baseline_for_other_filament(unsigned int filament);
+    // PR 5, case B (print by object): the plate's nozzle temperature vectors (m_config after the export's config is
+    // applied: interface temperatures and case A deltas in), and the case B filaments. Empty = no case B on the plate.
+    std::set<unsigned int>              m_obj_temp_by_object;
+    std::vector<int>                    m_obj_temp_base_other;
+    std::vector<int>                    m_obj_temp_base_first;
+    // The delta each case B filament had in the last block (missing = 0, the start G-code's temperatures).
+    std::map<unsigned int, int>         m_obj_temp_block_delta;
+    // Writes `object`'s case B temperatures into m_config for its block (the plate's for every other filament), so every
+    // temperature the block writes (the M104 between copies, the layer 1 -> 2 switch, tool changes) is the object's.
+    // Returns the wait (estimate tag + M109) for `filament`, the first filament of the block, when its temperature
+    // changes from the one the nozzle was left at (the start G-code's for the first copy). Empty otherwise.
+    std::string                         begin_object_temperature_block(const PrintObject &object, unsigned int filament,
+                                                                       bool first_copy);
+    // Case B on a printer whose idle nozzle or tool is cooled and pre-heated by time: the copy's temperatures as tags
+    // (ObjectFilamentOverrides::NOZZLE_TEMPERATURE_TAG), written before the copy's first tool change.
+    std::string                         object_temperature_tags() const;
+    // Case B on a Bambu printer with two nozzles, after a change to `filament` inside a copy: its temperature (M104). Its
+    // nozzle may still have the last copy's: the change G-code sets none, and a short idle time has no pre-heat. For every
+    // filament of the plate: one without a change of its own may share its nozzle with one that has.
+    std::string                         object_temperature_after_change(unsigned int filament);
+    // The plate's temperatures back into m_config (after the last copy, before the end G-code).
+    void                                end_object_temperature_blocks();
+    // What the custom G-codes read as the filaments' nozzle temperatures ({temperature[..]}, [nozzle_temperature], the first
+    // layer's), from m_config: the change and filament start G-codes heat to them, so they follow the copy too.
+    void                                publish_nozzle_temperatures();
+    // PR 5, case C with the opt-in: the filaments whose temperature changes inside layers, and the (filament,
+    // temperature) last written for an object (none = the filament's own is in force).
+    std::set<unsigned int>              m_obj_temp_in_layers;
+    std::optional<std::pair<unsigned int, int>> m_obj_temp_written;
+    // The temperature `filament` prints at now, without an object's delta: the first layer's while the filament is in
+    // its first layer phase (as OozePrevention::_get_temp()), the other layers' after.
+    int                                 filament_nozzle_temperature_now(unsigned int filament) const;
+    int                                 filament_nozzle_temperature_now(unsigned int filament, const PrintConfig &config) const;
+    // M104 / M109 of `temperature` for `filament`, naming its tool as the layer 1 -> 2 switch does.
+    std::string                         write_filament_nozzle_temperature(unsigned int filament, int temperature, bool wait);
+    // Tool changes: the filament's own values again (set_extruder()); on a Bambu printer written by set_extruder_impl()
+    // after the last object's end label when this is set.
+    bool                                m_obj_baselines_at_change { false };
+    bool                                object_override_change_pending() const;
+    std::string                         object_override_change_baselines();
+    // An object visit: the object's filament overrides apply until it goes out of scope. Does nothing on a
+    // plate with no override.
+    class ObjectOverrideVisit
+    {
+    public:
+        ObjectOverrideVisit(GCode &gcodegen, const PrintObject &object);
+        ~ObjectOverrideVisit();
+        ObjectOverrideVisit(const ObjectOverrideVisit &)            = delete;
+        ObjectOverrideVisit &operator=(const ObjectOverrideVisit &) = delete;
+
+    private:
+        GCode *m_gcodegen { nullptr };
+    };
     // Calib_Temp_Retract_Grid only: the writer's retraction_length is mutated per column
     // and restored at the end of the print so a later toolchange uses the preset.
     bool                                m_temp_retract_saved_retract { false };
@@ -889,7 +1019,7 @@ private:
     bool                                m_last_pos_defined;
 
     std::unique_ptr<CoolingBuffer>                 m_cooling_buffer;
-    // Edge (min_layer_time_pause): park candidates' obstacles, built on the first pause of an export.
+    // Edge (consistent layer time): park candidates' obstacles, built on the first wait of an export.
     std::unique_ptr<MinLayerTimePause::Sites>      m_min_layer_pause_sites;
     // After CoolingBuffer / before FanMover. Null when mode is Off (streaming, no extra buffer).
     std::unique_ptr<LayerTimeSpeedSmoothingFilter> m_layer_time_speed_smoothing;
@@ -900,6 +1030,8 @@ private:
     float                                          m_consistent_layer_time_target { 0.f };
     bool                                           m_consistent_layer_time_auto { false };
     float                                          m_consistent_layer_time_floor { 0.f };
+    // consistent_layer_time_wait_target(): above 0 only where the mode does not act but short layers still wait.
+    float                                          m_consistent_layer_time_wait_target { 0.f };
     // PR 7 (task B): the last layer ended with the mode's own G-code (CLT_ONLY tags), so the next layer change's retract
     // and wipe happen where that G-code left the head (over the time tower or the park spot): the mode's own too.
     bool                                           m_clt_only_tail { false };
@@ -925,6 +1057,18 @@ private:
     
     // Heights (print_z) at which each grouped skirt has already been extruded.
     std::vector<std::vector<coordf_t>>   m_skirt_group_done;
+    // Dual-nozzle printers (BrimSkirtReach.hpp); empty on every other printer, and then none of this does anything.
+    NozzleReach                          m_nozzle_reach;
+    // Per skirt group: what the skirt is cut to from the first layer on that its nozzle does not reach. Kept for the
+    // layers above, so a skirt of several layers never prints past the end of the layer below.
+    std::vector<std::optional<Polygons>> m_skirt_group_cut;
+    // Per skirt group: the filament that lays it on the layer being printed when the one whose turn it is does not reach
+    // all of it, else -1.
+    std::vector<int>                     m_skirt_group_filament;
+    // For the notices: the objects whose brims were cut and the nozzles (0-based) that laid them, and the skirts' nozzles.
+    std::vector<ObjectID>                m_cut_brim_objects;
+    std::set<int>                        m_cut_brim_nozzles;
+    std::set<int>                        m_cut_skirt_nozzles;
     // Has the brim been extruded already? Brim is being extruded only for the first object of a multi-object print.
     bool                                m_brim_done;
     // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
@@ -1039,9 +1183,11 @@ private:
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction
     // state on its (single-extruder-multi-material) H2C / H2D profiles. Tracked here for the change_filament
-    // template only; the writer's own retract / unretract bookkeeping is unchanged.
+    // template only; the writer's own retract / unretract bookkeeping is unchanged. Not on the printers of
+    // track_retraction_per_path(), where the writer itself knows.
     std::vector<double> m_parked_retracted;
     double incoming_extruder_retracted_length(int previous_filament, unsigned int new_filament);
+    void track_retraction_per_path();
     // Ultra (H2C 3MF schema): the order filaments were entered, and the logical nozzle each
     // entry ran on. BambuStudio records these on GCode and copies them to GCodeProcessorResult
     // for Metadata/filament_sequence.json; the H2C reads the nozzle order from there.
@@ -1061,6 +1207,20 @@ private:
         double safe_z  = 0.;    // the group top, z_offset and z hop included
         bool   after_change = false; // S3 review (a): a tool change without a tower ran; the next visit travels higher
     } m_shared_pass_layer;
+    // Edge: the first layer calibration (Calib_First_Layer, FirstLayerTest.hpp). Each square of the grid prints its only
+    // layer at its own Z offset. The squares are visits of the shared tool pass above: up, level, down. Off (and without any
+    // effect) on every other print.
+    struct FirstLayerTestPrint {
+        bool   on      = false;
+        bool   entered = false; // the first object of the first layer was reached, from wherever the start G-code left the head
+        double safe_z  = 0.;    // of the travels, offsets included
+        std::map<const PrintObject*, double> dz; // of the squares
+    } m_first_layer_test;
+    // Reads the test from the print's calibration parameters. Throws a SlicingError when the plate, the process or an offset
+    // is not what the test allows. Called when m_config.z_offset holds the filament's Z offset too.
+    void prepare_first_layer_test(Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament);
+    // The object's visit on the test's first two layers.
+    void first_layer_test_visit(const PrintObject &object, double print_z);
     // S3 review (a): the least clearance over the group top for the first travel after a tool change without a tower.
     static constexpr double SharedPassChangeClearance = 3.;
     // The group top (z_offset included) of the layer printed last when it was a grouped one, else 0 (S2 review (f): the
@@ -1100,7 +1260,43 @@ private:
     // the highest-temperature filament of a compatible mixed first layer (e.g. PLA + TPU).
     int get_bed_temperature_max(const Print& print, const bool is_first_layer) const;
 
-    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
+    struct OverhangRampPath;
+    std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1,
+                         const OverhangRampPath *ramp = nullptr);
+    // The speeds and the flow a path prints with (path_speed()), as _extrude_moves() writes them.
+    struct PathSpeed
+    {
+        double                      speed { 0. };                 // mm/s, the path's own speed after every cap
+        const char                 *setting { nullptr };          // the option it was read from, for the feedrate guard
+        bool                        was_invalid { false };        // that option held no usable speed
+        double                      mm3_per_mm { 0. };
+        double                      e_per_mm { 0. };
+        double                      filament_max_volumetric_speed { 0. };
+        bool                        variable { false };           // laid point by point, at the speeds of `points`
+        bool                        overhang_fan_active { false };
+        std::vector<ProcessedPoint> points;                       // a point's speed is that of the move leaving it
+    };
+    PathSpeed   path_speed(const ExtrusionPath &path, double speed, const HeightSlowdown &height_slowdown);
+    std::string _extrude_moves(std::string gcode, const ExtrusionPath &path, const std::string &description, const PathSpeed &path_speed,
+                               unsigned int acceleration_i, const OverhangRampPath *ramp, unsigned int path_acceleration,
+                               bool ramp_changed_acceleration);
+    // Acceleration near overhangs (overhang_ramp_acceleration): one path of an outer wall, with its speeds decided before
+    // the wall is written and the zones of the lower acceleration cut into its moves.
+    struct OverhangRampPath
+    {
+        PathSpeed         speed;
+        unsigned int      acceleration { 0 }; // mm/s^2, in the zones; a path with a lower one keeps its own
+        std::vector<char> in_zone;            // per move; a single entry is for the whole path
+        std::vector<double> cut_off;          // per move, mm from its end to the end of the move it was cut from
+        Points            points;             // a constant-speed path the zones cut: laid as straight moves over these
+        bool              restate { false };  // write the acceleration even if the writer thinks it is in force
+        bool              last { false };     // the wall ends here: back to the path's own acceleration
+    };
+    // One entry per path, `speeds` as passed to _extrude(); empty when the setting is off or does not apply.
+    std::vector<OverhangRampPath> plan_overhang_ramp(const std::vector<const ExtrusionPath *> &paths, const std::vector<double> &speeds,
+                                                     bool closed);
+    // The Z of a scarf joint's path where it has risen by z_ratio of the layer height.
+    double      sloped_path_z(const ExtrusionPathSloped &path, double z_ratio) const;
     bool _needSAFC(const ExtrusionPath &path);
 
     // The acceleration of first-layer travels: Bambu Studio 2.9.1's initial_layer_travel_acceleration when it is set

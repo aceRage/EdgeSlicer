@@ -3,6 +3,7 @@
 
 #include "GizmoObjectManipulation.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 //#include "I18N.hpp"
 #include "GLGizmosManager.hpp"
 #include "GLGizmoMove.hpp"
@@ -309,7 +310,9 @@ void GizmoObjectManipulation::change_position_value(int axis, double value)
     }
     }
     selection.translate(position - m_cache.position, trafo_type);
-    wxGetApp().plater()->take_snapshot("Set Position", UndoRedo::SnapshotType::GizmoAction);
+    // A Z typed in that Auto-Drop takes back gets no undo step.
+    if (!m_glcanvas.move_changes_nothing())
+        wxGetApp().plater()->take_snapshot("Set Position", UndoRedo::SnapshotType::GizmoAction);
     m_glcanvas.do_move("");
 
     m_cache.position = position;
@@ -830,11 +833,11 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
     } else {
         // BBS: GUI refactor: move gizmo to the right
         if (abs(last_move_input_window_width) > 0.01f) {
-            if (x + last_move_input_window_width > m_glcanvas.get_canvas_size().get_width()) {
-                if (last_move_input_window_width > m_glcanvas.get_canvas_size().get_width())
+            if (x + last_move_input_window_width > m_glcanvas.get_free_right()) {
+                if (last_move_input_window_width > m_glcanvas.get_free_right())
                     x = 0;
                 else
-                    x = m_glcanvas.get_canvas_size().get_width() - last_move_input_window_width;
+                    x = m_glcanvas.get_free_right() - last_move_input_window_width;
             }
         }
 #if BBS_TOOLBAR_ON_TOP
@@ -946,11 +949,11 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
     // ORCA use TextColored to match axes color
     float offset_to_center = (unit_size - ImGui::CalcTextSize("O").x) / 2;
     ImGui::SameLine(caption_max + index * space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X");
     ImGui::SameLine(caption_max + unit_size + (++index) * space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y");
     ImGui::SameLine(caption_max + (++index_unit) * unit_size + (++index) * space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z");
 
     index      = 1;
     index_unit = 1;
@@ -1564,11 +1567,11 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
     } else {
         // BBS: GUI refactor: move gizmo to the right
         if (abs(last_rotate_input_window_width) > 0.01f) {
-            if (x + last_rotate_input_window_width > m_glcanvas.get_canvas_size().get_width()) {
-                if (last_rotate_input_window_width > m_glcanvas.get_canvas_size().get_width())
+            if (x + last_rotate_input_window_width > m_glcanvas.get_free_right()) {
+                if (last_rotate_input_window_width > m_glcanvas.get_free_right())
                     x = 0;
                 else
-                    x = m_glcanvas.get_canvas_size().get_width() - last_rotate_input_window_width;
+                    x = m_glcanvas.get_free_right() - last_rotate_input_window_width;
             }
         }
 #if BBS_TOOLBAR_ON_TOP
@@ -1642,11 +1645,11 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
     // ORCA use TextColored to match axes color
     float offset_to_center = (unit_size - ImGui::CalcTextSize("O").x) / 2;
     ImGui::SameLine(caption_max + index * space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X");
     ImGui::SameLine(caption_max + unit_size + (++index) * space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y");
     ImGui::SameLine(caption_max + (++index_unit) * unit_size + (++index) * space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z");
 
     index      = 1;
     index_unit = 1;
@@ -1780,11 +1783,11 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
     } else {
         //BBS: GUI refactor: move gizmo to the right
         if (abs(last_scale_input_window_width) > 0.01f) {
-            if (x + last_scale_input_window_width > m_glcanvas.get_canvas_size().get_width()) {
-                if (last_scale_input_window_width > m_glcanvas.get_canvas_size().get_width())
+            if (x + last_scale_input_window_width > m_glcanvas.get_free_right()) {
+                if (last_scale_input_window_width > m_glcanvas.get_free_right())
                     x = 0;
                 else
-                    x = m_glcanvas.get_canvas_size().get_width() - last_scale_input_window_width;
+                    x = m_glcanvas.get_free_right() - last_scale_input_window_width;
             }
         }
 #if BBS_TOOLBAR_ON_TOP
@@ -1882,11 +1885,11 @@ void GizmoObjectManipulation::do_render_scale_input_window(ImGuiWrapper* imgui_w
     // ORCA use TextColored to match axes color
     float offset_to_center = (unit_size - ImGui::CalcTextSize("O").x) / 2;
     ImGui::SameLine(caption_max + space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X");
     ImGui::SameLine(caption_max + unit_size + index * space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y");
     ImGui::SameLine(caption_max + (++index_unit) * unit_size + (++index) * space_size + offset_to_center);
-    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z");
+    ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z");
 
     index      = 2;
     index_unit = 1;

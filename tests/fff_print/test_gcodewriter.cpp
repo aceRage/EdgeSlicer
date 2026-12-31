@@ -1459,6 +1459,120 @@ TEST_CASE("A lifted nozzle keeps its height over a detour around a concave part"
     CHECK(count_travels_after_descent(out) == 0);
 }
 
+namespace {
+
+// Counts the XY moves made below `floor_z`, at either end.
+int count_low_xy_moves(const std::string &gcode, double start_z, double floor_z)
+{
+    int         low = 0;
+    GCodeReader reader;
+    reader.z() = float(start_z);
+    reader.parse_buffer(gcode, [&low, floor_z](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if ((line.cmd_is("G0") || line.cmd_is("G1")) && (line.dist_X(self) != 0.f || line.dist_Y(self) != 0.f) &&
+            std::min(double(self.z()), double(line.new_Z(self))) < floor_z - EPSILON) {
+            UNSCOPED_INFO(line.raw());
+            ++low;
+        }
+    });
+    return low;
+}
+
+} // namespace
+
+TEST_CASE("A head that custom G-code left below the layer rises before it travels", "[GCodeWriter][LiftTravel]")
+{
+    GCodeWriter writer;
+    // -1: no z-hop pending.
+    const int lift = GENERATE(-1, int(LiftType::NormalLift), int(LiftType::LazyLift), int(LiftType::SpiralLift));
+    CAPTURE(lift);
+    setup_z_speed_writer(writer, 100., 12., 0., false, lift < 0 ? 0. : 0.4);
+    writer.set_current_position_clear(true);
+    writer.travel_to_xyz(Vec3d(20., 20., 5.));
+    if (lift >= 0)
+        writer.lift(LiftType(lift));
+
+    // What GCode does after a change_filament_gcode or a timelapse photo that ends at Z 4.
+    writer.set_current_position_clear(false);
+    writer.set_position(Vec3d(20., 20., 4.));
+    const std::string low = writer.travel_to_xyz(Vec3d(40., 40., 5.));
+    INFO(low);
+    CHECK(count_low_xy_moves(low, 4., 5.) == 0);
+    CHECK_THAT(writer.get_position().x(), WithinAbs(40., EPSILON));
+    CHECK_THAT(writer.get_position().z(), WithinAbs(5., EPSILON));
+    CHECK(writer.is_current_position_clear());
+}
+
+TEST_CASE("The travel after custom G-code goes XY first unless the head is known to be low", "[GCodeWriter][LiftTravel]")
+{
+    GCodeWriter writer;
+    setup_z_speed_writer(writer, 100., 12., 0., false, 0.);
+    double from_z = 0.;
+    SECTION("after the start G-code the Z isn't known") {}
+    SECTION("the head was left above the layer") { from_z = 8.; }
+    writer.set_position(Vec3d(20., 20., from_z));
+    writer.set_current_position_clear(false);
+    const std::string gcode = writer.travel_to_xyz(Vec3d(40., 40., 5.));
+    INFO(gcode);
+    CHECK(gcode.compare(0, 11, "G1 X40 Y40 ") == 0);
+    CHECK(count_g1(gcode) == 2);
+}
+
+TEST_CASE("No travel crosses the plate low after a change G-code that ends below the layer", "[GCodeWriter][LiftTravel][WipeTower]")
+{
+    const std::string tower = GENERATE(as<std::string>{}, "none", "type1", "type2");
+    // Without ramming a Type 2 change is made in place, and the entry to the tower comes after it.
+    const bool semm = GENERATE(true, false);
+    CAPTURE(tower, semm);
+    DynamicPrintConfig config = wipe_tower_lift_config();
+    config.set_deserialize_strict({
+        {"z_hop",                           "0,0"},
+        {"z_hop_when_prime",                "0,0"},
+        {"wipe_tower_type",                 tower == "type2" ? "type2" : "type1"},
+        {"enable_prime_tower",              tower == "none" ? "0" : "1"},
+        {"single_extruder_multi_material",  semm ? "1" : "0"},
+        {"enable_filament_ramming",         semm ? "1" : "0"},
+        {"tool_change_on_wipe_tower",       semm ? "1" : "0"},
+        {"change_filament_gcode",           "; LOW CHANGE {layer_z}\nG1 Z{layer_z - 0.25} F600"},
+    });
+    Print print;
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube.stl";
+        object->add_volume(mesh(TestMesh::cube_20x20x20));
+        object->add_instance()->set_offset(Vec3d(80. + 40. * i, 40., 0.));
+        object->ensure_on_bed();
+        object->volumes.front()->config.set("extruder", i + 1);
+    }
+    print.is_BBL_printer() = tower == "type1";
+    print.apply(model, config);
+    print.apply(model, config);
+    print.set_status_silent();
+    REQUIRE(print.has_wipe_tower() == (tower != "none"));
+    const std::string out = gcode(print);
+
+    int         changes = 0, travels = 0, low = 0;
+    double      layer_z = -1.; // > 0 from a change until the head prints again
+    GCodeReader reader;
+    reader.parse_buffer(out, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (const size_t pos = line.raw().find("; LOW CHANGE "); pos != std::string::npos && line.raw().find("change_filament_gcode") == std::string::npos) {
+            layer_z = std::stod(line.raw().substr(pos + 13));
+            ++changes;
+        } else if (layer_z > 0. && (line.cmd_is("G0") || line.cmd_is("G1")) && (line.dist_X(self) != 0.f || line.dist_Y(self) != 0.f)) {
+            ++travels;
+            if (std::min(double(self.z()), double(line.new_Z(self))) < layer_z - EPSILON) {
+                UNSCOPED_INFO("layer " << layer_z << " at " << self.z() << ": " << line.raw());
+                ++low;
+            }
+            if (line.extruding(self))
+                layer_z = -1.;
+        }
+    });
+    CHECK(changes > 10);
+    CHECK(travels > 10);
+    CHECK(low == 0);
+}
+
 TEST_CASE("The extra length of a tool change is kept until it is primed", "[GCodeWriter][Retraction]")
 {
     GCodeWriter writer;

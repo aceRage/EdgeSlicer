@@ -358,6 +358,8 @@ public:
     // Called from wxEVT_ACTIVATE, as wxEVT_CREATE was not reliable (bug in wxWidgets?).
     void        register_win32_callbacks();
     void        init_menubar_as_editor();
+    // Edge: "First layer" with "Start test" and "Save result", for both Calibration menus.
+    void        append_first_layer_calib_menu(wxMenu* calib_menu);
     void        init_menubar_as_gcodeviewer();
     void        update_menubar();
     // Open item in menu by menu and item name (in actual language)

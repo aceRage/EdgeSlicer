@@ -1,4 +1,7 @@
 #include "BedShapeDialog.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
+#include "Field.hpp"
+#include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "OptionsGroup.hpp"
@@ -8,6 +11,7 @@
 #include <wx/sizer.h>
 #include <wx/statbox.h>
 #include <wx/tooltip.h>
+#include <wx/weakref.h>
 
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Model.hpp"
@@ -20,9 +24,36 @@
 #include <boost/filesystem.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace Slic3r {
 namespace GUI {
+
+BedNumberCheck check_bed_size(double value)
+{
+    if (!std::isfinite(value))
+        return BedNumberCheck::Invalid;
+    return value > 0. && value <= BED_SIZE_MAX ? BedNumberCheck::Ok : BedNumberCheck::OutOfRange;
+}
+
+BedNumberCheck check_bed_origin(double value)
+{
+    if (!std::isfinite(value))
+        return BedNumberCheck::Invalid;
+    return std::abs(value) <= BED_ORIGIN_MAX ? BedNumberCheck::Ok : BedNumberCheck::OutOfRange;
+}
+
+BedNumberCheck check_bed_size(const wxString& text)
+{
+    double value = 0.;
+    return string_to_double_any_separator(text, &value) ? check_bed_size(value) : BedNumberCheck::Invalid;
+}
+
+BedNumberCheck check_bed_origin(const wxString& text)
+{
+    double value = 0.;
+    return string_to_double_any_separator(text, &value) ? check_bed_origin(value) : BedNumberCheck::Invalid;
+}
 
 BedShape::BedShape(const Pointfs& points)
 {
@@ -48,7 +79,7 @@ void BedShape::append_option_line(ConfigOptionsGroupShp optgroup, Parameter para
         def.type = coPoints;
         def.set_default_value(new ConfigOptionPoints{ Vec2d(200, 200) });
         def.min = 0;
-        def.max = 214700;
+        def.max = BED_SIZE_MAX;
         def.width = 10; // increase width for large scale printers with 4 digit values
         def.sidetext = "mm";	// milimeters, don't need translation
         def.label = get_option_label(param);
@@ -58,8 +89,8 @@ void BedShape::append_option_line(ConfigOptionsGroupShp optgroup, Parameter para
     case Parameter::RectOrigin:
         def.type = coPoints;
         def.set_default_value(new ConfigOptionPoints{ Vec2d(0, 0) });
-        def.min = -107350;
-        def.max = 107350;
+        def.min = -BED_ORIGIN_MAX;
+        def.max = BED_ORIGIN_MAX;
         def.width = 10; // increase width for large scale printers with 4 digit values
         def.sidetext = "mm";	// milimeters, don't need translation
         def.label = get_option_label(param);
@@ -69,6 +100,8 @@ void BedShape::append_option_line(ConfigOptionsGroupShp optgroup, Parameter para
     case Parameter::Diameter:
         def.type = coFloat;
         def.set_default_value(new ConfigOptionFloat(200));
+        def.min = 0;
+        def.max = BED_SIZE_MAX;
         def.width = 10; // match size
         def.sidetext = "mm";	// milimeters, don't need translation
         def.label = get_option_label(param);
@@ -158,6 +191,12 @@ void BedShapeDialog::build_dialog(const Pointfs& default_pt, const ConfigOptionS
 	SetMinSize(GetSize());
 	main_sizer->SetSizeHints(this);
 
+    // A value still in a field (typed, not left) is checked too: OK does not close on one the bed cannot have.
+    this->Bind(wxEVT_BUTTON, [this](wxCommandEvent& evt) {
+        if (m_panel->accept_fields())
+            evt.Skip();
+    }, wxID_OK);
+
     this->Bind(wxEVT_CLOSE_WINDOW, ([this](wxCloseEvent& evt) {
         EndModal(wxID_CANCEL);
     }));
@@ -219,10 +258,12 @@ void BedShapePanel::build_panel(const Pointfs& default_pt, const std::string& cu
     BedShape::append_option_line(optgroup, BedShape::Parameter::RectSize);
     BedShape::append_option_line(optgroup, BedShape::Parameter::RectOrigin);
     activate_options_page(optgroup);
+    check_fields_on_commit(optgroup);
 
      optgroup = init_shape_options_page(BedShape::get_name(BedShape::PageType::Circle));
      BedShape::append_option_line(optgroup, BedShape::Parameter::Diameter);
      activate_options_page(optgroup);
+     check_fields_on_commit(optgroup);
 
     optgroup = init_shape_options_page(BedShape::get_name(BedShape::PageType::Custom));
 
@@ -296,6 +337,88 @@ void BedShapePanel::activate_options_page(ConfigOptionsGroupShp options_group)
 {
     options_group->activate();
     options_group->parent()->SetSizerAndFit(options_group->sizer);
+}
+
+// Checks the page's fields when one is left or Enter is pressed in it, not while someone types. Bound after the
+// field's own handlers, so it runs before them: they see the last good value again when the typed one is refused, and
+// add no message of their own.
+void BedShapePanel::check_fields_on_commit(ConfigOptionsGroupShp options_group)
+{
+    std::vector<wxTextCtrl*> ctrls;
+    for (const char* key : { "rect_size", "rect_origin", "diameter" }) {
+        Field* field = options_group->get_field(key);
+        if (auto* point = dynamic_cast<PointCtrl*>(field)) {
+            ctrls.push_back(point->x_textctrl);
+            ctrls.push_back(point->y_textctrl);
+        } else if (auto* text = dynamic_cast<TextCtrl*>(field))
+            ctrls.push_back(text->text_ctrl());
+    }
+    for (wxTextCtrl* ctrl : ctrls) {
+        ctrl->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) {
+            e.Skip();
+            if (IsShownOnScreen()) // not when the dialog closes (Esc, Cancel)
+                validate_fields();
+        });
+        ctrl->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent& e) {
+            e.Skip();
+            validate_fields();
+        });
+    }
+}
+
+bool BedShapePanel::validate_fields()
+{
+    const int page_idx = m_shape_options_book->GetSelection();
+    if (page_idx < 0 || page_idx >= int(m_optgroups.size()))
+        return true;
+    ConfigOptionsGroupShp optgroup = m_optgroups[page_idx];
+
+    BedNumberCheck bad = BedNumberCheck::Ok;
+    const auto check_point = [&](const char* key, BedNumberCheck (*check)(const wxString&), const Vec2d& last_good) {
+        auto* field = dynamic_cast<PointCtrl*>(optgroup->get_field(key));
+        if (field == nullptr)
+            return;
+        BedNumberCheck result = check(field->x_textctrl->GetValue());
+        if (result == BedNumberCheck::Ok)
+            result = check(field->y_textctrl->GetValue());
+        if (result == BedNumberCheck::Ok)
+            return;
+        optgroup->set_value(key, last_good);
+        bad = result;
+    };
+
+    switch (static_cast<BedShape::PageType>(page_idx)) {
+    case BedShape::PageType::Rectangle:
+        check_point("rect_origin", &check_bed_origin, m_rect_origin);
+        check_point("rect_size", &check_bed_size, m_rect_size);
+        break;
+    case BedShape::PageType::Circle:
+        if (auto* field = dynamic_cast<TextCtrl*>(optgroup->get_field("diameter"))) {
+            bad = check_bed_size(field->text_ctrl()->GetValue());
+            if (bad != BedNumberCheck::Ok)
+                optgroup->set_value("diameter", double_to_string(m_diameter));
+        }
+        break;
+    case BedShape::PageType::Custom:
+        break;
+    }
+
+    update_shape();
+    if (bad == BedNumberCheck::Ok)
+        return true;
+    show_error(this, bad == BedNumberCheck::Invalid ? _L("Invalid numeric.") : _L("Value is out of range."));
+    // show_error() opens its box from the event loop; this runs after that, once the box is up.
+    m_refusal_pending = true;
+    wxGetApp().CallAfter([weak = wxWeakRef<BedShapePanel>(this)] {
+        if (weak)
+            weak->m_refusal_pending = false;
+    });
+    return false;
+}
+
+bool BedShapePanel::accept_fields()
+{
+    return validate_fields() && !m_refusal_pending;
 }
 
 wxPanel* BedShapePanel::init_texture_panel()
@@ -479,7 +602,7 @@ void BedShapePanel::update_preview()
 	Refresh();
 }
 
-// Update the bed shape from the dialog fields.
+// Update the bed shape from the dialog fields. The shape stays as it is when they hold no bed (validate_fields() tells).
 void BedShapePanel::update_shape()
 {
 	auto page_idx = m_shape_options_book->GetSelection();
@@ -499,8 +622,11 @@ void BedShapePanel::update_shape()
  		
 		auto x = rect_size(0);
 		auto y = rect_size(1);
-		// empty strings or '-' or other things
-		if (x == 0 || y == 0)	return;
+        if (check_bed_size(x) != BedNumberCheck::Ok || check_bed_size(y) != BedNumberCheck::Ok ||
+            check_bed_origin(rect_origin(0)) != BedNumberCheck::Ok || check_bed_origin(rect_origin(1)) != BedNumberCheck::Ok)
+            return;
+        m_rect_size   = rect_size;
+        m_rect_origin = rect_origin;
 		double x0 = 0.0;
 		double y0 = 0.0;
 		double x1 = x;
@@ -525,7 +651,9 @@ void BedShapePanel::update_shape()
 		try { diameter = boost::any_cast<double>(opt_group->get_value("diameter")); }
 		catch (const std::exception & /* e */) { return; } 
 
- 		if (diameter == 0.0) return ;
+        if (check_bed_size(diameter) != BedNumberCheck::Ok)
+            return;
+        m_diameter = diameter;
 		auto r = diameter / 2;
 		auto twopi = 2 * PI;
         // Don't change this value without adjusting BuildVolume constructor detecting circle diameter!
@@ -594,6 +722,7 @@ void BedShapePanel::load_stl()
 
 void BedShapePanel::load_texture()
 {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Setting, "bed_custom_texture");
     wxFileDialog dialog(this, _L("Choose a file to import bed texture from (PNG/SVG):"), from_u8(wxGetApp().app_config->get_last_dir()), "",
         file_wildcards(FT_TEX), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
@@ -616,6 +745,7 @@ void BedShapePanel::load_texture()
 
 void BedShapePanel::load_model()
 {
+    const AgentPicker::Scope agent_scope(AgentPicker::Purpose::Kind::Setting, "bed_custom_model");
     wxFileDialog dialog(this, _L("Choose an STL file to import bed model from:"), from_u8(wxGetApp().app_config->get_last_dir()), "",
         file_wildcards(FT_STL), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 

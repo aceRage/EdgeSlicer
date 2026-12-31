@@ -1,7 +1,9 @@
 #include "BambuFlowSupport.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
+#include "MultiNozzleUtils.hpp"
 #include "PresetFlowVariant.hpp"
+#include "ToolSlots.hpp"
 
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/split.hpp>
@@ -168,18 +170,62 @@ std::vector<FilamentVolumeType> filament_volume_types_from_map(const std::vector
     return out;
 }
 
+std::vector<FilamentVolumeType> filament_volume_types_before_grouping(const ConfigBase &config, size_t filament_count)
+{
+    const auto *map_opt = dynamic_cast<const ConfigOptionInts *>(config.option("filament_map"));
+    const auto *nvt_opt = dynamic_cast<const ConfigOptionEnumsGeneric *>(config.option("nozzle_volume_type"));
+    if (map_opt == nullptr || nvt_opt == nullptr)
+        return std::vector<FilamentVolumeType>(filament_count, fvtStandard);
+    std::vector<FilamentVolumeType>            out   = filament_volume_types_from_map(map_opt->values, nvt_opt->values, filament_count);
+    const std::vector<std::vector<RackNozzle>> racks = extruder_rack_nozzles(config);
+    // A manual map can name a filament's nozzle type; the grouping keeps to it.
+    const ConfigOption *mode = config.option("filament_map_mode");
+    const auto *wanted = mode != nullptr && mode->getInt() == int(fmmManual) ? dynamic_cast<const ConfigOptionInts *>(config.option("filament_volume_map")) : nullptr;
+    for (size_t f = 0; f < filament_count && f < map_opt->values.size(); ++f) {
+        if (map_opt->values[f] < 1)
+            continue;
+        const unsigned int id = unsigned(f + 1);
+        const size_t       e  = rack_pin_extruder(config, id, size_t(map_opt->values[f] - 1));
+        if (e >= racks.size() || racks[e].empty() || e >= nvt_opt->values.size() || nvt_opt->values[e] == int(nvtHybrid))
+            continue;
+        if (const int slot = filament_rack_slot_in_effect(config, id); slot > 0 && size_t(slot) <= racks[e].size()) {
+            out[f] = slicing_flow_of_nozzle(racks[e][size_t(slot - 1)].volume_type);
+            continue;
+        }
+        // The grouping fills the rack from its first place on: the first nozzle the filament fits, of the type the map names.
+        const double      size  = nozzle_diameter_for_filament(config, id);
+        const RackNozzle *found = nullptr;
+        for (const RackNozzle &nozzle : racks[e]) {
+            if (!same_nozzle_diameter(nozzle.diameter, size) || !nozzle_type_fits_filament(config, nozzle.volume_type, id))
+                continue;
+            const bool named = wanted != nullptr && f < wanted->values.size() && wanted->values[f] == int(nozzle.volume_type);
+            if (found == nullptr || named)
+                found = &nozzle;
+            if (named)
+                break;
+        }
+        if (found != nullptr)
+            out[f] = slicing_flow_of_nozzle(found->volume_type);
+    }
+    return out;
+}
+
 bool printer_supports_high_flow(const ConfigBase &config)
 {
     const ConfigOption *opt = config.option("printer_flow_support");
     return opt != nullptr && opt->type() == coStrings && contains_high_flow(static_cast<const ConfigOptionStrings *>(opt));
 }
 
-bool apply_filament_volume_types_from_map(ConfigBase &config)
+bool apply_filament_volume_types_from_map(ConfigBase &config, const MultiNozzleUtils::LayeredNozzleGroupResult *grouping)
 {
     if (!printer_supports_high_flow(config))
         return false;
     const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
-    if (nozzles == nullptr || nozzles->size() < 2)
+    // One extruder: only a nozzle rack (H3C, P3C) can hold another type than the extruder's.
+    const auto *rack_sizes   = dynamic_cast<const ConfigOptionInts *>(config.option("extruder_max_nozzle_count"));
+    const bool  one_extruder = nozzles != nullptr && nozzles->size() == 1;
+    const bool  one_rack     = one_extruder && rack_sizes != nullptr && !rack_sizes->values.empty() && rack_sizes->values.front() > 1;
+    if (nozzles == nullptr || nozzles->size() == 0 || (one_extruder && (grouping == nullptr || !one_rack)))
         return false;
     const ConfigOption *map_opt = config.option("filament_map");
     const ConfigOption *nvt_opt = config.option("nozzle_volume_type");
@@ -189,11 +235,29 @@ bool apply_filament_volume_types_from_map(ConfigBase &config)
     if (fvt == nullptr)
         return false;
     const size_t count = flow_variant_filament_count(config);
+    const std::vector<int> &nozzle_types = static_cast<const ConfigOptionEnumsGeneric *>(nvt_opt)->values;
     const std::vector<FilamentVolumeType> types =
-        filament_volume_types_from_map(static_cast<const ConfigOptionInts *>(map_opt)->values,
-                                       static_cast<const ConfigOptionEnumsGeneric *>(nvt_opt)->values, count);
+        filament_volume_types_from_map(static_cast<const ConfigOptionInts *>(map_opt)->values, nozzle_types, count);
     std::vector<int> values(types.begin(), types.end());
-    if (fvt->values == values)
+    std::vector<int> before = fvt->values;
+    if (one_extruder) {
+        // The settings give one extruder's filaments their types; only the nozzles they print on correct them.
+        before.resize(count, int(fvtStandard));
+        values = before;
+    }
+    if (grouping != nullptr)
+        for (unsigned int f : grouping->get_used_filaments()) {
+            const std::vector<MultiNozzleUtils::NozzleInfo> on = grouping->get_nozzles_for_filament(int(f));
+            if (f >= count || on.empty() ||
+                std::any_of(on.begin(), on.end(), [&nozzle_types](const MultiNozzleUtils::NozzleInfo &n) {
+                    return n.extruder_id >= 0 && size_t(n.extruder_id) < nozzle_types.size() && nozzle_types[size_t(n.extruder_id)] == int(nvtHybrid);
+                }))
+                continue;
+            values[f] = std::all_of(on.begin(), on.end(), [](const MultiNozzleUtils::NozzleInfo &n) {
+                            return slicing_flow_of_nozzle(n.volume_type) == fvtHighFlow;
+                        }) ? int(fvtHighFlow) : int(fvtStandard);
+        }
+    if (before == values)
         return false;
     fvt->values = std::move(values);
     return true;

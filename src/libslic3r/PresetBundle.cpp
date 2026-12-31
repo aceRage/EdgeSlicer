@@ -3,6 +3,7 @@
 #include "PresetBundle.hpp"
 #include "AgentTestMode.hpp"
 #include "InstanceLock.hpp"
+#include "PlateBedTypes.hpp"
 #include "PresetFlowVariant.hpp"
 #include "StartupProfile.hpp"
 #include "FilamentColorLibrary.hpp"
@@ -35,6 +36,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <boost/filesystem.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/algorithm/clamp.hpp>
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/join.hpp>
@@ -756,15 +758,42 @@ bool PresetBundle::backup_user_folder() const
 
     BOOST_LOG_TRIVIAL(info) << "Backing up user folder to: " << backup_folderpath;
     try {
-        // Copy the user folder to the backup folder
-        boost::filesystem::copy(data_dir() + "/" + PRESET_USER_DIR, backup_folderpath, boost::filesystem::copy_options::recursive);
-        BOOST_LOG_TRIVIAL(info) << "User folder backup completed successfully";
+        // The loader follows symlinked folders, so the backup copies what they hold. boost::filesystem::copy()
+        // would instead create each destination directory from the source as a template, which on Windows
+        // copies a junction's reparse point into the backup and then copies every file under it onto itself.
+        const fs::path user_dir = fs::path(data_dir()) / PRESET_USER_DIR;
+        size_t         skipped  = 0;
+        fs::create_directories(backup_folderpath);
+        for (fs::recursive_directory_iterator it(user_dir, fs::directory_options::follow_directory_symlink), end; it != end; ++it) {
+            // A linked folder that leads back into the user folder would recurse without end; no preset tree
+            // is this deep.
+            if (it.depth() > 32)
+                throw Slic3r::RuntimeError("user folder nested deeper than the backup follows at " + it->path().string());
+            const fs::file_status status = it->status();
+            const fs::path        target = fs::path(backup_folderpath) / it->path().lexically_relative(user_dir);
+            if (fs::is_directory(status)) {
+                fs::create_directory(target);
+            } else if (fs::is_regular_file(status)) {
+                fs::copy_file(it->path(), target);
+            } else {
+                // A link whose target can't be reached, such as one to an offline share, is neither.
+                ++skipped;
+                BOOST_LOG_TRIVIAL(warning) << "User folder backup skipped " << it->path().string()
+                                           << ", which is not a file or a folder";
+            }
+        }
+        if (skipped == 0)
+            BOOST_LOG_TRIVIAL(info) << "User folder backup completed successfully";
+        else
+            BOOST_LOG_TRIVIAL(warning) << "User folder backup completed with " << skipped << " entries skipped";
         return true;
     } catch (const std::exception& ex) {
         BOOST_LOG_TRIVIAL(error) << "Exception during user folder backup: " << ex.what();
-        // Try to clean up partially copied backup folder
-        if (boost::filesystem::exists(boost::filesystem::path(backup_folderpath)))
-            boost::filesystem::remove_all(boost::filesystem::path(backup_folderpath));
+        // A throw from this handler reaches OnInit, which reports it and terminates, so the cleanup reports.
+        boost::system::error_code ec;
+        fs::remove_all(fs::path(backup_folderpath), ec);
+        if (ec)
+            BOOST_LOG_TRIVIAL(error) << "Could not remove the failed user folder backup: " << ec.message();
         return false;
     }
 }
@@ -1484,6 +1513,8 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
         // lost its base_id and was saved whole instead of as its difference.
         inherit_preset     = collection->find_preset2(inherits_value, false); // pointer maybe wrong after insert, redo find
         if (inherit_preset) preset.base_id = inherit_preset->setting_id;
+        if (collection->type() == Preset::TYPE_FILAMENT)
+            preset.filament_id = collection->resolve_saved_filament_id(preset.filament_id, inherit_preset, preset.config);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " " << __LINE__ << preset.name << " have filament_id: " << preset.filament_id << " and base_id: " << preset.base_id;
         Preset::normalize(preset.config);
         // Report configuration fields, which are misplaced into a wrong group.
@@ -1808,9 +1839,7 @@ void PresetBundle::remove_users_preset(AppConfig &config, std::map<std::string, 
 //BBS: add json related logic, load system presets from json
 const std::vector<std::string>& PresetBundle::printer_host_address_keys()
 {
-    static const std::vector<std::string> keys{"print_host",      "print_host_webui", "printhost_apikey", "printhost_user",
-                                               "printhost_password", "printhost_cafile", "printhost_port", "flashforge_serial_number"};
-    return keys;
+    return printer_identity_keys();
 }
 
 size_t PresetBundle::blank_system_printer_hosts()
@@ -2847,13 +2876,12 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     printers.select_preset_by_name(selected_printer ? selected_printer->name : initial_printer_profile_name, true);
     Preset &edited_printer = printers.get_edited_preset();
     if (edited_printer.printer_technology() == ptFFF) {
-        BedType bed_type = edited_printer.get_default_bed_type(this);
-        const std::string saved_bed_type = config.get_printer_setting(edited_printer.name, "curr_bed_type");
-        const int saved_bed_type_value = atoi(saved_bed_type.c_str());
-        if (saved_bed_type_value > btDefault && saved_bed_type_value < btCount)
-            bed_type = static_cast<BedType>(saved_bed_type_value);
+        const BedType bed_type = PlateBedTypes::remembered_bed_type(config, edited_printer.name, edited_printer.get_default_bed_type(this));
         project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
-        config.set("curr_bed_type", std::to_string(static_cast<int>(bed_type)));
+        if (edited_printer.is_default) // nothing is kept for the "Default Printer" placeholder (export_selections)
+            config.set("curr_bed_type", std::to_string(static_cast<int>(bed_type)));
+        else
+            PlateBedTypes::remember_bed_type(config, edited_printer.name, bed_type);
     }
     CNumericLocalesSetter locales_setter;
 
@@ -2985,6 +3013,9 @@ void PresetBundle::export_selections(AppConfig &config)
         return;
     }
 
+    // The plate type remembered for this printer stays. The app's own "curr_bed_type" is no source for it: right after
+    // a switch that one still is the previous printer's.
+    const std::string bed_type = config.get_printer_setting(printer_name, "curr_bed_type");
     config.clear_printer_settings(printer_name);
     config.set_printer_setting(printer_name, PRESET_PRINTER_NAME, printer_name);
     config.set_printer_setting(printer_name, PRESET_PRINT_NAME, this->plate_print_preset_name()); // P8: the plate's, whichever view the Process tab shows
@@ -2997,7 +3028,8 @@ void PresetBundle::export_selections(AppConfig &config)
     else
         first_filament_name = filament_presets.front();
     config.set_printer_setting(printer_name, PRESET_FILAMENT_NAME, first_filament_name);
-    config.set_printer_setting(printer_name, "curr_bed_type", config.get("curr_bed_type"));
+    if (!bed_type.empty())
+        config.set_printer_setting(printer_name, "curr_bed_type", bed_type);
     // Per-nozzle process P1: remembered per printer, like its filaments.
     // Written empty too, so going back to the plate's process on every nozzle is remembered as well.
     if (supports_nozzle_processes(this->nozzle_tool_config())) {
@@ -3102,7 +3134,7 @@ void PresetBundle::update_num_filaments(unsigned int to_del_filament_id)
     for (const char *key : { "filament_rack_nozzle_slot", "filament_side_pin" })
         if (auto *slots = project_config.option<ConfigOptionInts>(key); slots != nullptr && slots->values.size() > to_del_filament_id) {
             slots->values.erase(slots->values.begin() + to_del_filament_id);
-            slots->values = set_filament_rack_slot_pin(slots->values, 0, 0, slots->values.empty() ? 0 : slots->values.front());
+            slots->values = store_filament_rack_slot(slots->values, 0, 0, slots->values.empty() ? 0 : slots->values.front());
         }
     EnsureFilamentVolumeTypesAligned(project_config, filament_presets.size());
     update_multi_material_filament_presets(to_del_filament_id, old_filament_count);
@@ -3138,7 +3170,7 @@ void PresetBundle::set_num_filaments(unsigned int n, std::vector<std::string> ne
         rack->values.resize(n);
     // Per-nozzle process P9: and the rack slot pin.
     if (auto *slots = project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot"); slots != nullptr && slots->values.size() > n)
-        slots->values = set_filament_rack_slot_pin(std::vector<int>(slots->values.begin(), slots->values.begin() + n), 0, 0, n > 0 ? slots->values.front() : 0);
+        slots->values = store_filament_rack_slot(std::vector<int>(slots->values.begin(), slots->values.begin() + n), 0, 0, n > 0 ? slots->values.front() : 0);
     // And the side pin.
     if (auto *sides = project_config.option<ConfigOptionInts>("filament_side_pin"); sides != nullptr && sides->values.size() > n)
         sides->values = set_filament_side_pin(std::vector<int>(sides->values.begin(), sides->values.begin() + n), 0, 0, n > 0 ? sides->values.front() : 0);
@@ -3183,7 +3215,7 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
         rack->values.resize(n);
     // Per-nozzle process P9: and the rack slot pin.
     if (auto *slots = project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot"); slots != nullptr && slots->values.size() > n)
-        slots->values = set_filament_rack_slot_pin(std::vector<int>(slots->values.begin(), slots->values.begin() + n), 0, 0, n > 0 ? slots->values.front() : 0);
+        slots->values = store_filament_rack_slot(std::vector<int>(slots->values.begin(), slots->values.begin() + n), 0, 0, n > 0 ? slots->values.front() : 0);
     // And the side pin.
     if (auto *sides = project_config.option<ConfigOptionInts>("filament_side_pin"); sides != nullptr && sides->values.size() > n)
         sides->values = set_filament_side_pin(std::vector<int>(sides->values.begin(), sides->values.begin() + n), 0, 0, n > 0 ? sides->values.front() : 0);
@@ -3206,54 +3238,147 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
     update_multi_material_filament_presets(size_t(-1), remap_old);
 }
 
-unsigned int PresetBundle::sync_ams_list(unsigned int &unknowns)
+std::string PresetBundle::bambu_filament_id(const std::string &id) const
+{
+    return filaments.resolve_filament_id(id, [](const Preset &f) { return f.vendor != nullptr && f.vendor->id == "BBL"; });
+}
+
+namespace {
+
+// "PLA-CF" and "PLA-S" are PLA: what a material is before its additions. The nylons (PA6, PA12, PAHT ...) are PA.
+std::string filament_family(const std::string &type)
+{
+    const std::string family = boost::to_upper_copy(type.substr(0, type.find_first_of("-+ ")));
+    const bool nylon = family == "PAHT" || (family.size() > 2 && boost::starts_with(family, "PA") &&
+                                            family.find_first_not_of("0123456789", 2) == std::string::npos);
+    return nylon ? "PA" : family;
+}
+
+} // namespace
+
+std::string PresetBundle::ams_sync_record() const
+{
+    std::string record;
+    for (const auto &entry : filament_ams_list) {
+        if (!record.empty())
+            record += ',';
+        record += std::to_string(entry.first) + ':' + entry.second.opt_string("filament_id", 0u);
+    }
+    return record;
+}
+
+void PresetBundle::mark_ams_changes(const std::string &last_sync, bool resync)
+{
+    struct Synced { std::string filament_id; int filament; };
+    std::map<int, Synced> synced;
+    int                   filaments_synced = 0;
+
+    std::vector<std::string> parts;
+    if (!last_sync.empty())
+        boost::algorithm::split(parts, last_sync, boost::algorithm::is_any_of(","));
+    // Older versions saved the ids alone, one per slot: usable while the AMS has as many slots as then.
+    const bool ids_alone = last_sync.find(':') == std::string::npos;
+    if (!ids_alone || parts.size() == filament_ams_list.size()) {
+        auto slot = filament_ams_list.begin();
+        for (const std::string &part : parts) {
+            const size_t colon = part.find(':');
+            const int    key   = ids_alone ? (slot++)->first : std::atoi(part.c_str());
+            std::string  id    = bambu_filament_id(ids_alone ? part : colon == std::string::npos ? std::string() : part.substr(colon + 1));
+            // An empty slot got no filament in the project: the slots after it moved up.
+            const int    filament = id.empty() ? -1 : filaments_synced++;
+            synced[key] = Synced{ std::move(id), filament };
+        }
+    }
+    // Filaments were removed since: nobody knows which, so no slot can be told its own.
+    const bool known = int(this->filament_presets.size()) >= filaments_synced;
+
+    for (auto &entry : filament_ams_list) {
+        const auto it       = synced.find(entry.first);
+        const int  filament = known && it != synced.end() ? it->second.filament : -1;
+        const bool changed  = resync || filament < 0 || it->second.filament_id != entry.second.opt_string("filament_id", 0u);
+        entry.second.set_key_value("filament_changed", new ConfigOptionBool{ changed });
+        if (synced.empty())
+            entry.second.erase("filament_synced_as");
+        else
+            entry.second.set_key_value("filament_synced_as", new ConfigOptionInt{ filament });
+    }
+}
+
+unsigned int PresetBundle::sync_ams_list(unsigned int &unknowns, std::vector<AmsStandIn> *stand_ins)
 {
     std::vector<std::string> filament_presets;
     std::vector<std::string> filament_colors;
     ams_multi_color_filment.clear();
+    if (stand_ins != nullptr)
+        stand_ins->clear();
     for (auto &entry : filament_ams_list) {
         auto & ams = entry.second;
         auto filament_id = ams.opt_string("filament_id", 0u);
         auto filament_color = ams.opt_string("filament_colour", 0u);
+        auto filament_type = ams.opt_string("filament_type", 0u);
         auto filament_changed = !ams.has("filament_changed") || ams.opt_bool("filament_changed");
         std::vector<std::string> filament_multi_color = ams.opt<ConfigOptionStrings>("filament_multi_colors")->values;
         if (filament_id.empty()) continue;
-        if (!filament_changed && this->filament_presets.size() > filament_presets.size()) {
-            filament_presets.push_back(this->filament_presets[filament_presets.size()]);
-            filament_colors.push_back(filament_color);
-            ams_multi_color_filment.push_back(filament_multi_color);
-            continue;
+
+        // The filament this slot is in the project now. By slot, not by its place in the new list: after a slot was
+        // emptied, the later ones move up and would get their neighbour's preset. Without a record of the last sync
+        // (the first one) the place is all there is.
+        const auto   *synced_as    = ams.option<ConfigOptionInt>("filament_synced_as");
+        const int     old_filament = synced_as != nullptr ? synced_as->value : int(filament_presets.size());
+        const Preset *old_preset   = old_filament >= 0 && old_filament < int(this->filament_presets.size()) ?
+                                         filaments.find_preset(this->filament_presets[old_filament], false, true) : nullptr;
+        // The preset of another material never stays: the project may have been edited, or be another one.
+        const bool    old_fits     = old_preset != nullptr &&
+            (filament_type.empty() || filament_family(old_preset->config.opt_string("filament_type", 0u)) == filament_family(filament_type));
+
+        const Preset *preset = nullptr;
+        if (!filament_changed && old_fits)
+            preset = old_preset;
+        if (preset == nullptr) {
+            auto iter = std::find_if(filaments.begin(), filaments.end(), [this, &filament_id](auto &f) {
+                return f.is_compatible && filaments.get_preset_base(f) == &f && f.filament_id == filament_id; });
+            if (iter != filaments.end())
+                preset = &*iter;
         }
-        auto iter = std::find_if(filaments.begin(), filaments.end(), [this, &filament_id](auto &f) {
-            return f.is_compatible && filaments.get_preset_base(f) == &f && f.filament_id == filament_id; });
-        if (iter == filaments.end()) {
+        if (preset == nullptr) {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": filament_id %1% not found or system or compatible") % filament_id;
-            auto filament_type = ams.opt_string("filament_type", 0u);
-            if (!filament_type.empty()) {
-                filament_type = "Generic " + filament_type;
-                iter = std::find_if(filaments.begin(), filaments.end(), [&filament_type](auto &f) {
-                    return f.is_compatible && f.is_system
-                        && boost::algorithm::starts_with(f.name, filament_type);
+            // By the preset's own type: "Generic PE" also begins the name of "Generic PETG".
+            auto of_type = [this](const std::string &type, const std::string &name_start) -> const Preset * {
+                if (type.empty())
+                    return nullptr;
+                auto iter = std::find_if(filaments.begin(), filaments.end(), [&type, &name_start](auto &f) {
+                    return f.is_compatible && f.is_system && boost::algorithm::starts_with(f.name, name_start) &&
+                        boost::iequals(f.config.opt_string("filament_type", 0u), type) &&
+                        (!name_start.empty() || !f.config.opt_bool("filament_is_support", 0u));
                 });
-            }
-            if (iter == filaments.end()) {
-                // Prefer old selection
-                if (filament_presets.size() < this->filament_presets.size()) {
-                    filament_presets.push_back(this->filament_presets[filament_presets.size()]);
-                    filament_colors.push_back(filament_color);
-                    ++unknowns;
-                    continue;
-                }
-                iter = std::find_if(filaments.begin(), filaments.end(), [&filament_type](auto &f) {
-                        return f.is_compatible && f.is_system;
-                });
+                return iter == filaments.end() ? nullptr : &*iter;
+            };
+            const std::string family = filament_family(filament_type);
+            preset = of_type(filament_type, "Generic " + filament_type);
+            if (preset == nullptr)
+                preset = of_type(filament_type, "Generic ");
+            // Prefer old selection
+            if (preset == nullptr && old_fits)
+                preset = old_preset;
+            if (preset == nullptr)
+                preset = of_type(filament_type, "");
+            if (preset == nullptr)
+                preset = of_type(family, "Generic " + family);
+            const bool same_material = preset != nullptr;
+            if (preset == nullptr)
+                preset = old_preset;
+            if (preset == nullptr) {
+                auto iter = std::find_if(filaments.begin(), filaments.end(), [](auto &f) { return f.is_compatible && f.is_system; });
                 if (iter == filaments.end())
                     continue;
+                preset = &*iter;
             }
             ++unknowns;
-            filament_id = iter->filament_id;
+            if (stand_ins != nullptr)
+                stand_ins->push_back({ ams.has("tray_name") ? ams.opt_string("tray_name", 0u) : std::string(), filament_type,
+                                       preset->name, same_material });
         }
-        filament_presets.push_back(iter->name);
+        filament_presets.push_back(preset->name);
         filament_colors.push_back(filament_color);
         ams_multi_color_filment.push_back(filament_multi_color);
     }
@@ -3560,17 +3685,36 @@ DynamicPrintConfig PresetBundle::full_config_for_filament_map(const std::vector<
     return this->full_fff_config(&filament_map);
 }
 
+std::vector<int> PresetBundle::hand_set_filament_sides(const std::vector<int> &plate_map) const
+{
+    const DynamicPrintConfig &printer = this->printers.get_edited_preset().config;
+    const auto               *nozzles = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    // A project carried over to another printer may still hold side settings; they mean nothing there.
+    if (nozzles == nullptr || nozzles->values.size() != 2 || !is_bambu_grouping_machine(printer, 2))
+        return {};
+    static const std::vector<int> none;
+    const auto *pins = this->project_config.option<ConfigOptionInts>("filament_side_pin");
+    const auto *map  = this->project_config.option<ConfigOptionInts>("filament_map");
+    return filament_map_from_hand_set_sides(pins != nullptr ? pins->values : none, plate_map, map != nullptr ? map->values : none,
+                                            this->filament_presets.size());
+}
+
+DynamicPrintConfig PresetBundle::full_config_for_hand_set_sides(const std::vector<int> &plate_map) const
+{
+    const std::vector<int> sides = this->hand_set_filament_sides(plate_map);
+    if (sides.empty())
+        return this->full_config();
+    DynamicPrintConfig out = this->full_config_for_filament_map(sides);
+    // Manual, or a plate of one or two filaments would be read by filament number instead of by the map.
+    out.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+    return out;
+}
+
 DynamicPrintConfig PresetBundle::full_config_secure() const
 {
     DynamicPrintConfig config = this->full_config();
     //FIXME legacy, the keys should not be there after conversion to a Physical Printer profile.
-    config.erase("print_host");
-    config.erase("print_host_webui");
-    config.erase("printhost_apikey");
-    config.erase("printhost_cafile");    
-    config.erase("printhost_user");    
-    config.erase("printhost_password");    
-    config.erase("printhost_port");    
+    erase_printer_identity(config);
     return config;
 }
 
@@ -4029,6 +4173,17 @@ bool PresetBundle::filament_nozzle_assignment_supported() const
     return supports_filament_nozzle_assignment(this->printers.get_edited_preset().config);
 }
 
+std::vector<size_t> PresetBundle::filament_nozzles_for_hand_set_sides(const std::vector<int> &plate_map) const
+{
+    const std::vector<int> sides = this->hand_set_filament_sides(plate_map);
+    if (sides.empty())
+        return this->filament_nozzles();
+    std::vector<size_t> out(sides.size(), 0);
+    for (size_t f = 0; f < sides.size(); ++f)
+        out[f] = size_t(sides[f] - 1);
+    return out;
+}
+
 std::vector<size_t> PresetBundle::filament_nozzles() const
 {
     const DynamicPrintConfig &printer = this->printers.get_edited_preset().config;
@@ -4043,7 +4198,9 @@ std::vector<size_t> PresetBundle::filament_nozzles() const
     // (filament_map_decides_extruder; the mode is the project's, the variants the printer's).
     const auto  *mode         = this->project_config.option("filament_map_mode");
     const bool   manual       = mode != nullptr && (mode->getInt() == int(fmmManual) || mode->getInt() == int(fmmNozzleManual));
-    const bool   grouping     = manual && is_bambu_grouping_machine(printer, nozzle_count);
+    // The same for an automatic map that is decided before the plate is cut (automatic_map_before_cut()).
+    const bool   grouping     = (manual || (mode != nullptr && nozzles_cut_differently(this->effective_nozzle_diameters(), this->project_config))) &&
+                                is_bambu_grouping_machine(printer, nozzle_count);
     std::vector<size_t> out(count, 0);
     for (size_t f = 0; f < count; ++f)
         out[f] = physical_extruder_for_filament(nozzle_count, count, fmap != nullptr ? fmap->values : none, unsigned(f + 1),
@@ -4197,13 +4354,29 @@ std::string PresetBundle::rack_nozzle_override(size_t extruder) const
 
 int PresetBundle::filament_rack_slot_choice(size_t filament) const
 {
-    return filament_rack_slot_pin(this->project_config, unsigned(filament + 1));
+    return filament_rack_slot_in_effect(this->nozzle_tool_config(), this->project_config, unsigned(filament + 1));
+}
+
+double PresetBundle::filament_rack_size_choice(size_t filament) const
+{
+    return filament_rack_size_in_effect(this->nozzle_tool_config(), this->project_config, unsigned(filament + 1));
+}
+
+bool PresetBundle::forget_filament_rack_choice(size_t filament)
+{
+    bool  changed = this->set_filament_rack_slot(filament, 0);
+    auto *sizes   = this->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
+    if (filament < sizes->values.size() && sizes->values[filament] > 0.) {
+        sizes->values = set_filament_rack_pin(sizes->values, filament, this->filament_presets.size(), 0.);
+        changed       = true;
+    }
+    return changed;
 }
 
 bool PresetBundle::set_filament_rack_slot(size_t filament, int slot)
 {
     auto *opt = this->project_config.option<ConfigOptionInts>("filament_rack_nozzle_slot", true);
-    std::vector<int> values = set_filament_rack_slot_pin(opt->values, filament, this->filament_presets.size(), slot);
+    std::vector<int> values = store_filament_rack_slot(opt->values, filament, this->filament_presets.size(), slot);
     bool changed = values != opt->values;
     opt->values  = std::move(values);
     // The slot decides the size: a size pin (P4/P5 "Rack nozzle size") would only contradict it.
@@ -4502,22 +4675,10 @@ void PresetBundle::fill_nozzle_processes(DynamicPrintConfig &out) const
     }
     if (!slot_missing.empty())
         out.set_key_value("nozzle_slot_process_missing", new ConfigOptionStrings(slot_missing));
-    const auto  *filament_opt = dynamic_cast<const ConfigOptionVectorBase *>(out.option("filament_diameter"));
-    const size_t filaments    = filament_opt != nullptr ? filament_opt->size() : 0;
-    std::vector<const DynamicPrintConfig *> filament_sources(filaments, nullptr);
-    for (size_t f = 0; f < filaments; ++f) {
-        const size_t      e  = nozzle_for_filament(out, unsigned(f + 1));
-        const std::string id = nozzle_filament_group_id(out, unsigned(f + 1)); // its rack size's tool, "" = the extruder's
-        filament_sources[f] = e < sources.size() ? sources[e] : nullptr;
-        if (id.empty())
-            continue;
-        for (size_t i = 0; i < slot_tools.size(); ++i)
-            if (nozzle_tool_entry_id(slot_tools[i]) == id) {
-                filament_sources[f] = slot_sources[i];
-                break;
-            }
-    }
-    fill_nozzle_process_slots(out, sources, &filament_sources);
+    std::vector<NozzleToolSource> rack_sources;
+    for (size_t i = 0; i < slot_tools.size(); ++i)
+        rack_sources.push_back({ nozzle_tool_entry_id(slot_tools[i]), slot_sources[i] });
+    fill_nozzle_process_slots(out, sources, nullptr, &rack_sources);
 }
 
 // ---- Per-nozzle process P8 ---------------------------------------------------------------------------------------
@@ -6427,18 +6588,6 @@ std::pair<PresetsConfigSubstitutions, size_t> PresetBundle::load_vendor_configs_
             auto filament_it = key_values.find(BBL_JSON_KEY_FILAMENT_ID);
             if (filament_it != key_values.end())
                 filament_id = filament_it->second;
-            if (filament_id.empty() &&
-                presets_collection->type() == Preset::TYPE_FILAMENT &&
-                flags.has(LoadConfigBundleAttribute::LoadSystem) &&
-                !setting_id.empty())
-            {
-                // Some system bundles only provide setting_id for filaments. Treat it as a stable fallback
-                // instead of aborting the entire vendor import and losing all dependent presets.
-                filament_id = setting_id;
-                // BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
-                //                            << ": missing filament_id for " << preset_name
-                //                            << ", falling back to setting_id " << setting_id;
-            }
             //check whether it inherits other preset or not
             auto it1 = key_values.find(BBL_JSON_KEY_INHERITS);
             if (it1 != key_values.end()) {
@@ -6479,6 +6628,18 @@ std::pair<PresetsConfigSubstitutions, size_t> PresetBundle::load_vendor_configs_
                     default_config = &presets_collection->default_preset_for(config_src).config;
                 else
                     default_config = &presets_collection->default_preset().config;
+            }
+            if (filament_id.empty() &&
+                presets_collection->type() == Preset::TYPE_FILAMENT &&
+                flags.has(LoadConfigBundleAttribute::LoadSystem) &&
+                !setting_id.empty())
+            {
+                // Some system bundles only provide setting_id for filaments. Treat it as a stable fallback
+                // instead of aborting the entire vendor import and losing all dependent presets.
+                // Only after the inheritance above: setting_id names one preset for one printer, filament_id the
+                // material, which is what a Bambu AMS reports and expects ("Bambu PLA Basic @BBL X1C" is GFSA00,
+                // its material GFA00 comes from "Bambu PLA Basic @base").
+                filament_id = setting_id;
             }
             const auto prof_t1 = prof_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             config = *default_config;
@@ -7481,11 +7642,22 @@ bool print_carry_is_printer_coupled(const std::string &key)
            boost::starts_with(key, "wipe_tower_") || boost::starts_with(key, "prime_tower_");
 }
 
+// Options whose 0 means "off" and that no shipped profile turns on. Switched on, they follow the user to every
+// printer; switched off, they leave a printer's own preset alone (it may have them on).
+static bool print_carry_is_opt_in(const std::string &key) { return key == "overhang_ramp_acceleration"; }
+
+static bool print_carry_opt_in_is_on(const ConfigOption &opt)
+{
+    const auto *values = dynamic_cast<const ConfigOptionFloatsOrPercents *>(&opt);
+    return values != nullptr && std::any_of(values->values.begin(), values->values.end(), [](const FloatOrPercent &v) { return v.value > 0.; });
+}
+
 bool print_carry_is_motion_key(const std::string &key)
 {
     static const std::set<std::string> travel { "travel_speed", "travel_speed_z", "initial_layer_travel_speed", "travel_jerk",
                                                 "first_layer_travel_jerk" };
-    return boost::ends_with(key, "_acceleration") || travel.count(key) > 0;
+    // "Acceleration near overhangs" is off in every shipped profile: a choice of the user, not a value of the machine.
+    return (boost::ends_with(key, "_acceleration") && !print_carry_is_opt_in(key)) || travel.count(key) > 0;
 }
 
 bool print_carry_is_nozzle_geometry(const std::string &key)
@@ -7714,6 +7886,11 @@ std::vector<std::string> carry_print_settings(DynamicPrintConfig &dst, const Dyn
             keep(key, "nozzle geometry, nozzle size changed");
             continue;
         }
+        const bool opt_in = print_carry_is_opt_in(key);
+        if (opt_in && !print_carry_opt_in_is_on(*src_opt)) {
+            keep(key, "off on the previous printer (opt-in setting)");
+            continue;
+        }
         if (dst_opt == nullptr) {
             keep(key, "not in the matched profile");
             continue;
@@ -7753,6 +7930,8 @@ std::vector<std::string> carry_print_settings(DynamicPrintConfig &dst, const Dyn
                 }
                 if (it != src_labels.end())
                     dst_vec->set_at(src_opt, j, size_t(it - src_labels.begin()));
+                else if (opt_in)
+                    dst_vec->set_at(src_opt, j, 0); // a flow type the previous printer lacks: on as well, not back to 0
                 else
                     unmatched += (unmatched.empty() ? "" : ", ") +
                                  (dst_labels[j][0] == '?' ? "entry " + std::to_string(j) + " (layout unknown)" : dst_labels[j]);

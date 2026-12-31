@@ -4,6 +4,7 @@
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "format.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/ComboBox.hpp"
@@ -270,6 +271,13 @@ void AMSDryCtrlDialog::apply_preset_for_selection()
     m_hours_input->ChangeValue(wxString::Format("%d", preset_hours(*p, m_unit_type, m_printing)));
 }
 
+void AMSDryCtrlDialog::read_unit(const Ams &ams)
+{
+    m_unit_type = ams.type;
+    m_printing  = m_obj->ams_feeds_print(m_ams_id);
+    m_loaded    = m_obj->ams_loaded_slots(m_ams_id);
+}
+
 void AMSDryCtrlDialog::revalidate()
 {
     Ams *ams = find_ams(m_obj, m_ams_id);
@@ -283,7 +291,7 @@ void AMSDryCtrlDialog::revalidate()
     long     temp = 0, hours = 0;
     const int i = selected_index();
     if (idle && i >= 0 && read_inputs(temp, hours)) {
-        const Check c = check_request(m_unit_type, m_types[i], int(temp), int(hours), m_printing, m_recommended, m_any_inserted);
+        const Check c = check_request(m_unit_type, m_types[i], int(temp), int(hours), m_printing, m_loaded);
         can_start     = c.can_start;
         for (Issue issue : c.issues) {
             switch (issue) {
@@ -296,11 +304,21 @@ void AMSDryCtrlDialog::revalidate()
             case Issue::MayNotFullyDry: notes += _L("This filament may not be completely dried.") + "\n"; break;
             case Issue::AbovePrintingLimit:
                 notes += _L("This AMS is currently printing. To ensure print quality, the drying temperature cannot exceed the recommended drying temperature.") +
-                         wxString::Format(" (%d", m_recommended) + deg() + ")" + "\n";
+                         wxString::Format(" (%d", c.recommended) + deg() + ")" + "\n";
                 break;
             case Issue::AboveHeatDistortion:
                 notes += wxString::Format(_L("The temperature shall not exceed the filament's heat distortion temperature") + " (%d" + deg() + ").", c.heat_distortion) + "\n";
                 break;
+            case Issue::AboveLoadedFilament: {
+                const wxString type  = c.limiting.type.empty() ? wxString("?") : from_u8(c.limiting.type);
+                const wxString limit = wxString::Format("%d", c.heat_distortion) + deg();
+                notes += (c.limiting_known ?
+                              format_wxstr(_L("Slot %1% holds %2%, which may be heated to %3% at most. Lower the temperature, or take it out of the AMS first."),
+                                           c.limiting.slot, type, limit) :
+                              format_wxstr(_L("No drying temperature is known for the filament in slot %1% (%2%), so the limit is that of PLA: %3%. Set the slot's filament, or take it out of the AMS first."),
+                                           c.limiting.slot, type, limit)) + "\n";
+                break;
+            }
             case Issue::HoursBelowMin: notes += _L("Minimum time value cannot be less than 1.") + "\n"; break;
             case Issue::HoursAboveMax: notes += wxString::Format(_L("Maximum time value cannot be greater than %d."), c.limits.max_hours) + "\n"; break;
             }
@@ -331,7 +349,7 @@ void AMSDryCtrlDialog::update(MachineObject *obj)
     if (m_command_hold && std::chrono::steady_clock::now() >= *m_command_hold)
         m_command_hold.reset();
 
-    m_unit_type = ams->type;
+    read_unit(*ams);
     {
         // "AMS 2 Pro A", "AMS HT B": the model and the letter the slots are labelled with.
         const long n      = std::strtol(m_ams_id.c_str(), nullptr, 10);
@@ -339,19 +357,11 @@ void AMSDryCtrlDialog::update(MachineObject *obj)
         const wxString model = m_unit_type == AmsDual::UNIT_N3S ? wxString("AMS HT") : wxString("AMS 2 Pro");
         SetTitle(_L("AMS Dryness Control") + " - " + model + " " + wxString(letter));
     }
-    // "Printing" for drying purposes: a job is running and this unit feeds an extruder.
-    bool feeds = obj->m_ams_id == m_ams_id;
-    for (const Extder &e : obj->m_extder_data.extders)
-        feeds = feeds || (e.snow.ams_id == m_ams_id && AmsDual::slot_is_loaded(e.snow.ams_id, e.snow.slot_id));
-    m_printing = obj->is_in_printing() && feeds;
-
     std::vector<std::string> loaded;
-    for (const auto &kv : ams->trayList)
-        if (kv.second && kv.second->is_exists)
-            loaded.push_back(kv.second->get_filament_type());
-    m_any_inserted = !loaded.empty();
+    for (const LoadedSlot &slot : m_loaded)
+        loaded.push_back(slot.type);
     std::string default_type;
-    m_recommended = recommended_temp(m_unit_type, loaded, m_printing, &default_type);
+    recommended_temp(m_unit_type, loaded, m_printing, &default_type);
 
     Limits lim;
     limits_for(m_unit_type, lim);
@@ -465,11 +475,13 @@ void AMSDryCtrlDialog::on_start()
     long temp = 0, hours = 0;
     if (!m_obj || !ams || i < 0 || !read_inputs(temp, hours))
         return;
-    const Check c = check_request(m_unit_type, m_types[i], int(temp), int(hours), m_printing, m_recommended, m_any_inserted);
-    if (!c.can_start)
+    // A spool may have been put in, or a print started, since the button was last checked.
+    read_unit(*ams);
+    if (!check_request(m_unit_type, m_types[i], int(temp), int(hours), m_printing, m_loaded).can_start) {
+        revalidate();
         return;
-    const std::string &type = m_types[i];
-    m_obj->command_ams_filament_drying_start(std::atoi(m_ams_id.c_str()), type, int(temp), int(hours), m_rotate->GetValue(), cooling_temp_for(type));
+    }
+    m_obj->command_ams_filament_drying_start(std::atoi(m_ams_id.c_str()), m_types[i], int(temp), int(hours), m_rotate->GetValue());
     m_command_hold = std::chrono::steady_clock::now() + COMMAND_HOLD;
     revalidate();
 }

@@ -239,14 +239,6 @@ void CalibrationDialog::update_cali(MachineObject *obj)
 
 
     if (obj->is_calibration_running() || obj->is_calibration_done()) {
-        if (obj->is_calibration_done()) {
-            m_calibration_btn->Enable();
-            m_calibration_btn->SetLabel(_L("Completed"));
-        } else {
-            // RUNNING && IDLE
-            m_calibration_btn->Disable();
-            m_calibration_btn->SetLabel(_L("Calibrating"));
-        }
         auto size = wxSize(-1, obj->stage_list_info.size() * FromDIP(44));
         if (m_calibration_flow->GetSize().y != size.y) {
             m_calibration_flow->SetSize(size);
@@ -265,34 +257,38 @@ void CalibrationDialog::update_cali(MachineObject *obj)
         m_calibration_flow->SelectItem(index);
     } else {
         // IDLE
-        if (obj->is_in_printing()) {
-            m_calibration_btn->Disable();
-        }
-        else {
-            m_calibration_btn->Enable();
-        }
         m_calibration_flow->DeleteAllItems();
-        m_calibration_btn->SetLabel(_L("Start Calibration"));
-    }
-    if (!obj->is_calibration_running() && !m_checkbox_list["vibration"]->GetValue() && !m_checkbox_list["bed_leveling"]->GetValue() &&
-        !m_checkbox_list["xcam_cali"]->GetValue() && !m_checkbox_list["motor_noise"]->GetValue()) {
-        m_calibration_btn->Disable();
-        m_calibration_btn->SetLabel(_L("No step selected"));
-    }
-    else if(!obj->is_calibration_running()){
-        m_calibration_btn->Enable();
     }
 
-    // A secured printer (Developer Mode off) rejects the unsigned calibration command, so the button
-    // would do nothing: say why instead, and leave it off.
-    const wxString secured_text = wxString::FromUTF8(bambu_secured_mode_message().c_str());
-    if (obj->is_secured_mode() && !obj->is_calibration_running() && !obj->is_calibration_done()) {
-        m_calibration_btn->Disable();
+    // The one place that switches the button: a print kept it off here and the steps below put it on again.
+    const CalibrationButton button = button_state(obj);
+    wxString                tip;
+    switch (button) {
+    case CalibrationButton::Start: m_calibration_btn->SetLabel(_L("Start Calibration")); break;
+    case CalibrationButton::Completed: m_calibration_btn->SetLabel(_L("Completed")); break;
+    case CalibrationButton::Calibrating: m_calibration_btn->SetLabel(_L("Calibrating")); break;
+    case CalibrationButton::NoStep: m_calibration_btn->SetLabel(_L("No step selected")); break;
+    case CalibrationButton::Printing:
+        m_calibration_btn->SetLabel(_L("Printing"));
+        tip = _L("The printer is printing.");
+        break;
+    case CalibrationButton::Secured:
+        // A secured printer (Developer Mode off) rejects the unsigned calibration command, so the button
+        // would do nothing: say why instead, and leave it off.
         m_calibration_btn->SetLabel(_L("Developer Mode is off"));
-        m_calibration_btn->SetToolTip(secured_text);
-    } else {
-        m_calibration_btn->SetToolTip(wxEmptyString);
+        tip = wxString::FromUTF8(bambu_secured_mode_message().c_str());
+        break;
     }
+    m_calibration_btn->Enable(calibration_button_on(button));
+    m_calibration_btn->SetToolTip(tip);
+}
+
+CalibrationButton CalibrationDialog::button_state(MachineObject *obj)
+{
+    bool any_step = false;
+    for (const char *step : { "vibration", "bed_leveling", "xcam_cali", "motor_noise" })
+        any_step = any_step || m_checkbox_list[step]->GetValue();
+    return calibration_button(obj->is_calibration_running(), obj->is_calibration_done(), obj->is_in_printing(), obj->is_secured_mode(), any_step);
 }
 
 bool CalibrationDialog::is_stage_list_info_changed(MachineObject *obj)
@@ -316,9 +312,13 @@ void CalibrationDialog::on_start_calibration(wxMouseEvent &event)
             EndModal(wxID_CANCEL);
             Close();
         } else {
-            BOOST_LOG_TRIVIAL(info) << "on_start_calibration";
-            if (m_obj->is_secured_mode()) { // normally the button is off already; this is the pointer-down race
+            // Normally the button is off already: this is a press before the window has followed the printer.
+            const CalibrationButton button = button_state(m_obj);
+            BOOST_LOG_TRIVIAL(info) << "on_start_calibration, button state " << int(button);
+            if (button == CalibrationButton::Secured)
                 m_obj->show_secured_mode_message(false);
+            if (button != CalibrationButton::Start) {
+                update_cali(m_obj);
                 return;
             }
             m_obj->command_start_calibration(

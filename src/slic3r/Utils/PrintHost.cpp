@@ -721,8 +721,13 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
         ctx.code      = success ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
         ctx.msg       = ::Slic3r::detail::lifecycle_mask_url_secrets(upload_error););
 
-    if (success) {
-        emit_progress(100);
+    // The print host reported why the print did not start (error_fn above), but it has the file.
+    const bool uploaded_only = !success && the_job.printhost->uploaded_but_not_started();
+    const bool started_print = archive_print && !uploaded_only;
+
+    if (success || uploaded_only) {
+        if (success)
+            emit_progress(100);
         // The upload went through: this is a send. Reported even when the G-code archive is off.
         if (!history_plates.empty()) {
             try {
@@ -732,7 +737,7 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
                 h.printer_model = history_model;
                 h.connection    = GUI::PlateHistoryRecorder::connection_key_for_host(host_name);
                 h.file_name     = fs::path(archive_name).filename().string();
-                h.action        = archive_print ? PlateHistory::Action::SentAndStarted : PlateHistory::Action::UploadedOnly;
+                h.action        = started_print ? PlateHistory::Action::SentAndStarted : PlateHistory::Action::UploadedOnly;
                 GUI::PlateHistoryRecorder::record(h);
             } catch (...) {
                 BOOST_LOG_TRIVIAL(warning) << "PrintHostJobQueue: recording the plate history failed";
@@ -743,7 +748,7 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
         // These sit outside the upload try so a throw here cannot flip success into an error.
         try {
             if (GUI::GcodeArchive::enabled()) {
-                GUI::GcodeArchive::Meta am = GUI::GcodeArchive::meta_for_plate(-1, archive_print ? "print" : "upload");
+                GUI::GcodeArchive::Meta am = GUI::GcodeArchive::meta_for_plate(-1, started_print ? "print" : "upload");
                 // "ph:<device id>" when the send picked one of this model's devices, so a reprint can be
                 // replayed to the printer it actually went to; "host" (the preset's own address) when
                 // there were none, exactly as before.
@@ -752,10 +757,10 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
                 am.printer_name  = archive_dev_name.empty() ? (host_name + " " + host_url) : archive_dev_name;
                 am.file_name     = archive_name;
                 am.mapping       = archive_mapping;
-                am.unload_at_end = archive_unload && archive_print;
+                am.unload_at_end = archive_unload && started_print;
                 GUI::GcodeArchive::archive(archive_source, am);
             }
-            if (the_job.switch_to_device_tab) {
+            if (success && the_job.switch_to_device_tab) {
                 const auto mainframe = GUI::wxGetApp().mainframe;
                 mainframe->request_select_tab(MainFrame::TabPosition::tpMonitor);
             }

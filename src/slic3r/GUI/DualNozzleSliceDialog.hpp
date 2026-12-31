@@ -73,6 +73,8 @@ private:
     std::vector<DualNozzleSync::ProjectFilament> m_used;
     size_t                                       m_filament_count{ 0 };
     std::vector<double>                          m_diameters;
+    // Per extruder, the filaments its nozzle does not reach on this plate; only read for a proposal.
+    std::vector<std::set<int>>                   m_keep_off;
     DualNozzleSync::PrinterState                 m_state;
     std::string                                  m_state_fp;
     DualNozzleSync::Arrangement                  m_arr;

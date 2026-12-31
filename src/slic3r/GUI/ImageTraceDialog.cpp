@@ -1,4 +1,5 @@
 #include "ImageTraceDialog.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -185,7 +186,7 @@ bool ImageTraceDialog::load_image_file(wxWindow *parent, const wxString &path, T
         error = _u8L("The image could not be decoded.");
     if (!error.empty()) {
         show_error(parent, GUI::format(_L("Image \"%1%\" can not be traced:\n%2%"), wxFileName(path).GetFullName(),
-                                       from_u8(error)));
+                                       _(error)));
         return false;
     }
     {
@@ -627,7 +628,7 @@ void ImageTraceDialog::show_match_menu()
         // after the menu is closed, the filament changes rebuild the sidebar
         CallAfter([this, mode]() { match_filaments(mode); });
     });
-    PopupMenu(&menu, m_match_filaments->GetPosition() + wxPoint(0, m_match_filaments->GetSize().GetHeight()));
+    popup_menu(this, &menu, m_match_filaments->GetPosition() + wxPoint(0, m_match_filaments->GetSize().GetHeight()));
 }
 
 void ImageTraceDialog::match_filaments(TraceFilamentMatch mode)
@@ -747,7 +748,7 @@ void ImageTraceDialog::refresh_preview()
         m_info->SetLabel(info);
         wxString warnings;
         for (const std::string &w : m_preview.warnings)
-            warnings += (warnings.empty() ? "" : "\n") + from_u8(w);
+            warnings += (warnings.empty() ? "" : "\n") + _(w);
         if (mm_per_px * 2. > 0.4 && m_preview.layers.size() > 0)
             warnings += (warnings.empty() ? "" : "\n") + _L("Pixels are large compared to a nozzle, raise the resolution for finer details.");
         m_warning->SetLabel(warnings);
@@ -757,7 +758,7 @@ void ImageTraceDialog::refresh_preview()
         update_filament_rows();
         m_preview_bitmap->SetBitmap(wxBitmap(blank_preview(px)));
         m_info->SetLabel(wxEmptyString);
-        m_warning->SetLabel(from_u8(m_preview.error));
+        m_warning->SetLabel(_(m_preview.error));
         m_ok->Enable(false);
         m_export_dxf->Enable(false);
     }
@@ -836,7 +837,7 @@ void ImageTraceDialog::export_dxf_file()
         result = trace_image(m_image, params, {}, false);
     }
     if (!result.is_valid()) {
-        show_error(this, from_u8(result.error.empty() ? _u8L("There is nothing to export.") : result.error));
+        show_error(this, from_u8(result.error.empty() ? _u8L("There is nothing to export.") : _u8L(result.error)));
         return;
     }
 
@@ -874,7 +875,7 @@ bool ImageTraceDialog::finish()
         m_result = trace_image(m_image, m_params, m_params.keep_source ? m_source_png : std::string(), true);
     }
     if (!m_result.is_valid()) {
-        m_warning->SetLabel(from_u8(m_result.error));
+        m_warning->SetLabel(_(m_result.error));
         m_warning->Wrap(FromDIP(TRACE_PREVIEW_PX));
         Layout();
         if (GetSizer() != nullptr)

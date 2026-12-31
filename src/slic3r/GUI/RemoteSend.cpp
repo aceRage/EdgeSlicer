@@ -6,6 +6,7 @@
 #include "BambuSendDiagnosis.hpp"
 #include "BitmapCache.hpp"
 #include "DeviceManager.hpp"
+#include "DualNozzleState.hpp"
 #include "GUI_App.hpp"
 #include "HMS.hpp"
 #include "I18N.hpp"
@@ -126,9 +127,9 @@ static bool same_printer_model(MachineObject* obj, std::string* profile_model)
 static std::string print_name_for(Plater* plater, PartPlate* plate)
 {
     wxString filename = plater->get_export_gcode_filename("", true);
-    if (filename.empty()) filename = "Untitled";
+    if (filename.empty()) filename = _L("Untitled");
     std::string name = fs::path(filename.ToUTF8().data()).filename().string();
-    if (name.find("Untitled") != std::string::npos) {
+    if (name.find(_u8L("Untitled")) != std::string::npos) {
         const ModelObjectPtrs objects = plate->get_objects_on_this_plate();
         if (!objects.empty()) {
             name = objects[0]->name;
@@ -206,15 +207,20 @@ static std::vector<int> preset_physical_extruder_map()
 // SelectMachineDialog::do_ams_mapping + get_ams_mapping_result, through the code they share
 // (BambuSendMapping): the three JSON strings PrintJob forwards (v0 tray list, v1 ams/slot list,
 // per-filament info). A two-nozzle plate maps each side against its own AMS units (or, on a side
-// without one, its external spool). Empty when nothing maps. Returns the mapping.
+// without one, its external spool). Empty when nothing maps. Returns the mapping. `spool_holders`:
+// the job goes without the AMS, so only the printer's spool holders count.
 static std::vector<FilamentInfo> ams_mapping(MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::string& v0, std::string& v1,
-                                             std::string& info)
+                                             std::string& info, bool spool_holders = false)
 {
     const std::vector<int>    fil_map = plate_filament_map();
     std::vector<FilamentInfo> result;
-    const int                 rc = BambuSendMapping::auto_map(obj, filaments, fil_map, preset_physical_extruder_map(), result);
-    if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(result))
-        for (FilamentInfo& r : result) { r.tray_id = -1; r.distance = 99999; }
+    if (spool_holders) {
+        BambuSendMapping::map_to_spool_holders(obj, filaments, fil_map, preset_physical_extruder_map(), result);
+    } else {
+        const int rc = BambuSendMapping::auto_map(obj, filaments, fil_map, preset_physical_extruder_map(), result);
+        if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(result))
+            for (FilamentInfo& r : result) { r.tray_id = -1; r.distance = 99999; }
+    }
 
     PresetBundle*                  bundle = wxGetApp().preset_bundle;
     BambuSendMapping::ComposeInput in;
@@ -403,10 +409,18 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
     if (!obj->is_online()) return { 409, obj->dev_name + " is offline" };
     if (obj->is_lan_mode_printer() && !obj->has_access_right()) return { 409, obj->dev_name + " needs its access code entered on the PC first" };
     if (obj->is_in_printing()) return { 409, obj->dev_name + " is busy printing" };
-    std::string profile_model;
-    if (!same_printer_model(obj, &profile_model) && !req.force)
-        return { 409, "the plate was sliced for printer model " + profile_model + " but " + obj->dev_name + " reports " + obj->printer_type +
-                          "; send with force=1 to ignore" };
+    // What the send dialog asks before it lets the plate go: the nozzle sizes and rack slots of the slice against those the
+    // printer reports. A print is refused where the dialog refuses; what it only warns about (and anything on an upload, which
+    // starts nothing) is said in one message with the model, so force=1 never goes past something the person was not told.
+    const SendNozzleCheck nozzles     = DualNozzle::check_send_nozzles(obj, plate);
+    const std::string     nozzle_note = send_nozzle_sentence(nozzles, obj->dev_name, obj->is_multi_extruders());
+    if (nozzles.level == SendNozzleCheck::Level::Refuse && req.mode != "upload")
+        return { 409, nozzle_note + "; change the nozzles, then slice and send again" };
+    std::string profile_model, notes;
+    if (!same_printer_model(obj, &profile_model))
+        notes = "the plate was sliced for printer model " + profile_model + " but " + obj->dev_name + " reports " + obj->printer_type;
+    if (!nozzle_note.empty()) notes += (notes.empty() ? "" : "; ") + nozzle_note;
+    if (!notes.empty() && !req.force) return { 409, notes + BambuReprint::FORCE_HINT };
 
     // preselect() made this the selected (connected) printer; a late caller still gets that here.
     if (!dm->get_selected_machine() || dm->get_selected_machine()->dev_id != obj->dev_id)
@@ -472,7 +486,7 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
             br.mode    = "print";
             br.mapping = req.ams_mapping;
             br.use_ams = 1;
-            br.force   = req.force;
+            br.force   = true; // the nozzle sizes are asked about above; this passes nothing else
             const BambuReprint::Evaluation ev = BambuReprint::evaluate(obj, job, br);
             if (ev.status != 200) return { ev.status, ev.error };
             if (!ev.can_send) {
@@ -492,7 +506,14 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
                 ps.task_use_ams = BambuSendMapping::use_ams(mapped, ps.task_use_ams);
         } else if (!ps.task_use_ams) {
             const std::vector<FilamentInfo> fils = plate_filaments(plate);
-            if (!fils.empty()) {
+            if (BambuSendMapping::spool_holders_feed_nozzles(obj, fils, plate_filament_map())) {
+                // No AMS in the job, and every nozzle has its own spool holder: name the holder of each filament.
+                std::vector<FilamentInfo> mapped = ams_mapping(obj, fils, ps.ams_mapping, ps.ams_mapping2, ps.ams_mapping_info, true);
+                if (!obj->is_valid_mapping_result(mapped))
+                    return { 409, "a filament of this plate has no spool holder: none that feeds a nozzle is set to its material. Set the spool on the "
+                                  "printer or on the Device page, or pick the holder in the send dialog on the PC" };
+                ps.task_use_ams = BambuSendMapping::spool_holders_use_ams(obj->has_ams(), mapped);
+            } else if (!fils.empty()) {
                 json a = json::array(), it;
                 it["sourceColor"]  = fils[0].color.size() >= 9 ? fils[0].color.substr(1, 8) : fils[0].color;
                 it["filamentType"] = fils[0].type;
@@ -948,6 +969,23 @@ bool printer_ready(const std::string& printer)
     return obj->is_connected() && obj->get_sdcard_state() != MachineObject::SdcardState::NO_SDCARD;
 }
 
+// Whether the plate's slice can be sent as it is (GUI thread). The project is applied to the plate first, since a phone can
+// ask for a plate nobody looked at after a setting or a model was changed; the plate the PC shows does not change.
+static std::pair<int, std::string> plate_sendable(const Request& req)
+{
+    Plater* plater = wxGetApp().plater();
+    if (!plater) return { 503, "no plater" };
+    PartPlateList& plates = plater->get_partplate_list();
+    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
+    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
+    const SlicedPlate::Check check = plater->recheck_sliced_plates(req.plate);
+    if (!check.ready()) return { 409, SlicedPlate::remote_refusal(check) };
+    PartPlate* plate = plates.get_plate(req.plate);
+    if (plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
+        return { 409, "the slice of this plate cannot be printed; slice it again first" };
+    return { 200, "" };
+}
+
 std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared>& out)
 {
     Plater* plater = wxGetApp().plater();
@@ -955,16 +993,18 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
     if (req.mode != "upload" && req.mode != "print") return { 400, "mode must be upload or print" };
     if (req.mode == "print" && !req.confirm) return { 400, "starting a print needs confirm=1" };
     if (req.printer.empty()) return { 400, "printer is required" };
+    std::pair<int, std::string> sendable = plate_sendable(req);
+    if (sendable.first != 200) return sendable;
     PartPlateList& plates = plater->get_partplate_list();
-    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
-    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
-    PartPlate* plate = plates.get_plate(req.plate);
-    if (!plate->is_slice_result_valid() || plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
-        return { 409, "this plate is not sliced, or its result is not printable" };
+    PartPlate*     plate  = plates.get_plate(req.plate);
     // The export helpers and the file name work on the current plate, exactly as the dialogs do.
     // A preview leaves the PC's shown plate alone: it reads the plate's own slice result and
     // G-code, and names the file with export_name_for(); nothing is uploaded from it.
-    if (!req.preview && plates.get_curr_plate_index() != req.plate) plater->select_plate(req.plate, false);
+    if (!req.preview && plates.get_curr_plate_index() != req.plate) {
+        plater->select_plate(req.plate, false);
+        sendable = plate_sendable(req);
+        if (sendable.first != 200) return sendable;
+    }
 
     auto p        = std::make_shared<Prepared>();
     p->mode       = req.mode;
@@ -1172,6 +1212,7 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
     br.use_ams            = req.use_ams;
     br.nozzle_offset_cali = req.nozzle_offset_cali;
     br.force              = req.force;
+    br.preview            = preview != nullptr;
 
     auto       ev         = std::make_shared<BambuReprint::Evaluation>();
     auto       p          = std::make_shared<Prepared>();
@@ -1284,6 +1325,8 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
         // A two-extruder job printing from an external spool: BambuStudio's use_ams rule.
         if (job->dual() && ps.task_use_ams)
             ps.task_use_ams = BambuSendMapping::use_ams(ev->result, true);
+        else if (ev->spool_holders)
+            ps.task_use_ams = ev->holders_use_ams;
         ps.nozzles_info              = ev->nozzles_info;
         ps.auto_offset_cali          = ev->auto_offset_cali;
         ps.ams_mapping               = ev->ams_mapping;
@@ -1366,20 +1409,6 @@ static const char* slot_policy_name(PrintHostDevices::SlotSendPolicy p)
     case P::UploadOnlyInconsistent: return "upload_only_inconsistent";
     }
     return "";
-}
-
-// The checks prepare() makes on the plate before anything else (GUI thread).
-static std::pair<int, std::string> plate_sendable(const Request& req)
-{
-    Plater* plater = wxGetApp().plater();
-    if (!plater) return { 503, "no plater" };
-    PartPlateList& plates = plater->get_partplate_list();
-    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
-    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
-    PartPlate* plate = plates.get_plate(req.plate);
-    if (!plate->is_slice_result_valid() || plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
-        return { 409, "this plate is not sliced, or its result is not printable" };
-    return { 200, "" };
 }
 
 static std::vector<SliceV1::SheetFilament> sheet_filaments(const std::vector<SnapmakerLan::FileFilament>& fils)
@@ -1482,7 +1511,11 @@ static std::pair<int, std::string> preview_plate_bambu(const Request& req, const
             Plater*        plater = wxGetApp().plater();
             PartPlateList& plates = plater->get_partplate_list();
             if (req.live) {
-                if (plates.get_curr_plate_index() != req.plate) plater->select_plate(req.plate, false);
+                if (plates.get_curr_plate_index() != req.plate) {
+                    plater->select_plate(req.plate, false);
+                    *rc = plate_sendable(req);
+                    if (rc->first != 200) return;
+                }
                 if (plater->send_gcode(req.plate, nullptr) < 0) { *rc = { 500, "Abnormal print file data. Please slice again" }; return; }
                 PrintPrepareData jd;
                 plater->get_print_job_data(&jd);
@@ -1516,14 +1549,28 @@ static std::pair<int, std::string> preview_plate_bambu(const Request& req, const
     br.use_ams            = req.use_ams;
     br.nozzle_offset_cali = req.nozzle_offset_cali;
     br.force              = req.force;
+    br.preview            = true;
     auto              ev       = std::make_shared<BambuReprint::Evaluation>();
     auto              editable = std::make_shared<bool>(false);
     const std::string printer  = req.printer;
-    if (!on_main([ev, job, br, printer, editable]() {
+    if (!on_main([ev, job, br, printer, plate = req.plate, editable]() {
             DeviceManager* dm  = wxGetApp().getDeviceManager();
             MachineObject* obj = dm ? find_machine(dm, printer) : nullptr;
             if (!obj) { ev->status = 404; ev->error = "no such printer: " + printer; return; }
             *ev       = BambuReprint::evaluate(obj, *job, br);
+            // The file says the sizes, only the project says the rack slots: a send of the plate asks both.
+            if (ev->status == 200) {
+                const SendNozzleCheck nozzles =
+                    DualNozzle::check_send_nozzles(obj, wxGetApp().plater()->get_partplate_list().get_plate(plate));
+                const std::string note = send_nozzle_sentence(nozzles, obj->dev_name, obj->is_multi_extruders());
+                if (nozzles.level == SendNozzleCheck::Level::Refuse && br.mode != "upload") {
+                    ev->status = 409;
+                    ev->error  = note + "; change the nozzles, then slice and send again";
+                } else if (nozzles.level != SendNozzleCheck::Level::Ok) {
+                    json& warnings = ev->preview["warnings"];
+                    if (std::find(warnings.begin(), warnings.end(), json(note + ".")) == warnings.end()) warnings.push_back(note + ".");
+                }
+            }
             *editable = obj->is_support_ams_mapping() && obj->has_ams();
         }, 20000))
         return { 503, "the slicer is busy" };

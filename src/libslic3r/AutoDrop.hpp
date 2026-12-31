@@ -5,6 +5,8 @@
 // The rules that decide when an object is brought to the bed, kept here so they can be tested
 // without the GUI. ModelObject::auto_drop is the flag; ModelObject::ensure_on_bed() honours it.
 
+#include "Point.hpp"
+
 #include <cstddef>
 #include <optional>
 #include <vector>
@@ -36,6 +38,10 @@ struct AutoDropRule
 //   sinking before the transform (`rule.min_z_before`);
 // - otherwise minus the instance's lowest Z (convex hulls of the model parts).
 double auto_drop_shift(const ModelObject &object, size_t instance_idx, const AutoDropRule &rule = {});
+
+// Whether moving instance `instance_idx` to `moved` changes nothing in the end: the two differ in Z at most
+// and the shift above puts it back where it was. Such a move is not worth an undo step.
+bool auto_drop_undoes_move(const ModelObject &object, size_t instance_idx, const Transform3d &moved, const AutoDropRule &rule = {});
 
 // Whether instance `instance_idx` of `object` floats above the bed (lowest point >= AUTO_DROP_FLOATING_Z).
 bool auto_drop_floats(const ModelObject &object, size_t instance_idx = 0);

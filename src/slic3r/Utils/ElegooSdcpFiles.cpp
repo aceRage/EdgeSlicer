@@ -16,6 +16,11 @@
 #include <set>
 #include <thread>
 
+// Marks a text for translation without GUI/I18N.hpp (wx). The text stays English here; the PC app translates it where it shows it.
+#ifndef L
+#define L(s) s
+#endif
+
 namespace Slic3r {
 namespace SdcpFiles {
 
@@ -306,13 +311,13 @@ std::string start_ack_text(int ack)
 {
     switch (ack) {
     case 0: return std::string();
-    case 1: return "The printer is busy and did not start the print.";
-    case 2: return "The printer could not find the file.";
-    case 3: return "The printer says the file is corrupted (MD5 check failed).";
-    case 4: return "The printer could not read the file.";
-    case 5: return "The printer says the file's resolution does not match.";
-    case 6: return "The printer does not recognise the file format.";
-    case 7: return "The file was sliced for another printer model.";
+    case 1: return L("The printer is busy and did not start the print.");
+    case 2: return L("The printer could not find the file.");
+    case 3: return L("The printer says the file is corrupted (MD5 check failed).");
+    case 4: return L("The printer could not read the file.");
+    case 5: return L("The printer says the file's resolution does not match.");
+    case 6: return L("The printer does not recognise the file format.");
+    case 7: return L("The file was sliced for another printer model.");
     default: return "The printer refused to start the print (Ack " + std::to_string(ack) + ").";
     }
 }
@@ -533,7 +538,7 @@ pstore::Result Cc1Files::list_raw(std::vector<ListedFile>& out)
         if (a.ack > 0 || r.ack > 0)
             return pstore::Result::failure(pstore::Status::Failed,
                                            "The printer refused to list its files (Ack " + std::to_string(a.ack > 0 ? a.ack : r.ack) + ").");
-        return pstore::Result::failure(pstore::Status::NotSupported, "This printer's answer to the file list request carries no file list.");
+        return pstore::Result::failure(pstore::Status::NotSupported, L("This printer's answer to the file list request carries no file list."));
     }
     std::string keys;
     for (const std::string& k : a.first_entry_keys)
@@ -580,7 +585,7 @@ pstore::Result Cc1Files::metadata(const std::string& path, pstore::FileMetadata&
 pstore::Result Cc1Files::thumbnail(const std::string&, std::string& bytes)
 {
     bytes.clear();
-    return pstore::Result::failure(pstore::Status::NotFound, "This printer's file list has no preview pictures.");
+    return pstore::Result::failure(pstore::Status::NotFound, L("This printer's file list has no preview pictures."));
 }
 
 pstore::Result Cc1Files::remove(const std::string& path)
@@ -593,7 +598,7 @@ pstore::Result Cc1Files::remove(const std::string& path)
         return pstore::Result::failure(pstore::Status::Offline, "The printer could not be asked what it is printing" +
                                                                     (st.error.empty() ? std::string(".") : " (" + st.error + ")."));
     if (PrintHostDevices::busy_printing(st.state) && same_file(st.filename, path))
-        return pstore::Result::failure(pstore::Status::Busy, "The printer is printing this file. Finish or cancel the print first.");
+        return pstore::Result::failure(pstore::Status::Busy, L("The printer is printing this file. Finish or cancel the print first."));
 
     const Reply r = m_channel->command(CMD_DELETE_FILES, delete_request_data({ path }), 10000);
     if (!r.sent)
@@ -610,7 +615,7 @@ pstore::Result Cc1Files::remove(const std::string& path)
         return pstore::Result::failure(pstore::Status::Failed, "The printer refused to delete the file (Ack " + std::to_string(a.ack) + ").");
     for (const std::string& failed : a.failed)
         if (same_file(failed, path))
-            return pstore::Result::failure(pstore::Status::Failed, "The printer could not delete the file.");
+            return pstore::Result::failure(pstore::Status::Failed, L("The printer could not delete the file."));
 
     // The Ack alone is not trusted yet (unverified on this firmware): the file must be gone.
     std::vector<ListedFile> files;
@@ -623,7 +628,7 @@ pstore::Result Cc1Files::remove(const std::string& path)
         if (f.entry.path == path) {
             sf_log_unverified_once("259-noop", "Cmd 259 answered Ack " + std::to_string(a.ack) + " but the file is still listed");
             return pstore::Result::failure(pstore::Status::Failed,
-                                           "The printer acknowledged the delete, but it still lists the file.");
+                                           L("The printer acknowledged the delete, but it still lists the file."));
         }
     std::lock_guard<std::mutex> lock(m_mutex);
     m_layers.erase(path);
@@ -675,7 +680,7 @@ pstore::Result Cc1Files::start_print(const std::string& path)
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_confirmed_plan.find(path);
         if (it == m_confirmed_plan.end())
-            return pstore::Result::failure(pstore::Status::Failed, "Confirm the print first.");
+            return pstore::Result::failure(pstore::Status::Failed, L("Confirm the print first."));
         shown = it->second;
         m_confirmed_plan.erase(it); // one confirmation, one start
     }
@@ -691,8 +696,8 @@ pstore::Result Cc1Files::start_print(const std::string& path)
         return pstore::Result::failure(pstore::Status::Failed, plan.refusal);
     if (plan.advice != shown)
         return pstore::Result::failure(pstore::Status::Failed,
-                                       "The printer changed since you confirmed (its CANVAS trays or the send choices). Press Print again "
-                                       "to see what it will do now.");
+                                       L("The printer changed since you confirmed (its CANVAS trays or the send choices). Press Print again "
+                                         "to see what it will do now."));
     if (plan.extended_info.count("canvasAttached"))
         // As the send dialog logs it, so the owner's test settles what "As sliced" does (design D4).
         BOOST_LOG_TRIVIAL(info) << "CANVAS: slot_map for this print: [] (a start from the printer's storage: every filament as sliced, "
@@ -703,7 +708,7 @@ pstore::Result Cc1Files::start_print(const std::string& path)
         return sf_not_sent(r);
     if (!r.answered)
         return pstore::Result::failure(pstore::Status::Failed,
-                                       "The printer did not answer the start request in time; it may still start. Check the printer.");
+                                       L("The printer did not answer the start request in time; it may still start. Check the printer."));
     const int ack = r.ack >= 0 ? r.ack : ack_of(r.frame);
     BOOST_LOG_TRIVIAL(info) << "[Storage][CC1] start from storage answered, Ack " << ack;
     if (ack > 0)

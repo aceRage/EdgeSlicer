@@ -382,7 +382,24 @@ public:
     // Physical slot count. filament_colour is the source of truth; mixed_filament_definitions
     // and a topped-up filament_presets list must not invent extra slots (Orca #15728 adapt).
     size_t          num_physical_filaments() const;
-    unsigned int sync_ams_list(unsigned int & unknowns);
+    // A slot of the last sync_ams_list() whose own filament has no preset here: what it got in its place.
+    struct AmsStandIn {
+        std::string slot;                 // "A3", "HT-A"
+        std::string filament_type;        // as the AMS reports it, may be empty
+        std::string preset;
+        bool        same_material = true; // false: nothing of the slot's material was found
+    };
+    // Which slots of filament_ams_list changed since the last sync, and which filament of the project each one was
+    // then. `last_sync` is what ams_sync_record() gave after that sync. `resync`: every slot counts as changed.
+    // Call before sync_ams_list().
+    void         mark_ams_changes(const std::string &last_sync, bool resync);
+    // The slots of filament_ams_list as saved after a sync: "slot key:filament id", comma separated.
+    std::string  ams_sync_record() const;
+    unsigned int sync_ams_list(unsigned int & unknowns, std::vector<AmsStandIn> *stand_ins = nullptr);
+    // The filament a Bambu printer means by an id it reports (an AMS slot's tray_info_idx, a flow dynamics record).
+    // EdgeSlicer 2.x sent a preset's setting_id (GFSA00) where the filament's own id (GFA00) belongs, so slots and
+    // records set with those versions still carry one. Any other id comes back as it is.
+    std::string bambu_filament_id(const std::string &id) const;
     //BBS: check whether this is the only edited filament
     bool is_the_only_edited_filament(unsigned int filament_index);
 
@@ -483,6 +500,13 @@ public:
     // sliced map and can be stale. The slicing config of a plate with such a map (BackgroundSlicingProcess::apply). An empty
     // map or an SLA printer: full_config().
     DynamicPrintConfig          full_config_for_filament_map(const std::vector<int> &filament_map) const;
+    // The sides a plate's filaments were set to by hand (filament_map_from_hand_set_sides(): the filaments' own Left / Right
+    // settings, then `plate_map`, the plate's manual map), on Bambu's two-extruder machines. Empty on any other printer and
+    // when nothing was set by hand.
+    std::vector<int>            hand_set_filament_sides(const std::vector<int> &plate_map) const;
+    // full_config() with those sides as its manual filament map: what the menus and notes ask which nozzle a filament prints on.
+    // The project's own map is the last sliced one and may still have the filament on the other side.
+    DynamicPrintConfig          full_config_for_hand_set_sides(const std::vector<int> &plate_map) const;
     // full_config() with the some "useless" config removed.
     DynamicPrintConfig          full_config_secure() const;
 
@@ -575,7 +599,8 @@ public:
 
     // Edge, agent test mode (owner D2, 2026-12-18): the printer preset keys that hold an address, a URL, a credential,
     // a file on this computer or what names one printer: print_host, print_host_webui, printhost_apikey,
-    // printhost_user, printhost_password, printhost_cafile, printhost_port, flashforge_serial_number. Kept: host_type,
+    // printhost_user, printhost_password, printhost_cafile, printhost_port, flashforge_serial_number
+    // (printer_identity_keys(), PrintConfig.hpp). Kept: host_type,
     // printhost_authorization_type, printhost_ssl_ignore_revoke, bbl_use_printhost (a kind, a switch: no destination).
     static const std::vector<std::string>& printer_host_address_keys();
     // Empties those keys in every loaded system printer preset (their configs are resolved, so a value a preset got
@@ -870,9 +895,14 @@ public:
     // Set one extruder's text, or all of them; prunes the slot choices that went away. True when it changed.
     bool                        set_rack_nozzle_override(size_t extruder, const std::string &text);
     bool                        set_rack_nozzle_override(const std::vector<std::string> &texts);
-    // The rack slot 0-based `filament` is pinned to (1-based, 0 = none), and pinning it (clears its rack size pin).
+    // The rack slot 0-based `filament` prints on (1-based, 0 = none, always on a printer without a nozzle rack: the project then
+    // only remembers the slot), and pinning it (clears its rack size pin).
     int                         filament_rack_slot_choice(size_t filament) const;
     bool                        set_filament_rack_slot(size_t filament, int slot);
+    // The rack nozzle size 0-based `filament` is pinned to by size (0 = none, always on a printer without a nozzle rack), and
+    // dropping both its slot and its size. True when something was set.
+    double                      filament_rack_size_choice(size_t filament) const;
+    bool                        forget_filament_rack_choice(size_t filament);
 
     // The visible process presets that fit extruder `extruder`, sorted by name.
     std::vector<std::string>    nozzle_process_candidates(size_t extruder) const;
@@ -914,6 +944,8 @@ public:
     bool                        filament_nozzle_assignment_supported() const;
     // The 0-based nozzle each filament prints on (its own index when unassigned, physical_extruder_for_filament).
     std::vector<size_t>         filament_nozzles() const;
+    // The same with the sides set by hand (hand_set_filament_sides()) on a plate whose manual map is `plate_map`.
+    std::vector<size_t>         filament_nozzles_for_hand_set_sides(const std::vector<int> &plate_map) const;
     // The 1-based tool filament `filament` (0-based) is assigned to, 0 = its own nozzle.
     int                         filament_assigned_nozzle(size_t filament) const;
     // Put 0-based filament `filament` on 1-based tool `tool` (0 = its own). Returns true when it changed.
