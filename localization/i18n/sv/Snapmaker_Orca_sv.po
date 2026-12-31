@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -15992,13 +15992,14 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
-msgstr ""
-"Ditt eget val: högerklicka på en inställning, en sektionsrubrik eller en "
-"sida för att dölja den. Inställningar som du har ändrat visas fortfarande."
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "Ditt eget val: högerklicka på en inställning, en sektionsrubrik eller en sida för att dölja den, eller använd kugghjulet. Inställningar som du har ändrat visas fortfarande."
 
 msgid "Settings view"
 msgstr "Inställningsvy"
+
+msgid "Customize view"
+msgstr "Anpassa vyn"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Ta bort aktuell platta (om den inte är den sista)"
@@ -22559,12 +22560,8 @@ msgstr "Inställningar som inställningsvyn döljer"
 msgid "Show all"
 msgstr "Visa alla"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Du har dolt alla sidor här, därför visas alla. Högerklicka på en sidas flik "
-"för att ändra det."
+msgid "You hid every page here, so all of them show."
+msgstr "Du har dolt alla sidor här, därför visas alla."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -61374,6 +61371,46 @@ msgstr "Visa den här inställningen igen"
 msgid "Hide this setting"
 msgstr "Dölj den här inställningen"
 
+msgid "changed: stays visible"
+msgstr "ändrad: visas fortfarande"
+
+msgid "on objects and parts"
+msgstr "på objekt och delar"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d dold"
+msgstr[1] "%d dolda"
+
+msgid "Start from"
+msgstr "Utgå från"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "Vyn som den här bygger på. Det du döljer och lägger till finns kvar när du väljer en annan."
+
+msgid "Filter settings"
+msgstr "Filtrera inställningar"
+
+msgid "Reset this page"
+msgstr "Återställ den här sidan"
+
+msgid "Reset all"
+msgstr "Återställ allt"
+
+msgid "One page has to stay visible."
+msgstr "En sida måste vara synlig."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "Visa allt igen som du har dolt i process-, filament- och skrivarinställningarna?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK och Applicera växlar också inställningarna till den egna vyn."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61754,6 +61791,20 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Ditt eget val: högerklicka på en inställning, en sektionsrubrik eller en "
+#~ "sida för att dölja den. Inställningar som du har ändrat visas fortfarande."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Du har dolt alla sidor här, därför visas alla. Högerklicka på en sidas "
+#~ "flik för att ändra det."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Inställningar som döljs av Bambu-vyn"

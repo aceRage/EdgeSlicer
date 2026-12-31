@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -16467,14 +16467,14 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
-msgstr ""
-"Ihre eigene Auswahl: Klicken Sie mit der rechten Maustaste auf eine "
-"Einstellung, eine Abschnittsüberschrift oder eine Seite, um sie "
-"auszublenden. Von Ihnen geänderte Einstellungen bleiben sichtbar."
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "Ihre eigene Auswahl: Klicken Sie mit der rechten Maustaste auf eine Einstellung, eine Abschnittsüberschrift oder eine Seite, um sie auszublenden, oder benutzen Sie das Zahnrad. Von Ihnen geänderte Einstellungen bleiben sichtbar."
 
 msgid "Settings view"
 msgstr "Einstellungsansicht"
+
+msgid "Customize view"
+msgstr "Ansicht anpassen"
 
 msgid "Remove current plate (if not last one)"
 msgstr "entferne aktuelle Platte (wenn nicht die letzte)"
@@ -23218,13 +23218,8 @@ msgstr "Von der Einstellungsansicht ausgeblendete Einstellungen"
 msgid "Show all"
 msgstr "Alle anzeigen"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Sie haben hier alle Seiten ausgeblendet, deshalb werden alle angezeigt. "
-"Klicken Sie mit der rechten Maustaste auf den Reiter einer Seite, um das zu "
-"ändern."
+msgid "You hid every page here, so all of them show."
+msgstr "Sie haben hier alle Seiten ausgeblendet, deshalb werden alle angezeigt."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -63311,6 +63306,46 @@ msgstr "Diese Einstellung wieder anzeigen"
 msgid "Hide this setting"
 msgstr "Diese Einstellung ausblenden"
 
+msgid "changed: stays visible"
+msgstr "geändert: bleibt sichtbar"
+
+msgid "on objects and parts"
+msgstr "bei Objekten und Teilen"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d ausgeblendet"
+msgstr[1] "%d ausgeblendet"
+
+msgid "Start from"
+msgstr "Ausgehen von"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "Die Ansicht, von der diese ausgeht. Was Sie ausblenden und hinzufügen, bleibt, wenn Sie eine andere wählen."
+
+msgid "Filter settings"
+msgstr "Einstellungen filtern"
+
+msgid "Reset this page"
+msgstr "Diese Seite zurücksetzen"
+
+msgid "Reset all"
+msgstr "Alles zurücksetzen"
+
+msgid "One page has to stay visible."
+msgstr "Eine Seite muss sichtbar bleiben."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "Alles wieder anzeigen, was Sie in den Prozess-, Filament- und Druckereinstellungen ausgeblendet haben?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK und Anwenden schalten die Einstellungen auch auf die eigene Ansicht um."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63700,6 +63735,22 @@ msgstr ""
 "Wussten Sie, dass beim Drucken von Materialien, die zum Verziehen neigen, "
 "wie z. B. ABS, eine entsprechende Erhöhung der Heizbetttemperatur die "
 "Wahrscheinlichkeit des Verziehens verringern kann?"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Ihre eigene Auswahl: Klicken Sie mit der rechten Maustaste auf eine "
+#~ "Einstellung, eine Abschnittsüberschrift oder eine Seite, um sie "
+#~ "auszublenden. Von Ihnen geänderte Einstellungen bleiben sichtbar."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Sie haben hier alle Seiten ausgeblendet, deshalb werden alle angezeigt. "
+#~ "Klicken Sie mit der rechten Maustaste auf den Reiter einer Seite, um das "
+#~ "zu ändern."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Von der Bambu-Ansicht ausgeblendete Einstellungen"

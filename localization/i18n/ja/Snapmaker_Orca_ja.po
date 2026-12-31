@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -15782,13 +15782,14 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
-msgstr ""
-"自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示"
-"にできます。変更した設定は表示されたままになります。"
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示にできます（歯車からも設定できます）。変更した設定は表示されたままになります。"
 
 msgid "Settings view"
 msgstr "設定の表示"
+
+msgid "Customize view"
+msgstr "表示をカスタマイズ"
 
 msgid "Remove current plate (if not last one)"
 msgstr "現在のプレートを削除（最後でない場合）"
@@ -22205,12 +22206,8 @@ msgstr "設定の表示によって非表示になっている設定"
 msgid "Show all"
 msgstr "すべて表示"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"すべてのページが非表示にされているため、すべて表示しています。変更するには、"
-"ページのタブを右クリックしてください。"
+msgid "You hid every page here, so all of them show."
+msgstr "すべてのページが非表示にされているため、すべて表示しています。"
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -60188,6 +60185,45 @@ msgstr "この設定を再び表示"
 msgid "Hide this setting"
 msgstr "この設定を非表示"
 
+msgid "changed: stays visible"
+msgstr "変更済み：表示されたまま"
+
+msgid "on objects and parts"
+msgstr "オブジェクトとパーツ用"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d個が非表示"
+
+msgid "Start from"
+msgstr "基にする表示"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "この表示の基になる表示です。別のものを選んでも、非表示にした項目と追加した項目は残ります。"
+
+msgid "Filter settings"
+msgstr "設定を絞り込む"
+
+msgid "Reset this page"
+msgstr "このページをリセット"
+
+msgid "Reset all"
+msgstr "すべてリセット"
+
+msgid "One page has to stay visible."
+msgstr "少なくとも1ページは表示しておく必要があります。"
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "プロセス、フィラメント、プリンターの設定で非表示にしたものを、すべて再び表示しますか？"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OKまたは適用を押すと、設定がカスタム表示に切り替わります。"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -60549,6 +60585,20 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表"
+#~ "示にできます。変更した設定は表示されたままになります。"
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "すべてのページが非表示にされているため、すべて表示しています。変更するに"
+#~ "は、ページのタブを右クリックしてください。"
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Bambuビューで非表示の設定"

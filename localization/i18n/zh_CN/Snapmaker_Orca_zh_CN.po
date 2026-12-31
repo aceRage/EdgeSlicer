@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -15015,13 +15015,14 @@ msgstr "Bambu Studio显示的设置，按EdgeSlicer的布局排列。您改过�
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
-msgstr ""
-"您自己的选择：右键单击设置、分区标题或页面即可将其隐藏。您改过的设置保持可"
-"见。"
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "您自己的选择：右键单击设置、分区标题或页面即可将其隐藏，也可以使用齿轮按钮。您改过的设置保持可见。"
 
 msgid "Settings view"
 msgstr "设置视图"
+
+msgid "Customize view"
+msgstr "自定义视图"
 
 msgid "Remove current plate (if not last one)"
 msgstr "移除当前板（如果不是最后一个）"
@@ -21023,10 +21024,8 @@ msgstr "被设置视图隐藏的设置"
 msgid "Show all"
 msgstr "全部显示"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr "您隐藏了所有页面，因此全部显示。右键单击页面标签可更改。"
+msgid "You hid every page here, so all of them show."
+msgstr "您隐藏了所有页面，因此全部显示。"
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -56175,6 +56174,45 @@ msgstr "重新显示此设置"
 msgid "Hide this setting"
 msgstr "隐藏此设置"
 
+msgid "changed: stays visible"
+msgstr "已更改：保持可见"
+
+msgid "on objects and parts"
+msgstr "用于对象和零件"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d个已隐藏"
+
+msgid "Start from"
+msgstr "基于"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "此视图所基于的视图。选择其他视图时，您隐藏和添加的内容会保留。"
+
+msgid "Filter settings"
+msgstr "筛选设置"
+
+msgid "Reset this page"
+msgstr "重置此页面"
+
+msgid "Reset all"
+msgstr "全部重置"
+
+msgid "One page has to stay visible."
+msgstr "必须保留一个可见页面。"
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "要重新显示您在工艺、耗材和打印机设置中隐藏的所有内容吗？"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "点击“确定”或“应用”还会将设置切换到自定义视图。"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -56527,6 +56565,18 @@ msgid ""
 msgstr ""
 "避免翘曲\n"
 "您知道吗？打印ABS等易翘曲材料时，适当提高热床温度可以降低翘曲的概率。"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "您自己的选择：右键单击设置、分区标题或页面即可将其隐藏。您改过的设置保持可"
+#~ "见。"
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr "您隐藏了所有页面，因此全部显示。右键单击页面标签可更改。"
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "被Bambu视图隐藏的设置"

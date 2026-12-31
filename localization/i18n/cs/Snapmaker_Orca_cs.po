@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -15991,13 +15991,14 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
-msgstr ""
-"Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce "
-"nebo stránku je skryjete. Nastavení, která jste změnili, zůstávají viditelná."
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce nebo stránku je skryjete, nebo použijte ozubené kolo. Nastavení, která jste změnili, zůstávají viditelná."
 
 msgid "Settings view"
 msgstr "Zobrazení nastavení"
+
+msgid "Customize view"
+msgstr "Přizpůsobit zobrazení"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Odebrat aktuální podložku (pokud není poslední)"
@@ -22528,12 +22529,8 @@ msgstr "Nastavení skrytá zobrazením nastavení"
 msgid "Show all"
 msgstr "Zobrazit vše"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Skryli jste tu všechny stránky, proto se zobrazují všechny. Změníte to "
-"kliknutím pravým tlačítkem na kartu stránky."
+msgid "You hid every page here, so all of them show."
+msgstr "Skryli jste tu všechny stránky, proto se zobrazují všechny."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -61010,6 +61007,47 @@ msgstr "Znovu zobrazit toto nastavení"
 msgid "Hide this setting"
 msgstr "Skrýt toto nastavení"
 
+msgid "changed: stays visible"
+msgstr "změněno: zůstává viditelné"
+
+msgid "on objects and parts"
+msgstr "u objektů a částí"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d skryté"
+msgstr[1] "%d skrytá"
+msgstr[2] "%d skrytých"
+
+msgid "Start from"
+msgstr "Vycházet z"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "Zobrazení, ze kterého toto vychází. Co skryjete a přidáte, zůstane, i když zvolíte jiné."
+
+msgid "Filter settings"
+msgstr "Filtrovat nastavení"
+
+msgid "Reset this page"
+msgstr "Obnovit tuto stránku"
+
+msgid "Reset all"
+msgstr "Obnovit vše"
+
+msgid "One page has to stay visible."
+msgstr "Jedna stránka musí zůstat viditelná."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "Znovu zobrazit vše, co jste skryli v nastaveních procesu, filamentu a tiskárny?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK a Použít také přepnou nastavení na vlastní zobrazení."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61394,6 +61432,21 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce "
+#~ "nebo stránku je skryjete. Nastavení, která jste změnili, zůstávají "
+#~ "viditelná."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Skryli jste tu všechny stránky, proto se zobrazují všechny. Změníte to "
+#~ "kliknutím pravým tlačítkem na kartu stránky."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Nastavení skrytá zobrazením Bambu"

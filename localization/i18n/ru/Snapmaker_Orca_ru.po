@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -16235,14 +16235,14 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
-msgstr ""
-"Ваш собственный выбор: щёлкните правой кнопкой по настройке, заголовку "
-"раздела или странице, чтобы скрыть их. Изменённые вами настройки остаются "
-"видимыми."
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "Ваш собственный выбор: щёлкните правой кнопкой по настройке, заголовку раздела или странице, чтобы скрыть их, или нажмите на шестерёнку. Изменённые вами настройки остаются видимыми."
 
 msgid "Settings view"
 msgstr "Вид настроек"
+
+msgid "Customize view"
+msgstr "Настройка вида"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Удалить текущую печатную пластину (кроме последней)"
@@ -22866,12 +22866,8 @@ msgstr "Настройки, скрытые видом настроек"
 msgid "Show all"
 msgstr "Показать все"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Вы скрыли все страницы, поэтому показаны все. Чтобы изменить это, щёлкните "
-"правой кнопкой по вкладке страницы."
+msgid "You hid every page here, so all of them show."
+msgstr "Вы скрыли все страницы, поэтому показаны все."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -62275,6 +62271,47 @@ msgstr "Снова показывать эту настройку"
 msgid "Hide this setting"
 msgstr "Скрыть эту настройку"
 
+msgid "changed: stays visible"
+msgstr "изменена: остаётся видимой"
+
+msgid "on objects and parts"
+msgstr "для моделей и частей"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d скрыта"
+msgstr[1] "%d скрыты"
+msgstr[2] "%d скрыто"
+
+msgid "Start from"
+msgstr "Исходный вид"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "Вид, на котором основан этот. Скрытое и добавленное вами сохраняется при выборе другого."
+
+msgid "Filter settings"
+msgstr "Фильтр настроек"
+
+msgid "Reset this page"
+msgstr "Сбросить эту страницу"
+
+msgid "Reset all"
+msgstr "Сбросить всё"
+
+msgid "One page has to stay visible."
+msgstr "Одна страница должна оставаться видимой."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "Снова показать всё, что вы скрыли в настройках процесса, прутка и принтера?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "Кнопки «ОК» и «Применить» также переключают настройки на свой вид."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62660,6 +62697,21 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Ваш собственный выбор: щёлкните правой кнопкой по настройке, заголовку "
+#~ "раздела или странице, чтобы скрыть их. Изменённые вами настройки остаются "
+#~ "видимыми."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Вы скрыли все страницы, поэтому показаны все. Чтобы изменить это, "
+#~ "щёлкните правой кнопкой по вкладке страницы."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Настройки, скрытые в режиме Bambu"

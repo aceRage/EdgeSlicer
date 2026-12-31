@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -15669,13 +15669,14 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
-msgstr ""
-"직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으로 "
-"클릭하여 숨기세요. 변경한 설정은 계속 표시됩니다."
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으로 클릭하여 숨기세요. 톱니바퀴를 사용해도 됩니다. 변경한 설정은 계속 표시됩니다."
 
 msgid "Settings view"
 msgstr "설정 보기"
+
+msgid "Customize view"
+msgstr "보기 사용자 지정"
 
 msgid "Remove current plate (if not last one)"
 msgstr "현재 플레이트 제거(마지막 플레이트가 아닌 경우)"
@@ -22030,12 +22031,8 @@ msgstr "설정 보기에서 숨긴 설정"
 msgid "Show all"
 msgstr "모두 표시"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"모든 페이지를 숨겼기 때문에 전부 표시됩니다. 변경하려면 페이지 탭을 마우스 오"
-"른쪽 버튼으로 클릭하세요."
+msgid "You hid every page here, so all of them show."
+msgstr "모든 페이지를 숨겼기 때문에 전부 표시됩니다."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -59546,6 +59543,45 @@ msgstr "이 설정 다시 표시"
 msgid "Hide this setting"
 msgstr "이 설정 숨기기"
 
+msgid "changed: stays visible"
+msgstr "변경됨: 계속 표시"
+
+msgid "on objects and parts"
+msgstr "객체 및 부품용"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d개 숨김"
+
+msgid "Start from"
+msgstr "기준 보기"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "이 보기의 바탕이 되는 보기입니다. 다른 보기를 선택해도 숨기거나 추가한 항목은 유지됩니다."
+
+msgid "Filter settings"
+msgstr "설정 필터"
+
+msgid "Reset this page"
+msgstr "이 페이지 초기화"
+
+msgid "Reset all"
+msgstr "모두 초기화"
+
+msgid "One page has to stay visible."
+msgstr "한 페이지는 표시되어 있어야 합니다."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "프로세스, 필라멘트, 프린터 설정에서 숨긴 항목을 모두 다시 표시할까요?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "확인 및 적용을 누르면 설정이 사용자 지정 보기로 전환됩니다."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -59921,6 +59957,20 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으"
+#~ "로 클릭하여 숨기세요. 변경한 설정은 계속 표시됩니다."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "모든 페이지를 숨겼기 때문에 전부 표시됩니다. 변경하려면 페이지 탭을 마우"
+#~ "스 오른쪽 버튼으로 클릭하세요."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Bambu 보기에서 숨긴 설정"

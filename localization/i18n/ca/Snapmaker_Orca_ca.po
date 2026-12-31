@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:50-0600\n"
+"POT-Creation-Date: 2026-12-30 18:51-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16312,14 +16312,14 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
-msgstr ""
-"La vostra selecció: feu clic amb el botó dret en un ajust, un títol de "
-"secció o una pàgina per amagar-los. Els ajustos que heu canviat es continuen "
-"veient."
+"it, or use the gear. Settings you have changed stay visible."
+msgstr "La vostra selecció: feu clic amb el botó dret en un ajust, un títol de secció o una pàgina per amagar-los o useu l'engranatge. Els ajustos que heu canviat es continuen veient."
 
 msgid "Settings view"
 msgstr "Vista de la configuració"
+
+msgid "Customize view"
+msgstr "Personalitza la vista"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Treure la placa actual ( si no és l'última )"
@@ -23002,12 +23002,8 @@ msgstr "Ajustos amagats per la vista de la configuració"
 msgid "Show all"
 msgstr "Mostrar-ho tot"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Heu amagat totes les pàgines, per això es mostren totes. Feu clic amb el "
-"botó dret a la pestanya d'una pàgina per canviar-ho."
+msgid "You hid every page here, so all of them show."
+msgstr "Heu amagat totes les pàgines, per això es mostren totes."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -62841,6 +62837,46 @@ msgstr "Torna a mostrar aquest ajust"
 msgid "Hide this setting"
 msgstr "Amaga aquest ajust"
 
+msgid "changed: stays visible"
+msgstr "canviat: es continua veient"
+
+msgid "on objects and parts"
+msgstr "en objectes i peces"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d amagat"
+msgstr[1] "%d amagats"
+
+msgid "Start from"
+msgstr "Parteix de"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "La vista de la qual parteix aquesta. El que amagueu i afegiu es conserva quan en trieu una altra."
+
+msgid "Filter settings"
+msgstr "Filtra els ajustos"
+
+msgid "Reset this page"
+msgstr "Restableix aquesta pàgina"
+
+msgid "Reset all"
+msgstr "Restableix-ho tot"
+
+msgid "One page has to stay visible."
+msgstr "Una pàgina ha de quedar visible."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "Voleu tornar a mostrar tot el que heu amagat als ajustos de procés, filament i impressora?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "D'acord i Aplica també canvien els ajustos a la vista personalitzada."
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63227,6 +63263,21 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "La vostra selecció: feu clic amb el botó dret en un ajust, un títol de "
+#~ "secció o una pàgina per amagar-los. Els ajustos que heu canviat es "
+#~ "continuen veient."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Heu amagat totes les pàgines, per això es mostren totes. Feu clic amb el "
+#~ "botó dret a la pestanya d'una pàgina per canviar-ho."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Configuració amagada per la vista Bambu"

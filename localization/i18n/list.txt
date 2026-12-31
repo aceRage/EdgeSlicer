@@ -474,3 +474,4 @@ src/slic3r/Utils/ThemePack.cpp
 src/slic3r/Utils/VaultProvider.cpp
 src/slic3r/Utils/VendorConnector.cpp
 src/slic3r/GUI/TabCustomView.cpp
+src/slic3r/GUI/CustomViewDialog.cpp
