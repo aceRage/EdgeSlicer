@@ -2341,6 +2341,13 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         toolchange_gcode_str = gcodegen.set_extruder(new_extruder_id, tcr.print_z, false,
                                                      WipeTower2::wait_for_temp_enabled(gcodegen.config()),
                                                      tcr.priming); // TODO: toolchange_z vs print_z
+        // Edge: the generator goes from here to the tower with a plain XY move and "Force restore layer Z" comes after it,
+        // so a change_filament_gcode that ends below the layer is raised here first. As in GCodeWriter::travel_to_xyz().
+        const double entry_z = std::max(z, current_z);
+        if (!tcr.priming && !gcodegen.writer().is_current_position_clear() && gcodegen.writer().get_position().z() < entry_z - EPSILON) {
+            check_add_eol(toolchange_gcode_str);
+            toolchange_gcode_str += gcodegen.writer().travel_to_z(entry_z, "Rise before the travel to the tower", true);
+        }
         if (!travel_to_tower_now && !tcr.priming && WipeTower2::use_gap_wall(gcodegen.config())) {
             // Orca #15035: the tool changed in place (multi-tool printer without ramming), so the tower
             // entry is the tcr's own positioning move, a straight line across the printed wall. Route it

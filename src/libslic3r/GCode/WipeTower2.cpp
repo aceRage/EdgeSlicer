@@ -4250,7 +4250,8 @@ void WipeTower2::interface_before_wipe(WipeTowerWriter2 &writer, const WipeTower
         !(m_wait_for_temp_on_wipe_tower && fp.interface_temperature > 0))
         writer.append(GCodeWriter::set_temperature(fp.interface_temperature, m_gcode_flavor, true, -1, "tower interface temperature"));
     // Orca #12266: the normal temperature goes back on now, without a wait, so the nozzle cools during the purge.
-    if (m_interface.temp && fp.interface_temperature != fp.temperature && m_interface.cooldown_during_tower)
+    // Edge: only from an interface temperature above it; heating up needs the wait of interface_after_wipe().
+    if (m_interface.temp && fp.interface_temperature > fp.temperature && m_interface.cooldown_during_tower)
         writer.append(GCodeWriter::set_temperature(fp.temperature, m_gcode_flavor, false, -1, "tower interface cool down during tower"));
 
     const Vec2f start  = writer.pos();
@@ -4285,9 +4286,11 @@ void WipeTower2::interface_before_wipe(WipeTowerWriter2 &writer, const WipeTower
 void WipeTower2::interface_after_wipe(WipeTowerWriter2 &writer, const WipeTowerInfo::ToolChange &tool_change)
 {
     const FilamentParameters &fp = m_filpar[tool_change.new_tool];
-    // Back to the normal temperature; wait only if that means heating up.
-    if (m_interface.temp && fp.interface_temperature != fp.temperature && !m_interface.cooldown_during_tower)
-        writer.append(GCodeWriter::set_temperature(fp.temperature, m_gcode_flavor, fp.temperature > fp.interface_temperature, -1,
+    // Back to the normal temperature; wait only if that means heating up. With the cool-down during the tower
+    // (Orca #12266) a hotter nozzle went back before the purge.
+    const bool heating = fp.temperature > fp.interface_temperature;
+    if (m_interface.temp && fp.interface_temperature != fp.temperature && (heating || !m_interface.cooldown_during_tower))
+        writer.append(GCodeWriter::set_temperature(fp.temperature, m_gcode_flavor, heating, -1,
                                                    "tower interface done, normal temperature"));
 }
 

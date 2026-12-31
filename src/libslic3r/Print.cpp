@@ -10444,7 +10444,7 @@ PlannedObjectLayering planned_object_layering(const DynamicPrintConfig &full_con
     const bool custom = object.has_custom_layering();
     if ((!custom && !with_profile) || object.instances.empty())
         return out;
-    // PrintObject::update_slicing_parameters(): the object's top as ModelObject::max_z() gives it (the first instance; a
+    // PrintObject::update_slicing_parameters(): the object's top as ModelObject::max_z() gives it (of the first instance; a
     // sunk object's part above the bed), and the plate's shrinkage compensation.
     const double object_max_z = object.max_z();
     if (object_max_z < EPSILON)
