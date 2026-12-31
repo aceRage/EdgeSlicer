@@ -237,6 +237,50 @@ std::vector<std::string> split_lines(const std::string &gcode)
     return out;
 }
 
+// Takes the flow limit off the filaments given (filament_max_volumetric_speed 0).
+void remove_flow_limit(DynamicPrintConfig &cfg, const std::vector<unsigned int> &filaments)
+{
+    std::vector<double> &limits = cfg.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values;
+    for (unsigned int f : filaments) {
+        const size_t slot = get_config_idx(cfg, ConfigFlowDomain::Filament, f);
+        REQUIRE(slot < limits.size());
+        limits[slot] = 0.;
+    }
+}
+
+// The commands with a feed rate that is not a speed (F0, F-2147483648, Fnan), and the fastest extruding move of the
+// prime tower, mm/min.
+struct FeedRates
+{
+    std::vector<std::string> bad;
+    double                   tower_max = 0.;
+};
+
+FeedRates feed_rates(const std::vector<std::string> &lines, bool all_tower = false)
+{
+    static const std::regex f_re(R"(^(?:G[0-3]|M620\.\d+|M983\.3)\b.* F(\S+))");
+    static const std::regex e_re(R"(^G[1-3] .*[XY].* E[\d.]*[1-9])");
+    FeedRates               out;
+    bool                    tower = all_tower;
+    double                  speed = 0.;
+    for (const std::string &full : lines) {
+        if (full.rfind("; FEATURE: ", 0) == 0)
+            tower = all_tower || full == "; FEATURE: Prime tower";
+        const std::string line = full.substr(0, full.find(';'));
+        std::smatch       m;
+        if (std::regex_search(line, m, f_re)) {
+            const double f = std::strtod(m[1].str().c_str(), nullptr);
+            if (!(f > 0.) || !std::isfinite(f))
+                out.bad.push_back(line);
+            if (line[0] == 'G')
+                speed = f;
+        }
+        if (tower && std::regex_search(line, e_re))
+            out.tower_max = std::max(out.tower_max, speed);
+    }
+    return out;
+}
+
 } // namespace
 
 TEST_CASE("The ramming length is filament_change_length over a ramming line's extrusion, in whole lines", "[BBSTowerRamming]")
@@ -508,6 +552,70 @@ TEST_CASE("H2D G-code: every extruder change rams on the tower before the change
         const size_t end            = find_from(lines, "; NOZZLE_CHANGE_END", w.start_line);
         REQUIRE(end != std::string::npos);
         CHECK(end < template_start);
+    }
+}
+
+// Rust port finding A34: without a flow limit the ramming speed was endless and came out as F-2147483648, and the H3C
+// purged at the machine's XY speed limit.
+TEST_CASE("A filament without a flow limit rams and purges at the tower's speed", "[BBSTowerRamming][NoFlowLimit]")
+{
+    const std::vector<std::vector<unsigned int>> unlimited = { { 0 }, { 1 }, { 0, 1 } };
+    for (const Machine *machine : { &H2D, &H3C })
+        for (size_t i = 0; i < unlimited.size(); ++i) {
+            DYNAMIC_SECTION(machine->printer << ", case " << i)
+            {
+                DynamicPrintConfig cfg = machine_config(*machine, machine == &H2D ? "1,2" : nullptr);
+                cfg.set_deserialize_strict({ { "prime_tower_width", "35" }, { "filament_change_length", "5,5" } });
+                remove_flow_limit(cfg, unlimited[i]);
+                WipeTower::NozzleChangePlan change;
+                change.need_ramming    = true;
+                change.extruder_change = true;
+                change.old_nozzle      = 0;
+                change.new_nozzle      = machine == &H2D ? 1 : 3;
+                change.old_extruder    = 0;
+                const auto   t         = direct_tower(cfg, change);
+                const double max_speed = 60. * t->config.wipe_tower_max_purge_speed.value;
+                REQUIRE(max_speed > 0.);
+                // The change out of filament 0 on layer 0, out of filament 1 on layer 1.
+                for (size_t layer = 0; layer < 2; ++layer) {
+                    INFO("layer " << layer);
+                    const WipeTower::ToolChangeResult &tcr = change_on_layer(*t, layer);
+                    REQUIRE(tcr.nozzle_change_result.has_action());
+                    const FeedRates ram   = feed_rates(split_lines(tcr.nozzle_change_result.gcode), true);
+                    const FeedRates purge = feed_rates(split_lines(tcr.gcode), true);
+                    CHECK(ram.bad == std::vector<std::string>());
+                    CHECK(purge.bad == std::vector<std::string>());
+                    CHECK(ram.tower_max > 0.);
+                    if (std::find(unlimited[i].begin(), unlimited[i].end(), unsigned(tcr.initial_tool)) != unlimited[i].end())
+                        CHECK(ram.tower_max <= max_speed + 1.);
+                    if (std::find(unlimited[i].begin(), unlimited[i].end(), unsigned(tcr.new_tool)) != unlimited[i].end())
+                        CHECK(purge.tower_max <= max_speed + 1.);
+                }
+            }
+        }
+}
+
+TEST_CASE("G-code of filaments without a flow limit has no F0", "[BBSTowerRamming][NoFlowLimit][PrintGCode]")
+{
+    // The H2D's templates divide the limit into M620.10, M983.3 and purge speeds, the X1C's into its start purge lines.
+    for (const Machine *machine : { &H2D, &X1C }) {
+        DYNAMIC_SECTION(machine->printer)
+        {
+            DynamicPrintConfig cfg = machine_config(*machine, machine == &H2D ? "1,2" : nullptr);
+            std::vector<double> &limits = cfg.option<ConfigOptionFloats>("filament_max_volumetric_speed", true)->values;
+            std::fill(limits.begin(), limits.end(), 0.);
+            Print             print;
+            Model             model;
+            const std::string gcode = slice(print, model, cfg);
+            REQUIRE(print.has_wipe_tower());
+            const std::vector<std::string> lines = lines_of(gcode);
+            const FeedRates                rates = feed_rates(lines);
+            CHECK(rates.bad == std::vector<std::string>());
+            CHECK(rates.tower_max > 0.);
+            CHECK(rates.tower_max <= 60. * print.config().wipe_tower_max_purge_speed.value + 1.);
+            if (machine == &H2D)
+                CHECK(nozzle_change_windows(lines).size() >= 10);
+        }
     }
 }
 

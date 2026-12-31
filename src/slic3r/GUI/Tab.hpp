@@ -176,6 +176,9 @@ protected:
 	wxStaticText* m_static_title;
 	wxBoxSizer* m_main_sizer;
 	wxBoxSizer* m_top_sizer;
+	// The process, object, part, layer range and plate settings are in the sidebar; the others in their own windows.
+	bool		in_sidebar() const { return m_type != Preset::TYPE_FILAMENT && m_type != Preset::TYPE_SLA_MATERIAL && m_type != Preset::TYPE_PRINTER; }
+	void		size_top_row();
 	wxBoxSizer* m_top_left_sizer;
 	wxGridSizer* m_top_right_sizer;
 	wxBoxSizer* m_select_sizer;
@@ -194,6 +197,7 @@ protected:
 	//wxBoxSizer*			m_hsizer;
 	//wxBoxSizer*			m_left_sizer;
 	TabCtrl*			m_tabctrl;
+	bool				m_page_strip_shown { true }; // see show_page_strip()
 	wxImageList*		m_icons;
 
 	wxScrolledWindow*	m_page_view {nullptr};
@@ -421,6 +425,9 @@ public:
 	const std::vector<PageShp>& get_pages() const { return m_pages; }
 	// Edge MCP (settings_list_pages / settings_page_select): the strip of page tabs (Quality, Strength, ...).
 	TabCtrl*	page_strip() const { return m_tabctrl; }
+	// Edge: whether this tab shows the strip itself. Without it the pages, the one shown and the numbers are still the
+	// strip's: the icons beside the sidebar (SettingsPageTabs) read and select them there.
+	void		show_page_strip(bool show);
 	std::string	name()	 const { return m_presets->name(); }
     Preset::Type type()  const { return m_type; }
     // The tab is already constructed.
@@ -714,8 +721,10 @@ private:
 	wxBoxSizer*				m_tool_row          = nullptr;
 	// Nozzle strip design 4.4: [Plate] [0.4 Std L] [0.4 Std R1-R5] ... chips, wrapping onto a second row.
 	NozzleChipRow*			m_tool_chips        = nullptr;
-	Button*					m_tool_expand_btn   = nullptr;
+	ScalableButton*			m_tool_expand_btn   = nullptr; // "Process per nozzle...", in the preset row
 	Button*					m_tool_collapse_btn = nullptr; // P9: "Use one process", the way back
+	ScalableButton*			m_tool_collapse_icon = nullptr; // the same where its text does not fit beside the chips
+	void					fit_tool_row();
 	void					use_one_process();
 	bool					tool_sizes_mixed() const;
 	wxStaticText*			m_tool_note         = nullptr;

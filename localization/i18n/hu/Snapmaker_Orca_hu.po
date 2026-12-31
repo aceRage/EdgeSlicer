@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:03-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6300,7 +6300,9 @@ msgstr ""
 msgid ""
 "The layout file of the Custom settings view cannot be read, so no settings "
 "are hidden."
-msgstr "Az egyéni beállításnézet elrendezésfájlja nem olvasható, ezért egy beállítás sincs elrejtve."
+msgstr ""
+"Az egyéni beállításnézet elrendezésfájlja nem olvasható, ezért egy beállítás "
+"sincs elrejtve."
 
 #, c-format
 msgid ""
@@ -6751,11 +6753,15 @@ msgstr ""
 msgid ""
 "The layout file of the Custom settings view was damaged. It is kept as %s in "
 "the configuration folder, and a new one was started."
-msgstr "Az egyéni beállításnézet elrendezésfájlja sérült volt. %s néven megmaradt a konfigurációs mappában, és új fájl készült."
+msgstr ""
+"Az egyéni beállításnézet elrendezésfájlja sérült volt. %s néven megmaradt a "
+"konfigurációs mappában, és új fájl készült."
 
 #, c-format
 msgid "%s holds an earlier layout: \"Customize view\" can import it."
-msgstr "A(z) %s egy korábbi elrendezést tartalmaz: a „Nézet testreszabása” importálni tudja."
+msgstr ""
+"A(z) %s egy korábbi elrendezést tartalmaz: a „Nézet testreszabása” "
+"importálni tudja."
 
 msgid "Change Region"
 msgstr "Régió váltása"
@@ -11989,6 +11995,12 @@ msgstr "Nyomtatási feladat előkészítése"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Rendellenes nyomtatási fájladatok. Kérjük, szeleteld újra"
 
+msgid "The job is not sent to these printers:"
+msgstr "A feladat nem kerül elküldésre ezekre a nyomtatókra:"
+
+msgid "Do you want to continue?"
+msgstr "Szeretnéd folytatni?"
+
 msgid "There is no device available to send printing."
 msgstr "Nincs elérhető eszköz a nyomtatás elküldéséhez."
 
@@ -15938,6 +15950,9 @@ msgstr "MEGSZAKÍTVA"
 msgid "Cancel upload"
 msgstr "Feltöltés megszakítása"
 
+msgid "Extruder settings"
+msgstr "Extruderbeállítások"
+
 msgid "Jump to"
 msgstr "Ugrás ide:"
 
@@ -16540,9 +16555,6 @@ msgstr "A gép csatlakoztatva van, és jelenleg munkamódban van"
 msgid "Bed type"
 msgstr "Asztaltípus"
 
-msgid "Filament Management"
-msgstr "Filamentkezelés"
-
 msgid "Flushing volumes"
 msgstr "Öblítési mennyiségek"
 
@@ -16582,14 +16594,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "A Filamentek és a Színkeverés lista frissítése..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Filamentlista szinkronizálása az AMS-ből"
+msgid "Click to edit preset"
+msgstr "Kattints a beállítás szerkesztéséhez"
 
 msgid "Manage filament presets"
 msgstr "Filamentbeállítások kezelése"
-
-msgid "Click to edit preset"
-msgstr "Kattints a beállítás szerkesztéséhez"
 
 msgid "Spool Manager"
 msgstr "Tekercskezelő"
@@ -16763,9 +16772,6 @@ msgstr "Kattints a fúvóka cseréjéhez."
 
 msgid "Empty slot"
 msgstr "Üres férőhely"
-
-msgid "Extruder settings"
-msgstr "Extruderbeállítások"
 
 msgid "Sync from printer"
 msgstr "Szinkronizálás a nyomtatóról"
@@ -17015,6 +17021,9 @@ msgid ""
 msgstr ""
 "Nincs csatlakoztatott nyomtató. Használjuk a(z) %s AMS-ét? Azóta "
 "változhatott; utána bármelyik filamentet módosíthatod a listában."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Filamentlista szinkronizálása az AMS-ből"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamentek szinkronizálása a CANVAS egységről"
@@ -18410,9 +18419,6 @@ msgstr "Ívelt tetőrétegek nem ellenőrzött nyomtatófejen"
 msgid "I understand the risk, continue"
 msgstr "Megértettem a kockázatot, folytatás"
 
-msgid "Do you want to continue?"
-msgstr "Szeretnéd folytatni?"
-
 msgid "Confirm slicing"
 msgstr "Szeletelés megerősítése"
 
@@ -18575,6 +18581,20 @@ msgstr "A képet nem sikerült alkalmazni."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Képkitöltés alkalmazva: %1% lap, %2% filament."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"A(z) %s%% szövegméret újraindítás után jelenik meg: újraindítod most az "
+"EdgeSlicert?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Ha a projektben nem mentett módosítások vannak, először a mentésüket kéri "
+"majd."
+
+msgid "Restart now"
+msgstr "Újraindítás most"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "A nyelvváltáshoz az alkalmazás újraindítása szükséges.\n"
@@ -18937,6 +18957,19 @@ msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "A jelenlegi téma választ a világos és a sötét között (főmenü > Témák...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (alapértelmezett)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Kisebbé vagy nagyobbá teszi az EdgeSlicer szövegét. A szöveget tartalmazó "
+"sorok és gombok igazodnak, az ikonok mérete nem változik. A rendszer "
+"kijelzőméretezéséhez adódik hozzá, és újraindítás után jelenik meg."
+
 msgid "Color set"
 msgstr "Színkészlet"
 
@@ -18968,6 +19001,30 @@ msgstr "Színtévesztőbarát (piros-gyenge)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Színtévesztőbarát (kék-gyenge)"
+
+msgid "Settings pages"
+msgstr "Beállítási oldalak"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Hogyan mutassa az oldalsáv a folyamat, az objektumok és a tálca "
+"beállításainak oldalait (Minőség, Erősség, Sebesség...).\n"
+"Szöveges fülek: fülek nevekkel a beállítások felett.\n"
+"Ikonok az oldalsáv mellett: kis ikonok, amelyek az oldalsávból a 3D nézetbe "
+"nyúlnak, így több hely marad a beállításoknak. Mutasson egy ikonra a neve "
+"megtekintéséhez. Amíg az oldalsáv lebeg, a neves fülek láthatók."
+
+msgid "Text tabs"
+msgstr "Szöveges fülek"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikonok az oldalsáv mellett"
 
 msgid "Privacy"
 msgstr "Adatvédelem"
@@ -20922,33 +20979,6 @@ msgstr ""
 "Van néhány ismeretlen filament az AMS kiosztásban. Győződj meg róla, hogy "
 "ezek a szükséges filamentek. Ha igen, kattints a „Megerősítés” gombra a "
 "nyomtatás megkezdéséhez."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Ezt a feladatot olyan fúvókaméretekhez szeletelték, amelyek a nyomtató adott "
-"extruderén nincsenek meg: %s. Módosítsd a fúvókaméreteket az Előkészítés "
-"oldalsávban (vagy szinkronizáld őket a nyomtatóról), majd szeletelj újra."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "fúvóka a beállításban: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "eltárolt fúvóka: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"A szeletelt fájlban lévő fúvókaátmérő nem egyezik a megjegyzett fúvókával. "
-"Ha nemrég cserélted a fúvókát, lépj a Nyomtató > Printer Parts menüpontba a "
-"beállítások módosításához."
 
 #, c-format
 msgid ""
@@ -44205,6 +44235,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "fúvóka a beállításban: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "eltárolt fúvóka: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50165,9 +50199,6 @@ msgstr "nincs AMS"
 msgid "external spool (%s)"
 msgstr "külső tekercs (%s)"
 
-msgid "no usable nozzle"
-msgstr "nincs használható fúvóka"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50223,9 +50254,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "%d. filament: a(z) %s férőhely már nincs befűzve."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"A(z) %s extruderen nincs a projekt átmérőjének megfelelő használható fúvóka."
+"Ezt a feladatot olyan fúvókaméretekhez szeletelték, amelyek a nyomtató adott "
+"extruderén nincsenek meg: %s. Módosítsd a fúvókaméreteket az Előkészítés "
+"oldalsávban (vagy szinkronizáld őket a nyomtatóról), majd szeletelj újra."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"A szeletelt fájlban lévő fúvókaátmérő nem egyezik a megjegyzett fúvókával. "
+"Ha nemrég cserélted a fúvókát, lépj a Nyomtató > Printer Parts menüpontba a "
+"beállítások módosításához."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "fúvóka a beállításban: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -57354,14 +57403,6 @@ msgstr ""
 "A(z) \"%s\" téma alkalmazva. A betűtípusai újraindítás után jelennek meg: "
 "újraindítod most az EdgeSlicert?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Ha a projektben nem mentett módosítások vannak, először a mentésüket kéri "
-"majd."
-
-msgid "Restart now"
-msgstr "Újraindítás most"
-
 msgid "Choose a theme"
 msgstr "Válassz témát"
 
@@ -62277,7 +62318,9 @@ msgid "Filter settings"
 msgstr "Beállítások szűrése"
 
 msgid "Load a layout from a file. It is used when you click OK or Apply."
-msgstr "Elrendezés betöltése fájlból. Az OK vagy az Alkalmaz gombra kattintva lép érvénybe."
+msgstr ""
+"Elrendezés betöltése fájlból. Az OK vagy az Alkalmaz gombra kattintva lép "
+"érvénybe."
 
 msgid "Save the layout shown here to a file."
 msgstr "Az itt látható elrendezés mentése fájlba."
@@ -62316,17 +62359,57 @@ msgstr "A fájl nem tartalmaz beállításnézet-elrendezést."
 msgid ""
 "The layout comes from a newer EdgeSlicer. What this version does not know is "
 "left out."
-msgstr "Az elrendezés egy újabb EdgeSlicerből származik. Amit ez a verzió nem ismer, kimarad."
+msgstr ""
+"Az elrendezés egy újabb EdgeSlicerből származik. Amit ez a verzió nem ismer, "
+"kimarad."
 
 msgid ""
 "The layout is loaded. Click OK or Apply to use it, Undo to take it back."
-msgstr "Az elrendezés betöltve. Az OK vagy az Alkalmaz gombbal használhatja, a Visszavonással elvetheti."
+msgstr ""
+"Az elrendezés betöltve. Az OK vagy az Alkalmaz gombbal használhatja, a "
+"Visszavonással elvetheti."
 
 msgid "Export the settings view layout"
 msgstr "Beállításnézet elrendezésének exportálása"
 
 msgid "The file could not be saved."
 msgstr "A fájlt nem sikerült menteni."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Az extruderen (%1%) nincs használható fúvóka. Ellenőrizze nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Az extruderen (%1%) és a tárolójában nincs használható %2% mm-es fúvóka, "
+"amelyet ez a projekt használ. Tegyen be egyet nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"A nyomtató nem közli az extruder (%1%) fúvókaméretét. Ez a projekt %2% mm-t "
+"használ: ellenőrizze a fúvókát nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Az extruderen (%1%) %2% mm-es fúvóka van, ez a projekt %3% mm-t használ. "
+"Cserélje ki nyomtatás előtt."
+
+msgid "no usable nozzle"
+msgstr "nincs használható fúvóka"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "%1% mm van, %2% mm kell"
 
 #. hint:Precise wall
 msgid ""
@@ -62709,6 +62792,15 @@ msgstr ""
 "Tudtad, hogy a vetemedésre hajlamos anyagok (például ABS) nyomtatásakor az "
 "asztal hőmérsékletének megfelelő növelése csökkentheti a vetemedés "
 "valószínűségét?"
+
+#~ msgid "Filament Management"
+#~ msgstr "Filamentkezelés"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "A(z) %s extruderen nincs a projekt átmérőjének megfelelő használható "
+#~ "fúvóka."
 
 #~ msgid ""
 #~ "Your own choice: right-click a setting, a section title or a page to hide "

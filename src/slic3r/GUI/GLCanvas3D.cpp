@@ -3,6 +3,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "GLCanvas3D.hpp"
+#include "Widgets/TextSize.hpp"
 #include "CanvasInput.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "SelectionHighlightStyle.hpp"
@@ -796,7 +797,7 @@ bool GLCanvas3D::LayersEditing::bar_rect_contains(const GLCanvas3D& canvas, floa
 Rect GLCanvas3D::LayersEditing::get_bar_rect_screen(const GLCanvas3D& canvas)
 {
     const Size& cnv_size = canvas.get_canvas_size();
-    float w = (float)cnv_size.get_width();
+    float w = canvas.get_free_right();
     float h = (float)cnv_size.get_height();
 
     return { w - thickness_bar_width(canvas), 0.0f, w, h };
@@ -833,6 +834,13 @@ std::string GLCanvas3D::LayersEditing::get_tooltip(const GLCanvas3D& canvas) con
     return ret;
 }
 
+// The bar is drawn at the view's right end, and moved from there to where get_bar_rect_screen() has it.
+static Transform3d bar_shift(const GLCanvas3D& canvas)
+{
+    const float width = float(canvas.get_canvas_size().get_width());
+    return Geometry::translation_transform(2. * double(canvas.get_free_right() - width) / double(width) * Vec3d::UnitX());
+}
+
 void GLCanvas3D::LayersEditing::render_active_object_annotations(const GLCanvas3D& canvas)
 {
     if (!m_enabled)
@@ -857,7 +865,7 @@ void GLCanvas3D::LayersEditing::render_active_object_annotations(const GLCanvas3
     shader->set_uniform("z_cursor", m_object_max_z * this->get_cursor_z_relative(canvas));
     shader->set_uniform("z_cursor_band_width", band_width);
     shader->set_uniform("object_max_z", m_object_max_z);
-    shader->set_uniform("view_model_matrix", Transform3d::Identity());
+    shader->set_uniform("view_model_matrix", bar_shift(canvas));
     shader->set_uniform("projection_matrix", Transform3d::Identity());
     shader->set_uniform("view_normal_matrix", (Matrix3d)Matrix3d::Identity());
 
@@ -965,7 +973,7 @@ void GLCanvas3D::LayersEditing::render_profile(const GLCanvas3D& canvas)
     GLShaderProgram* shader = wxGetApp().get_shader("flat");
     if (shader != nullptr) {
         shader->start_using();
-        shader->set_uniform("view_model_matrix", Transform3d::Identity());
+        shader->set_uniform("view_model_matrix", bar_shift(canvas));
         shader->set_uniform("projection_matrix", Transform3d::Identity());
         m_profile.baseline.render();
         m_profile.profile.render();
@@ -2109,9 +2117,9 @@ bool GLCanvas3D::init()
 
 float GLCanvas3D::GetSelectionHighlightPixelScale() const
 {
-    // Framebuffer pixels per logical pixel. em_unit() is 10 at 100 % display scaling on
+    // Framebuffer pixels per logical pixel. display_em_unit() is 10 at 100 % display scaling on
     // Windows/Linux; on macOS the Retina factor carries the scaling instead.
-    float scale = static_cast<float>(wxGetApp().em_unit()) / 10.0f;
+    float scale = static_cast<float>(wxGetApp().display_em_unit()) / 10.0f;
 #if ENABLE_RETINA_GL
     if (m_retina_helper != nullptr)
         scale = std::max(scale, m_retina_helper->get_scale_factor());
@@ -3830,6 +3838,7 @@ void GLCanvas3D::render(bool only_init)
     camera.UpdateFrustum();
     wxGetApp().imgui()->set_frame_owner(this);
     wxGetApp().imgui()->new_frame();
+    _place_page_tabs();
 
     // Edge, MCP port: no picking in a captured frame. It reads single pixels back, which a multisampled
     // framebuffer object does not allow, and a capture must not change what is hovered.
@@ -4147,6 +4156,7 @@ void GLCanvas3D::render(bool only_init)
             right_margin = SLIDER_RIGHT_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
             bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
         }
+        right_margin += float(get_canvas_size().get_width()) - get_free_right();
         wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin);
         wxGetApp().plater()->get_dailytips()->render();
     }
@@ -8971,6 +8981,39 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
     return options;
 }
 
+void GLCanvas3D::_place_page_tabs()
+{
+    m_page_tabs.hide();
+    ParamsPanel* params = wxGetApp().params_panel();
+    if (params == nullptr || this != wxGetApp().plater()->get_current_canvas3D())
+        return;
+    TabRailLayout::Content content = params->page_icons();
+    if (content.pages.empty() || content.side == TabRailLayout::Side::None)
+        return;
+    float sc = get_scale();
+    // The page's place on the screen in this canvas' pixels, which differ from the screen's as the mouse's do.
+    content.top = (content.top - float(m_canvas->GetScreenPosition().y)) * sc;
+#ifdef WIN32
+    sc *= float(get_dpi_for_window(wxGetApp().GetTopWindow())) / float(DPI_DEFAULT);
+#endif // WIN32
+    const Size& cnv_size = get_canvas_size();
+    TabRailLayout::Room room;
+    room.width  = float(cnv_size.get_width());
+    room.height = float(cnv_size.get_height());
+    // Under the toolbars at the top, and over the view cube in the lower left corner.
+    room.top    = std::max(get_collapse_toolbar_height(), m_canvas_type == ECanvasType::CanvasPreview ? 0.f : get_top_toolbar_height()) + 8.f * sc;
+    room.bottom = room.height - (content.side == TabRailLayout::Side::Left && wxGetApp().show_3d_navigator() ? 128.f : 8.f) * sc;
+    m_page_tabs.place(std::move(content), room, sc);
+}
+
+void GLCanvas3D::_render_page_tabs()
+{
+    const wxColour& changed = wxGetApp().get_label_clr_modified();
+    if (const int page = m_page_tabs.render(*wxGetApp().imgui(), m_is_dark, ImVec4(changed.Red() / 255.f, changed.Green() / 255.f, changed.Blue() / 255.f, 1.f)); page >= 0)
+        if (ParamsPanel* params = wxGetApp().params_panel(); params != nullptr)
+            params->select_page(page);
+}
+
 void GLCanvas3D::_render_view_options()
 {
     // Prepare and Preview only; not while a painting gizmo, whose settings these are not, owns the view.
@@ -9008,7 +9051,7 @@ void GLCanvas3D::_render_view_options()
     // Preview: if the moves slider along the bottom would reach it, stack it above the fit button.
     if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data()) {
         const IMSlider* moves = m_gcode_viewer.get_moves_slider();
-        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(display.x) : display.x;
+        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(get_free_right()) : display.x;
         if (moves != nullptr && left + button_size + gap > slider_left) {
             left = cube_size + gap;
             if (wxGetApp().show_3d_navigator())
@@ -10395,7 +10438,7 @@ void GLCanvas3D::apply_imgui_scaling()
     if (m_canvas == nullptr)
         return;
 
-    float font_size = wxGetApp().em_unit();
+    float font_size = wxGetApp().display_em_unit();
 
 #ifdef _WIN32
     // On Windows, if manually scaled here, rendering issues can occur when the system's Display
@@ -10405,6 +10448,7 @@ void GLCanvas3D::apply_imgui_scaling()
 #else
     font_size *= 1.5f;
 #endif
+    font_size = TextSize::imgui_font(font_size, TextSize::percent()); // Preferences > General > Text size
 
     auto* imgui = wxGetApp().imgui();
 #if ENABLE_RETINA_GL
@@ -11406,8 +11450,7 @@ void GLCanvas3D::_render_fps_overlay(int fps) const
 
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     const float margin = 10.0f * get_scale();
-    const ImVec2 display_size = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(display_size.x - margin, margin), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowPos(ImVec2(get_free_right() - margin, margin), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.35f);
     imgui.begin(
         std::string("###fps_overlay"),
@@ -11955,7 +11998,7 @@ void GLCanvas3D::_render_xray_volumes()
 //BBS: GUI refactor: add canvas size as parameters
 void GLCanvas3D::_render_gcode(int canvas_width, int canvas_height)
 {
-    m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE);
+    m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE, canvas_width - int(get_free_right()));
     IMSlider *layers_slider = m_gcode_viewer.get_layers_slider();
     IMSlider *moves_slider  = m_gcode_viewer.get_moves_slider();
 
@@ -12254,6 +12297,7 @@ void GLCanvas3D::_render_overlays()
 
     _render_3d_navigator();
     _render_view_options();
+    _render_page_tabs();
 }
 
 void GLCanvas3D::_render_style_editor()
@@ -12598,7 +12642,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, show_scroll ? (4.0f * f_scale) : (button_radius + margin_size + frame_padding + ImGui::GetStyle().WindowPadding.x));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, button_radius + margin_size);
 
-    imgui.set_next_window_pos(canvas_w * 0 + 5.0f * f_scale, canvas_h * 0 + y_offset, ImGuiCond_Always, 0, 0); // ORCA Add slight gap on left edge so toolbar looks like floating and it creates separation with sidebar
+    imgui.set_next_window_pos(get_free_left() + 5.0f * f_scale, canvas_h * 0 + y_offset, ImGuiCond_Always, 0, 0); // ORCA Add slight gap on left edge so toolbar looks like floating and it creates separation with sidebar
     imgui.set_next_window_size(window_width, window_height, ImGuiCond_Always);
 
     if (show_scroll)
@@ -12994,7 +13038,7 @@ void GLCanvas3D::_render_paint_toolbar() const
 #else
     float f_scale = 1.0f;
 #endif
-    int em_unit = wxGetApp().em_unit() / 10;
+    int em_unit = wxGetApp().display_em_unit() / 10;
 
     const std::vector<std::string> actual_colors = wxGetApp().plater()->get_extruder_colors_from_plater_config();
     const std::vector<unsigned int> display_filament_ids =
@@ -13356,7 +13400,7 @@ void GLCanvas3D::_render_assemble_info() const
     ImGui::PushFont(font);
     ImGui::PopFont();
     float margin = 10.0f * get_scale();
-    imgui->set_next_window_pos(canvas_w - margin, canvas_h - margin, ImGuiCond_Always, 1.0f, 1.0f);
+    imgui->set_next_window_pos(get_free_right() - margin, canvas_h - margin, ImGuiCond_Always, 1.0f, 1.0f);
     ImGuiWrapper::push_common_window_style(get_scale()); // ORCA use window style for popups with title
     imgui->begin(_L("Assembly Info"), ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
     font->Scale = origScale;

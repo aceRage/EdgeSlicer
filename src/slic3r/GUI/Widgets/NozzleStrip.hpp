@@ -176,6 +176,7 @@ public:
     const std::vector<NozzleChipView> &chips() const { return m_chips; }
     std::function<void(int)> on_pick;
     std::function<void()>    on_height_changed;
+    int                      one_row_width() const; // of all chips beside each other
     void                     sys_color_changed() { Refresh(); }
     void                     msw_rescale();
 
@@ -184,6 +185,7 @@ protected:
 
 private:
     void layout_chips(int width);
+    int  chip_height() const;
     int  hit(const wxPoint &pt) const;
     void on_paint(wxPaintEvent &evt);
     void on_size(wxSizeEvent &evt);

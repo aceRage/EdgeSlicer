@@ -1,4 +1,5 @@
 #include "IMSlider.hpp"
+#include "Widgets/TextSize.hpp"
 #include "CanvasInput.hpp"
 #include "libslic3r/GCode.hpp"
 #include "GUI_App.hpp"
@@ -1295,7 +1296,7 @@ bool IMSlider::render(int canvas_width, int canvas_height)
                        | ImGuiWindowFlags_NoScrollbar
                        | ImGuiWindowFlags_NoScrollWithMouse;
 
-    float scale = (float) wxGetApp().em_unit() / 10.0f;
+    float scale = (float) wxGetApp().display_em_unit() / 10.0f * TextSize::factor(); // room for the labels
 
     if (is_horizontal()) {
         ImVec2 size  = ImVec2(canvas_width - 2 * std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width), HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);

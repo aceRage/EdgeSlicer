@@ -1,7 +1,11 @@
 #include "BambuDualNozzleSync.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "BambuExtruderMap.hpp"
+#include "I18N.hpp"
 #include "LocalesUtils.hpp"
+#include "NozzleOverride.hpp"
+#include "ToolSlots.hpp"
+#include "format.hpp"
 
 #include "nlohmann/json.hpp"
 
@@ -189,6 +193,74 @@ std::vector<std::string> extruder_nozzle_stats_strings(const PrinterState &state
     return save_extruder_nozzle_stats_to_string(extruder_nozzle_stats(state, extruder_count, preset_diameters));
 }
 
+std::vector<std::string> project_nozzle_stats_strings(const PrinterState &state, size_t extruder_count, const std::vector<double> &preset_diameters)
+{
+    std::vector<std::map<NozzleVolumeType, int>> stats = extruder_nozzle_stats(state, extruder_count, preset_diameters);
+    for (size_t e = 0; e < stats.size(); ++e) {
+        const std::optional<NozzleShortfall> missing = nozzle_shortfall(state, int(e), preset_diameters);
+        if (!missing || missing->rack)
+            continue;
+        NozzleVolumeType type = nvtStandard;
+        for (const PrinterNozzle &n : state.nozzles)
+            if (state.logical_extruder_of(n) == int(e))
+                type = n.volume;
+        stats[e] = { { type, 1 } };
+    }
+    return save_extruder_nozzle_stats_to_string(stats);
+}
+
+std::optional<NozzleShortfall> nozzle_shortfall(const PrinterState &state, int extruder, const std::vector<double> &preset_diameters)
+{
+    if (!state.has_report || state.nozzles.empty() || extruder < 0)
+        return {};
+    NozzleShortfall out;
+    out.extruder = extruder;
+    out.wanted   = size_t(extruder) < preset_diameters.size() ? preset_diameters[size_t(extruder)] : 0.;
+    for (const PrinterNozzle &n : state.nozzles) {
+        if (state.logical_extruder_of(n) != extruder)
+            continue;
+        if (n.normal && same_diameter(n.diameter, out.wanted))
+            return {};
+        out.rack |= n.on_rack();
+    }
+    // The sizes as the send step reads them.
+    const std::vector<std::vector<double>> reported = reported_available_nozzle_sizes(state, size_t(extruder) + 1);
+    for (double d : reported[size_t(extruder)])
+        if (std::none_of(out.sizes.begin(), out.sizes.end(), [d](double s) { return same_nozzle_diameter(s, d); }))
+            out.sizes.push_back(d);
+    return out;
+}
+
+// The size is there, but the printer reports that nozzle as not usable.
+static bool only_unusable(const NozzleShortfall &shortfall)
+{
+    return std::any_of(shortfall.sizes.begin(), shortfall.sizes.end(), [&](double d) { return same_nozzle_diameter(d, shortfall.wanted); });
+}
+
+std::string nozzle_shortfall_text(const NozzleShortfall &shortfall)
+{
+    const std::string side   = shortfall.extruder == 0 ? _u8L("left") : _u8L("right");
+    const std::string wanted = format_nozzle_diameter_word(shortfall.wanted);
+    if (!(shortfall.wanted > 0.) || only_unusable(shortfall))
+        return Slic3r::format(_u8L("The %1% extruder has no usable nozzle. Check it before you print."), side);
+    if (shortfall.rack)
+        return Slic3r::format(_u8L("The %1% extruder and its rack have no usable %2% mm nozzle, which this project uses. Add one before you print."), side, wanted);
+    if (shortfall.sizes.empty())
+        return Slic3r::format(_u8L("The printer reports no nozzle size for the %1% extruder. This project uses %2% mm: check the nozzle before you print."), side, wanted);
+    return Slic3r::format(_u8L("The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it before you print."), side,
+                  format_nozzle_diameter_word(shortfall.sizes.front()), wanted);
+}
+
+std::string nozzle_shortfall_label(const NozzleShortfall &shortfall)
+{
+    if (!(shortfall.wanted > 0.) || shortfall.sizes.empty() || only_unusable(shortfall))
+        return _u8L("no usable nozzle");
+    std::string sizes;
+    for (double d : shortfall.sizes)
+        sizes += (sizes.empty() ? "" : ", ") + format_nozzle_diameter_word(d);
+    return Slic3r::format(_u8L("has %1% mm, needs %2% mm"), sizes, format_nozzle_diameter_word(shortfall.wanted));
+}
+
 std::string state_fingerprint(const PrinterState &state)
 {
     if (!state.has_report)
@@ -256,7 +328,7 @@ std::vector<Tray> trays_for_extruder(const PrinterState &state, int logical_extr
 
 Arrangement propose_arrangement(const PrinterState &state, const std::vector<ProjectFilament> &used,
                                 size_t filament_count, const std::vector<int> &prior_map,
-                                const std::vector<std::set<int>> &keep_off)
+                                const std::vector<std::set<int>> &keep_off, const std::vector<double> &preset_diameters)
 {
     const auto kept_off = [&keep_off](int filament, int extruder) {
         return keep_off.size() == 2 && (extruder == 0 || extruder == 1) && keep_off[size_t(extruder)].count(filament) != 0 &&
@@ -279,6 +351,10 @@ Arrangement propose_arrangement(const PrinterState &state, const std::vector<Pro
     // Cost of putting filament f on tray t: colour distance, plus a penalty when both name a
     // filament type and the types differ (the printer would refuse a PETG spool for a PLA part).
     struct Cand { double cost; size_t f; size_t t; };
+    // The extruder that would need another nozzle first: its spools count as this much worse in colour. An about equal spool on the
+    // other extruder then wins; a clearly closer colour, or the right filament type, still decides.
+    constexpr double OTHER_NOZZLE_COST = 60.;
+    const bool       short_of[2]       = { nozzle_shortfall(state, 0, preset_diameters).has_value(), nozzle_shortfall(state, 1, preset_diameters).has_value() };
     std::vector<Cand> cands;
     for (size_t f = 0; f < used.size(); ++f)
         for (size_t t = 0; t < trays.size(); ++t) {
@@ -292,6 +368,8 @@ Arrangement propose_arrangement(const PrinterState &state, const std::vector<Pro
             double cost = color_distance(used[f].color, trays[t].tray.color);
             if (!used[f].type.empty() && !trays[t].tray.type.empty() && upper(used[f].type) != upper(trays[t].tray.type))
                 cost += 500.;
+            if (short_of[0] != short_of[1] && trays[t].logical_extruder < 2 && short_of[trays[t].logical_extruder])
+                cost += OTHER_NOZZLE_COST;
             cands.push_back({ cost, f, t });
         }
     std::stable_sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) {
@@ -358,23 +436,16 @@ std::vector<Issue> validate_arrangement(const Arrangement &arr, const PrinterSta
         const auto *t = find_tray(trays, it->second);
         if (!t) {
             if (state.has_report)
-                issues.push_back({ Issue::Kind::TrayMissing, f.index, it->second, side });
+                issues.push_back({ Issue::Kind::TrayMissing, f.index, it->second, side, {} });
             continue;
         }
         if (t->logical_extruder >= 0 && t->logical_extruder != side)
-            issues.push_back({ Issue::Kind::TrayOnOtherExtruder, f.index, it->second, side });
+            issues.push_back({ Issue::Kind::TrayOnOtherExtruder, f.index, it->second, side, {} });
     }
-    if (state.has_report && !state.nozzles.empty()) {
-        const auto stats = extruder_nozzle_stats(state, extruder_count, preset_diameters);
-        for (int side : sides_used) {
-            if (side < 0 || side >= (int) stats.size())
-                continue;
-            int total = 0;
-            for (const auto &kv : stats[size_t(side)]) total += kv.second;
-            if (total == 0)
-                issues.push_back({ Issue::Kind::NoNozzleOnExtruder, -1, TrayRef{}, side });
-        }
-    }
+    for (int side : sides_used)
+        if (side < int(extruder_count))
+            if (const auto missing = nozzle_shortfall(state, side, preset_diameters))
+                issues.push_back({ Issue::Kind::NoNozzleOnExtruder, -1, TrayRef{}, side, *missing });
     return issues;
 }
 
@@ -433,8 +504,36 @@ std::string filaments_fingerprint(const std::vector<ProjectFilament> &used)
     return fp;
 }
 
+bool only_project_nozzles_mounted(const std::string &old_fp, const PrinterState &state, const std::vector<double> &preset_diameters)
+{
+    if (!state.has_report || std::any_of(state.nozzles.begin(), state.nozzles.end(), [](const PrinterNozzle &n) { return n.on_rack(); }))
+        return false;
+    // The fingerprint this printer had with the old sizes: put each extruder's old size back in turn.
+    PrinterState before = state;
+    bool         any    = false;
+    for (PrinterNozzle &n : before.nozzles) {
+        const int side = state.logical_extruder_of(n);
+        if (side < 0 || size_t(side) >= preset_diameters.size() || !(preset_diameters[size_t(side)] > 0.) || !n.size_reported)
+            continue;
+        const std::string head = ";n" + std::to_string(side) + ":";
+        const size_t      at   = old_fp.find(head);
+        const size_t      end  = at == std::string::npos ? at : old_fp.find(':', at + head.size());
+        if (end == std::string::npos)
+            return false;
+        const std::string old = old_fp.substr(at + head.size(), end - at - head.size());
+        if (old == n.diameter)
+            continue;
+        if (!same_diameter(n.diameter, preset_diameters[size_t(side)]))
+            return false;
+        n.diameter = old;
+        any        = true;
+    }
+    return any && state_fingerprint(before) == old_fp;
+}
+
 ConfirmReason needs_confirmation(const Confirmation &stored, const PrinterState &state,
-                                 const std::vector<ProjectFilament> &used, const std::vector<int> &current_map)
+                                 const std::vector<ProjectFilament> &used, const std::vector<int> &current_map,
+                                 const std::vector<double> &preset_diameters)
 {
     if (stored.empty())
         return ConfirmReason::NeverConfirmed;
@@ -457,7 +556,7 @@ ConfirmReason needs_confirmation(const Confirmation &stored, const PrinterState 
         return ConfirmReason::NowSynced;
     if (stored.dev_id != state.dev_id)
         return ConfirmReason::PrinterChanged;
-    if (stored.state_fp != state_fingerprint(state))
+    if (stored.state_fp != state_fingerprint(state) && !only_project_nozzles_mounted(stored.state_fp, state, preset_diameters))
         return ConfirmReason::PrinterStateChanged;
     return ConfirmReason::None;
 }
@@ -479,13 +578,14 @@ SliceGate slice_gate(ConfirmReason reason, SliceTrigger trigger)
     return SliceGate::ShowDialog;
 }
 
-bool slice_invalidated_by(const std::string &sliced_dev, const std::string &sliced_fp, const PrinterState &state)
+bool slice_invalidated_by(const std::string &sliced_dev, const std::string &sliced_fp, const PrinterState &state,
+                          const std::vector<double> &preset_diameters)
 {
     if (!state.has_report)
         return false;
     if (sliced_dev.empty() || sliced_dev != state.dev_id)
         return true;
-    return sliced_fp != state_fingerprint(state);
+    return sliced_fp != state_fingerprint(state) && !only_project_nozzles_mounted(sliced_fp, state, preset_diameters);
 }
 
 }} // namespace Slic3r::DualNozzleSync

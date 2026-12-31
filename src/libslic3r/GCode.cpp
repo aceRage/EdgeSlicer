@@ -521,7 +521,8 @@ static T filament_variant_value(const ConfigBase& config, const NullableVector& 
 // BBS: the flush / pre-tower cooling placeholders of the BBL machine templates, one entry per
 // filament, as Bambu Studio builds them (GCode.cpp 1001-1026 for a toolchange through the wipe tower,
 // 8318-8337 for any other toolchange, 8061-8075 for the start G-code):
-//   flush_volumetric_speeds        filament_flush_volumetric_speed, 0 = filament_max_volumetric_speed
+//   flush_volumetric_speeds        filament_flush_volumetric_speed, 0 = filament_max_volumetric_speed; no limit
+//                                  there either = no_limit_flow, never a 0 the templates would write as F0
 //   flush_temperatures             filament_flush_temp (filament_flush_temp_fast in Fast prime-volume
 //                                  mode), 0 = the top of the recommended nozzle temperature range
 //   filament_cooling_before_tower  the drop below the print temperature before the tower
@@ -542,7 +543,7 @@ struct BambuFlushPlaceholders
     }
 };
 
-static BambuFlushPlaceholders bambu_flush_placeholders(const PrintConfig& config, bool tower_toolchange)
+static BambuFlushPlaceholders bambu_flush_placeholders(const PrintConfig& config, const std::vector<double>& no_limit_flow, bool tower_toolchange)
 {
     BambuFlushPlaceholders out;
     const size_t num_filaments  = flow_variant_filament_count(config);
@@ -552,8 +553,10 @@ static BambuFlushPlaceholders bambu_flush_placeholders(const PrintConfig& config
     out.cooling_before_tower.reserve(num_filaments);
     for (size_t i = 0; i < num_filaments; ++i) {
         double speed = filament_variant_value<double>(config, config.filament_flush_volumetric_speed, i, "filament_flush_volumetric_speed");
-        if (speed == 0.)
+        if (speed <= 0.)
             speed = get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, static_cast<unsigned int>(i));
+        if (speed <= 0. && i < no_limit_flow.size())
+            speed = no_limit_flow[i];
         out.volumetric_speeds.push_back(speed);
 
         int temp = use_fast_flush ? filament_variant_value<int>(config, config.filament_flush_temp_fast, i, "filament_flush_temp_fast") :
@@ -565,6 +568,30 @@ static BambuFlushPlaceholders bambu_flush_placeholders(const PrintConfig& config
         out.cooling_before_tower.push_back(filament_cooling_before_tower_at(config, static_cast<unsigned int>(i), tower_toolchange));
     }
     return out;
+}
+
+// The flow of the outer wall (mm3/s) with the default process settings, printed by `filament` within its limits
+// (filament_max_volumetric_speed 0 = no limit).
+static float outer_wall_flow_rate(const Print &print, const FullPrintConfig &config, const ResolvedFilamentFlow &filament_flow, unsigned int filament)
+{
+    const float  max_volumetric_speed  = get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, filament);
+    const double nozzle_diameter       = nozzle_diameter_for_filament(config, filament + 1);
+    float        outer_wall_line_width = print.default_region_config().get_abs_value("outer_wall_line_width", nozzle_diameter);
+    if (outer_wall_line_width == 0.0) {
+        float default_line_width = print.default_object_config().get_abs_value("line_width", nozzle_diameter);
+        outer_wall_line_width    = default_line_width == 0.0 ? nozzle_diameter : default_line_width;
+    }
+    const Flow outer_wall_flow(outer_wall_line_width, config.layer_height, nozzle_diameter);
+    float      outer_wall_speed = print.default_region_config().outer_wall_speed.values.front();
+    float      flow_rate        = outer_wall_speed * outer_wall_flow.mm3_per_mm();
+    if (max_volumetric_speed > 0.f && flow_rate > max_volumetric_speed)
+        flow_rate = max_volumetric_speed;
+    // Edge: the wall is not printed faster than the filament's speed limit.
+    if (const double max_print_speed = filament_flow.max_print_speed_for(config, filament); max_print_speed > 0.)
+        flow_rate = std::min(flow_rate, float(max_print_speed * outer_wall_flow.mm3_per_mm()));
+    if (const double table_flow = filament_flow.table_max_flow(filament, config.layer_height); table_flow > 0.)
+        flow_rate = std::min(flow_rate, float(table_flow));
+    return flow_rate;
 }
 
 // The nozzle temperature of the layers above the first. A nozzle_temperature of 0 means "keep the first layer's": written
@@ -1701,9 +1728,9 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
                                               (int) (60.0 * get_value_at(full_config, full_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, previous_extruder_id) /
                                                      filament_area) :
                                               200;
-            old_filament_e_feedrate     = old_filament_e_feedrate == 0 ? 100 : old_filament_e_feedrate;
+            old_filament_e_feedrate     = old_filament_e_feedrate <= 0 ? 100 : old_filament_e_feedrate;
             int new_filament_e_feedrate = (int) (60.0 * get_value_at(full_config, full_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, new_extruder_id) / filament_area);
-            new_filament_e_feedrate     = new_filament_e_feedrate == 0 ? 100 : new_filament_e_feedrate;
+            new_filament_e_feedrate     = new_filament_e_feedrate <= 0 ? 100 : new_filament_e_feedrate;
 
             config.set_key_value("max_layer_z", new ConfigOptionFloat(gcodegen.m_max_layer_z));
             config.set_key_value("relative_e_axis", new ConfigOptionBool(full_config.use_relative_e_distances));
@@ -1790,7 +1817,7 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         // "Wipe tower reheat before wipe" M104 back to it.
         {
             const FullPrintConfig &cfg = gcodegen.config();
-            BambuFlushPlaceholders flush = bambu_flush_placeholders(cfg, true);
+            BambuFlushPlaceholders flush = bambu_flush_placeholders(cfg, gcodegen.m_no_limit_flow, true);
             if (gcodegen.m_layer_index == 0 || !tcr.reheats_after_cooling)
                 std::fill(flush.cooling_before_tower.begin(), flush.cooling_before_tower.end(), 0.);
             flush.set(config);
@@ -2314,6 +2341,13 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         toolchange_gcode_str = gcodegen.set_extruder(new_extruder_id, tcr.print_z, false,
                                                      WipeTower2::wait_for_temp_enabled(gcodegen.config()),
                                                      tcr.priming); // TODO: toolchange_z vs print_z
+        // Edge: the generator goes from here to the tower with a plain XY move and "Force restore layer Z" comes after it,
+        // so a change_filament_gcode that ends below the layer is raised here first. As in GCodeWriter::travel_to_xyz().
+        const double entry_z = std::max(z, current_z);
+        if (!tcr.priming && !gcodegen.writer().is_current_position_clear() && gcodegen.writer().get_position().z() < entry_z - EPSILON) {
+            check_add_eol(toolchange_gcode_str);
+            toolchange_gcode_str += gcodegen.writer().travel_to_z(entry_z, "Rise before the travel to the tower", true);
+        }
         if (!travel_to_tower_now && !tcr.priming && WipeTower2::use_gap_wall(gcodegen.config())) {
             // Orca #15035: the tool changed in place (multi-tool printer without ramming), so the tower
             // entry is the tcr's own positioning move, a straight line across the printed wall. Route it
@@ -5049,6 +5083,22 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // Flow-variant keys stay packed on the full config. Placeholders are indexed by
         // filament / tool id (U1 M109 S{first_layer_temperature|temperature[next_extruder]}).
         const auto &cfg = print.config();
+        // Every such key, or {filament_max_volumetric_speed[next_filament_id]} gives filament 2 the High Flow value of filament 1.
+        for (const std::string &key : filament_flow_variant_options()) {
+            const ConfigOption *opt = this->placeholder_parser().option(key);
+            if (opt == nullptr && this->placeholder_parser().external_config() != nullptr)
+                opt = this->placeholder_parser().external_config()->option(key); // the print's full config, where they are
+            const auto  *packed    = dynamic_cast<const ConfigOptionVectorBase *>(opt);
+            const size_t filaments = flow_variant_filament_count(cfg);
+            if (packed == nullptr || filaments == 0 || packed->size() <= filaments)
+                continue; // one value per filament already
+            std::unique_ptr<ConfigOption> per_filament(packed->clone());
+            auto                         *values = static_cast<ConfigOptionVectorBase *>(per_filament.get());
+            values->resize(filaments);
+            for (size_t f = 0; f < filaments; ++f)
+                values->set_at(packed, f, get_config_idx(cfg, ConfigFlowDomain::Filament, (unsigned int) f));
+            this->placeholder_parser().set(key, per_filament.release());
+        }
         // The one place where the custom G-codes get the "Other layers" temperature, so none of them reads a 0 that means
         // "keep the first layer's". The config block keeps the 0.
         const std::vector<int> other_layers_temperatures = other_layers_nozzle_temperatures(m_config);
@@ -5342,26 +5392,36 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
         // calculate the volumetric speed of outer wall. Ignore per-object setting and multi-filament, and just use the default setting
         {
-            float filament_max_volumetric_speed = get_value_at(m_config, m_config.filament_max_volumetric_speed,
-                                                              ConfigFlowDomain::Filament, initial_non_support_extruder_id);
-            const double nozzle_diameter       = nozzle_diameter_for_filament(m_config, unsigned(initial_non_support_extruder_id) + 1);
-            float        outer_wall_line_width = print.default_region_config().get_abs_value("outer_wall_line_width", nozzle_diameter);
-            if (outer_wall_line_width == 0.0) {
-                float default_line_width = print.default_object_config().get_abs_value("line_width", nozzle_diameter);
-                outer_wall_line_width    = default_line_width == 0.0 ? nozzle_diameter : default_line_width;
-            }
-            Flow  outer_wall_flow       = Flow(outer_wall_line_width, m_config.layer_height,
-                                               nozzle_diameter_for_filament(m_config, unsigned(initial_non_support_extruder_id) + 1));
-            float outer_wall_speed      = print.default_region_config().outer_wall_speed.values.front();
-            outer_wall_volumetric_speed = outer_wall_speed * outer_wall_flow.mm3_per_mm();
-            if (outer_wall_volumetric_speed > filament_max_volumetric_speed)
-                outer_wall_volumetric_speed = filament_max_volumetric_speed;
-            // Edge: the wall is not printed faster than the filament's speed limit.
-            if (const double max_print_speed = m_filament_flow.max_print_speed_for(m_config, initial_non_support_extruder_id); max_print_speed > 0.)
-                outer_wall_volumetric_speed = std::min(outer_wall_volumetric_speed, float(max_print_speed * outer_wall_flow.mm3_per_mm()));
-            if (const double table_flow = m_filament_flow.table_max_flow(initial_non_support_extruder_id, m_config.layer_height); table_flow > 0.)
-                outer_wall_volumetric_speed = std::min(outer_wall_volumetric_speed, float(table_flow));
+            outer_wall_volumetric_speed = outer_wall_flow_rate(print, m_config, m_filament_flow, unsigned(initial_non_support_extruder_id));
             this->placeholder_parser().set("outer_wall_volumetric_speed", new ConfigOptionFloat(outer_wall_volumetric_speed));
+        }
+        // A filament without a flow limit (filament_max_volumetric_speed 0): the machine templates divide the limit into a
+        // feed rate and would write F0. They get the flow the outer wall is printed at with that filament instead. The
+        // config block keeps the 0.
+        {
+            const size_t        num_filaments = flow_variant_filament_count(m_config);
+            std::vector<double> limits        = m_config.filament_max_volumetric_speed.values;
+            bool                unlimited     = false;
+            m_no_limit_flow.assign(num_filaments, 0.);
+            for (size_t i = 0; i < num_filaments; ++i) {
+                if (get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, unsigned(i)) > 0.)
+                    continue;
+                m_no_limit_flow[i] = outer_wall_volumetric_speed;
+                try {
+                    m_no_limit_flow[i] = outer_wall_flow_rate(print, m_config, m_filament_flow, unsigned(i));
+                } catch (const FlowError &) {
+                    // Its nozzle can't lay the wall at this layer height, so it prints none here.
+                }
+                // One value per filament, or packed by flow variant.
+                if (const size_t slot = get_config_idx(m_config, ConfigFlowDomain::Filament, unsigned(i)); slot < limits.size())
+                    limits[slot] = m_no_limit_flow[i];
+                unlimited = true;
+            }
+            if (unlimited) {
+                // The slots no filament prints with.
+                std::replace_if(limits.begin(), limits.end(), [](double v) { return !(v > 0.); }, double(outer_wall_volumetric_speed));
+                this->placeholder_parser().set("filament_max_volumetric_speed", new ConfigOptionFloats(limits));
+            }
         }
 
         if (print.calib_params().mode == CalibMode::Calib_PA_Line) {
@@ -5408,7 +5468,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // filament_flush_volumetric_speed[next_extruder]) must not see the packed vector.
         const size_t num_filaments = flow_variant_filament_count(m_config);
         {
-            const BambuFlushPlaceholders flush = bambu_flush_placeholders(m_config, false);
+            const BambuFlushPlaceholders flush = bambu_flush_placeholders(m_config, m_no_limit_flow, false);
             this->placeholder_parser().set("flush_volumetric_speeds", new ConfigOptionFloats(flush.volumetric_speeds));
             this->placeholder_parser().set("flush_temperatures", new ConfigOptionInts(flush.temperatures));
             this->placeholder_parser().set("filament_cooling_before_tower", new ConfigOptionFloats(flush.cooling_before_tower));
@@ -12402,7 +12462,10 @@ static bool per_nozzle_p4_key_unused(const DynamicPrintConfig &cfg, const std::s
         const auto *opt = cfg.option<ConfigOptionBool>(key);
         return opt == nullptr || !opt->value;
     }
-    if (key == "print_extruder_nozzle_diameter" || key == "filament_rack_nozzle_diameter" || key == "nozzle_diameter_override") {
+    // A rack size or slot kept for another printer (no nozzle rack here) prints nothing, so it is not written either.
+    if (key == "filament_rack_nozzle_diameter")
+        return !has_saved_filament_rack_sizes(cfg) || !printer_takes_rack_sizes(cfg);
+    if (key == "print_extruder_nozzle_diameter" || key == "nozzle_diameter_override") {
         const auto *opt = cfg.option<ConfigOptionFloats>(key);
         return opt == nullptr || std::all_of(opt->values.begin(), opt->values.end(), [](double v) { return !(v > 0.); });
     }
@@ -12416,7 +12479,9 @@ static bool per_nozzle_p4_key_unused(const DynamicPrintConfig &cfg, const std::s
     }
     // Per-nozzle process P9: the rack slot pins only when a filament is pinned; the internal per-filament process slots and the
     // missing slots never (the values are in the moves; such a job is refused).
-    if (key == "filament_rack_nozzle_slot" || key == "filament_side_pin") {
+    if (key == "filament_rack_nozzle_slot")
+        return !has_filament_rack_slots_in_effect(cfg);
+    if (key == "filament_side_pin") {
         const auto *opt = cfg.option<ConfigOptionInts>(key);
         return opt == nullptr || std::all_of(opt->values.begin(), opt->values.end(), [](int v) { return v <= 0; });
     }
@@ -16934,7 +16999,7 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
         }
 
         old_filament_e_feedrate = (int) (60.0 * get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, previous_extruder_id) / filament_area);
-        old_filament_e_feedrate = old_filament_e_feedrate == 0 ? 100 : old_filament_e_feedrate;
+        old_filament_e_feedrate = old_filament_e_feedrate <= 0 ? 100 : old_filament_e_feedrate;
         // BBS: must clean m_start_gcode_filament
         m_start_gcode_filament = -1;
     } else {
@@ -16946,7 +17011,7 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
     }
     float wipe_length             = wipe_volume / filament_area;
     int   new_filament_e_feedrate = (int) (60.0 * get_value_at(m_config, m_config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, extruder_id) / filament_area);
-    new_filament_e_feedrate       = new_filament_e_feedrate == 0 ? 100 : new_filament_e_feedrate;
+    new_filament_e_feedrate       = new_filament_e_feedrate <= 0 ? 100 : new_filament_e_feedrate;
 
     DynamicConfig dyn_config;
     dyn_config.set_key_value("previous_extruder",
@@ -17052,7 +17117,7 @@ std::string GCode::set_extruder_impl(unsigned int extruder_id, double print_z, b
         // 8318-8337). A toolchange that does not go through the BBL wipe tower never cools before the
         // tower: Bambu publishes filament_cooling_before_tower as all zeros here.
         {
-            BambuFlushPlaceholders flush = bambu_flush_placeholders(m_config, false);
+            BambuFlushPlaceholders flush = bambu_flush_placeholders(m_config, m_no_limit_flow, false);
             std::fill(flush.cooling_before_tower.begin(), flush.cooling_before_tower.end(), 0.);
             flush.set(dyn_config);
         }

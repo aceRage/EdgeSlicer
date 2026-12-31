@@ -754,8 +754,8 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
             tooltip = _(L("Click the icon to shift this object to the bed"));
     }
     // Object filament overrides PR 6: the spool badge follows the warning and cut icons, so the icon area is wider then.
-    else if (col->GetModelColumn() == (unsigned int)colName && pt.x >= 2 * wxGetApp().em_unit() &&
-             pt.x <= (node->has_filament_overrides() ? 8 : 4) * wxGetApp().em_unit())
+    else if (col->GetModelColumn() == (unsigned int)colName && pt.x >= 2 * wxGetApp().display_em_unit() &&
+             pt.x <= (node->has_filament_overrides() ? 8 : 4) * wxGetApp().display_em_unit())
     {
         if (const ItemType type = m_objects_model->GetItemType(item);
             type & (itObject | itVolume)) {
@@ -1690,7 +1690,7 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
         else if (col_num == colName)
         {
             if (is_windows10() && m_objects_model->HasWarningIcon(item) &&
-                mouse_pos.x > 2 * wxGetApp().em_unit() && mouse_pos.x < 4 * wxGetApp().em_unit())
+                mouse_pos.x > 2 * wxGetApp().display_em_unit() && mouse_pos.x < 4 * wxGetApp().display_em_unit())
                 fix_through_netfabb();
             else if (evt_context_menu)
                 show_context_menu(evt_context_menu); // show context menu for "Name" column too

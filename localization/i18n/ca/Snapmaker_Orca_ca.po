@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:03-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6358,7 +6358,9 @@ msgstr ""
 msgid ""
 "The layout file of the Custom settings view cannot be read, so no settings "
 "are hidden."
-msgstr "No es pot llegir el fitxer de disposició de la vista personalitzada de la configuració, per això no s'amaga cap ajust."
+msgstr ""
+"No es pot llegir el fitxer de disposició de la vista personalitzada de la "
+"configuració, per això no s'amaga cap ajust."
 
 #, c-format
 msgid ""
@@ -6814,11 +6816,15 @@ msgstr ""
 msgid ""
 "The layout file of the Custom settings view was damaged. It is kept as %s in "
 "the configuration folder, and a new one was started."
-msgstr "El fitxer de disposició de la vista personalitzada de la configuració estava malmès. Es conserva com a %s a la carpeta de configuració i se n'ha començat un de nou."
+msgstr ""
+"El fitxer de disposició de la vista personalitzada de la configuració estava "
+"malmès. Es conserva com a %s a la carpeta de configuració i se n'ha començat "
+"un de nou."
 
 #, c-format
 msgid "%s holds an earlier layout: \"Customize view\" can import it."
-msgstr "%s conté una disposició anterior: «Personalitza la vista» la pot importar."
+msgstr ""
+"%s conté una disposició anterior: «Personalitza la vista» la pot importar."
 
 msgid "Change Region"
 msgstr "Canviar la regió"
@@ -12075,6 +12081,12 @@ msgstr "Preparant el treball d'impressió"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Dades anormals del fitxer d'impressió. Si us plau, torneu a laminar"
 
+msgid "The job is not sent to these printers:"
+msgstr "El treball no s'envia a aquestes impressores:"
+
+msgid "Do you want to continue?"
+msgstr "Voleu continuar?"
+
 msgid "There is no device available to send printing."
 msgstr "No hi ha cap dispositiu disponible per enviar la impressió."
 
@@ -16078,6 +16090,9 @@ msgstr "CANCEL·LAT"
 msgid "Cancel upload"
 msgstr "Cancel·lar càrrega"
 
+msgid "Extruder settings"
+msgstr "Configuració de l'extrusor"
+
 msgid "Jump to"
 msgstr "Saltar a"
 
@@ -16680,9 +16695,6 @@ msgstr "La màquina s'ha connectat i ara és en mode de treball"
 msgid "Bed type"
 msgstr "Tipus de llit"
 
-msgid "Filament Management"
-msgstr "Gestió de filaments"
-
 msgid "Flushing volumes"
 msgstr "Volums de purga"
 
@@ -16723,14 +16735,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Actualitzant la llista de Filaments i Barreja de colors..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Sincronitzar la llista de filaments des d'AMS"
+msgid "Click to edit preset"
+msgstr "Feu clic per editar el perfil"
 
 msgid "Manage filament presets"
 msgstr "Gestionar els perfils de filament"
-
-msgid "Click to edit preset"
-msgstr "Feu clic per editar el perfil"
 
 msgid "Spool Manager"
 msgstr "Gestor de bobines"
@@ -16908,9 +16917,6 @@ msgstr "Feu clic per canviar el broquet."
 
 msgid "Empty slot"
 msgstr "Ranura buida"
-
-msgid "Extruder settings"
-msgstr "Configuració de l'extrusor"
 
 msgid "Sync from printer"
 msgstr "Sincronitzar des de la impressora"
@@ -17161,6 +17167,9 @@ msgstr ""
 "No hi ha cap impressora connectada. Voleu fer servir l'AMS de %s? Pot haver "
 "canviat des de llavors; després podeu canviar qualsevol filament de la "
 "llista."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Sincronitzar la llista de filaments des d'AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Sincronitzar els filaments des de CANVAS"
@@ -18553,9 +18562,6 @@ msgstr "Capes superiors corbes en un capçal d'impressió no verificat"
 msgid "I understand the risk, continue"
 msgstr "Entenc el risc, continuar"
 
-msgid "Do you want to continue?"
-msgstr "Voleu continuar?"
-
 msgid "Confirm slicing"
 msgstr "Confirmeu el laminat"
 
@@ -18724,6 +18730,19 @@ msgstr "No s'ha pogut aplicar la imatge."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Emplenament amb imatge aplicat: %1% facetes, %2% filaments."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Una mida del text del %s%% es mostra després de reiniciar: voleu reiniciar "
+"EdgeSlicer ara?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Si el projecte té canvis sense desar, primer se us demanarà que el deseu."
+
+msgid "Restart now"
+msgstr "Reiniciar ara"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Per canviar d'idioma cal reiniciar l'aplicació.\n"
@@ -19083,6 +19102,19 @@ msgstr "Activar el mode fosc"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "El tema actual tria clar o fosc (menú principal > Temes...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (per defecte)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Fa el text d'EdgeSlicer més petit o més gran. Les files i els botons amb "
+"text s'hi adapten, les icones mantenen la mida. S'afegeix a l'escala de "
+"pantalla del sistema i es mostra després de reiniciar."
+
 msgid "Color set"
 msgstr "Conjunt de colors"
 
@@ -19114,6 +19146,31 @@ msgstr "Apte per a daltònics (dèbil al vermell)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Apte per a daltònics (dèbil al blau)"
+
+msgid "Settings pages"
+msgstr "Pàgines de la configuració"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Com mostra la barra lateral les pàgines de la configuració del procés, dels "
+"objectes i de la placa (Qualitat, Força, Velocitat...).\n"
+"Pestanyes de text: pestanyes amb noms a sobre de la configuració.\n"
+"Icones al costat de la barra lateral: icones petites que surten de la barra "
+"lateral cap a la vista 3D, cosa que deixa més espai per a la configuració. "
+"Assenyaleu una icona per veure'n el nom. Mentre la barra lateral flota, es "
+"mostren les pestanyes amb noms."
+
+msgid "Text tabs"
+msgstr "Pestanyes de text"
+
+msgid "Icons beside the sidebar"
+msgstr "Icones al costat de la barra lateral"
 
 msgid "Privacy"
 msgstr "Privadesa"
@@ -21094,33 +21151,6 @@ msgstr ""
 "Hi ha alguns filaments desconeguts en els mapejats AMS. Comproveu si són els "
 "filaments requerits. Si estan bé, premeu \"Confirmar\" per començar a "
 "imprimir."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Aquest treball s'ha laminat per a mides de broquet que la impressora no té "
-"en aquell extrusor: %s. Canvieu les mides de broquet a la barra lateral de "
-"Preparació (o sincronitzeu-les des de la impressora) i torneu a laminar."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "broquet al perfil: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "broquet memoritzat: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"El diàmetre del broquet del perfil no és coherent amb el diàmetre del "
-"broquet memoritzat. Si heu canviat el broquet darrerament, aneu a Dispositiu "
-"> Parts de la impressora per canviar la configuració."
 
 #, c-format
 msgid ""
@@ -44745,6 +44775,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "broquet del perfil: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "broquet memoritzat: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50732,9 +50766,6 @@ msgstr "sense AMS"
 msgid "external spool (%s)"
 msgstr "bobina externa (%s)"
 
-msgid "no usable nozzle"
-msgstr "cap broquet utilitzable"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50790,9 +50821,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: la ranura %s ja no està carregada."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest projecte."
+"Aquest treball s'ha laminat per a mides de broquet que la impressora no té "
+"en aquell extrusor: %s. Canvieu les mides de broquet a la barra lateral de "
+"Preparació (o sincronitzeu-les des de la impressora) i torneu a laminar."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"El diàmetre del broquet del perfil no és coherent amb el diàmetre del "
+"broquet memoritzat. Si heu canviat el broquet darrerament, aneu a Dispositiu "
+"> Parts de la impressora per canviar la configuració."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "broquet al perfil: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -57991,13 +58040,6 @@ msgstr ""
 "S'ha aplicat el tema \"%s\". Els seus tipus de lletra es veuran després de "
 "reiniciar: voleu reiniciar l'EdgeSlicer ara?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Si el projecte té canvis sense desar, primer se us demanarà que el deseu."
-
-msgid "Restart now"
-msgstr "Reiniciar ara"
-
 msgid "Choose a theme"
 msgstr "Trieu un tema"
 
@@ -62953,7 +62995,9 @@ msgid "Filter settings"
 msgstr "Filtra els ajustos"
 
 msgid "Load a layout from a file. It is used when you click OK or Apply."
-msgstr "Carrega una disposició des d'un fitxer. S'utilitza quan feu clic a D'acord o Aplica."
+msgstr ""
+"Carrega una disposició des d'un fitxer. S'utilitza quan feu clic a D'acord o "
+"Aplica."
 
 msgid "Save the layout shown here to a file."
 msgstr "Desa en un fitxer la disposició que es mostra aquí."
@@ -62992,17 +63036,58 @@ msgstr "El fitxer no conté cap disposició de la vista de la configuració."
 msgid ""
 "The layout comes from a newer EdgeSlicer. What this version does not know is "
 "left out."
-msgstr "La disposició prové d'un EdgeSlicer més nou. S'omet el que aquesta versió no coneix."
+msgstr ""
+"La disposició prové d'un EdgeSlicer més nou. S'omet el que aquesta versió no "
+"coneix."
 
 msgid ""
 "The layout is loaded. Click OK or Apply to use it, Undo to take it back."
-msgstr "La disposició s'ha carregat. Feu clic a D'acord o Aplica per usar-la, o a Desfer per descartar-la."
+msgstr ""
+"La disposició s'ha carregat. Feu clic a D'acord o Aplica per usar-la, o a "
+"Desfer per descartar-la."
 
 msgid "Export the settings view layout"
 msgstr "Exporta la disposició de la vista de la configuració"
 
 msgid "The file could not be saved."
 msgstr "No s'ha pogut desar el fitxer."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"L'extrusor (%1%) no té cap broquet utilitzable. Comproveu-lo abans "
+"d'imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"L'extrusor (%1%) i el seu bastidor no tenen cap broquet utilitzable de %2% "
+"mm, que és el que fa servir aquest projecte. Afegiu-ne un abans d'imprimir."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"La impressora no informa de la mida del broquet de l'extrusor (%1%). Aquest "
+"projecte fa servir %2% mm: comproveu el broquet abans d'imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"L'extrusor (%1%) té un broquet de %2% mm, i aquest projecte fa servir %3% "
+"mm. Canvieu-lo abans d'imprimir."
+
+msgid "no usable nozzle"
+msgstr "cap broquet utilitzable"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "té %1% mm, cal %2% mm"
 
 #. hint:Precise wall
 msgid ""
@@ -63390,6 +63475,15 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid "Filament Management"
+#~ msgstr "Gestió de filaments"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest "
+#~ "projecte."
 
 #~ msgid ""
 #~ "Your own choice: right-click a setting, a section title or a page to hide "

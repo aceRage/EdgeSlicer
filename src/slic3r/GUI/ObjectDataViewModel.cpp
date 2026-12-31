@@ -631,17 +631,17 @@ void ObjectDataViewModel::UpdateBitmapForNode(ObjectDataViewModelNode *node)
             bmps.emplace_back(node->warning_icon_name() == WarningIcon ? m_warning_bmp : m_warning_manifold_bmp);
         if (node->has_lock()) {
             if (!bmps.empty()) // ORCA: Add spacing between icons if there are multiple
-                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().em_unit() / 10) * 4));
+                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().display_em_unit() / 10) * 4));
             bmps.emplace_back(m_lock_bmp);
         }
         if (node->has_filament_overrides()) {
             if (!bmps.empty())
-                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().em_unit() / 10) * 4));
+                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().display_em_unit() / 10) * 4));
             bmps.emplace_back(m_filament_overrides_bmp);
         }
         if (is_volume_node) {
             if (!bmps.empty()) // ORCA: Add spacing between icons if there are multiple
-                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().em_unit() / 10) * 4));
+                bmps.emplace_back(create_scaled_bitmap("dot", nullptr, int(wxGetApp().display_em_unit() / 10) * 4));
             bmps.emplace_back(
                 node->is_text_volume() ? bitmap_at(m_text_volume_bmps, m_empty_bmp) :
                 node->is_svg_volume() ? bitmap_at(m_svg_volume_bmps, m_empty_bmp) :

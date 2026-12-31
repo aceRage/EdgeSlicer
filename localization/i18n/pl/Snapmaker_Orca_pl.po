@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:03-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -6311,7 +6311,9 @@ msgstr ""
 msgid ""
 "The layout file of the Custom settings view cannot be read, so no settings "
 "are hidden."
-msgstr "Nie można odczytać pliku układu własnego widoku ustawień, dlatego żadne ustawienia nie są ukryte."
+msgstr ""
+"Nie można odczytać pliku układu własnego widoku ustawień, dlatego żadne "
+"ustawienia nie są ukryte."
 
 #, c-format
 msgid ""
@@ -6760,11 +6762,15 @@ msgstr ""
 msgid ""
 "The layout file of the Custom settings view was damaged. It is kept as %s in "
 "the configuration folder, and a new one was started."
-msgstr "Plik układu własnego widoku ustawień był uszkodzony. Został zachowany jako %s w folderze konfiguracji i utworzono nowy."
+msgstr ""
+"Plik układu własnego widoku ustawień był uszkodzony. Został zachowany jako "
+"%s w folderze konfiguracji i utworzono nowy."
 
 #, c-format
 msgid "%s holds an earlier layout: \"Customize view\" can import it."
-msgstr "%s zawiera wcześniejszy układ: można go zaimportować w oknie „Dostosuj widok”."
+msgstr ""
+"%s zawiera wcześniejszy układ: można go zaimportować w oknie „Dostosuj "
+"widok”."
 
 msgid "Change Region"
 msgstr "Zmień region"
@@ -11983,6 +11989,12 @@ msgstr "Przygotowywanie zadania do druku"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Nieprawidłowe dane pliku druku. Proszę ponownie przetnij"
 
+msgid "The job is not sent to these printers:"
+msgstr "Zadanie nie zostanie wysłane do tych drukarek:"
+
+msgid "Do you want to continue?"
+msgstr "Czy kontynuować?"
+
 msgid "There is no device available to send printing."
 msgstr "Brak dostępnego urządzenia lub nie zostało wybrane."
 
@@ -15953,6 +15965,9 @@ msgstr "ANULOWANO"
 msgid "Cancel upload"
 msgstr "Anuluj przesyłanie"
 
+msgid "Extruder settings"
+msgstr "Ustawienia ekstrudera"
+
 msgid "Jump to"
 msgstr "Przejdź do"
 
@@ -16554,9 +16569,6 @@ msgstr "Drukarka została połączona i jest teraz w trybie pracy"
 msgid "Bed type"
 msgstr "Typ płyty"
 
-msgid "Filament Management"
-msgstr "Zarządzanie filamentami"
-
 msgid "Flushing volumes"
 msgstr "Objętość płukania"
 
@@ -16596,14 +16608,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Aktualizowanie list filamentów i mieszania kolorów..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Synchronizuj listę filamentów z AMS"
+msgid "Click to edit preset"
+msgstr "Kliknij, aby edytować profil"
 
 msgid "Manage filament presets"
 msgstr "Zarządzaj profilami filamentu"
-
-msgid "Click to edit preset"
-msgstr "Kliknij, aby edytować profil"
 
 msgid "Spool Manager"
 msgstr "Menedżer szpul"
@@ -16777,9 +16786,6 @@ msgstr "Kliknij, aby zmienić dyszę."
 
 msgid "Empty slot"
 msgstr "Pusty slot"
-
-msgid "Extruder settings"
-msgstr "Ustawienia ekstrudera"
 
 msgid "Sync from printer"
 msgstr "Synchronizuj z drukarki"
@@ -17028,6 +17034,9 @@ msgid ""
 msgstr ""
 "Żadna drukarka nie jest połączona. Użyć AMS drukarki %s? Od tego czasu mógł "
 "się zmienić; później możesz zmienić dowolny filament na liście."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Synchronizuj listę filamentów z AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Synchronizuj filamenty z CANVAS"
@@ -18408,9 +18417,6 @@ msgstr "Zakrzywione górne warstwy na niezweryfikowanej głowicy"
 msgid "I understand the risk, continue"
 msgstr "Rozumiem ryzyko, kontynuuj"
 
-msgid "Do you want to continue?"
-msgstr "Czy kontynuować?"
-
 msgid "Confirm slicing"
 msgstr "Potwierdź cięcie"
 
@@ -18577,6 +18583,20 @@ msgstr "Nie udało się zastosować obrazu."
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr ""
 "Zastosowano kolorowanie obrazem: liczba ścianek: %1%, liczba filamentów: %2%."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Rozmiar tekstu %s%% będzie widoczny po ponownym uruchomieniu: uruchomić "
+"EdgeSlicer ponownie teraz?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Jeśli projekt ma niezapisane zmiany, najpierw pojawi się prośba o zapisanie "
+"go."
+
+msgid "Restart now"
+msgstr "Uruchom ponownie teraz"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Zmiana języka wymaga ponownego uruchomienia programu.\n"
@@ -18938,6 +18958,19 @@ msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "O trybie jasnym lub ciemnym decyduje bieżący motyw (menu główne > Motywy...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (domyślnie)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Zmniejsza lub powiększa tekst w EdgeSlicer. Wiersze i przyciski z tekstem "
+"dopasowują się, ikony zachowują rozmiar. Działa dodatkowo do skalowania "
+"ekranu w systemie i jest widoczne po ponownym uruchomieniu."
+
 msgid "Color set"
 msgstr "Zestaw kolorów"
 
@@ -18968,6 +19001,31 @@ msgstr "Dla daltonistów (słabe widzenie czerwieni)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Dla daltonistów (słabe widzenie błękitu)"
+
+msgid "Settings pages"
+msgstr "Strony ustawień"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Jak pasek boczny pokazuje strony ustawień procesu, obiektów i płyty (Jakość, "
+"Siła, Prędkość...).\n"
+"Karty tekstowe: karty z nazwami nad ustawieniami.\n"
+"Ikony obok paska bocznego: małe ikony, które wystają z paska bocznego do "
+"widoku 3D, dzięki czemu na ustawienia zostaje więcej miejsca. Wskaż ikonę, "
+"aby zobaczyć jej nazwę. Gdy pasek boczny jest pływający, pokazywane są karty "
+"z nazwami."
+
+msgid "Text tabs"
+msgstr "Karty tekstowe"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikony obok paska bocznego"
 
 msgid "Privacy"
 msgstr "Prywatność"
@@ -20908,33 +20966,6 @@ msgstr ""
 "W mapowaniu AMS znajdują się nieznane filamenty. Proszę sprawdzić, czy są to "
 "wymagane filamenty. Jeśli wszystko jest w porządku, naciśnij „Potwierdź”, "
 "aby rozpocząć drukowanie."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"To zadanie pocięto dla rozmiarów dysz, których drukarka nie ma w tym "
-"ekstruderze: %s. Zmień rozmiary dysz na pasku bocznym w „Przygotowanie” (lub "
-"zsynchronizuj je z drukarki) i potnij ponownie."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "dysza w profilu: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "zapamiętana dysza: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Średnica dyszy w przetworzonym pliku nie jest zgodna z średnicą dyszy w "
-"ustawieniach. Jeśli ostatnio zmieniłeś dyszę, przejdź do opcji Urządzenie > "
-"Typ dyszy, aby zmienić to ustawienie."
 
 #, c-format
 msgid ""
@@ -44248,6 +44279,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "dysza w profilu: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "zapamiętana dysza: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50185,9 +50220,6 @@ msgstr "brak AMS"
 msgid "external spool (%s)"
 msgstr "zewnętrzna szpula (%s)"
 
-msgid "no usable nozzle"
-msgstr "brak użytecznej dyszy"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50242,8 +50274,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: slot %s nie jest już załadowany."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "Ekstruder (%s) nie ma użytecznej dyszy o średnicy z tego projektu."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"To zadanie pocięto dla rozmiarów dysz, których drukarka nie ma w tym "
+"ekstruderze: %s. Zmień rozmiary dysz na pasku bocznym w „Przygotowanie” (lub "
+"zsynchronizuj je z drukarki) i potnij ponownie."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Średnica dyszy w przetworzonym pliku nie jest zgodna z średnicą dyszy w "
+"ustawieniach. Jeśli ostatnio zmieniłeś dyszę, przejdź do opcji Urządzenie > "
+"Typ dyszy, aby zmienić to ustawienie."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "dysza w profilu: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -57322,14 +57373,6 @@ msgstr ""
 "Zastosowano motyw „%s”. Jego czcionki pojawią się po ponownym uruchomieniu: "
 "uruchomić EdgeSlicer ponownie teraz?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Jeśli projekt ma niezapisane zmiany, najpierw pojawi się prośba o zapisanie "
-"go."
-
-msgid "Restart now"
-msgstr "Uruchom ponownie teraz"
-
 msgid "Choose a theme"
 msgstr "Wybierz motyw"
 
@@ -62225,17 +62268,56 @@ msgstr "Plik nie zawiera układu widoku ustawień."
 msgid ""
 "The layout comes from a newer EdgeSlicer. What this version does not know is "
 "left out."
-msgstr "Układ pochodzi z nowszej wersji EdgeSlicer. To, czego ta wersja nie zna, zostało pominięte."
+msgstr ""
+"Układ pochodzi z nowszej wersji EdgeSlicer. To, czego ta wersja nie zna, "
+"zostało pominięte."
 
 msgid ""
 "The layout is loaded. Click OK or Apply to use it, Undo to take it back."
-msgstr "Układ został wczytany. Kliknij OK lub Zastosuj, aby go użyć, albo Cofnij, aby go odrzucić."
+msgstr ""
+"Układ został wczytany. Kliknij OK lub Zastosuj, aby go użyć, albo Cofnij, "
+"aby go odrzucić."
 
 msgid "Export the settings view layout"
 msgstr "Eksportuj układ widoku ustawień"
 
 msgid "The file could not be saved."
 msgstr "Nie udało się zapisać pliku."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "Ekstruder (%1%) nie ma użytecznej dyszy. Sprawdź ją przed drukowaniem."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Ekstruder (%1%) i jego magazynek nie mają użytecznej dyszy %2% mm, której "
+"używa ten projekt. Dodaj ją przed drukowaniem."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Drukarka nie podaje rozmiaru dyszy ekstrudera (%1%). Ten projekt używa %2% "
+"mm: sprawdź dyszę przed drukowaniem."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Ekstruder (%1%) ma dyszę %2% mm, a ten projekt używa %3% mm. Wymień ją przed "
+"drukowaniem."
+
+msgid "no usable nozzle"
+msgstr "brak użytecznej dyszy"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "ma %1% mm, potrzeba %2% mm"
 
 #. hint:Precise wall
 msgid ""
@@ -62621,6 +62703,13 @@ msgstr ""
 "Czy wiesz, że przy drukowaniu materiałami podatnymi na odkształcenia, takimi "
 "jak ABS, odpowiednie zwiększenie temperatury stołu grzewczego może "
 "zmniejszyć prawdopodobieństwo odkształceń?"
+
+#~ msgid "Filament Management"
+#~ msgstr "Zarządzanie filamentami"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "Ekstruder (%s) nie ma użytecznej dyszy o średnicy z tego projektu."
 
 #~ msgid ""
 #~ "Your own choice: right-click a setting, a section title or a page to hide "

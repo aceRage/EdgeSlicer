@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 00:03-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -6201,7 +6201,9 @@ msgstr ""
 msgid ""
 "The layout file of the Custom settings view cannot be read, so no settings "
 "are hidden."
-msgstr "Soubor s rozvržením vlastního zobrazení nastavení nelze přečíst, proto nejsou skryta žádná nastavení."
+msgstr ""
+"Soubor s rozvržením vlastního zobrazení nastavení nelze přečíst, proto "
+"nejsou skryta žádná nastavení."
 
 #, c-format
 msgid ""
@@ -6647,11 +6649,14 @@ msgstr ""
 msgid ""
 "The layout file of the Custom settings view was damaged. It is kept as %s in "
 "the configuration folder, and a new one was started."
-msgstr "Soubor s rozvržením vlastního zobrazení nastavení byl poškozen. Zůstal jako %s ve složce s konfigurací a byl založen nový."
+msgstr ""
+"Soubor s rozvržením vlastního zobrazení nastavení byl poškozen. Zůstal jako "
+"%s ve složce s konfigurací a byl založen nový."
 
 #, c-format
 msgid "%s holds an earlier layout: \"Customize view\" can import it."
-msgstr "%s obsahuje starší rozvržení: „Přizpůsobit zobrazení“ ho může importovat."
+msgstr ""
+"%s obsahuje starší rozvržení: „Přizpůsobit zobrazení“ ho může importovat."
 
 msgid "Change Region"
 msgstr "Změnit region"
@@ -11822,6 +11827,12 @@ msgstr "Příprava tiskové úlohy"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Abnormální data tiskového souboru. Prosím znovu slicovat"
 
+msgid "The job is not sent to these printers:"
+msgstr "Úloha se neodešle na tyto tiskárny:"
+
+msgid "Do you want to continue?"
+msgstr "Chcete pokračovat?"
+
 msgid "There is no device available to send printing."
 msgstr "Není k dispozici žádné zařízení pro odeslání tisku."
 
@@ -15761,6 +15772,9 @@ msgstr "ZRUŠENO"
 msgid "Cancel upload"
 msgstr "Zrušit nahrávání"
 
+msgid "Extruder settings"
+msgstr "Nastavení extruderu"
+
 msgid "Jump to"
 msgstr "Přejít na"
 
@@ -16354,9 +16368,6 @@ msgstr "Stroj je připojen a právě pracuje"
 msgid "Bed type"
 msgstr "Typ podložky"
 
-msgid "Filament Management"
-msgstr "Správa filamentů"
-
 msgid "Flushing volumes"
 msgstr "Čistící objem"
 
@@ -16398,14 +16409,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Aktualizuje se seznam Filamenty a Míchání barev..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Synchronizovat seznam filamentů z AM"
+msgid "Click to edit preset"
+msgstr "Klikněte pro editaci přednastavení"
 
 msgid "Manage filament presets"
 msgstr "Spravovat předvolby filamentů"
-
-msgid "Click to edit preset"
-msgstr "Klikněte pro editaci přednastavení"
 
 msgid "Spool Manager"
 msgstr "Správce cívek"
@@ -16578,9 +16586,6 @@ msgstr "Kliknutím změníte trysku."
 
 msgid "Empty slot"
 msgstr "Prázdný slot"
-
-msgid "Extruder settings"
-msgstr "Nastavení extruderu"
 
 msgid "Sync from printer"
 msgstr "Synchronizovat z tiskárny"
@@ -16828,6 +16833,9 @@ msgid ""
 msgstr ""
 "Není připojena žádná tiskárna. Použít AMS tiskárny %s? Mohlo se od té doby "
 "změnit; kterýkoli filament v seznamu můžete poté změnit."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Synchronizovat seznam filamentů z AM"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Synchronizovat filamenty z CANVAS"
@@ -18201,9 +18209,6 @@ msgstr "Zakřivené horní vrstvy na neověřené tiskové hlavě"
 msgid "I understand the risk, continue"
 msgstr "Rozumím riziku, pokračovat"
 
-msgid "Do you want to continue?"
-msgstr "Chcete pokračovat?"
-
 msgid "Confirm slicing"
 msgstr "Potvrdit slicování"
 
@@ -18367,6 +18372,18 @@ msgstr "Obrázek nelze použít."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Vybarvení obrázkem použito; plošky: %1%, filamenty: %2%."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Velikost textu %s%% se projeví po restartu: restartovat EdgeSlicer nyní?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Pokud má projekt neuložené změny, budete nejprve vyzváni k jeho uložení."
+
+msgid "Restart now"
+msgstr "Restartovat nyní"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Přepínání jazyků vyžaduje restartování aplikace.\n"
@@ -18722,6 +18739,19 @@ msgstr ""
 "O světlém nebo tmavém vzhledu rozhoduje aktuální motiv (hlavní nabídka > "
 "Motivy...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (výchozí)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Zmenší nebo zvětší text v EdgeSliceru. Řádky a tlačítka s textem se "
+"přizpůsobí, ikony si velikost zachovají. Přičítá se k měřítku zobrazení "
+"systému a projeví se po restartu."
+
 msgid "Color set"
 msgstr "Sada barev"
 
@@ -18752,6 +18782,30 @@ msgstr "Pro barvoslepé (slabost na červenou)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Pro barvoslepé (slabost na modrou)"
+
+msgid "Settings pages"
+msgstr "Stránky nastavení"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Jak postranní panel zobrazuje stránky nastavení procesu, objektů a podložky "
+"(Kvalita, Síla, Rychlost...).\n"
+"Textové záložky: záložky s názvy nad nastavením.\n"
+"Ikony vedle postranního panelu: malé ikony, které vyčnívají z postranního "
+"panelu do 3D pohledu, takže na nastavení zbude více místa. Název ikony se "
+"zobrazí po najetí myší. Když je panel plovoucí, zobrazí se záložky s názvy."
+
+msgid "Text tabs"
+msgstr "Textové záložky"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikony vedle postranního panelu"
 
 msgid "Privacy"
 msgstr "Soukromí"
@@ -20676,32 +20730,6 @@ msgstr ""
 "V mapování AMS jsou nějaké neznámé filamenty. Zkontrolujte prosím, zda jsou "
 "to požadované filamenty. Pokud jsou v pořádku, stiskněte \"Potvrdit\" pro "
 "zahájení tisku."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Tato úloha byla slicována pro velikosti trysek, které tiskárna na daném "
-"extruderu nemá: %s. Změňte velikosti trysek v postranním panelu karty "
-"Připravit (nebo je synchronizujte z tiskárny) a slicujte znovu."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "tryska v předvolbě: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "zapamatovaná tryska: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Průměr trysky ve slicovaném souboru neodpovídá zapamatované trysce. Pokud "
-"jste trysku nedávno vyměnili, změňte nastavení v Zařízení > Části tiskárny."
 
 #, c-format
 msgid ""
@@ -43408,6 +43436,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "tryska v předvolbě: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "zapamatovaná tryska: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49252,9 +49284,6 @@ msgstr "bez AMS"
 msgid "external spool (%s)"
 msgstr "externí cívka (%s)"
 
-msgid "no usable nozzle"
-msgstr "žádná použitelná tryska"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49309,8 +49338,26 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: ve slotu %s už není nic zavedeno."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "Extruder %s nemá žádnou použitelnou trysku s průměrem tohoto projektu."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Tato úloha byla slicována pro velikosti trysek, které tiskárna na daném "
+"extruderu nemá: %s. Změňte velikosti trysek v postranním panelu karty "
+"Připravit (nebo je synchronizujte z tiskárny) a slicujte znovu."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Průměr trysky ve slicovaném souboru neodpovídá zapamatované trysce. Pokud "
+"jste trysku nedávno vyměnili, změňte nastavení v Zařízení > Části tiskárny."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "tryska v předvolbě: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -56297,13 +56344,6 @@ msgstr ""
 "Motiv \"%s\" je použit. Jeho písma se zobrazí po restartu: restartovat "
 "EdgeSlicer nyní?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Pokud má projekt neuložené změny, budete nejprve vyzváni k jeho uložení."
-
-msgid "Restart now"
-msgstr "Restartovat nyní"
-
 msgid "Choose a theme"
 msgstr "Vyberte motiv"
 
@@ -61120,7 +61160,8 @@ msgid "Filter settings"
 msgstr "Filtrovat nastavení"
 
 msgid "Load a layout from a file. It is used when you click OK or Apply."
-msgstr "Načte rozvržení ze souboru. Použije se, když kliknete na OK nebo Použít."
+msgstr ""
+"Načte rozvržení ze souboru. Použije se, když kliknete na OK nebo Použít."
 
 msgid "Save the layout shown here to a file."
 msgstr "Uloží zde zobrazené rozvržení do souboru."
@@ -61159,17 +61200,57 @@ msgstr "Soubor neobsahuje žádné rozvržení zobrazení nastavení."
 msgid ""
 "The layout comes from a newer EdgeSlicer. What this version does not know is "
 "left out."
-msgstr "Rozvržení pochází z novější verze EdgeSlicer. Co tato verze nezná, je vynecháno."
+msgstr ""
+"Rozvržení pochází z novější verze EdgeSlicer. Co tato verze nezná, je "
+"vynecháno."
 
 msgid ""
 "The layout is loaded. Click OK or Apply to use it, Undo to take it back."
-msgstr "Rozvržení je načteno. Kliknutím na OK nebo Použít ho použijete, tlačítkem Zpět ho vrátíte."
+msgstr ""
+"Rozvržení je načteno. Kliknutím na OK nebo Použít ho použijete, tlačítkem "
+"Zpět ho vrátíte."
 
 msgid "Export the settings view layout"
 msgstr "Exportovat rozvržení zobrazení nastavení"
 
 msgid "The file could not be saved."
 msgstr "Soubor se nepodařilo uložit."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Extruder (%1%) nemá žádnou použitelnou trysku. Zkontrolujte ji před tiskem."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Extruder (%1%) ani jeho zásobník nemají použitelnou trysku %2% mm, kterou "
+"tento projekt používá. Přidejte ji před tiskem."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Tiskárna nehlásí velikost trysky pro extruder (%1%). Tento projekt používá "
+"%2% mm: zkontrolujte trysku před tiskem."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Extruder (%1%) má trysku %2% mm, tento projekt používá %3% mm. Vyměňte ji "
+"před tiskem."
+
+msgid "no usable nozzle"
+msgstr "žádná použitelná tryska"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "má %1% mm, potřebuje %2% mm"
 
 #. hint:Precise wall
 msgid ""
@@ -61555,6 +61636,14 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#~ msgid "Filament Management"
+#~ msgstr "Správa filamentů"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "Extruder %s nemá žádnou použitelnou trysku s průměrem tohoto projektu."
 
 #~ msgid ""
 #~ "Your own choice: right-click a setting, a section title or a page to hide "

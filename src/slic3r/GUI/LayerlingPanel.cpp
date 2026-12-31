@@ -2331,7 +2331,7 @@ public:
         m_client->SetSelection(0);
         m_config = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(w, FromDIP(200)),
                                   wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
-        m_config->SetFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE)));
+        m_config->SetFont(Label::ScaledFont(wxFont(wxFontInfo(9).Family(wxFONTFAMILY_TELETYPE))));
         auto *copy  = new wxButton(this, wxID_ANY, _L("Copy to clipboard"));
         auto *close = new wxButton(this, wxID_CANCEL, _L("Close"));
         m_copied    = new wxStaticText(this, wxID_ANY, wxEmptyString);
