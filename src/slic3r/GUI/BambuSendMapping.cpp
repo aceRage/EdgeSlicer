@@ -116,6 +116,8 @@ void map_to_spool_holders(MachineObject* obj, const std::vector<FilamentInfo>& f
             r.tray_id = holder;
             r.ams_id  = std::to_string(holder);
             r.slot_id = "0";
+            if (!r.color.empty() && r.color.front() == '#')
+                r.color.erase(0, 1); // a spool's colour is "RRGGBBAA", a sliced filament's "#RRGGBBAA"
         }
         r.id       = f.id;
         r.distance = 0.f;
@@ -166,17 +168,15 @@ std::vector<HolderNotice> holder_notices(const std::vector<FilamentInfo>& result
         const auto held = holder_types.find(holder);
         if (held == holder_types.end() || held->second.empty())
             continue;
-        std::map<std::string, std::vector<int>> others; // sliced material -> filaments
-        for (const FilamentInfo* f : on_it)
-            if (f->type != held->second)
-                others[f->type].push_back(f->id);
-        for (const auto& [type, ids] : others) {
+        for (const FilamentInfo* f : on_it) {
+            if (f->type == held->second)
+                continue;
             HolderNotice n;
             n.kind        = HolderNotice::OtherMaterial;
             n.holder      = holder;
-            n.filaments   = ids;
+            n.filaments   = { f->id };
             n.held_type   = held->second;
-            n.sliced_type = type;
+            n.sliced_type = f->type;
             out.push_back(n);
         }
     }

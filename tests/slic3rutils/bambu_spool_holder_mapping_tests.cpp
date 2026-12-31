@@ -228,7 +228,7 @@ TEST_CASE("a spool holder the printer knows nothing about, or something else abo
         const Sent s = without_ams(p.obj, job, { 1, 2 }, 2);
         CHECK(s.complete);
         CHECK(json::parse(s.v1) == json::parse(R"([{"ams_id":254,"slot_id":0},{"ams_id":255,"slot_id":0}])"));
-        CHECK(json::parse(s.info)[1]["targetColor"] == "#000000FF");
+        CHECK(json::parse(s.info)[1]["targetColor"] == "000000FF");
         // Nothing is known to be wrong, so nothing is said.
         CHECK(BambuSendMapping::holder_notices(s.result, job, BambuSendMapping::spool_holder_types(&p.obj)).empty());
     }
@@ -261,6 +261,13 @@ TEST_CASE("two filaments on one nozzle share its spool holder, and that is said"
     CHECK(notices[0].kind == BambuSendMapping::HolderNotice::SharedHolder);
     CHECK(notices[0].holder == 254);
     CHECK(notices[0].filaments == std::vector<int>{ 0, 1 });
+
+    // With another material on that holder each filament gets a sentence of its own.
+    const auto both = BambuSendMapping::holder_notices(s.result, job, { { 254, "PETG" } });
+    REQUIRE(both.size() == 3);
+    CHECK(both[1].kind == BambuSendMapping::HolderNotice::OtherMaterial);
+    CHECK(both[1].filaments == std::vector<int>{ 0 });
+    CHECK(both[2].filaments == std::vector<int>{ 1 });
 
     // The same material and colour twice: one spool prints both, nothing is lost.
     const std::vector<FilamentInfo> twice { filament(0, "PLA", "#FFFFFFFF"), filament(1, "PLA", "#FFFFFFFF") };

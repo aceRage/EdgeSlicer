@@ -504,9 +504,12 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
     m_sizer_options->Add(select_bed, 0, wxLEFT | wxRIGHT, WRAP_GAP);
     m_sizer_options->Add(select_flow, 0, wxLEFT | wxRIGHT, WRAP_GAP);
-    m_sizer_options->Add(select_nozzle_offset_cali, 0, wxLEFT | wxRIGHT, WRAP_GAP);
     m_sizer_options->Add(select_timelapse, 0, wxLEFT | wxRIGHT, WRAP_GAP);
     m_sizer_options->Add(select_use_ams, 0, wxLEFT | wxRIGHT, WRAP_GAP);
+    // Shown for two-nozzle printers only, and in a row of its own: a fifth option in the first row
+    // pushed "Enable AMS" past the edge of the window.
+    m_sizer_options_nozzles = new wxBoxSizer(wxHORIZONTAL);
+    m_sizer_options_nozzles->Add(select_nozzle_offset_cali, 0, wxLEFT | wxRIGHT, WRAP_GAP);
 
     select_bed->Show(false);
     select_flow->Show(false);
@@ -688,6 +691,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(16));
     m_sizer_main->Add(sizer_split_options, 1, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
     m_sizer_main->Add(m_sizer_options, 0, wxLEFT|wxRIGHT, FromDIP(15));
+    m_sizer_main->Add(m_sizer_options_nozzles, 0, wxLEFT|wxRIGHT, FromDIP(15));
     m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(10));
     m_sizer_main->Add(m_simplebook, 0, wxALIGN_CENTER_HORIZONTAL, 0);
     m_sizer_main->Add(m_sw_print_failed_info, 0, wxALIGN_CENTER, 0);

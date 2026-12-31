@@ -259,6 +259,7 @@ protected:
     MaterialHash                        m_materialList;
     Plater *                            m_plater{nullptr};
     wxBoxSizer*                         m_sizer_options{ nullptr };
+    wxBoxSizer*                         m_sizer_options_nozzles{ nullptr }; // the option of two-nozzle printers
     wxBoxSizer*                         m_sizer_thumbnail{ nullptr };
     
     wxBoxSizer*                         m_sizer_main{ nullptr };
