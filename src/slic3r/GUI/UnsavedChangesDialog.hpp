@@ -356,17 +356,22 @@ private:
     bool                     m_sync_mode { false };
     SyncExtruderParams       m_sync_params;
     wxCheckBox *             m_sync_modified_only { nullptr };
+    ::CheckBox *             m_sync_all { nullptr };
+    wxStaticText *           m_sync_all_label { nullptr };
+    std::vector<::CheckBox *> m_sync_column_all;
     wxScrolledWindow *       m_sync_list { nullptr };
     struct SyncCheck {
         ::CheckBox * check { nullptr };
         std::string  key;
         int          index { -1 };
+        int          column { -1 };
         wxWindow *   row { nullptr };
         bool         modified { false };
     };
     std::vector<SyncCheck>   m_sync_checks;
     void build_sync(const wxString &header);
     void refresh_sync_rows();
+    void update_sync_all_check();
 
 public:
     // show unsaved changes when preset is switching

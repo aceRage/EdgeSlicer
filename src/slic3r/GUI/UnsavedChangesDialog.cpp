@@ -2552,16 +2552,46 @@ void UnsavedChangesDialog::build_sync(const wxString &header)
     m_sync_modified_only->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { refresh_sync_rows(); });
     main->Add(m_sync_modified_only, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
 
+    auto *all_row = new wxBoxSizer(wxHORIZONTAL);
+    m_sync_all = new ::CheckBox(this);
+    m_sync_all->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &e) {
+        const bool tick = m_sync_all->GetValue();
+        for (SyncCheck &item : m_sync_checks)
+            if (item.check != nullptr && item.row != nullptr && item.row->IsShown())
+                item.check->SetValue(tick);
+        update_sync_all_check();
+        e.Skip();
+    });
+    all_row->Add(m_sync_all, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(16));
+    m_sync_all_label = new wxStaticText(this, wxID_ANY, _L("Select all"));
+    m_sync_all_label->SetFont(::Label::Body_13);
+    all_row->Add(m_sync_all_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+    main->Add(all_row, 0, wxBOTTOM, FromDIP(8));
+
     m_sync_list = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(560), FromDIP(320)), wxVSCROLL);
     m_sync_list->SetScrollRate(0, FromDIP(8));
     auto *list = new wxBoxSizer(wxVERTICAL);
 
     auto *header_row = new wxBoxSizer(wxHORIZONTAL);
     header_row->Add(new wxStaticText(m_sync_list, wxID_ANY, _L("Setting")), 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(28));
+    m_sync_column_all.assign(m_sync_params.titles.size(), nullptr);
     for (size_t c = 0; c < m_sync_params.titles.size(); ++c) {
+        if (int(c) != m_sync_params.source) {
+            auto *column_all = new ::CheckBox(m_sync_list);
+            column_all->Bind(wxEVT_TOGGLEBUTTON, [this, c](wxCommandEvent &e) {
+                const bool tick = m_sync_column_all[c] != nullptr && m_sync_column_all[c]->GetValue();
+                for (SyncCheck &item : m_sync_checks)
+                    if (item.column == int(c) && item.check != nullptr && item.row != nullptr && item.row->IsShown())
+                        item.check->SetValue(tick);
+                update_sync_all_check();
+                e.Skip();
+            });
+            m_sync_column_all[c] = column_all;
+            header_row->Add(column_all, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        }
         auto *title = new wxStaticText(m_sync_list, wxID_ANY, m_sync_params.titles[c]);
         title->SetFont(::Label::Body_12);
-        header_row->Add(title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        header_row->Add(title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
         title->SetMinSize(wxSize(FromDIP(72), -1));
     }
     list->Add(header_row, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
@@ -2586,6 +2616,10 @@ void UnsavedChangesDialog::build_sync(const wxString &header)
             auto *row_sizer = new wxBoxSizer(wxHORIZONTAL);
             auto *check = new ::CheckBox(row);
             check->SetValue(m_sync_params.ticked.count(key) > 0);
+            check->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &e) {
+                update_sync_all_check();
+                e.Skip();
+            });
             row_sizer->Add(check, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
             auto *name = new wxStaticText(row, wxID_ANY, label + "  " + m_sync_params.titles[c]);
             name->SetFont(::Label::Body_13);
@@ -2598,7 +2632,7 @@ void UnsavedChangesDialog::build_sync(const wxString &header)
             row_sizer->Add(value, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
             row->SetSizer(row_sizer);
             list->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(2));
-            m_sync_checks.push_back({ check, key, positions.index[c], row, modified });
+            m_sync_checks.push_back({ check, key, positions.index[c], int(c), row, modified });
         }
     }
 
@@ -2625,6 +2659,7 @@ void UnsavedChangesDialog::build_sync(const wxString &header)
     SetSizer(main);
     Fit();
     SetMinSize(wxSize(FromDIP(580), FromDIP(420)));
+    update_sync_all_check();
 }
 
 void UnsavedChangesDialog::refresh_sync_rows()
@@ -2641,6 +2676,46 @@ void UnsavedChangesDialog::refresh_sync_rows()
     if (m_sync_list != nullptr) {
         m_sync_list->FitInside();
         m_sync_list->Layout();
+    }
+    update_sync_all_check();
+}
+
+void UnsavedChangesDialog::update_sync_all_check()
+{
+    if (m_sync_all == nullptr)
+        return;
+    size_t offered = 0;
+    size_t checked = 0;
+    for (const SyncCheck &item : m_sync_checks) {
+        if (item.check == nullptr || item.row == nullptr || !item.row->IsShown())
+            continue;
+        ++offered;
+        if (item.check->GetValue())
+            ++checked;
+    }
+    const bool show_all = offered > 1;
+    m_sync_all->Show(show_all);
+    if (m_sync_all_label != nullptr)
+        m_sync_all_label->Show(show_all);
+    m_sync_all->SetValue(offered > 0 && checked == offered);
+    m_sync_all->SetHalfChecked(checked > 0 && checked < offered);
+
+    for (size_t c = 0; c < m_sync_column_all.size(); ++c) {
+        ::CheckBox *column_all = m_sync_column_all[c];
+        if (column_all == nullptr)
+            continue;
+        size_t column_offered = 0;
+        size_t column_checked = 0;
+        for (const SyncCheck &item : m_sync_checks) {
+            if (item.column != int(c) || item.check == nullptr || item.row == nullptr || !item.row->IsShown())
+                continue;
+            ++column_offered;
+            if (item.check->GetValue())
+                ++column_checked;
+        }
+        column_all->Show(column_offered > 1);
+        column_all->SetValue(column_offered > 0 && column_checked == column_offered);
+        column_all->SetHalfChecked(column_checked > 0 && column_checked < column_offered);
     }
 }
 
