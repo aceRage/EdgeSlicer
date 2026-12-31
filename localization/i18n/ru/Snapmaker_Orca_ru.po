@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 14:10-0600\n"
+"POT-Creation-Date: 2026-12-30 18:12-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -25724,17 +25724,6 @@ msgstr ""
 "свою высоту. Напечатайте низ модели соплом одного размера или измените "
 "высоту слоя либо первого слоя."
 
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Печать по очереди с более толстой первой пластиной для большего сопла: кайма "
-"модели, касающейся стола только этим соплом, печатается им на высоте первого "
-"слоя стола, слишком тонкой, чтобы хорошо держаться. Печатайте по слоям или "
-"отключите кайму для этой модели."
-
 #, boost-format
 msgid ""
 "While the object %1% itself fits the build volume, it exceeds the maximum "
@@ -41099,6 +41088,18 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Модель %1%: стенки прутка %2% печатаются слоями высотой %3% мм, слишком "
+"тонкими для его сопла %4% мм. Пруток %5% печатает другие линии той же детали "
+"соплом %6% мм, которое не может укладывать более толстые слои. Напечатайте "
+"эту деталь соплами одного размера или увеличьте высоту слоя."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -43141,6 +43142,10 @@ msgstr ""
 "файл всё равно можно отправить."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43291,6 +43296,68 @@ msgstr ""
 "Только отправьте файл, повторите чтение принтера или всё равно печатайте с "
 "текущим назначением слотов принтера."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Назад"
+
 msgid "Checking printer..."
 msgstr "Проверка принтера..."
 
@@ -43328,6 +43395,9 @@ msgstr ""
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr "Пруток %1% нарезан для сопла %2% мм, а у %3% сопло %4% мм."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Использовать QIDI Box"
@@ -54556,9 +54626,6 @@ msgstr "Распределить цвета равномерно"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Назад к недавним, библиотеке и другим разделам «Home»"
 
-msgid "Go back"
-msgstr "Назад"
-
 msgid "Forward"
 msgstr "Вперёд"
 
@@ -60462,6 +60529,17 @@ msgstr "Подключение к CrealityPrint успешно установл�
 msgid "Could not connect to CrealityPrint"
 msgstr "Не удалось подключиться к CrealityPrint"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "Подключение к ESP3D успешно установлено."
 
@@ -61972,6 +62050,11 @@ msgstr ""
 "CFS не сообщает о загруженных слотах, поэтому сопоставлять нечего. Стол "
 "отправляется в точности так, как нарезан."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "у этого устройства нет адреса"
 
@@ -62509,6 +62592,17 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Печать по очереди с более толстой первой пластиной для большего сопла: "
+#~ "кайма модели, касающейся стола только этим соплом, печатается им на "
+#~ "высоте первого слоя стола, слишком тонкой, чтобы хорошо держаться. "
+#~ "Печатайте по слоям или отключите кайму для этой модели."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

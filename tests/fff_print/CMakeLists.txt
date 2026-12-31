@@ -74,6 +74,7 @@ add_executable(${_TEST_NAME}_tests
 	test_wipe_tower_data.cpp
 	test_object_prime_towers.cpp
 	test_u1_multiace.cpp
+	test_creality_k3_slice.cpp
 	test_u1_tower_precool.cpp
 	test_nozzle_process_gcode.cpp
 	test_tool_slots_gcode.cpp
@@ -211,6 +212,8 @@ add_executable(${_TEST_NAME}_tests
 	test_consistent_layer_time_wait_only.cpp
 	test_convex_hull_cache.cpp
 	test_consistent_layer_time_dip.cpp
+	test_mix_pattern_any_support.cpp
+	test_pattern_fallback.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.
 # They are not propagated to this test target; find them under the deps prefix or the

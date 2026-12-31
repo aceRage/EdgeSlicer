@@ -2369,19 +2369,17 @@ TEST_CASE("By object: the all-slab object prints its slab and its brim", "[Adapt
             brim_08_tool   = mv.tool;
             brim_08_height = mv.height;
         }
-        // The brim is printed on the plate's first layer by the first filament on the bed (D2), here the 0.8.
         if (mv.tool == 0 && ! mv.feature.empty() && mv.feature != "Brim" && ! mv.tower) {
             thinnest  = std::min(thinnest, mv.height);
             slab_seen = slab_seen || std::abs(mv.height - 0.4) < 1e-6;
         }
     }
     CHECK(brim_08);
-    // Re-review R4: the plate check says so.
-    CHECK(any_has(slice.warnings, "Printing by object with a thicker first slab"));
-    // Known limit (D2): by object, the 0.8 object's first filament on the bed is the 0.8, so the 0.8 prints that object's
-    // brim at the plate's 0.1 mm first layer.
+    // By object no other filament is on the bed for the 0.8's object, so its brim goes down with its slab (it printed the
+    // brim 0.25 mm wide on the plate's 0.1 mm first layer).
+    CHECK_FALSE(any_has(slice.warnings, "Printing by object with a thicker first slab"));
     CHECK(brim_08_tool == 0);
-    CHECK_THAT(brim_08_height, Catch::Matchers::WithinAbs(0.1, 1e-6));
+    CHECK_THAT(brim_08_height, Catch::Matchers::WithinAbs(0.4, 1e-6));
     CHECK(slab_seen);
     CHECK(thinnest >= 0.16 - EPSILON);
 }

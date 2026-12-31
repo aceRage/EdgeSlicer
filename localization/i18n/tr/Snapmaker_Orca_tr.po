@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 14:10-0600\n"
+"POT-Creation-Date: 2026-12-30 18:12-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -25402,17 +25402,6 @@ msgstr ""
 "altını tek nozul boyutuyla basın veya katman ya da ilk katman yüksekliğini "
 "değiştirin."
 
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Daha büyük bir nozul için daha kalın bir ilk dilimle nesne sırasıyla "
-"yazdırma: yatağa yalnızca o nozulla değen bir nesnenin kenarı, o nozul "
-"tarafından plakanın ilk katman yüksekliğinde basılır; iyi tutunamayacak "
-"kadar incedir. Katman sırasıyla yazdırın veya o nesnenin kenarını kapatın."
-
 #, boost-format
 msgid ""
 "While the object %1% itself fits the build volume, it exceeds the maximum "
@@ -40438,6 +40427,19 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"%1% nesnesi: %2% numaralı filamentin duvarları %3% mm'lik katmanlarla "
+"basılıyor; bu, %4% mm nozulu için fazla ince. %5% numaralı filament aynı "
+"parçanın diğer çizgilerini %6% mm nozulla basıyor ve bu nozul daha kalın "
+"katman basamaz. Bu parçayı tek bir nozul boyutuyla basın veya katman "
+"yüksekliğini artırın."
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -42468,6 +42470,10 @@ msgstr ""
 "başlatılmadı; dosya yine de yüklenebilir."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42616,6 +42622,68 @@ msgstr ""
 "Yalnızca dosyayı yükleyin, yazıcıyı okumayı yeniden deneyin veya yazıcının "
 "geçerli yuva atamasıyla yine de yazdırın."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Geri git"
+
 msgid "Checking printer..."
 msgstr "Yazıcı kontrol ediliyor..."
 
@@ -42657,6 +42725,9 @@ msgid ""
 msgstr ""
 "Filament %1% %2% mm nozul için dilimlendi, ancak %3% takımında %4% mm nozul "
 "var."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box kullan"
@@ -53760,9 +53831,6 @@ msgstr "Renkleri eşit dağıt"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Son kullanılanlar, Kitaplık ve diğer Ana Sayfa bölümlerine dön"
 
-msgid "Go back"
-msgstr "Geri git"
-
 msgid "Forward"
 msgstr "İleri"
 
@@ -59648,6 +59716,17 @@ msgstr "CrealityPrint'e başarıyla bağlanıldı!"
 msgid "Could not connect to CrealityPrint"
 msgstr "CrealityPrint'e bağlanılamadı"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "ESP3D'ye bağlantı düzgün çalışıyor."
 
@@ -61147,6 +61226,11 @@ msgstr ""
 "CFS yüklü yuva bildirmiyor, bu yüzden eşlenecek bir şey yok. Plaka tam "
 "olarak dilimlendiği gibi gönderilir."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "bu cihazın adresi yok"
 
@@ -61684,6 +61768,17 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Daha büyük bir nozul için daha kalın bir ilk dilimle nesne sırasıyla "
+#~ "yazdırma: yatağa yalnızca o nozulla değen bir nesnenin kenarı, o nozul "
+#~ "tarafından plakanın ilk katman yüksekliğinde basılır; iyi tutunamayacak "
+#~ "kadar incedir. Katman sırasıyla yazdırın veya o nesnenin kenarını kapatın."
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "

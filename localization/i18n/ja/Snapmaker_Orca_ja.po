@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 14:10-0600\n"
+"POT-Creation-Date: 2026-12-30 18:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -24949,17 +24949,6 @@ msgstr ""
 "す。モデルの底部を1つのノズルサイズで造形するか、積層ピッチまたは1層目の積層"
 "ピッチを変更してください。"
 
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"太いノズル用の厚い最初の層を使うオブジェクトごとの造形: そのノズルだけがベッ"
-"ドに接するオブジェクトのブリムは、そのノズルがプレートの1層目の積層ピッチで造"
-"形するため、薄すぎて十分に固定できません。層ごとに造形するか、そのオブジェク"
-"トのブリムをオフにしてください。"
-
 #, boost-format
 msgid ""
 "While the object %1% itself fits the build volume, it exceeds the maximum "
@@ -39391,6 +39380,18 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"オブジェクト%1%: フィラメント%2%の壁は%3% mmの層で造形され、%4% mmノズルには"
+"薄すぎます。フィラメント%5%が同じパーツの他のラインを%6% mmノズルで造形してお"
+"り、このノズルはこれより厚い層を造形できません。このパーツを1種類のノズルサイ"
+"ズで造形するか、積層ピッチを上げてください。"
+
+#, boost-format
+msgid ""
 "Object %1%: %2% merged layer bands of a mixed color sublayer print in one "
 "colour each: no sub-layer of the mix is tall enough to start above the "
 "layers the band merges."
@@ -41374,6 +41375,10 @@ msgstr ""
 "ん。ファイルのアップロードは可能です。"
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -41526,6 +41531,68 @@ msgstr ""
 "ファイルのアップロードのみを行うか、プリンターの読み取りを再試行するか、プリ"
 "ンターの現在のスロット割り当てのまま造形してください。"
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "戻る"
+
 msgid "Checking printer..."
 msgstr "プリンターを確認中..."
 
@@ -41567,6 +41634,9 @@ msgid ""
 msgstr ""
 "フィラメント%1%は%2% mmノズル用にスライスされましたが、%3%のノズルは%4% mmで"
 "す。"
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Boxを使う"
@@ -52538,9 +52608,6 @@ msgstr "色を均等に配置"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "最近使った項目、ライブラリ、その他のホームの項目に戻ります"
 
-msgid "Go back"
-msgstr "戻る"
-
 msgid "Forward"
 msgstr "進む"
 
@@ -58374,6 +58441,17 @@ msgstr "CrealityPrintに正常に接続しました！"
 msgid "Could not connect to CrealityPrint"
 msgstr "CrealityPrintに接続できませんでした"
 
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
+
 msgid "Connection to ESP3D is working correctly."
 msgstr "ESP3Dへの接続は正常に動作しています。"
 
@@ -59885,6 +59963,11 @@ msgstr ""
 "CFSは装填中のスロットを報告していないため、割り当てるものがありません。プレー"
 "トはスライスしたとおりに送信されます。"
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "このデバイスにはアドレスがありません"
 
@@ -60402,6 +60485,17 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "太いノズル用の厚い最初の層を使うオブジェクトごとの造形: そのノズルだけが"
+#~ "ベッドに接するオブジェクトのブリムは、そのノズルがプレートの1層目の積層"
+#~ "ピッチで造形するため、薄すぎて十分に固定できません。層ごとに造形するか、そ"
+#~ "のオブジェクトのブリムをオフにしてください。"
 
 #~ msgid ""
 #~ "If enabled, the wipe tower will not be printed on layers with no tool "
