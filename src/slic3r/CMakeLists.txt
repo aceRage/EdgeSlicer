@@ -1032,6 +1032,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ScrolledWindow.hpp
     GUI/Widgets/SegmentedToggle.cpp
     GUI/Widgets/SegmentedToggle.hpp
+    GUI/Widgets/FilamentSwatches.cpp
+    GUI/Widgets/FilamentSwatches.hpp
     GUI/Widgets/NozzleStrip.cpp
     GUI/Widgets/NozzleStrip.hpp
     GUI/Widgets/SideButton.cpp

@@ -176,6 +176,16 @@ void SettingsViewSelector::sys_color_changed()
     m_toggle->SetBackgroundColour(GetParent()->GetBackgroundColour());
     m_combo->Rescale();
     Refresh();
+    if (m_height > 0)
+        set_height(m_height); // Rescale() measured the box again
+}
+
+void SettingsViewSelector::set_height(int height)
+{
+    m_height = height;
+    m_toggle->setHeight(height);
+    m_combo->SetMinSize(wxSize(m_combo->GetMinSize().x, height));
+    apply_visibility();
 }
 
 } // namespace GUI

@@ -199,6 +199,27 @@ void SegmentedToggle::setButtonMinWidth(int width_dip)
     Fit();
 }
 
+void SegmentedToggle::setHeight(int height)
+{
+    if (m_pContainer == nullptr)
+        return;
+    const bool pill     = m_style == Style::Pill;
+    const int  button_h = height - 2 * FromDIP(pill ? g_pillButtonMarginV : g_buttonMarginV);
+    m_pContainer->SetMinSize(wxSize(-1, height));
+    if (pill)
+        m_pContainer->SetCornerRadius(height / 2.);
+    for (Button* btn : m_buttons) {
+        btn->SetPaddingSize(wxSize(FromDIP(g_buttonPaddingW), 0));
+        btn->SetMinSize(wxSize(btn->GetMinSize().x, button_h));
+        if (pill)
+            btn->SetCornerRadius(button_h / 2.);
+    }
+    m_pContainer->InvalidateBestSize();
+    InvalidateBestSize();
+    Layout();
+    Fit();
+}
+
 void SegmentedToggle::bindSelectionCallback(SelectionCallback cb)
 {
     m_selectionCallback = std::move(cb);
