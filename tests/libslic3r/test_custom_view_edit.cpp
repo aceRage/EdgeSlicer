@@ -194,24 +194,24 @@ TEST_CASE("Customize view: undo, redo and reset", "[CustomView]")
 TEST_CASE("Customize view: shown and hidden by name keep what is inside", "[CustomView]")
 {
     CustomViewEditor e = editor();
-    REQUIRE(e.set_shown(P, Quality, 1, 1, false));
-    REQUIRE(e.set_shown(P, Quality, 1, -1, false));
-    REQUIRE(e.set_shown(P, Quality, -1, -1, false));
-    CHECK(e.page_tick(P, Quality) == Tick::Off);
+    REQUIRE(e.set_shown(Proc, Quality, 1, 1, false));
+    REQUIRE(e.set_shown(Proc, Quality, 1, -1, false));
+    REQUIRE(e.set_shown(Proc, Quality, -1, -1, false));
+    CHECK(e.page_tick(Proc, Quality) == Tick::Off);
     CHECK(e.layout().process.hidden_keys == std::set<std::string>{"seam_gap"});
     // Twice is once.
     const CustomViewLayout before = e.layout();
-    REQUIRE(e.set_shown(P, Quality, -1, -1, false));
+    REQUIRE(e.set_shown(Proc, Quality, -1, -1, false));
     CHECK(e.layout() == before);
 
-    REQUIRE(e.set_shown(P, Quality, -1, -1, true));
-    CHECK(e.section_tick(P, Quality, 1) == Tick::Off);
-    REQUIRE(e.set_shown(P, Quality, 1, -1, true));
-    CHECK(e.section_tick(P, Quality, 1) == Tick::Part);
-    REQUIRE(e.set_shown(P, Quality, 1, 1, true));
+    REQUIRE(e.set_shown(Proc, Quality, -1, -1, true));
+    CHECK(e.section_tick(Proc, Quality, 1) == Tick::Off);
+    REQUIRE(e.set_shown(Proc, Quality, 1, -1, true));
+    CHECK(e.section_tick(Proc, Quality, 1) == Tick::Part);
+    REQUIRE(e.set_shown(Proc, Quality, 1, 1, true));
     CHECK(e.layout().process.empty());
 
-    REQUIRE(e.set_shown(P, Strength, -1, -1, false));
-    REQUIRE(e.set_shown(P, Others, -1, -1, false));
-    CHECK_FALSE(e.set_shown(P, Quality, -1, -1, false));
+    REQUIRE(e.set_shown(Proc, Strength, -1, -1, false));
+    REQUIRE(e.set_shown(Proc, Others, -1, -1, false));
+    CHECK_FALSE(e.set_shown(Proc, Quality, -1, -1, false));
 }
