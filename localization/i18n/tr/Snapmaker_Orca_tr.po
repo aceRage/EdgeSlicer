@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:06-0600\n"
+"POT-Creation-Date: 2026-12-31 09:39-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -13908,6 +13908,9 @@ msgstr "Kalibre ediliyor"
 msgid "No step selected"
 msgstr "Adım seçilmedi"
 
+msgid "The printer is printing."
+msgstr "Yazıcı baskı yapıyor."
+
 msgid "Auto-record Monitoring"
 msgstr "Otomatik Kayıt İzleme"
 
@@ -16574,12 +16577,15 @@ msgstr "%d numaralı ekstruderin rafı: %s mm (yuvalar raf sırasıyla)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Bu projedeki nozul boyutları: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Bu nozul boyutuna uyan işlem yok"
+
+msgid "Nozzles"
+msgstr "Nozullar"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Bu plakada burada basılan filamentler: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Bu nozul boyutuna uyan işlem yok"
 
 msgid "Click to change the nozzle."
 msgstr "Nozulu değiştirmek için tıklayın."
@@ -16808,6 +16814,13 @@ msgstr ""
 "Genel ön ayara eşlenen bazı bilinmeyen filamentler var. Sistem ön "
 "ayarlarında bir güncelleme olup olmadığını kontrol etmek için lütfen "
 "EdgeSlicer'ı güncelleyin veya EdgeSlicer'ı yeniden başlatın."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Bu yuvalar için malzemelerine uygun bir ön ayar bulunamadı. Dilimlemeden "
+"önce onlar için doğru filamenti seçin:"
 
 #, c-format
 msgid ""
@@ -18737,6 +18750,30 @@ msgstr "Renk körü dostu (Kırmızı zayıflığı)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Renk körü dostu (Mavi zayıflığı)"
+
+msgid "Settings pages"
+msgstr "Ayar sayfaları"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Kenar çubuğunun işlem, nesne ve plaka ayarlarının sayfalarını nasıl "
+"gösterdiği (Kalite, Güç, Hız...).\n"
+"Metin sekmeleri: ayarların üstünde adları olan sekmeler.\n"
+"Kenar çubuğunun yanında simgeler: kenar çubuğundan 3B görünüme çıkan küçük "
+"simgeler; ayarlara daha fazla yer kalır. Adını görmek için bir simgenin "
+"üzerine gelin. Kenar çubuğu yüzerken adları olan sekmeler gösterilir."
+
+msgid "Text tabs"
+msgstr "Metin sekmeleri"
+
+msgid "Icons beside the sidebar"
+msgstr "Kenar çubuğunun yanında simgeler"
 
 msgid "Privacy"
 msgstr "Gizlilik"
@@ -24485,6 +24522,10 @@ msgid " and %1% more"
 msgstr " ve %1% tane daha"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% kenarı (brim), takımının erişim sınırında kısaltıldı."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% kenarı (brim), her nozulun erişim sınırında kısaltıldı."
 
@@ -24495,6 +24536,14 @@ msgstr "%1% kenarı (brim), sol nozulun erişim sınırında kısaltıldı."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% kenarı (brim), sağ nozulun erişim sınırında kısaltıldı."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Etek, Kopyala ve Ayna modlarının boş bıraktığı alanın sınırında kısaltıldı."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Etek, takımının erişim sınırında kısaltıldı."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Etek, her nozulun erişim sınırında kısaltıldı."
@@ -24605,13 +24654,12 @@ msgstr "nozul %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"%1% numaralı filament %2% nozula atanmış, ancak %3% öğesinin bir kısmı bu "
-"nozulun erişebileceği alanın dışında (%4%): en fazla %5$.1f mm, X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f konumunda."
+"%1% numaralı filamentin takımı yalnızca %2% alanına erişebilir, ancak "
+"baskının bir bölümü (%3%) bunun dışında: en çok %4$.1f mm, X:%5$.1f, Y:"
+"%6$.1f, Z:%7$.1f konumunda."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24619,6 +24667,25 @@ msgid ""
 msgstr ""
 "Nesneleri plakanın ortasına doğru taşıyın, etek tipini Nesneye göre olarak "
 "ayarlayın veya eteği kapatın."
+
+msgid "Move the object into that area."
+msgstr "Nesneyi o alana taşıyın."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Nesneyi o alana taşıyın veya takımı oraya erişen bir filamentle yazdırın."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"%1% numaralı filament %2% nozula atanmış, ancak %3% öğesinin bir kısmı bu "
+"nozulun erişebileceği alanın dışında (%4%): en fazla %5$.1f mm, X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f konumunda."
 
 #, boost-format
 msgid ""
@@ -24837,6 +24904,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Prime kulesi, %1% numaralı filamentin takımının erişebileceği alanın dışında "
+"(X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Prime kulesini plakanın ortasına doğru "
+"taşıyın."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24914,6 +24991,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "bu filamentle yazdırılan her şey veya prime kulesi"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"%1%, %2% numaralı filamentin takımının erişebileceği alanın dışında (%3%)."
 
 #, boost-format
 msgid ""
@@ -48326,6 +48408,24 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Sıcaklık, filamentin ısıl deformasyon sıcaklığını aşmamalıdır"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"%1% yuvasında en fazla %3% sıcaklığa ısıtılabilen %2% var. Sıcaklığı düşürün "
+"veya önce onu AMS'den çıkarın."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"%1% yuvasındaki filament (%2%) için bilinen bir kurutma sıcaklığı yok, bu "
+"yüzden PLA sınırı geçerli: %3%. Yuvanın filamentini ayarlayın veya önce onu "
+"AMS'den çıkarın."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minimum süre değeri 1'den küçük olamaz."
 
@@ -54724,9 +54824,6 @@ msgstr "Bu dosya şu anda buradan başlatılamaz."
 msgid "The printer has a paused print."
 msgstr "Yazıcıda duraklatılmış bir baskı var."
 
-msgid "The printer is printing."
-msgstr "Yazıcı baskı yapıyor."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Başka bir iş başlatmadan önce o işi bitirin veya iptal edin."
 
@@ -59615,9 +59712,6 @@ msgstr "Özel Malzeme İstatistikleri"
 
 msgid "IP-Address"
 msgstr "IP Adresi"
-
-msgid "Nozzles"
-msgstr "Nozullar"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

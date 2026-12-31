@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:06-0600\n"
+"POT-Creation-Date: 2026-12-31 09:39-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -14140,6 +14140,9 @@ msgstr "Calibrant"
 msgid "No step selected"
 msgstr "No hi ha pas seleccionat"
 
+msgid "The printer is printing."
+msgstr "La impressora està imprimint."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitorització de gravació automàtica"
 
@@ -16844,12 +16847,15 @@ msgstr "Rack de l'extrusor %d: %s mm (ranures en l'ordre del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Mides de broquet en aquest projecte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Cap procés no encaixa amb aquesta mida de broquet"
+
+msgid "Nozzles"
+msgstr "Broquets"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filaments d'aquesta placa que s'imprimeixen aquí: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Cap procés no encaixa amb aquesta mida de broquet"
 
 msgid "Click to change the nozzle."
 msgstr "Feu clic per canviar el broquet."
@@ -17078,6 +17084,13 @@ msgstr ""
 "Hi ha alguns filaments desconeguts assignats al perfil genèric. Actualitzeu "
 "EdgeSlicer o reinicieu EdgeSlicer per comprovar si hi ha una actualització "
 "dels perfils del sistema."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"No s'ha trobat cap perfil del seu material per a aquestes ranures. Trieu-ne "
+"el filament correcte abans de laminar:"
 
 #, c-format
 msgid ""
@@ -19049,6 +19062,31 @@ msgstr "Apte per a daltònics (dèbil al vermell)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Apte per a daltònics (dèbil al blau)"
+
+msgid "Settings pages"
+msgstr "Pàgines de la configuració"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Com mostra la barra lateral les pàgines de la configuració del procés, dels "
+"objectes i de la placa (Qualitat, Força, Velocitat...).\n"
+"Pestanyes de text: pestanyes amb noms a sobre de la configuració.\n"
+"Icones al costat de la barra lateral: icones petites que surten de la barra "
+"lateral cap a la vista 3D, cosa que deixa més espai per a la configuració. "
+"Assenyaleu una icona per veure'n el nom. Mentre la barra lateral flota, es "
+"mostren les pestanyes amb noms."
+
+msgid "Text tabs"
+msgstr "Pestanyes de text"
+
+msgid "Icons beside the sidebar"
+msgstr "Icones al costat de la barra lateral"
 
 msgid "Privacy"
 msgstr "Privadesa"
@@ -24929,6 +24967,12 @@ msgid " and %1% more"
 msgstr " i %1% més"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr ""
+"La vora d'adherència de %1% s'ha escurçat al límit de l'abast de la seva "
+"eina."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr ""
 "La vora d'adherència de %1% s'ha escurçat al límit de l'abast de cada "
@@ -24945,6 +24989,15 @@ msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr ""
 "La vora d'adherència de %1% s'ha escurçat al límit de l'abast del broquet "
 "dret."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"La faldilla s'ha escurçat al límit de l'àrea que els modes Copiar i Mirall "
+"deixen lliure."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "La faldilla s'ha escurçat al límit de l'abast de la seva eina."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "La faldilla s'ha escurçat al límit de l'abast de cada broquet."
@@ -25059,13 +25112,11 @@ msgstr "broquet %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"El filament %1% està assignat al broquet %2%, però una part de %3% és fora "
-"del que aquest broquet pot abastar (%4%): fins a %5$.1f mm, a X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f."
+"L'eina del filament %1% només pot abastar %2%, però una part de %3% en queda "
+"fora: fins a %4$.1f mm, a X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25073,6 +25124,26 @@ msgid ""
 msgstr ""
 "Moveu els objectes cap al centre de la placa, definiu el tipus de faldilla a "
 "Per objecte, o desactiveu la faldilla."
+
+msgid "Move the object into that area."
+msgstr "Moveu l'objecte dins d'aquesta àrea."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Moveu l'objecte dins d'aquesta àrea o imprimiu-lo amb un filament l'eina del "
+"qual hi arribi."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"El filament %1% està assignat al broquet %2%, però una part de %3% és fora "
+"del que aquest broquet pot abastar (%4%): fins a %5$.1f mm, a X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25297,6 +25368,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"La torre de purga és fora del que pot abastar l'eina del filament %1% (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Moveu la torre de purga cap al centre de la "
+"placa."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25376,6 +25457,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "tot el que imprimeix, o la torre de purga"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% és fora del que pot abastar l'eina del filament %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -49419,6 +49504,24 @@ msgstr ""
 "La temperatura no ha de superar la temperatura de distorsió tèrmica del "
 "filament"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"La ranura %1% conté %2%, que es pot escalfar a %3% com a màxim. Abaixeu la "
+"temperatura o traieu-lo primer de l'AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"No es coneix cap temperatura d'assecatge per al filament de la ranura %1% "
+"(%2%), de manera que el límit és el del PLA: %3%. Definiu el filament de la "
+"ranura o traieu-lo primer de l'AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "El valor de temps mínim no pot ser inferior a 1."
 
@@ -55952,9 +56055,6 @@ msgstr "Ara aquest fitxer no es pot iniciar des d'aquí."
 msgid "The printer has a paused print."
 msgstr "La impressora té una impressió en pausa."
 
-msgid "The printer is printing."
-msgstr "La impressora està imprimint."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Acabeu o cancel·leu aquest treball abans d'iniciar-ne un altre."
 
@@ -60928,9 +61028,6 @@ msgstr "Estadístiques de material privat"
 
 msgid "IP-Address"
 msgstr "Adreça IP"
-
-msgid "Nozzles"
-msgstr "Broquets"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

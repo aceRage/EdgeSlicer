@@ -127,6 +127,19 @@ public:
         int rows   = 0;
     };
     ScrollPlace GetScrollPlace() const;
+    // The rows the list has now (all items, or the filter matches) from the top, in the popup's client coordinates.
+    // For the MCP tools.
+    struct ListedRow
+    {
+        int    item = -1;       // the item's index
+        wxRect rect;            // may lie outside what is scrolled into view
+        wxRect action;          // where a click works the item's action icon; empty for an item without one
+        bool   in_view = false; // a click on the middle of the row reaches it
+    };
+    std::vector<ListedRow> GetListedRows() const;
+    const wxString &GetItemText(int item) const { return texts[item]; }
+    // Scrolls the list just far enough to show the item, as Up and Down do. Whether it moved.
+    bool ScrollToItem(int item);
     bool IsItemDisabled(int n) const { return disabled && n >= 0 && n < int(disabled->size()) && (*disabled)[n]; }
     
 public:
@@ -155,6 +168,7 @@ private:
     void relayoutForFilter();
     void resetFilterState();
     void moveHighlight(int step);
+    bool scrollToRow(int row);
     const wxBitmap *actionIcon(int n) const;
     std::pair<int, int> actionColumn() const;
 

@@ -1228,7 +1228,12 @@ public:
     int command_ams_drying_stop();
     /* AMS Dryness Control (AMS 2 Pro / AMS HT), the payloads of DevFilaSystem::CtrlAmsStartDryingHour /
      * CtrlAmsStopDrying; see AmsDrying.hpp */
-    int command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray, int cooling_temp);
+    /* -1 without sending anything when the unit's own filaments, or its state, do not allow it (AmsDrying::check_request) */
+    int command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray);
+    /* The slots of a unit with a spool in them, with the filament each one was given */
+    std::vector<GUI::AmsDrying::LoadedSlot> ams_loaded_slots(const std::string& ams_id) const;
+    /* "Printing" for drying purposes: a job is running and this unit feeds an extruder */
+    bool ams_feeds_print(const std::string& ams_id);
     int command_ams_filament_drying_off(int ams_id);
     /* both take the blob the dialog was handed with the error; see PrintErrorCommands.hpp */
     int command_ack_proceed(const nlohmann::json& action_json);

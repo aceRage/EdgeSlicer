@@ -382,7 +382,20 @@ public:
     // Physical slot count. filament_colour is the source of truth; mixed_filament_definitions
     // and a topped-up filament_presets list must not invent extra slots (Orca #15728 adapt).
     size_t          num_physical_filaments() const;
-    unsigned int sync_ams_list(unsigned int & unknowns);
+    // A slot of the last sync_ams_list() whose own filament has no preset here: what it got in its place.
+    struct AmsStandIn {
+        std::string slot;                 // "A3", "HT-A"
+        std::string filament_type;        // as the AMS reports it, may be empty
+        std::string preset;
+        bool        same_material = true; // false: nothing of the slot's material was found
+    };
+    // Which slots of filament_ams_list changed since the last sync, and which filament of the project each one was
+    // then. `last_sync` is what ams_sync_record() gave after that sync. `resync`: every slot counts as changed.
+    // Call before sync_ams_list().
+    void         mark_ams_changes(const std::string &last_sync, bool resync);
+    // The slots of filament_ams_list as saved after a sync: "slot key:filament id", comma separated.
+    std::string  ams_sync_record() const;
+    unsigned int sync_ams_list(unsigned int & unknowns, std::vector<AmsStandIn> *stand_ins = nullptr);
     // The filament a Bambu printer means by an id it reports (an AMS slot's tray_info_idx, a flow dynamics record).
     // EdgeSlicer 2.x sent a preset's setting_id (GFSA00) where the filament's own id (GFA00) belongs, so slots and
     // records set with those versions still carry one. Any other id comes back as it is.

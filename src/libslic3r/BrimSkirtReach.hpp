@@ -11,6 +11,8 @@
 //   nozzle is known, and said in a notice.
 // - Skirt: laid by the first filament of the layer whose nozzle reaches all of it (skirt_layer_filament()); when a layer
 //   has none, the skirt is laid per object (Print::_make_skirt), and a per-object skirt no nozzle reaches is cut.
+// The skirt rules and the cut also run on a printer whose filaments keep their own tool (Sovol M1D), and there in Copy and
+// Mirror for the part of the bed the mode keeps free (Print::fixed_tool_areas()).
 // Design: tests/design_h2d_reach_and_nozzle_size.md, sections 5 and 6.
 
 #include "ExPolygon.hpp"
@@ -35,7 +37,7 @@ constexpr double BRIM_SKIRT_REACH_TOLERANCE = 0.1;
 
 // What each nozzle reaches, in plate-grid coordinates (where Print keeps the skirt and the brims). Empty, and then
 // every nozzle reaches everything, unless the printer is a dual-nozzle Bambu printer with a strip only one nozzle
-// reaches. Also empty for the two calibration plates that write their own lines.
+// reaches, or one with Print::fixed_tool_areas(). Also empty for the two calibration plates that write their own lines.
 class NozzleReach
 {
 public:
@@ -60,7 +62,8 @@ private:
     std::vector<Polygons> m_roomy;
 };
 
-// The nozzle (0-based) that prints `filament` (0-based) on this layer: the filament grouping's, else the filament map's.
+// The nozzle (0-based) that prints `filament` (0-based) on this layer: the filament's own tool on a printer with fixed
+// tools, else the filament grouping's, else the filament map's.
 // -1 when neither says.
 int nozzle_of_filament(const Print &print, unsigned int filament, int layer_index);
 

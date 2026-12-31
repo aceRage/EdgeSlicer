@@ -283,6 +283,9 @@ void AppConfig::set_defaults()
     if (get("move_arrows_follow_view").empty())
         set_bool("move_arrows_follow_view", true);
 
+    if (get(SETTING_SETTINGS_PAGES).empty())
+        set(SETTING_SETTINGS_PAGES, OPTION_SETTINGS_PAGES_TABS);
+
 //#ifdef SUPPORT_SHOW_HINTS
     if (get("show_hints").empty())
         set_bool("show_hints", true);

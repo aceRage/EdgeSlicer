@@ -1,5 +1,5 @@
 // Edge (mcp gaps 19): the undo icons of the settings pages as widget_list names them, scrolling to one, the plate type
-// among the project's settings, and plate_add / plate_delete. Nothing here runs the app: what an arrow does and which
+// among the project's settings, plate_add / plate_delete, a filament slot's colour, and the rows of an open drop-down list. Nothing here runs the app: what an arrow does and which
 // rows a page shows is checked in a test copy (tools/mcp/edge_mcp.py).
 
 #include <catch2/catch.hpp>
@@ -15,10 +15,12 @@
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/OG_CustomCtrl.hpp"
+#include "slic3r/GUI/Widgets/DropDown.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <wx/bitmap.h>
 #include <wx/frame.h>
 #include <wx/panel.h>
 #include <wx/scrolwin.h>
@@ -202,4 +204,119 @@ TEST_CASE("a plate's own type, plate_add and plate_delete work in agent test mod
     CHECK(code_of("plate_add", json::object()) == "no_ui");
     CHECK(code_of("plate_delete", {{"plate", 0}}) == "no_ui");
     CHECK(code_of("project_set_settings", own) == "no_ui");
+}
+
+TEST_CASE("a filament slot's colours are checked before they are set", "[Mcp][McpSettingsPages]")
+{
+    const FilamentColourRequest one = parse_filament_colour({{"slot", 1}, {"colours", "#ff8000"}});
+    CHECK(one.why.empty());
+    CHECK(one.slot == 1);
+    CHECK(one.colours == std::vector<std::string>{"#FF8000"});
+    CHECK_FALSE(one.gradient);
+
+    const auto colours = [](std::size_t count, bool gradient) {
+        return parse_filament_colour({{"slot", 0}, {"colours", std::vector<std::string>(count, "#102030")}, {"gradient", gradient}}).why.empty();
+    };
+    // Side by side 1 to 4, one after another 2 to 5: what the colour dialog lets a person pick.
+    CHECK_FALSE(colours(0, false));
+    CHECK(colours(1, false));
+    CHECK(colours(4, false));
+    CHECK_FALSE(colours(5, false));
+    CHECK_FALSE(colours(1, true));
+    CHECK(colours(2, true));
+    CHECK(colours(5, true));
+    CHECK_FALSE(colours(6, true));
+
+    // No colour is put in the place of one that cannot be read.
+    for (const json& bad : {json("red"), json("FF8000"), json("#FF80"), json("#FF8000FF"), json("#GG8000"), json(7), json(nullptr)}) {
+        INFO(bad.dump());
+        CHECK_FALSE(parse_filament_colour({{"slot", 0}, {"colours", bad}}).why.empty());
+        CHECK_FALSE(parse_filament_colour({{"slot", 0}, {"colours", json::array({"#FF8000", bad})}}).why.empty());
+    }
+    CHECK_FALSE(parse_filament_colour("#FF8000").why.empty());
+    CHECK_FALSE(parse_filament_colour({{"colours", "#FF8000"}}).why.empty());
+    CHECK_FALSE(parse_filament_colour({{"slot", 0}}).why.empty());
+    CHECK_FALSE(parse_filament_colour({{"slot", -1}, {"colours", "#FF8000"}}).why.empty());
+    CHECK_FALSE(parse_filament_colour({{"slot", 0}, {"colours", "#FF8000"}, {"gradient", 1}}).why.empty());
+    CHECK_FALSE(parse_filament_colour({{"slot", 0}, {"colours", "#FF8000"}, {"split", "30|70"}}).why.empty());
+}
+
+TEST_CASE("filament_colour is set through project_set_settings in agent test mode only", "[Mcp][McpSettingsPages]")
+{
+    CHECK(is_project_setting_key("filament_colour"));
+    CHECK_FALSE(is_project_config_key("filament_colour")); // never written straight into the project config
+    const json colour{{"slot", 0}, {"colours", json::array({"#FF0000", "#0000FF"})}};
+    const json call{{"values", {{"filament_colour", colour}}}};
+    CHECK(check("project_set_settings", call).empty());
+    {
+        const Slic3r::AgentTestMode::ScopedForTests off(false);
+        CHECK(code_of("settings_set", call) == "project_key");
+        CHECK(code_of("project_set_settings", call) == "not_test_mode");
+        CHECK(code_of("project_set_settings", {{"values", {{"filament_colour", "#FF0000"}}}}) == "invalid_value");
+        CHECK(code_of("project_set_settings", {{"values", {{"filament_colour", colour}, {"flush_multiplier", 1}}}}) == "invalid_argument");
+        CHECK(code_of("project_set_settings", {{"plate", 0}, {"values", {{"filament_colour", colour}}}}) == "invalid_argument");
+    }
+    const Slic3r::AgentTestMode::ScopedForTests on(true);
+    CHECK(code_of("project_set_settings", call) == "no_ui");
+}
+
+TEST_CASE("an open drop-down list names its rows and scrolls to one", "[Mcp][McpSettingsPages]")
+{
+    PlainWxApp            wx_app;
+    auto*                 frame = new wxFrame(nullptr, wxID_ANY, "list", wxDefaultPosition, wxSize(300, 200));
+    std::vector<wxString> texts, tips(40);
+    std::vector<wxBitmap> icons(40), stars(40);
+    std::vector<char>     disabled(40, 0);
+    for (int i = 0; i < 40; ++i)
+        texts.push_back(wxString::Format("Preset %d", i));
+    texts[0] = "Favorites";
+    texts[5] = texts[2]; // the same preset as a favourite and in its group
+    disabled[0] = disabled[7] = 1;
+    for (int i : {2, 5, 7, 39})
+        stars[size_t(i)] = wxBitmap(16, 16);
+    const bool filter = GENERATE(false, true);
+    {
+        DropDown list(frame, texts, tips, icons, DD_NO_CHECK_ICON);
+        list.SetItemExtras(&stars, &disabled);
+        list.EnableTypeToFilter(filter);
+        list.SetUseContentWidth(true); // measures the rows
+        list.SetSelection(5);
+
+        const auto of = [&list](const std::string& kind, int item) {
+            for (const AgentRegion& region : drop_down_regions(list))
+                if (region.kind == kind && region.item == item)
+                    return std::optional<AgentRegion>(region);
+            return std::optional<AgentRegion>();
+        };
+        CHECK(drop_down_regions(list).size() == 44);
+        REQUIRE(of("heading", 0));
+        CHECK(std::string(of("heading", 0)->no_click) != "");
+        CHECK(of("row", 2)->checked == -1);
+        CHECK(of("row", 5)->checked == 1);
+        CHECK(of("row", 5)->label == "Preset 2");
+        CHECK(region_name(*of("row", 2)) != region_name(*of("row", 5)));
+        CHECK(of("row", 5)->enabled);
+        CHECK_FALSE(of("row", 7)->enabled);
+        CHECK(std::string(of("row", 7)->no_click) != "");
+        CHECK_FALSE(of("favorite_star", 1));
+        // A click on the row does not land on its star.
+        REQUIRE(of("favorite_star", 5));
+        CHECK_FALSE(of("favorite_star", 5)->rect.Contains(of("row", 5)->at));
+        CHECK(of("favorite_star", 5)->rect.Contains(of("favorite_star", 5)->at));
+
+        // The list shows 15 rows and a half; the last one is reached by scrolling, and then the first is out.
+        const wxRect shown(list.GetClientSize());
+        CHECK(shown.Contains(of("row", 1)->at));
+        CHECK_FALSE(shown.Contains(of("row", 39)->at));
+        CHECK_FALSE(shown.Contains(of("favorite_star", 39)->at));
+        CHECK(list.ScrollToItem(39));
+        CHECK(shown.Contains(of("row", 39)->at));
+        CHECK(shown.Contains(of("favorite_star", 39)->at));
+        CHECK_FALSE(shown.Contains(of("row", 1)->at));
+        CHECK_FALSE(list.ScrollToItem(39)); // it is there: nothing moves
+        CHECK_FALSE(list.ScrollToItem(40)); // no such row
+        CHECK(list.ScrollToItem(1));
+        CHECK(shown.Contains(of("row", 1)->at));
+    }
+    frame->Destroy();
 }
