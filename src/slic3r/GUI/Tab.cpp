@@ -3350,12 +3350,10 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
 
     // The strip lists the shown pages only: its items are matched with the pages by title, as everywhere else here. Their
     // numbers differ from m_pages' as soon as an earlier page is hidden (Speed in Basic).
-    std::vector<wxString> items, titles;
-    for (unsigned int i = 0; i < m_tabctrl->GetCount(); ++i)
-        items.push_back(m_tabctrl->GetItemText(i));
+    std::vector<wxString> titles;
     for (const PageShp& page : m_pages)
         titles.push_back(translate_category(page->title(), m_type));
-    const int item = SettingsPageStrip::item_of_page(items, titles, [&](int index) {
+    const auto wanted = [&](int index) {
         if (!page_title.empty())
             return titles[index] == page_title;
         for (const auto& group : m_pages[index]->m_optgroups)
@@ -3364,7 +3362,22 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
                     if (option.opt.opt_key == opt_key)
                         return true;
         return false;
-    });
+    };
+    const auto find_item = [&]() {
+        std::vector<wxString> items;
+        for (unsigned int i = 0; i < m_tabctrl->GetCount(); ++i)
+            items.push_back(m_tabctrl->GetItemText(i));
+        return SettingsPageStrip::item_of_page(items, titles, wanted);
+    };
+    int item = find_item();
+    if (item < 0 && view_filter().custom != nullptr)
+        // Another setting switches this one off, so its line alone did not bring its hidden page back: open the page.
+        for (int index = 0; index < int(m_pages.size()); ++index)
+            if (wanted(index)) {
+                reveal_hidden_settings(*m_pages[index]);
+                item = find_item();
+                break;
+            }
     if (item >= 0)
         m_tabctrl->SelectItem(item);
 
