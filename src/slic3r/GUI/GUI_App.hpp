@@ -904,6 +904,8 @@ public:
     ViewChoice      custom_view_base();
     // Changes the layout, writes it and refreshes the settings; tells the user when it could not be written.
     void            change_custom_view(const std::function<void(CustomViewLayout&)>& change);
+    // The layout the "Customize view" window made: written, and shown (the settings switch to the Custom view).
+    void            apply_custom_view(const CustomViewLayout& layout);
     // Options the user jumped to from search (or a hint) while the Bambu or Custom view hid them: shown, with a
     // chip, for the rest of the session or until the view changes.
     std::set<std::string>& settings_view_revealed() { return m_settings_view_revealed; }

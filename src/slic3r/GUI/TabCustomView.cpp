@@ -4,6 +4,7 @@
 #include "Tab.hpp"
 
 #include "AgentMenu.hpp"
+#include "CustomViewDialog.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Widgets/TabCtrl.hpp"
@@ -99,11 +100,11 @@ bool Tab::custom_view_keeps_a_page(const CustomViewSets& sets) const
     return false;
 }
 
-static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMenuEntry>& choices)
+// The entries, and "Customize view..." opening at `page`.
+static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMenuEntry>& choices, const std::string& page)
 {
-    if (choices.empty())
-        return false;
-    const int first = wxID_HIGHEST + 1;
+    const int first     = wxID_HIGHEST + 1;
+    const int customize = int(choices.size());
     wxMenu    menu;
     for (size_t i = 0; i < choices.size(); ++i) {
         wxMenuItem* item = menu.Append(first + int(i), choices[i].text);
@@ -114,7 +115,12 @@ static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMe
             item->Enable(tab.custom_view_keeps_a_page(sets));
         }
     }
+    if (!choices.empty())
+        menu.AppendSeparator();
+    menu.Append(first + customize, _L("Customize view") + dots);
     const int picked = popup_menu_selection(where, menu) - first;
+    if (picked == customize)
+        wxGetApp().CallAfter([&tab, page]() { show_custom_view_dialog(&tab, tab.custom_view_kind(), page); });
     if (picked < 0 || picked >= int(choices.size()))
         return true;
     // Later: the change rebuilds the page the click came from.
@@ -131,9 +137,11 @@ static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMe
 
 bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, const Line* line, wxWindow* where)
 {
-    const CustomViewSets* sets = custom_view_sets();
-    if (sets == nullptr)
+    if (custom_view_kind() == CustomViewKind::None)
         return false;
+    const CustomViewSets* sets = custom_view_sets();
+    if (sets == nullptr) // another view: only the window
+        return choose_from_menu(*this, where, {}, page.view_key);
     std::vector<ViewMenuEntry> choices;
     if (const std::string key = line != nullptr ? line_view_key(*line) : std::string(); !key.empty()) {
         if (sets->hidden_keys.count(key) != 0) {
@@ -162,19 +170,22 @@ bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, con
     if (sets->page_hidden(page_key))
         choices.push_back({page_entry(false, translate_category(page.title(), m_type), page_key == extruder_page_view_key),
                            [page_key](CustomViewSets& s) { s.hide_page(page_key, false); }, {}});
-    return choose_from_menu(*this, where, choices);
+    return choose_from_menu(*this, where, choices, page_key);
 }
 
 bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
 {
-    const CustomViewSets* sets = custom_view_sets();
-    if (sets == nullptr)
+    if (custom_view_kind() == CustomViewKind::None)
         return false;
+    const CustomViewSets* sets = custom_view_sets();
     std::vector<ViewMenuEntry> choices;
     const wxString      name = item >= 0 && item < int(m_tabctrl->GetCount()) ? m_tabctrl->GetItemText(item) : wxString();
     const auto          clicked = std::find_if(m_pages.begin(), m_pages.end(), [&](const PageShp& page) {
         return !name.empty() && translate_category(page->title(), m_type) == name;
     });
+    const std::string clicked_key = clicked != m_pages.end() ? (*clicked)->view_key : std::string();
+    if (sets == nullptr)
+        return choose_from_menu(*this, where, {}, clicked_key);
     if (clicked != m_pages.end()) {
         const std::string key = (*clicked)->view_key;
         if (!sets->page_hidden(key)) {
@@ -194,7 +205,7 @@ bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
         if (const std::string key = page->view_key; sets->page_hidden(key) && listed.insert(key).second)
             choices.push_back({page_entry(false, translate_category(page->title(), m_type), key == extruder_page_view_key),
                                [key](CustomViewSets& s) { s.hide_page(key, false); }, {}});
-    return choose_from_menu(*this, where, choices);
+    return choose_from_menu(*this, where, choices, clicked_key);
 }
 
 void Tab::bind_custom_view_page_menu()
@@ -218,6 +229,13 @@ void Tab::bind_custom_view_page_menu()
         if (!show_custom_view_page_menu(item, m_tabctrl))
             event.Skip();
     });
+}
+
+std::set<std::string> Tab::changed_settings()
+{
+    std::set<std::string> keys = settings_off_system_preset();
+    keys.merge(settings_not_saved());
+    return keys;
 }
 
 void Tab::reveal_hidden_settings(const Page& page)

@@ -4,6 +4,7 @@
 #include <wx/panel.h>
 
 class ComboBox;
+class ScalableButton;
 
 namespace Slic3r {
 namespace GUI {
@@ -34,6 +35,7 @@ private:
 
     SegmentedToggle* m_toggle    = nullptr;
     ComboBox*        m_combo     = nullptr;
+    ScalableButton*  m_customize = nullptr; // the gear, in the Custom view
     bool             m_narrow    = false;
     bool             m_layout_pending = false;
     int              m_height    = 0; // set_height(), 0 = its own

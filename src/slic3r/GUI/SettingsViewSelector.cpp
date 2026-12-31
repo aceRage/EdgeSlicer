@@ -1,10 +1,12 @@
 #include "SettingsViewSelector.hpp"
 
+#include "CustomViewDialog.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/SegmentedToggle.hpp"
+#include "Widgets/StaticBox.hpp"
 #include "Widgets/StateColor.hpp"
 
 #include "libslic3r/SettingsView.hpp"
@@ -38,7 +40,7 @@ wxString settings_view_segment_tip(int index)
     case 2:
         return _L("The settings Bambu Studio shows, in EdgeSlicer's layout. Settings you have changed stay visible.");
     default:
-        return _L("Your own choice: right-click a setting, a section title or a page to hide it. Settings you have changed stay visible.");
+        return _L("Your own choice: right-click a setting, a section title or a page to hide it, or use the gear. Settings you have changed stay visible.");
     }
 }
 
@@ -47,7 +49,8 @@ wxString settings_view_segment_tip(int index)
 SettingsViewSelector::SettingsViewSelector(wxWindow* parent)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE)
 {
-    SetBackgroundColour(parent->GetBackgroundColour());
+    // The header row is a StaticBox, which paints a colour of its own.
+    SetBackgroundColour(StaticBox::GetParentBackgroundColor(parent));
     SetName(_L("Settings view"));
     SetToolTip(_L("Settings view"));
 
@@ -73,10 +76,19 @@ SettingsViewSelector::SettingsViewSelector(wxWindow* parent)
     m_combo->SetToolTip(tip);
     m_combo->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { choose(m_combo->GetSelection()); });
 
-
     auto* sizer = new wxBoxSizer(wxHORIZONTAL);
     sizer->Add(m_toggle, 0, wxALIGN_CENTER_VERTICAL);
     sizer->Add(m_combo, 0, wxALIGN_CENTER_VERTICAL);
+    m_customize = new ScalableButton(this, wxID_ANY, "settings_view_gear", wxEmptyString, wxDefaultSize, wxDefaultPosition,
+                                     wxBU_EXACTFIT | wxNO_BORDER, true);
+    m_customize->SetBackgroundColour(GetBackgroundColour());
+    m_customize->SetName(_L("Customize view"));
+    m_customize->SetToolTip(_L("Customize view"));
+    m_customize->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        CallAfter([this]() { show_custom_view_dialog(this); });
+    });
+    m_customize->Hide();
+    sizer->Add(m_customize, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
     SetSizer(sizer);
 
     // The header rows are crowded (the sidebar also holds Global / Objects and three icons): fall back to
@@ -104,7 +116,11 @@ void SettingsViewSelector::update_from_app()
     m_toggle->setSelected(int(choice));
     if (m_combo->GetSelection() != int(choice))
         m_combo->SetSelection(int(choice));
+    const bool room_changes = m_customize->IsShown() != (choice == ViewChoice::Custom);
+    m_customize->Show(choice == ViewChoice::Custom);
     apply_visibility();
+    if (room_changes)
+        update_layout();
 }
 
 void SettingsViewSelector::apply_visibility()
@@ -171,15 +187,18 @@ void SettingsViewSelector::msw_rescale()
     m_toggle->setButtonMinWidth(settings_view_segment_min_width_dip);
     m_combo->SetMinSize(wxSize(Label::RoomDIP(settings_view_combo_width_dip, this), -1));
     m_combo->Rescale();
+    m_customize->msw_rescale();
     apply_visibility();
     update_layout();
 }
 
 void SettingsViewSelector::sys_color_changed()
 {
-    SetBackgroundColour(GetParent()->GetBackgroundColour());
+    SetBackgroundColour(StaticBox::GetParentBackgroundColor(GetParent()));
     m_toggle->SetBackgroundColour(GetParent()->GetBackgroundColour());
     m_combo->Rescale();
+    m_customize->SetBackgroundColour(GetBackgroundColour());
+    m_customize->msw_rescale();
     Refresh();
     if (m_height > 0)
         set_height(m_height); // Rescale() measured the box again

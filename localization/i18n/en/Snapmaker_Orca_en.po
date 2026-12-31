@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:41-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -14296,13 +14296,16 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
+"it, or use the gear. Settings you have changed stay visible."
 msgstr ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
+"it, or use the gear. Settings you have changed stay visible."
 
 msgid "Settings view"
 msgstr ""
+
+msgid "Customize view"
+msgstr "Customize view"
 
 msgid "Remove current plate (if not last one)"
 msgstr ""
@@ -19876,12 +19879,8 @@ msgstr "Settings hidden by the settings view"
 msgid "Show all"
 msgstr ""
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
+msgid "You hid every page here, so all of them show."
+msgstr "You hid every page here, so all of them show."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -51700,6 +51699,50 @@ msgstr "Show this setting again"
 msgid "Hide this setting"
 msgstr "Hide this setting"
 
+msgid "changed: stays visible"
+msgstr "changed: stays visible"
+
+msgid "on objects and parts"
+msgstr "on objects and parts"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d hidden"
+msgstr[1] "%d hidden"
+
+msgid "Start from"
+msgstr "Start from"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+
+msgid "Filter settings"
+msgstr "Filter settings"
+
+msgid "Reset this page"
+msgstr "Reset this page"
+
+msgid "Reset all"
+msgstr "Reset all"
+
+msgid "One page has to stay visible."
+msgstr "One page has to stay visible."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK and Apply also switch the settings to the Custom view."
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr ""
@@ -52004,6 +52047,20 @@ msgid ""
 "ABS, appropriately increasing the heatbed temperature can reduce the "
 "probability of warping."
 msgstr ""
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
 
 #~ msgid "does not contain valid G-code."
 #~ msgstr "Does not contain valid G-code."

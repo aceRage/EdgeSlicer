@@ -92,6 +92,7 @@ class Page: public std::enable_shared_from_this<Page>// : public wxScrolledWindo
     wxWeakRef<wxWindow> m_view_footer;
     wxWeakRef<wxWindow> m_view_footer_text;
     wxWeakRef<wxWindow> m_view_footer_button;
+    wxWeakRef<wxWindow> m_view_footer_customize;
     void            update_view_footer(const ViewFilter& filter);
     void            ensure_view_footer();
     void            fit_view_footer();
@@ -405,6 +406,8 @@ public:
 	// The view keeps track of changed settings: Bambu, and Custom once something is hidden.
 	bool                  view_has_exceptions() const;
 	std::set<std::string> compute_view_exceptions();
+	std::set<std::string> settings_off_system_preset();
+	std::set<std::string> settings_not_saved() const;
 	std::set<std::string> compute_view_unsaved();
 	void                  update_view_exceptions();
 	// Model tabs add the process tab's exceptions and the object's own overrides.
@@ -511,10 +514,12 @@ public:
     const CustomViewSets* custom_view_sets() const;
     bool            custom_view_ignored() const { return m_custom_view_ignored; }
     bool            custom_view_keeps_a_page(const CustomViewSets& sets) const;
-    // Its menus: on a row (nullptr: a section's title), and on an item of the page strip. False: none in this view.
+    // Its menus: on a row (nullptr: a section's title), and on an item of the page strip. False: none for these settings.
     bool            show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, const Line* line, wxWindow* where);
     bool            show_custom_view_page_menu(int item, wxWindow* where);
     void            bind_custom_view_page_menu();
+    // Base keys whose value differs from the system preset or is not saved: hidden, they show in the Custom view.
+    std::set<std::string> changed_settings();
     // Shows what the user hid on the page until the view changes.
     void            reveal_hidden_settings(const Page& page);
     virtual void    msw_rescale();

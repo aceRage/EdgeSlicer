@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:41-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -16444,14 +16444,17 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
+"it, or use the gear. Settings you have changed stay visible."
 msgstr ""
 "Votre propre choix : faites un clic droit sur un réglage, un titre de "
-"section ou une page pour les masquer. Les réglages que vous avez modifiés "
-"restent visibles."
+"section ou une page pour les masquer, ou utilisez l’engrenage. Les réglages "
+"que vous avez modifiés restent visibles."
 
 msgid "Settings view"
 msgstr "Vue des réglages"
+
+msgid "Customize view"
+msgstr "Personnaliser la vue"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Retirer la plaque actuelle (si elle n'est pas la dernière)"
@@ -23255,12 +23258,8 @@ msgstr "Réglages masqués par la vue des réglages"
 msgid "Show all"
 msgstr "Tout afficher"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Vous avez masqué toutes les pages, elles sont donc toutes affichées. Faites "
-"un clic droit sur l’onglet d’une page pour changer cela."
+msgid "You hid every page here, so all of them show."
+msgstr "Vous avez masqué toutes les pages, elles sont donc toutes affichées."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -63663,6 +63662,50 @@ msgstr "Afficher à nouveau ce réglage"
 msgid "Hide this setting"
 msgstr "Masquer ce réglage"
 
+msgid "changed: stays visible"
+msgstr "modifié : reste visible"
+
+msgid "on objects and parts"
+msgstr "sur les objets et les pièces"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d masqué"
+msgstr[1] "%d masqués"
+
+msgid "Start from"
+msgstr "Partir de"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"La vue dont celle-ci est issue. Ce que vous masquez et ajoutez est conservé "
+"si vous en choisissez une autre."
+
+msgid "Filter settings"
+msgstr "Filtrer les réglages"
+
+msgid "Reset this page"
+msgstr "Réinitialiser cette page"
+
+msgid "Reset all"
+msgstr "Tout réinitialiser"
+
+msgid "One page has to stay visible."
+msgstr "Une page doit rester visible."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Afficher à nouveau tout ce que vous avez masqué dans les réglages de "
+"traitement, de filament et d’imprimante ?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK et Appliquer font aussi passer les réglages à la vue personnalisée."
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr ""
@@ -64100,6 +64143,21 @@ msgstr ""
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "L’extrudeur %s n’a aucune buse utilisable au diamètre de ce projet."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Votre propre choix : faites un clic droit sur un réglage, un titre de "
+#~ "section ou une page pour les masquer. Les réglages que vous avez modifiés "
+#~ "restent visibles."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Vous avez masqué toutes les pages, elles sont donc toutes affichées. "
+#~ "Faites un clic droit sur l’onglet d’une page pour changer cela."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Réglages masqués par la vue Bambu"

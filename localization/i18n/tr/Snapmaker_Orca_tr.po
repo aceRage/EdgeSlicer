@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:41-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -16061,13 +16061,17 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
+"it, or use the gear. Settings you have changed stay visible."
 msgstr ""
 "Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya sağ "
-"tıklayın. Değiştirdiğiniz ayarlar görünür kalır."
+"tıklayın ya da dişli simgesini kullanın. Değiştirdiğiniz ayarlar görünür "
+"kalır."
 
 msgid "Settings view"
 msgstr "Ayar görünümü"
+
+msgid "Customize view"
+msgstr "Görünümü özelleştir"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Mevcut plakayı kaldırın (eğer sonuncusu değilse)"
@@ -22635,12 +22639,8 @@ msgstr "Ayar görünümünün gizlediği ayarlar"
 msgid "Show all"
 msgstr "Tümünü göster"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Buradaki tüm sayfaları gizlediniz, bu yüzden hepsi gösteriliyor. Değiştirmek "
-"için bir sayfanın sekmesine sağ tıklayın."
+msgid "You hid every page here, so all of them show."
+msgstr "Buradaki tüm sayfaları gizlediniz, bu yüzden hepsi gösteriliyor."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -61555,6 +61555,50 @@ msgstr "Bu ayarı yeniden göster"
 msgid "Hide this setting"
 msgstr "Bu ayarı gizle"
 
+msgid "changed: stays visible"
+msgstr "değiştirildi: görünür kalır"
+
+msgid "on objects and parts"
+msgstr "nesneler ve parçalar için"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d gizli"
+msgstr[1] "%d gizli"
+
+msgid "Start from"
+msgstr "Başlangıç"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Bu görünümün temel aldığı görünüm. Başka birini seçtiğinizde gizledikleriniz "
+"ve ekledikleriniz korunur."
+
+msgid "Filter settings"
+msgstr "Ayarları filtrele"
+
+msgid "Reset this page"
+msgstr "Bu sayfayı sıfırla"
+
+msgid "Reset all"
+msgstr "Tümünü sıfırla"
+
+msgid "One page has to stay visible."
+msgstr "Bir sayfa görünür kalmalıdır."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"İşlem, filament ve yazıcı ayarlarında gizlediğiniz her şey yeniden "
+"gösterilsin mi?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "Tamam ve Uygula, ayarları özel görünüme de geçirir."
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr ""
@@ -61981,6 +62025,20 @@ msgstr ""
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya "
+#~ "sağ tıklayın. Değiştirdiğiniz ayarlar görünür kalır."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Buradaki tüm sayfaları gizlediniz, bu yüzden hepsi gösteriliyor. "
+#~ "Değiştirmek için bir sayfanın sekmesine sağ tıklayın."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Bambu görünümü tarafından gizlenen ayarlar"

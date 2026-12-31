@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:41-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -16184,14 +16184,17 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
+"it, or use the gear. Settings you have changed stay visible."
 msgstr ""
 "Jūsų pasirinkimas: dešiniuoju pelės klavišu spustelėkite nustatymą, skyriaus "
-"antraštę arba puslapį, kad paslėptumėte. Jūsų pakeisti nustatymai lieka "
-"matomi."
+"antraštę arba puslapį, kad paslėptumėte, arba naudokite krumpliaratį. Jūsų "
+"pakeisti nustatymai lieka matomi."
 
 msgid "Settings view"
 msgstr "Nustatymų rodinys"
+
+msgid "Customize view"
+msgstr "Pritaikyti rodinį"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Pašalinti dabartinę plokštę (jei ji ne paskutinė)"
@@ -22830,12 +22833,8 @@ msgstr "Nustatymų rodinio paslėpti nustatymai"
 msgid "Show all"
 msgstr "Rodyti visus"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Paslėpėte visus puslapius, todėl rodomi visi. Norėdami pakeisti, dešiniuoju "
-"pelės klavišu spustelėkite puslapio kortelę."
+msgid "You hid every page here, so all of them show."
+msgstr "Paslėpėte visus puslapius, todėl rodomi visi."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -62102,6 +62101,50 @@ msgstr "Vėl rodyti šį nustatymą"
 msgid "Hide this setting"
 msgstr "Slėpti šį nustatymą"
 
+msgid "changed: stays visible"
+msgstr "pakeista: lieka matoma"
+
+msgid "on objects and parts"
+msgstr "objektams ir dalims"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d paslėptas"
+msgstr[1] "%d paslėpti"
+msgstr[2] "%d paslėptų"
+
+msgid "Start from"
+msgstr "Pradėti nuo"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Rodinys, kuriuo pagrįstas šis. Tai, ką paslepiate ir pridedate, išlieka "
+"pasirinkus kitą."
+
+msgid "Filter settings"
+msgstr "Filtruoti nustatymus"
+
+msgid "Reset this page"
+msgstr "Atkurti šį puslapį"
+
+msgid "Reset all"
+msgstr "Atkurti viską"
+
+msgid "One page has to stay visible."
+msgstr "Vienas puslapis turi likti matomas."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Vėl rodyti viską, ką paslėpėte proceso, gijos ir spausdintuvo nustatymuose?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "„Gerai“ ir „Taikyti“ taip pat perjungia nustatymus į savą rodinį."
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr ""
@@ -62531,6 +62574,21 @@ msgstr ""
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Jūsų pasirinkimas: dešiniuoju pelės klavišu spustelėkite nustatymą, "
+#~ "skyriaus antraštę arba puslapį, kad paslėptumėte. Jūsų pakeisti "
+#~ "nustatymai lieka matomi."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Paslėpėte visus puslapius, todėl rodomi visi. Norėdami pakeisti, "
+#~ "dešiniuoju pelės klavišu spustelėkite puslapio kortelę."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Bambu rodinio paslėpti nustatymai"

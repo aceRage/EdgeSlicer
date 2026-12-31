@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:41-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -16173,14 +16173,17 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
+"it, or use the gear. Settings you have changed stay visible."
 msgstr ""
 "Ваш власний вибір: клацніть правою кнопкою налаштування, заголовок розділу "
-"або сторінку, щоб приховати їх. Змінені вами налаштування залишаються "
-"видимими."
+"або сторінку, щоб приховати їх, або скористайтеся шестернею. Змінені вами "
+"налаштування залишаються видимими."
 
 msgid "Settings view"
 msgstr "Вигляд налаштувань"
+
+msgid "Customize view"
+msgstr "Налаштувати вигляд"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Видалити поточну пластину (якщо вона не остання)"
@@ -22795,12 +22798,8 @@ msgstr "Налаштування, приховані виглядом налаш
 msgid "Show all"
 msgstr "Показати все"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Ви приховали всі сторінки, тому показано всі. Щоб змінити це, клацніть "
-"правою кнопкою вкладку сторінки."
+msgid "You hid every page here, so all of them show."
+msgstr "Ви приховали всі сторінки, тому показано всі."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -62003,6 +62002,53 @@ msgstr "Знову показувати це налаштування"
 msgid "Hide this setting"
 msgstr "Приховати це налаштування"
 
+msgid "changed: stays visible"
+msgstr "змінено: залишається видимим"
+
+msgid "on objects and parts"
+msgstr "для об'єктів і частин"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d приховане"
+msgstr[1] "%d приховані"
+msgstr[2] "%d прихованих"
+msgstr[3] "%d прихованого"
+
+msgid "Start from"
+msgstr "Почати з"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Вигляд, на якому заснований цей. Приховане й додане вами зберігається, якщо "
+"вибрати інший."
+
+msgid "Filter settings"
+msgstr "Фільтр налаштувань"
+
+msgid "Reset this page"
+msgstr "Скинути цю сторінку"
+
+msgid "Reset all"
+msgstr "Скинути все"
+
+msgid "One page has to stay visible."
+msgstr "Одна сторінка має залишатися видимою."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Знову показати все, що ви приховали в налаштуваннях процесу, філаменту та "
+"принтера?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr ""
+"Кнопки «OK» і «Застосувати» також перемикають налаштування на власний вигляд."
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr "Екструдер (%1%) не має придатного сопла. Перевірте його перед друком."
@@ -62427,6 +62473,21 @@ msgstr ""
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "%s екструдер не має придатного сопла діаметра цього проєкту."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Ваш власний вибір: клацніть правою кнопкою налаштування, заголовок "
+#~ "розділу або сторінку, щоб приховати їх. Змінені вами налаштування "
+#~ "залишаються видимими."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Ви приховали всі сторінки, тому показано всі. Щоб змінити це, клацніть "
+#~ "правою кнопкою вкладку сторінки."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Налаштування, приховані режимом Bambu"

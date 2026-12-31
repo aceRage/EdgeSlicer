@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:41-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16334,14 +16334,17 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
+"it, or use the gear. Settings you have changed stay visible."
 msgstr ""
 "Uw eigen keuze: klik met de rechtermuisknop op een instelling, een "
-"sectietitel of een pagina om die te verbergen. Instellingen die u hebt "
-"gewijzigd, blijven zichtbaar."
+"sectietitel of een pagina om die te verbergen, of gebruik het tandwiel. "
+"Instellingen die u hebt gewijzigd, blijven zichtbaar."
 
 msgid "Settings view"
 msgstr "Instellingenweergave"
+
+msgid "Customize view"
+msgstr "Weergave aanpassen"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Huidige plaat verwijderen (als het niet de laatste is)"
@@ -23079,12 +23082,9 @@ msgstr "Instellingen verborgen door de instellingenweergave"
 msgid "Show all"
 msgstr "Alles tonen"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
+msgid "You hid every page here, so all of them show."
 msgstr ""
-"U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond. Klik "
-"met de rechtermuisknop op het tabblad van een pagina om dat te wijzigen."
+"U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -62877,6 +62877,51 @@ msgstr "Deze instelling weer tonen"
 msgid "Hide this setting"
 msgstr "Deze instelling verbergen"
 
+msgid "changed: stays visible"
+msgstr "gewijzigd: blijft zichtbaar"
+
+msgid "on objects and parts"
+msgstr "bij objecten en onderdelen"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d verborgen"
+msgstr[1] "%d verborgen"
+
+msgid "Start from"
+msgstr "Uitgaan van"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"De weergave waarop deze is gebaseerd. Wat u verbergt en toevoegt, blijft "
+"behouden als u een andere kiest."
+
+msgid "Filter settings"
+msgstr "Instellingen filteren"
+
+msgid "Reset this page"
+msgstr "Deze pagina herstellen"
+
+msgid "Reset all"
+msgstr "Alles herstellen"
+
+msgid "One page has to stay visible."
+msgstr "Eén pagina moet zichtbaar blijven."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Alles weer tonen wat u hebt verborgen in de proces-, filament- en "
+"printerinstellingen?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr ""
+"OK en Toepassen schakelen de instellingen ook over op de aangepaste weergave."
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr ""
@@ -63307,6 +63352,22 @@ msgstr ""
 #~ msgstr ""
 #~ "De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit "
 #~ "project."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Uw eigen keuze: klik met de rechtermuisknop op een instelling, een "
+#~ "sectietitel of een pagina om die te verbergen. Instellingen die u hebt "
+#~ "gewijzigd, blijven zichtbaar."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond. "
+#~ "Klik met de rechtermuisknop op het tabblad van een pagina om dat te "
+#~ "wijzigen."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Instellingen die door de Bambu-weergave zijn verborgen"

@@ -8985,6 +8985,14 @@ void GUI_App::change_custom_view(const std::function<void(CustomViewLayout&)>& c
         show_custom_view_not_saved(why);
 }
 
+void GUI_App::apply_custom_view(const CustomViewLayout& layout)
+{
+    // What was opened from search and is hidden now goes too.
+    m_settings_view_revealed.clear();
+    change_custom_view([&layout](CustomViewLayout& in_use) { in_use = layout; });
+    save_view_choice(ViewChoice::Custom);
+}
+
 void GUI_App::save_view_choice(ViewChoice choice)
 {
     const ViewChoice before = get_view_choice();

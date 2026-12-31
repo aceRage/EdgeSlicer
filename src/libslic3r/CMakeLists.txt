@@ -705,6 +705,8 @@ set(lisbslic3r_sources
     Preset.hpp
     CustomView.cpp
     CustomView.hpp
+    CustomViewEdit.cpp
+    CustomViewEdit.hpp
     SettingsView.cpp
     SettingsView.hpp
     PresetFlowVariant.cpp

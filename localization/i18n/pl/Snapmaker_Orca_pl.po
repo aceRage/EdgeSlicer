@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 15:41-0600\n"
+"POT-Creation-Date: 2026-12-31 15:42-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -16200,13 +16200,17 @@ msgstr ""
 
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
-"it. Settings you have changed stay visible."
+"it, or use the gear. Settings you have changed stay visible."
 msgstr ""
 "Twój własny wybór: kliknij prawym przyciskiem ustawienie, tytuł sekcji lub "
-"stronę, aby je ukryć. Zmienione przez ciebie ustawienia pozostają widoczne."
+"stronę, aby je ukryć, albo użyj koła zębatego. Zmienione przez ciebie "
+"ustawienia pozostają widoczne."
 
 msgid "Settings view"
 msgstr "Widok ustawień"
+
+msgid "Customize view"
+msgstr "Dostosuj widok"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Usuń bieżący stół (jeśli nie jest ostatnim)"
@@ -22827,12 +22831,8 @@ msgstr "Ustawienia ukryte przez widok ustawień"
 msgid "Show all"
 msgstr "Pokaż wszystko"
 
-msgid ""
-"You hid every page here, so all of them show. Right-click a page's tab to "
-"change that."
-msgstr ""
-"Wszystkie strony są ukryte, dlatego widać je wszystkie. Aby to zmienić, "
-"kliknij prawym przyciskiem kartę strony."
+msgid "You hid every page here, so all of them show."
+msgstr "Wszystkie strony są ukryte, dlatego widać je wszystkie."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -62181,6 +62181,51 @@ msgstr "Pokaż to ustawienie ponownie"
 msgid "Hide this setting"
 msgstr "Ukryj to ustawienie"
 
+msgid "changed: stays visible"
+msgstr "zmienione: pozostaje widoczne"
+
+msgid "on objects and parts"
+msgstr "dla obiektów i części"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d ukryte"
+msgstr[1] "%d ukryte"
+msgstr[2] "%d ukrytych"
+
+msgid "Start from"
+msgstr "Punkt wyjścia"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Widok, na którym opiera się ten. To, co ukryjesz i dodasz, pozostaje po "
+"wybraniu innego."
+
+msgid "Filter settings"
+msgstr "Filtruj ustawienia"
+
+msgid "Reset this page"
+msgstr "Resetuj tę stronę"
+
+msgid "Reset all"
+msgstr "Resetuj wszystko"
+
+msgid "One page has to stay visible."
+msgstr "Jedna strona musi pozostać widoczna."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Pokazać ponownie wszystko, co jest ukryte w ustawieniach procesu, filamentu "
+"i drukarki?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK i Zastosuj przełączają też ustawienia na własny widok."
+
 #, boost-format
 msgid "The %1% extruder has no usable nozzle. Check it before you print."
 msgstr "Ekstruder (%1%) nie ma użytecznej dyszy. Sprawdź ją przed drukowaniem."
@@ -62607,6 +62652,21 @@ msgstr ""
 #, c-format
 #~ msgid "The %s extruder has no usable nozzle of this project's diameter."
 #~ msgstr "Ekstruder (%s) nie ma użytecznej dyszy o średnicy z tego projektu."
+
+#~ msgid ""
+#~ "Your own choice: right-click a setting, a section title or a page to hide "
+#~ "it. Settings you have changed stay visible."
+#~ msgstr ""
+#~ "Twój własny wybór: kliknij prawym przyciskiem ustawienie, tytuł sekcji "
+#~ "lub stronę, aby je ukryć. Zmienione przez ciebie ustawienia pozostają "
+#~ "widoczne."
+
+#~ msgid ""
+#~ "You hid every page here, so all of them show. Right-click a page's tab to "
+#~ "change that."
+#~ msgstr ""
+#~ "Wszystkie strony są ukryte, dlatego widać je wszystkie. Aby to zmienić, "
+#~ "kliknij prawym przyciskiem kartę strony."
 
 #~ msgid "Settings hidden by the Bambu view"
 #~ msgstr "Ustawienia ukryte przez widok Bambu"
