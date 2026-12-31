@@ -84,8 +84,9 @@ struct TwoExtruders
 void read_h3c(MachineObject& obj, bool with_ams)
 {
     json print = json::parse(PretendPrinter::h3c_masked_print());
-    if (!with_ams)
-        print["ams"]["ams"] = json::array();
+    // The recording lacks the flag strings, without which parse_new_info reads no nozzles.
+    print["cfg"] = print["fun"] = print["stat"] = "";
+    print["aux"] = "1000";
     obj.printer_type = "N10";
     if (with_ams)
         obj.parse_ams_report(print, false);
@@ -356,6 +357,7 @@ TEST_CASE("a nozzle rack without its AMS: filaments are matched to the holders t
     read_h3c(obj, false);
     REQUIRE_FALSE(obj.has_ams());
     REQUIRE(obj.is_rack_printer());
+    REQUIRE(obj.rack_bound_slots().size() == 9);
     const std::vector<FilamentInfo> job { filament(0, "PLA", "#000000FF"), filament(1, "PLA", "#00AE42FF") };
 
     SECTION("both materials are set on a holder")

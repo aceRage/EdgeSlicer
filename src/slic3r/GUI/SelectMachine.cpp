@@ -3382,15 +3382,18 @@ void SelectMachineDialog::update_spool_holder_mapping(MachineObject* obj_, bool 
         return;
     m_confirmed_tray_dropped = false;
     // With a nozzle rack the person may have picked a holder: keep that while the printer still has it.
-    if (obj_->is_rack_printer() && !m_ams_mapping_result.empty()) {
-        auto unmapped = [this]() {
-            return std::count_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(), [](const FilamentInfo& f) { return f.tray_id < 0; });
+    // As long as nothing is mapped, look again: the printer may have reported its nozzles or a spool since.
+    if (obj_->is_rack_printer()) {
+        auto mapped_count = [this]() {
+            return std::count_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(), [](const FilamentInfo& f) { return f.tray_id >= 0; });
         };
-        const auto before = unmapped();
+        const auto before = mapped_count();
         obj_->is_valid_mapping_result(m_ams_mapping_result);
-        if (unmapped() != before)
+        const auto after = mapped_count();
+        if (after != before)
             sync_ams_mapping_result(m_ams_mapping_result);
-        return;
+        if (after > 0)
+            return;
     }
     std::vector<FilamentInfo> mapped;
     BambuSendMapping::map_to_spool_holders(obj_, m_filaments, fil_map, printer_physical_extruder_map(), mapped);
