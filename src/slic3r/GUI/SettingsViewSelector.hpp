@@ -10,8 +10,8 @@ namespace GUI {
 
 class SegmentedToggle;
 
-// The Basic | Advanced | Bambu selector that replaced the "Advance" switch in the sidebar header and in
-// the filament / printer tab header (tests/design_view_modes.md, D1). A three-segment pill when the
+// The Basic | Advanced | Bambu | Custom selector that replaced the "Advance" switch in the sidebar header and in
+// the filament / printer tab header (tests/design_view_modes.md, D1). A four-segment pill when the
 // header row has room, a compact dropdown when it does not. It stays enabled in Developer mode, which is
 // a flag on top of the view (owner, 2026-11-25). Choosing writes AppConfig through GUI_App::save_view_choice().
 class SettingsViewSelector : public wxPanel

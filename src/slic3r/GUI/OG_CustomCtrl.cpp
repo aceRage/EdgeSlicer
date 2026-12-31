@@ -68,6 +68,7 @@ OG_CustomCtrl::OG_CustomCtrl(   wxWindow*            parent,
     this->Bind(wxEVT_PAINT,     &OG_CustomCtrl::OnPaint, this);
     this->Bind(wxEVT_MOTION,    &OG_CustomCtrl::OnMotion, this);
     this->Bind(wxEVT_LEFT_DOWN, &OG_CustomCtrl::OnLeftDown, this);
+    this->Bind(wxEVT_RIGHT_UP,  &OG_CustomCtrl::OnRightUp, this);
     this->Bind(wxEVT_LEAVE_WINDOW, &OG_CustomCtrl::OnLeaveWin, this);
 }
 
@@ -388,6 +389,7 @@ std::vector<AgentRegion> OG_CustomCtrl::agent_regions() const
     dc.SetFont(m_font);
     const wxCoord h_pos = const_cast<OG_CustomCtrl*>(this)->get_title_width() * m_em_unit + 4;
     wxCoord       v_pos = 0;
+    const bool    menu  = opt_group->m_has_view_menu && opt_group->m_has_view_menu();
     for (const CtrlLine& line : ctrl_lines) {
         if (!line.is_visible)
             continue;
@@ -395,6 +397,23 @@ std::vector<AgentRegion> OG_CustomCtrl::agent_regions() const
         v_pos += line.height;
         const std::vector<Option>& options = line.og_line.get_options();
         const bool                 to_sys  = line.og_line.undo_to_sys;
+
+        // Custom settings view: the row takes a right-click.
+        if (menu && !line.is_separator()) {
+            AgentRegion row;
+            row.kind  = "setting_row";
+            row.label = line.og_line.label;
+            if (row.label.IsEmpty())
+                row.label = from_u8(line_view_key(line.og_line));
+            row.value        = shown_although_hidden(line.show)               ? wxString("hidden, shown anyway") :
+                               line.show == LineShow::ShownNotInBambu ? wxString("not in Bambu Studio") :
+                                                                                wxString();
+            row.rect         = wxRect(0, top, std::max(1, int(h_pos)), line.height);
+            row.at           = wxPoint(row.rect.width / 2, top + line.height / 2);
+            row.left         = false;
+            row.left_instead = "use the row's own controls";
+            regions.push_back(std::move(row));
+        }
 
         // The state of each icon first: most rows have none to show.
         std::vector<std::string> states(options.size());
@@ -454,9 +473,8 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
         if (!line.is_visible) continue;
         const wxCoord top = next_top;
         next_top += line.height;
-        if (line.not_in_bambu && is_point_in_rect(pos, line.rect_chip)) {
-            tooltip = _L("Not shown in Bambu Studio. Shown because it differs from the system preset, the object overrides it, "
-                         "or you opened it from search.");
+        if (line.has_chip() && is_point_in_rect(pos, line.rect_chip)) {
+            tooltip = line.chip_tooltip();
             line.is_focused = false;
             break;
         }
@@ -579,6 +597,27 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
     SetFocusIgnoringChildren();
 }
 
+// The settings view's menu for the row under the pointer (Custom view: "Hide this setting" ...).
+void OG_CustomCtrl::OnRightUp(wxMouseEvent& event)
+{
+    const wxPoint pos  = event.GetLogicalPosition(wxClientDC(this));
+    const Line*   row  = nullptr;
+    wxCoord       next = 0; // as OnPaint() stacks the lines
+    for (const CtrlLine& line : ctrl_lines) {
+        if (!line.is_visible)
+            continue;
+        next += line.height;
+        if (pos.y < next) {
+            if (!line.is_separator())
+                row = &line.og_line;
+            break;
+        }
+    }
+    // The entry picked may have rebuilt the page: nothing of this control is used after it.
+    if (!opt_group->m_on_view_menu || !opt_group->m_on_view_menu(row, this))
+        event.Skip();
+}
+
 void OG_CustomCtrl::OnLeaveWin(wxMouseEvent& event)
 {
     for (CtrlLine& line : ctrl_lines)
@@ -603,17 +642,24 @@ bool OG_CustomCtrl::update_visibility(const ViewFilter& filter)
     // `line_mode <= level`, a widget-only row (no option) counting as Simple. In the Bambu view a
     // widget-only row follows its group: shown while the group shows at least one option line.
     bool has_visible_option_line = false;
-    if (filter.bambu())
+    bool has_line_hidden_by_user = false; // Custom view
+    if (filter.keyed())
         for (const CtrlLine& line : ctrl_lines)
-            if (!line.is_separator() && !line.og_line.get_options().empty() && line.og_line.toggle_visible &&
-                Slic3r::shown(line_show(filter, line_option_ids(line.og_line), line_mode(line.og_line))))
-                has_visible_option_line = true;
+            if (!line.is_separator() && !line.og_line.get_options().empty() && line.og_line.toggle_visible) {
+                const std::vector<std::string> ids  = line_option_ids(line.og_line);
+                const std::string              row  = line_view_key(line.og_line);
+                const ConfigOptionMode         mode = line_mode(line.og_line);
+                if (Slic3r::shown(line_show(filter, ids, mode, row)))
+                    has_visible_option_line = true;
+                else if (line_hidden_by_user(filter, ids, mode, row))
+                    has_line_hidden_by_user = true;
+            }
 
     bool has_visible_lines = false;
     for (CtrlLine& line : ctrl_lines) {
         line.update_visibility(line.og_line.get_options().empty() ?
-                                   widget_line_show(filter, has_visible_option_line, line_mode(line.og_line)) :
-                                   line_show(filter, line_option_ids(line.og_line), line_mode(line.og_line)));
+                                   widget_line_show(filter, has_visible_option_line, line_mode(line.og_line), has_line_hidden_by_user) :
+                                   line_show(filter, line_option_ids(line.og_line), line_mode(line.og_line), line_view_key(line.og_line)));
         if (line.is_visible) {
             v_pos += (wxCoord)line.height;
 
@@ -853,7 +899,7 @@ void OG_CustomCtrl::CtrlLine::reset_height()
     }
 }
 
-void OG_CustomCtrl::CtrlLine::update_visibility(LineShow show)
+void OG_CustomCtrl::CtrlLine::update_visibility(LineShow line_show)
 {
     if (og_line.is_separator())
         return;
@@ -863,8 +909,8 @@ void OG_CustomCtrl::CtrlLine::update_visibility(LineShow show)
     // box) is shown in every mode (Bambu view: while its group shows an option line). front() of its empty option list read
     // null + 0x180 here (owner crash 2026-11-10, clicking Printer settings > Extruder 1 on any printer): line_mode() and
     // line_option_ids() handle the empty list.
-    is_visible   = og_line.toggle_visible && Slic3r::shown(show);
-    not_in_bambu = show == LineShow::ShownNotInBambu;
+    show       = line_show;
+    is_visible = og_line.toggle_visible && Slic3r::shown(show);
 
     if (draw_just_act_buttons)
         return;
@@ -920,13 +966,22 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
     bool suppress_hyperlinks = false;
     if (draw_just_act_buttons) {
         //BBS: GUI refactor
+        wxCoord end = h_pos;
         if (field && field->undo_bitmap()) {
             // if (field)
             //  BBS: new layout
             const wxPoint pos = draw_act_bmps(dc, wxPoint(h_pos, v_pos), field->undo_to_sys_bitmap()->bmp(),
                                               field->undo_bitmap()->bmp(), field->blink());
+            end = pos.x;
             if (field->has_edit_ui())
-                draw_edit_bmp(dc, pos, *field->edit_bitmap());
+                end = draw_edit_bmp(dc, pos, *field->edit_bitmap());
+        }
+        // No label here (a G-code box): the chip stands after the icons.
+        rect_chip = wxRect();
+        if (has_chip()) {
+            rect_label = wxRect(end, v_pos, 1, height);
+            draw_chip(dc, v_pos, ctrl->GetSize().GetWidth());
+            rect_label = wxRect();
         }
         return;
     }
@@ -975,8 +1030,8 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
         // BBS
         h_pos = draw_text(dc, wxPoint(h_pos + flow_icon_offset, v_pos), label /* + ":" */, text_clr, ctrl->opt_group->label_width * ctrl->m_em_unit - flow_icon_offset, is_url_string, true);
         rect_chip = wxRect();
-        if (not_in_bambu)
-            draw_not_in_bambu_chip(dc, v_pos, h_pos - ctrl->m_h_gap);
+        if (has_chip())
+            draw_chip(dc, v_pos, h_pos - ctrl->m_h_gap);
     }
 
     // Widget rows have no Field; use the line's undo state and reserve the same
@@ -1146,7 +1201,25 @@ wxCoord OG_CustomCtrl::CtrlLine::draw_text(wxDC &dc, wxPoint pos, const wxString
     return pos.x + width + ctrl->m_h_gap;
 }
 
-void OG_CustomCtrl::CtrlLine::draw_not_in_bambu_chip(wxDC& dc, wxCoord v_pos, wxCoord column_end)
+wxString OG_CustomCtrl::CtrlLine::chip_tooltip() const
+{
+    switch (show) {
+    case LineShow::ShownNotInBambu:
+        return _L("Not shown in Bambu Studio. Shown because it differs from the system preset, the object overrides it, "
+                  "or you opened it from search.");
+    case LineShow::ShownHiddenChanged:
+        return _L("You hid this setting. It is shown because its value differs from the system preset, or the object overrides it.");
+    case LineShow::ShownHiddenUnsaved:
+        return _L("You hid this setting. It is shown because its value is not saved yet.");
+    case LineShow::ShownHiddenRevealed:
+        return _L("You hid this setting. It is shown because you opened it.");
+    case LineShow::Hidden:
+    case LineShow::Shown: break;
+    }
+    return wxString();
+}
+
+void OG_CustomCtrl::CtrlLine::draw_chip(wxDC& dc, wxCoord v_pos, wxCoord column_end)
 {
     // Colours from tests/mockups/view_modes.html (--chip / --chip-fg), light and dark. The chip is text, so
     // the marker never relies on colour alone; its tooltip says why the line is shown.
@@ -1165,10 +1238,11 @@ void OG_CustomCtrl::CtrlLine::draw_not_in_bambu_chip(wxDC& dc, wxCoord v_pos, wx
     const int pad_x = ctrl->FromDIP(5);
     const int pad_y = ctrl->FromDIP(1);
     int       left  = (rect_label.IsEmpty() ? column_end : rect_label.GetRight()) + ctrl->FromDIP(6);
-    wxString  text  = _L("Not in Bambu Studio");
-    wxSize    ts    = dc.GetTextExtent(text);
+    const bool by_user = shown_although_hidden(show);
+    wxString   text    = by_user ? _CTX(L_CONTEXT("Hidden", "Settings view"), "Settings view") : _L("Not in Bambu Studio");
+    wxSize     ts      = dc.GetTextExtent(text);
     if (left + ts.x + 2 * pad_x > column_end) {
-        text = "E"; // EdgeSlicer
+        text = by_user ? text.Left(1) : wxString("E"); // EdgeSlicer
         ts   = dc.GetTextExtent(text);
     }
     const int w = ts.x + 2 * pad_x;
