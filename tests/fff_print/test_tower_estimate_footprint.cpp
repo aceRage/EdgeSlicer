@@ -6,6 +6,7 @@
 
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -17,6 +18,7 @@
 
 #include <boost/filesystem.hpp>
 
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -122,26 +124,14 @@ WipeTowerFootprint estimate(const DynamicPrintConfig &cfg, size_t filaments)
 // brim x (1 / cos(2.25 deg) - 1) outside the brim width, 0.004 mm at a 5 mm brim.
 constexpr double ROUNDING = 0.01;
 
-} // namespace
-
-TEST_CASE("The generated prime tower stays inside the estimate it is placed with", "[WipeTower][TowerEstimateFootprint]")
+// Slices the plate and checks the first layer the tower really gets, brim included, against the estimate's footprint at the
+// same place. `fills_box`: also that the estimate is not larger than the tower needs.
+void check_tower_inside_estimate(const Machine &m, const DynamicPrintConfig &cfg, int filaments, bool fills_box)
 {
-    const Machine    *machine   = GENERATE(&X1C, &U1, &K3);
-    const std::string wall      = GENERATE("rectangle", "rib");
-    const double      width     = GENERATE(30., 40., 60.);
-    const int         filaments = GENERATE(2, 4);
-    // A cyclic tool order changes to every filament on every layer, one change more than the default order.
-    const std::string order     = GENERATE("default", "cyclic");
-    if (machine->bbl && order == "cyclic")
-        return; // a Type 1 tower's estimate counts every filament's purge as it is
-    CAPTURE(machine->printer, wall, width, filaments, order);
-
-    DynamicPrintConfig cfg = machine_config(*machine, size_t(filaments), wall.c_str(), width);
-    cfg.set_deserialize_strict({ { "toolchange_ordering", order } });
-    REQUIRE(resolve_wipe_tower_type(cfg) == (machine->bbl ? WipeTowerType::Type1 : WipeTowerType::Type2));
+    REQUIRE(resolve_wipe_tower_type(cfg) == (m.bbl ? WipeTowerType::Type1 : WipeTowerType::Type2));
     Print print;
     Model model;
-    apply_plate(print, model, *machine, cfg, size_t(filaments));
+    apply_plate(print, model, m, cfg, size_t(filaments));
     REQUIRE_NOTHROW(print.process());
     REQUIRE(print.wipe_tower_data().wipe_tower_mesh_data.has_value());
 
@@ -149,6 +139,7 @@ TEST_CASE("The generated prime tower stays inside the estimate it is placed with
     const WipeTowerFootprint fp     = estimate(cfg, size_t(filaments));
     const Polygon            placed = placed_wipe_tower_footprint(cfg, fp, anchor);
     Polygon                  bottom = print.wipe_tower_data().wipe_tower_mesh_data->bottom; // brim included
+    bottom.rotate(Geometry::deg2rad(wipe_tower_rotation_deg(cfg)));
     bottom.translate(Point::new_scale(anchor.x(), anchor.y()));
 
     const BoundingBox made = get_extents(bottom), reserved = get_extents(placed);
@@ -165,10 +156,56 @@ TEST_CASE("The generated prime tower stays inside the estimate it is placed with
     CHECK(diff(Polygons{ bottom }, offset(placed, float(scale_(ROUNDING)))).empty());
     // Nor does the estimate push a tower off a position it fits: a Type 2 rib tower fills the box (its ribs are cut by
     // the first layer's share of the tower height, which the estimate leaves out).
-    if (!machine->bbl && wall == "rib" && filaments == 4) {
+    if (fills_box) {
         CHECK(right >= -0.4);
         CHECK(back >= -0.4);
     }
+}
+
+} // namespace
+
+TEST_CASE("The generated prime tower stays inside the estimate it is placed with", "[WipeTower][TowerEstimateFootprint]")
+{
+    const Machine    *machine   = GENERATE(&X1C, &U1, &K3);
+    const std::string wall      = GENERATE("rectangle", "rib");
+    const double      width     = GENERATE(30., 40., 60.);
+    const int         filaments = GENERATE(2, 4);
+    // A cyclic tool order changes to every filament on every layer, one change more than the default order.
+    const std::string order     = GENERATE("default", "cyclic");
+    if (machine->bbl && order == "cyclic")
+        return; // a Type 1 tower's estimate counts every filament's purge as it is
+    CAPTURE(machine->printer, wall, width, filaments, order);
+
+    DynamicPrintConfig cfg = machine_config(*machine, size_t(filaments), wall.c_str(), width);
+    cfg.set_deserialize_strict({ { "toolchange_ordering", order } });
+    check_tower_inside_estimate(*machine, cfg, filaments, !machine->bbl && wall == "rib" && filaments == 4);
+}
+
+TEST_CASE("Without the rib fillet the prime tower stays inside its estimate", "[WipeTower][TowerEstimateFootprint]")
+{
+    // The ribs end in square corners. The brim's mitred corners reach up to sqrt(2) x its width past them.
+    const Machine *machine   = GENERATE(&X1C, &U1, &K3);
+    const double   width     = GENERATE(30., 40., 60.);
+    const int      filaments = GENERATE(2, 4);
+    CAPTURE(machine->printer, width, filaments);
+    DynamicPrintConfig cfg = machine_config(*machine, size_t(filaments), "rib", width);
+    const WipeTowerFootprint with_fillet = estimate(cfg, size_t(filaments));
+    cfg.set_deserialize_strict({ { "wipe_tower_fillet_wall", "0" } });
+    REQUIRE(with_fillet.brim_width > 1.);
+    CHECK_THAT(estimate(cfg, size_t(filaments)).brim_width, Catch::Matchers::WithinAbs(std::sqrt(2.) * with_fillet.brim_width, 0.001));
+    check_tower_inside_estimate(*machine, cfg, filaments, !machine->bbl && filaments == 4);
+}
+
+TEST_CASE("A turned prime tower stays inside its turned estimate", "[WipeTower][TowerEstimateFootprint]")
+{
+    const Machine    *machine = GENERATE(&U1, &K3);
+    const std::string wall    = GENERATE("rectangle", "rib");
+    const std::string fillet  = GENERATE("0", "1");
+    CAPTURE(machine->printer, wall, fillet);
+    DynamicPrintConfig cfg = machine_config(*machine, 4, wall.c_str(), 40.);
+    cfg.set_deserialize_strict({ { "wipe_tower_fillet_wall", fillet }, { "wipe_tower_rotation_angle", 30 } });
+    REQUIRE(wipe_tower_rotation_deg(cfg) == 30.);
+    check_tower_inside_estimate(*machine, cfg, 4, false);
 }
 
 TEST_CASE("A prime tower fitted flush to the bed edge slices", "[WipeTower][TowerEstimateFootprint]")
@@ -178,10 +215,13 @@ TEST_CASE("A prime tower fitted flush to the bed edge slices", "[WipeTower][Towe
         const Machine *machine;
         const char    *wall;
         double         width;
+        const char    *fillet = "1";
     };
-    const Case c = GENERATE(Case{ &K3, "rib", 40. }, Case{ &K3, "rectangle", 40. }, Case{ &U1, "rib", 30. }, Case{ &U1, "rib", 40. });
-    CAPTURE(c.machine->printer, c.wall, c.width);
+    const Case c = GENERATE(Case{ &K3, "rib", 40. }, Case{ &K3, "rectangle", 40. }, Case{ &U1, "rib", 30. }, Case{ &U1, "rib", 40. },
+                            Case{ &K3, "rib", 40., "0" }, Case{ &U1, "rib", 40., "0" });
+    CAPTURE(c.machine->printer, c.wall, c.width, c.fillet);
     DynamicPrintConfig       cfg = machine_config(*c.machine, 4, c.wall, c.width);
+    cfg.set_deserialize_strict({ { "wipe_tower_fillet_wall", c.fillet } });
     const WipeTowerFootprint fp  = estimate(cfg, 4);
     const BoundingBoxf       bed(cfg.option<ConfigOptionPoints>("printable_area")->values);
     const Vec2d              flush(bed.max.x() - fp.width - fp.brim_width - ROUNDING, bed.max.y() - fp.depth - fp.brim_width - ROUNDING);

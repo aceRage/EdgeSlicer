@@ -82,6 +82,20 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
     return WipeTower2::cone_base_polygon(width, depth, height, cone ? cone_angle->getFloat() : 0.);
 }
 
+// How far the brim of a rib tower without the fillet reaches past the box around its ribs, on each side. A rib ends in a
+// square corner that points out of the box, and the brim is an offset with mitred corners (the generators' brim loops and
+// Print::_make_wipe_tower()'s outline), so it reaches past the corner by more than its width. Measured with that offset on
+// the corner of a rib at 45 degrees, where it reaches farthest; a tower's ribs lie close to it, as the body is squared.
+static double square_rib_brim_reach(double brim_width)
+{
+    if (brim_width <= EPSILON)
+        return brim_width;
+    const coord_t  half = scaled<coord_t>(10.);
+    const Polygon  rib({ { -half, 0 }, { 0, -half }, { half, 0 }, { 0, half } });
+    const Polygons brim = offset(rib, float(scale_(brim_width)));
+    return brim.empty() ? brim_width : std::max(brim_width, unscaled<double>(get_extents(brim).max.x() - half));
+}
+
 WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_ids, double layer_height, double max_object_height, bool plate_tower, double purge_factor)
 {
     WipeTowerFootprint footprint;
@@ -487,6 +501,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // features on (WipeTower::reserve_entry_run_in()).
     if (type1)
         footprint.brim_width = std::max(footprint.brim_width, TowerInterface::entry_run_in_reserve(config, filament_ids, perimeter_width));
+    // Ribs without the fillet end in square corners, which the brim follows (a tower without the option takes its default, on).
+    const ConfigOption *fillet = option_of(config, "wipe_tower_fillet_wall");
+    if (rib_wall && fillet != nullptr && !fillet->getBool())
+        footprint.brim_width = square_rib_brim_reach(footprint.brim_width);
     return footprint;
 }
 
