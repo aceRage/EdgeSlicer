@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-31 00:03-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -14197,6 +14197,9 @@ msgstr "Calibrazione in corso"
 msgid "No step selected"
 msgstr "Nessun passaggio selezionato"
 
+msgid "The printer is printing."
+msgstr "La stampante sta stampando."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitoraggio registrazione automatica"
 
@@ -16923,12 +16926,15 @@ msgstr "Rack dell'estrusore %d: %s mm (slot nell'ordine del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Dimensioni ugello in questo progetto: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Nessun processo è adatto a questa dimensione di ugello"
+
+msgid "Nozzles"
+msgstr "Ugelli"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenti di questo piatto che stampano qui: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Nessun processo è adatto a questa dimensione di ugello"
 
 msgid "Click to change the nozzle."
 msgstr "Clicca per cambiare l'ugello."
@@ -17161,6 +17167,13 @@ msgstr ""
 "Ci sono alcuni filamenti sconosciuti mappati su un profilo generico. "
 "Aggiorna EdgeSlicer o riavvia EdgeSlicer per verificare se è presente un "
 "aggiornamento dei profili di sistema."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Per questi slot non è stato trovato alcun profilo del loro materiale. Scegli "
+"il filamento giusto per ciascuno prima di eseguire lo slicing:"
 
 #, c-format
 msgid ""
@@ -25067,6 +25080,10 @@ msgid " and %1% more"
 msgstr " e altri %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Tesa di %1% accorciata al limite della portata della sua testina."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Tesa di %1% accorciata al limite della portata di ogni ugello."
 
@@ -25077,6 +25094,15 @@ msgstr "Tesa di %1% accorciata al limite della portata dell'ugello sinistro."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Tesa di %1% accorciata al limite della portata dell'ugello destro."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Gonna accorciata al limite dell'area che le modalità Copia e Specchia "
+"lasciano libera."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Gonna accorciata al limite della portata della sua testina."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Gonna accorciata al limite della portata di ogni ugello."
@@ -25192,13 +25218,11 @@ msgstr "ugello %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Il filamento %1% è assegnato all'ugello %2%, ma una parte di %3% è fuori da "
-"ciò che quell'ugello può raggiungere (%4%): fino a %5$.1f mm, a X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f."
+"La testina del filamento %1% raggiunge solo %2%, ma una parte della stampa "
+"(%3%) è fuori: fino a %4$.1f mm, a X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25206,6 +25230,26 @@ msgid ""
 msgstr ""
 "Sposta gli oggetti verso il centro del piatto, imposta il tipo di gonna su "
 "Per oggetto oppure disattiva la gonna."
+
+msgid "Move the object into that area."
+msgstr "Sposta l'oggetto in quell'area."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Sposta l'oggetto in quell'area, oppure stampalo con un filamento la cui "
+"testina lo raggiunge."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Il filamento %1% è assegnato all'ugello %2%, ma una parte di %3% è fuori da "
+"ciò che quell'ugello può raggiungere (%4%): fino a %5$.1f mm, a X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25434,6 +25478,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"La torre di spurgo è fuori da ciò che la testina del filamento %1% può "
+"raggiungere (X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Sposta la torre di spurgo "
+"verso il centro del piatto."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25515,6 +25569,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "tutto ciò che stampa, o la torre di spurgo"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"%1% è fuori da ciò che la testina del filamento %2% può raggiungere (%3%)."
 
 #, boost-format
 msgid ""
@@ -49738,6 +49797,24 @@ msgstr ""
 "La temperatura non deve superare la temperatura di distorsione termica del "
 "filamento"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Lo slot %1% contiene %2%, che può essere riscaldato al massimo a %3%. "
+"Abbassa la temperatura o prima toglilo dall'AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Non è nota alcuna temperatura di essiccazione per il filamento nello slot "
+"%1% (%2%), quindi il limite è quello del PLA: %3%. Imposta il filamento "
+"dello slot o prima toglilo dall'AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Il valore di tempo minimo non può essere inferiore a 1."
 
@@ -56244,9 +56321,6 @@ msgstr "Ora questo file non può essere avviato da qui."
 msgid "The printer has a paused print."
 msgstr "La stampante ha una stampa in pausa."
 
-msgid "The printer is printing."
-msgstr "La stampante sta stampando."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Termina o annulla quel lavoro prima di avviarne un altro."
 
@@ -61215,9 +61289,6 @@ msgstr "Statistiche materiali private"
 
 msgid "IP-Address"
 msgstr "Indirizzo IP"
-
-msgid "Nozzles"
-msgstr "Ugelli"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

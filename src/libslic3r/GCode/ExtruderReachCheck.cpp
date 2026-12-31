@@ -164,13 +164,16 @@ ReachCheckResult find_reach_misses(const std::vector<GCodeProcessorResult::MoveV
 
 bool extruder_reach_check_applies(const Print &print)
 {
-    const size_t extruders = print.config().nozzle_diameter.size();
-    if (!print.is_BBL_printer() || extruders < 2 || !is_bambu_grouping_machine(print.config(), extruders))
+    const size_t extruders   = print.config().nozzle_diameter.size();
+    const bool   fixed_tools = print.has_fixed_tools();
+    if (!fixed_tools && (!print.is_BBL_printer() || extruders < 2 || !is_bambu_grouping_machine(print.config(), extruders)))
         return false;
     // These two write their lines themselves, from the bed's size and not per nozzle.
     const CalibMode calib = print.calib_mode();
     if (calib == CalibMode::Calib_PA_Line || calib == CalibMode::Calib_PA_Pattern)
         return false;
+    if (fixed_tools)
+        return !print.fixed_tool_areas().printable.empty();
     const ExtruderAreas areas = print.get_extruder_areas();
     return areas.multi() && (areas.has_exclusive_regions() || areas.has_height_limits());
 }
@@ -245,13 +248,17 @@ void check_gcode_extruder_reach(const Print &print, const GCodeProcessorResult &
     if (!extruder_reach_check_applies(print))
         return;
     const auto          t0    = std::chrono::steady_clock::now();
-    const ExtruderAreas areas = print.get_extruder_areas();
+    const bool          fixed_tools = print.has_fixed_tools();
+    const ExtruderAreas areas  = fixed_tools ? print.fixed_tool_areas() : print.get_extruder_areas();
     const Vec3d         origin = print.get_plate_origin();
 
-    // The nozzle the G-code uses: the grouping's, which can differ per layer, else the plate's filament map.
+    // The nozzle the G-code uses: the filament's own tool, or the grouping's, which can differ per layer, else the plate's
+    // filament map.
     const auto              group = print.get_layered_nozzle_group_result();
     const std::vector<int> &map   = print.config().filament_map.values;
-    const auto extruder_of = [&group, &map](int filament, int layer) {
+    const auto extruder_of = [&group, &map, &print, fixed_tools](int filament, int layer) {
+        if (fixed_tools)
+            return filament >= 0 ? print.fixed_tool_of_filament(unsigned(filament)) : -1;
         if (group)
             if (const int extruder = group->get_extruder_id(filament, layer); extruder >= 0)
                 return extruder;
@@ -282,6 +289,18 @@ void check_gcode_extruder_reach(const Print &print, const GCodeProcessorResult &
 
         if (!text.empty())
             text += "\n";
+        if (fixed_tools) {
+            text += Slic3r::format(_u8L("The tool of filament %1% can reach only %2%, but part of %3% is outside that: "
+                                        "up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."),
+                                   miss.filament + 1, range, part_text(miss.part, object_names(objects)), miss.outside, miss.furthest.x(),
+                                   miss.furthest.y(), miss.furthest.z());
+            text += " ";
+            text += miss.part == ReachPart::Skirt ?
+                        _u8L("Move the objects toward the middle of the plate, set the skirt type to Per object, or turn the skirt off.") :
+                    print.print_mode().copy_or_mirror() ? _u8L("Move the object into that area.") :
+                        _u8L("Move the object into that area, or print it with a filament whose tool reaches it.");
+            continue;
+        }
         text += Slic3r::format(_u8L("Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what that nozzle can reach (%4%): "
                                     "up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:%8$.1f."),
                                miss.filament + 1, nozzle, part_text(miss.part, object_names(objects)), range, miss.outside,
