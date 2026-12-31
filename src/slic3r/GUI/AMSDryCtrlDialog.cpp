@@ -291,7 +291,7 @@ void AMSDryCtrlDialog::revalidate()
     long     temp = 0, hours = 0;
     const int i = selected_index();
     if (idle && i >= 0 && read_inputs(temp, hours)) {
-        const Check c = check_request(m_unit_type, m_types[i], int(temp), int(hours), m_printing, m_loaded);
+        const Check c = check_request(m_unit_type, m_types[i], int(temp), int(hours), m_printing, m_loaded, ams->dry.firmware_max_hours);
         can_start     = c.can_start;
         for (Issue issue : c.issues) {
             switch (issue) {
@@ -364,7 +364,7 @@ void AMSDryCtrlDialog::update(MachineObject *obj)
     recommended_temp(m_unit_type, loaded, m_printing, &default_type);
 
     Limits lim;
-    limits_for(m_unit_type, lim);
+    limits_for(m_unit_type, lim, ams->dry.firmware_max_hours);
     m_temp_input->SetHint(wxString::Format("%d-%d", lim.min_temp, lim.max_temp) + deg());
     m_hours_input->SetHint(wxString::Format("%d-%d h", lim.min_hours, lim.max_hours));
 
@@ -477,7 +477,7 @@ void AMSDryCtrlDialog::on_start()
         return;
     // A spool may have been put in, or a print started, since the button was last checked.
     read_unit(*ams);
-    if (!check_request(m_unit_type, m_types[i], int(temp), int(hours), m_printing, m_loaded).can_start) {
+    if (!check_request(m_unit_type, m_types[i], int(temp), int(hours), m_printing, m_loaded, ams->dry.firmware_max_hours).can_start) {
         revalidate();
         return;
     }

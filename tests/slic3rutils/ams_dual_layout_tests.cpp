@@ -268,11 +268,20 @@ TEST_CASE("Hardware limits per heated unit", "[AmsDrying]")
     CHECK(l.min_temp == 45);
     CHECK(l.max_temp == 65);
     CHECK(l.min_hours == 1);
-    CHECK(l.max_hours == 24);
+    CHECK(l.max_hours == 72);
     REQUIRE(limits_for(AmsDual::UNIT_N3S, l)); // AMS HT
     CHECK(l.min_temp == 45);
     CHECK(l.max_temp == 85);
+    CHECK(l.min_hours == 1);
+    CHECK(l.max_hours == 72);
     CHECK_FALSE(limits_for(AmsDual::UNIT_AMS, l));
+    // A firmware that still caps at 24 h is respected; a higher report does not raise 72.
+    REQUIRE(limits_for(AmsDual::UNIT_N3F, l, 24));
+    CHECK(l.max_hours == 24);
+    REQUIRE(limits_for(AmsDual::UNIT_N3S, l, 24));
+    CHECK(l.max_hours == 24);
+    REQUIRE(limits_for(AmsDual::UNIT_N3F, l, 100));
+    CHECK(l.max_hours == 72);
 }
 
 TEST_CASE("Drying presets are Bambu's, keyed by filament type", "[AmsDrying]")
@@ -360,15 +369,24 @@ TEST_CASE("Start is refused outside Bambu's limits", "[AmsDrying]")
     c = check_request(N3F, "WHATEVER", 50, 12, false, {});
     CHECK(has_issue(c, Issue::MayNotFullyDry));
 
-    // Hours.
-    c = check_request(N3F, "PLA", 45, 0, false, {});
-    CHECK_FALSE(c.can_start);
-    CHECK(has_issue(c, Issue::HoursBelowMin));
-    c = check_request(N3F, "PLA", 45, 25, false, {});
-    CHECK_FALSE(c.can_start);
-    CHECK(has_issue(c, Issue::HoursAboveMax));
-    CHECK(check_request(N3F, "PLA", 45, 24, false, {}).can_start);
-    CHECK(check_request(N3F, "PLA", 45, 1, false, {}).can_start);
+    // Hours: 1, 24, 36 and 72 start; 0 and 73 do not. Same range on AMS 2 Pro and AMS HT.
+    for (int unit : { N3F, N3S }) {
+        CAPTURE(unit);
+        c = check_request(unit, "PLA", 45, 0, false, {});
+        CHECK_FALSE(c.can_start);
+        CHECK(has_issue(c, Issue::HoursBelowMin));
+        c = check_request(unit, "PLA", 45, 73, false, {});
+        CHECK_FALSE(c.can_start);
+        CHECK(has_issue(c, Issue::HoursAboveMax));
+        CHECK(check_request(unit, "PLA", 45, 1, false, {}).can_start);
+        CHECK(check_request(unit, "PLA", 45, 24, false, {}).can_start);
+        CHECK(check_request(unit, "PLA", 45, 36, false, {}).can_start);
+        CHECK(check_request(unit, "PLA", 45, 72, false, {}).can_start);
+        // Older firmware that still caps at 24 h: 36 h is refused, 24 h is not.
+        CHECK_FALSE(check_request(unit, "PLA", 45, 36, false, {}, 24).can_start);
+        CHECK(has_issue(check_request(unit, "PLA", 45, 36, false, {}, 24), Issue::HoursAboveMax));
+        CHECK(check_request(unit, "PLA", 45, 24, false, {}, 24).can_start);
+    }
 
     // Heat distortion only matters with filament inserted: PLA's is 45 degC.
     c = check_request(N3S, "PLA", 55, 12, false, in_slot("PLA"));
@@ -382,6 +400,13 @@ TEST_CASE("Start is refused outside Bambu's limits", "[AmsDrying]")
     CHECK_FALSE(c.can_start);
     CHECK(has_issue(c, Issue::AbovePrintingLimit));
     CHECK(check_request(N3S, "ABS", 75, 8, true, in_slot("ABS")).can_start);
+    // A longer timer does not lift that cap.
+    c = check_request(N3S, "ABS", 80, 36, true, in_slot("ABS"));
+    CHECK_FALSE(c.can_start);
+    CHECK(has_issue(c, Issue::AbovePrintingLimit));
+    CHECK(check_request(N3S, "ABS", 75, 36, true, in_slot("ABS")).can_start);
+    CHECK(check_request(N3F, "PETG", 55, 72, true, in_slot("PETG")).can_start);
+    CHECK_FALSE(check_request(N3F, "PETG", 65, 72, true, in_slot("PETG")).can_start);
 
     // No heater, no drying.
     CHECK_FALSE(check_request(AmsDual::UNIT_AMS, "PLA", 45, 12, false, {}).can_start);
@@ -473,6 +498,44 @@ TEST_CASE("Start and Stop send exactly what Bambu Studio sends", "[AmsDrying]")
     CHECK(j["print"]["rotate_tray"].is_boolean());
     CHECK(j["print"]["sequence_id"].is_string());
     CHECK(j["print"].size() == 11);
+}
+
+TEST_CASE("A 36 hour or 72 hour start keeps the same payload fields", "[AmsDrying]")
+{
+    using namespace AmsDrying;
+    const int N3F = AmsDual::UNIT_N3F, N3S = AmsDual::UNIT_N3S;
+
+    const json h36 = start_command("1", 0, N3F, "PLA", 45, 36, false, false, {});
+    REQUIRE_FALSE(h36.is_null());
+    CHECK(h36["print"]["duration"] == 36);
+    CHECK(h36["print"]["command"] == "ams_filament_drying");
+    CHECK(h36["print"]["mode"] == 1);
+
+    const json h72 = start_command("2", 128, N3S, "PLA", 45, 72, true, false, in_slot("PLA"));
+    REQUIRE_FALSE(h72.is_null());
+    CHECK(h72["print"]["duration"] == 72);
+    CHECK(h72["print"]["ams_id"] == 128);
+
+    CHECK(start_command("3", 0, N3F, "PLA", 45, 0, false, false, {}).is_null());
+    CHECK(start_command("4", 0, N3F, "PLA", 45, 73, false, false, {}).is_null());
+    CHECK(start_command("5", 128, N3S, "PLA", 45, 73, false, false, {}).is_null());
+    // Firmware that still caps at 24 h: no start command for 36 h.
+    CHECK(start_command("6", 0, N3F, "PLA", 45, 36, false, false, {}, 24).is_null());
+    CHECK_FALSE(start_command("7", 0, N3F, "PLA", 45, 24, false, false, {}, 24).is_null());
+}
+
+TEST_CASE("A firmware hour cap is read from the unit report and kept across partial pushes", "[AmsDrying]")
+{
+    using namespace AmsDrying;
+    DryState st;
+    parse_dry_fields(json::parse(R"({"id":"0","dry_max_duration":24})"), st);
+    CHECK(st.firmware_max_hours == 24);
+    parse_dry_fields(json::parse(R"({"id":"0","humidity":"3"})"), st);
+    CHECK(st.firmware_max_hours == 24);
+    parse_dry_fields(json::parse(R"({"dry_setting":{"dry_max_hours":"36"}})"), st);
+    CHECK(st.firmware_max_hours == 36); // a later report with its own cap replaces the previous one
+    CHECK(reported_max_hours(json::parse(R"({"dry_max_duration":24})")) == 24);
+    CHECK(reported_max_hours(json::parse(R"({"ams":[]})")) == 0);
 }
 
 TEST_CASE("AMS 3H is nine slots and AMS 3P is seven", "[AmsDual][AmsTypes]")

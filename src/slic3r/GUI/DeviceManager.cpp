@@ -1974,7 +1974,7 @@ int MachineObject::command_ams_filament_drying_start(int ams_id, const std::stri
     const auto        it = amsList.find(id);
     const json        j  = it == amsList.end() || !it->second ? json() :
         GUI::AmsDrying::start_command(std::to_string(MachineObject::m_sequence_id++), ams_id, it->second->type, filament_type, temp, hours,
-                                      rotate_tray, ams_feeds_print(id), ams_loaded_slots(id));
+                                      rotate_tray, ams_feeds_print(id), ams_loaded_slots(id), it->second->dry.firmware_max_hours);
     if (j.is_null()) {
         BOOST_LOG_TRIVIAL(warning) << "command_ams_filament_drying_start: refused for ams " << ams_id << ", " << temp << " C";
         return -1;
@@ -3849,6 +3849,12 @@ void MachineObject::parse_ams_report(const json& jj, bool key_field_only)
                 /* remote drying state (AMS 2 Pro / AMS HT), DevFilaSystemParser::ParseAmsInfo */
                 try {
                     GUI::AmsDrying::parse_dry_fields(*it, curr_ams->dry);
+                    // A printer-wide cap on print.ams, when the firmware reports one there.
+                    if (jj.contains("ams") && jj["ams"].is_object()) {
+                        const int printer_cap = GUI::AmsDrying::reported_max_hours(jj["ams"]);
+                        if (printer_cap > 0 && (curr_ams->dry.firmware_max_hours <= 0 || printer_cap < curr_ams->dry.firmware_max_hours))
+                            curr_ams->dry.firmware_max_hours = printer_cap;
+                    }
                 } catch (...) {}
 
                 if (it->contains("humidity")) {
