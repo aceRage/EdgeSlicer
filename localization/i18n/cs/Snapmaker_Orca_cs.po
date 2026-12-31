@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -6198,6 +6198,11 @@ msgid ""
 msgstr ""
 "Hlášení o pádech jsou zapnutá. Vypnete je v Nastavení > Obecné > Soukromí."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "Soubor s rozvržením vlastního zobrazení nastavení nelze přečíst, proto nejsou skryta žádná nastavení."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6637,6 +6642,16 @@ msgid ""
 msgstr ""
 "Rozvržení vlastního zobrazení nastavení se nepodařilo uložit. Zůstane "
 "zachováno, dokud EdgeSlicer nezavřete."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "Soubor s rozvržením vlastního zobrazení nastavení byl poškozen. Zůstal jako %s ve složce s konfigurací a byl založen nový."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s obsahuje starší rozvržení: „Přizpůsobit zobrazení“ ho může importovat."
 
 msgid "Change Region"
 msgstr "Změnit region"
@@ -15992,7 +16007,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce nebo stránku je skryjete, nebo použijte ozubené kolo. Nastavení, která jste změnili, zůstávají viditelná."
+msgstr ""
+"Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce "
+"nebo stránku je skryjete, nebo použijte ozubené kolo. Nastavení, která jste "
+"změnili, zůstávají viditelná."
 
 msgid "Settings view"
 msgstr "Zobrazení nastavení"
@@ -61026,10 +61044,18 @@ msgstr "Vycházet z"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "Zobrazení, ze kterého toto vychází. Co skryjete a přidáte, zůstane, i když zvolíte jiné."
+msgstr ""
+"Zobrazení, ze kterého toto vychází. Co skryjete a přidáte, zůstane, i když "
+"zvolíte jiné."
 
 msgid "Filter settings"
 msgstr "Filtrovat nastavení"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Načte rozvržení ze souboru. Použije se, když kliknete na OK nebo Použít."
+
+msgid "Save the layout shown here to a file."
+msgstr "Uloží zde zobrazené rozvržení do souboru."
 
 msgid "Reset this page"
 msgstr "Obnovit tuto stránku"
@@ -61043,10 +61069,39 @@ msgstr "Jedna stránka musí zůstat viditelná."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Znovu zobrazit vše, co jste skryli v nastaveních procesu, filamentu a tiskárny?"
+msgstr ""
+"Znovu zobrazit vše, co jste skryli v nastaveních procesu, filamentu a "
+"tiskárny?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK a Použít také přepnou nastavení na vlastní zobrazení."
+
+msgid "Settings view layout"
+msgstr "Rozvržení zobrazení nastavení"
+
+msgid "Import a settings view layout"
+msgstr "Importovat rozvržení zobrazení nastavení"
+
+msgid "The file cannot be read."
+msgstr "Soubor nelze přečíst."
+
+msgid "The file holds no settings view layout."
+msgstr "Soubor neobsahuje žádné rozvržení zobrazení nastavení."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "Rozvržení pochází z novější verze EdgeSlicer. Co tato verze nezná, je vynecháno."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "Rozvržení je načteno. Kliknutím na OK nebo Použít ho použijete, tlačítkem Zpět ho vrátíte."
+
+msgid "Export the settings view layout"
+msgstr "Exportovat rozvržení zobrazení nastavení"
+
+msgid "The file could not be saved."
+msgstr "Soubor se nepodařilo uložit."
 
 #. hint:Precise wall
 msgid ""

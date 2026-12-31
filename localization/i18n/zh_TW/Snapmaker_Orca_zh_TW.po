@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -5791,6 +5791,11 @@ msgid ""
 "Crash reports are on. Preferences > General > Privacy turns them off again."
 msgstr "當機報告已開啟。可在「偏好設定 > 一般 > 隱私權」中再次關閉。"
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "無法讀取自訂設定檢視的版面檔案，因此沒有隱藏任何設定。"
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6187,6 +6192,16 @@ msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
 msgstr "無法儲存自訂設定檢視的版面。在您關閉 EdgeSlicer 之前會一直保留。"
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "自訂設定檢視的版面檔案已損毀。它以 %s 的名稱保留在設定資料夾中，並已建立新檔案。"
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s 包含較早的版面：可以在「自訂檢視」中匯入。"
 
 msgid "Change Region"
 msgstr "變更地區"
@@ -15035,7 +15050,9 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "您自己的選擇：在設定、區段標題或頁面上按右鍵即可將其隱藏，也可以使用齒輪按鈕。您變更過的設定保持可見。"
+msgstr ""
+"您自己的選擇：在設定、區段標題或頁面上按右鍵即可將其隱藏，也可以使用齒輪按"
+"鈕。您變更過的設定保持可見。"
 
 msgid "Settings view"
 msgstr "設定檢視"
@@ -56337,6 +56354,12 @@ msgstr "此檢視所依據的檢視。選擇其他檢視時，您隱藏和新增
 msgid "Filter settings"
 msgstr "篩選設定"
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "從檔案載入版面。按「確定」或「套用」後生效。"
+
+msgid "Save the layout shown here to a file."
+msgstr "將此處顯示的版面儲存到檔案。"
+
 msgid "Reset this page"
 msgstr "重設此頁面"
 
@@ -56353,6 +56376,33 @@ msgstr "要重新顯示您在列印參數、線材和印表機設定中隱藏的
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "按「確定」或「套用」也會將設定切換到自訂檢視。"
+
+msgid "Settings view layout"
+msgstr "設定檢視版面"
+
+msgid "Import a settings view layout"
+msgstr "匯入設定檢視版面"
+
+msgid "The file cannot be read."
+msgstr "無法讀取該檔案。"
+
+msgid "The file holds no settings view layout."
+msgstr "該檔案不包含設定檢視版面。"
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "該版面來自較新版本的 EdgeSlicer。此版本無法識別的內容已略去。"
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "版面已載入。按「確定」或「套用」以使用，按「復原」以還原。"
+
+msgid "Export the settings view layout"
+msgstr "匯出設定檢視版面"
+
+msgid "The file could not be saved."
+msgstr "無法儲存該檔案。"
 
 #. hint:Precise wall
 msgid ""

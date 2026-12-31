@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -6423,6 +6423,11 @@ msgstr ""
 "Absturzberichte sind eingeschaltet. Unter Einstellungen > Allgemein > "
 "Datenschutz schalten Sie sie wieder aus."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "Die Layoutdatei der eigenen Einstellungsansicht kann nicht gelesen werden, deshalb sind keine Einstellungen ausgeblendet."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6870,6 +6875,16 @@ msgid ""
 msgstr ""
 "Das Layout der eigenen Einstellungsansicht konnte nicht gespeichert werden. "
 "Es bleibt erhalten, bis Sie EdgeSlicer schließen."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "Die Layoutdatei der eigenen Einstellungsansicht war beschädigt. Sie bleibt als %s im Konfigurationsordner erhalten, und eine neue wurde begonnen."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s enthält ein früheres Layout: „Ansicht anpassen“ kann es importieren."
 
 msgid "Change Region"
 msgstr "Region ändern"
@@ -16468,7 +16483,11 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Ihre eigene Auswahl: Klicken Sie mit der rechten Maustaste auf eine Einstellung, eine Abschnittsüberschrift oder eine Seite, um sie auszublenden, oder benutzen Sie das Zahnrad. Von Ihnen geänderte Einstellungen bleiben sichtbar."
+msgstr ""
+"Ihre eigene Auswahl: Klicken Sie mit der rechten Maustaste auf eine "
+"Einstellung, eine Abschnittsüberschrift oder eine Seite, um sie "
+"auszublenden, oder benutzen Sie das Zahnrad. Von Ihnen geänderte "
+"Einstellungen bleiben sichtbar."
 
 msgid "Settings view"
 msgstr "Einstellungsansicht"
@@ -23219,7 +23238,8 @@ msgid "Show all"
 msgstr "Alle anzeigen"
 
 msgid "You hid every page here, so all of them show."
-msgstr "Sie haben hier alle Seiten ausgeblendet, deshalb werden alle angezeigt."
+msgstr ""
+"Sie haben hier alle Seiten ausgeblendet, deshalb werden alle angezeigt."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -63324,10 +63344,18 @@ msgstr "Ausgehen von"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "Die Ansicht, von der diese ausgeht. Was Sie ausblenden und hinzufügen, bleibt, wenn Sie eine andere wählen."
+msgstr ""
+"Die Ansicht, von der diese ausgeht. Was Sie ausblenden und hinzufügen, "
+"bleibt, wenn Sie eine andere wählen."
 
 msgid "Filter settings"
 msgstr "Einstellungen filtern"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Lädt ein Layout aus einer Datei. Es wird verwendet, wenn Sie auf OK oder Anwenden klicken."
+
+msgid "Save the layout shown here to a file."
+msgstr "Speichert das hier gezeigte Layout in einer Datei."
 
 msgid "Reset this page"
 msgstr "Diese Seite zurücksetzen"
@@ -63341,10 +63369,40 @@ msgstr "Eine Seite muss sichtbar bleiben."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Alles wieder anzeigen, was Sie in den Prozess-, Filament- und Druckereinstellungen ausgeblendet haben?"
+msgstr ""
+"Alles wieder anzeigen, was Sie in den Prozess-, Filament- und "
+"Druckereinstellungen ausgeblendet haben?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
-msgstr "OK und Anwenden schalten die Einstellungen auch auf die eigene Ansicht um."
+msgstr ""
+"OK und Anwenden schalten die Einstellungen auch auf die eigene Ansicht um."
+
+msgid "Settings view layout"
+msgstr "Layout der Einstellungsansicht"
+
+msgid "Import a settings view layout"
+msgstr "Layout der Einstellungsansicht importieren"
+
+msgid "The file cannot be read."
+msgstr "Die Datei kann nicht gelesen werden."
+
+msgid "The file holds no settings view layout."
+msgstr "Die Datei enthält kein Layout der Einstellungsansicht."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "Das Layout stammt von einem neueren EdgeSlicer. Was diese Version nicht kennt, wird weggelassen."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "Das Layout ist geladen. Klicken Sie auf OK oder Anwenden, um es zu verwenden, oder auf Rückgängig, um es zu verwerfen."
+
+msgid "Export the settings view layout"
+msgstr "Layout der Einstellungsansicht exportieren"
+
+msgid "The file could not be saved."
+msgstr "Die Datei konnte nicht gespeichert werden."
 
 #. hint:Precise wall
 msgid ""

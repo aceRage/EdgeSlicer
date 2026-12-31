@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6357,6 +6357,11 @@ msgstr ""
 "Crashrapporten staan aan. Met Voorkeuren > Algemeen > Privacy zet u ze weer "
 "uit."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "Het indelingsbestand van de aangepaste instellingenweergave kan niet worden gelezen, daarom zijn er geen instellingen verborgen."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6800,6 +6805,16 @@ msgid ""
 msgstr ""
 "De indeling van de aangepaste instellingenweergave kon niet worden "
 "opgeslagen. Ze blijft behouden tot u EdgeSlicer sluit."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "Het indelingsbestand van de aangepaste instellingenweergave was beschadigd. Het is bewaard als %s in de configuratiemap en er is een nieuw bestand begonnen."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s bevat een eerdere indeling: \"Weergave aanpassen\" kan die importeren."
 
 msgid "Change Region"
 msgstr "Regio wijzigen"
@@ -16323,7 +16338,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Uw eigen keuze: klik met de rechtermuisknop op een instelling, een sectietitel of een pagina om die te verbergen, of gebruik het tandwiel. Instellingen die u hebt gewijzigd, blijven zichtbaar."
+msgstr ""
+"Uw eigen keuze: klik met de rechtermuisknop op een instelling, een "
+"sectietitel of een pagina om die te verbergen, of gebruik het tandwiel. "
+"Instellingen die u hebt gewijzigd, blijven zichtbaar."
 
 msgid "Settings view"
 msgstr "Instellingenweergave"
@@ -23042,7 +23060,8 @@ msgid "Show all"
 msgstr "Alles tonen"
 
 msgid "You hid every page here, so all of them show."
-msgstr "U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond."
+msgstr ""
+"U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond."
 
 #, c-format
 msgid "%d setting hidden on this page"
@@ -62784,10 +62803,18 @@ msgstr "Uitgaan van"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "De weergave waarop deze is gebaseerd. Wat u verbergt en toevoegt, blijft behouden als u een andere kiest."
+msgstr ""
+"De weergave waarop deze is gebaseerd. Wat u verbergt en toevoegt, blijft "
+"behouden als u een andere kiest."
 
 msgid "Filter settings"
 msgstr "Instellingen filteren"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Laadt een indeling uit een bestand. Ze wordt gebruikt wanneer u op OK of Toepassen klikt."
+
+msgid "Save the layout shown here to a file."
+msgstr "Slaat de hier getoonde indeling op in een bestand."
 
 msgid "Reset this page"
 msgstr "Deze pagina herstellen"
@@ -62801,10 +62828,40 @@ msgstr "Eén pagina moet zichtbaar blijven."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Alles weer tonen wat u hebt verborgen in de proces-, filament- en printerinstellingen?"
+msgstr ""
+"Alles weer tonen wat u hebt verborgen in de proces-, filament- en "
+"printerinstellingen?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
-msgstr "OK en Toepassen schakelen de instellingen ook over op de aangepaste weergave."
+msgstr ""
+"OK en Toepassen schakelen de instellingen ook over op de aangepaste weergave."
+
+msgid "Settings view layout"
+msgstr "Indeling van de instellingenweergave"
+
+msgid "Import a settings view layout"
+msgstr "Een indeling van de instellingenweergave importeren"
+
+msgid "The file cannot be read."
+msgstr "Het bestand kan niet worden gelezen."
+
+msgid "The file holds no settings view layout."
+msgstr "Het bestand bevat geen indeling van de instellingenweergave."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "De indeling komt uit een nieuwere EdgeSlicer. Wat deze versie niet kent, wordt weggelaten."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "De indeling is geladen. Klik op OK of Toepassen om ze te gebruiken, of op Ongedaan maken om ze te verwerpen."
+
+msgid "Export the settings view layout"
+msgstr "De indeling van de instellingenweergave exporteren"
+
+msgid "The file could not be saved."
+msgstr "Het bestand kon niet worden opgeslagen."
 
 #. hint:Precise wall
 msgid ""

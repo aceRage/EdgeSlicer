@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -5352,6 +5352,11 @@ msgid ""
 "Crash reports are on. Preferences > General > Privacy turns them off again."
 msgstr ""
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "The layout file of the Custom settings view cannot be read, so no settings are hidden."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -5701,6 +5706,16 @@ msgid ""
 msgstr ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "The layout file of the Custom settings view was damaged. It is kept as %s in the configuration folder, and a new one was started."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s holds an earlier layout: \"Customize view\" can import it."
 
 msgid "Change Region"
 msgstr ""
@@ -14285,7 +14300,9 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Your own choice: right-click a setting, a section title or a page to hide it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
 
 msgid "Settings view"
 msgstr ""
@@ -51636,10 +51653,18 @@ msgstr "Start from"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "The view this one is made from. What you hide and add stays when you choose another one."
+msgstr ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
 
 msgid "Filter settings"
 msgstr "Filter settings"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Load a layout from a file. It is used when you click OK or Apply."
+
+msgid "Save the layout shown here to a file."
+msgstr "Save the layout shown here to a file."
 
 msgid "Reset this page"
 msgstr "Reset this page"
@@ -51653,10 +51678,39 @@ msgstr "One page has to stay visible."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Show everything again that you hid, in the process, filament and printer settings?"
+msgstr ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK and Apply also switch the settings to the Custom view."
+
+msgid "Settings view layout"
+msgstr "Settings view layout"
+
+msgid "Import a settings view layout"
+msgstr "Import a settings view layout"
+
+msgid "The file cannot be read."
+msgstr "The file cannot be read."
+
+msgid "The file holds no settings view layout."
+msgstr "The file holds no settings view layout."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "The layout comes from a newer EdgeSlicer. What this version does not know is left out."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+
+msgid "Export the settings view layout"
+msgstr "Export the settings view layout"
+
+msgid "The file could not be saved."
+msgstr "The file could not be saved."
 
 #. hint:Precise wall
 msgid ""

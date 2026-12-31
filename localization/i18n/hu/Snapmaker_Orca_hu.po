@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6297,6 +6297,11 @@ msgstr ""
 "Az összeomlási jelentések be vannak kapcsolva. A Beállítások > Általános > "
 "Adatvédelem alatt kapcsolhatod ki őket."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "Az egyéni beállításnézet elrendezésfájlja nem olvasható, ezért egy beállítás sincs elrejtve."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6741,6 +6746,16 @@ msgid ""
 msgstr ""
 "Az egyéni beállításnézet elrendezését nem sikerült menteni. Az EdgeSlicer "
 "bezárásáig megmarad."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "Az egyéni beállításnézet elrendezésfájlja sérült volt. %s néven megmaradt a konfigurációs mappában, és új fájl készült."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "A(z) %s egy korábbi elrendezést tartalmaz: a „Nézet testreszabása” importálni tudja."
 
 msgid "Change Region"
 msgstr "Régió váltása"
@@ -16172,7 +16187,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Saját választás: kattintson a jobb gombbal egy beállításra, szakaszcímre vagy oldalra az elrejtéséhez, vagy használja a fogaskereket. A módosított beállítások láthatók maradnak."
+msgstr ""
+"Saját választás: kattintson a jobb gombbal egy beállításra, szakaszcímre "
+"vagy oldalra az elrejtéséhez, vagy használja a fogaskereket. A módosított "
+"beállítások láthatók maradnak."
 
 msgid "Settings view"
 msgstr "Beállításnézet"
@@ -62180,10 +62198,18 @@ msgstr "Kiindulás"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "A nézet, amelyre ez épül. Amit elrejt és hozzáad, megmarad, ha másikat választ."
+msgstr ""
+"A nézet, amelyre ez épül. Amit elrejt és hozzáad, megmarad, ha másikat "
+"választ."
 
 msgid "Filter settings"
 msgstr "Beállítások szűrése"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Elrendezés betöltése fájlból. Az OK vagy az Alkalmaz gombra kattintva lép érvénybe."
+
+msgid "Save the layout shown here to a file."
+msgstr "Az itt látható elrendezés mentése fájlba."
 
 msgid "Reset this page"
 msgstr "Oldal visszaállítása"
@@ -62197,10 +62223,39 @@ msgstr "Egy oldalnak láthatónak kell maradnia."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Újra megjeleníti mindazt, amit a folyamat-, filament- és nyomtatóbeállításokban elrejtett?"
+msgstr ""
+"Újra megjeleníti mindazt, amit a folyamat-, filament- és "
+"nyomtatóbeállításokban elrejtett?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "Az OK és az Alkalmaz a beállításokat is az egyéni nézetre váltja."
+
+msgid "Settings view layout"
+msgstr "Beállításnézet elrendezése"
+
+msgid "Import a settings view layout"
+msgstr "Beállításnézet elrendezésének importálása"
+
+msgid "The file cannot be read."
+msgstr "A fájl nem olvasható."
+
+msgid "The file holds no settings view layout."
+msgstr "A fájl nem tartalmaz beállításnézet-elrendezést."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "Az elrendezés egy újabb EdgeSlicerből származik. Amit ez a verzió nem ismer, kimarad."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "Az elrendezés betöltve. Az OK vagy az Alkalmaz gombbal használhatja, a Visszavonással elvetheti."
+
+msgid "Export the settings view layout"
+msgstr "Beállításnézet elrendezésének exportálása"
+
+msgid "The file could not be saved."
+msgstr "A fájlt nem sikerült menteni."
 
 #. hint:Precise wall
 msgid ""

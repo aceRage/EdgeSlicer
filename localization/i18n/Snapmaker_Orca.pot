@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5354,6 +5354,11 @@ msgid ""
 "Crash reports are on. Preferences > General > Privacy turns them off again."
 msgstr ""
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+
 #, possible-c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -5698,6 +5703,16 @@ msgstr ""
 msgid ""
 "The layout of the Custom settings view could not be saved. It is kept until "
 "you close EdgeSlicer."
+msgstr ""
+
+#, possible-c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+
+#, possible-c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
 msgstr ""
 
 msgid "Change Region"
@@ -51225,6 +51240,12 @@ msgstr ""
 msgid "Filter settings"
 msgstr ""
 
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+
+msgid "Save the layout shown here to a file."
+msgstr ""
+
 msgid "Reset this page"
 msgstr ""
 
@@ -51240,6 +51261,33 @@ msgid ""
 msgstr ""
 
 msgid "OK and Apply also switch the settings to the Custom view."
+msgstr ""
+
+msgid "Settings view layout"
+msgstr ""
+
+msgid "Import a settings view layout"
+msgstr ""
+
+msgid "The file cannot be read."
+msgstr ""
+
+msgid "The file holds no settings view layout."
+msgstr ""
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+
+msgid "Export the settings view layout"
+msgstr ""
+
+msgid "The file could not be saved."
 msgstr ""
 
 #. hint:Precise wall

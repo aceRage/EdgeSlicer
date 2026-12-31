@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -6308,6 +6308,11 @@ msgstr ""
 "Raporty o awariach są włączone. Możesz je wyłączyć w Preferencje > Ogólne > "
 "Prywatność."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "Nie można odczytać pliku układu własnego widoku ustawień, dlatego żadne ustawienia nie są ukryte."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6750,6 +6755,16 @@ msgid ""
 msgstr ""
 "Nie udało się zapisać układu własnego widoku ustawień. Zostanie zachowany do "
 "zamknięcia EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "Plik układu własnego widoku ustawień był uszkodzony. Został zachowany jako %s w folderze konfiguracji i utworzono nowy."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s zawiera wcześniejszy układ: można go zaimportować w oknie „Dostosuj widok”."
 
 msgid "Change Region"
 msgstr "Zmień region"
@@ -16189,7 +16204,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Twój własny wybór: kliknij prawym przyciskiem ustawienie, tytuł sekcji lub stronę, aby je ukryć, albo użyj koła zębatego. Zmienione przez ciebie ustawienia pozostają widoczne."
+msgstr ""
+"Twój własny wybór: kliknij prawym przyciskiem ustawienie, tytuł sekcji lub "
+"stronę, aby je ukryć, albo użyj koła zębatego. Zmienione przez ciebie "
+"ustawienia pozostają widoczne."
 
 msgid "Settings view"
 msgstr "Widok ustawień"
@@ -62091,10 +62109,18 @@ msgstr "Punkt wyjścia"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "Widok, na którym opiera się ten. To, co ukryjesz i dodasz, pozostaje po wybraniu innego."
+msgstr ""
+"Widok, na którym opiera się ten. To, co ukryjesz i dodasz, pozostaje po "
+"wybraniu innego."
 
 msgid "Filter settings"
 msgstr "Filtruj ustawienia"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Wczytuje układ z pliku. Zostanie użyty po kliknięciu OK lub Zastosuj."
+
+msgid "Save the layout shown here to a file."
+msgstr "Zapisuje pokazany tu układ do pliku."
 
 msgid "Reset this page"
 msgstr "Resetuj tę stronę"
@@ -62108,10 +62134,39 @@ msgstr "Jedna strona musi pozostać widoczna."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Pokazać ponownie wszystko, co jest ukryte w ustawieniach procesu, filamentu i drukarki?"
+msgstr ""
+"Pokazać ponownie wszystko, co jest ukryte w ustawieniach procesu, filamentu "
+"i drukarki?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK i Zastosuj przełączają też ustawienia na własny widok."
+
+msgid "Settings view layout"
+msgstr "Układ widoku ustawień"
+
+msgid "Import a settings view layout"
+msgstr "Importuj układ widoku ustawień"
+
+msgid "The file cannot be read."
+msgstr "Nie można odczytać pliku."
+
+msgid "The file holds no settings view layout."
+msgstr "Plik nie zawiera układu widoku ustawień."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "Układ pochodzi z nowszej wersji EdgeSlicer. To, czego ta wersja nie zna, zostało pominięte."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "Układ został wczytany. Kliknij OK lub Zastosuj, aby go użyć, albo Cofnij, aby go odrzucić."
+
+msgid "Export the settings view layout"
+msgstr "Eksportuj układ widoku ustawień"
+
+msgid "The file could not be saved."
+msgstr "Nie udało się zapisać pliku."
 
 #. hint:Precise wall
 msgid ""

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6202,6 +6202,11 @@ msgstr ""
 "Kraschrapporter är på. Inställningar > Allmän > Integritet stänger av dem "
 "igen."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "Layoutfilen för den egna inställningsvyn kan inte läsas, så inga inställningar är dolda."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6639,6 +6644,16 @@ msgid ""
 msgstr ""
 "Layouten för den egna inställningsvyn kunde inte sparas. Den behålls tills "
 "du stänger EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "Layoutfilen för den egna inställningsvyn var skadad. Den finns kvar som %s i konfigurationsmappen, och en ny har påbörjats."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s innehåller en tidigare layout: ”Anpassa vyn” kan importera den."
 
 msgid "Change Region"
 msgstr "Byt region"
@@ -15993,7 +16008,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Ditt eget val: högerklicka på en inställning, en sektionsrubrik eller en sida för att dölja den, eller använd kugghjulet. Inställningar som du har ändrat visas fortfarande."
+msgstr ""
+"Ditt eget val: högerklicka på en inställning, en sektionsrubrik eller en "
+"sida för att dölja den, eller använd kugghjulet. Inställningar som du har "
+"ändrat visas fortfarande."
 
 msgid "Settings view"
 msgstr "Inställningsvy"
@@ -61389,10 +61407,18 @@ msgstr "Utgå från"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "Vyn som den här bygger på. Det du döljer och lägger till finns kvar när du väljer en annan."
+msgstr ""
+"Vyn som den här bygger på. Det du döljer och lägger till finns kvar när du "
+"väljer en annan."
 
 msgid "Filter settings"
 msgstr "Filtrera inställningar"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Läser in en layout från en fil. Den används när du klickar på OK eller Applicera."
+
+msgid "Save the layout shown here to a file."
+msgstr "Sparar layouten som visas här i en fil."
 
 msgid "Reset this page"
 msgstr "Återställ den här sidan"
@@ -61406,10 +61432,39 @@ msgstr "En sida måste vara synlig."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Visa allt igen som du har dolt i process-, filament- och skrivarinställningarna?"
+msgstr ""
+"Visa allt igen som du har dolt i process-, filament- och "
+"skrivarinställningarna?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK och Applicera växlar också inställningarna till den egna vyn."
+
+msgid "Settings view layout"
+msgstr "Layout för inställningsvyn"
+
+msgid "Import a settings view layout"
+msgstr "Importera en layout för inställningsvyn"
+
+msgid "The file cannot be read."
+msgstr "Filen kan inte läsas."
+
+msgid "The file holds no settings view layout."
+msgstr "Filen innehåller ingen layout för inställningsvyn."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "Layouten kommer från ett nyare EdgeSlicer. Det som den här versionen inte känner till utelämnas."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "Layouten är inläst. Klicka på OK eller Applicera för att använda den, eller Ångra för att ta tillbaka den."
+
+msgid "Export the settings view layout"
+msgstr "Exportera layouten för inställningsvyn"
+
+msgid "The file could not be saved."
+msgstr "Filen kunde inte sparas."
 
 #. hint:Precise wall
 msgid ""

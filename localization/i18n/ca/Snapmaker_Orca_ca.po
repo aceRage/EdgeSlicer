@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6355,6 +6355,11 @@ msgstr ""
 "Els informes de fallada estan activats. A Preferències > General > Privadesa "
 "els podeu tornar a desactivar."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "No es pot llegir el fitxer de disposició de la vista personalitzada de la configuració, per això no s'amaga cap ajust."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6804,6 +6809,16 @@ msgid ""
 msgstr ""
 "La disposició de la vista personalitzada de la configuració no s'ha pogut "
 "desar. Es conserva fins que tanqueu EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "El fitxer de disposició de la vista personalitzada de la configuració estava malmès. Es conserva com a %s a la carpeta de configuració i se n'ha començat un de nou."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s conté una disposició anterior: «Personalitza la vista» la pot importar."
 
 msgid "Change Region"
 msgstr "Canviar la regió"
@@ -16313,7 +16328,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "La vostra selecció: feu clic amb el botó dret en un ajust, un títol de secció o una pàgina per amagar-los o useu l'engranatge. Els ajustos que heu canviat es continuen veient."
+msgstr ""
+"La vostra selecció: feu clic amb el botó dret en un ajust, un títol de "
+"secció o una pàgina per amagar-los o useu l'engranatge. Els ajustos que heu "
+"canviat es continuen veient."
 
 msgid "Settings view"
 msgstr "Vista de la configuració"
@@ -62855,10 +62873,18 @@ msgstr "Parteix de"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "La vista de la qual parteix aquesta. El que amagueu i afegiu es conserva quan en trieu una altra."
+msgstr ""
+"La vista de la qual parteix aquesta. El que amagueu i afegiu es conserva "
+"quan en trieu una altra."
 
 msgid "Filter settings"
 msgstr "Filtra els ajustos"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Carrega una disposició des d'un fitxer. S'utilitza quan feu clic a D'acord o Aplica."
+
+msgid "Save the layout shown here to a file."
+msgstr "Desa en un fitxer la disposició que es mostra aquí."
 
 msgid "Reset this page"
 msgstr "Restableix aquesta pàgina"
@@ -62872,10 +62898,39 @@ msgstr "Una pàgina ha de quedar visible."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Voleu tornar a mostrar tot el que heu amagat als ajustos de procés, filament i impressora?"
+msgstr ""
+"Voleu tornar a mostrar tot el que heu amagat als ajustos de procés, filament "
+"i impressora?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "D'acord i Aplica també canvien els ajustos a la vista personalitzada."
+
+msgid "Settings view layout"
+msgstr "Disposició de la vista de la configuració"
+
+msgid "Import a settings view layout"
+msgstr "Importa una disposició de la vista de la configuració"
+
+msgid "The file cannot be read."
+msgstr "No es pot llegir el fitxer."
+
+msgid "The file holds no settings view layout."
+msgstr "El fitxer no conté cap disposició de la vista de la configuració."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "La disposició prové d'un EdgeSlicer més nou. S'omet el que aquesta versió no coneix."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "La disposició s'ha carregat. Feu clic a D'acord o Aplica per usar-la, o a Desfer per descartar-la."
+
+msgid "Export the settings view layout"
+msgstr "Exporta la disposició de la vista de la configuració"
+
+msgid "The file could not be saved."
+msgstr "No s'ha pogut desar el fitxer."
 
 #. hint:Precise wall
 msgid ""

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -6076,6 +6076,11 @@ msgstr ""
 "충돌 보고서가 켜졌습니다. 기본 설정 > 일반 > 개인 정보 보호에서 다시 끌 수 있"
 "습니다."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "사용자 지정 설정 보기의 레이아웃 파일을 읽을 수 없어 숨겨진 설정이 없습니다."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6500,6 +6505,16 @@ msgid ""
 msgstr ""
 "사용자 지정 설정 보기의 레이아웃을 저장하지 못했습니다. EdgeSlicer를 닫을 때"
 "까지는 유지됩니다."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "사용자 지정 설정 보기의 레이아웃 파일이 손상되었습니다. 구성 폴더에 %s(으)로 보관하고 새 파일을 만들었습니다."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s에 이전 레이아웃이 있습니다. \"보기 사용자 지정\"에서 가져올 수 있습니다."
 
 msgid "Change Region"
 msgstr "지역 변경"
@@ -15670,7 +15685,9 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으로 클릭하여 숨기세요. 톱니바퀴를 사용해도 됩니다. 변경한 설정은 계속 표시됩니다."
+msgstr ""
+"직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으로 "
+"클릭하여 숨기세요. 톱니바퀴를 사용해도 됩니다. 변경한 설정은 계속 표시됩니다."
 
 msgid "Settings view"
 msgstr "설정 보기"
@@ -59560,10 +59577,18 @@ msgstr "기준 보기"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "이 보기의 바탕이 되는 보기입니다. 다른 보기를 선택해도 숨기거나 추가한 항목은 유지됩니다."
+msgstr ""
+"이 보기의 바탕이 되는 보기입니다. 다른 보기를 선택해도 숨기거나 추가한 항목"
+"은 유지됩니다."
 
 msgid "Filter settings"
 msgstr "설정 필터"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "파일에서 레이아웃을 불러옵니다. 확인 또는 적용을 클릭하면 사용됩니다."
+
+msgid "Save the layout shown here to a file."
+msgstr "여기에 표시된 레이아웃을 파일로 저장합니다."
 
 msgid "Reset this page"
 msgstr "이 페이지 초기화"
@@ -59581,6 +59606,33 @@ msgstr "프로세스, 필라멘트, 프린터 설정에서 숨긴 항목을 모�
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "확인 및 적용을 누르면 설정이 사용자 지정 보기로 전환됩니다."
+
+msgid "Settings view layout"
+msgstr "설정 보기 레이아웃"
+
+msgid "Import a settings view layout"
+msgstr "설정 보기 레이아웃 가져오기"
+
+msgid "The file cannot be read."
+msgstr "파일을 읽을 수 없습니다."
+
+msgid "The file holds no settings view layout."
+msgstr "파일에 설정 보기 레이아웃이 없습니다."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "더 새로운 EdgeSlicer에서 만든 레이아웃입니다. 이 버전이 알지 못하는 내용은 제외됩니다."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "레이아웃을 불러왔습니다. 사용하려면 확인 또는 적용을, 되돌리려면 실행 취소를 클릭하세요."
+
+msgid "Export the settings view layout"
+msgstr "설정 보기 레이아웃 내보내기"
+
+msgid "The file could not be saved."
+msgstr "파일을 저장하지 못했습니다."
 
 #. hint:Precise wall
 msgid ""

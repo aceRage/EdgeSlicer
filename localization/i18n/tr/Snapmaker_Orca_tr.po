@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -6254,6 +6254,11 @@ msgstr ""
 "Çökme raporları açık. Tercihler > Genel > Gizlilik bölümünden yeniden "
 "kapatabilirsiniz."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "Özel ayar görünümünün düzen dosyası okunamıyor, bu yüzden hiçbir ayar gizli değil."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6688,6 +6693,16 @@ msgid ""
 msgstr ""
 "Özel ayar görünümünün düzeni kaydedilemedi. EdgeSlicer'ı kapatana kadar "
 "korunur."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "Özel ayar görünümünün düzen dosyası bozuktu. Yapılandırma klasöründe %s olarak saklandı ve yenisi başlatıldı."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s önceki bir düzeni içeriyor: \"Görünümü özelleştir\" bunu içe aktarabilir."
 
 msgid "Change Region"
 msgstr "Bölgeyi Değiştir"
@@ -16050,7 +16065,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya sağ tıklayın ya da dişli simgesini kullanın. Değiştirdiğiniz ayarlar görünür kalır."
+msgstr ""
+"Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya sağ "
+"tıklayın ya da dişli simgesini kullanın. Değiştirdiğiniz ayarlar görünür "
+"kalır."
 
 msgid "Settings view"
 msgstr "Ayar görünümü"
@@ -61464,10 +61482,18 @@ msgstr "Başlangıç"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "Bu görünümün temel aldığı görünüm. Başka birini seçtiğinizde gizledikleriniz ve ekledikleriniz korunur."
+msgstr ""
+"Bu görünümün temel aldığı görünüm. Başka birini seçtiğinizde gizledikleriniz "
+"ve ekledikleriniz korunur."
 
 msgid "Filter settings"
 msgstr "Ayarları filtrele"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Bir dosyadan düzen yükler. Tamam veya Uygula'ya tıkladığınızda kullanılır."
+
+msgid "Save the layout shown here to a file."
+msgstr "Burada gösterilen düzeni bir dosyaya kaydeder."
 
 msgid "Reset this page"
 msgstr "Bu sayfayı sıfırla"
@@ -61481,10 +61507,39 @@ msgstr "Bir sayfa görünür kalmalıdır."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "İşlem, filament ve yazıcı ayarlarında gizlediğiniz her şey yeniden gösterilsin mi?"
+msgstr ""
+"İşlem, filament ve yazıcı ayarlarında gizlediğiniz her şey yeniden "
+"gösterilsin mi?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "Tamam ve Uygula, ayarları özel görünüme de geçirir."
+
+msgid "Settings view layout"
+msgstr "Ayar görünümü düzeni"
+
+msgid "Import a settings view layout"
+msgstr "Ayar görünümü düzenini içe aktar"
+
+msgid "The file cannot be read."
+msgstr "Dosya okunamıyor."
+
+msgid "The file holds no settings view layout."
+msgstr "Dosyada ayar görünümü düzeni yok."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "Düzen daha yeni bir EdgeSlicer sürümünden geliyor. Bu sürümün tanımadıkları atlandı."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "Düzen yüklendi. Kullanmak için Tamam veya Uygula'ya, geri almak için Geri al'a tıklayın."
+
+msgid "Export the settings view layout"
+msgstr "Ayar görünümü düzenini dışa aktar"
+
+msgid "The file could not be saved."
+msgstr "Dosya kaydedilemedi."
 
 #. hint:Precise wall
 msgid ""

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:51-0600\n"
+"POT-Creation-Date: 2026-12-30 18:52-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -6305,6 +6305,11 @@ msgstr ""
 "Os relatórios de falha estão ativados. Preferências > Geral > Privacidade os "
 "desativa novamente."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "Não é possível ler o arquivo de layout da visualização personalizada de configurações, por isso nenhuma configuração está oculta."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6749,6 +6754,16 @@ msgid ""
 msgstr ""
 "Não foi possível salvar o layout da visualização personalizada de "
 "configurações. Ele é mantido até você fechar o EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr "O arquivo de layout da visualização personalizada de configurações estava danificado. Ele foi mantido como %s na pasta de configuração e um novo foi iniciado."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s contém um layout anterior: \"Personalizar visualização\" pode importá-lo."
 
 msgid "Change Region"
 msgstr "Alterar Região"
@@ -16215,7 +16230,10 @@ msgstr ""
 msgid ""
 "Your own choice: right-click a setting, a section title or a page to hide "
 "it, or use the gear. Settings you have changed stay visible."
-msgstr "Sua própria escolha: clique com o botão direito em uma configuração, um título de seção ou uma página para ocultar, ou use a engrenagem. As configurações que você alterou continuam visíveis."
+msgstr ""
+"Sua própria escolha: clique com o botão direito em uma configuração, um "
+"título de seção ou uma página para ocultar, ou use a engrenagem. As "
+"configurações que você alterou continuam visíveis."
 
 msgid "Settings view"
 msgstr "Visualização de configurações"
@@ -62487,10 +62505,18 @@ msgstr "Partir de"
 msgid ""
 "The view this one is made from. What you hide and add stays when you choose "
 "another one."
-msgstr "A visualização em que esta se baseia. O que você oculta e adiciona é mantido ao escolher outra."
+msgstr ""
+"A visualização em que esta se baseia. O que você oculta e adiciona é mantido "
+"ao escolher outra."
 
 msgid "Filter settings"
 msgstr "Filtrar configurações"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "Carrega um layout de um arquivo. Ele é usado quando você clica em OK ou Aplicar."
+
+msgid "Save the layout shown here to a file."
+msgstr "Salva em um arquivo o layout mostrado aqui."
 
 msgid "Reset this page"
 msgstr "Redefinir esta página"
@@ -62504,10 +62530,40 @@ msgstr "Uma página precisa continuar visível."
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
-msgstr "Mostrar novamente tudo o que você ocultou nas configurações de processo, filamento e impressora?"
+msgstr ""
+"Mostrar novamente tudo o que você ocultou nas configurações de processo, "
+"filamento e impressora?"
 
 msgid "OK and Apply also switch the settings to the Custom view."
-msgstr "OK e Aplicar também mudam as configurações para a visualização personalizada."
+msgstr ""
+"OK e Aplicar também mudam as configurações para a visualização personalizada."
+
+msgid "Settings view layout"
+msgstr "Layout da visualização de configurações"
+
+msgid "Import a settings view layout"
+msgstr "Importar um layout da visualização de configurações"
+
+msgid "The file cannot be read."
+msgstr "Não é possível ler o arquivo."
+
+msgid "The file holds no settings view layout."
+msgstr "O arquivo não contém um layout da visualização de configurações."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "O layout vem de um EdgeSlicer mais novo. O que esta versão não conhece é deixado de fora."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "O layout foi carregado. Clique em OK ou Aplicar para usá-lo, ou em Desfazer para descartá-lo."
+
+msgid "Export the settings view layout"
+msgstr "Exportar o layout da visualização de configurações"
+
+msgid "The file could not be saved."
+msgstr "Não foi possível salvar o arquivo."
 
 #. hint:Precise wall
 msgid ""
