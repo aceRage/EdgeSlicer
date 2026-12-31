@@ -5833,6 +5833,7 @@ void Sidebar::set_filament_rack_pin(size_t filament, double diameter)
     pins->values = std::move(values);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process: filament " << filament + 1 << " pinned to rack nozzle size " << diameter;
     FlowType::update_filament_volume_types_for_nozzles();
+    update_filament_tool_buttons(); // the badge names the slot or size
     wxGetApp().plater()->update_project_dirty_from_presets();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
@@ -5853,6 +5854,7 @@ void Sidebar::set_filament_rack_slot(size_t filament, int slot)
         return;
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " pinned to rack slot " << slot;
     FlowType::update_filament_volume_types_for_nozzles();
+    update_filament_tool_buttons(); // the badge names the slot or size
     // The Process tab's note and selector name what each slot prints.
     if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
         if (auto *tab_print = dynamic_cast<TabPrint *>(tab))
