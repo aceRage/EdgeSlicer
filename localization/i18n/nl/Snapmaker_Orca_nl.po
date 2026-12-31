@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -14133,6 +14133,9 @@ msgstr "Kalibreren"
 msgid "No step selected"
 msgstr "Geen stap geselecteerd"
 
+msgid "The printer is printing."
+msgstr "De printer is aan het printen."
+
 msgid "Auto-record Monitoring"
 msgstr "Automatische opnamebewaking"
 
@@ -17084,6 +17087,13 @@ msgstr ""
 "Enkele onbekende filamenten zijn aan de algemene voorinstelling toegewezen. "
 "Werk EdgeSlicer bij of start EdgeSlicer opnieuw om te controleren of er een "
 "update van de systeemvoorinstellingen is."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Voor deze sleuven is geen preset van hun materiaal gevonden. Kies er het "
+"juiste filament voor voordat u slicet:"
 
 #, c-format
 msgid ""
@@ -49392,6 +49402,24 @@ msgstr ""
 "De temperatuur mag de warmtevervormingstemperatuur van het filament niet "
 "overschrijden"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Sleuf %1% bevat %2%, dat tot maximaal %3% mag worden verwarmd. Verlaag de "
+"temperatuur of haal het eerst uit de AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Voor het filament in sleuf %1% (%2%) is geen droogtemperatuur bekend, dus "
+"geldt de limiet van PLA: %3%. Stel het filament van de sleuf in of haal het "
+"eerst uit de AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "De minimale tijdwaarde kan niet kleiner zijn dan 1."
 
@@ -55899,9 +55927,6 @@ msgstr "Dit bestand kan nu niet vanaf hier worden gestart."
 
 msgid "The printer has a paused print."
 msgstr "De printer heeft een gepauzeerde print."
-
-msgid "The printer is printing."
-msgstr "De printer is aan het printen."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Voltooi of annuleer die opdracht voordat u een andere start."

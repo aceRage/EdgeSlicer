@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:12-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -13902,6 +13902,9 @@ msgstr "Kalibre ediliyor"
 msgid "No step selected"
 msgstr "Adım seçilmedi"
 
+msgid "The printer is printing."
+msgstr "Yazıcı baskı yapıyor."
+
 msgid "Auto-record Monitoring"
 msgstr "Otomatik Kayıt İzleme"
 
@@ -16802,6 +16805,13 @@ msgstr ""
 "Genel ön ayara eşlenen bazı bilinmeyen filamentler var. Sistem ön "
 "ayarlarında bir güncelleme olup olmadığını kontrol etmek için lütfen "
 "EdgeSlicer'ı güncelleyin veya EdgeSlicer'ı yeniden başlatın."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Bu yuvalar için malzemelerine uygun bir ön ayar bulunamadı. Dilimlemeden "
+"önce onlar için doğru filamenti seçin:"
 
 #, c-format
 msgid ""
@@ -48346,6 +48356,24 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Sıcaklık, filamentin ısıl deformasyon sıcaklığını aşmamalıdır"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"%1% yuvasında en fazla %3% sıcaklığa ısıtılabilen %2% var. Sıcaklığı düşürün "
+"veya önce onu AMS'den çıkarın."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"%1% yuvasındaki filament (%2%) için bilinen bir kurutma sıcaklığı yok, bu "
+"yüzden PLA sınırı geçerli: %3%. Yuvanın filamentini ayarlayın veya önce onu "
+"AMS'den çıkarın."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minimum süre değeri 1'den küçük olamaz."
 
@@ -54727,9 +54755,6 @@ msgstr "Bu dosya şu anda buradan başlatılamaz."
 
 msgid "The printer has a paused print."
 msgstr "Yazıcıda duraklatılmış bir baskı var."
-
-msgid "The printer is printing."
-msgstr "Yazıcı baskı yapıyor."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Başka bir iş başlatmadan önce o işi bitirin veya iptal edin."

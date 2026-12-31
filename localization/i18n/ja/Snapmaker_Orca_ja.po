@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -13668,6 +13668,9 @@ msgstr "キャリブレーション中"
 msgid "No step selected"
 msgstr "ステップが選択されていません"
 
+msgid "The printer is printing."
+msgstr "プリンターは造形中です。"
+
 msgid "Auto-record Monitoring"
 msgstr "自動録画モニタリング"
 
@@ -16516,6 +16519,13 @@ msgid ""
 "EdgeSlicer or restart EdgeSlicer to check if there is an update to system "
 "presets."
 msgstr "不明なフィラメントがあります、EdgeSlicerを更新してください。"
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"次のスロットには、同じ材料のプリセットが見つかりませんでした。スライスする前"
+"に正しいフィラメントを選択してください:"
 
 #, c-format
 msgid ""
@@ -47170,6 +47180,24 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "温度はフィラメントの熱変形温度を超えてはいけません"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"スロット %1% には %2% が入っており、加熱できるのは最高 %3% までです。温度を下"
+"げるか、先にAMSから取り出してください。"
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"スロット %1% のフィラメント (%2%) の乾燥温度が不明なため、PLAの上限 %3% が適"
+"用されます。スロットのフィラメントを設定するか、先にAMSから取り出してくださ"
+"い。"
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "最小時間の値は1未満にできません。"
 
@@ -53501,9 +53529,6 @@ msgstr "現在、このファイルはここから開始できません。"
 
 msgid "The printer has a paused print."
 msgstr "プリンターに一時停止中の造形があります。"
-
-msgid "The printer is printing."
-msgstr "プリンターは造形中です。"
 
 msgid "Finish or cancel that job before starting another one."
 msgstr ""

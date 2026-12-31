@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:12-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -14027,6 +14027,9 @@ msgstr "Kalibrálás"
 msgid "No step selected"
 msgstr "Nincs kiválasztva lépés"
 
+msgid "The printer is printing."
+msgstr "A nyomtató nyomtat."
+
 msgid "Auto-record Monitoring"
 msgstr "Automatikus felügyelet"
 
@@ -16927,6 +16930,13 @@ msgstr ""
 "Néhány ismeretlen filament általános beállításhoz lett rendelve. Kérjük, "
 "frissítsd az EdgeSlicert, vagy indítsd újra, hogy ellenőrizd a "
 "rendszerbeállítások frissítését."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Ezekhez a férőhelyekhez nem található az anyaguknak megfelelő beállítás. "
+"Szeletelés előtt válaszd ki hozzájuk a megfelelő filamentet:"
 
 #, c-format
 msgid ""
@@ -48885,6 +48895,24 @@ msgid ""
 msgstr ""
 "A hőmérséklet nem haladhatja meg a filament hőalaktartási hőmérsékletét"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"A(z) %1% férőhelyen %2% van, amely legfeljebb %3%-ra melegíthető. Csökkentsd "
+"a hőmérsékletet, vagy előbb vedd ki az AMS-ből."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"A(z) %1% férőhelyen lévő filamenthez (%2%) nem ismert szárítási hőmérséklet, "
+"ezért a PLA határértéke érvényes: %3%. Állítsd be a férőhely filamentjét, "
+"vagy előbb vedd ki az AMS-ből."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "A minimális időérték nem lehet kisebb 1-nél."
 
@@ -55343,9 +55371,6 @@ msgstr "Ez a fájl most innen nem indítható el."
 
 msgid "The printer has a paused print."
 msgstr "A nyomtatón van egy szüneteltetett nyomtatás."
-
-msgid "The printer is printing."
-msgstr "A nyomtató nyomtat."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Fejezd be vagy szakítsd meg azt a feladatot, mielőtt másikat indítasz."

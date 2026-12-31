@@ -3243,54 +3243,142 @@ std::string PresetBundle::bambu_filament_id(const std::string &id) const
     return filaments.resolve_filament_id(id, [](const Preset &f) { return f.vendor != nullptr && f.vendor->id == "BBL"; });
 }
 
-unsigned int PresetBundle::sync_ams_list(unsigned int &unknowns)
+namespace {
+
+// "PLA-CF" and "PLA-S" are PLA: what a material is before its additions. The nylons (PA6, PA12, PAHT ...) are PA.
+std::string filament_family(const std::string &type)
+{
+    const std::string family = boost::to_upper_copy(type.substr(0, type.find_first_of("-+ ")));
+    const bool nylon = family == "PAHT" || (family.size() > 2 && boost::starts_with(family, "PA") &&
+                                            family.find_first_not_of("0123456789", 2) == std::string::npos);
+    return nylon ? "PA" : family;
+}
+
+} // namespace
+
+std::string PresetBundle::ams_sync_record() const
+{
+    std::string record;
+    for (const auto &entry : filament_ams_list) {
+        if (!record.empty())
+            record += ',';
+        record += std::to_string(entry.first) + ':' + entry.second.opt_string("filament_id", 0u);
+    }
+    return record;
+}
+
+void PresetBundle::mark_ams_changes(const std::string &last_sync, bool resync)
+{
+    struct Synced { std::string filament_id; int filament; };
+    std::map<int, Synced> synced;
+    int                   filaments_synced = 0;
+
+    std::vector<std::string> parts;
+    if (!last_sync.empty())
+        boost::algorithm::split(parts, last_sync, boost::algorithm::is_any_of(","));
+    // Older versions saved the ids alone, one per slot: usable while the AMS has as many slots as then.
+    const bool ids_alone = last_sync.find(':') == std::string::npos;
+    if (!ids_alone || parts.size() == filament_ams_list.size()) {
+        auto slot = filament_ams_list.begin();
+        for (const std::string &part : parts) {
+            const size_t colon = part.find(':');
+            const int    key   = ids_alone ? (slot++)->first : std::atoi(part.c_str());
+            std::string  id    = bambu_filament_id(ids_alone ? part : colon == std::string::npos ? std::string() : part.substr(colon + 1));
+            // An empty slot got no filament in the project: the slots after it moved up.
+            const int    filament = id.empty() ? -1 : filaments_synced++;
+            synced[key] = Synced{ std::move(id), filament };
+        }
+    }
+    // Filaments were removed since: nobody knows which, so no slot can be told its own.
+    const bool known = int(this->filament_presets.size()) >= filaments_synced;
+
+    for (auto &entry : filament_ams_list) {
+        const auto it       = synced.find(entry.first);
+        const int  filament = known && it != synced.end() ? it->second.filament : -1;
+        const bool changed  = resync || filament < 0 || it->second.filament_id != entry.second.opt_string("filament_id", 0u);
+        entry.second.set_key_value("filament_changed", new ConfigOptionBool{ changed });
+        if (synced.empty())
+            entry.second.erase("filament_synced_as");
+        else
+            entry.second.set_key_value("filament_synced_as", new ConfigOptionInt{ filament });
+    }
+}
+
+unsigned int PresetBundle::sync_ams_list(unsigned int &unknowns, std::vector<AmsStandIn> *stand_ins)
 {
     std::vector<std::string> filament_presets;
     std::vector<std::string> filament_colors;
     ams_multi_color_filment.clear();
+    if (stand_ins != nullptr)
+        stand_ins->clear();
     for (auto &entry : filament_ams_list) {
         auto & ams = entry.second;
         auto filament_id = ams.opt_string("filament_id", 0u);
         auto filament_color = ams.opt_string("filament_colour", 0u);
+        auto filament_type = ams.opt_string("filament_type", 0u);
         auto filament_changed = !ams.has("filament_changed") || ams.opt_bool("filament_changed");
         std::vector<std::string> filament_multi_color = ams.opt<ConfigOptionStrings>("filament_multi_colors")->values;
         if (filament_id.empty()) continue;
-        if (!filament_changed && this->filament_presets.size() > filament_presets.size()) {
-            filament_presets.push_back(this->filament_presets[filament_presets.size()]);
-            filament_colors.push_back(filament_color);
-            ams_multi_color_filment.push_back(filament_multi_color);
-            continue;
+
+        // The filament this slot is in the project now. By slot, not by its place in the new list: after a slot was
+        // emptied, the later ones move up and would get their neighbour's preset. Without a record of the last sync
+        // (the first one) the place is all there is.
+        const auto   *synced_as    = ams.option<ConfigOptionInt>("filament_synced_as");
+        const int     old_filament = synced_as != nullptr ? synced_as->value : int(filament_presets.size());
+        const Preset *old_preset   = old_filament >= 0 && old_filament < int(this->filament_presets.size()) ?
+                                         filaments.find_preset(this->filament_presets[old_filament], false, true) : nullptr;
+        // The preset of another material never stays: the project may have been edited, or be another one.
+        const bool    old_fits     = old_preset != nullptr &&
+            (filament_type.empty() || filament_family(old_preset->config.opt_string("filament_type", 0u)) == filament_family(filament_type));
+
+        const Preset *preset = nullptr;
+        if (!filament_changed && old_fits)
+            preset = old_preset;
+        if (preset == nullptr) {
+            auto iter = std::find_if(filaments.begin(), filaments.end(), [this, &filament_id](auto &f) {
+                return f.is_compatible && filaments.get_preset_base(f) == &f && f.filament_id == filament_id; });
+            if (iter != filaments.end())
+                preset = &*iter;
         }
-        auto iter = std::find_if(filaments.begin(), filaments.end(), [this, &filament_id](auto &f) {
-            return f.is_compatible && filaments.get_preset_base(f) == &f && f.filament_id == filament_id; });
-        if (iter == filaments.end()) {
+        if (preset == nullptr) {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": filament_id %1% not found or system or compatible") % filament_id;
-            auto filament_type = ams.opt_string("filament_type", 0u);
-            if (!filament_type.empty()) {
-                filament_type = "Generic " + filament_type;
-                iter = std::find_if(filaments.begin(), filaments.end(), [&filament_type](auto &f) {
-                    return f.is_compatible && f.is_system
-                        && boost::algorithm::starts_with(f.name, filament_type);
+            // By the preset's own type: "Generic PE" also begins the name of "Generic PETG".
+            auto of_type = [this](const std::string &type, const std::string &name_start) -> const Preset * {
+                if (type.empty())
+                    return nullptr;
+                auto iter = std::find_if(filaments.begin(), filaments.end(), [&type, &name_start](auto &f) {
+                    return f.is_compatible && f.is_system && boost::algorithm::starts_with(f.name, name_start) &&
+                        boost::iequals(f.config.opt_string("filament_type", 0u), type) &&
+                        (!name_start.empty() || !f.config.opt_bool("filament_is_support", 0u));
                 });
-            }
-            if (iter == filaments.end()) {
-                // Prefer old selection
-                if (filament_presets.size() < this->filament_presets.size()) {
-                    filament_presets.push_back(this->filament_presets[filament_presets.size()]);
-                    filament_colors.push_back(filament_color);
-                    ++unknowns;
-                    continue;
-                }
-                iter = std::find_if(filaments.begin(), filaments.end(), [&filament_type](auto &f) {
-                        return f.is_compatible && f.is_system;
-                });
+                return iter == filaments.end() ? nullptr : &*iter;
+            };
+            const std::string family = filament_family(filament_type);
+            preset = of_type(filament_type, "Generic " + filament_type);
+            if (preset == nullptr)
+                preset = of_type(filament_type, "Generic ");
+            // Prefer old selection
+            if (preset == nullptr && old_fits)
+                preset = old_preset;
+            if (preset == nullptr)
+                preset = of_type(filament_type, "");
+            if (preset == nullptr)
+                preset = of_type(family, "Generic " + family);
+            const bool same_material = preset != nullptr;
+            if (preset == nullptr)
+                preset = old_preset;
+            if (preset == nullptr) {
+                auto iter = std::find_if(filaments.begin(), filaments.end(), [](auto &f) { return f.is_compatible && f.is_system; });
                 if (iter == filaments.end())
                     continue;
+                preset = &*iter;
             }
             ++unknowns;
-            filament_id = iter->filament_id;
+            if (stand_ins != nullptr)
+                stand_ins->push_back({ ams.has("tray_name") ? ams.opt_string("tray_name", 0u) : std::string(), filament_type,
+                                       preset->name, same_material });
         }
-        filament_presets.push_back(iter->name);
+        filament_presets.push_back(preset->name);
         filament_colors.push_back(filament_color);
         ams_multi_color_filment.push_back(filament_multi_color);
     }
