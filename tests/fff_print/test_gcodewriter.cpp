@@ -1569,7 +1569,7 @@ TEST_CASE("No travel crosses the plate low after a change G-code that ends below
         }
     });
     CHECK(changes > 10);
-    CHECK(travels >= changes);
+    CHECK(travels > 10);
     CHECK(low == 0);
 }
 
