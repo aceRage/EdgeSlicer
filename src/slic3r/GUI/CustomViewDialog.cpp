@@ -314,7 +314,7 @@ void CustomViewTree::OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const
 
     const wxBitmap& box  = (tick == Tick::On ? m_box_on : tick == Tick::Part ? m_box_part : m_box_off).bmp();
     const wxRect    at   = box_rect(rect, item);
-    const wxSize    size = box.GetLogicalSize();
+    const wxSize    size = ScalableBitmap::GetBmpSize(box);
     dc.DrawBitmap(box, at.x, at.y + (at.height - size.y) / 2, true);
 
     const wxString note = note_of(item);
