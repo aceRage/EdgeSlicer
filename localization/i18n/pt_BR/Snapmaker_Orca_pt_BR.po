@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -15956,6 +15956,9 @@ msgstr "CANCELADO"
 msgid "Cancel upload"
 msgstr "Cancelar envio"
 
+msgid "Extruder settings"
+msgstr "Configurações da extrusora"
+
 msgid "Jump to"
 msgstr "Ir para"
 
@@ -16745,9 +16748,6 @@ msgstr "Clique para trocar o bico."
 
 msgid "Empty slot"
 msgstr "Slot vazio"
-
-msgid "Extruder settings"
-msgstr "Configurações da extrusora"
 
 msgid "Sync from printer"
 msgstr "Sincronizar da impressora"

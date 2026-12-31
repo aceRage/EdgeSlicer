@@ -5655,9 +5655,12 @@ void Sidebar::apply_filament_side_choice(size_t filament, const SideChoice &choi
     PresetBundle *bundle = wxGetApp().preset_bundle;
     if (bundle == nullptr)
         return;
+    const bool same_side = choice.side > 0 && filament_side(filament) == choice.side;
     set_filament_side(filament, choice.side);
     if (choice.side > 0 && choice.size > 0.) {
         set_filament_rack_pin(filament, choice.size); // the size (clears a slot pin)
+    } else if (same_side && !printer_has_nozzle_rack(bundle->printer_config_with_project_sizes())) {
+        // The side it is on already, on a printer without a rack: the slot it has on another printer is not what was picked here.
     } else {
         // No size: neither a size nor a slot pin.
         bundle->set_filament_rack_slot(filament, 0);
@@ -5824,7 +5827,7 @@ void Sidebar::set_filament_rack_pin(size_t filament, double diameter)
     auto *pins = bundle->project_config.option<ConfigOptionFloats>("filament_rack_nozzle_diameter", true);
     std::vector<double> values = Slic3r::set_filament_rack_pin(pins->values, filament, bundle->filament_presets.size(), diameter);
     // Per-nozzle process P9: a size pin replaces a slot pin (the slot would decide the size).
-    const bool slot_cleared = diameter > 0. && bundle->filament_rack_slot_choice(filament) > 0 && bundle->set_filament_rack_slot(filament, 0);
+    const bool slot_cleared = diameter > 0. && bundle->set_filament_rack_slot(filament, 0);
     if (values == pins->values && !slot_cleared)
         return;
     pins->values = std::move(values);
@@ -17937,14 +17940,14 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
             if (!opt.empty()) {
                 if (iter != objects.end())
 				    wxGetApp().params_panel()->switch_to_object();
-                wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
+                jump_to_setting(opt);
 		    }
 		    return false;
 	    } : std::function<bool(wxEvtHandler *)>();
         auto hypertext = (mo || mi || !warning.opt_key.empty()) ? _u8L("Jump to") : "";
         if (mo) hypertext += std::string(" [") + mo->name + "]";
         if (mi) hypertext += std::string(" [") + mi->get_object()->name + "]";
-        if (!warning.opt_key.empty()) hypertext += std::string(" (") + warning.opt_key + ")";
+        if (!warning.opt_key.empty()) hypertext += jump_to_setting_name(warning.opt_key);
 
         // BBS disable support enforcer
         //if (text == "_SUPPORTS_OFF") {

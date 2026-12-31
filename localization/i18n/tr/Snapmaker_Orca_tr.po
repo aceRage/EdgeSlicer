@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -15793,6 +15793,9 @@ msgstr "İPTAL EDİLDİ"
 msgid "Cancel upload"
 msgstr "Yüklemeyi iptal et"
 
+msgid "Extruder settings"
+msgstr "Ekstruder ayarları"
+
 msgid "Jump to"
 msgstr "Git"
 
@@ -16577,9 +16580,6 @@ msgstr "Nozulu değiştirmek için tıklayın."
 
 msgid "Empty slot"
 msgstr "Boş yuva"
-
-msgid "Extruder settings"
-msgstr "Ekstruder ayarları"
 
 msgid "Sync from printer"
 msgstr "Yazıcıdan senkronize et"

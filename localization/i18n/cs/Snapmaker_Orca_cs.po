@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -15736,6 +15736,9 @@ msgstr "ZRUŠENO"
 msgid "Cancel upload"
 msgstr "Zrušit nahrávání"
 
+msgid "Extruder settings"
+msgstr "Nastavení extruderu"
+
 msgid "Jump to"
 msgstr "Přejít na"
 
@@ -16516,9 +16519,6 @@ msgstr "Kliknutím změníte trysku."
 
 msgid "Empty slot"
 msgstr "Prázdný slot"
-
-msgid "Extruder settings"
-msgstr "Nastavení extruderu"
 
 msgid "Sync from printer"
 msgstr "Synchronizovat z tiskárny"

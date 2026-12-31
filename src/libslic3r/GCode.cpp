@@ -12411,7 +12411,10 @@ static bool per_nozzle_p4_key_unused(const DynamicPrintConfig &cfg, const std::s
     }
     // Per-nozzle process P9: the rack slot pins only when a filament is pinned; the internal per-filament process slots and the
     // missing slots never (the values are in the moves; such a job is refused).
-    if (key == "filament_rack_nozzle_slot" || key == "filament_side_pin") {
+    // A slot kept for another printer (no nozzle rack here) prints nothing, so it is not written either.
+    if (key == "filament_rack_nozzle_slot")
+        return !has_filament_rack_slots_in_effect(cfg);
+    if (key == "filament_side_pin") {
         const auto *opt = cfg.option<ConfigOptionInts>(key);
         return opt == nullptr || std::all_of(opt->values.begin(), opt->values.end(), [](int v) { return v <= 0; });
     }

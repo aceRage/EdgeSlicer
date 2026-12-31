@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -13972,6 +13972,9 @@ msgstr ""
 msgid "Cancel upload"
 msgstr ""
 
+msgid "Extruder settings"
+msgstr ""
+
 msgid "Jump to"
 msgstr ""
 
@@ -14672,9 +14675,6 @@ msgid "Click to change the nozzle."
 msgstr ""
 
 msgid "Empty slot"
-msgstr ""
-
-msgid "Extruder settings"
 msgstr ""
 
 msgid "Sync from printer"

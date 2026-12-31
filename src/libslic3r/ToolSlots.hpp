@@ -213,6 +213,8 @@ bool tied_to_rack_nozzle(const ConfigBase &config, unsigned int filament, size_t
 // Configuration errors of the rack keys (an extruder's nozzle_diameter missing from its rack, a pin no rack nozzle
 // has, a slot pin past the end of the rack), or empty.
 std::string validate_rack_nozzle_diameters(const PrintConfig &config, const std::vector<unsigned int> &used_filaments);
+// Whether a problem with setting `opt_key` is put right in the Extruder settings window: the rack keys, which no settings tab shows.
+bool is_extruder_settings_key(const std::string &opt_key);
 // Whether the printer can carry a TPU285 nozzle (2.85 mm filament): its variant lists offer the type (H3C, P3C), or its rack
 // holds one.
 bool printer_has_tpu285_path(const ConfigBase &config);
@@ -247,12 +249,31 @@ std::string rack_size_name(const ConfigBase &config, size_t extruder, double dia
 std::string rack_summary(const std::vector<RackNozzle> &rack);
 // "Right slot 3" on Bambu's two-extruder machines, "T2 slot 3" elsewhere (1-based slot).
 std::string rack_slot_name(const ConfigBase &config, size_t extruder, int slot);
-// The slot 1-based `filament_id` is pinned to (filament_rack_nozzle_slot), 0 when none.
-int filament_rack_slot_pin(const ConfigBase &config, unsigned int filament_id);
-bool has_filament_rack_slot_pins(const ConfigBase &config);
+// Whether any extruder of the printer has a nozzle rack (H2C, H3C, P3C), set up or not. A config without
+// extruder_max_nozzle_count has one when it lists rack nozzles.
+bool printer_has_nozzle_rack(const ConfigBase &printer);
+// The slot the project keeps for 1-based `filament_id` (filament_rack_nozzle_slot), 0 when none. Only for what stores or
+// remembers the choice: a printer without a rack keeps it for the way back to one that has a rack, and prints without it.
+int  saved_filament_rack_slot(const ConfigBase &project, unsigned int filament_id);
+bool has_saved_filament_rack_slots(const ConfigBase &project);
+// The slot 1-based `filament_id` really prints on, 0 when none: the saved one on a printer with a nozzle rack, none on any other
+// (owner report 2026-12-30: a slot chosen on an H2C stopped the slice on an H2D). Everything that slices, sends or shows
+// the slot asks this. A slot past the end of the rack, or of a rack that is not set up, is in effect: the slice is refused.
+int  filament_rack_slot_in_effect(const ConfigBase &config, unsigned int filament_id);
+int  filament_rack_slot_in_effect(const ConfigBase &printer, const ConfigBase &project, unsigned int filament_id);
+bool has_filament_rack_slots_in_effect(const ConfigBase &config);
+// A two-extruder machine's plates as set by hand: the sides (1-based) and the used filaments (0-based).
+struct PlateSides
+{
+    std::vector<int> map;
+    std::vector<int> used;
+};
+// The filaments (0-based) whose saved rack slot is given up: put on the left, where no rack is, and on the right nowhere. The
+// side menu forgets the slot of a filament set to Left in the same way.
+std::vector<unsigned int> rack_slots_given_up(const std::vector<int> &saved_slots, const std::vector<PlateSides> &plates);
 // filament_rack_nozzle_slot with 0-based `filament` pinned to `slot` (0 = none), sized for `filaments`; { 0 } when nothing
 // is pinned.
-std::vector<int> set_filament_rack_slot_pin(std::vector<int> pins, size_t filament, size_t filaments, int slot);
+std::vector<int> store_filament_rack_slot(std::vector<int> pins, size_t filament, size_t filaments, int slot);
 // Bambu's two-extruder machines (owner hand test 2026-11-02): filament_side_pin with 0-based `filament` pinned to `side`
 // (0 = auto, 1 = left, 2 = right), sized for `filaments`; { 0 } when nothing is pinned. Other filaments' pins are kept.
 std::vector<int> set_filament_side_pin(std::vector<int> pins, size_t filament, size_t filaments, int side);

@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -14780,6 +14780,9 @@ msgstr "已取消"
 msgid "Cancel upload"
 msgstr "取消上传"
 
+msgid "Extruder settings"
+msgstr "挤出机设置"
+
 msgid "Jump to"
 msgstr "跳转到"
 
@@ -15514,9 +15517,6 @@ msgstr "点击更换喷嘴。"
 
 msgid "Empty slot"
 msgstr "空槽位"
-
-msgid "Extruder settings"
-msgstr "挤出机设置"
 
 msgid "Sync from printer"
 msgstr "从打印机同步"

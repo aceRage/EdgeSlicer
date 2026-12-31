@@ -48,7 +48,7 @@ std::vector<int> filament_nozzle_assignment_stored(std::vector<int> assignment);
 // filaments could not put filament 3 on T3, the 0 read back as filament_map's T2).
 int filament_nozzle_assignment_value(size_t filament, int tool, size_t filament_count, size_t nozzle_count);
 
-// The printer's filament routing layout: extruder count, rack sizes, one nozzle fed by many filaments. The project's
+// The printer's filament routing layout: extruder count, one nozzle fed by many filaments. The project's
 // filament -> extruder state (filament_map, side and rack pins, tool assignment, the synced device state) belongs to one
 // layout; a printer of another layout (H3C one extruder + rack, H2C two extruders, U1 four toolheads) must not inherit it.
 std::string filament_routing_layout(const ConfigBase &printer_config);

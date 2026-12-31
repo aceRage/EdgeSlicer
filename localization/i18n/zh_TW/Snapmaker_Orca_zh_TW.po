@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -14797,6 +14797,9 @@ msgstr "已取消"
 msgid "Cancel upload"
 msgstr "取消上傳"
 
+msgid "Extruder settings"
+msgstr "擠出機設定"
+
 msgid "Jump to"
 msgstr "跳至"
 
@@ -15531,9 +15534,6 @@ msgstr "點擊以更換噴嘴。"
 
 msgid "Empty slot"
 msgstr "空槽位"
-
-msgid "Extruder settings"
-msgstr "擠出機設定"
 
 msgid "Sync from printer"
 msgstr "從列印設備同步"

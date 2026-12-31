@@ -882,7 +882,8 @@ public:
     // Set one extruder's text, or all of them; prunes the slot choices that went away. True when it changed.
     bool                        set_rack_nozzle_override(size_t extruder, const std::string &text);
     bool                        set_rack_nozzle_override(const std::vector<std::string> &texts);
-    // The rack slot 0-based `filament` is pinned to (1-based, 0 = none), and pinning it (clears its rack size pin).
+    // The rack slot 0-based `filament` prints on (1-based, 0 = none, always on a printer without a nozzle rack: the project then
+    // only remembers the slot), and pinning it (clears its rack size pin).
     int                         filament_rack_slot_choice(size_t filament) const;
     bool                        set_filament_rack_slot(size_t filament, int slot);
 

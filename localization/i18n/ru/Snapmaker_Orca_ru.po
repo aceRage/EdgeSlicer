@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -15977,6 +15977,9 @@ msgstr "ОТМЕНЕНО"
 msgid "Cancel upload"
 msgstr "Отменить отправку"
 
+msgid "Extruder settings"
+msgstr "Настройки экструдера"
+
 msgid "Jump to"
 msgstr "Перейти к"
 
@@ -16758,9 +16761,6 @@ msgstr "Нажмите, чтобы сменить сопло."
 
 msgid "Empty slot"
 msgstr "Пустой слот"
-
-msgid "Extruder settings"
-msgstr "Настройки экструдера"
 
 msgid "Sync from printer"
 msgstr "Синхронизировать с принтером"

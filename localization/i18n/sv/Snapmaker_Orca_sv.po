@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 15:33-0600\n"
+"POT-Creation-Date: 2026-12-30 18:03-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -15735,6 +15735,9 @@ msgstr "Avbruten"
 msgid "Cancel upload"
 msgstr "Avbryt uppladdning"
 
+msgid "Extruder settings"
+msgstr "Extruderinställningar"
+
 msgid "Jump to"
 msgstr "Hoppa till"
 
@@ -16522,9 +16525,6 @@ msgstr "Klicka för att byta nozzel."
 
 msgid "Empty slot"
 msgstr "Tom plats"
-
-msgid "Extruder settings"
-msgstr "Extruderinställningar"
 
 msgid "Sync from printer"
 msgstr "Synkronisera från skrivaren"
