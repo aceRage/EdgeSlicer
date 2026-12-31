@@ -1,3 +1,4 @@
+#include "BambuFlowSupport.hpp"
 #include "CurvedTops.hpp"
 #include "FilamentGroupUtils.hpp"
 #include "FilamentMapDecision.hpp"
@@ -402,6 +403,50 @@ bool Print::realign_printer_variants_to_filament_map(const std::vector<int> &fil
     }
     if (changed.empty())
         return false;
+    m_placeholder_parser.apply_config(changed);
+    return true;
+}
+
+bool Print::follow_nozzle_flow_types(const MultiNozzleUtils::LayeredNozzleGroupResult &grouping)
+{
+    const std::vector<int> before = m_config.filament_volume_type.values;
+    // One extruder: the types of the settings are the start, not the ones an earlier slice worked out.
+    if (m_config.nozzle_diameter.size() == 1 && !m_filament_volume_type_input.empty())
+        m_config.filament_volume_type.values = m_filament_volume_type_input;
+    BambuFlowSupport::apply_filament_volume_types_from_map(m_config, &grouping);
+    if (m_config.filament_volume_type.values == before)
+        return false;
+    m_full_print_config.option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values = m_config.filament_volume_type.values;
+    follow_filament_flow_in_process_slots(m_config);
+    follow_filament_flow_in_process_slots(m_full_print_config);
+
+    // The retraction overrides, as print_config_diffs() resolves them: the full config keeps the printer's own values.
+    bool per_filament_printer_values;
+    {
+        std::scoped_lock<std::mutex> lock(m_printer_variant_layout_mutex);
+        per_filament_printer_values = m_printer_variant_layout != nullptr;
+    }
+    const bool         filament_decides_cut = m_config.enable_long_retraction_when_cut.value == LongRectrationLevel::EnableFilament;
+    DynamicPrintConfig changed;
+    changed.set_key_value("filament_volume_type", m_config.filament_volume_type.clone());
+    for (const std::string &key : print_config_def.extruder_retract_keys()) {
+        const std::string   filament_key = "filament_" + key;
+        const ConfigOption *machine      = m_full_print_config.option(key);
+        const ConfigOption *filament     = m_full_print_config.option(filament_key);
+        ConfigOption       *current      = m_config.option(key);
+        const bool          cut_key      = key == "long_retractions_when_cut" || key == "retraction_distances_when_cut";
+        if (!is_filament_flow_variant_option(filament_key) || machine == nullptr || filament == nullptr || current == nullptr ||
+            (cut_key && !filament_decides_cut))
+            continue;
+        std::unique_ptr<ConfigOption> printed(machine->clone());
+        std::unique_ptr<ConfigOption> unpacked(unpack_filament_flow_override(filament, m_full_print_config));
+        if (!unpacked->is_nil())
+            apply_filament_retract_override(printed.get(), unpacked.get(), per_filament_printer_values);
+        if (*current == *printed)
+            continue;
+        current->set(printed.get());
+        changed.set_key_value(key, printed.release());
+    }
     m_placeholder_parser.apply_config(changed);
     return true;
 }
@@ -2116,6 +2161,8 @@ Print::ApplyStatus Print::apply_with_map(const Model &model, DynamicPrintConfig 
             incoming_types->values = m_config.filament_volume_type.values;
         else
             m_filament_volume_type_input = incoming_types->values;
+        // The slots of the rack's own processes for those types, as follow_nozzle_flow_types() left them.
+        follow_filament_flow_in_process_slots(new_full_config);
     }
 
     // Mixed nozzle sizes (owner hand test 2026-12-02): when only bigger nozzles print on the bed, the first layer is sized

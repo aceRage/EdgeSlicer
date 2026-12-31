@@ -5824,6 +5824,7 @@ void Sidebar::set_filament_rack_pin(size_t filament, double diameter)
         return;
     pins->values = std::move(values);
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process: filament " << filament + 1 << " pinned to rack nozzle size " << diameter;
+    FlowType::update_filament_volume_types_for_nozzles();
     wxGetApp().plater()->update_project_dirty_from_presets();
     wxGetApp().plater()->on_config_change(bundle->full_config());
 }
@@ -5843,6 +5844,7 @@ void Sidebar::set_filament_rack_slot(size_t filament, int slot)
     if (!bundle->set_filament_rack_slot(filament, slot))
         return;
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: filament " << filament + 1 << " pinned to rack slot " << slot;
+    FlowType::update_filament_volume_types_for_nozzles();
     // The Process tab's note and selector name what each slot prints.
     if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
         if (auto *tab_print = dynamic_cast<TabPrint *>(tab))
@@ -5961,6 +5963,7 @@ void Sidebar::on_nozzle_sizes_changed()
     bundle->remember_nozzle_diameter_override(*wxGetApp().app_config);
     // Owner bugs 2026-11-06: and the whole set (sizes, flow types, rack slots) for this printer, put back at the next start.
     bundle->remember_nozzle_rack(*wxGetApp().app_config);
+    FlowType::update_filament_volume_types_for_nozzles();
     // Per-nozzle process P8: the Process tab shows the Plate while the sizes change (a tool's profile depends on its size).
     // P9 (owner bug from P8): and the same tool again afterwards, when it still exists (its profile follows the new size).
     std::string shown_tool;

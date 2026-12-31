@@ -1186,6 +1186,44 @@ bool realign_nozzle_filament_values(DynamicPrintConfig &config)
     return changed;
 }
 
+bool follow_filament_flow_in_process_slots(ConfigBase &config)
+{
+    auto       *own      = dynamic_cast<ConfigOptionInts *>(config.option("nozzle_filament_process_slot", false));
+    const auto *ids      = dynamic_cast<const ConfigOptionInts *>(config.option("print_extruder_id"));
+    const auto *variants = dynamic_cast<const ConfigOptionStrings *>(config.option("print_extruder_variant"));
+    if (own == nullptr || ids == nullptr || variants == nullptr || ids->values.size() != variants->values.size())
+        return false;
+    bool changed = false;
+    for (size_t f = 0; f < own->values.size(); ++f) {
+        const int slot = own->values[f];
+        if (slot < 0 || size_t(slot) >= ids->values.size())
+            continue;
+        // fill_nozzle_process_slots() lays an extruder's slots out in blocks of one slot per variant: the extruder's own, then
+        // one block per process of its rack.
+        const int id    = ids->values[size_t(slot)];
+        size_t    begin = size_t(slot), end = size_t(slot);
+        while (begin > 0 && ids->values[begin - 1] == id)
+            --begin;
+        while (end < ids->values.size() && ids->values[end] == id)
+            ++end;
+        const size_t block = std::set<std::string>(variants->values.begin() + begin, variants->values.begin() + end).size();
+        // Counted from the end: a process split by nozzle size gives the extruder's own slots a length of their own.
+        const size_t first = end - std::min(end - begin, ((end - 1 - size_t(slot)) / block + 1) * block);
+        // A mixed filament's entry is a copy of the one of the filament it prints through.
+        const unsigned int filament = nozzle_filament_of(config, unsigned(f + 1));
+        const int          mode     = filament_flow_mode(config, filament > 0 ? filament - 1 : unsigned(f));
+        if (process_variant_flow_mode(variants->values[size_t(slot)]) == mode)
+            continue;
+        for (size_t s = first; s < first + block && s < end; ++s)
+            if (process_variant_flow_mode(variants->values[s]) == mode) {
+                own->values[f] = int(s);
+                changed        = true;
+                break;
+            }
+    }
+    return changed;
+}
+
 bool process_nozzles_splittable(const ConfigBase &process, size_t extruders)
 {
     // P2 (owner bug report 2026-10-30): any process on a printer with two or more nozzles can be split. A process

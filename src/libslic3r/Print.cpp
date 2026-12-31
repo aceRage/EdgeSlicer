@@ -7923,6 +7923,8 @@ void Print::group_print_by_object()
         }
         // Always replace: a result from an earlier by-layer slice of this Print must not describe this one.
         print.set_nozzle_group_result(grouping);
+        if (grouping)
+            print.follow_nozzle_flow_types(*grouping);
     } else if (is_bbl_printers && print.config().print_sequence == PrintSequence::ByObject && print.config().nozzle_diameter.size() < 2 &&
                hotend_as_extruder(print.config()) && (print.objects().size() > 1 || !print.has_wipe_tower())) {
         // H3C (one extruder, its rack hotends handled as extruders): the shim above needs two extruders, so a

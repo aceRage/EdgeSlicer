@@ -1821,6 +1821,11 @@ public:
     // the filament map the grouping computed (ToolOrdering): each filament reads its extruder's slot, then its own
     // filament overrides. True when a value changed. A no-op on every other printer.
     bool realign_printer_variants_to_filament_map(const std::vector<int> &filament_map);
+    // Once the filaments are grouped (and filament_map written): each filament slices the flow type of the nozzle it was put on
+    // (BambuFlowSupport::apply_filament_volume_types_from_map), and what apply() worked out from the types of the settings
+    // follows: the filaments' retraction overrides and the slots of the rack's own processes. Every other value packed per flow
+    // type is read through filament_volume_type when it is needed. True when a type changed.
+    bool follow_nozzle_flow_types(const MultiNozzleUtils::LayeredNozzleGroupResult &grouping);
     std::unordered_map<int, std::unordered_map<int, double>> get_filament_print_time() const { return m_filament_print_time; }
     void set_filament_print_time(const std::unordered_map<int, std::unordered_map<int, double>>& v) { m_filament_print_time = v; }
     const std::vector<std::set<int>>& get_geometric_unprintable_filaments() const { return m_geometric_unprintable_filaments; }
@@ -2433,8 +2438,8 @@ private:
     PrintModeState                                        m_print_mode;
     std::vector<double>                                   m_plate_bed_slab_nozzles;
     // filament_volume_type as the config last handed it to apply(). On a dual-nozzle printer with High Flow
-    // support the slice rewrites m_config.filament_volume_type from the final filament_map (ToolOrdering,
-    // BambuFlowSupport::apply_filament_volume_types_from_map); same keep rule as m_filament_map_input.
+    // support, or one with a nozzle rack, the slice rewrites m_config.filament_volume_type for the nozzles the grouping took
+    // (follow_nozzle_flow_types); same keep rule as m_filament_map_input.
     std::vector<int>                                      m_filament_volume_type_input;
     // Flow variants PR 1: the unresolved per-variant printer values (every slot, before
     // resolve_printer_extruder_variants) of the last apply() on a mixed-drive grouping machine (X2D), else null.
