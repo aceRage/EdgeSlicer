@@ -33,12 +33,12 @@
 #include "Widgets/SpinInput.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/TextCtrl.h"
+#include "Widgets/TextSize.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginPickerDialog.hpp"
 #include "PluginsConfigDialog.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/Label.hpp"
-#include "Widgets/TextSize.hpp"
 #include "slic3r/plugin/PluginPickerLogic.hpp"
 #include "libslic3r/Preset.hpp"
 #include <boost/log/trivial.hpp>
