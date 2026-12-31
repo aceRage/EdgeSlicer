@@ -67,6 +67,62 @@ public:
 	// filaments x filaments block; a single block, or any other shape, comes back as it is.
 	static std::vector<float> fold_flush_volumes_matrix(const ConfigBase& config, const std::vector<double>& raw);
 
+    // The rows one tool change takes on the tower, as plan_toolchange() and set_toolchange() plan them and as
+    // estimate_footprint() counts them before slicing: ram rows of the outgoing tool, then whole purge rows
+    // of the incoming one.
+    struct ChangeRows
+    {
+        float ramming_line_width = 0.f;   // outgoing tool: its line width x its ramming line width multiplicator
+        float ramming_volume     = 0.f;   // mm3
+        float ramming_step       = 1.f;   // row pitch over the ramming line width
+        float ramming_spacing    = 1.f;   // wipe_tower_extra_spacing
+        bool  has_ramming        = false;
+        float wipe_line_width    = 0.f;   // incoming tool
+        float extra_flow         = 1.f;
+        float wipe_spacing       = 1.f;   // wipe_planning_spacing() of the layer
+        float wipe_volume        = 0.f;   // mm3
+    };
+    struct ChangeDepth
+    {
+        float ramming_depth   = 0.f;
+        float wiping_depth    = 0.f;
+        float first_wipe_line = 0.f;
+    };
+    // row_width: the tower width less one structure line and two ramming lines.
+    static ChangeDepth plan_change_depth(const ChangeRows &rows, float row_width, float layer_height);
+
+    // What the pre-slice estimate knows of a tower without material bands (estimate_wipe_tower_footprint()).
+    struct FootprintInput
+    {
+        struct Filament
+        {
+            float line_width         = 0.f; // its nozzle x Width_To_Nozzle_Ratio
+            float ramming_line_width = 0.f;
+            float ramming_volume     = 0.f;
+            float ramming_step       = 1.f;
+            bool  has_ramming        = false;
+            float wipe_volume        = 0.f; // purged after a change to it
+        };
+        std::vector<Filament> filaments;
+        size_t                changes            = 0;   // tool changes of the worst layer
+        double                changes_factor     = 1.;  // > 1: mixed layer heights, a tower layer holds several layers' changes
+        float                 width              = 0.f; // prime_tower_width
+        float                 structure_width    = 0.f; // the tower's own line width (m_perimeter_width)
+        float                 extra_flow         = 1.f;
+        float                 ramming_spacing    = 1.f; // m_extra_spacing_ramming
+        float                 wipe_spacing       = 1.f; // m_extra_spacing_wipe
+        float                 first_layer_height = 0.f;
+        float                 layer_height       = 0.f;
+        float                 height             = 0.f; // tallest object
+        bool                  rib_wall           = false;
+        bool                  fillet             = false;
+        float                 rib_width          = 0.f;
+        float                 extra_rib_length   = 0.f;
+    };
+    // get_footprint_size() of the tower generate() would make: the body, or the box around a rib tower's first-layer
+    // wall. Zero when the rows do not fit the width.
+    static Vec2f estimate_footprint(const FootprintInput &in);
+
     // Wipe-tower entry stagger (Snap #934). Slot is (layer*7 + tc*5) % 17 when enabled.
     // The Edge-safe offset is 0 on the first printed tower layer, on local-Z changes
     // (tc_idx_in_normal == size_t(-1)), on tower-interface changes, and on the extra
@@ -722,6 +778,22 @@ private:
 		float spacing,
 		const std::vector<Vec2f>& skip_points = {},
 		const std::vector<TowerInterface::GapPoint>& interface_gaps = {});
+
+    // The rib wall's geometry on one layer.
+    struct RibShape
+    {
+        float width = 0.f, depth = 0.f; // of the tower body
+        float rib_width = 0.f, rib_length = 0.f;
+        float z = 0.f, height = 0.f;    // the ribs shorten linearly from z = 0 to nothing at height
+        float y_shift = 0.f;
+        bool  fillet = false;
+    };
+    RibShape       rib_shape() const;
+    static Polygon rib_polygon(const RibShape& shape, const WipeTower::box_coordinates& wt_box);
+    static Polygon wall_polygon(const RibShape& shape, const WipeTower::box_coordinates& wt_box, bool rib_wall);
+    // The rib length of a tower with this body: its diagonal, or longer below the height-based stability minimum
+    // (stabilize), plus the extra length.
+    static float   planned_rib_length(float width, float depth, float height, float extra_rib_length, bool stabilize);
 
     Polygon generate_rib_polygon(const WipeTower::box_coordinates& wt_box);
     // The wall generate_support_rib_wall() prints for this box before any gap is cut: the rib or

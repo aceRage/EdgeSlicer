@@ -224,6 +224,71 @@ std::string collapse_nozzle_strip_labels(const std::vector<std::string> &labels)
     return out;
 }
 
+static std::string strip_nozzle_text(const NozzleStripTile &t)
+{
+    std::string text = t.empty() ? std::string("-") : format_nozzle_diameter_word(t.diameter);
+    if (!t.empty() && t.volume_type != nvtStandard)
+        text += " " + nozzle_flow_short(t.volume_type);
+    return text;
+}
+
+std::string nozzle_strip_summary(const std::vector<NozzleStripTile> &tiles)
+{
+    if (tiles.size() == 1 && tiles.front().slot == 0)
+        return strip_nozzle_text(tiles.front());
+
+    struct Part
+    {
+        std::vector<std::string> labels; // the tools with this nozzle ("T1", "T2"), or the extruder a rack belongs to ("R")
+        std::string              text;
+        bool                     joins{ false }; // numbered tools without a rack: tools with the same nozzle share an entry
+    };
+    std::vector<Part> parts;
+    for (size_t i = 0; i < tiles.size();) {
+        const NozzleStripTile &first  = tiles[i];
+        int                    number = 0;
+        std::string            prefix = strip_label_prefix(first.label, number);
+        if (first.slot == 0) {
+            const std::string text = strip_nozzle_text(first);
+            const auto        same = std::find_if(parts.begin(), parts.end(), [&](const Part &p) { return p.joins && p.text == text; });
+            if (number >= 0 && same != parts.end())
+                same->labels.push_back(first.label);
+            else
+                parts.push_back({ { first.label }, text, number >= 0 });
+            ++i;
+            continue;
+        }
+        // A rack: how many nozzles of each kind it holds.
+        std::vector<std::pair<std::string, int>> kinds;
+        const size_t                             extruder = first.extruder;
+        for (; i < tiles.size() && tiles[i].extruder == extruder && tiles[i].slot > 0; ++i) {
+            if (tiles[i].empty())
+                continue;
+            const std::string text = strip_nozzle_text(tiles[i]);
+            const auto        it   = std::find_if(kinds.begin(), kinds.end(), [&](const auto &k) { return k.first == text; });
+            if (it == kinds.end())
+                kinds.emplace_back(text, 1);
+            else
+                ++it->second;
+        }
+        std::string text;
+        for (const auto &kind : kinds)
+            text += (text.empty() ? "" : ", ") + std::to_string(kind.second) + " \xC3\x97 " + kind.first; // multiplication sign
+        if (!prefix.empty() && prefix.back() == '.')
+            prefix.pop_back();
+        std::vector<std::string> labels;
+        if (!prefix.empty())
+            labels.push_back(prefix);
+        parts.push_back({ std::move(labels), text.empty() ? std::string("-") : text, false });
+    }
+    std::string out;
+    for (const Part &p : parts) {
+        const std::string labels = collapse_nozzle_strip_labels(p.labels);
+        out += (out.empty() ? "" : " \xC2\xB7 ") + labels + (labels.empty() ? "" : " ") + p.text; // middle dot
+    }
+    return out;
+}
+
 NozzleChip nozzle_chip_for(const std::vector<NozzleStripTile> &tiles, size_t extruder, double diameter)
 {
     return nozzle_chip_for(tiles, extruder, diameter, 0, {});

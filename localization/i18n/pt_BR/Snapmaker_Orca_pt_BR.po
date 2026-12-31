@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -14048,6 +14048,9 @@ msgstr "Calibrando"
 msgid "No step selected"
 msgstr "Nenhuma etapa selecionada"
 
+msgid "The printer is printing."
+msgstr "A impressora está imprimindo."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitoramento de Auto-Registro"
 
@@ -16736,12 +16739,15 @@ msgstr "Rack da extrusora %d: %s mm (slots na ordem do rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Tamanhos de bico neste projeto: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Nenhum processo serve para este tamanho de bico"
+
+msgid "Nozzles"
+msgstr "Bicos"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamentos desta placa impressos aqui: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Nenhum processo serve para este tamanho de bico"
 
 msgid "Click to change the nozzle."
 msgstr "Clique para trocar o bico."
@@ -16970,6 +16976,13 @@ msgstr ""
 "Alguns filamentos desconhecidos foram mapeados para a predefinição genérica. "
 "Por favor, atualize o EdgeSlicer ou reinicie o EdgeSlicer para verificar se "
 "há uma atualização para as predefinições do sistema."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Nenhuma predefinição do material destes slots foi encontrada. Escolha o "
+"filamento correto para eles antes de fatiar:"
 
 #, c-format
 msgid ""
@@ -18949,6 +18962,31 @@ msgstr "Daltonismo (deficiência de vermelho)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Daltonismo (deficiência de azul)"
+
+msgid "Settings pages"
+msgstr "Páginas de configurações"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Como a barra lateral mostra as páginas das configurações do processo, dos "
+"objetos e da placa (Qualidade, Intensidade, Velocidade...).\n"
+"Abas de texto: abas com nomes acima das configurações.\n"
+"Ícones ao lado da barra lateral: ícones pequenos que saem da barra lateral "
+"para a vista 3D, o que deixa mais espaço para as configurações. Aponte para "
+"um ícone para ver o nome. Enquanto a barra lateral flutua, são mostradas as "
+"abas com nomes."
+
+msgid "Text tabs"
+msgstr "Abas de texto"
+
+msgid "Icons beside the sidebar"
+msgstr "Ícones ao lado da barra lateral"
 
 msgid "Privacy"
 msgstr "Privacidade"
@@ -24810,6 +24848,10 @@ msgid " and %1% more"
 msgstr " e mais %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Borda de %1% encurtada no limite do alcance da sua ferramenta."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Borda de %1% encurtada no limite do alcance de cada bico."
 
@@ -24820,6 +24862,14 @@ msgstr "Borda de %1% encurtada no limite do alcance do bico esquerdo."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Borda de %1% encurtada no limite do alcance do bico direito."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Saia encurtada no limite da área que os modos Copiar e Espelhar deixam livre."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Saia encurtada no limite do alcance da sua ferramenta."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Saia encurtada no limite do alcance de cada bico."
@@ -24935,12 +24985,11 @@ msgstr "bico %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"O filamento %1% está atribuído ao bico %2%, mas parte de %3% está fora do "
-"que esse bico alcança (%4%): até %5$.1f mm, em X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"A ferramenta do filamento %1% alcança apenas %2%, mas parte da impressão "
+"(%3%) está fora disso: até %4$.1f mm, em X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24948,6 +24997,25 @@ msgid ""
 msgstr ""
 "Mova os objetos para o meio da placa, defina o tipo de saia como Por objeto "
 "ou desative a saia."
+
+msgid "Move the object into that area."
+msgstr "Mova o objeto para essa área."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Mova o objeto para essa área ou imprima-o com um filamento cuja ferramenta o "
+"alcance."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"O filamento %1% está atribuído ao bico %2%, mas parte de %3% está fora do "
+"que esse bico alcança (%4%): até %5$.1f mm, em X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25171,6 +25239,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"A torre de preparo está fora do que a ferramenta do filamento %1% alcança (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Mova a torre de preparo para o meio da "
+"placa."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25248,6 +25326,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "tudo o que ele imprime, ou a torre de preparo"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% está fora do que a ferramenta do filamento %2% alcança (%3%)."
 
 #, boost-format
 msgid ""
@@ -49169,6 +49251,24 @@ msgstr ""
 "A temperatura não deve exceder a temperatura de distorção térmica do "
 "filamento"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"O slot %1% contém %2%, que pode ser aquecido a no máximo %3%. Reduza a "
+"temperatura ou retire-o primeiro do AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Não há temperatura de secagem conhecida para o filamento no slot %1% (%2%), "
+"então o limite é o do PLA: %3%. Defina o filamento do slot ou retire-o "
+"primeiro do AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "O valor mínimo de tempo não pode ser inferior a 1."
 
@@ -55635,9 +55735,6 @@ msgstr "Este arquivo não pode ser iniciado daqui agora."
 msgid "The printer has a paused print."
 msgstr "A impressora tem uma impressão pausada."
 
-msgid "The printer is printing."
-msgstr "A impressora está imprimindo."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Conclua ou cancele esse trabalho antes de iniciar outro."
 
@@ -60587,9 +60684,6 @@ msgstr "Estatísticas de Material Privado"
 
 msgid "IP-Address"
 msgstr "Endereço IP"
-
-msgid "Nozzles"
-msgstr "Bicos"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

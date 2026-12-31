@@ -561,11 +561,11 @@ void GLGizmoBase::GizmoImguiSetNextWIndowPos(float &x, float y, int flag, float 
 void GLGizmoBase::GizmoImguiSetNextWIndowPos(float &x, float y, float w, float h, int flag, float pivot_x, float pivot_y)
 {
     if (abs(w) > 0.01f) {
-        if (x + w > m_parent.get_canvas_size().get_width()) {
-            if (w > m_parent.get_canvas_size().get_width()) {
+        if (x + w > m_parent.get_free_right()) {
+            if (w > m_parent.get_free_right()) {
                 x = 0;
             } else {
-                x = m_parent.get_canvas_size().get_width() - w;
+                x = m_parent.get_free_right() - w;
             }
         }
     }
@@ -653,16 +653,15 @@ void GLGizmoBase::dock_setup_next_window(float &x, float &y, float bottom_limit,
         // when m_dock_size_to_content is set) and anchor the window's right edge
         // to the canvas right edge at the top of the dock zone. Collapsed, the
         // window is just the title row and auto-resize shrinks to it by itself.
-        const Size  cnv_size   = m_parent.get_canvas_size();
         const float collapse_h = m_parent.is_collapse_toolbar_on_left() ? 0.f
                                                                         : m_parent.get_collapse_toolbar_height();
         const float top = std::max(y, collapse_h + m_imgui->scaled(0.3f));
-        m_imgui->set_next_window_pos((float) cnv_size.get_width(), top, ImGuiCond_Always, 1.0f, 0.0f);
+        m_imgui->set_next_window_pos(m_parent.get_free_right(), top, ImGuiCond_Always, 1.0f, 0.0f);
         return;
     }
 
     const Size  cnv_size = m_parent.get_canvas_size();
-    const float cnv_w    = (float) cnv_size.get_width();
+    const float cnv_w    = m_parent.get_free_right();
     const float cnv_h    = (float) cnv_size.get_height();
 
     // A panel that has no width of its own (it was AlwaysAutoResize) is sized

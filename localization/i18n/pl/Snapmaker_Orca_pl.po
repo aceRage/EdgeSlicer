@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -14017,6 +14017,9 @@ msgstr "Kalibrowanie"
 msgid "No step selected"
 msgstr "Nie wybrano kroku"
 
+msgid "The printer is printing."
+msgstr "Drukarka drukuje."
+
 msgid "Auto-record Monitoring"
 msgstr "Monitorowanie Auto-nagrywania"
 
@@ -16704,12 +16707,15 @@ msgstr "Stojak ekstrudera %d: %s mm (sloty w kolejności stojaka)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Rozmiary dysz w tym projekcie: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Żaden proces nie pasuje do tego rozmiaru dyszy"
+
+msgid "Nozzles"
+msgstr "Dysze"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenty na tej płycie drukowane tutaj: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Żaden proces nie pasuje do tego rozmiaru dyszy"
 
 msgid "Click to change the nozzle."
 msgstr "Kliknij, aby zmienić dyszę."
@@ -16937,6 +16943,13 @@ msgstr ""
 "Istnieją nieznane filamenty przypisane do ogólnych profili. Proszę "
 "zaktualizować EdgeSlicer lub zrestartować go, aby sprawdzić dostępność "
 "aktualizacji profili systemowych."
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Dla tych gniazd nie znaleziono profilu ich materiału. Przed cięciem wybierz "
+"dla nich właściwy filament:"
 
 #, c-format
 msgid ""
@@ -18897,6 +18910,31 @@ msgstr "Dla daltonistów (słabe widzenie czerwieni)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Dla daltonistów (słabe widzenie błękitu)"
+
+msgid "Settings pages"
+msgstr "Strony ustawień"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+"Jak pasek boczny pokazuje strony ustawień procesu, obiektów i płyty (Jakość, "
+"Siła, Prędkość...).\n"
+"Karty tekstowe: karty z nazwami nad ustawieniami.\n"
+"Ikony obok paska bocznego: małe ikony, które wystają z paska bocznego do "
+"widoku 3D, dzięki czemu na ustawienia zostaje więcej miejsca. Wskaż ikonę, "
+"aby zobaczyć jej nazwę. Gdy pasek boczny jest pływający, pokazywane są karty "
+"z nazwami."
+
+msgid "Text tabs"
+msgstr "Karty tekstowe"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikony obok paska bocznego"
 
 msgid "Privacy"
 msgstr "Prywatność"
@@ -24732,6 +24770,10 @@ msgid " and %1% more"
 msgstr " i jeszcze %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Brim obiektu %1% skrócono na granicy zasięgu jego narzędzia."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Brim obiektu %1% skrócono na granicy zasięgu każdej dyszy."
 
@@ -24742,6 +24784,15 @@ msgstr "Brim obiektu %1% skrócono na granicy zasięgu lewej dyszy."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Brim obiektu %1% skrócono na granicy zasięgu prawej dyszy."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Skirt skrócono na granicy obszaru, który tryby Kopiuj i Lustrzane odbicie "
+"pozostawiają wolny."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Skirt skrócono na granicy zasięgu jego narzędzia."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Skirt skrócono na granicy zasięgu każdej dyszy."
@@ -24855,13 +24906,11 @@ msgstr "dysza %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Filament %1% przypisano do dyszy (%2%), ale poza jej zasięgiem (%4%) "
-"częściowo znajduje się: %3%, o maksymalnie %5$.1f mm, w X:%6$.1f, Y:%7$.1f, "
-"Z:%8$.1f."
+"Narzędzie filamentu %1% sięga tylko obszaru %2%, ale część wydruku (%3%) "
+"leży poza nim: do %4$.1f mm, w punkcie X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24869,6 +24918,26 @@ msgid ""
 msgstr ""
 "Przesuń obiekty bliżej środka płyty, ustaw rodzaj skirtu na „Dla obiektu” "
 "lub wyłącz skirt."
+
+msgid "Move the object into that area."
+msgstr "Przesuń obiekt do tego obszaru."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Przesuń obiekt do tego obszaru lub drukuj go filamentem, którego narzędzie "
+"tam sięga."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Filament %1% przypisano do dyszy (%2%), ale poza jej zasięgiem (%4%) "
+"częściowo znajduje się: %3%, o maksymalnie %5$.1f mm, w X:%6$.1f, Y:%7$.1f, "
+"Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25094,6 +25163,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Wieża czyszcząca leży poza zasięgiem narzędzia filamentu %1% (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Przesuń wieżę czyszczącą bliżej środka płyty."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25170,6 +25248,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "wszystko, co jest nim drukowane, lub wieża czyszcząca"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% leży poza zasięgiem narzędzia filamentu %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -48926,6 +49008,24 @@ msgstr ""
 "Temperatura nie może przekraczać temperatury odkształcenia cieplnego "
 "filamentu"
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"W gnieździe %1% jest %2%, który można podgrzać najwyżej do %3%. Obniż "
+"temperaturę albo najpierw wyjmij go z AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Dla filamentu w gnieździe %1% (%2%) nie jest znana temperatura suszenia, "
+"więc obowiązuje limit dla PLA: %3%. Ustaw filament gniazda albo najpierw "
+"wyjmij go z AMS."
+
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minimalna wartość czasu nie może być mniejsza niż 1."
 
@@ -55318,9 +55418,6 @@ msgstr "Tego pliku nie można teraz uruchomić stąd."
 msgid "The printer has a paused print."
 msgstr "Drukarka ma wstrzymany wydruk."
 
-msgid "The printer is printing."
-msgstr "Drukarka drukuje."
-
 msgid "Finish or cancel that job before starting another one."
 msgstr "Zakończ lub anuluj to zadanie przed rozpoczęciem następnego."
 
@@ -60222,9 +60319,6 @@ msgstr "Statystyki materiałów prywatnych"
 
 msgid "IP-Address"
 msgstr "Adres IP"
-
-msgid "Nozzles"
-msgstr "Dysze"
 
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "

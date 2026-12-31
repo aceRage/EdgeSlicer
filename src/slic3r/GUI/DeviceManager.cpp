@@ -1936,9 +1936,49 @@ int MachineObject::command_ams_drying_stop()
     return this->publish_json(j.dump());
 }
 
-int MachineObject::command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray, int cooling_temp)
+std::vector<GUI::AmsDrying::LoadedSlot> MachineObject::ams_loaded_slots(const std::string& ams_id) const
 {
-    const json j = GUI::AmsDrying::build_start(std::to_string(MachineObject::m_sequence_id++), ams_id, filament_type, temp, hours, rotate_tray, cooling_temp);
+    std::vector<GUI::AmsDrying::LoadedSlot> loaded;
+    const auto it = amsList.find(ams_id);
+    if (it == amsList.end() || !it->second)
+        return loaded;
+    const Ams& ams = *it->second;
+    // By the printer's own bits as well: a slot it has not described yet still holds what it holds.
+    std::set<int> slots;
+    const int     id = std::atoi(ams_id.c_str());
+    for (int slot = 0; slot < (ams.type == GUI::AmsTypes::N3S ? 1 : 4); ++slot)
+        if (!ams.is_rack() && hex_bit_set(tray_exist_bits, GUI::AmsTypes::tray_bit(ams.type, id, slot)))
+            slots.insert(slot);
+    for (const auto& kv : ams.trayList)
+        if (kv.second && kv.second->is_exists)
+            slots.insert(std::atoi(kv.first.c_str()));
+    for (int slot : slots) {
+        const auto tray = ams.trayList.find(std::to_string(slot));
+        loaded.push_back({ BambuExtruderMap::ams_list_entry(ams_id, std::to_string(slot), ams.is_rack()).tray_name,
+                           tray != ams.trayList.end() && tray->second ? tray->second->get_filament_type() : std::string() });
+    }
+    return loaded;
+}
+
+bool MachineObject::ams_feeds_print(const std::string& ams_id)
+{
+    bool feeds = m_ams_id == ams_id;
+    for (const Extder& e : m_extder_data.extders)
+        feeds = feeds || (e.snow.ams_id == ams_id && GUI::AmsDual::slot_is_loaded(e.snow.ams_id, e.snow.slot_id));
+    return feeds && is_in_printing();
+}
+
+int MachineObject::command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray)
+{
+    const std::string id = std::to_string(ams_id);
+    const auto        it = amsList.find(id);
+    const json        j  = it == amsList.end() || !it->second ? json() :
+        GUI::AmsDrying::start_command(std::to_string(MachineObject::m_sequence_id++), ams_id, it->second->type, filament_type, temp, hours,
+                                      rotate_tray, ams_feeds_print(id), ams_loaded_slots(id));
+    if (j.is_null()) {
+        BOOST_LOG_TRIVIAL(warning) << "command_ams_filament_drying_start: refused for ams " << ams_id << ", " << temp << " C";
+        return -1;
+    }
     BOOST_LOG_TRIVIAL(info) << "command_ams_filament_drying_start: " << j.dump();
     return this->publish_json(j.dump());
 }

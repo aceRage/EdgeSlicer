@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 18:03-0600\n"
+"POT-Creation-Date: 2026-12-31 09:37-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -12284,6 +12284,9 @@ msgstr ""
 msgid "No step selected"
 msgstr ""
 
+msgid "The printer is printing."
+msgstr ""
+
 msgid "Auto-record Monitoring"
 msgstr ""
 
@@ -14741,11 +14744,14 @@ msgstr ""
 msgid "Nozzle sizes in this project: %s mm."
 msgstr ""
 
-#, c-format
-msgid "Filaments on this plate printing here: %s"
+msgid "No process fits this nozzle size"
 msgstr ""
 
-msgid "No process fits this nozzle size"
+msgid "Nozzles"
+msgstr ""
+
+#, c-format
+msgid "Filaments on this plate printing here: %s"
 msgstr ""
 
 msgid "Click to change the nozzle."
@@ -14933,6 +14939,11 @@ msgid ""
 "There are some unknown filaments mapped to generic preset. Please update "
 "EdgeSlicer or restart EdgeSlicer to check if there is an update to system "
 "presets."
+msgstr ""
+
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
 msgstr ""
 
 #, c-format
@@ -16596,6 +16607,24 @@ msgid "Colorblind friendly (Red-weak)"
 msgstr ""
 
 msgid "Colorblind friendly (Blue-weak)"
+msgstr ""
+
+msgid "Settings pages"
+msgstr ""
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the sidebar floats, the tabs with names are shown."
+msgstr ""
+
+msgid "Text tabs"
+msgstr ""
+
+msgid "Icons beside the sidebar"
 msgstr ""
 
 msgid "Privacy"
@@ -21524,6 +21553,10 @@ msgid " and %1% more"
 msgstr ""
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr ""
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr ""
 
@@ -21533,6 +21566,13 @@ msgstr ""
 
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
+msgstr ""
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+
+msgid "Skirt shortened at the edge of its tool's reach."
 msgstr ""
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
@@ -21634,14 +21674,28 @@ msgstr ""
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
 "object, or turn the skirt off."
+msgstr ""
+
+msgid "Move the object into that area."
+msgstr ""
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
 msgstr ""
 
 #, boost-format
@@ -21837,6 +21891,13 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -21894,6 +21955,10 @@ msgid ""
 msgstr ""
 
 msgid "everything it prints, or the prime tower"
+msgstr ""
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
 msgstr ""
 
 #, boost-format
@@ -40205,6 +40270,19 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr ""
 
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+
 msgid "Minimum time value cannot be less than 1."
 msgstr ""
 
@@ -45684,9 +45762,6 @@ msgstr ""
 msgid "The printer has a paused print."
 msgstr ""
 
-msgid "The printer is printing."
-msgstr ""
-
 msgid "Finish or cancel that job before starting another one."
 msgstr ""
 
@@ -49995,9 +50070,6 @@ msgid "Private Material Statistics"
 msgstr ""
 
 msgid "IP-Address"
-msgstr ""
-
-msgid "Nozzles"
 msgstr ""
 
 msgid ""
