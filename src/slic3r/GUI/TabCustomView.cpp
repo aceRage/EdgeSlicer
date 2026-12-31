@@ -49,7 +49,7 @@ ViewFilter Page::filter_for(const ConfigOptionsGroup& group, const ViewFilter& f
 namespace {
 
 // One entry of the menu.
-struct Choice
+struct ViewMenuEntry
 {
     wxString                             text;
     std::function<void(CustomViewSets&)> change;
@@ -99,7 +99,7 @@ bool Tab::custom_view_keeps_a_page(const CustomViewSets& sets) const
     return false;
 }
 
-static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<Choice>& choices)
+static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMenuEntry>& choices)
 {
     if (choices.empty())
         return false;
@@ -134,7 +134,7 @@ bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, con
     const CustomViewSets* sets = custom_view_sets();
     if (sets == nullptr)
         return false;
-    std::vector<Choice> choices;
+    std::vector<ViewMenuEntry> choices;
     if (const std::string key = line != nullptr ? line_view_key(*line) : std::string(); !key.empty()) {
         if (sets->hidden_keys.count(key) != 0) {
             ViewFilter base = view_filter();
@@ -143,7 +143,7 @@ bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, con
             const bool base_shows = Slic3r::shown(line_show(base, line_option_ids(*line), line_mode(*line)));
             choices.push_back({_L("Show this setting again"), [key, base_shows](CustomViewSets& s) { s.show_key(key, base_shows); }, {}});
         } else {
-            Choice hide{_L("Hide this setting"), [key](CustomViewSets& s) { s.hide_key(key); }, {}};
+            ViewMenuEntry hide{_L("Hide this setting"), [key](CustomViewSets& s) { s.hide_key(key); }, {}};
             add_keys(hide.hides, *line);
             choices.push_back(std::move(hide));
         }
@@ -151,7 +151,7 @@ bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, con
     const std::string page_key = page.view_key, section = group.view_key;
     {
         const bool hide = !sets->section_hidden(page_key, section);
-        Choice     choice{section_entry(hide, group.title), [page_key, section, hide](CustomViewSets& s) { s.hide_section(page_key, section, hide); }, {}};
+        ViewMenuEntry     choice{section_entry(hide, group.title), [page_key, section, hide](CustomViewSets& s) { s.hide_section(page_key, section, hide); }, {}};
         if (hide)
             add_keys(choice.hides, group);
         // A section of notes only has no setting to name; it takes the same check.
@@ -170,7 +170,7 @@ bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
     const CustomViewSets* sets = custom_view_sets();
     if (sets == nullptr)
         return false;
-    std::vector<Choice> choices;
+    std::vector<ViewMenuEntry> choices;
     const wxString      name = item >= 0 && item < int(m_tabctrl->GetCount()) ? m_tabctrl->GetItemText(item) : wxString();
     const auto          clicked = std::find_if(m_pages.begin(), m_pages.end(), [&](const PageShp& page) {
         return !name.empty() && translate_category(page->title(), m_type) == name;
@@ -178,7 +178,7 @@ bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
     if (clicked != m_pages.end()) {
         const std::string key = (*clicked)->view_key;
         if (!sets->page_hidden(key)) {
-            Choice hide{page_entry(true, name, key == extruder_page_view_key), [key](CustomViewSets& s) { s.hide_page(key); }, {std::string()}};
+            ViewMenuEntry hide{page_entry(true, name, key == extruder_page_view_key), [key](CustomViewSets& s) { s.hide_page(key); }, {std::string()}};
             for (const PageShp& page : m_pages)
                 if (page->view_key == key)
                     for (const ConfigOptionsGroupShp& group : page->m_optgroups)
