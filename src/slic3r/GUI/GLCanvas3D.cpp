@@ -3,6 +3,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "GLCanvas3D.hpp"
+#include "Widgets/TextSize.hpp"
 #include "CanvasInput.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "SelectionHighlightStyle.hpp"
@@ -2116,9 +2117,9 @@ bool GLCanvas3D::init()
 
 float GLCanvas3D::GetSelectionHighlightPixelScale() const
 {
-    // Framebuffer pixels per logical pixel. em_unit() is 10 at 100 % display scaling on
+    // Framebuffer pixels per logical pixel. display_em_unit() is 10 at 100 % display scaling on
     // Windows/Linux; on macOS the Retina factor carries the scaling instead.
-    float scale = static_cast<float>(wxGetApp().em_unit()) / 10.0f;
+    float scale = static_cast<float>(wxGetApp().display_em_unit()) / 10.0f;
 #if ENABLE_RETINA_GL
     if (m_retina_helper != nullptr)
         scale = std::max(scale, m_retina_helper->get_scale_factor());
@@ -10437,7 +10438,7 @@ void GLCanvas3D::apply_imgui_scaling()
     if (m_canvas == nullptr)
         return;
 
-    float font_size = wxGetApp().em_unit();
+    float font_size = wxGetApp().display_em_unit();
 
 #ifdef _WIN32
     // On Windows, if manually scaled here, rendering issues can occur when the system's Display
@@ -10447,6 +10448,7 @@ void GLCanvas3D::apply_imgui_scaling()
 #else
     font_size *= 1.5f;
 #endif
+    font_size = TextSize::imgui_font(font_size, TextSize::percent()); // Preferences > General > Text size
 
     auto* imgui = wxGetApp().imgui();
 #if ENABLE_RETINA_GL
@@ -13036,7 +13038,7 @@ void GLCanvas3D::_render_paint_toolbar() const
 #else
     float f_scale = 1.0f;
 #endif
-    int em_unit = wxGetApp().em_unit() / 10;
+    int em_unit = wxGetApp().display_em_unit() / 10;
 
     const std::vector<std::string> actual_colors = wxGetApp().plater()->get_extruder_colors_from_plater_config();
     const std::vector<unsigned int> display_filament_ids =

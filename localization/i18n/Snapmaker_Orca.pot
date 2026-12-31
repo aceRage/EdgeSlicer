@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 07:04-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5354,6 +5354,11 @@ msgid ""
 "Crash reports are on. Preferences > General > Privacy turns them off again."
 msgstr ""
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+
 #, possible-c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -5693,6 +5698,21 @@ msgid "EdgeSlicer - Switching language failed"
 msgstr ""
 
 msgid "*"
+msgstr ""
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+
+#, possible-c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+
+#, possible-c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
 msgstr ""
 
 msgid "Change Region"
@@ -10392,6 +10412,12 @@ msgstr ""
 msgid "Abnormal print file data. Please slice again"
 msgstr ""
 
+msgid "The job is not sent to these printers:"
+msgstr ""
+
+msgid "Do you want to continue?"
+msgstr ""
+
 msgid "There is no device available to send printing."
 msgstr ""
 
@@ -13975,6 +14001,9 @@ msgstr ""
 msgid "Cancel upload"
 msgstr ""
 
+msgid "Extruder settings"
+msgstr ""
+
 msgid "Jump to"
 msgstr ""
 
@@ -14100,6 +14129,21 @@ msgid ""
 "the object overrides it, or you opened it from search."
 msgstr ""
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr ""
+
 msgid "Not in Bambu Studio"
 msgstr ""
 
@@ -14169,6 +14213,10 @@ msgstr ""
 msgid "Basic"
 msgstr ""
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr ""
+
 msgid "The most used settings."
 msgstr ""
 
@@ -14180,7 +14228,15 @@ msgid ""
 "changed stay visible."
 msgstr ""
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+
 msgid "Settings view"
+msgstr ""
+
+msgid "Customize view"
 msgstr ""
 
 msgid "Remove current plate (if not last one)"
@@ -14478,9 +14534,6 @@ msgstr ""
 msgid "Bed type"
 msgstr ""
 
-msgid "Filament Management"
-msgstr ""
-
 msgid "Flushing volumes"
 msgstr ""
 
@@ -14511,13 +14564,10 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr ""
 
-msgid "Synchronize filament list from AMS"
+msgid "Click to edit preset"
 msgstr ""
 
 msgid "Manage filament presets"
-msgstr ""
-
-msgid "Click to edit preset"
 msgstr ""
 
 msgid "Spool Manager"
@@ -14678,9 +14728,6 @@ msgid "Click to change the nozzle."
 msgstr ""
 
 msgid "Empty slot"
-msgstr ""
-
-msgid "Extruder settings"
 msgstr ""
 
 msgid "Sync from printer"
@@ -14881,6 +14928,9 @@ msgstr ""
 msgid ""
 "No printer is connected. Use the AMS of %s? It may have changed since; you "
 "can change any filament in the list afterwards."
+msgstr ""
+
+msgid "Synchronize filament list from AMS"
 msgstr ""
 
 msgid "Sync filaments from CANVAS"
@@ -16018,9 +16068,6 @@ msgstr ""
 msgid "I understand the risk, continue"
 msgstr ""
 
-msgid "Do you want to continue?"
-msgstr ""
-
 msgid "Confirm slicing"
 msgstr ""
 
@@ -16161,6 +16208,16 @@ msgstr ""
 
 #, possible-boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
+msgstr ""
+
+#, possible-c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+
+msgid "Restart now"
 msgstr ""
 
 msgid "Switching the language requires application restart.\n"
@@ -16478,6 +16535,16 @@ msgid "Enable dark mode"
 msgstr ""
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
+msgstr ""
+
+#, possible-c-format
+msgid "%d%% (default)"
+msgstr ""
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
 msgstr ""
 
 msgid "Color set"
@@ -18107,27 +18174,6 @@ msgstr ""
 
 #, possible-c-format
 msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-
-#, possible-c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr ""
-
-#, possible-c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr ""
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-
-#, possible-c-format
-msgid ""
 "Printing high temperature material (%s material) with %s may cause nozzle "
 "damage"
 msgstr ""
@@ -19712,20 +19758,34 @@ msgstr ""
 msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 
-msgid "Settings hidden by the Bambu view"
+msgid "Settings hidden by the settings view"
 msgstr ""
 
 msgid "Show all"
 msgstr ""
 
-msgid "Switch the settings view to Advanced: every setting."
+msgid "You hid every page here, so all of them show."
 msgstr ""
+
+#, possible-c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] ""
+msgstr[1] ""
 
 #, possible-c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr ""
 
 msgid "Process Settings"
 msgstr ""
@@ -35985,6 +36045,10 @@ msgstr ""
 msgid "nozzle in preset: %s %s"
 msgstr ""
 
+#, possible-c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr ""
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -40848,9 +40912,6 @@ msgstr ""
 msgid "external spool (%s)"
 msgstr ""
 
-msgid "no usable nozzle"
-msgstr ""
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -40894,7 +40955,20 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr ""
 
 #, possible-c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+
+#, possible-c-format
+msgid "nozzle in preset: %.1f %s"
 msgstr ""
 
 #, possible-boost-format
@@ -46932,12 +47006,6 @@ msgid ""
 "EdgeSlicer now?"
 msgstr ""
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-
-msgid "Restart now"
-msgstr ""
-
 msgid "Choose a theme"
 msgstr ""
 
@@ -51209,6 +51277,142 @@ msgid "Links to this computer or a local network are not accepted."
 msgstr ""
 
 msgid "The link redirects too many times."
+msgstr ""
+
+msgid "Hide the extruder pages"
+msgstr ""
+
+msgid "Show the extruder pages"
+msgstr ""
+
+#, possible-c-format
+msgid "Hide page \"%s\""
+msgstr ""
+
+#, possible-c-format
+msgid "Show page \"%s\""
+msgstr ""
+
+msgid "Hide this section"
+msgstr ""
+
+msgid "Show this section"
+msgstr ""
+
+#, possible-c-format
+msgid "Hide section \"%s\""
+msgstr ""
+
+#, possible-c-format
+msgid "Show section \"%s\""
+msgstr ""
+
+msgid "Show this setting again"
+msgstr ""
+
+msgid "Hide this setting"
+msgstr ""
+
+msgid "changed: stays visible"
+msgstr ""
+
+msgid "on objects and parts"
+msgstr ""
+
+#, possible-c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Start from"
+msgstr ""
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+
+msgid "Filter settings"
+msgstr ""
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+
+msgid "Save the layout shown here to a file."
+msgstr ""
+
+msgid "Reset this page"
+msgstr ""
+
+msgid "Reset all"
+msgstr ""
+
+msgid "One page has to stay visible."
+msgstr ""
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr ""
+
+msgid "Settings view layout"
+msgstr ""
+
+msgid "Import a settings view layout"
+msgstr ""
+
+msgid "The file cannot be read."
+msgstr ""
+
+msgid "The file holds no settings view layout."
+msgstr ""
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+
+msgid "Export the settings view layout"
+msgstr ""
+
+msgid "The file could not be saved."
+msgstr ""
+
+#, possible-boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+
+msgid "no usable nozzle"
+msgstr ""
+
+#, possible-boost-format
+msgid "has %1% mm, needs %2% mm"
 msgstr ""
 
 #. hint:Precise wall

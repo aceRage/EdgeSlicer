@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 07:04-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -6423,6 +6423,13 @@ msgstr ""
 "Absturzberichte sind eingeschaltet. Unter Einstellungen > Allgemein > "
 "Datenschutz schalten Sie sie wieder aus."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Die Layoutdatei der eigenen Einstellungsansicht kann nicht gelesen werden, "
+"deshalb sind keine Einstellungen ausgeblendet."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6863,6 +6870,26 @@ msgstr "EdgeSlicer – Sprachumschaltung fehlgeschlagen"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Das Layout der eigenen Einstellungsansicht konnte nicht gespeichert werden. "
+"Es bleibt erhalten, bis Sie EdgeSlicer schließen."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Die Layoutdatei der eigenen Einstellungsansicht war beschädigt. Sie bleibt "
+"als %s im Konfigurationsordner erhalten, und eine neue wurde begonnen."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s enthält ein früheres Layout: „Ansicht anpassen“ kann es importieren."
 
 msgid "Change Region"
 msgstr "Region ändern"
@@ -12165,6 +12192,12 @@ msgstr "Druckauftrag vorbereiten"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Fehlerhafte Daten in der Druckdatei. Bitte slicen Sie erneut"
 
+msgid "The job is not sent to these printers:"
+msgstr "Der Auftrag wird nicht an diese Drucker gesendet:"
+
+msgid "Do you want to continue?"
+msgstr "Möchten Sie fortfahren?"
+
 msgid "There is no device available to send printing."
 msgstr "Es ist kein Gerät verfügbar, um den Druck zu senden."
 
@@ -16204,6 +16237,9 @@ msgstr "ABGEBROCHEN"
 msgid "Cancel upload"
 msgstr "Upload abbrechen"
 
+msgid "Extruder settings"
+msgstr "Extrudereinstellungen"
+
 msgid "Jump to"
 msgstr "Wechsle zu"
 
@@ -16350,6 +16386,27 @@ msgstr ""
 "Systemprofil abweicht, das Objekt es überschreibt oder Sie es über die Suche "
 "geöffnet haben."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil ihr Wert "
+"vom Systemprofil abweicht oder das Objekt sie überschreibt."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil ihr Wert "
+"noch nicht gespeichert ist."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil Sie sie "
+"geöffnet haben."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Ausgeblendet"
+
 msgid "Not in Bambu Studio"
 msgstr "Nicht in Bambu Studio"
 
@@ -16423,6 +16480,10 @@ msgstr "Material-Einstellungen"
 msgid "Basic"
 msgstr "Einfach"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Eigene"
+
 msgid "The most used settings."
 msgstr "Die am häufigsten verwendeten Einstellungen."
 
@@ -16436,8 +16497,20 @@ msgstr ""
 "Die Einstellungen, die Bambu Studio anzeigt, im Layout von EdgeSlicer. Von "
 "Ihnen geänderte Einstellungen bleiben sichtbar."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Ihre eigene Auswahl: Klicken Sie mit der rechten Maustaste auf eine "
+"Einstellung, eine Abschnittsüberschrift oder eine Seite, um sie "
+"auszublenden, oder benutzen Sie das Zahnrad. Von Ihnen geänderte "
+"Einstellungen bleiben sichtbar."
+
 msgid "Settings view"
 msgstr "Einstellungsansicht"
+
+msgid "Customize view"
+msgstr "Ansicht anpassen"
 
 msgid "Remove current plate (if not last one)"
 msgstr "entferne aktuelle Platte (wenn nicht die letzte)"
@@ -16783,9 +16856,6 @@ msgstr "Die Maschine wurde verbunden und befindet sich derzeit im Arbeitsmodus"
 msgid "Bed type"
 msgstr "Druckbetttyp"
 
-msgid "Filament Management"
-msgstr "Filamentverwaltung"
-
 msgid "Flushing volumes"
 msgstr "Reinigungsvolumen"
 
@@ -16827,14 +16897,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Die Listen „Filamente“ und „Farbmischung“ werden aktualisiert..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Filamentliste von AMS synchronisieren"
+msgid "Click to edit preset"
+msgstr "Klicken Sie hier, um das Profil zu bearbeiten"
 
 msgid "Manage filament presets"
 msgstr "Filamentprofile verwalten"
-
-msgid "Click to edit preset"
-msgstr "Klicken Sie hier, um das Profil zu bearbeiten"
 
 msgid "Spool Manager"
 msgstr "Spulenverwaltung"
@@ -17012,9 +17079,6 @@ msgstr "Klicken, um die Düse zu wechseln."
 
 msgid "Empty slot"
 msgstr "Leerer Slot"
-
-msgid "Extruder settings"
-msgstr "Extrudereinstellungen"
 
 msgid "Sync from printer"
 msgstr "Vom Drucker synchronisieren"
@@ -17271,6 +17335,9 @@ msgid ""
 msgstr ""
 "Es ist kein Drucker verbunden. Das AMS von %s verwenden? Es kann sich "
 "seitdem geändert haben; Sie können danach jedes Filament in der Liste ändern."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Filamentliste von AMS synchronisieren"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamente von CANVAS synchronisieren"
@@ -18689,9 +18756,6 @@ msgstr "Gekrümmte Oberseiten bei einem ungeprüften Druckkopf"
 msgid "I understand the risk, continue"
 msgstr "Ich verstehe das Risiko, fortfahren"
 
-msgid "Do you want to continue?"
-msgstr "Möchten Sie fortfahren?"
-
 msgid "Confirm slicing"
 msgstr "Slicen bestätigen"
 
@@ -18862,6 +18926,20 @@ msgstr "Das Bild konnte nicht angewendet werden."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Bildfüllung angewendet: %1% Facetten, %2% Filamente."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Eine Textgröße von %s%% wird erst nach einem Neustart sichtbar: EdgeSlicer "
+"jetzt neu starten?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Wenn das Projekt nicht gespeicherte Änderungen hat, werden Sie zuerst "
+"gefragt, ob Sie es speichern möchten."
+
+msgid "Restart now"
+msgstr "Jetzt neu starten"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Der Wechsel der Sprache erfordert einen Neustart der Anwendung.\n"
@@ -19223,6 +19301,19 @@ msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "Das aktuelle Farbschema bestimmt hell oder dunkel (Hauptmenü > "
 "Farbschemas...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (Standard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Macht den Text von EdgeSlicer kleiner oder größer. Zeilen und Schaltflächen "
+"mit Text passen sich an, Symbole behalten ihre Größe. Wirkt zusätzlich zur "
+"Anzeigeskalierung des Systems und wird nach einem Neustart sichtbar."
 
 msgid "Color set"
 msgstr "Farbsatz"
@@ -21132,7 +21223,10 @@ msgstr ""
 msgid ""
 "No spool holder is set to the material of filament %s. Click the filament "
 "above and pick the holder its spool is on."
-msgstr "Kein Spulenhalter ist auf das Material von Filament %s eingestellt. Klicken Sie oben auf das Filament und wählen Sie den Halter, auf dem seine Spule sitzt."
+msgstr ""
+"Kein Spulenhalter ist auf das Material von Filament %s eingestellt. Klicken "
+"Sie oben auf das Filament und wählen Sie den Halter, auf dem seine Spule "
+"sitzt."
 
 #, c-format
 msgid ""
@@ -21262,12 +21356,16 @@ msgstr ""
 msgid ""
 "Filaments %s all print from spool holder %s. The printer does not stop by "
 "itself to change the spool."
-msgstr "Die Filamente %s werden alle vom Spulenhalter %s gedruckt. Der Drucker hält nicht von selbst an, um die Spule zu wechseln."
+msgstr ""
+"Die Filamente %s werden alle vom Spulenhalter %s gedruckt. Der Drucker hält "
+"nicht von selbst an, um die Spule zu wechseln."
 
 #, c-format
 msgid ""
 "The printer has %s on spool holder %s, but filament %s was sliced as %s."
-msgstr "Der Drucker hat %s auf Spulenhalter %s, aber Filament %s wurde als %s geslict."
+msgstr ""
+"Der Drucker hat %s auf Spulenhalter %s, aber Filament %s wurde als %s "
+"geslict."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -21277,34 +21375,6 @@ msgstr ""
 "Es gibt einige unbekannte Filamente in den AMS-Zuordnungen. Bitte prüfen "
 "Sie, ob es sich um die erforderlichen Filamente handelt. Wenn diese in "
 "Ordnung sind, klicken Sie auf \"Bestätigen\", um den Druck zu starten."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Dieser Auftrag wurde für Düsengrößen geslict, die der Drucker an diesem "
-"Extruder nicht hat: %s. Ändern Sie die Düsengrößen in der Seitenleiste "
-"„Vorbereiten“ (oder synchronisieren Sie sie vom Drucker) und slicen Sie "
-"erneut."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "Düse im Preset: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "Düse gemerkt: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Ihr Düsendurchmesser in der gesliceten Datei stimmt nicht mit der gemerkten "
-"Düse überein. Wenn Sie Ihre Düse kürzlich gewechselt haben, gehen Sie zu "
-"Gerät > Drucker-Teile, um die Einstellungen zu ändern."
 
 #, c-format
 msgid ""
@@ -23227,21 +23297,38 @@ msgstr ""
 "Klicken Sie hier, um die aktuellen Änderungen zu verwerfen und auf den "
 "gespeicherten Wert zurückzusetzen."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Von der Bambu-Ansicht ausgeblendete Einstellungen"
+msgid "Settings hidden by the settings view"
+msgstr "Von der Einstellungsansicht ausgeblendete Einstellungen"
 
 msgid "Show all"
 msgstr "Alle anzeigen"
 
-msgid "Switch the settings view to Advanced: every setting."
+msgid "You hid every page here, so all of them show."
 msgstr ""
-"Die Einstellungsansicht auf „Erweitert“ umschalten: alle Einstellungen."
+"Sie haben hier alle Seiten ausgeblendet, deshalb werden alle angezeigt."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d ausgeblendete Einstellung auf dieser Seite"
+msgstr[1] "%d ausgeblendete Einstellungen auf dieser Seite"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d weitere EdgeSlicer-Einstellung auf dieser Seite"
 msgstr[1] "%d weitere EdgeSlicer-Einstellungen auf dieser Seite"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Zeigt sie an, bis Sie die Einstellungsansicht wechseln. Klicken Sie mit der "
+"rechten Maustaste auf eine, um sie dauerhaft wieder anzuzeigen."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr ""
+"Die Einstellungsansicht auf „Erweitert“ umschalten: alle Einstellungen."
 
 msgid "Process Settings"
 msgstr "Prozesseinstellungen"
@@ -45027,6 +45114,10 @@ msgstr "Großer Verkehr"
 msgid "nozzle in preset: %s %s"
 msgstr "Düse im Profil: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "Düse gemerkt: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -51078,9 +51169,6 @@ msgstr "kein AMS"
 msgid "external spool (%s)"
 msgstr "externe Spule (%s)"
 
-msgid "no usable nozzle"
-msgstr "keine nutzbare Düse"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -51136,10 +51224,28 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: Slot %s ist nicht mehr geladen."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"Der Extruder „%s“ hat keine nutzbare Düse mit dem Durchmesser dieses "
-"Projekts."
+"Dieser Auftrag wurde für Düsengrößen geslict, die der Drucker an diesem "
+"Extruder nicht hat: %s. Ändern Sie die Düsengrößen in der Seitenleiste "
+"„Vorbereiten“ (oder synchronisieren Sie sie vom Drucker) und slicen Sie "
+"erneut."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Ihr Düsendurchmesser in der gesliceten Datei stimmt nicht mit der gemerkten "
+"Düse überein. Wenn Sie Ihre Düse kürzlich gewechselt haben, gehen Sie zu "
+"Gerät > Drucker-Teile, um die Einstellungen zu ändern."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "Düse im Preset: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -58394,14 +58500,6 @@ msgstr ""
 "Das Farbschema \"%s\" ist angewendet. Seine Schriftarten werden nach einem "
 "Neustart angezeigt: EdgeSlicer jetzt neu starten?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Wenn das Projekt nicht gespeicherte Änderungen hat, werden Sie zuerst "
-"gefragt, ob Sie es speichern möchten."
-
-msgid "Restart now"
-msgstr "Jetzt neu starten"
-
 msgid "Choose a theme"
 msgstr "Farbschema wählen"
 
@@ -63330,6 +63428,160 @@ msgstr ""
 msgid "The link redirects too many times."
 msgstr "Der Link leitet zu oft weiter."
 
+msgid "Hide the extruder pages"
+msgstr "Extruderseiten ausblenden"
+
+msgid "Show the extruder pages"
+msgstr "Extruderseiten anzeigen"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Seite „%s“ ausblenden"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Seite „%s“ anzeigen"
+
+msgid "Hide this section"
+msgstr "Diesen Abschnitt ausblenden"
+
+msgid "Show this section"
+msgstr "Diesen Abschnitt anzeigen"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Abschnitt „%s“ ausblenden"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Abschnitt „%s“ anzeigen"
+
+msgid "Show this setting again"
+msgstr "Diese Einstellung wieder anzeigen"
+
+msgid "Hide this setting"
+msgstr "Diese Einstellung ausblenden"
+
+msgid "changed: stays visible"
+msgstr "geändert: bleibt sichtbar"
+
+msgid "on objects and parts"
+msgstr "bei Objekten und Teilen"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d ausgeblendet"
+msgstr[1] "%d ausgeblendet"
+
+msgid "Start from"
+msgstr "Ausgehen von"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Die Ansicht, von der diese ausgeht. Was Sie ausblenden und hinzufügen, "
+"bleibt, wenn Sie eine andere wählen."
+
+msgid "Filter settings"
+msgstr "Einstellungen filtern"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Lädt ein Layout aus einer Datei. Es wird verwendet, wenn Sie auf OK oder "
+"Anwenden klicken."
+
+msgid "Save the layout shown here to a file."
+msgstr "Speichert das hier gezeigte Layout in einer Datei."
+
+msgid "Reset this page"
+msgstr "Diese Seite zurücksetzen"
+
+msgid "Reset all"
+msgstr "Alles zurücksetzen"
+
+msgid "One page has to stay visible."
+msgstr "Eine Seite muss sichtbar bleiben."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Alles wieder anzeigen, was Sie in den Prozess-, Filament- und "
+"Druckereinstellungen ausgeblendet haben?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr ""
+"OK und Anwenden schalten die Einstellungen auch auf die eigene Ansicht um."
+
+msgid "Settings view layout"
+msgstr "Layout der Einstellungsansicht"
+
+msgid "Import a settings view layout"
+msgstr "Layout der Einstellungsansicht importieren"
+
+msgid "The file cannot be read."
+msgstr "Die Datei kann nicht gelesen werden."
+
+msgid "The file holds no settings view layout."
+msgstr "Die Datei enthält kein Layout der Einstellungsansicht."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Das Layout stammt von einem neueren EdgeSlicer. Was diese Version nicht "
+"kennt, wird weggelassen."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Das Layout ist geladen. Klicken Sie auf OK oder Anwenden, um es zu "
+"verwenden, oder auf Rückgängig, um es zu verwerfen."
+
+msgid "Export the settings view layout"
+msgstr "Layout der Einstellungsansicht exportieren"
+
+msgid "The file could not be saved."
+msgstr "Die Datei konnte nicht gespeichert werden."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Der Extruder (%1%) hat keine nutzbare Düse. Prüfen Sie sie vor dem Druck."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Der Extruder (%1%) und sein Magazin haben keine nutzbare %2%-mm-Düse, die "
+"dieses Projekt verwendet. Fügen Sie vor dem Druck eine hinzu."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Der Drucker meldet für den Extruder (%1%) keine Düsengröße. Dieses Projekt "
+"verwendet %2% mm: Prüfen Sie die Düse vor dem Druck."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Der Extruder (%1%) hat eine %2%-mm-Düse, dieses Projekt verwendet %3% mm. "
+"Wechseln Sie sie vor dem Druck."
+
+msgid "no usable nozzle"
+msgstr "keine nutzbare Düse"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "hat %1% mm, braucht %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -63719,6 +63971,18 @@ msgstr ""
 "Wussten Sie, dass beim Drucken von Materialien, die zum Verziehen neigen, "
 "wie z. B. ABS, eine entsprechende Erhöhung der Heizbetttemperatur die "
 "Wahrscheinlichkeit des Verziehens verringern kann?"
+
+#~ msgid "Filament Management"
+#~ msgstr "Filamentverwaltung"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Von der Bambu-Ansicht ausgeblendete Einstellungen"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "Der Extruder „%s“ hat keine nutzbare Düse mit dem Durchmesser dieses "
+#~ "Projekts."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

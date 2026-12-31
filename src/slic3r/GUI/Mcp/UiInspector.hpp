@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 
+class DropDown;
 class wxAuiToolBar;
 class wxMenu;
 class wxMenuItem;
@@ -225,6 +226,10 @@ bool scroll_into_view(wxWindow* w, const wxRect& part);
 // What a ref to a part of a self-painted window keeps of it: with the setting it belongs to, for two rows of one page can
 // have one label.
 std::string region_name(const AgentRegion& region);
+// The parts of an open drop-down list, for widget_list and widget_click: each row it has now (`row`, checked when it is the
+// picked one; `heading` for a group's title), then the favourite star of a row that has one (`favorite_star`, checked when it
+// is a favourite). A row scrolled out of the list has its click point outside the window.
+std::vector<AgentRegion> drop_down_regions(const ::DropDown& list);
 // Picks a row of a combo box, choice or list as a person does by a click on it in the open list. Nothing for a row it
 // does not have.
 void pick_row(wxWindow* w, int index);

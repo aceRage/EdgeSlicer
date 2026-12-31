@@ -494,6 +494,11 @@ std::vector<ExPolygons> sparse_infill_areas(const std::vector<ExPolygons> &slice
 
 } // namespace stabilizers
 
+// Where the pillars of `object` stand, their feet and a small margin included, when it is on a raft; empty without one.
+// The raft generators lay the raft under them, as they do under the support columns: the pillars stand beside the part,
+// mostly past the raft's edge. Needs the object's layers only, so it can run before the support layers exist.
+Polygons stabilizer_raft_feet(const PrintObject &object);
+
 // Generates the stabilizers for `object` and adds them to its support layers, inserting support
 // layers at object layer heights where none exist. No-op unless the object's stabilizer_supports
 // option is on. Must run after the regular support generator (when there is one: not with supports

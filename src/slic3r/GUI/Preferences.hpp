@@ -56,10 +56,10 @@ class TextInput;
 
 
 #define DESIGN_RESOUTION_PREFERENCES wxSize(FromDIP(540), -1)
-#define DESIGN_TITLE_SIZE wxSize(FromDIP(100), -1)
-#define DESIGN_COMBOBOX_SIZE wxSize(FromDIP(140), -1)
-#define DESIGN_LARGE_COMBOBOX_SIZE wxSize(FromDIP(160), -1)
-#define DESIGN_INPUT_SIZE wxSize(FromDIP(100), -1)
+#define DESIGN_TITLE_SIZE wxSize(::Label::TextDIP(100, this), -1)
+#define DESIGN_COMBOBOX_SIZE wxSize(::Label::TextDIP(140, this), -1)
+#define DESIGN_LARGE_COMBOBOX_SIZE wxSize(::Label::TextDIP(160, this), -1)
+#define DESIGN_INPUT_SIZE wxSize(::Label::TextDIP(100, this), -1)
 
 
 class PreferencesDialog : public DPIDialog
@@ -135,6 +135,7 @@ public:
     wxBoxSizer *create_item_title(wxString title, wxWindow *parent, wxString tooltip);
     wxBoxSizer *create_item_combobox(wxString title, wxWindow *parent, wxString tooltip, std::string param, std::vector<wxString> vlist);
     wxBoxSizer *create_item_combobox(wxString title, wxWindow *parent, wxString tooltip, std::string param, std::vector<wxString> vlist, std::vector<std::string> config_name_index);
+    void offer_text_size_restart();
     wxBoxSizer *create_item_region_combobox(wxString title, wxWindow *parent, wxString tooltip, std::vector<wxString> vlist);
     wxBoxSizer *create_item_language_combobox(wxString title, wxWindow *parent, wxString tooltip, int padding_left, std::string param, std::vector<const wxLanguageInfo *> vlist);
     wxBoxSizer *create_item_loglevel_combobox(wxString title, wxWindow *parent, wxString tooltip, std::vector<wxString> vlist);

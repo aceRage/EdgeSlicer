@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 07:04-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -6254,6 +6254,13 @@ msgstr ""
 "Çökme raporları açık. Tercihler > Genel > Gizlilik bölümünden yeniden "
 "kapatabilirsiniz."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Özel ayar görünümünün düzen dosyası okunamıyor, bu yüzden hiçbir ayar gizli "
+"değil."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6681,6 +6688,26 @@ msgstr "EdgeSlicer - Dil değiştirme başarısız oldu"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Özel ayar görünümünün düzeni kaydedilemedi. EdgeSlicer'ı kapatana kadar "
+"korunur."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Özel ayar görünümünün düzen dosyası bozuktu. Yapılandırma klasöründe %s "
+"olarak saklandı ve yenisi başlatıldı."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s önceki bir düzeni içeriyor: \"Görünümü özelleştir\" bunu içe aktarabilir."
 
 msgid "Change Region"
 msgstr "Bölgeyi Değiştir"
@@ -11856,6 +11883,12 @@ msgstr "Yazdırma için hazırlanıyor"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Anormal yazdırma dosyası verileri. Lütfen tekrar dilimleyin"
 
+msgid "The job is not sent to these printers:"
+msgstr "İş bu yazıcılara gönderilmez:"
+
+msgid "Do you want to continue?"
+msgstr "Devam etmek istiyor musun?"
+
 msgid "There is no device available to send printing."
 msgstr "Baskı göndermek için kullanılabilir bir cihaz yok."
 
@@ -15796,6 +15829,9 @@ msgstr "İPTAL EDİLDİ"
 msgid "Cancel upload"
 msgstr "Yüklemeyi iptal et"
 
+msgid "Extruder settings"
+msgstr "Ekstruder ayarları"
+
 msgid "Jump to"
 msgstr "Git"
 
@@ -15936,6 +15972,23 @@ msgstr ""
 "Bambu Studio'da gösterilmez. Sistem ön ayarından farklı olduğu, nesne onu "
 "geçersiz kıldığı veya aramadan açtığınız için gösteriliyor."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Bu ayarı gizlediniz. Değeri sistem ön ayarından farklı olduğu veya nesne "
+"tarafından değiştirildiği için gösteriliyor."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "Bu ayarı gizlediniz. Değeri henüz kaydedilmediği için gösteriliyor."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Bu ayarı gizlediniz. Siz açtığınız için gösteriliyor."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Gizli"
+
 msgid "Not in Bambu Studio"
 msgstr "Bambu Studio'da yok"
 
@@ -16009,6 +16062,10 @@ msgstr "Malzeme ayarları"
 msgid "Basic"
 msgstr "Temel"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Özel"
+
 msgid "The most used settings."
 msgstr "En çok kullanılan ayarlar."
 
@@ -16022,8 +16079,19 @@ msgstr ""
 "Bambu Studio'nun gösterdiği ayarlar, EdgeSlicer'ın yerleşiminde. "
 "Değiştirdiğiniz ayarlar görünür kalır."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya sağ "
+"tıklayın ya da dişli simgesini kullanın. Değiştirdiğiniz ayarlar görünür "
+"kalır."
+
 msgid "Settings view"
 msgstr "Ayar görünümü"
+
+msgid "Customize view"
+msgstr "Görünümü özelleştir"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Mevcut plakayı kaldırın (eğer sonuncusu değilse)"
@@ -16361,9 +16429,6 @@ msgstr "Makine bağlandı ve şu anda çalışma modunda"
 msgid "Bed type"
 msgstr "Yatak türü"
 
-msgid "Filament Management"
-msgstr "Filament Yönetimi"
-
 msgid "Flushing volumes"
 msgstr "Yıkama hacimleri"
 
@@ -16403,14 +16468,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Filamentler ve Renk Karışımı listesi güncelleniyor..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Filament listesini AMS'den senkronize edin"
+msgid "Click to edit preset"
+msgstr "Ön ayarı düzenlemek için tıklayın"
 
 msgid "Manage filament presets"
 msgstr "Filament ön ayarlarını yönet"
-
-msgid "Click to edit preset"
-msgstr "Ön ayarı düzenlemek için tıklayın"
 
 msgid "Spool Manager"
 msgstr "Makara Yöneticisi"
@@ -16583,9 +16645,6 @@ msgstr "Nozulu değiştirmek için tıklayın."
 
 msgid "Empty slot"
 msgstr "Boş yuva"
-
-msgid "Extruder settings"
-msgstr "Ekstruder ayarları"
 
 msgid "Sync from printer"
 msgstr "Yazıcıdan senkronize et"
@@ -16835,6 +16894,9 @@ msgid ""
 msgstr ""
 "Bağlı yazıcı yok. %s AMS'si kullanılsın mı? O zamandan beri değişmiş "
 "olabilir; listedeki herhangi bir filamenti sonradan değiştirebilirsiniz."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Filament listesini AMS'den senkronize edin"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamentleri CANVAS'tan senkronize et"
@@ -18197,9 +18259,6 @@ msgstr "Doğrulanmamış bir baskı kafasında kavisli üst katmanlar"
 msgid "I understand the risk, continue"
 msgstr "Riski anlıyorum, devam et"
 
-msgid "Do you want to continue?"
-msgstr "Devam etmek istiyor musun?"
-
 msgid "Confirm slicing"
 msgstr "Dilimlemeyi onayla"
 
@@ -18362,6 +18421,18 @@ msgstr "Görüntü uygulanamadı."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Görüntüyle doldurma uygulandı: %1% yüzey parçası, %2% filament."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"%%%s metin boyutu yeniden başlatmadan sonra görünür: EdgeSlicer şimdi "
+"yeniden başlatılsın mı?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "Projede kaydedilmemiş değişiklikler varsa önce kaydetmeniz istenecek."
+
+msgid "Restart now"
+msgstr "Şimdi yeniden başlat"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Dili değiştirmek uygulamanın yeniden başlatılmasını gerektirir.\n"
@@ -18716,6 +18787,19 @@ msgstr "Koyu modu etkinleştir"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Açık mı koyu mu olacağını geçerli tema seçer (ana menü > Temalar...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%%%d (varsayılan)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer metnini küçültür veya büyütür. Metin içeren satırlar ve düğmeler "
+"uyum sağlar, simgeler boyutunu korur. Sistemin ekran ölçeklemesine eklenir "
+"ve yeniden başlatmadan sonra görünür."
 
 msgid "Color set"
 msgstr "Renk seti"
@@ -20587,7 +20671,9 @@ msgstr ""
 msgid ""
 "No spool holder is set to the material of filament %s. Click the filament "
 "above and pick the holder its spool is on."
-msgstr "Hiçbir makara tutucu, filament %s malzemesine ayarlı değil. Yukarıdaki filamente tıklayın ve makarasının takılı olduğu tutucuyu seçin."
+msgstr ""
+"Hiçbir makara tutucu, filament %s malzemesine ayarlı değil. Yukarıdaki "
+"filamente tıklayın ve makarasının takılı olduğu tutucuyu seçin."
 
 #, c-format
 msgid ""
@@ -20708,12 +20794,15 @@ msgstr ""
 msgid ""
 "Filaments %s all print from spool holder %s. The printer does not stop by "
 "itself to change the spool."
-msgstr "Filamentlerin (%s) hepsi %s makara tutucusundan yazdırılır. Yazıcı makarayı değiştirmek için kendiliğinden durmaz."
+msgstr ""
+"Filamentlerin (%s) hepsi %s makara tutucusundan yazdırılır. Yazıcı makarayı "
+"değiştirmek için kendiliğinden durmaz."
 
 #, c-format
 msgid ""
 "The printer has %s on spool holder %s, but filament %s was sliced as %s."
-msgstr "Yazıcıda %s var (makara tutucu %s), ancak filament %s, %s olarak dilimlendi."
+msgstr ""
+"Yazıcıda %s var (makara tutucu %s), ancak filament %s, %s olarak dilimlendi."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -20723,33 +20812,6 @@ msgstr ""
 "AMS eşlemelerinde bazı bilinmeyen filamentler var. Lütfen bunların gerekli "
 "filamentler olup olmadığını kontrol edin. Sorun yoksa, yazdırmayı başlatmak "
 "için \"Onayla\"ya basın."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
-"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
-"yazıcıdan senkronize edin) ve yeniden dilimleyin."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "ön ayardaki nozul: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "hafızaya alınan nozul: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
-"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
-"lütfen Cihaz > Yazıcı Parçaları’na gidin."
 
 #, c-format
 msgid ""
@@ -22613,20 +22675,36 @@ msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 "Geçerli değişikliği bırakmak ve kaydedilen değere sıfırlamak için tıklayın."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu görünümü tarafından gizlenen ayarlar"
+msgid "Settings hidden by the settings view"
+msgstr "Ayar görünümünün gizlediği ayarlar"
 
 msgid "Show all"
 msgstr "Tümünü göster"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Ayar görünümünü Gelişmiş'e geçir: tüm ayarlar."
+msgid "You hid every page here, so all of them show."
+msgstr "Buradaki tüm sayfaları gizlediniz, bu yüzden hepsi gösteriliyor."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "Bu sayfada %d gizli ayar"
+msgstr[1] "Bu sayfada %d gizli ayar"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Bu sayfada %d EdgeSlicer ayarı daha"
 msgstr[1] "Bu sayfada %d EdgeSlicer ayarı daha"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Ayar görünümünü değiştirene kadar göster. Kalıcı olarak yeniden göstermek "
+"için birine sağ tıklayın."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Ayar görünümünü Gelişmiş'e geçir: tüm ayarlar."
 
 msgid "Process Settings"
 msgstr "İşlem Ayarları"
@@ -43732,6 +43810,10 @@ msgstr "Yoğun trafik"
 msgid "nozzle in preset: %s %s"
 msgstr "önceden ayarlanmış nozul: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "hafızaya alınan nozul: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -49571,9 +49653,6 @@ msgstr "AMS yok"
 msgid "external spool (%s)"
 msgstr "harici makara (%s)"
 
-msgid "no usable nozzle"
-msgstr "kullanılabilir nozul yok"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49629,8 +49708,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: %s yuvası artık yüklü değil."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
+"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
+"yazıcıdan senkronize edin) ve yeniden dilimleyin."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
+"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
+"lütfen Cihaz > Yazıcı Parçaları’na gidin."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "ön ayardaki nozul: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -56696,12 +56794,6 @@ msgstr ""
 "\"%s\" teması uygulandı. Yazı tipleri yeniden başlattıktan sonra görünür: "
 "EdgeSlicer şimdi yeniden başlatılsın mı?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "Projede kaydedilmemiş değişiklikler varsa önce kaydetmeniz istenecek."
-
-msgid "Restart now"
-msgstr "Şimdi yeniden başlat"
-
 msgid "Choose a theme"
 msgstr "Bir tema seçin"
 
@@ -61471,6 +61563,158 @@ msgstr "Bu bilgisayara veya yerel ağa giden bağlantılar kabul edilmiyor."
 msgid "The link redirects too many times."
 msgstr "Bağlantı çok fazla kez yönlendiriyor."
 
+msgid "Hide the extruder pages"
+msgstr "Ekstruder sayfalarını gizle"
+
+msgid "Show the extruder pages"
+msgstr "Ekstruder sayfalarını göster"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "\"%s\" sayfasını gizle"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "\"%s\" sayfasını göster"
+
+msgid "Hide this section"
+msgstr "Bu bölümü gizle"
+
+msgid "Show this section"
+msgstr "Bu bölümü göster"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "\"%s\" bölümünü gizle"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "\"%s\" bölümünü göster"
+
+msgid "Show this setting again"
+msgstr "Bu ayarı yeniden göster"
+
+msgid "Hide this setting"
+msgstr "Bu ayarı gizle"
+
+msgid "changed: stays visible"
+msgstr "değiştirildi: görünür kalır"
+
+msgid "on objects and parts"
+msgstr "nesneler ve parçalar için"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d gizli"
+msgstr[1] "%d gizli"
+
+msgid "Start from"
+msgstr "Başlangıç"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Bu görünümün temel aldığı görünüm. Başka birini seçtiğinizde gizledikleriniz "
+"ve ekledikleriniz korunur."
+
+msgid "Filter settings"
+msgstr "Ayarları filtrele"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Bir dosyadan düzen yükler. Tamam veya Uygula'ya tıkladığınızda kullanılır."
+
+msgid "Save the layout shown here to a file."
+msgstr "Burada gösterilen düzeni bir dosyaya kaydeder."
+
+msgid "Reset this page"
+msgstr "Bu sayfayı sıfırla"
+
+msgid "Reset all"
+msgstr "Tümünü sıfırla"
+
+msgid "One page has to stay visible."
+msgstr "Bir sayfa görünür kalmalıdır."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"İşlem, filament ve yazıcı ayarlarında gizlediğiniz her şey yeniden "
+"gösterilsin mi?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "Tamam ve Uygula, ayarları özel görünüme de geçirir."
+
+msgid "Settings view layout"
+msgstr "Ayar görünümü düzeni"
+
+msgid "Import a settings view layout"
+msgstr "Ayar görünümü düzenini içe aktar"
+
+msgid "The file cannot be read."
+msgstr "Dosya okunamıyor."
+
+msgid "The file holds no settings view layout."
+msgstr "Dosyada ayar görünümü düzeni yok."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Düzen daha yeni bir EdgeSlicer sürümünden geliyor. Bu sürümün tanımadıkları "
+"atlandı."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Düzen yüklendi. Kullanmak için Tamam veya Uygula'ya, geri almak için Geri "
+"al'a tıklayın."
+
+msgid "Export the settings view layout"
+msgstr "Ayar görünümü düzenini dışa aktar"
+
+msgid "The file could not be saved."
+msgstr "Dosya kaydedilemedi."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"%1% ekstruderde kullanılabilir bir nozul yok. Yazdırmadan önce kontrol edin."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1% ekstruderde ve rafında bu projenin kullandığı %2% mm nozul yok. "
+"Yazdırmadan önce bir tane ekleyin."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Yazıcı %1% ekstruderin nozul boyutunu bildirmiyor. Bu proje %2% mm "
+"kullanıyor: yazdırmadan önce nozulu kontrol edin."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1% ekstruderde %2% mm nozul var, bu proje %3% mm kullanıyor. Yazdırmadan "
+"önce değiştirin."
+
+msgid "no usable nozzle"
+msgstr "kullanılabilir nozul yok"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "%1% mm var, %2% mm gerekli"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -61854,6 +62098,16 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid "Filament Management"
+#~ msgstr "Filament Yönetimi"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu görünümü tarafından gizlenen ayarlar"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

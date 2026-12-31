@@ -39,6 +39,7 @@
 #include "wxExtensions.hpp"
 #include "ConfigManipulation.hpp"
 #include "OptionsGroup.hpp"
+#include "libslic3r/CustomView.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetGcodeSync.hpp"
 //BBS: GUI refactor
@@ -69,6 +70,9 @@ class SegmentedToggle;
 class NozzleChipRow;
 class SettingsViewSelector;
 
+// Page::view_key of every extruder page: their titles are numbered and translated.
+constexpr const char* extruder_page_view_key = "extruder";
+
 // Single Tab page containing a{ vsizer } of{ optgroups }
 // package Slic3r::GUI::Tab::Page;
 using ConfigOptionsGroupShp = std::shared_ptr<ConfigOptionsGroup>;
@@ -83,11 +87,15 @@ class Page: public std::enable_shared_from_this<Page>// : public wxScrolledWindo
 	// BBS: new layout
 	wxStaticText*	m_page_title;
     bool            m_show = true;
-    // Bambu settings view: "N more EdgeSlicer settings on this page - Show all" (destroyed with the page view).
+    // Bambu settings view: "N more EdgeSlicer settings on this page - Show all"; Custom: "N settings hidden on this
+    // page - Show" (destroyed with the page view).
     wxWeakRef<wxWindow> m_view_footer;
     wxWeakRef<wxWindow> m_view_footer_text;
+    wxWeakRef<wxWindow> m_view_footer_button;
+    wxWeakRef<wxWindow> m_view_footer_customize;
     void            update_view_footer(const ViewFilter& filter);
     void            ensure_view_footer();
+    void            fit_view_footer();
 public:
 	//BBS: GUI refactor
     Page(wxWindow* parent, const wxString& title, int iconID, wxPanel* tab_owner);
@@ -104,6 +112,10 @@ public:
 public:
 	std::vector <ConfigOptionsGroupShp> m_optgroups;
 	DynamicPrintConfig* m_config;
+	// The page's name in the Custom settings view's file: its English title, extruder_page_view_key for an extruder's.
+	std::string			view_key;
+	// `filter` for the group's lines: in the Custom view, whether the user hid the page or the section.
+	ViewFilter			filter_for(const ConfigOptionsGroup& group, const ViewFilter& filter) const;
 
 	wxBoxSizer*	vsizer() const { return m_vsizer; }
 	wxWindow*	parent() const { return m_parent; }
@@ -164,6 +176,9 @@ protected:
 	wxStaticText* m_static_title;
 	wxBoxSizer* m_main_sizer;
 	wxBoxSizer* m_top_sizer;
+	// The process, object, part, layer range and plate settings are in the sidebar; the others in their own windows.
+	bool		in_sidebar() const { return m_type != Preset::TYPE_FILAMENT && m_type != Preset::TYPE_SLA_MATERIAL && m_type != Preset::TYPE_PRINTER; }
+	void		size_top_row();
 	wxBoxSizer* m_top_left_sizer;
 	wxGridSizer* m_top_right_sizer;
 	wxBoxSizer* m_select_sizer;
@@ -371,18 +386,29 @@ public:
     // 3. propagate changed configuration to the Plater when (m_update_cnt == 0) only
     int                 m_update_cnt = 0;
 
-	// Basic | Advanced | Bambu (filament / printer tab header; replaced the "Advance" switch).
+	// Basic | Advanced | Bambu | Custom (filament / printer tab header; replaced the "Advance" switch).
 	SettingsViewSelector* m_mode_view = nullptr;
 	// Bambu settings view: base keys outside Bambu Studio's list that this tab shows anyway (differ from the
 	// system preset, or overridden by the selected object). Sticky: a key stays until the page is rebuilt,
 	// the preset or selection changes, or the view changes, so a reset line does not vanish under the cursor.
 	std::set<std::string> m_view_exceptions;
+	// Custom settings view: base keys whose value is not saved in the preset; sticky as well.
+	std::set<std::string> m_view_unsaved;
+	// Both sets as the pages were last shown with (Custom view).
+	std::pair<std::set<std::string>, std::set<std::string>> m_view_exceptions_shown;
+	// Custom settings view: the user hid every page of this tab, so the base view shows.
+	bool                  m_custom_view_ignored = false;
 	bool                  m_view_refresh_pending = false;
 	// The printer is a Bambu Lab printer (Bambu view: Bambu's BBL-only hides, design D15). Cached:
 	// PresetBundle::is_bbl_vendor() scans every vendor's models.
 	bool                  m_view_bbl_printer = false;
 	void                  refresh_view_printer_flag();
+	// The view keeps track of changed settings: Bambu, and Custom once something is hidden.
+	bool                  view_has_exceptions() const;
 	std::set<std::string> compute_view_exceptions();
+	std::set<std::string> settings_off_system_preset();
+	std::set<std::string> settings_not_saved() const;
+	std::set<std::string> compute_view_unsaved();
 	void                  update_view_exceptions();
 	// Model tabs add the process tab's exceptions and the object's own overrides.
 	virtual void          add_view_exceptions(std::set<std::string>& /*keys*/) {}
@@ -483,6 +509,21 @@ public:
     // filter is built: every page / group / line visibility update goes through it.
     ViewFilter      view_filter() const;
     const std::set<std::string>& view_exceptions() const { return m_view_exceptions; }
+    // Custom settings view (TabCustomView.cpp). The part of the layout this tab follows; nullptr in the other views.
+    CustomViewKind  custom_view_kind() const;
+    const CustomViewSets* custom_view_sets() const;
+    bool            custom_view_ignored() const { return m_custom_view_ignored; }
+    bool            custom_view_keeps_a_page(const CustomViewSets& sets) const;
+    // Its menus: on a row (nullptr: a section's title), and on an item of the page strip. False: none for these settings.
+    bool            show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, const Line* line, wxWindow* where);
+    bool            show_custom_view_page_menu(int item, wxWindow* where);
+    void            bind_custom_view_page_menu();
+    // Base keys whose value differs from the system preset or is not saved: hidden, they show in the Custom view.
+    std::set<std::string> changed_settings();
+    // The pages without a tab in the strip that would have one if the user had hidden nothing.
+    std::vector<const Page*> pages_hidden_by_user() const;
+    // Shows what the user hid on the page until the view changes.
+    void            reveal_hidden_settings(const Page& page);
     virtual void    msw_rescale();
     virtual void	sys_color_changed();
 	Field*			get_field(const t_config_option_key& opt_key, int opt_index = -1) const;
@@ -680,8 +721,10 @@ private:
 	wxBoxSizer*				m_tool_row          = nullptr;
 	// Nozzle strip design 4.4: [Plate] [0.4 Std L] [0.4 Std R1-R5] ... chips, wrapping onto a second row.
 	NozzleChipRow*			m_tool_chips        = nullptr;
-	Button*					m_tool_expand_btn   = nullptr;
+	ScalableButton*			m_tool_expand_btn   = nullptr; // "Process per nozzle...", in the preset row
 	Button*					m_tool_collapse_btn = nullptr; // P9: "Use one process", the way back
+	ScalableButton*			m_tool_collapse_icon = nullptr; // the same where its text does not fit beside the chips
+	void					fit_tool_row();
 	void					use_one_process();
 	bool					tool_sizes_mixed() const;
 	wxStaticText*			m_tool_note         = nullptr;

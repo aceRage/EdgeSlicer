@@ -128,6 +128,8 @@ public:
     static int ContentMargin();
     static int IconSpacing();
     static int ElementSpacing();
+    // The height of the sidebar's title bars and boxes in pixels: it follows the text size (SidebarLayout.hpp).
+    static int RowHeight(const wxWindow *window);
 };
 
 class Sidebar : public wxPanel
@@ -172,6 +174,8 @@ public:
     void update_filament_nozzle_summary();
     // Per-nozzle process P5: pin 0-based filament `filament` to rack nozzle size `diameter` (0 = its extruder's nozzle).
     void set_filament_rack_pin(size_t filament, double diameter);
+    // The current plate's manual filament map (1-based sides), empty on automatic grouping or before there is a plate.
+    static std::vector<int> current_plate_manual_map();
     // Per-nozzle process P9: pin 0-based filament `filament` to rack slot `slot` (1-based, 0 = any slot of its size).
     void set_filament_rack_slot(size_t filament, int slot);
     // Per-nozzle process P9: the sidebar's "Edit / Add rack slots" for 0-based extruder `extruder` (the project's rack sizes).
@@ -239,6 +243,16 @@ public:
     void update_nozzle_summary(const NozzleStripInput &in, const std::vector<NozzleStripTile> &tiles);
     // The section's sizes for the current DPI.
     void apply_printer_section_sizes();
+    // The Filaments section is folded or open as the settings say (AppConfig "filament_section_collapsed").
+    void apply_filament_section_fold();
+    void set_filament_section_collapsed(bool collapsed);
+    // Its sizes for the current DPI and text size; one filament's row.
+    void apply_filament_section_sizes();
+    void size_filament_row(PlaterPresetComboBox *combo);
+    // The Filaments title: which buttons show, "Flushing volumes" and "Color Mixing Match" as text or as icons, and while folded
+    // the filaments' colours, with their names in the tooltip.
+    void update_filament_title();
+    void update_folded_filament_title();
     // The single nozzle's (or the notebook's) Diameter / Flow page: the section is as tall as its tallest page.
     void size_nozzle_notebook();
     // The Process section (ParamsPanel) and the scrolled sidebar after a part of the Process tab's header was shown, hidden or
@@ -365,7 +379,6 @@ private:
     std::vector<std::string> m_bed_type_combo_enum_values;
     ScalableButton* connection_btn = nullptr;
     ScalableButton* machine_connecting_btn = nullptr;
-    ScalableButton* ams_btn = nullptr;
 };
 
 class Plater: public wxPanel

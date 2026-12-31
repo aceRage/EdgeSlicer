@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 07:04-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -6315,6 +6315,13 @@ msgstr ""
 "Отчёты о сбоях включены. Снова отключить их можно в «Параметры» > «Общие» > "
 "«Конфиденциальность»."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Не удаётся прочитать файл раскладки своего вида настроек, поэтому ни одна "
+"настройка не скрыта."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6742,6 +6749,27 @@ msgstr "EdgeSlicer – ошибка смены языка"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Не удалось сохранить раскладку своего вида настроек. Она действует до "
+"закрытия EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Файл раскладки своего вида настроек был повреждён. Он сохранён как %s в "
+"папке конфигурации, и создан новый."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"В %s находится прежняя раскладка: её можно импортировать в окне «Настройка "
+"вида»."
 
 msgid "Change Region"
 msgstr "Сменить регион"
@@ -11979,6 +12007,12 @@ msgstr "Подготовка задания на печать"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Неправильные данные файла печати. Пожалуйста, нарежьте ещё раз."
 
+msgid "The job is not sent to these printers:"
+msgstr "Задание не отправляется на эти принтеры:"
+
+msgid "Do you want to continue?"
+msgstr "Хотите продолжить?"
+
 msgid "There is no device available to send printing."
 msgstr "Отсутствует устройство для отправки на печать."
 
@@ -15980,6 +16014,9 @@ msgstr "ОТМЕНЕНО"
 msgid "Cancel upload"
 msgstr "Отменить отправку"
 
+msgid "Extruder settings"
+msgstr "Настройки экструдера"
+
 msgid "Jump to"
 msgstr "Перейти к"
 
@@ -16119,6 +16156,25 @@ msgstr ""
 "Не отображается в Bambu Studio. Показано, потому что отличается от "
 "системного профиля, переопределено моделью или вы открыли это из поиска."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Вы скрыли эту настройку. Она показана, потому что её значение отличается от "
+"системного профиля или переопределено для модели."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Вы скрыли эту настройку. Она показана, потому что её значение ещё не "
+"сохранено."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Вы скрыли эту настройку. Она показана, потому что вы её открыли."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Скрыта"
+
 msgid "Not in Bambu Studio"
 msgstr "Нет в Bambu Studio"
 
@@ -16193,6 +16249,10 @@ msgstr "Настройки материала"
 msgid "Basic"
 msgstr "Базовый"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Свой"
+
 msgid "The most used settings."
 msgstr "Самые используемые настройки."
 
@@ -16206,8 +16266,19 @@ msgstr ""
 "Настройки, которые показывает Bambu Studio, в компоновке EdgeSlicer. "
 "Изменённые вами настройки остаются видимыми."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Ваш собственный выбор: щёлкните правой кнопкой по настройке, заголовку "
+"раздела или странице, чтобы скрыть их, или нажмите на шестерёнку. Изменённые "
+"вами настройки остаются видимыми."
+
 msgid "Settings view"
 msgstr "Вид настроек"
+
+msgid "Customize view"
+msgstr "Настройка вида"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Удалить текущую печатную пластину (кроме последней)"
@@ -16542,9 +16613,6 @@ msgstr "Принтер подключён и сейчас находится в 
 msgid "Bed type"
 msgstr "Тип стола"
 
-msgid "Filament Management"
-msgstr "Управление прутками"
-
 msgid "Flushing volumes"
 msgstr "Объём очистки"
 
@@ -16585,14 +16653,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Обновление списка прутков и смешанных цветов..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Синхронизировать перечень материалов из АСПП"
+msgid "Click to edit preset"
+msgstr "Нажмите, чтобы изменить профиль"
 
 msgid "Manage filament presets"
 msgstr "Управление профилями прутков"
-
-msgid "Click to edit preset"
-msgstr "Нажмите, чтобы изменить профиль"
 
 msgid "Spool Manager"
 msgstr "Менеджер катушек"
@@ -16764,9 +16829,6 @@ msgstr "Нажмите, чтобы сменить сопло."
 
 msgid "Empty slot"
 msgstr "Пустой слот"
-
-msgid "Extruder settings"
-msgstr "Настройки экструдера"
 
 msgid "Sync from printer"
 msgstr "Синхронизировать с принтером"
@@ -17016,6 +17078,9 @@ msgid ""
 msgstr ""
 "Принтер не подключён. Использовать AMS принтера %s? С тех пор содержимое "
 "могло измениться; любой пруток в списке можно потом изменить."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Синхронизировать перечень материалов из АСПП"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Синхронизировать прутки из CANVAS"
@@ -18400,9 +18465,6 @@ msgstr "Изогнутые верхние слои на непроверенно
 msgid "I understand the risk, continue"
 msgstr "Я понимаю риск, продолжить"
 
-msgid "Do you want to continue?"
-msgstr "Хотите продолжить?"
-
 msgid "Confirm slicing"
 msgstr "Подтверждение нарезки"
 
@@ -18567,6 +18629,20 @@ msgstr "Не удалось применить изображение."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Заливка изображением применена: граней: %1%, прутков: %2%."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Размер текста %s%% появится после перезапуска: перезапустить EdgeSlicer "
+"сейчас?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Если в проекте есть несохранённые изменения, вам сначала предложат его "
+"сохранить."
+
+msgid "Restart now"
+msgstr "Перезапустить сейчас"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Для смены языка требуется перезапуск приложения.\n"
@@ -18930,6 +19006,19 @@ msgstr "Включить тёмный режим"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "Текущая тема выбирает светлый или тёмный режим (главное меню > Темы...)."
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (по умолчанию)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Делает текст EdgeSlicer меньше или крупнее. Строки и кнопки с текстом "
+"подстраиваются, значки сохраняют размер. Действует вместе с масштабом экрана "
+"в системе и появляется после перезапуска."
 
 msgid "Color set"
 msgstr "Набор цветов"
@@ -20837,7 +20926,9 @@ msgstr ""
 msgid ""
 "No spool holder is set to the material of filament %s. Click the filament "
 "above and pick the holder its spool is on."
-msgstr "Ни один держатель катушки не настроен на материал филамента %s. Нажмите на филамент выше и выберите держатель, на котором стоит его катушка."
+msgstr ""
+"Ни один держатель катушки не настроен на материал филамента %s. Нажмите на "
+"филамент выше и выберите держатель, на котором стоит его катушка."
 
 #, c-format
 msgid ""
@@ -20959,12 +21050,15 @@ msgstr ""
 msgid ""
 "Filaments %s all print from spool holder %s. The printer does not stop by "
 "itself to change the spool."
-msgstr "Филаменты %s печатаются с одного держателя катушки %s. Принтер сам не остановится для смены катушки."
+msgstr ""
+"Филаменты %s печатаются с одного держателя катушки %s. Принтер сам не "
+"остановится для смены катушки."
 
 #, c-format
 msgid ""
 "The printer has %s on spool holder %s, but filament %s was sliced as %s."
-msgstr "В принтере %s на держателе катушки %s, но филамент %s был нарезан как %s."
+msgstr ""
+"В принтере %s на держателе катушки %s, но филамент %s был нарезан как %s."
 
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
@@ -20974,33 +21068,6 @@ msgstr ""
 "В АСПП установлены неизвестные пластиковые нити. Убедитесь, что стоят именно "
 "те, что вам нужны. Если всё в порядке, нажмите «Подтвердить», чтобы начать "
 "печать."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Это задание нарезано для размеров сопел, которых у принтера нет на этом "
-"экструдере: %s. Измените размеры сопел на боковой панели «Подготовки» (или "
-"синхронизируйте их с принтером) и нарежьте заново."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "сопло в профиле: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "сопло сохранённое: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Диаметр сопла в нарезанном файле не соответствует сохранённому. Если вы "
-"недавно меняли сопло, перейдите на вкладку Принтер > Части принтера, чтобы "
-"изменить настройки."
 
 #, c-format
 msgid ""
@@ -22877,14 +22944,21 @@ msgstr "Нажмите, чтобы сбросить текущее значен�
 msgid "Click to drop current modify and reset to saved value."
 msgstr "Нажмите, чтобы сбросить текущее изменение к сохраненному значению."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Настройки, скрытые в режиме Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Настройки, скрытые видом настроек"
 
 msgid "Show all"
 msgstr "Показать все"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Переключить вид настроек на «Расширенный»: все настройки."
+msgid "You hid every page here, so all of them show."
+msgstr "Вы скрыли все страницы, поэтому показаны все."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d скрытая настройка на этой странице"
+msgstr[1] "%d скрытые настройки на этой странице"
+msgstr[2] "%d скрытых настроек на этой странице"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -22892,6 +22966,16 @@ msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Ещё %d настройка EdgeSlicer на этой странице"
 msgstr[1] "Ещё %d настройки EdgeSlicer на этой странице"
 msgstr[2] "Ещё %d настроек EdgeSlicer на этой странице"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Показать их, пока вы не смените вид настроек. Щёлкните настройку правой "
+"кнопкой, чтобы вернуть её насовсем."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Переключить вид настроек на «Расширенный»: все настройки."
 
 msgid "Process Settings"
 msgstr "Настройки процесса"
@@ -44413,6 +44497,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "сопло в профиле: %s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "сопло сохранённое: %.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -50364,9 +50452,6 @@ msgstr "нет AMS"
 msgid "external spool (%s)"
 msgstr "внешняя катушка (%s)"
 
-msgid "no usable nozzle"
-msgstr "нет подходящего сопла"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50421,9 +50506,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Пруток %d: слот %s больше не загружен."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"У экструдера %s нет подходящего сопла того диаметра, что задан в проекте."
+"Это задание нарезано для размеров сопел, которых у принтера нет на этом "
+"экструдере: %s. Измените размеры сопел на боковой панели «Подготовки» (или "
+"синхронизируйте их с принтером) и нарежьте заново."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Диаметр сопла в нарезанном файле не соответствует сохранённому. Если вы "
+"недавно меняли сопло, перейдите на вкладку Принтер > Части принтера, чтобы "
+"изменить настройки."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "сопло в профиле: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -57500,14 +57603,6 @@ msgstr ""
 "Тема «%s» применена. Её шрифты появятся после перезапуска: перезапустить "
 "EdgeSlicer сейчас?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Если в проекте есть несохранённые изменения, вам сначала предложат его "
-"сохранить."
-
-msgid "Restart now"
-msgstr "Перезапустить сейчас"
-
 msgid "Choose a theme"
 msgstr "Выберите тему"
 
@@ -62293,6 +62388,158 @@ msgstr "Ссылки на этот компьютер или локальную 
 msgid "The link redirects too many times."
 msgstr "Слишком много перенаправлений по ссылке."
 
+msgid "Hide the extruder pages"
+msgstr "Скрыть страницы экструдеров"
+
+msgid "Show the extruder pages"
+msgstr "Показать страницы экструдеров"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Скрыть страницу «%s»"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Показать страницу «%s»"
+
+msgid "Hide this section"
+msgstr "Скрыть этот раздел"
+
+msgid "Show this section"
+msgstr "Показать этот раздел"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Скрыть раздел «%s»"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Показать раздел «%s»"
+
+msgid "Show this setting again"
+msgstr "Снова показывать эту настройку"
+
+msgid "Hide this setting"
+msgstr "Скрыть эту настройку"
+
+msgid "changed: stays visible"
+msgstr "изменена: остаётся видимой"
+
+msgid "on objects and parts"
+msgstr "для моделей и частей"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d скрыта"
+msgstr[1] "%d скрыты"
+msgstr[2] "%d скрыто"
+
+msgid "Start from"
+msgstr "Исходный вид"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Вид, на котором основан этот. Скрытое и добавленное вами сохраняется при "
+"выборе другого."
+
+msgid "Filter settings"
+msgstr "Фильтр настроек"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Загружает раскладку из файла. Она начнёт действовать, когда вы нажмёте «ОК» "
+"или «Применить»."
+
+msgid "Save the layout shown here to a file."
+msgstr "Сохраняет показанную здесь раскладку в файл."
+
+msgid "Reset this page"
+msgstr "Сбросить эту страницу"
+
+msgid "Reset all"
+msgstr "Сбросить всё"
+
+msgid "One page has to stay visible."
+msgstr "Одна страница должна оставаться видимой."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Снова показать всё, что вы скрыли в настройках процесса, прутка и принтера?"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "Кнопки «ОК» и «Применить» также переключают настройки на свой вид."
+
+msgid "Settings view layout"
+msgstr "Раскладка вида настроек"
+
+msgid "Import a settings view layout"
+msgstr "Импорт раскладки вида настроек"
+
+msgid "The file cannot be read."
+msgstr "Не удаётся прочитать файл."
+
+msgid "The file holds no settings view layout."
+msgstr "В файле нет раскладки вида настроек."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Раскладка создана в более новой версии EdgeSlicer. То, чего эта версия не "
+"знает, пропущено."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Раскладка загружена. Нажмите «ОК» или «Применить», чтобы использовать её, "
+"или отмените действие, чтобы вернуть прежнюю."
+
+msgid "Export the settings view layout"
+msgstr "Экспорт раскладки вида настроек"
+
+msgid "The file could not be saved."
+msgstr "Не удалось сохранить файл."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "У экструдера (%1%) нет подходящего сопла. Проверьте его перед печатью."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"У экструдера (%1%) и в его магазине нет подходящего сопла %2% мм, которое "
+"использует этот проект. Добавьте его перед печатью."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Принтер не сообщает размер сопла экструдера (%1%). Этот проект использует "
+"%2% мм: проверьте сопло перед печатью."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"У экструдера (%1%) сопло %2% мм, а этот проект использует %3% мм. Замените "
+"его перед печатью."
+
+msgid "no usable nozzle"
+msgstr "нет подходящего сопла"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "есть %1% мм, нужно %2% мм"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -62678,6 +62925,17 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#~ msgid "Filament Management"
+#~ msgstr "Управление прутками"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Настройки, скрытые в режиме Bambu"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "У экструдера %s нет подходящего сопла того диаметра, что задан в проекте."
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

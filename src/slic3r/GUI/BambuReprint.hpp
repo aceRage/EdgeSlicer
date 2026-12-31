@@ -138,8 +138,13 @@ struct Request
     std::string mode { "print" };   // print | upload
     std::string mapping;            // Choice list, "" = the automatic mapping
     int         bed_leveling { -1 }, flow_cali { -1 }, timelapse { -1 }, use_ams { -1 }, nozzle_offset_cali { -1 };
-    bool        force { false };    // send although the nozzle diameter or hardness does not match
+    bool        force { false };    // send although another nozzle size is mounted (a warning; not past a refusal)
+    bool        preview { false };  // nothing is sent: a warning goes into the sheet's "warnings", not into a refusal
 };
+
+// Ends a 409 the person may overrule. The app and the hub's page look for "force=1" in the message, offer "Send anyway" then
+// and repeat the request with it, so no other refusal may say it.
+inline constexpr const char* FORCE_HINT = "; send with force=1 to ignore";
 
 // Everything evaluate() worked out.
 struct Evaluation
@@ -175,7 +180,7 @@ struct Printer
     bool        i3 { false };                 // an A1-style printer (timelapse starts off)
     int         sdcard { 0 };                 // MachineObject::SdcardState
     std::vector<std::string>         compatible_models; // DeviceManager::get_compatible_machine(model)
-    std::vector<std::vector<double>> diameters;   // per logical extruder: the nozzles it has (rack included)
+    std::vector<std::vector<double>> diameters;   // per logical extruder: the nozzles it has, the mounted one first (rack included)
     std::vector<int>                 nozzle_hrc;  // per logical extruder: the current nozzle's hardness, 0 unknown
     std::vector<Tray>                trays;
     std::vector<DualNozzleSync::PrinterNozzle> nozzles; // for the nozzle-mapping request

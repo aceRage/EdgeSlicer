@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "TextureImportDialog.hpp"
+#include "Widgets/TextSize.hpp"
 #include "I18N.hpp"
 #include "format.hpp"
 #include "GUI_App.hpp"
@@ -162,8 +163,11 @@ static void apply_muted_button_colours(Button* btn)
 // 13pt), so the same numbers render 25-30% smaller on macOS. Scale the
 // authored point by 4/3 on Apple so both platforms show the same pixel size;
 // other platforms keep the authored value untouched.
+// The rows and swatches of this dialog have fixed heights, so its text follows a smaller text
+// size (Preferences) but not a larger one.
 static int texture_font_pt(int msw_pt)
 {
+    msw_pt = (int) std::lround(Slic3r::GUI::TextSize::font_points(msw_pt, std::min(Slic3r::GUI::TextSize::percent(), 100)));
 #ifdef __APPLE__
     return std::max(1, (int)std::lround(msw_pt * 4.0 / 3.0));
 #else

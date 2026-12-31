@@ -18,8 +18,10 @@
 #include "slic3r/GUI/BBLTopbar.hpp"
 #include "slic3r/GUI/Calibration.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/CustomViewDialog.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/ExtraRenderers.hpp"
+#include "slic3r/GUI/FavoriteFilamentsUI.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -37,6 +39,7 @@
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
+#include "slic3r/GUI/Widgets/DropDown.hpp"
 #include "slic3r/GUI/Widgets/RadioGroup.hpp"
 #include "slic3r/GUI/Widgets/ScrolledWindow.hpp"
 #include "slic3r/GUI/Widgets/SideButton.hpp"
@@ -248,16 +251,20 @@ bool has_focus(wxWindow* w)
 }
 
 // Edge (mcp gaps 21): where an open drop-down list is scrolled to, {offset, first_row, last_row, rows}, the rows it shows
-// now (all of them, or those its filter leaves) counted from 0; empty for any other window, and outside agent test mode.
+// now (all of them, or those its filter leaves: `filter`, the text typed into it) counted from 0; empty for any other window,
+// and outside agent test mode. A filter that leaves no row gives rows 0 and last_row -1.
 json drop_down_place(const wxWindow* w)
 {
     const auto* list = AgentTestMode::enabled() ? dynamic_cast<const ::DropDown*>(w) : nullptr;
     if (list == nullptr)
         return {};
     const ::DropDown::ScrollPlace place = list->GetScrollPlace();
-    if (place.last < place.first)
+    if (place.last < place.first && list->GetFilterText().empty())
         return {};
-    return {{"offset", place.offset}, {"first_row", place.first}, {"last_row", place.last}, {"rows", place.rows}};
+    json out{{"offset", place.offset}, {"first_row", place.first}, {"last_row", place.last}, {"rows", place.rows}};
+    if (!list->GetFilterText().empty())
+        out["filter"] = into_u8(list->GetFilterText());
+    return out;
 }
 
 // A wxBookCtrlBase whose pages a person picks by their titles; a wxSimplebook shows none.
@@ -415,6 +422,20 @@ int checked_of(wxWindow* w)
     return -1;
 }
 
+namespace {
+
+// What a preset list keeps in place of data for a row that is no preset: a heading, a preset that does not fit the printer,
+// a row that starts the setup wizard. LABEL_ITEM_MAX for any other row.
+PresetComboBox::LabelItemType row_marker(const PresetComboBox& list, unsigned row)
+{
+    const auto marker = reinterpret_cast<std::size_t>(list.GetClientData(row));
+    return marker >= std::size_t(PresetComboBox::LABEL_ITEM_DISABLED) && marker < std::size_t(PresetComboBox::LABEL_ITEM_MAX) ?
+               PresetComboBox::LabelItemType(marker) :
+               PresetComboBox::LABEL_ITEM_MAX;
+}
+
+} // namespace
+
 std::optional<Choices> choices_of(wxWindow* w)
 {
     auto* items = dynamic_cast<wxItemContainer*>(w);
@@ -429,11 +450,8 @@ std::optional<Choices> choices_of(wxWindow* w)
     for (unsigned i = 0; i < count; ++i) {
         out.labels.push_back(into_u8(items->GetString(i)));
         bool blocked = ours != nullptr && ours->IsItemDisabled(i);
-        if (preset != nullptr) {
-            // A preset list's headings, and its rows that start the setup wizard, carry a marker in place of data.
-            const auto marker = reinterpret_cast<std::size_t>(items->GetClientData(i));
-            blocked = blocked || (marker >= std::size_t(PresetComboBox::LABEL_ITEM_DISABLED) && marker < std::size_t(PresetComboBox::LABEL_ITEM_MAX));
-        }
+        // A preset list's headings, and its rows that start the setup wizard, carry a marker in place of data.
+        blocked = blocked || (preset != nullptr && row_marker(*preset, i) != PresetComboBox::LABEL_ITEM_MAX);
         out.blocked.push_back(blocked);
     }
     auto* box = dynamic_cast<wxListBox*>(w);
@@ -774,7 +792,70 @@ Shown shown_of(wxWindow* w)
 
 std::string region_name(const AgentRegion& region)
 {
-    return std::string(region.kind) + ":" + (region.option.empty() ? std::string() : region.option + ":") + into_u8(region.label);
+    // A row by its index too: a preset is listed twice (as a favourite and below), and typing a filter moves the rows.
+    return std::string(region.kind) + ":" + (region.item < 0 ? std::string() : "#" + std::to_string(region.item) + ":") +
+           (region.option.empty() ? std::string() : region.option + ":") + into_u8(region.label);
+}
+
+std::vector<AgentRegion> drop_down_regions(const ::DropDown& list)
+{
+    const std::vector<::DropDown::ListedRow> rows = list.GetListedRows();
+    // The stars are the favourites' only in a preset list, which can say which preset a row stands for.
+    auto* const               presets = dynamic_cast<PresetComboBox*>(list.GetParent());
+    FavoriteFilamentsUI::Kind kind    = FavoriteFilamentsUI::Kind::Filament;
+    std::set<std::string>     favorites;
+    const bool                known   = presets != nullptr && FavoriteFilamentsUI::kind_of(presets->get_type(), kind);
+    if (known)
+        favorites = FavoriteFilamentsUI::load(kind);
+    const bool stars = std::any_of(rows.begin(), rows.end(), [](const ::DropDown::ListedRow& r) { return !r.action.IsEmpty(); });
+
+    std::vector<AgentRegion> out;
+    out.reserve(stars ? rows.size() * 2 : rows.size());
+    const auto middle = [](const wxRect& r, bool in_view) { return wxPoint(r.x + r.width / 2, in_view ? r.y + r.height / 2 : -1); };
+    for (const ::DropDown::ListedRow& r : rows) {
+        const PresetComboBox::LabelItemType marker = presets != nullptr ? row_marker(*presets, unsigned(r.item)) : PresetComboBox::LABEL_ITEM_MAX;
+        const bool grey = list.IsItemDisabled(r.item);
+        AgentRegion row;
+        row.kind  = "row";
+        row.label = list.GetItemText(r.item);
+        row.label.Replace("\n", " ");
+        row.item  = r.item;
+        row.rect  = r.rect;
+        row.at    = middle(wxRect(r.rect.x, r.rect.y, r.action.IsEmpty() ? r.rect.width : r.action.x - r.rect.x, r.rect.height), r.in_view);
+        if (r.item == list.GetSelection())
+            row.checked = 1;
+        switch (marker) {
+        case PresetComboBox::LABEL_ITEM_MARKER:
+        case PresetComboBox::LABEL_ITEM_PHYSICAL_PRINTERS: row.kind = "heading"; break;
+        case PresetComboBox::LABEL_ITEM_DISABLED: row.enabled = false; break;
+        case PresetComboBox::LABEL_ITEM_MAX:
+            // Of a list with a star on each preset, the grey rows without one are its groups' titles.
+            if (grey && stars && r.action.IsEmpty())
+                row.kind = "heading";
+            else
+                row.enabled = !grey;
+            break;
+        default: row.no_click = "That row starts the setup wizard: widget_click does not open it, as widget_set does not"; break;
+        }
+        if (std::string(row.kind) == "heading")
+            row.no_click = "A heading of the list picks nothing";
+        else if (!row.enabled)
+            row.no_click = "That row is disabled: a click on it picks nothing";
+        const wxString label = row.label;
+        out.push_back(std::move(row));
+        if (r.action.IsEmpty())
+            continue;
+        AgentRegion star;
+        star.kind  = "favorite_star";
+        star.label = label;
+        star.item  = r.item;
+        star.rect  = r.action;
+        star.at    = middle(r.action, r.in_view);
+        if (known)
+            star.checked = favorites.count(presets->favorite_key_of_row(unsigned(r.item))) > 0 ? 1 : 0;
+        out.push_back(std::move(star));
+    }
+    return out;
 }
 
 bool scroll_into_view(wxWindow* w) { return w != nullptr && scroll_into_view(w, wxRect(w->ScreenToClient(w->GetScreenPosition()), w->GetSize())); }
@@ -1309,14 +1390,20 @@ Shown region_shown(wxWindow* w, const AgentRegion& region)
     return shown_in(w, wxRect(w->ClientToScreen(region.at), wxSize(1, 1)));
 }
 
+// The parts `w` paints: those it names itself, and the rows of an open drop-down list (agent test mode).
+std::vector<AgentRegion> regions_of(const wxWindow* w)
+{
+    if (const auto* painted = dynamic_cast<const HasAgentRegions*>(w))
+        return painted->agent_regions();
+    const auto* list = AgentTestMode::enabled() ? dynamic_cast<const ::DropDown*>(w) : nullptr;
+    return list != nullptr && list->IsShown() ? drop_down_regions(*list) : std::vector<AgentRegion>();
+}
+
 // The part `t` stands for, as the window paints it now.
 std::optional<AgentRegion> find_region(const UiTarget& t)
 {
-    const auto* painted = dynamic_cast<const HasAgentRegions*>(t.window.get());
-    if (painted == nullptr)
-        return std::nullopt;
     int twin = 0;
-    for (const AgentRegion& region : painted->agent_regions())
+    for (const AgentRegion& region : regions_of(t.window.get()))
         if (region_name(region) == t.name && twin++ == t.row_twin)
             return region;
     return std::nullopt;
@@ -1388,8 +1475,10 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
                 }
             }
         } else if (const json place = drop_down_place(w); !place.empty())
-            node.note = "scrolled to rows " + std::to_string(place["first_row"].get<int>()) + " to " + std::to_string(place["last_row"].get<int>()) +
-                        " of " + std::to_string(place["rows"].get<int>());
+            node.note = (place["rows"].get<int>() == 0 ? std::string("no row matches") :
+                                                         "scrolled to rows " + std::to_string(place["first_row"].get<int>()) + " to " +
+                                                             std::to_string(place["last_row"].get<int>()) + " of " + std::to_string(place["rows"].get<int>())) +
+                        (place.contains("filter") ? "; filter: " + place["filter"].get<std::string>() : "");
         else if (holds_secret(w))
             node.note = "value withheld";
         else if (kind == "canvas")
@@ -1509,16 +1598,16 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
             push(std::move(row), std::move(t), nodes, omitted, o);
         }
     }
-    // The parts of a window that paints itself: project tiles, nozzle tiles.
-    if (const auto* painted = dynamic_cast<const HasAgentRegions*>(w)) {
+    // The parts of a window that paints itself: project tiles, nozzle tiles, the rows of an open drop-down list.
+    if (const std::vector<AgentRegion> regions = regions_of(w); !regions.empty()) {
         const wxPoint              origin = client_pos_in_tlw(w);
         std::map<std::string, int> seen;
-        for (const AgentRegion& region : painted->agent_regions()) {
+        for (const AgentRegion& region : regions) {
             UiNode part;
             part.kind    = region.kind;
             part.label   = into_u8(region.label);
             part.value   = into_u8(region.value);
-            part.enabled = w->IsEnabled();
+            part.enabled = w->IsEnabled() && region.enabled;
             part.option  = region.option;
             part.checked = region.checked;
             part.depth   = child_depth;
@@ -2089,7 +2178,8 @@ json UiInspector::click(const std::string& ref)
     if (t->kind == UiTarget::Kind::Region)
         return click_region(*t, false);
     if (t->kind != UiTarget::Kind::Window)
-        throw ToolFailure(std::string("widget_click does not click a list row yet; it clicks ") + kSupported, {{"code", "unsupported"}});
+        throw ToolFailure(std::string("widget_click clicks the rows of an open drop-down list, not yet those of other lists; it clicks ") + kSupported,
+                          {{"code", "unsupported"}});
 
     wxWindow* w = usable_window(*t);
 
@@ -2169,10 +2259,19 @@ bool send_mouse_click(wxWindow* w, const wxPoint& at, bool right, const ModalTra
 
 json UiInspector::click_region(const UiTarget& t, bool right)
 {
-    wxWindow* const                  w      = usable_window(t);
-    const std::optional<AgentRegion> region = find_region(t);
+    wxWindow* const            w      = usable_window(t);
+    std::optional<AgentRegion> region = find_region(t);
     if (!region)
         throw ToolFailure("That part is not shown any more; call widget_list again", {{"code", "stale_ref"}});
+    if (region->no_click[0] != '\0')
+        throw ToolFailure(region->no_click, {{"code", region->enabled ? "unsupported" : "disabled"}, {"kind", region->kind}});
+    auto* const list = dynamic_cast<::DropDown*>(w);
+    if (list != nullptr && right)
+        throw ToolFailure("The rows of a drop-down list take a left-click only; the list's own menu is its combo box's", {{"code", "unsupported"}});
+    // A row picked in the open list sets the same setting as widget_set on its combo box.
+    const std::string list_option = list != nullptr && list->GetParent() != nullptr ? option_key_of(list->GetParent()) : std::string();
+    if (!list_option.empty())
+        refuse_refused_field(list_option);
     if (!right && !region->left)
         throw ToolFailure(std::string("A ") + region->kind + " takes a right-click only here: " + region->left_instead, {{"code", "unsupported"}});
     if (!region->option.empty())
@@ -2182,6 +2281,12 @@ json UiInspector::click_region(const UiTarget& t, bool right)
     bool scrolled = false;
     if (region_shown(w, *region) != Shown::Visible && wxRect(w->GetClientSize()).Contains(region->at))
         scrolled = scroll_into_view(w, region->rect);
+    if (list != nullptr && region_shown(w, *region) != Shown::Visible && list->ScrollToItem(region->item)) {
+        scrolled = true;
+        region   = find_region(t); // where the row is now
+        if (!region)
+            throw ToolFailure("That part is not shown any more; call widget_list again", {{"code", "stale_ref"}});
+    }
     if (region_shown(w, *region) != Shown::Visible)
         throw ToolFailure("That part is scrolled out of its list or has no room in the window", {{"code", "not_shown"}});
     const wxWeakRef<wxWindow> weak(w);
@@ -2199,8 +2304,10 @@ json UiInspector::click_region(const UiTarget& t, bool right)
         send_mouse_click(still, now->at, right, m_modals, nullptr, now->hover);
     });
     json reply{{"queued", true}, {"clicked", into_u8(region->label)}, {"kind", region->kind}, {"button", right ? "right" : "left"}};
-    if (!region->option.empty())
-        reply["option"] = region->option;
+    if (!region->option.empty() || !list_option.empty())
+        reply["option"] = region->option.empty() ? list_option : region->option;
+    if (list != nullptr)
+        reply["index"] = region->item;
     if (scrolled)
         reply["scrolled"] = true;
     return reply;
@@ -2393,6 +2500,8 @@ std::pair<wxWindow*, std::string> key_target(wxWindow* w)
         return {w, "combo"};
     if (dynamic_cast<::TabCtrl*>(w) != nullptr)
         return {w, "selector"};
+    if (dynamic_cast<CustomViewTree*>(w) != nullptr)
+        return {w, "check_tree"};
     if (auto* spin = dynamic_cast<::SpinInput*>(w))
         return {spin->GetTextCtrl(), "spin"};
     if (dynamic_cast<::TextInput*>(w) != nullptr || dynamic_cast<wxTextCtrl*>(w) != nullptr)

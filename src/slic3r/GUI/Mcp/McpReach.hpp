@@ -66,7 +66,10 @@ bool                            is_project_config_key(const std::string& key);
 // The plate type (curr_bed_type), which the sidebar sets for the project and Plate Settings for one plate (mcp gaps 19).
 // Not among project_config_keys(): it is never written into the project config, the app's own controls change it.
 bool                            is_bed_type_key(const std::string& key);
-// A plate-position key, a project-config key or the plate type.
+// A filament slot's own colour (filament_colour, with filament_multi_colors and filament_colour_mode behind it), which the
+// slot's colour swatch in the sidebar sets. Not among project_config_keys() either: the swatch's own code writes it.
+bool                            is_filament_colour_key(const std::string& key);
+// A plate-position key, a project-config key, the plate type or a filament slot's colour.
 bool                            is_project_setting_key(const std::string& key);
 
 // Review fix 2026-12-18: what project_set_settings checks in a parsed project-config value before anything is
@@ -128,6 +131,18 @@ struct BedTypeRequest
 BedTypeRequest resolve_bed_type(const std::optional<std::string>& wanted, bool for_plate, const std::vector<int>& offered);
 // The name of a BedType in a project file; "" for a number that is none.
 std::string bed_type_key_name(int type);
+
+// project_set_settings {values: {filament_colour: {slot, colours, gradient}}}: `slot` from 0, `colours` one "#RRGGBB" or a
+// list of them in strand order, `gradient` for colours that follow each other along the strand instead of lying side by
+// side. As many colours as the colour dialog lets a person pick. In McpReachKeys.cpp.
+struct FilamentColourRequest
+{
+    std::string              why; // of a refusal; empty when the value may be used
+    int                      slot = -1;
+    std::vector<std::string> colours; // "#RRGGBB", upper case
+    bool                     gradient = false;
+};
+FilamentColourRequest parse_filament_colour(const nlohmann::json& value);
 
 // ---- settings pages ---------------------------------------------------------------------------
 

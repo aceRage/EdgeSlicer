@@ -578,6 +578,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/SettingsPageIcons.hpp
     GUI/SettingsPageTabs.cpp
     GUI/SettingsPageTabs.hpp
+    GUI/SettingsPageStrip.hpp
     GUI/SettingsViewSelector.cpp
     GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
@@ -957,6 +958,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/TabButton.hpp
     GUI/Tab.cpp
     GUI/Tab.hpp
+    GUI/TabCustomView.cpp
+    GUI/CustomViewDialog.cpp
+    GUI/CustomViewDialog.hpp
     GUI/TaskManager.cpp
     GUI/TaskManager.hpp
     GUI/TextLines.cpp
@@ -1032,6 +1036,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ScrolledWindow.hpp
     GUI/Widgets/SegmentedToggle.cpp
     GUI/Widgets/SegmentedToggle.hpp
+    GUI/Widgets/FilamentSwatches.cpp
+    GUI/Widgets/FilamentSwatches.hpp
     GUI/Widgets/NozzleStrip.cpp
     GUI/Widgets/NozzleStrip.hpp
     GUI/Widgets/SideButton.cpp
@@ -1068,6 +1074,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ToolTempList.hpp
     GUI/Widgets/TextInput.cpp
     GUI/Widgets/TextInput.hpp
+    GUI/Widgets/TextSize.hpp
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp

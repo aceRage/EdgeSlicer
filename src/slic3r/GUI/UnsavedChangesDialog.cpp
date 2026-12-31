@@ -2007,7 +2007,7 @@ void DiffPresetDialog::create_show_all_presets_chb()
 
 void DiffPresetDialog::create_info_lines()
 {
-    const wxFont font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT).Bold();
+    const wxFont font = ::Label::ScaledFont(wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT)).Bold();
 
     m_top_info_line = new wxStaticText(this, wxID_ANY, _L("Select presets to compare"));
     m_top_info_line->SetFont(font);
@@ -2147,7 +2147,7 @@ DiffPresetDialog::DiffPresetDialog(MainFrame* mainframe)
     // ys_FIXME! temporary workaround for correct font scaling
     // Because of from wxWidgets 3.1.3 auto rescaling is implemented for the Fonts,
     // From the very beginning set dialog font to the wxSYS_DEFAULT_GUI_FONT
-    this->SetFont(wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT));
+    this->SetFont(::Label::ScaledFont(wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT)));
 #endif // __WXMSW__
 
     // Init bundles

@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 07:04-0600\n"
+"POT-Creation-Date: 2026-12-31 15:43-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -5791,6 +5791,11 @@ msgid ""
 "Crash reports are on. Preferences > General > Privacy turns them off again."
 msgstr "當機報告已開啟。可在「偏好設定 > 一般 > 隱私權」中再次關閉。"
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "無法讀取自訂設定檢視的版面檔案，因此沒有隱藏任何設定。"
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6182,6 +6187,23 @@ msgstr "EdgeSlicer：無法切換語言"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr "無法儲存自訂設定檢視的版面。在您關閉 EdgeSlicer 之前會一直保留。"
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"自訂設定檢視的版面檔案已損毀。它以 %s 的名稱保留在設定資料夾中，並已建立新檔"
+"案。"
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s 包含較早的版面：可以在「自訂檢視」中匯入。"
 
 msgid "Change Region"
 msgstr "變更地區"
@@ -11051,6 +11073,12 @@ msgstr "正在準備列印作業"
 msgid "Abnormal print file data. Please slice again"
 msgstr "列印檔案資料異常，請重新切片"
 
+msgid "The job is not sent to these printers:"
+msgstr "該工作不會傳送至以下印表機："
+
+msgid "Do you want to continue?"
+msgstr "是否繼續？"
+
 msgid "There is no device available to send printing."
 msgstr "沒有可用的機臺可以傳送列印。"
 
@@ -14800,6 +14828,9 @@ msgstr "已取消"
 msgid "Cancel upload"
 msgstr "取消上傳"
 
+msgid "Extruder settings"
+msgstr "擠出機設定"
+
 msgid "Jump to"
 msgstr "跳至"
 
@@ -14930,6 +14961,21 @@ msgstr ""
 "Bambu Studio 中不顯示此項。因它與系統預設不同、被物件覆蓋，或您從搜尋中開啟而"
 "顯示。"
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr "您隱藏了此設定。因其值與系統預設不同或被物件覆寫而顯示。"
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "您隱藏了此設定。因其值尚未儲存而顯示。"
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "您隱藏了此設定。因您開啟了它而顯示。"
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "已隱藏"
+
 msgid "Not in Bambu Studio"
 msgstr "不在 Bambu Studio 中"
 
@@ -14999,6 +15045,10 @@ msgstr "材料設定"
 msgid "Basic"
 msgstr "基本"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "自訂"
+
 msgid "The most used settings."
 msgstr "最常用的設定。"
 
@@ -15011,8 +15061,18 @@ msgid ""
 msgstr ""
 "Bambu Studio 顯示的設定，以 EdgeSlicer 的版面呈現。您變更過的設定保持可見。"
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"您自己的選擇：在設定、區段標題或頁面上按右鍵即可將其隱藏，也可以使用齒輪按"
+"鈕。您變更過的設定保持可見。"
+
 msgid "Settings view"
 msgstr "設定檢視"
+
+msgid "Customize view"
+msgstr "自訂檢視"
 
 msgid "Remove current plate (if not last one)"
 msgstr "刪除目前列印板（如果不是最後一個）"
@@ -15327,9 +15387,6 @@ msgstr "機器已連線，目前處於工作模式"
 msgid "Bed type"
 msgstr "列印板類型"
 
-msgid "Filament Management"
-msgstr "線材管理"
-
 msgid "Flushing volumes"
 msgstr "廢料體積"
 
@@ -15364,14 +15421,11 @@ msgstr "「線材管理」中只新增一種線材時，無法使用混色匹配
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "正在更新「線材」和「混色」清單..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "從 AMS 同步線材清單"
+msgid "Click to edit preset"
+msgstr "點擊編輯預設檔設定"
 
 msgid "Manage filament presets"
 msgstr "管理線材預設"
-
-msgid "Click to edit preset"
-msgstr "點擊編輯預設檔設定"
 
 msgid "Spool Manager"
 msgstr "料盤管理器"
@@ -15537,9 +15591,6 @@ msgstr "點擊以更換噴嘴。"
 
 msgid "Empty slot"
 msgstr "空槽位"
-
-msgid "Extruder settings"
-msgstr "擠出機設定"
 
 msgid "Sync from printer"
 msgstr "從列印設備同步"
@@ -15762,6 +15813,9 @@ msgid ""
 msgstr ""
 "未連線列印設備。是否使用 %s 的 AMS？它之後可能已變動；之後可變更清單中的任何"
 "線材。"
+
+msgid "Synchronize filament list from AMS"
+msgstr "從 AMS 同步線材清單"
 
 msgid "Sync filaments from CANVAS"
 msgstr "從 CANVAS 同步線材"
@@ -16990,9 +17044,6 @@ msgstr "未經驗證的列印頭上的曲面頂層"
 msgid "I understand the risk, continue"
 msgstr "我了解風險，繼續"
 
-msgid "Do you want to continue?"
-msgstr "是否繼續？"
-
 msgid "Confirm slicing"
 msgstr "確認切片"
 
@@ -17144,6 +17195,16 @@ msgstr "無法套用圖片。"
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "已套用圖片填色：%1% 個面片，%2% 個線材。"
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr "文字大小 %s%% 將在重新啟動後生效:現在重新啟動 EdgeSlicer 嗎?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "如果專案有未儲存的變更，會先詢問您是否儲存。"
+
+msgid "Restart now"
+msgstr "立即重新啟動"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "切換語言要求重啟應用程式。\n"
@@ -17486,6 +17547,18 @@ msgstr "啟用深色模式"
 
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "目前的佈景主題決定淺色或深色（主選單 > 佈景主題...）。"
+
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%%(預設)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"將 EdgeSlicer 的文字變小或變大。含文字的列和按鈕隨之調整,圖示大小不變。在系統"
+"顯示縮放的基礎上生效,重新啟動後可見。"
 
 msgid "Color set"
 msgstr "色彩組"
@@ -19334,31 +19407,6 @@ msgstr ""
 
 #, c-format
 msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"此作業切片所用的噴嘴尺寸是該擠出機上列印設備沒有的：%s。請在「準備」側邊欄變"
-"更噴嘴尺寸（或從列印設備同步）後重新切片。"
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "預設中的噴嘴：%.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "記錄的噴嘴：%.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"切片檔案中的噴嘴直徑與記憶中的噴嘴不一致。如果您最近更換了噴嘴，請前往「設備 "
-"> 列印機部件」更新設定。"
-
-#, c-format
-msgid ""
 "Printing high temperature material (%s material) with %s may cause nozzle "
 "damage"
 msgstr "使用 %s 列印高溫材料（%s 材料）可能會導致噴嘴損壞"
@@ -21076,19 +21124,32 @@ msgstr "點擊該圖示，恢復到全域的設定數值，並與全域設定同
 msgid "Click to drop current modify and reset to saved value."
 msgstr "放棄目前的修改，恢復到上次儲存的數值。"
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu 檢視隱藏的設定"
+msgid "Settings hidden by the settings view"
+msgstr "被設定檢視隱藏的設定"
 
 msgid "Show all"
 msgstr "全部顯示"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "將設定檢視切換為「進階」：所有設定。"
+msgid "You hid every page here, so all of them show."
+msgstr "您隱藏了所有頁面，因此全部顯示。"
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "此頁面有 %d 個隱藏的設定"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "此頁面還有 %d 個 EdgeSlicer 設定"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr "顯示它們，直到您切換設定檢視。在設定上按右鍵可永久恢復顯示。"
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "將設定檢視切換為「進階」：所有設定。"
 
 msgid "Process Settings"
 msgstr "列印參數設定"
@@ -39994,6 +40055,10 @@ msgstr "BigTraffic"
 msgid "nozzle in preset: %s %s"
 msgstr "預設中的噴嘴：%s %s"
 
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "記錄的噴嘴：%.1f %s"
+
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
 "diameter. Did you change your nozzle lately?"
@@ -45279,9 +45344,6 @@ msgstr "無 AMS"
 msgid "external spool (%s)"
 msgstr "外部料盤（%s）"
 
-msgid "no usable nozzle"
-msgstr "無可用噴嘴"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -45330,8 +45392,25 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "線材 %d：槽位 %s 已無線材。"
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"此作業切片所用的噴嘴尺寸是該擠出機上列印設備沒有的：%s。請在「準備」側邊欄變"
+"更噴嘴尺寸（或從列印設備同步）後重新切片。"
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"切片檔案中的噴嘴直徑與記憶中的噴嘴不一致。如果您最近更換了噴嘴，請前往「設備 "
+"> 列印機部件」更新設定。"
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "預設中的噴嘴：%.1f %s"
 
 #, boost-format
 msgid ""
@@ -51862,12 +51941,6 @@ msgid ""
 msgstr ""
 "已套用「%s」佈景主題。其字型在重新啟動後顯示：現在重新啟動 EdgeSlicer 嗎？"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "如果專案有未儲存的變更，會先詢問您是否儲存。"
-
-msgid "Restart now"
-msgstr "立即重新啟動"
-
 msgid "Choose a theme"
 msgstr "選擇佈景主題"
 
@@ -56336,6 +56409,142 @@ msgstr "不接受指向這台電腦或區域網路的連結。"
 msgid "The link redirects too many times."
 msgstr "連結重新導向次數過多。"
 
+msgid "Hide the extruder pages"
+msgstr "隱藏擠出機頁面"
+
+msgid "Show the extruder pages"
+msgstr "顯示擠出機頁面"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "隱藏頁面「%s」"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "顯示頁面「%s」"
+
+msgid "Hide this section"
+msgstr "隱藏此區段"
+
+msgid "Show this section"
+msgstr "顯示此區段"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "隱藏區段「%s」"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "顯示區段「%s」"
+
+msgid "Show this setting again"
+msgstr "重新顯示此設定"
+
+msgid "Hide this setting"
+msgstr "隱藏此設定"
+
+msgid "changed: stays visible"
+msgstr "已變更：保持可見"
+
+msgid "on objects and parts"
+msgstr "用於物件和零件"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d 個已隱藏"
+
+msgid "Start from"
+msgstr "基於"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "此檢視所依據的檢視。選擇其他檢視時，您隱藏和新增的內容會保留。"
+
+msgid "Filter settings"
+msgstr "篩選設定"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "從檔案載入版面。按「確定」或「套用」後生效。"
+
+msgid "Save the layout shown here to a file."
+msgstr "將此處顯示的版面儲存到檔案。"
+
+msgid "Reset this page"
+msgstr "重設此頁面"
+
+msgid "Reset all"
+msgstr "全部重設"
+
+msgid "One page has to stay visible."
+msgstr "必須保留一個可見頁面。"
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "要重新顯示您在列印參數、線材和印表機設定中隱藏的所有內容嗎？"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "按「確定」或「套用」也會將設定切換到自訂檢視。"
+
+msgid "Settings view layout"
+msgstr "設定檢視版面"
+
+msgid "Import a settings view layout"
+msgstr "匯入設定檢視版面"
+
+msgid "The file cannot be read."
+msgstr "無法讀取該檔案。"
+
+msgid "The file holds no settings view layout."
+msgstr "該檔案不包含設定檢視版面。"
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "該版面來自較新版本的 EdgeSlicer。此版本無法識別的內容已略去。"
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "版面已載入。按「確定」或「套用」以使用，按「復原」以還原。"
+
+msgid "Export the settings view layout"
+msgstr "匯出設定檢視版面"
+
+msgid "The file could not be saved."
+msgstr "無法儲存該檔案。"
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "%1%擠出機沒有可用噴嘴。請在列印前檢查。"
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr "%1%擠出機及其噴嘴架沒有此專案使用的 %2% mm 可用噴嘴。請在列印前加入。"
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"印表機未回報%1%擠出機的噴嘴尺寸。此專案使用 %2% mm：請在列印前檢查噴嘴。"
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr "%1%擠出機的噴嘴為 %2% mm，此專案使用 %3% mm。請在列印前更換。"
+
+msgid "no usable nozzle"
+msgstr "無可用噴嘴"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "現有 %1% mm，需要 %2% mm"
+
 #. hint:Precise wall
 msgid ""
 "Precise wall\n"
@@ -56693,6 +56902,16 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？列印 ABS 等容易翹曲的材料時，適當提高熱床溫度可降低翹曲的機率。"
+
+#~ msgid "Filament Management"
+#~ msgstr "線材管理"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu 檢視隱藏的設定"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
 
 #~ msgid ""
 #~ "Printing by object with a thicker first slab for a bigger nozzle: the "

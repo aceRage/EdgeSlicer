@@ -26,6 +26,8 @@ add_executable(${_TEST_NAME}_tests
 	test_max_flow_test.cpp
 	test_bambu_parity_overhang_overrides.cpp
 	test_bambu_ui_keys.cpp
+	test_custom_view.cpp
+	test_custom_view_edit.cpp
 	test_settings_view.cpp
 	test_bambu_nil_override.cpp
 	test_object_filament_overrides.cpp
@@ -219,6 +221,7 @@ add_executable(${_TEST_NAME}_tests
 	test_h2c_rack_group_id.cpp
 	test_nozzle_strip_model.cpp
 	test_printer_section_layout.cpp
+	test_sidebar_layout.cpp
 	test_nozzle_rack_memory.cpp
 	test_mixed_filament_color_golden.cpp
 	test_triangle_selector.cpp
