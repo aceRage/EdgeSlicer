@@ -151,8 +151,8 @@ std::string positions_wire(const std::map<int, int>& choice);
 // toolhead, a toolhead the printer does not have, a nozzle that does not fit (SheetFilament::misfit,
 // whatever `force` says), an empty toolhead (unless `force`) - and a
 // material other than the filament's as a warning (the send does not refuse that). Sets can_send
-// and mapping.
-void check_toolheads(Sheet& sheet, bool force);
+// and mapping. `may_force`: whether the sender can send anyway (a Work List Start cannot, and is not told so).
+void check_toolheads(Sheet& sheet, bool force, bool may_force = true);
 
 // The Bambu reprint preview (BambuReprint::evaluate) as a plate sheet: adds mapping_kind "ams",
 // editable, targets (from trays: id = the tray's name, wire = "<ams>-<slot>") and per filament color

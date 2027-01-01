@@ -140,6 +140,11 @@ struct Request
     int         bed_leveling { -1 }, flow_cali { -1 }, timelapse { -1 }, use_ams { -1 }, nozzle_offset_cali { -1 };
     bool        force { false };    // send although another nozzle size is mounted (a warning; not past a refusal)
     bool        preview { false };  // nothing is sent: a warning goes into the sheet's "warnings", not into a refusal
+    // A Work List send or its confirm sheet. Never `force`: the sheet lists what a person may overrule in
+    // "confirm_warnings" ([{id, text}], not in "warnings"), and a send goes past such a warning only when its id is in
+    // `accepted_warnings`, the ids the person ticked on that sheet. Everything else is refused as always.
+    bool                     worklist { false };
+    std::vector<std::string> accepted_warnings;
 };
 
 // Ends a 409 the person may overrule. The app and the hub's page look for "force=1" in the message, offer "Send anyway" then
@@ -151,6 +156,7 @@ struct Evaluation
 {
     int                       status { 200 }; // 200, or the refusal's HTTP status
     std::string               error;          // the refusal, in words the phone shows
+    bool                      needs_person { false }; // Work List: refused only for a warning nobody accepted
     nlohmann::json            preview;        // the mapping sheet's data (see RemoteAccess's manifest)
     bool                      can_send { false };
     std::vector<FilamentInfo> result;         // the final mapping, one entry per job filament

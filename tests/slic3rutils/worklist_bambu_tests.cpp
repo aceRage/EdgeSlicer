@@ -2,6 +2,7 @@
 
 #include "slic3r/GUI/BambuReprint.hpp"
 #include "slic3r/Utils/WorkListAuto.hpp"
+#include "slic3r/Utils/WorkListDispatch.hpp"
 #include "slic3r/Utils/WorkListPage.hpp"
 #include "slic3r/Utils/WorkListStore.hpp"
 
@@ -463,6 +464,7 @@ TEST_CASE("work list Bambu store: the switch, one start per plate confirmation, 
     CHECK(rd.body["trigger"] == "auto");
     CHECK(rd.body["overrides"]["ams_mapping"] == "0:0-0");
     CHECK(rd.body["overrides"]["verified"].size() == 1);
+    CHECK_FALSE(rd.body["overrides"].contains("accept_warnings"));
     CHECK(rd.body["token_snapshot"]["state"] == "idle");
 
     // The executor's refusal (BambuReprint::auto_start_refusal, a denied dialog): Failed, the lane
@@ -720,4 +722,79 @@ TEST_CASE("work list Bambu executor: the last check before an automatic send", "
         e.error                         = "Workshop X1C is busy printing";
         CHECK(auto_start_refusal(pr, job, e, x1c_check()) == "Workshop X1C is busy printing");
     }
+}
+
+// From the sheet to the send, through each hand-over: page message, hub store, ticket, executor.
+TEST_CASE("work list Bambu: a manual Start carries exactly the warning the sheet showed", "[WorkList][BambuReprint]")
+{
+    const BR::Job job = BR::load_job(fixture("x1c_two_colour.gcode.3mf"));
+    REQUIRE(job.error.empty());
+    BR::Printer pr = idle_x1c();
+    pr.diameters   = { { 0.6 } };
+    BR::Request req;
+    req.mapping  = X1C_MAPPING;
+    req.worklist = true;
+    auto live    = [&]() { return BR::evaluate(pr, job, req, all_on(), job.filament_infos()); };
+    req.preview  = true;
+    const json shown = live().preview["confirm_warnings"];
+    req.preview      = false;
+    REQUIRE(shown.size() == 1);
+
+    TempDir t;
+    Store   s(t.store());
+    s.load(NOW - 100);
+    json row = x1c_row();
+    row.erase("nozzle_diameters"); // the hub cannot check the nozzle: a person's Start is allowed (D9)
+    const Reply a = s.add(add_x1c(0, t.write("Bracket.gcode.3mf", "PK"), "manual"), row, "desktop", NOW - 100);
+    REQUIRE(a.status == 200);
+    const std::string id = a.body.value("id", std::string());
+    Time              now = NOW;
+    std::string       attempt;
+    // The overrides the executor gets for a Start with that body.
+    auto redeemed = [&](json body) {
+        row["status_at"] = now - 1;
+        body["rev"]      = rev_of(s);
+        const Reply st   = s.start(id, body, row, true, now);
+        REQUIRE(st.status == 200);
+        attempt        = st.body["attempt"];
+        const Reply rd = s.redeem(json{ { "ticket", st.body["ticket"] } }, now);
+        REQUIRE(rd.status == 200);
+        CHECK(rd.body["trigger"] == "manual");
+        return rd.body["overrides"];
+    };
+    auto back_to_waiting = [&](const std::string& why) {
+        REQUIRE(s.outcome(id, json{ { "attempt", attempt }, { "result", "returned" }, { "error", why } }, now).status == 200);
+        CHECK(s.snapshot().jobs.at(0).state == State::Queued);
+        now += 5;
+    };
+    const Slic3r::WorkListPage::Message m = Slic3r::WorkListPage::parse_message(
+        "worklist_start:" + json{ { "id", id }, { "rev", 1 }, { "plate_clear", true }, { "accept_warnings", { shown[0]["id"] } } }.dump());
+    REQUIRE(m.kind == Slic3r::WorkListPage::Message::Kind::Start);
+
+    req.accepted_warnings = Slic3r::WorkListDispatch::accepted_warnings(redeemed(m.body));
+    CHECK(live().status == 200);
+    // The printer's nozzle changed between the sheet and the send: refused again, the job waits with the reason.
+    pr.diameters             = { { 0.8 } };
+    const BR::Evaluation ev = live();
+    CHECK(ev.status == 409);
+    CHECK(ev.needs_person);
+    back_to_waiting(ev.error);
+    CHECK(s.snapshot().jobs.at(0).attempt.error.find("0.8 mm") != std::string::npos);
+    pr.diameters = { { 0.6 } };
+
+    // The same words from a phone accept nothing, even if they got as far as the store.
+    json phone  = m.body;
+    phone["by"] = "phone";
+    req.accepted_warnings = Slic3r::WorkListDispatch::accepted_warnings(redeemed(phone));
+    CHECK(req.accepted_warnings.empty());
+    CHECK(live().needs_person);
+    back_to_waiting("x; send with force=1 to ignore");
+    CHECK(s.snapshot().jobs.at(0).attempt.error == "x");
+
+    // An automatic start: refused as ever, in words without force=1, even if something had put an id there.
+    CHECK(BR::auto_start_refusal(pr, job, live(), x1c_check()).find("force") == std::string::npos);
+    CHECK_FALSE(BR::auto_start_refusal(pr, job, live(), x1c_check()).empty());
+    req.accepted_warnings = { shown[0]["id"].get<std::string>() };
+    REQUIRE(live().status == 200);
+    CHECK(BR::auto_start_refusal(pr, job, live(), x1c_check()).find("nozzle") != std::string::npos);
 }

@@ -401,6 +401,14 @@ TEST_CASE("Work List page: PR 5 start, hand off, export, queue again, printed", 
     CHECK(m.body["ams_mapping"] == "0:0-1");
     CHECK_FALSE(m.body.contains("printer"));
 
+    // The warnings ticked on the sheet go along by id; a malformed list is no Start at all.
+    m = parse_message("worklist_start:{\"id\":\"j1\",\"rev\":4,\"plate_clear\":true,\"accept_warnings\":[\"nozzle_size:0=0.4/0.6\"]}");
+    REQUIRE(m.kind == Kind::Start);
+    CHECK(m.body["accept_warnings"] == json::array({ "nozzle_size:0=0.4/0.6" }));
+    for (const char* bad : { "true", "[]", "[true]", "\"nozzle_size\"", "[\"a b\"]" })
+        CHECK(parse_message(std::string("worklist_start:{\"id\":\"j1\",\"rev\":4,\"plate_clear\":true,\"accept_warnings\":") + bad + "}").kind ==
+              Kind::Invalid);
+
     m = parse_message("worklist_handoff:7:j1");
     CHECK(m.kind == Kind::HandOff);
     CHECK(m.rev == 7);
