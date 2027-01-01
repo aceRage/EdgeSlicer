@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -15471,6 +15471,9 @@ msgstr "在右侧单独成列"
 
 msgid "Back to the sidebar"
 msgstr "移回侧边栏"
+
+msgid "Snapmaker account"
+msgstr ""
 
 msgid "Pellet Configuration"
 msgstr "颗粒料配置"
@@ -40986,12 +40989,65 @@ msgstr ""
 "打印机的序列号。Flashforge打印机需要它（连同API密钥中的校验码）才能使用其本地"
 "API。其他主机类型忽略它。"
 
+#, boost-format
+msgid "\"%1%\" is not an address. Type the printer's IP address or host name."
+msgstr ""
+
+msgid ""
+"This is the address of the Snapmaker cloud, not of the printer. Type the "
+"printer's own address on your network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"No printer answered at %1%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not a Snapmaker U1, or it does not report its serial "
+"number. It was not added."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Another U1 (\"%2%\") answers at %1%. Edit the address of this printer, or "
+"add the other one as a new device."
+msgstr ""
+
+msgid "Leave it empty to use the name the printer gives"
+msgstr ""
+
+msgid "Check"
+msgstr "检查"
+
+msgid "Ask the printer at this address who it is"
+msgstr ""
+
+msgid "IP address"
+msgstr "IP地址"
+
+#, boost-format
+msgid "Found \"%1%\" (%2%)."
+msgstr ""
+
+msgid "Asks for a login"
+msgstr ""
+
 msgid "The printers of this model, by address."
 msgstr "按地址列出的此型号打印机。"
 
 #, boost-format
 msgid "The printers of %1%, by address. One plate can go to any of them."
 msgstr "按地址列出的%1%打印机。一个盘可以发送到其中任意一台。"
+
+msgid ""
+"Snapmaker U1 printers on your network, added by IP address. A printer of "
+"your Snapmaker account can be added too.\n"
+"Once one is listed, the Device tab shows a list to choose between them and "
+"the Snapmaker account."
+msgstr ""
 
 msgid "Find on network"
 msgstr "在网络中查找"
@@ -41015,6 +41071,20 @@ msgstr "打印机预设自身的地址和凭据"
 
 msgid "(last used)"
 msgstr "（上次使用）"
+
+msgid "Add a U1 by IP address"
+msgstr ""
+
+msgid "Edit the device"
+msgstr "编辑设备"
+
+#, boost-format
+msgid "Remove \"%1%\" from the printers added by IP address?"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers at %2%."
+msgstr ""
 
 msgid "Add a device"
 msgstr "添加设备"
@@ -41048,9 +41118,6 @@ msgstr ""
 "\n"
 "现在将打印机预设切换为“%2%”吗？"
 
-msgid "Edit the device"
-msgstr "编辑设备"
-
 #, boost-format
 msgid "Remove \"%1%\" from this printer's devices?"
 msgstr "是否从此打印机的设备中移除“%1%”？"
@@ -41074,6 +41141,12 @@ msgstr "multiACE预检"
 
 msgid "multiACE's preflight page: check the filament swaps and start the print"
 msgstr "multiACE的预检页面：检查耗材丝切换并开始打印"
+
+msgid "Open in browser"
+msgstr "在浏览器中打开"
+
+msgid "The printer's own web page, if its firmware has one"
+msgstr ""
 
 msgid "Snapmaker U1"
 msgstr "Snapmaker U1"
@@ -48934,9 +49007,6 @@ msgstr "下载的副本（在本机运行，也可离线使用）"
 msgid "My own Layerling at this address:"
 msgstr "我自己位于此地址的Layerling："
 
-msgid "Check"
-msgstr "检查"
-
 msgid "Find on this computer"
 msgstr "在本机上查找"
 
@@ -49387,9 +49457,6 @@ msgstr "重新加载页面"
 
 msgid "The site's home page"
 msgstr "网站首页"
-
-msgid "Open in browser"
-msgstr "在浏览器中打开"
 
 msgid "Open this page in your web browser"
 msgstr "在您的网页浏览器中打开此页面"
@@ -52262,9 +52329,6 @@ msgstr "选择在打印机设置中配置的打印机..."
 
 msgid "Serial number"
 msgstr "序列号"
-
-msgid "IP address"
-msgstr "IP地址"
 
 msgid "Check code"
 msgstr "校验码"

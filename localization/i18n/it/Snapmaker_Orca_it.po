@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16861,6 +16861,9 @@ msgstr "Colonna propria a destra"
 
 msgid "Back to the sidebar"
 msgstr "Riporta nella barra laterale"
+
+msgid "Snapmaker account"
+msgstr ""
 
 msgid "Pellet Configuration"
 msgstr "Configurazione pellet"
@@ -46163,6 +46166,52 @@ msgstr ""
 "bisogno, con il codice di verifica in Chiave API, per usare la loro API "
 "locale. Gli altri tipi di host lo ignorano."
 
+#, boost-format
+msgid "\"%1%\" is not an address. Type the printer's IP address or host name."
+msgstr ""
+
+msgid ""
+"This is the address of the Snapmaker cloud, not of the printer. Type the "
+"printer's own address on your network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"No printer answered at %1%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not a Snapmaker U1, or it does not report its serial "
+"number. It was not added."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Another U1 (\"%2%\") answers at %1%. Edit the address of this printer, or "
+"add the other one as a new device."
+msgstr ""
+
+msgid "Leave it empty to use the name the printer gives"
+msgstr ""
+
+msgid "Check"
+msgstr "Verifica"
+
+msgid "Ask the printer at this address who it is"
+msgstr ""
+
+msgid "IP address"
+msgstr "Indirizzo IP"
+
+#, boost-format
+msgid "Found \"%1%\" (%2%)."
+msgstr ""
+
+msgid "Asks for a login"
+msgstr ""
+
 msgid "The printers of this model, by address."
 msgstr "Le stampanti di questo modello, per indirizzo."
 
@@ -46171,6 +46220,13 @@ msgid "The printers of %1%, by address. One plate can go to any of them."
 msgstr ""
 "Le stampanti di %1%, per indirizzo. Un piatto può andare a una qualsiasi di "
 "esse."
+
+msgid ""
+"Snapmaker U1 printers on your network, added by IP address. A printer of "
+"your Snapmaker account can be added too.\n"
+"Once one is listed, the Device tab shows a list to choose between them and "
+"the Snapmaker account."
+msgstr ""
 
 msgid "Find on network"
 msgstr "Trova in rete"
@@ -46197,6 +46253,20 @@ msgstr "L'indirizzo e le credenziali del profilo stampante"
 
 msgid "(last used)"
 msgstr "(ultima usata)"
+
+msgid "Add a U1 by IP address"
+msgstr ""
+
+msgid "Edit the device"
+msgstr "Modifica il dispositivo"
+
+#, boost-format
+msgid "Remove \"%1%\" from the printers added by IP address?"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers at %2%."
+msgstr ""
 
 msgid "Add a device"
 msgstr "Aggiungi un dispositivo"
@@ -46231,9 +46301,6 @@ msgstr ""
 "\n"
 "Passare ora al profilo stampante \"%2%\"?"
 
-msgid "Edit the device"
-msgstr "Modifica il dispositivo"
-
 #, boost-format
 msgid "Remove \"%1%\" from this printer's devices?"
 msgstr "Rimuovere \"%1%\" dai dispositivi di questa stampante?"
@@ -46261,6 +46328,12 @@ msgid "multiACE's preflight page: check the filament swaps and start the print"
 msgstr ""
 "La pagina di controllo preliminare di multiACE: controlla i cambi filamento "
 "e avvia la stampa"
+
+msgid "Open in browser"
+msgstr "Apri nel browser"
+
+msgid "The printer's own web page, if its firmware has one"
+msgstr ""
 
 msgid "Snapmaker U1"
 msgstr "Snapmaker U1"
@@ -55111,9 +55184,6 @@ msgstr "La copia scaricata (gira su questo computer, anche offline)"
 msgid "My own Layerling at this address:"
 msgstr "Il mio Layerling a questo indirizzo:"
 
-msgid "Check"
-msgstr "Verifica"
-
 msgid "Find on this computer"
 msgstr "Cerca su questo computer"
 
@@ -55602,9 +55672,6 @@ msgstr "Ricarica la pagina"
 
 msgid "The site's home page"
 msgstr "La pagina iniziale del sito"
-
-msgid "Open in browser"
-msgstr "Apri nel browser"
 
 msgid "Open this page in your web browser"
 msgstr "Apri questa pagina nel tuo browser web"
@@ -58777,9 +58844,6 @@ msgstr "Scegli una stampante configurata nelle Impostazioni stampante..."
 
 msgid "Serial number"
 msgstr "Numero di serie"
-
-msgid "IP address"
-msgstr "Indirizzo IP"
 
 msgid "Check code"
 msgstr "Codice di controllo"

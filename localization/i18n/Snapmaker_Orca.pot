@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14631,6 +14631,9 @@ msgid "Own column on the right"
 msgstr ""
 
 msgid "Back to the sidebar"
+msgstr ""
+
+msgid "Snapmaker account"
 msgstr ""
 
 msgid "Pellet Configuration"
@@ -36931,11 +36934,64 @@ msgid ""
 "code in API Key, to speak their local API. Other host types ignore it."
 msgstr ""
 
+#, possible-boost-format
+msgid "\"%1%\" is not an address. Type the printer's IP address or host name."
+msgstr ""
+
+msgid ""
+"This is the address of the Snapmaker cloud, not of the printer. Type the "
+"printer's own address on your network."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"No printer answered at %1%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The device at %1% is not a Snapmaker U1, or it does not report its serial "
+"number. It was not added."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Another U1 (\"%2%\") answers at %1%. Edit the address of this printer, or "
+"add the other one as a new device."
+msgstr ""
+
+msgid "Leave it empty to use the name the printer gives"
+msgstr ""
+
+msgid "Check"
+msgstr ""
+
+msgid "Ask the printer at this address who it is"
+msgstr ""
+
+msgid "IP address"
+msgstr ""
+
+#, possible-boost-format
+msgid "Found \"%1%\" (%2%)."
+msgstr ""
+
+msgid "Asks for a login"
+msgstr ""
+
 msgid "The printers of this model, by address."
 msgstr ""
 
 #, possible-boost-format
 msgid "The printers of %1%, by address. One plate can go to any of them."
+msgstr ""
+
+msgid ""
+"Snapmaker U1 printers on your network, added by IP address. A printer of "
+"your Snapmaker account can be added too.\n"
+"Once one is listed, the Device tab shows a list to choose between them and "
+"the Snapmaker account."
 msgstr ""
 
 msgid "Find on network"
@@ -36957,6 +37013,20 @@ msgid "The printer preset's own address and credentials"
 msgstr ""
 
 msgid "(last used)"
+msgstr ""
+
+msgid "Add a U1 by IP address"
+msgstr ""
+
+msgid "Edit the device"
+msgstr ""
+
+#, possible-boost-format
+msgid "Remove \"%1%\" from the printers added by IP address?"
+msgstr ""
+
+#, possible-boost-format
+msgid "\"%1%\" answers at %2%."
 msgstr ""
 
 msgid "Add a device"
@@ -36985,9 +37055,6 @@ msgid ""
 "Switch the printer preset to \"%2%\" now?"
 msgstr ""
 
-msgid "Edit the device"
-msgstr ""
-
 #, possible-boost-format
 msgid "Remove \"%1%\" from this printer's devices?"
 msgstr ""
@@ -37010,6 +37077,12 @@ msgid "multiACE preflight"
 msgstr ""
 
 msgid "multiACE's preflight page: check the filament swaps and start the print"
+msgstr ""
+
+msgid "Open in browser"
+msgstr ""
+
+msgid "The printer's own web page, if its firmware has one"
 msgstr ""
 
 msgid "Snapmaker U1"
@@ -44311,9 +44384,6 @@ msgstr ""
 msgid "My own Layerling at this address:"
 msgstr ""
 
-msgid "Check"
-msgstr ""
-
 msgid "Find on this computer"
 msgstr ""
 
@@ -44715,9 +44785,6 @@ msgid "Reload the page"
 msgstr ""
 
 msgid "The site's home page"
-msgstr ""
-
-msgid "Open in browser"
 msgstr ""
 
 msgid "Open this page in your web browser"
@@ -47412,9 +47479,6 @@ msgid "Choose a printer set up in Printer settings..."
 msgstr ""
 
 msgid "Serial number"
-msgstr ""
-
-msgid "IP address"
 msgstr ""
 
 msgid "Check code"

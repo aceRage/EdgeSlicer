@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -16663,6 +16663,9 @@ msgstr "Atskiras stulpelis dešinėje"
 
 msgid "Back to the sidebar"
 msgstr "Grąžinti į šoninę juostą"
+
+msgid "Snapmaker account"
+msgstr ""
 
 msgid "Pellet Configuration"
 msgstr "Granulių konfigūracija"
@@ -45301,6 +45304,52 @@ msgstr ""
 "Spausdintuvo serijos numeris. Flashforge spausdintuvams jo kartu su patikros "
 "kodu lauke „API Key“ reikia vietinei jų API. Kiti serverių tipai jo nepaiso."
 
+#, boost-format
+msgid "\"%1%\" is not an address. Type the printer's IP address or host name."
+msgstr ""
+
+msgid ""
+"This is the address of the Snapmaker cloud, not of the printer. Type the "
+"printer's own address on your network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"No printer answered at %1%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not a Snapmaker U1, or it does not report its serial "
+"number. It was not added."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Another U1 (\"%2%\") answers at %1%. Edit the address of this printer, or "
+"add the other one as a new device."
+msgstr ""
+
+msgid "Leave it empty to use the name the printer gives"
+msgstr ""
+
+msgid "Check"
+msgstr "Tikrinti"
+
+msgid "Ask the printer at this address who it is"
+msgstr ""
+
+msgid "IP address"
+msgstr "IP adresas"
+
+#, boost-format
+msgid "Found \"%1%\" (%2%)."
+msgstr ""
+
+msgid "Asks for a login"
+msgstr ""
+
 msgid "The printers of this model, by address."
 msgstr "Šio modelio spausdintuvai pagal adresą."
 
@@ -45309,6 +45358,13 @@ msgid "The printers of %1%, by address. One plate can go to any of them."
 msgstr ""
 "Modelio %1% spausdintuvai pagal adresą. Vieną plokštę galima siųsti į bet "
 "kurį iš jų."
+
+msgid ""
+"Snapmaker U1 printers on your network, added by IP address. A printer of "
+"your Snapmaker account can be added too.\n"
+"Once one is listed, the Device tab shows a list to choose between them and "
+"the Snapmaker account."
+msgstr ""
 
 msgid "Find on network"
 msgstr "Rasti tinkle"
@@ -45333,6 +45389,20 @@ msgstr "Paties spausdintuvo profilio adresas ir prisijungimo duomenys"
 
 msgid "(last used)"
 msgstr "(naudotas paskutinis)"
+
+msgid "Add a U1 by IP address"
+msgstr ""
+
+msgid "Edit the device"
+msgstr "Redaguoti įrenginį"
+
+#, boost-format
+msgid "Remove \"%1%\" from the printers added by IP address?"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers at %2%."
+msgstr ""
 
 msgid "Add a device"
 msgstr "Pridėti įrenginį"
@@ -45367,9 +45437,6 @@ msgstr ""
 "\n"
 "Ar dabar perjungti spausdintuvo profilį į „%2%“?"
 
-msgid "Edit the device"
-msgstr "Redaguoti įrenginį"
-
 #, boost-format
 msgid "Remove \"%1%\" from this printer's devices?"
 msgstr "Ar pašalinti „%1%“ iš šio spausdintuvo įrenginių?"
@@ -45397,6 +45464,12 @@ msgid "multiACE's preflight page: check the filament swaps and start the print"
 msgstr ""
 "multiACE patikros prieš spausdinimą puslapis: patikrinkite gijų keitimus ir "
 "pradėkite spausdinimą"
+
+msgid "Open in browser"
+msgstr "Atidaryti naršyklėje"
+
+msgid "The printer's own web page, if its firmware has one"
+msgstr ""
 
 msgid "Snapmaker U1"
 msgstr "Snapmaker U1"
@@ -54151,9 +54224,6 @@ msgstr "Atsisiųsta kopija (veikia šiame kompiuteryje, taip pat be interneto)"
 msgid "My own Layerling at this address:"
 msgstr "Mano Layerling šiuo adresu:"
 
-msgid "Check"
-msgstr "Tikrinti"
-
 msgid "Find on this computer"
 msgstr "Rasti šiame kompiuteryje"
 
@@ -54635,9 +54705,6 @@ msgstr "Įkelti puslapį iš naujo"
 
 msgid "The site's home page"
 msgstr "Svetainės pradžios puslapis"
-
-msgid "Open in browser"
-msgstr "Atidaryti naršyklėje"
 
 msgid "Open this page in your web browser"
 msgstr "Atidaryti šį puslapį interneto naršyklėje"
@@ -57782,9 +57849,6 @@ msgstr "Pasirinkite spausdintuvo nustatymuose sukonfigūruotą spausdintuvą..."
 
 msgid "Serial number"
 msgstr "Serijos numeris"
-
-msgid "IP address"
-msgstr "IP adresas"
 
 msgid "Check code"
 msgstr "Tikrinimo kodas"

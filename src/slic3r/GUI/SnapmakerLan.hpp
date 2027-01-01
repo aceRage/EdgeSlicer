@@ -181,6 +181,54 @@ void                search_network();
 // Snapmaker printers. GUI thread; returns at once. One at a time and at most once a minute.
 void                search_in_background();
 
+// ---- printers added by IP address ----
+//
+// The Devices window of a Snapmaker U1 preset: printers a person added by address, which the Device tab's
+// picker lists beside the "Snapmaker account" row. Such a printer is an ordinary entry of the list above
+// (one printer, one card); what is kept besides is the mark that a person added it here, in the same file:
+//   "by_ip":      [ { id, name, model, ip, port, own_card } ]
+//   "by_ip_pick": "sm:<serial>" - the row the picker was last on; absent = the account
+// Versions without this rewrite "devices" only and leave both keys alone. A mark keeps the printer's own
+// serial number and address, since an entry of the list is re-keyed when another printer answers there.
+
+// The row id of the "Snapmaker account" row.
+extern const char* const ACCOUNT_ROW;
+
+enum class U1Check {
+    Ok,
+    BadAddress, // not an address at all
+    Cloud,      // the Snapmaker cloud's broker, not the printer
+    NoAnswer,   // nothing answered there (`detail`: why)
+    NotU1,      // something else answered, or a U1 that does not say its serial number (`detail`: what)
+    OtherU1,    // a U1, but not the one with the expected serial number
+};
+// "192.0.2.5", "192.0.2.5:7125", "http://u1.local/": the host and port to ask. Ok, BadAddress or Cloud.
+U1Check parse_u1_address(const std::string& address, std::string& host, int& port);
+// Is what identify_at() found a U1 with a serial number - and, when `expected_serial` is given, that very one?
+// The answer without a serial number (id = the address: any Moonraker gives that) never passes.
+U1Check check_u1(const Device& answered, const std::string& expected_serial = std::string());
+// Both, with the question to the printer between them (blocking, a few seconds). Nothing is remembered.
+U1Check identify_u1(const std::string& address, const std::string& expected_serial, Device& out, std::string& detail);
+
+// The printers added by address, in the order they were added, each with the name it goes by (the person's
+// own, PrintersMonitor::alias_of, else the printer's) and its present address (the list's entry with its serial number,
+// else the mark's). Without those "Remove printer" took away.
+std::vector<Device> by_ip_devices();
+bool                by_ip_find(const std::string& row_id, Device& out); // "sm:<serial>"
+// Mark a printer identify_u1() accepted, and put it in the list. Again for a known one: its new address.
+void                by_ip_add(const Device& identified);
+// Take the mark away; the list's entry goes too when adding the mark made it.
+bool                by_ip_remove(const std::string& row_id);
+// The picker's row: "sm:<serial>" of a printer added by address, or "" for the account. Read from the file once,
+// then this window's own: another window's pick never changes what this one shows or sends to.
+std::string         by_ip_pick();
+void                set_by_ip_pick(const std::string& row_id); // ACCOUNT_ROW or "" = the account
+// The picker's rows: the printers added by address, then the account; none at all without such a printer.
+struct PickerRow { std::string id, name, address; };
+std::vector<PickerRow> picker_rows(const std::vector<Device>& by_ip, const std::string& account_printer);
+// "ip", or "ip:port" when it is not Moonraker's port 80.
+std::string         address_of(const Device& d);
+
 // ---- live state ----
 // (temperature, target) of extruder, extruder1, ... in a /printer/objects/query status object, in
 // toolhead order, up to TOOLHEAD_COUNT; stops at the first toolhead the answer lacks so the index

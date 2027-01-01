@@ -4,7 +4,8 @@
 
 #include "GUI_App.hpp"
 #include "RemoteHub.hpp" // hub_dir
-#include "slic3r/Utils/PrintersMonitor.hpp" // the "Remove printer" tombstones
+#include "slic3r/Utils/PrintersMonitor.hpp" // the "Remove printer" tombstones, the names people give
+#include "slic3r/Utils/PrintHostDevices.hpp" // is_snapmaker_u1_model
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PrintConfig.hpp" // format_diameter_to_str
 #include "libslic3r/ToolSlots.hpp"   // same_nozzle_diameter
@@ -368,24 +369,38 @@ static void store_device(const Device& d)
     save_store(store);
 }
 
+// Drops the entries of store[key] that `drop` names. True when one went.
+static bool erase_entries(json& store, const char* key, const std::function<bool(const json&)>& drop)
+{
+    if (!store.contains(key) || !store[key].is_array())
+        return false;
+    json kept = json::array();
+    for (const json& e : store[key])
+        if (!e.is_object() || !drop(e))
+            kept.push_back(e);
+    if (kept.size() == store[key].size())
+        return false;
+    store[key] = kept;
+    return true;
+}
+
 bool remove(const std::string& id)
 {
     std::lock_guard<std::mutex> lock(s_store_mutex);
     json                        store = load_store();
-    if (!store.contains("devices") || !store["devices"].is_array())
+    // A mark (added by IP address) goes with its printer: by serial number, never by an address, which another
+    // printer may have by now.
+    std::set<std::string> serials { id };
+    const bool            card = erase_entries(store, "devices", [&](const json& e) {
+        const bool gone = !id.empty() && (str_of(e, "id") == id || str_of(e, "ip") == id);
+        if (gone)
+            serials.insert(str_of(e, "id"));
+        return gone;
+    });
+    serials.erase(std::string());
+    const bool mark = erase_entries(store, "by_ip", [&](const json& e) { return serials.count(str_of(e, "id")) > 0; });
+    if (!card && !mark)
         return false;
-    json kept  = json::array();
-    bool found = false;
-    for (const json& e : store["devices"]) {
-        if (str_of(e, "id") == id || str_of(e, "ip") == id) {
-            found = true;
-            continue;
-        }
-        kept.push_back(e);
-    }
-    if (!found)
-        return false;
-    store["devices"] = kept;
     save_store(store);
     return true;
 }
@@ -462,6 +477,214 @@ bool add(const std::string& ip_in, int port, Device& out, std::string& error)
     }
     store_device(out);
     return true;
+}
+
+// ------------------------------------------------- added by IP address ----
+
+const char* const ACCOUNT_ROW = "account";
+
+std::string address_of(const Device& d) { return d.ip + (d.port > 0 && d.port != 80 ? ":" + std::to_string(d.port) : ""); }
+
+U1Check parse_u1_address(const std::string& address, std::string& host, int& port)
+{
+    std::string a = address;
+    boost::trim(a);
+    const size_t scheme = a.find("://");
+    if (scheme != std::string::npos)
+        a = a.substr(scheme + 3);
+    a = a.substr(0, a.find_first_of("/?#"));
+    port = 80;
+    const size_t colon = a.rfind(':');
+    if (colon != std::string::npos && a.find(':') == colon) {
+        const std::string digits = a.substr(colon + 1);
+        if (digits.empty() || digits.size() > 5 || digits.find_first_not_of("0123456789") != std::string::npos)
+            return U1Check::BadAddress;
+        port = std::stoi(digits);
+        if (port < 1 || port > 65535)
+            return U1Check::BadAddress;
+        a = a.substr(0, colon);
+    }
+    if (is_cloud_host(a))
+        return U1Check::Cloud;
+    // Printers are reached at a name or an IPv4 address here (base_url has no brackets for IPv6).
+    if (!is_lan_host(a) || a.find(':') != std::string::npos || a.find('@') != std::string::npos)
+        return U1Check::BadAddress;
+    host = a;
+    return U1Check::Ok;
+}
+
+U1Check check_u1(const Device& answered, const std::string& expected_serial)
+{
+    if (!PrintHostDevices::is_snapmaker_u1_model(answered.model) || answered.id.empty() || answered.id == answered.ip)
+        return U1Check::NotU1;
+    if (!expected_serial.empty() && answered.id != expected_serial)
+        return U1Check::OtherU1;
+    return U1Check::Ok;
+}
+
+U1Check identify_u1(const std::string& address, const std::string& expected_serial, Device& out, std::string& detail)
+{
+    std::string   host;
+    int           port   = 80;
+    const U1Check parsed = parse_u1_address(address, host, port);
+    if (parsed != U1Check::Ok)
+        return parsed;
+    Device answered;
+    if (!identify(host, port, answered, detail))
+        return U1Check::NoAnswer;
+    const U1Check check = check_u1(answered, expected_serial);
+    detail              = check == U1Check::OtherU1 ? answered.name : answered.model;
+    if (check == U1Check::Ok || check == U1Check::OtherU1)
+        out = answered;
+    return check;
+}
+
+static std::string serial_of_row(const std::string& row_id) { return boost::starts_with(row_id, "sm:") ? row_id.substr(3) : std::string(); }
+
+std::vector<Device> by_ip_devices()
+{
+    json store;
+    {
+        std::lock_guard<std::mutex> lock(s_store_mutex);
+        store = load_store();
+    }
+    std::vector<Device> out;
+    if (!store.contains("by_ip") || !store["by_ip"].is_array())
+        return out;
+    const std::vector<Device> cards   = sanitize(stored_devices(store));
+    const json                removed = PrintersMonitor::load_tombstones(RemoteHub::removed_printers_path());
+    const json                names   = PrintersMonitor::load_store_file(RemoteHub::printer_aliases_path());
+    for (const json& e : store["by_ip"]) {
+        if (!e.is_object())
+            continue;
+        Device d = device_of(e);
+        if (d.id.empty() || !is_lan_host(d.ip) || PrintersMonitor::tombstoned(removed, "sm:" + d.id, std::string()) ||
+            std::any_of(out.begin(), out.end(), [&d](const Device& o) { return o.id == d.id; }))
+            continue;
+        for (const Device& c : cards)
+            if (c.id == d.id) {
+                d.ip   = c.ip;
+                d.port = c.port;
+                if (!c.name.empty())
+                    d.name = c.name;
+            }
+        const std::string own = PrintersMonitor::alias_of(names, "sm:" + d.id);
+        if (!own.empty())
+            d.name = own;
+        if (d.name.empty())
+            d.name = d.ip;
+        out.push_back(d);
+    }
+    return out;
+}
+
+bool by_ip_find(const std::string& row_id, Device& out)
+{
+    const std::string serial = serial_of_row(row_id);
+    if (serial.empty())
+        return false;
+    for (const Device& d : by_ip_devices())
+        if (d.id == serial) {
+            out = d;
+            return true;
+        }
+    return false;
+}
+
+void by_ip_add(const Device& identified)
+{
+    if (check_u1(identified) != U1Check::Ok || !is_lan_host(identified.ip))
+        return;
+    Device d   = identified;
+    d.added_by = "manual";
+    bool had_card = false;
+    for (const Device& c : devices())
+        had_card = had_card || c.id == d.id;
+    // Added again by hand: whatever "Remove printer" said about it no longer holds.
+    json removed = PrintersMonitor::load_tombstones(RemoteHub::removed_printers_path());
+    if (PrintersMonitor::clear_tombstone(removed, "sm:" + d.id, d.ip))
+        PrintersMonitor::save_tombstones(RemoteHub::removed_printers_path(), removed);
+    store_device(d);
+    std::lock_guard<std::mutex> lock(s_store_mutex);
+    json                        store = load_store();
+    if (!store.contains("by_ip") || !store["by_ip"].is_array())
+        store["by_ip"] = json::array();
+    json mark = { { "id", d.id }, { "name", d.name }, { "model", d.model }, { "ip", d.ip }, { "port", d.port }, { "own_card", !had_card } };
+    for (json& e : store["by_ip"])
+        if (e.is_object() && str_of(e, "id") == d.id) {
+            mark["own_card"] = e.contains("own_card") && e["own_card"].is_boolean() && e["own_card"].get<bool>();
+            e                = mark;
+            save_store(store);
+            return;
+        }
+    store["by_ip"].push_back(mark);
+    save_store(store);
+}
+
+bool by_ip_remove(const std::string& row_id)
+{
+    const std::string serial = serial_of_row(row_id);
+    if (serial.empty())
+        return false;
+    std::lock_guard<std::mutex> lock(s_store_mutex);
+    json                        store = load_store();
+    bool       own_card = false;
+    const bool found    = erase_entries(store, "by_ip", [&](const json& e) {
+        if (str_of(e, "id") != serial)
+            return false;
+        own_card = e.contains("own_card") && e["own_card"].is_boolean() && e["own_card"].get<bool>();
+        return true;
+    });
+    if (!found)
+        return false;
+    if (own_card)
+        erase_entries(store, "devices", [&](const json& e) { return str_of(e, "id") == serial; });
+    save_store(store);
+    return true;
+}
+
+// This window's pick, and the file it was read from (another data folder has its own).
+static std::string s_pick, s_pick_file;
+
+std::string by_ip_pick()
+{
+    std::string pick;
+    {
+        std::lock_guard<std::mutex> lock(s_store_mutex);
+        if (s_pick_file != store_path()) {
+            s_pick_file = store_path();
+            s_pick      = str_of(load_store(), "by_ip_pick");
+        }
+        pick = s_pick;
+    }
+    Device d;
+    return by_ip_find(pick, d) ? pick : std::string();
+}
+
+void set_by_ip_pick(const std::string& row_id)
+{
+    const std::string           pick = serial_of_row(row_id).empty() ? std::string() : row_id;
+    std::lock_guard<std::mutex> lock(s_store_mutex);
+    s_pick_file = store_path();
+    s_pick      = pick;
+    json store  = load_store();
+    if (str_of(store, "by_ip_pick") == pick)
+        return;
+    if (pick.empty())
+        store.erase("by_ip_pick");
+    else
+        store["by_ip_pick"] = pick;
+    save_store(store);
+}
+
+std::vector<PickerRow> picker_rows(const std::vector<Device>& by_ip, const std::string& account_printer)
+{
+    std::vector<PickerRow> rows;
+    for (const Device& d : by_ip)
+        rows.push_back({ "sm:" + d.id, d.name, address_of(d) });
+    if (!rows.empty())
+        rows.push_back({ ACCOUNT_ROW, std::string(), account_printer });
+    return rows;
 }
 
 void merge_app_devices()
