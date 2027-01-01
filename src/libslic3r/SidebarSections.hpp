@@ -123,6 +123,10 @@ using Placements = std::array<Placement, COUNT>;
 // A column without sections does not float.
 void separate(const Arrangement &arrangement, Placements &places);
 
+// A docked column without the Process section is only as high as its sections: it lies over the edge of the 3D view, which goes on
+// below it. One with Process takes the whole height, and the view starts beside it.
+bool is_compact(const Arrangement &arrangement, const Placements &places, size_t column);
+
 // What the user knows as "the sidebar": column 0, or while that one floats, the first docked column. It has the collapse button.
 // None: every column floats.
 std::optional<size_t> main_column(const Arrangement &arrangement, const Placements &places);
@@ -160,6 +164,9 @@ struct Scene
     int                     column_edge{ 0 }; // so far inside a docked column its sides take a new column
     int                     view_edge{ 0 };   // and so far inside the 3D view
     int                     bar{ 0 };        // height of the bar that shows where a section goes in
+    bool                    compact{ false }; // compact columns can be shown (is_compact()); else every column is full height
+    std::array<int, COUNT>  heights{};        // by Section, as far as it needs them
+    int                     frame{ 0 };       // what a compact column adds: its grip and its lower border
 };
 
 struct Drop
@@ -181,15 +188,28 @@ struct Drop
     }
 };
 
-// The docked columns of a side, from the window's edge to the view.
-std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placements &places, Side side);
-// Where the docked columns are: no size for the others.
+// The docked columns of a side, from the window's edge to the view. With `compact` the compact ones are the last, nearest to
+// the view, whatever their layers: below one further out there would be nothing to see.
+std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placements &places, Side side, bool compact);
+// Where the docked columns are: no size for the others. From `scene` the area, the usual width and what a compact column needs.
 std::array<Rect, COUNT> column_rects(const Arrangement &arrangement, const Placements &places, const Scene &scene);
+// Only the compact ones, at the edges of `view`. Wider than the view together: all of them narrower, so that they fit beside
+// each other.
+std::array<Rect, COUNT> compact_rects(const Arrangement &arrangement, const Placements &places, const Rect &view, const Scene &scene);
+// How far down in the view its toolbars start: at the top, beside the compact columns, or below some of them when less than
+// `enough` of the width is free there. `covered`: how far each compact column reaches in from the left or the right, and down.
+// Never in the lowest third of the view.
+struct Covered
+{
+    int width{ 0 };
+    int height{ 0 };
+};
+int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int enough);
 
 // What letting go at this place does. `may_dock` false: always a window (a key is held).
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene);
-// `window`: where a window opens. False: nothing changed.
-bool apply_drop(Arrangement &arrangement, Placements &places, const Dragged &what, const Drop &drop, const Rect &window);
+// `window`: where a window opens. `compact` as in the scene of the drop. False: nothing changed.
+bool apply_drop(Arrangement &arrangement, Placements &places, const Dragged &what, const Drop &drop, const Rect &window, bool compact);
 // Where that is: the window or the column as it will be, or a bar between two sections.
 Rect drop_hint(const Arrangement &arrangement, const Placements &places, const Dragged &what, const Drop &drop, const Rect &window, const Scene &scene);
 
