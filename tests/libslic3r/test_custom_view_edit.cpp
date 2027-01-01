@@ -191,6 +191,70 @@ TEST_CASE("Customize view: undo, redo and reset", "[CustomView]")
     CHECK_FALSE(e.can_redo());
 }
 
+TEST_CASE("Customize view: the Frequent page", "[CustomView]")
+{
+    const auto names = [](const CustomViewEditor &e) {
+        std::vector<std::string> out;
+        for (const CustomViewEditor::Place &at : e.frequent())
+            out.push_back(e.catalogue().process[at.page].sections[at.section].rows[at.row].key());
+        return out;
+    };
+    using Keys = std::vector<std::string>;
+    // Two of the default four are no rows of this catalogue.
+    CustomViewEditor e = editor();
+    CHECK(names(e) == Keys{ "layer_height", "wall_loops" });
+
+    e.set_frequent("seam_gap", true);
+    CHECK(names(e) == Keys{ "layer_height", "wall_loops", "seam_gap" });
+    CHECK(e.on_frequent("seam_gap"));
+    CHECK_FALSE(e.can_move_frequent("layer_height", true));
+    CHECK_FALSE(e.can_move_frequent("seam_gap", false));
+    CHECK_FALSE(e.can_move_frequent("seam_position", true));
+    // Past the next row there is to see, the others keep their places.
+    e.move_frequent("wall_loops", true);
+    CHECK(names(e) == Keys{ "wall_loops", "layer_height", "seam_gap" });
+    CHECK(e.layout().process.frequent_keys() == Keys{ "wall_loops", "sparse_infill_density", "layer_height", "enable_support", "seam_gap" });
+    e.set_frequent("layer_height", false);
+    CHECK(names(e) == Keys{ "wall_loops", "seam_gap" });
+
+    SECTION("undo and redo")
+    {
+        e.undo();
+        e.undo();
+        CHECK(names(e) == Keys{ "layer_height", "wall_loops", "seam_gap" });
+        e.undo();
+        CHECK_FALSE(e.can_undo());
+        CHECK(e.layout() == CustomViewLayout());
+        e.redo();
+        CHECK(e.on_frequent("seam_gap"));
+    }
+    SECTION("another page's reset leaves it, its own takes it back")
+    {
+        e.reset_page(Proc, Quality);
+        CHECK(names(e) == Keys{ "wall_loops", "seam_gap" });
+        REQUIRE(e.click_page(Proc, Frequent));
+        e.reset_page(Proc, Frequent);
+        CHECK(e.layout() == CustomViewLayout());
+    }
+    SECTION("reset all")
+    {
+        e.reset_all();
+        CHECK(e.layout() == CustomViewLayout());
+    }
+    SECTION("it is not the page that has to stay")
+    {
+        REQUIRE(e.click_page(Proc, Strength));
+        REQUIRE(e.click_page(Proc, Others));
+        CHECK_FALSE(e.click_page(Proc, Quality));
+    }
+    SECTION("a row that cannot be copied")
+    {
+        CustomViewCatalogue c = catalogue();
+        c.process[Quality].sections[1].rows[1].can_copy = false;
+        CHECK(names(CustomViewEditor(c, e.layout(), false, false)) == Keys{ "wall_loops" });
+    }
+}
+
 TEST_CASE("Customize view: shown and hidden by name keep what is inside", "[CustomView]")
 {
     CustomViewEditor e = editor();

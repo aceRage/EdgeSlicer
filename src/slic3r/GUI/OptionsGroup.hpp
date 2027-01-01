@@ -340,6 +340,11 @@ public:
 		Option option = get_option(title, idx);
 		append_single_option_line(option, path);
 	}
+	// Whether a second row can show what this group's row does: not one with a control of its own, nor a text box that
+	// fills its group.
+	bool		can_copy_line(const Line& line) const;
+	// Appends a copy of a row of `from`, a group of the same config. The search keeps the setting's own place.
+	void		append_copy(const ConfigOptionsGroup& from, const Line& line);
 	
 	void		on_change_OG(const t_config_option_key& opt_id, const boost::any& value) override;
 	void		back_to_initial_value(const std::string& opt_key) override;

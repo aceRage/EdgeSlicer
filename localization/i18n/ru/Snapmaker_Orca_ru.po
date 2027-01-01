@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -16619,9 +16619,6 @@ msgstr "Тип стола"
 msgid "Flushing volumes"
 msgstr "Объём очистки"
 
-msgid "Color Mixing Match"
-msgstr "Подбор смешанных цветов"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16638,6 +16635,9 @@ msgstr ""
 "Подобранные цвета могут отличаться от исходной модели.\n"
 "2. Порядок в списке сопоставления цветов может отличаться от порядка в "
 "списке смешанных цветов."
+
+msgid "Color Mixing Match"
+msgstr "Подбор смешанных цветов"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
@@ -21767,6 +21767,9 @@ msgstr "полное имя профиля"
 msgid "symbolic profile name"
 msgstr "символическое имя профиля"
 
+msgid "Frequent"
+msgstr "Частые"
+
 msgid "Line width"
 msgstr "Ширина экструзии"
 
@@ -22221,9 +22224,6 @@ msgid ""
 msgstr ""
 "Классические периметры: эти настройки для Arachne; чтобы печатать тонкие "
 "части, включите «Мелкие детали» или «Обнаруживать тонкие стенки»."
-
-msgid "Frequent"
-msgstr "Частые"
 
 #, c-format
 msgid ""
@@ -62547,6 +62547,12 @@ msgstr "Скрыть раздел «%s»"
 msgid "Show section \"%s\""
 msgstr "Показать раздел «%s»"
 
+msgid "Add to Frequent"
+msgstr "Добавить в «Частые»"
+
+msgid "Remove from Frequent"
+msgstr "Убрать из «Частые»"
+
 msgid "Show this setting again"
 msgstr "Снова показывать эту настройку"
 
@@ -62587,6 +62593,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "Сохраняет показанную здесь раскладку в файл."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"«Частые» — первая страница настроек процесса. Добавленная туда настройка "
+"остаётся и на своей странице."
+
 msgid "Reset this page"
 msgstr "Сбросить эту страницу"
 
@@ -62601,6 +62614,9 @@ msgid ""
 "settings?"
 msgstr ""
 "Снова показать всё, что вы скрыли в настройках процесса, прутка и принтера?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "На странице «Частые» снова будут настройки по умолчанию."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "Кнопки «ОК» и «Применить» также переключают настройки на свой вид."

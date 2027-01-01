@@ -1,5 +1,6 @@
 #include "CustomViewEdit.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace Slic3r {
@@ -226,6 +227,43 @@ bool CustomViewEditor::set_shown(CustomViewKind kind, int page, int section, int
     });
 }
 
+std::vector<CustomViewEditor::Place> CustomViewEditor::frequent() const
+{
+    std::vector<Place> out;
+    const auto        &pages = m_catalogue.process;
+    for (const std::string &key : m_layout.process.frequent_keys()) {
+        const size_t before = out.size();
+        for (size_t p = 0; p < pages.size() && out.size() == before; ++p)
+            for (size_t s = 0; s < pages[p].sections.size() && out.size() == before; ++s)
+                for (size_t r = 0; r < pages[p].sections[s].rows.size() && out.size() == before; ++r)
+                    if (const CustomViewCatalogue::Row &row = pages[p].sections[s].rows[r]; row.can_copy && row.key() == key)
+                        out.push_back({ p, s, r });
+    }
+    return out;
+}
+
+void CustomViewEditor::set_frequent(const std::string &key, bool on)
+{
+    change(CustomViewKind::None, [&]() { m_layout.process.set_frequent(key, on); });
+}
+
+std::string CustomViewEditor::frequent_neighbour(const std::string &key, bool up) const
+{
+    std::vector<std::string> keys;
+    for (const Place &at : frequent())
+        keys.push_back(m_catalogue.process[at.page].sections[at.section].rows[at.row].key());
+    const auto it = std::find(keys.begin(), keys.end(), key);
+    if (it == keys.end() || (up ? it == keys.begin() : it + 1 == keys.end()))
+        return std::string();
+    return up ? *(it - 1) : *(it + 1);
+}
+
+void CustomViewEditor::move_frequent(const std::string &key, bool up)
+{
+    if (const std::string other = frequent_neighbour(key, up); !other.empty())
+        change(CustomViewKind::None, [&]() { m_layout.process.swap_frequent(key, other); });
+}
+
 void CustomViewEditor::set_base(ViewChoice base)
 {
     change(CustomViewKind::None, [&]() { m_layout.base = base == ViewChoice::Custom ? ViewChoice::Advanced : base; });
@@ -238,6 +276,8 @@ void CustomViewEditor::reset_page(CustomViewKind kind, size_t page)
         CustomViewSets                  &sets = *m_layout.sets(kind);
         sets.hidden_pages.erase(p.key);
         sets.hidden_sections.erase(p.key);
+        if (p.key == CustomViewSets::frequent_page)
+            sets.frequent.reset();
         for (const CustomViewCatalogue::Section &section : p.sections)
             for (const CustomViewCatalogue::Row &row : section.rows) {
                 sets.hidden_keys.erase(row.key());

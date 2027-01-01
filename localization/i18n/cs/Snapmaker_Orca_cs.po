@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -16374,9 +16374,6 @@ msgstr "Typ podložky"
 msgid "Flushing volumes"
 msgstr "Čistící objem"
 
-msgid "Color Mixing Match"
-msgstr "Sladění míchání barev"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16393,6 +16390,9 @@ msgstr ""
 "barvy se mohou od původního modelu lišit.\n"
 "2. Pořadí v seznamu Mapování barev se může lišit od pořadí v seznamu Míchání "
 "barev."
+
+msgid "Color Mixing Match"
+msgstr "Sladění míchání barev"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
@@ -21440,6 +21440,9 @@ msgstr "celé jméno profilu"
 msgid "symbolic profile name"
 msgstr "symbolické jméno profilu"
 
+msgid "Frequent"
+msgstr "Časté"
+
 msgid "Line width"
 msgstr "Šířka Extruze"
 
@@ -21891,9 +21894,6 @@ msgid ""
 msgstr ""
 "Klasické stěny: tato nastavení platí pro Arachne; chcete-li tisknout tenké "
 "části, zapněte Jemné detaily nebo Detekci tenkých stěn."
-
-msgid "Frequent"
-msgstr "Časté"
 
 #, c-format
 msgid ""
@@ -61273,6 +61273,12 @@ msgstr "Skrýt sekci „%s“"
 msgid "Show section \"%s\""
 msgstr "Zobrazit sekci „%s“"
 
+msgid "Add to Frequent"
+msgstr "Přidat na stránku „Časté“"
+
+msgid "Remove from Frequent"
+msgstr "Odebrat ze stránky „Časté“"
+
 msgid "Show this setting again"
 msgstr "Znovu zobrazit toto nastavení"
 
@@ -61312,6 +61318,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "Uloží zde zobrazené rozvržení do souboru."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"„Časté“ je první stránka nastavení procesu. Nastavení, které na ni přidáte, "
+"zůstane i na své vlastní stránce."
+
 msgid "Reset this page"
 msgstr "Obnovit tuto stránku"
 
@@ -61327,6 +61340,9 @@ msgid ""
 msgstr ""
 "Znovu zobrazit vše, co jste skryli v nastaveních procesu, filamentu a "
 "tiskárny?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Na stránku „Časté“ se vrátí její výchozí nastavení."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK a Použít také přepnou nastavení na vlastní zobrazení."

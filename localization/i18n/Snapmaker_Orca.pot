@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14540,9 +14540,6 @@ msgstr ""
 msgid "Flushing volumes"
 msgstr ""
 
-msgid "Color Mixing Match"
-msgstr ""
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -14551,6 +14548,9 @@ msgid ""
 "matched colors may differ from the original model.\n"
 "2. The order of the Color Mapping list may differ from that of the Color "
 "Mixing list."
+msgstr ""
+
+msgid "Color Mixing Match"
 msgstr ""
 
 msgid "No model detected. Import a multi-color model to continue."
@@ -18740,6 +18740,9 @@ msgstr ""
 msgid "symbolic profile name"
 msgstr ""
 
+msgid "Frequent"
+msgstr ""
+
 msgid "Line width"
 msgstr ""
 
@@ -19140,9 +19143,6 @@ msgstr ""
 msgid ""
 "Classic walls: these settings are for Arachne; turn on Fine detail or Detect "
 "thin wall to print thin parts."
-msgstr ""
-
-msgid "Frequent"
 msgstr ""
 
 #, possible-c-format
@@ -51399,6 +51399,12 @@ msgstr ""
 msgid "Show section \"%s\""
 msgstr ""
 
+msgid "Add to Frequent"
+msgstr ""
+
+msgid "Remove from Frequent"
+msgstr ""
+
 msgid "Show this setting again"
 msgstr ""
 
@@ -51434,6 +51440,11 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr ""
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+
 msgid "Reset this page"
 msgstr ""
 
@@ -51446,6 +51457,9 @@ msgstr ""
 msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
+msgstr ""
+
+msgid "The Frequent page gets its default settings back."
 msgstr ""
 
 msgid "OK and Apply also switch the settings to the Custom view."

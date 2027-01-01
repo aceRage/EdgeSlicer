@@ -48,9 +48,65 @@ const CustomViewSets* Tab::custom_view_sets() const
 ViewFilter Page::filter_for(const ConfigOptionsGroup& group, const ViewFilter& filter) const
 {
     ViewFilter out = filter;
-    if (filter.custom != nullptr)
-        out.container_hidden = filter.custom->page_hidden(view_key) || filter.custom->section_hidden(view_key, group.view_key);
+    if (filter.custom != nullptr) {
+        out.picked           = view_key == CustomViewSets::frequent_page;
+        out.container_hidden = filter.custom->page_hidden(view_key) || (!out.picked && filter.custom->section_hidden(view_key, group.view_key));
+    }
     return out;
+}
+
+void TabPrint::update_frequent_page()
+{
+    const auto it = std::find_if(m_pages.begin(), m_pages.end(), [](const PageShp& page) { return page->view_key == CustomViewSets::frequent_page; });
+    if (it == m_pages.end()) // the plate's settings
+        return;
+    const PageShp                  page  = *it;
+    const bool                     items = m_type != Preset::TYPE_PRINT;
+    const std::vector<std::string> rows  = frequent_page_rows(custom_view_sets(), items);
+    if (rows == m_frequent_rows)
+        return;
+
+    // A field in use takes over its text first, which may build the page again.
+    if (wxWindow* focus = wxWindow::FindFocus(); page_shown(*page) && focus != nullptr && m_page_view->IsDescendant(focus))
+        m_page_view->SetFocusIgnoringChildren();
+    const bool shown  = m_active_page == page.get() && page_shown(*page);
+    int        column = 0, row = 0;
+    if (shown) {
+        m_page_view->GetViewStart(&column, &row);
+        m_page_view->Freeze();
+        clear_pages();
+    }
+
+    m_frequent_rows = rows;
+    page->m_optgroups.clear();
+    if (rows == frequent_page_rows(nullptr, items))
+        page->m_optgroups = m_default_frequent;
+    else {
+        const ConfigOptionsGroupShp copies = page->new_optgroup("");
+        // A setting that is no row here now (an object cannot override it, another version had it) is left out.
+        const auto add = [&](const std::string& key) {
+            for (const PageShp& from : m_pages)
+                for (const ConfigOptionsGroupShp& group : from->m_optgroups)
+                    for (const Line& line : group->get_lines())
+                        if (from != page && line_view_key(line) == key && group->can_copy_line(line)) {
+                            copies->append_copy(*group, line);
+                            copies->have_sys_config = group->have_sys_config;
+                            return;
+                        }
+        };
+        for (const std::string& key : rows)
+            add(key);
+        if (copies->get_lines().empty())
+            page->m_optgroups.clear();
+    }
+
+    if (shown) {
+        if (!page->m_optgroups.empty())
+            activate_selected_page([]() {});
+        m_parent->Layout();
+        m_page_view->Scroll(column, row);
+        m_page_view->Thaw();
+    }
 }
 
 namespace {
@@ -116,7 +172,8 @@ wxString section_entry(bool hide, const wxString& title)
 
 } // namespace
 
-// Whether a page would be left with `sets`, not counting what shows only for now (a changed or an opened setting).
+// Whether a page would be left with `sets`, not counting what shows only for now (a changed or an opened setting) and
+// the copies on "Frequent".
 bool Tab::custom_view_keeps_a_page(const CustomViewSets& sets) const
 {
     ViewFilter filter  = view_filter();
@@ -126,7 +183,7 @@ bool Tab::custom_view_keeps_a_page(const CustomViewSets& sets) const
     filter.unsaved     = nullptr;
     for (const PageShp& page : m_pages)
         for (const ConfigOptionsGroupShp& group : page->m_optgroups)
-            if (group->is_visible(page->filter_for(*group, filter)))
+            if (page->view_key != CustomViewSets::frequent_page && group->is_visible(page->filter_for(*group, filter)))
                 return true;
     return false;
 }
@@ -202,6 +259,13 @@ bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, con
     if (sets == nullptr) // another view: only the window
         return choose_from_menu(*this, where, {}, page.view_key, folds);
     std::vector<ViewMenuEntry> choices;
+    if (const std::string key = line != nullptr ? line_view_key(*line) : std::string();
+        !key.empty() && custom_view_kind() == CustomViewKind::Process && (sets->on_frequent(key) || group.can_copy_line(*line))) {
+        const bool add = !sets->on_frequent(key);
+        choices.push_back({add ? _L("Add to Frequent") : _L("Remove from Frequent"), [key, add](CustomViewSets& s) { s.set_frequent(key, add); }, {}});
+    }
+    if (page.view_key == CustomViewSets::frequent_page) // the rest is for the setting's own page
+        return choose_from_menu(*this, where, choices, page.view_key, folds);
     if (const std::string key = line != nullptr ? line_view_key(*line) : std::string(); !key.empty()) {
         if (sets->hidden_keys.count(key) != 0) {
             ViewFilter base = view_filter();
@@ -263,7 +327,7 @@ bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
     }
     std::set<std::string> listed;
     for (const PageShp& page : m_pages)
-        if (const std::string key = page->view_key; sets->page_hidden(key) && listed.insert(key).second)
+        if (const std::string key = page->view_key; sets->page_hidden(key) && !page->m_optgroups.empty() && listed.insert(key).second)
             choices.push_back({page_entry(false, translate_category(page->title(), m_type), key == extruder_page_view_key),
                                [key](CustomViewSets& s) { s.hide_page(key, false); }, {}});
     return choose_from_menu(*this, where, choices, clicked_key, {}, strip);

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -16575,9 +16575,6 @@ msgstr "Typ płyty"
 msgid "Flushing volumes"
 msgstr "Objętość płukania"
 
-msgid "Color Mixing Match"
-msgstr "Dopasowanie mieszania kolorów"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16594,6 +16591,9 @@ msgstr ""
 "filamentach. Dopasowane kolory mogą różnić się od oryginalnego modelu.\n"
 "2. Kolejność listy mapowania kolorów może różnić się od kolejności listy "
 "mieszania kolorów."
+
+msgid "Color Mixing Match"
+msgstr "Dopasowanie mieszania kolorów"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "Nie wykryto modelu. Zaimportuj model wielokolorowy, aby kontynuować."
@@ -21690,6 +21690,9 @@ msgstr "pełna nazwa profilu"
 msgid "symbolic profile name"
 msgstr "skrócona nazwa profilu"
 
+msgid "Frequent"
+msgstr "Cz.używ."
+
 msgid "Line width"
 msgstr "Szerokość linii"
 
@@ -22145,9 +22148,6 @@ msgid ""
 msgstr ""
 "Ściany klasyczne: te ustawienia dotyczą Arachne; włącz „Drobne szczegóły” "
 "lub „Wykrywanie cienkich ścian”, aby drukować cienkie części."
-
-msgid "Frequent"
-msgstr "Cz.używ."
 
 #, c-format
 msgid ""
@@ -62346,6 +62346,12 @@ msgstr "Ukryj sekcję „%s”"
 msgid "Show section \"%s\""
 msgstr "Pokaż sekcję „%s”"
 
+msgid "Add to Frequent"
+msgstr "Dodaj do „Cz.używ.”"
+
+msgid "Remove from Frequent"
+msgstr "Usuń z „Cz.używ.”"
+
 msgid "Show this setting again"
 msgstr "Pokaż to ustawienie ponownie"
 
@@ -62384,6 +62390,13 @@ msgstr "Wczytuje układ z pliku. Zostanie użyty po kliknięciu OK lub Zastosuj.
 msgid "Save the layout shown here to a file."
 msgstr "Zapisuje pokazany tu układ do pliku."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"„Cz.używ.” (często używane) to pierwsza strona ustawień procesu. Dodane tam "
+"ustawienie pozostaje też na swojej stronie."
+
 msgid "Reset this page"
 msgstr "Resetuj tę stronę"
 
@@ -62399,6 +62412,9 @@ msgid ""
 msgstr ""
 "Pokazać ponownie wszystko, co jest ukryte w ustawieniach procesu, filamentu "
 "i drukarki?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Na stronę „Cz.używ.” wrócą jej ustawienia domyślne."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK i Zastosuj przełączają też ustawienia na własny widok."

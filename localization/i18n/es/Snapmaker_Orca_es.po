@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -16743,9 +16743,6 @@ msgstr "Tipo de cama"
 msgid "Flushing volumes"
 msgstr "Volúmenes de limpieza"
 
-msgid "Color Mixing Match"
-msgstr "Igualación de mezcla de colores"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16762,6 +16759,9 @@ msgstr ""
 "recomendados. Los colores obtenidos pueden diferir del modelo original.\n"
 "2. El orden de la lista de asignación de colores puede diferir del de la "
 "lista de mezcla de colores."
+
+msgid "Color Mixing Match"
+msgstr "Igualación de mezcla de colores"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
@@ -21935,6 +21935,9 @@ msgstr "nombre completo perfil"
 msgid "symbolic profile name"
 msgstr "nombre perfil simbólico"
 
+msgid "Frequent"
+msgstr "Frecuente"
+
 msgid "Line width"
 msgstr "Ancho de línea"
 
@@ -22397,9 +22400,6 @@ msgid ""
 msgstr ""
 "Perímetros Clásico: estos ajustes son para Arachne; active Detalle fino o "
 "Detección de perímetros delgados para imprimir piezas delgadas."
-
-msgid "Frequent"
-msgstr "Frecuente"
 
 #, c-format
 msgid ""
@@ -63282,6 +63282,12 @@ msgstr "Ocultar la sección «%s»"
 msgid "Show section \"%s\""
 msgstr "Mostrar la sección «%s»"
 
+msgid "Add to Frequent"
+msgstr "Añadir a «Frecuente»"
+
+msgid "Remove from Frequent"
+msgstr "Quitar de «Frecuente»"
+
 msgid "Show this setting again"
 msgstr "Volver a mostrar este ajuste"
 
@@ -63321,6 +63327,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "Guarda en un archivo la disposición que se muestra aquí."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"«Frecuente» es la primera página de los ajustes de proceso. Un ajuste que "
+"añada allí también permanece en su propia página."
+
 msgid "Reset this page"
 msgstr "Restablecer esta página"
 
@@ -63336,6 +63349,9 @@ msgid ""
 msgstr ""
 "¿Volver a mostrar todo lo que ha ocultado en los ajustes de proceso, "
 "filamento e impresora?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "La página «Frecuente» recupera sus ajustes predeterminados."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr ""

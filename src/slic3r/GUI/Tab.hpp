@@ -149,7 +149,7 @@ public:
 	const wxColour	get_item_colour() {
 			return *m_item_color;
 	}
-    bool get_show() const { return m_show; }
+    bool get_show() const { return m_show && !m_optgroups.empty(); }
 
 protected:
 	// Color of TreeCtrlItem. The wxColour will be updated only if the new wxColour pointer differs from the currently rendered one.
@@ -529,6 +529,8 @@ public:
     bool            show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, const Line* line, wxWindow* where);
     bool            show_custom_view_page_menu(int item, wxWindow* where);
     void            bind_custom_view_page_menu();
+    // Brings the "Frequent" page of the process settings in line with the settings view and the user's list.
+    virtual void    update_frequent_page() {}
     // Base keys whose value differs from the system preset or is not saved: hidden, they show in the Custom view.
     std::set<std::string> changed_settings();
     // The pages without a tab in the strip that would have one if the user had hidden nothing.
@@ -729,6 +731,7 @@ public:
 	// Per-nozzle process P2: the Speed page header's note lists the filaments on each nozzle; refresh it after a
 	// filament's nozzle assignment changed.
 	void		refresh_nozzle_header() { refresh_nozzle_controls(); refresh_tool_selector(); }
+	void		update_frequent_page() override;
 
 	// Per-nozzle process P8: the [Plate] [T1 0.4] [T2 0.6] ... selector that leads the Process tab. Selecting a tool shows its
 	// own process profile in the preset combo and on every page (PresetBundle::begin_nozzle_tool_view).
@@ -740,6 +743,11 @@ public:
 	// to show the Plate (a nozzle size changed) can show the same tool again afterwards when it still exists.
 	std::string	shown_tool_id() const;
 	void		show_tool_by_id(const std::string& id);
+
+protected:
+	// The "Frequent" page as build() made it (none on the Process tab), and the rows it has now.
+	std::vector<ConfigOptionsGroupShp>	m_default_frequent;
+	std::vector<std::string>			m_frequent_rows;
 
 private:
 	// Per-nozzle process P8.

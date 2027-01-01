@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -16561,9 +16561,6 @@ msgstr "Asztaltípus"
 msgid "Flushing volumes"
 msgstr "Öblítési mennyiségek"
 
-msgid "Color Mixing Match"
-msgstr "Színkeverés-egyeztetés"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16580,6 +16577,9 @@ msgstr ""
 "egyeztetett színek eltérhetnek az eredeti modelltől.\n"
 "2. A Színhozzárendelés listájának sorrendje eltérhet a Színkeverés "
 "listájáétól."
+
+msgid "Color Mixing Match"
+msgstr "Színkeverés-egyeztetés"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "Nem észlelhető modell. A folytatáshoz importálj egy többszínű modellt."
@@ -21707,6 +21707,9 @@ msgstr "teljes profil név"
 msgid "symbolic profile name"
 msgstr "szimbolikus profil név"
 
+msgid "Frequent"
+msgstr "Gyakori"
+
 msgid "Line width"
 msgstr "Nyomtatott vonal szélessége"
 
@@ -22166,9 +22169,6 @@ msgstr ""
 "Klasszikus falak: ezek a beállítások az Arachne-hez valók; a vékony részek "
 "nyomtatásához kapcsold be a Finom részleteket vagy a Vékony fal érzékelése "
 "opciót."
-
-msgid "Frequent"
-msgstr "Gyakori"
 
 #, c-format
 msgid ""
@@ -62439,6 +62439,12 @@ msgstr "A(z) „%s” szakasz elrejtése"
 msgid "Show section \"%s\""
 msgstr "A(z) „%s” szakasz megjelenítése"
 
+msgid "Add to Frequent"
+msgstr "Hozzáadás a „Gyakori” oldalhoz"
+
+msgid "Remove from Frequent"
+msgstr "Eltávolítás a „Gyakori” oldalról"
+
 msgid "Show this setting again"
 msgstr "A beállítás megjelenítése újra"
 
@@ -62478,6 +62484,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "Az itt látható elrendezés mentése fájlba."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"A „Gyakori” a folyamatbeállítások első oldala. Az oda felvett beállítás a "
+"saját oldalán is megmarad."
+
 msgid "Reset this page"
 msgstr "Oldal visszaállítása"
 
@@ -62493,6 +62506,9 @@ msgid ""
 msgstr ""
 "Újra megjeleníti mindazt, amit a folyamat-, filament- és "
 "nyomtatóbeállításokban elrejtett?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "A „Gyakori” oldal visszakapja az alapértelmezett beállításait."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "Az OK és az Alkalmaz a beállításokat is az egyéni nézetre váltja."

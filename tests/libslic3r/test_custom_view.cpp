@@ -235,6 +235,116 @@ TEST_CASE("Custom view: a button goes with the last setting of its section", "[C
     CHECK(widget_line_show(f, false, comSimple, false) == LineShow::Shown);
 }
 
+namespace {
+using Keys = std::vector<std::string>;
+Keys frequent_in(const std::string &list)
+{
+    const CustomViewFile::Content content = CustomViewFile::parse(R"({ "layouts": { "default": { "process": { "frequent": )" + list + " } } } }");
+    REQUIRE(content.ok);
+    return frequent_page_rows(&content.layout.process, false);
+}
+} // namespace
+
+TEST_CASE("Frequent page: the default list", "[CustomView]")
+{
+    const Keys           four{ "layer_height", "sparse_infill_density", "wall_loops", "enable_support" };
+    const CustomViewSets untouched;
+    for (const std::string &key : four)
+        CHECK(print_config_def.has(key));
+    // The other views, and the Custom one until the user changes it: on objects and parts only.
+    CHECK(frequent_page_rows(nullptr, true) == four);
+    CHECK(frequent_page_rows(nullptr, false).empty());
+    CHECK(frequent_page_rows(&untouched, true) == four);
+    CHECK(frequent_page_rows(&untouched, false).empty());
+}
+
+TEST_CASE("Frequent page: add, remove and order", "[CustomView]")
+{
+    CustomViewSets sets;
+    sets.set_frequent("wall_loops", true); // it is there
+    CHECK_FALSE(sets.frequent);
+    sets.set_frequent("seam_gap", false); // it is not
+    CHECK_FALSE(sets.frequent);
+
+    sets.set_frequent("seam_gap", true);
+    CHECK(sets.on_frequent("seam_gap"));
+    CHECK(frequent_page_rows(&sets, false) == Keys{ "layer_height", "sparse_infill_density", "wall_loops", "enable_support", "seam_gap" });
+    CHECK(frequent_page_rows(&sets, true) == frequent_page_rows(&sets, false));
+    CHECK(frequent_page_rows(nullptr, false).empty());
+    CHECK(sets.empty()); // nothing is hidden by it
+
+    sets.set_frequent("layer_height", false);
+    sets.swap_frequent("seam_gap", "wall_loops");
+    CHECK(sets.frequent_keys() == Keys{ "sparse_infill_density", "seam_gap", "enable_support", "wall_loops" });
+    const CustomViewSets before = sets;
+    sets.swap_frequent("seam_gap", "layer_height");
+    CHECK(sets == before);
+
+    for (const std::string &key : Keys(sets.frequent_keys()))
+        sets.set_frequent(key, false);
+    CHECK(frequent_page_rows(&sets, true).empty());
+    sets.frequent.reset();
+    CHECK(sets == CustomViewSets());
+}
+
+TEST_CASE("Frequent page: what hides a setting on its own page does not count", "[CustomView]")
+{
+    CustomViewSets sets;
+    sets.hide_key(simple_key);
+    ViewFilter f = custom(sets, ViewChoice::Basic);
+    f.picked     = true;
+    CHECK(show(f, simple_key) == LineShow::Shown);
+    CHECK_FALSE(line_hidden_by_user(f, { simple_key }, comSimple));
+    CHECK(show(f, advanced_key) == LineShow::Shown); // Basic hides it
+    CHECK(line_show(f, { simple_key }, comDevelop) == LineShow::Hidden);
+
+    // The page itself can be hidden; a changed setting does not bring it back.
+    const std::set<std::string> changed{ simple_key };
+    f.changed = f.unsaved = f.revealed = &changed;
+    f.container_hidden = true;
+    CHECK(show(f, simple_key) == LineShow::Hidden);
+    CHECK_FALSE(line_hidden_by_user(f, { simple_key }, comSimple));
+}
+
+TEST_CASE("Frequent page: the file", "[CustomView]")
+{
+    // In its order, each once, a renamed setting under its present key, an unknown one kept.
+    CHECK(frequent_in(R"(["wall_loops", 7, "layer_height", "", "wall_loops"])") == Keys{ "wall_loops", "layer_height" });
+    CHECK(frequent_in(R"(["infill_extruder", "a_setting_of_a_later_version"])") == Keys{ "sparse_infill_filament", "a_setting_of_a_later_version" });
+    // No list: the default.
+    for (const std::string &list : Keys{ "null", "\"wall_loops\"", "{}", "[1, null]" }) {
+        INFO(list);
+        CHECK(frequent_in(list).empty());
+    }
+    CHECK(CustomViewFile::parse(R"({ "layouts": { "default": { "process": { "frequent": [3] } } } })").layout == CustomViewLayout());
+
+    CustomViewLayout layout;
+    layout.process.set_frequent("seam_gap", true);
+    const std::string text = CustomViewFile::serialize(layout, "");
+    CHECK(CustomViewFile::parse(text).layout == layout);
+    layout.process.frequent = Keys(); // all removed is not the default
+    const std::string none = CustomViewFile::serialize(layout, text);
+    CHECK(CustomViewFile::parse(none).layout == layout);
+    layout.process.frequent.reset();
+    const std::string reset = CustomViewFile::serialize(layout, none);
+    CHECK(CustomViewFile::parse(reset).layout == layout);
+    CHECK(reset.find("frequent") == std::string::npos);
+
+    // A value of a later version stays until the user changes the list.
+    const std::string later = R"({ "version": 2, "layouts": { "default": { "process": { "frequent": { "pages": 2 } } } } })";
+    CustomViewLayout  read  = CustomViewFile::parse(later).layout;
+    read.process.hide_page("Others");
+    CHECK(CustomViewFile::serialize(read, later).find("\"pages\"") != std::string::npos);
+
+    ScratchDir        dir;
+    const std::string file = (fs::path(dir.path) / "mine.json").string();
+    layout.process.set_frequent("wall_loops", false);
+    REQUIRE(CustomViewFile::export_file(file, layout));
+    CustomViewFile::Content content;
+    REQUIRE(CustomViewFile::import_file(file, content) == CustomViewFile::ImportError::None);
+    CHECK(content.layout == layout);
+}
+
 TEST_CASE("Custom view file: a layout comes back as it was", "[CustomView]")
 {
     CustomViewLayout layout;

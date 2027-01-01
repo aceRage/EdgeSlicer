@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -16862,9 +16862,6 @@ msgstr "Druckbetttyp"
 msgid "Flushing volumes"
 msgstr "Reinigungsvolumen"
 
-msgid "Color Mixing Match"
-msgstr "Farbmischungs-Abgleich"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16881,6 +16878,9 @@ msgstr ""
 "Filamenten. Die abgeglichenen Farben können vom Originalmodell abweichen.\n"
 "2. Die Reihenfolge der Liste „Farbzuordnung“ kann von der der Liste "
 "„Farbmischung“ abweichen."
+
+msgid "Color Mixing Match"
+msgstr "Farbmischungs-Abgleich"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
@@ -22095,6 +22095,9 @@ msgstr "vollständiger Profilname"
 msgid "symbolic profile name"
 msgstr "symbolischer Profilname"
 
+msgid "Frequent"
+msgstr "Häufig"
+
 msgid "Line width"
 msgstr "Breite der Linie"
 
@@ -22561,9 +22564,6 @@ msgid ""
 msgstr ""
 "Klassische Wände: Diese Einstellungen gelten für Arachne; aktivieren Sie "
 "„Feine Details“ oder „Dünne Wand erkennen“, um dünne Teile zu drucken."
-
-msgid "Frequent"
-msgstr "Häufig"
 
 #, c-format
 msgid ""
@@ -63588,6 +63588,12 @@ msgstr "Abschnitt „%s“ ausblenden"
 msgid "Show section \"%s\""
 msgstr "Abschnitt „%s“ anzeigen"
 
+msgid "Add to Frequent"
+msgstr "Zu „Häufig“ hinzufügen"
+
+msgid "Remove from Frequent"
+msgstr "Aus „Häufig“ entfernen"
+
 msgid "Show this setting again"
 msgstr "Diese Einstellung wieder anzeigen"
 
@@ -63627,6 +63633,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "Speichert das hier gezeigte Layout in einer Datei."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"„Häufig“ ist die erste Seite der Prozesseinstellungen. Eine Einstellung, die "
+"Sie dort hinzufügen, bleibt auch auf ihrer eigenen Seite."
+
 msgid "Reset this page"
 msgstr "Diese Seite zurücksetzen"
 
@@ -63642,6 +63655,9 @@ msgid ""
 msgstr ""
 "Alles wieder anzeigen, was Sie in den Prozess-, Filament- und "
 "Druckereinstellungen ausgeblendet haben?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Die Seite „Häufig“ erhält wieder ihre Standardeinstellungen."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr ""

@@ -75,6 +75,9 @@ struct ViewFilter
     const CustomViewSets        *custom           = nullptr;
     // Custom view: the page or section of the lines asked about is hidden. Set per section (Page).
     bool                         container_hidden = false;
+    // Custom view: the lines of the "Frequent" page. The user picked them there: what hides a setting on its own page
+    // does not count.
+    bool                         picked           = false;
     // Custom view: base option keys whose value is not saved in the preset.
     const std::set<std::string> *unsaved          = nullptr;
 

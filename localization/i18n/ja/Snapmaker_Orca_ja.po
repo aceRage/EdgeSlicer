@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16162,9 +16162,6 @@ msgstr "プレート"
 msgid "Flushing volumes"
 msgstr "フラッシュ量"
 
-msgid "Color Mixing Match"
-msgstr "混色マッチ"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16180,6 +16177,9 @@ msgstr ""
 "1. 混色マッチは公式推奨フィラメントに基づきます。マッチした色は元のモデルと異"
 "なる場合があります。\n"
 "2. 「色の割り当て」一覧の順序は、「混色」一覧の順序と異なる場合があります。"
+
+msgid "Color Mixing Match"
+msgstr "混色マッチ"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "モデルが検出されません。続けるには多色モデルをインポートしてください。"
@@ -21143,6 +21143,9 @@ msgstr "完全なプロファイル名"
 msgid "symbolic profile name"
 msgstr "シンボリック・プロファイル名"
 
+msgid "Frequent"
+msgstr "よく使う"
+
 msgid "Line width"
 msgstr "押出線幅"
 
@@ -21594,9 +21597,6 @@ msgid ""
 msgstr ""
 "クラシック壁面生成: これらの設定はArachne用です。薄いパーツを造形するには、"
 "「微細ディテール」か「薄い壁を検出」をオンにしてください。"
-
-msgid "Frequent"
-msgstr "よく使う"
 
 #, c-format
 msgid ""
@@ -60451,6 +60451,12 @@ msgstr "セクション「%s」を非表示"
 msgid "Show section \"%s\""
 msgstr "セクション「%s」を表示"
 
+msgid "Add to Frequent"
+msgstr "「よく使う」に追加"
+
+msgid "Remove from Frequent"
+msgstr "「よく使う」から削除"
+
 msgid "Show this setting again"
 msgstr "この設定を再び表示"
 
@@ -60489,6 +60495,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "ここに表示しているレイアウトをファイルに保存します。"
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"「よく使う」はプロセス設定の最初のページです。追加した設定は元のページにも残"
+"ります。"
+
 msgid "Reset this page"
 msgstr "このページをリセット"
 
@@ -60504,6 +60517,9 @@ msgid ""
 msgstr ""
 "プロセス、フィラメント、プリンターの設定で非表示にしたものを、すべて再び表示"
 "しますか？"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "「よく使う」ページは既定の設定に戻ります。"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OKまたは適用を押すと、設定がカスタム表示に切り替わります。"
