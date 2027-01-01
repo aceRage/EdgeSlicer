@@ -76,7 +76,9 @@ main { flex: 1; overflow: auto; padding: 12px 16px 24px; }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(127,127,127,0.6); vertical-align: -1px; margin-right: 3px; }
 .reason { color: var(--err-fg); font-size: 12px; }
 .jacts { display: flex; flex-wrap: wrap; gap: 4px; }
-.jacts button { font-size: 12px; padding: 3px 8px; }
+.jacts button, button.addr { font-size: 12px; padding: 3px 8px; }
+button.addr { align-self: flex-start; }
+#addr-in { width: 100%; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--mute); font-weight: 600; font-size: 12px; }
@@ -89,14 +91,34 @@ dialog h2 { font-size: 15px; margin-bottom: 10px; }
 dialog label { display: block; margin: 8px 0 4px; color: var(--mute); font-size: 12px; }
 dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 6px; font: inherit; }
 .dacts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#start { max-width: 600px; }
+#start table { margin-top: 8px; }
+#start .tick { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--fg); font-size: 14px; }
+#start .tick input { width: 16px; height: 16px; }
+.sheet-msg { margin-top: 8px; font-size: 13px; color: var(--mute); }
+.sheet-msg.err { color: var(--err-fg); }
+.jerr { color: var(--err-fg); font-size: 12px; }
+.jok { color: var(--ok-fg); font-size: 12px; }
+.jwarn { color: var(--warn-fg); font-size: 12px; }
+.chip.ck-warn { color: var(--warn-fg); }
+.chip.auto { color: var(--ok-fg); }
+.autosw[aria-checked="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.lpause { color: var(--err-fg); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.await { color: var(--warn-fg); font-size: 12px; }
+dialog input[type="text"], dialog input[type="datetime-local"], dialog input[type="time"] { background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px; font: inherit; }
+#autoon ul, #hdispdlg ul { margin: 8px 0 0 18px; line-height: 1.5; color: var(--fg2); }
+#hdisp[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.tick { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--fg); font-size: 14px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>
 </head>
 <body>
 <header>
     <h1>Work List</h1>
-    <span class="tag" title="Behind Developer mode until starting jobs is ready">Developer preview</span>
-    <button id="run" aria-pressed="false" title="Paused: nothing starts by itself. Automatic starts come in a later version.">Paused</button>
+    <span class="tag" title="Behind Developer mode while the Work List is being built">Developer preview</span>
+    <button id="run" aria-pressed="false" title="Paused: nothing starts by itself. Running: jobs set to start automatically start on printers whose automatic start is on, after the plate was confirmed clear.">Paused</button>
+    <button id="quiet" title="Times of day when nothing starts by itself">Quiet hours…</button>
+    <button id="hdisp" aria-pressed="false" title="Automatic jobs can also start while no EdgeSlicer window is open: the tray hub then starts a hidden EdgeSlicer for them">Start while closed: Off</button>
     <span id="spacer"></span>
     <span class="seg" role="group" aria-label="View">
         <button id="v-lanes" aria-pressed="true">Lanes</button><button id="v-list" aria-pressed="false">List</button><button id="v-history" aria-pressed="false">History</button>
@@ -113,9 +135,66 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     <h2 id="edit-title">Edit job</h2>
     <label for="edit-target">Printer</label>
     <select id="edit-target"></select>
+    <label for="edit-start">Start</label>
+    <select id="edit-start"><option value="manual">When I press Start</option><option value="auto">Automatically, when its printer is ready</option></select>
+    <label for="edit-notbefore">Not before (empty = any time)</label>
+    <input type="datetime-local" id="edit-notbefore">
     <label for="edit-note">Note</label>
     <textarea id="edit-note" rows="3" maxlength="1000"></textarea>
     <div class="dacts"><button id="edit-cancel">Cancel</button><button id="edit-save" class="primary">Save</button></div>
+</dialog>
+<dialog id="start" aria-labelledby="start-title">
+    <h2 id="start-title">Start job</h2>
+    <div id="start-job" class="lmeta"></div>
+    <label for="start-printer">Printer</label>
+    <select id="start-printer"></select>
+    <div id="start-compat" class="sheet-msg" role="status"></div>
+    <div id="start-sheet"></div>
+    <div id="start-msg" class="sheet-msg" role="status"></div>
+    <label class="tick" for="start-plate"><input type="checkbox" id="start-plate"> The plate is clear</label>
+    <div class="lmeta">Check the printer's build plate before you tick this. The job starts printing at once.</div>
+    <div class="dacts"><button id="start-cancel">Cancel</button><button id="start-go" class="primary" disabled>Start</button></div>
+</dialog>
+<dialog id="autoon" aria-labelledby="autoon-title">
+    <h2 id="autoon-title">Start jobs on this printer automatically?</h2>
+    <div id="autoon-printer" class="lmeta"></div>
+    <ul>
+        <li>The printer heats up and moves with nobody next to it.</li>
+        <li>Before every automatic print someone must confirm the plate is clear (“Plate is clear”). One confirmation starts one print.</li>
+        <li>Only jobs set to start automatically, in their order, when the printer is idle, its status is current, and its nozzle and filament (and colour) were checked.</li>
+        <li>Do not let another PC start jobs on this printer automatically: two Work Lists cannot see each other.</li>
+        <li>A failed or doubtful print pauses this printer’s lane until you resume it.</li>
+    </ul>
+    <label class="tick" for="autoon-ok"><input type="checkbox" id="autoon-ok"> I understand</label>
+    <div class="dacts"><button id="autoon-cancel">Cancel</button><button id="autoon-go" class="primary" disabled>Turn on</button></div>
+</dialog>
+<dialog id="hdispdlg" aria-labelledby="hdisp-title">
+    <h2 id="hdisp-title">Start automatic jobs while EdgeSlicer is closed?</h2>
+    <ul>
+        <li>The tray hub keeps running while automatic jobs are waiting, and starts one hidden EdgeSlicer of its own when no window is open, only to send them.</li>
+        <li>Every rule still holds: the printer’s automatic start, a plate confirmation for each print, its status, nozzle and filament checks, quiet hours.</li>
+        <li>The hidden EdgeSlicer never answers a question with Yes. A question that comes up stops the send and pauses that printer’s lane.</li>
+        <li>It closes itself when there is nothing to send, after 30 minutes at most. Opening a window closes it.</li>
+        <li>A Bambu Lab printer is sent to only when it is the printer EdgeSlicer last had selected; others wait for a window.</li>
+        <li>It uses memory while it runs (a full EdgeSlicer).</li>
+    </ul>
+    <label class="tick" for="hdisp-ok"><input type="checkbox" id="hdisp-ok"> I understand</label>
+    <div class="dacts"><button id="hdisp-cancel">Cancel</button><button id="hdisp-go" class="primary" disabled>Turn on</button></div>
+</dialog>
+<dialog id="quietdlg" aria-labelledby="quiet-title">
+    <h2 id="quiet-title">Quiet hours</h2>
+    <div class="lmeta">Nothing starts by itself between these times (this PC’s clock). A person’s Start still works.</div>
+    <label class="tick" for="quiet-on"><input type="checkbox" id="quiet-on"> Use quiet hours</label>
+    <label for="quiet-from">From</label><input type="time" id="quiet-from" value="22:00">
+    <label for="quiet-to">Until</label><input type="time" id="quiet-to" value="07:00">
+    <div class="dacts"><button id="quiet-cancel">Cancel</button><button id="quiet-save" class="primary">Save</button></div>
+</dialog>
+<dialog id="addrdlg" aria-labelledby="addr-title">
+    <h2 id="addr-title">Printer address</h2>
+    <label for="addr-in">Address on your network (the printer's screen shows it)</label>
+    <input type="text" id="addr-in" maxlength="253" spellcheck="false" autocomplete="off" placeholder="192.168.1.50">
+    <div id="addr-msg" class="sheet-msg" role="status"></div>
+    <div class="dacts"><button id="addr-cancel">Cancel</button><button id="addr-go" class="primary" disabled>Add printer</button></div>
 </dialog>
 <dialog id="confirm" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -177,7 +256,20 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         manual_start: 'Waiting for Start.',
         dispatch_busy: 'Another job is being sent.',
         stagger: 'Waiting a moment after the last start.',
-        cooldown: 'Waiting a minute after the last print finished.'
+        cooldown: 'Waiting a minute after the last print finished.',
+        nozzle_not_checked: 'Nozzle not checked: the file does not say which nozzle it was sliced for.',
+        not_selected: 'Waiting: select this printer on an EdgeSlicer window’s Device tab so the Work List can send to it by itself.',
+        cloud_route: 'Waiting: this printer is reached through the Snapmaker cloud right now. Start the job by hand.'
+    };
+    // What the hub says when a Start is refused, beyond the block reasons (PR 5).
+    var START_CODES = {
+        manual_only: 'This printer cannot be started from the Work List. Use Hand off or Export.',
+        not_delivered: 'No EdgeSlicer window took the job. Nothing was sent.',
+        dispatch_off: 'Starting from the Work List is switched off on this PC.',
+        plate_not_confirmed: 'Tick \u201cThe plate is clear\u201d first.',
+        stale: 'The Work List changed meanwhile. Look again and press Start.',
+        read_only: 'This copy cannot start jobs: the Work List belongs to the main EdgeSlicer install.',
+        printer_required: 'Pick the printer this job should start on.'
     };
     var STATES = { queued: 'Queued', blocked: 'Blocked', ready: 'Ready', sending: 'Sending', printing: 'Printing', done: 'Done',
                    failed: 'Failed', cancelled: 'Cancelled', handed_off: 'Handed off', unknown: 'Unknown: check the printer' };
@@ -245,6 +337,12 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         });
         sel.value = j.target && j.target.printer ? 'printer:' + j.target.printer : 'model:' + (j.target && j.target.model);
         $('edit-note').value = j.note || '';
+        // PR 7: the start rule and the not-before time. A file whose model is unknown never starts by itself.
+        var model0 = j.sliced_for && j.sliced_for.printer_model;
+        $('edit-start').value = j.start === 'auto' ? 'auto' : 'manual';
+        $('edit-start').disabled = !model0;
+        $('edit-start').title = model0 ? '' : 'A file whose printer model is not known never starts by itself.';
+        $('edit-notbefore').value = j.not_before ? localInput(j.not_before) : '';
         $('edit').showModal();
     }
     $('edit-cancel').onclick = function() { $('edit').close(); editing = null; };
@@ -254,8 +352,95 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         var v = $('edit-target').value, f = { note: $('edit-note').value };
         var was = j.target && j.target.printer ? 'printer:' + j.target.printer : 'model:' + (j.target && j.target.model);
         if (v && v !== was) f.target = v.indexOf('printer:') === 0 ? { printer: v.slice(8) } : { model: v.slice(6) };
+        var st = $('edit-start').value;
+        if (!$('edit-start').disabled && st !== (j.start === 'auto' ? 'auto' : 'manual')) f.start = st;
+        var nb = $('edit-notbefore').value ? Math.floor(new Date($('edit-notbefore').value).getTime() / 1000) : 0;
+        if (!isFinite(nb) || nb < 0) nb = 0;
+        if (nb !== (j.not_before || 0)) f.not_before = nb;
         edit(j, f);
     };
+
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    function localInput(t) { var d = new Date(t * 1000); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+    function hm(m) { return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); }
+    function minutesOf(v) { var p = (v || '').split(':'); var h = parseInt(p[0], 10), m = parseInt(p[1], 10); return isFinite(h) && isFinite(m) ? h * 60 + m : -1; }
+
+    // ---- automatic start (PR 7) ----
+    // The switch is per printer and only here, at the PC. Turning it on shows the warning first and
+    // sends the person's acknowledgement with it; the hub refuses it otherwise.
+    var autoFor = null;
+    function ruleOf(id) { return list && list.rules ? list.rules[id] : null; }
+    function askAutoOn(p) {
+        autoFor = p;
+        $('autoon-printer').textContent = (p.name || p.id) + (p.model ? ' · ' + p.model : '');
+        $('autoon-ok').checked = false; $('autoon-go').disabled = true;
+        $('autoon').showModal();
+    }
+    $('autoon-ok').onchange = function() { $('autoon-go').disabled = !$('autoon-ok').checked; };
+    $('autoon-cancel').onclick = function() { $('autoon').close(); autoFor = null; };
+    $('autoon-go').onclick = function() {
+        var p = autoFor; $('autoon').close(); autoFor = null;
+        if (!p || !$('autoon-ok').checked) return;
+        post('worklist_rule:' + JSON.stringify({ printer: p.id, rev: rev(), auto_start: true, acknowledged: true }));
+    };
+    // ---- starts while the slicer is closed (PR 10) ----
+    // One switch for the hub, at the PC only: on shows the warning first and sends the acknowledgement.
+    $('hdisp').onclick = function() {
+        if (!list || READONLY) return;
+        var on = !!(list.settings && list.settings.hidden_dispatcher);
+        if (on) { post('worklist_settings:' + JSON.stringify({ rev: rev(), hidden_dispatcher: false })); return; }
+        $('hdisp-ok').checked = false; $('hdisp-go').disabled = true;
+        $('hdispdlg').showModal();
+    };
+    $('hdisp-ok').onchange = function() { $('hdisp-go').disabled = !$('hdisp-ok').checked; };
+    $('hdisp-cancel').onclick = function() { $('hdispdlg').close(); };
+    $('hdisp-go').onclick = function() {
+        $('hdispdlg').close();
+        if (!$('hdisp-ok').checked) return;
+        post('worklist_settings:' + JSON.stringify({ rev: rev(), hidden_dispatcher: true, acknowledged: true }));
+    };
+    $('quiet').onclick = function() {
+        var q = list && list.settings ? list.settings.quiet_hours : null;
+        $('quiet-on').checked = !!q;
+        if (q) { $('quiet-from').value = hm(q.start_min); $('quiet-to').value = hm(q.end_min); }
+        $('quietdlg').showModal();
+    };
+    $('quiet-cancel').onclick = function() { $('quietdlg').close(); };
+    $('quiet-save').onclick = function() {
+        var on = $('quiet-on').checked, a = minutesOf($('quiet-from').value), b = minutesOf($('quiet-to').value);
+        if (on && (a < 0 || b < 0 || a === b)) { result('Quiet hours need a start and an end time that differ.', true); return; }
+        $('quietdlg').close();
+        post('worklist_settings:' + JSON.stringify({ rev: rev(), quiet_hours: on ? { start_min: a, end_min: b } : null }));
+    };
+
+    // ---- a printer's address on this network ----
+    // For a Snapmaker that is only connected through the account. The slicer asks the printer at that
+    // address who it is before it keeps it; the dialog stays open until it answered.
+    function addressMsg(t, isErr) { var m = $('addr-msg'); m.textContent = t || ''; m.className = 'sheet-msg' + (isErr ? ' err' : ''); }
+    function openAddress() {
+        $('addr-in').value = ''; $('addr-in').disabled = false; $('addr-go').disabled = true; addressMsg('');
+        $('addrdlg').showModal();
+        $('addr-in').focus();
+    }
+    function addressDone(a) {
+        if (a.ok || !$('addrdlg').open) { $('addrdlg').close(); return false; }
+        $('addr-in').disabled = false; $('addr-go').disabled = false;
+        addressMsg(a.error || 'The printer could not be added.', true);
+        $('addr-in').focus();
+        return true;
+    }
+    function sendAddress() {
+        var v = $('addr-in').value.trim();
+        if (!v || $('addr-go').disabled) return;
+        if (!/^[0-9A-Za-z._:-]+$/.test(v)) { addressMsg('Type only the address, for example 192.168.1.50.', true); return; }
+        $('addr-in').disabled = true; $('addr-go').disabled = true;
+        addressMsg('Asking the printer\u2026');
+        if (!post('worklist_add_address:' + JSON.stringify({ address: v }))) addressDone({ ok: false, error: 'This page is not connected to EdgeSlicer.' });
+    }
+    $('addr-in').oninput = function() { $('addr-go').disabled = !$('addr-in').value.trim(); };
+    $('addr-in').onkeydown = function(e) { if (e.key === 'Enter') { e.preventDefault(); sendAddress(); } };
+    $('addr-go').onclick = sendAddress;
+    $('addr-cancel').onclick = function() { $('addrdlg').close(); };
 
     // ---- rendering ----
     function stateChip(j) {
@@ -272,21 +457,254 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             into.appendChild(c);
         });
     }
+    function jobPrinter(j) { return j.target && j.target.printer ? printerById(j.target.printer) : null; }
+    // ---- compatibility (PR 6) ----
+    // The hub checks each waiting job against its printer (or every printer of a pool's model):
+    // model, nozzle, the filament loaded. "Not checked" is said, never taken for a pass.
+    function compatHard(c) {
+        if (!c) return '';
+        if (c.pool) return (c.state === 'mismatch' || c.state === 'none') ? (c.text || REASONS[c.block] || '') : '';
+        return c.state === 'mismatch' && (c.block === 'model_mismatch' || c.block === 'nozzle_mismatch') ? (c.text || REASONS[c.block] || '') : '';
+    }
+    function compatBadges(c, into) {
+        var notes = c.notes || [];
+        function note(prefix) { for (var i = 0; i < notes.length; i++) if (notes[i].indexOf(prefix) === 0) return notes[i]; return ''; }
+        [['nozzle', 'Nozzle not checked', 'Nozzle not checked'], ['filament', 'Filament not checked', 'Filament not checked']].forEach(function(k) {
+            if (c[k[0]] !== 'not_checked' || c.state === 'unknown') return;
+            var b = el('span', 'chip ck-warn', k[1]); b.title = note(k[2]) || k[1]; into.appendChild(b);
+        });
+        if (c.colour === 'mismatch') { var b = el('span', 'chip ck-warn', 'Colour differs'); b.title = note('Colour differs') || 'A colour differs from the loaded filament.'; into.appendChild(b); }
+        else if (c.colour === 'not_checked' && c.filament === 'ok') { var b2 = el('span', 'chip ck-warn', 'Colour not checked'); b2.title = note('Colour not checked') || ''; into.appendChild(b2); }
+    }
+    function compatLines(j, into) {
+        var c = j.compat;
+        if (!c) return;
+        if (c.pool) {
+            into.appendChild(el('div', c.state === 'ok' ? 'jline' : (c.state === 'waiting' ? 'jwarn' : 'reason'), c.text || ''));
+            if (c.needs_address && !READONLY) {
+                var ab = el('button', 'addr', 'Enter address\u2026');
+                ab.onclick = openAddress;
+                into.appendChild(ab);
+            }
+            var best = (c.candidates || []).filter(function(x) { return x.id === c.printer; })[0];
+            if (best && best.compat && best.compat.state !== 'ok') { var bl = el('div', 'jline'); compatBadges(best.compat, bl); if (bl.childNodes.length) into.appendChild(bl); }
+            return;
+        }
+        if (c.state === 'ok') { into.appendChild(el('div', 'jok', 'Fits this printer: model, nozzle and filament checked.')); return; }
+        if (c.text && c.state !== 'warning') into.appendChild(el('div', c.state === 'mismatch' ? 'reason' : 'jwarn', c.text));
+        var line = el('div', 'jline'); compatBadges(c, line);
+        if (line.childNodes.length) into.appendChild(line);
+    }
+    // The block line, unless the compatibility line already says it in more words.
+    function blockLine(j, into) {
+        if (j.state !== 'blocked' || !j.block_reason) return;
+        if (j.compat && j.compat.state === 'mismatch' && j.compat.block === j.block_reason) return;
+        into.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+    }
+    // Why an automatic job is not starting right now, as the hub's last scheduler round saw it.
+    function autoLine(j, into) {
+        if (j.start !== 'auto' || !j.auto_wait || !(j.state === 'queued' || j.state === 'blocked' || j.state === 'ready')) return;
+        into.appendChild(el('div', 'await', j.auto_wait.text || REASONS[j.auto_wait.reason] || j.auto_wait.reason));
+    }
     function jobActions(j) {
         var box = el('div', 'jacts');
         if (READONLY) return box;
         var waiting = j.state === 'queued' || j.state === 'blocked' || j.state === 'ready';
+        var jp = jobPrinter(j);
         if (waiting) {
+            // PR 5: a person's Start, after the confirm sheet. Never for a printer that can only be
+            // handed off (a Bambu printer without a LAN route).
+            var st = el('button', 'primary', 'Start\u2026');
+            var hard = compatHard(j.compat);
+            if (jp && !jp.can_send) { st.disabled = true; st.title = 'This printer cannot be started from the Work List. Use Hand off or Export.'; }
+            else if (hard) { st.disabled = true; st.title = hard; }
+            else if (j.hold) { st.disabled = true; st.title = 'Release the hold first.'; }
+            else st.title = 'Check the printer and the filament, confirm the plate is clear, then start this job.';
+            st.onclick = function() { openStart(j); };
+            box.appendChild(st);
+            if (jp && jp.kind === 'bambu') {
+                var ho = el('button', '', 'Hand off');
+                ho.title = 'Give this job to Bambu Connect. It leaves the Work List: Bambu Connect starts it.';
+                ho.onclick = function() { askHandOff(j); };
+                box.appendChild(ho);
+            }
             var h = el('button', '', j.hold ? 'Release' : 'Hold');
             h.onclick = function() { edit(j, { hold: !j.hold }); };
             box.appendChild(h);
             var e = el('button', '', 'Edit'); e.onclick = function() { openEdit(j); }; box.appendChild(e);
+        }
+        if (j.state === 'failed' || j.state === 'cancelled' || j.state === 'unknown') {
+            var rq = el('button', '', 'Queue again'); rq.onclick = function() { post('worklist_requeue:' + rev() + ':' + j.id); }; box.appendChild(rq);
+        }
+        if (j.state === 'unknown') {
+            var ip = el('button', '', 'It printed');
+            ip.title = 'The printer did print this job: move it to History.';
+            ip.onclick = function() { post('worklist_printed:' + rev() + ':' + j.id); };
+            box.appendChild(ip);
+        }
+        if (waiting || j.state === 'failed' || j.state === 'cancelled' || j.state === 'unknown') {
+            var ex = el('button', '', 'Export'); ex.title = 'Save a copy of this job\u2019s file.';
+            ex.onclick = function() { post('worklist_export:' + j.id); }; box.appendChild(ex);
         }
         if (j.state !== 'sending' && j.state !== 'printing') {
             var r = el('button', '', 'Remove'); r.onclick = function() { askRemove(j); }; box.appendChild(r);
         }
         return box;
     }
+    function askHandOff(j) {
+        $('confirm-text').textContent = 'Give \u201c' + (j.title || j.id) + '\u201d to Bambu Connect? It leaves the Work List; choose the printer and start it in Bambu Connect.';
+        var d = $('confirm');
+        $('confirm-yes').textContent = 'Hand off';
+        $('confirm-yes').onclick = function() { d.close(); $('confirm-yes').textContent = 'Remove'; post('worklist_handoff:' + rev() + ':' + j.id); };
+        $('confirm-no').onclick = function() { d.close(); $('confirm-yes').textContent = 'Remove'; };
+        d.showModal();
+    }
+
+    // ---- the confirm sheet (PR 5) ----
+    // The job's own file is read back and matched against the printer (the same sheet a phone send
+    // shows); the person checks it, ticks "The plate is clear" and starts. Nothing is sent before.
+    var starting = null, sheet = null, sheetChoice = {}, sheetPicked = false;
+    function startPrinters(j) {
+        var model = (j.target && j.target.model) || (j.sliced_for && j.sliced_for.printer_model);
+        return printers.filter(function(p) {
+            if (j.target && j.target.printer) return p.id === j.target.printer;
+            return p.can_send && model && p.model && p.model.toLowerCase() === model.toLowerCase();
+        });
+    }
+    function sheetMsg(t, isErr) { var m = $('start-msg'); m.textContent = t || ''; m.className = 'sheet-msg' + (isErr ? ' err' : ''); }
+    function updateGo() {
+        var ok = !!(starting && sheet && sheet.can_send !== false && $('start-plate').checked && $('start-printer').value);
+        $('start-go').disabled = !ok;
+    }
+    // What the hub's check says about the picked printer: the job's own, or the pool candidate's.
+    function sheetCompat(j, printer) {
+        var c = j.compat;
+        if (!c) return null;
+        if (!c.pool) return c;
+        var x = (c.candidates || []).filter(function(k) { return k.id === printer; })[0];
+        return x ? x.compat : null;
+    }
+    function showSheetCompat() {
+        var box = $('start-compat'), c = starting ? sheetCompat(starting, $('start-printer').value) : null;
+        box.textContent = ''; box.className = 'sheet-msg';
+        if (!c) return;
+        if (c.state === 'ok') { box.textContent = 'Model, nozzle and filament checked.'; return; }
+        var parts = [];
+        if (c.text) parts.push(c.text);
+        (c.notes || []).forEach(function(n) { if (n !== c.text) parts.push(n); });
+        box.textContent = parts.join(' ');
+        if (c.state === 'mismatch') box.className = 'sheet-msg err';
+    }
+    function askSheet() {
+        sheet = null; sheetChoice = {}; sheetPicked = false; $('start-sheet').textContent = ''; updateGo();
+        showSheetCompat();
+        var printer = $('start-printer').value;
+        if (!printer) { sheetMsg('No printer of this model can be started from here.', true); return; }
+        sheetMsg('Reading the printer\u2026', false);
+        if (!post('worklist_start_preview:' + JSON.stringify({ id: starting.id, printer: printer })))
+            sheetMsg('This page is not connected to EdgeSlicer.', true);
+    }
+    // A U1's sheet is checked again with the toolheads just picked: another one may have the wrong nozzle, or
+    // put right what the first choice got wrong. The other printers judge a picked slot when they start.
+    function recheckSheet(s) {
+        if (s.mapping_kind !== 'toolheads' || !starting) return;
+        var open = (s.filaments || []).some(function(f) { return !(sheetChoice.hasOwnProperty(f.index) ? sheetChoice[f.index] : f.target); });
+        if (open) { s.can_send = false; updateGo(); sheetMsg('Every filament needs a toolhead.', true); return; }
+        sheet = null; sheetPicked = true; updateGo();
+        sheetMsg('Checking the toolheads\u2026', false);
+        post('worklist_start_preview:' + JSON.stringify({ id: starting.id, printer: $('start-printer').value, mapping: sheetWire(s) }));
+    }
+    function openStart(j) {
+        starting = j;
+        $('start-job').textContent = (j.title || j.id) + (j.estimated_time_s ? ' \u00b7 ' + fmtTime(j.estimated_time_s) : '');
+        var sel = $('start-printer'); sel.textContent = '';
+        var cands = j.compat && j.compat.pool ? (j.compat.candidates || []) : [];
+        startPrinters(j).forEach(function(p) {
+            // A pool's candidates say why one cannot take the job now (busy, another nozzle ...).
+            var cd = cands.filter(function(x) { return x.id === p.id; })[0];
+            var o = el('option', '', (p.name || p.id) + ' \u00b7 ' + (cd && !cd.eligible && cd.text ? cd.text : rowState(p))); o.value = p.id; sel.appendChild(o);
+        });
+        // The printer the hub resolved the pool to (the first free, compatible one).
+        if (j.compat && j.compat.pool && j.compat.printer) sel.value = j.compat.printer;
+        sel.disabled = !!(j.target && j.target.printer);
+        $('start-plate').checked = false;
+        $('start').showModal();
+        askSheet();
+    }
+    $('start-printer').onchange = askSheet;
+    $('start-plate').onchange = updateGo;
+    $('start-cancel').onclick = function() { $('start').close(); starting = null; sheet = null; };
+    // The sheet's targets: a SliceV1 sheet (targets + filaments[].target) or a Bambu reprint
+    // preview (trays + filaments[].tray).
+    function sheetTargets(s) {
+        if (s.trays) return s.trays.map(function(t) { return { id: t.id, label: (t.name || t.id) + (t.type ? ' ' + t.type : ''), wire: t.id, ready: t.ready !== false }; });
+        return (s.targets || []).map(function(t) { return { id: t.id, label: t.label + (t.type ? ' ' + t.type : ''), wire: t.wire, ready: t.ready }; });
+    }
+    function sheetWire(s) {
+        var parts = [], targets = sheetTargets(s);
+        (s.filaments || []).forEach(function(f) {
+            var id = sheetChoice.hasOwnProperty(f.index) ? sheetChoice[f.index] : (s.trays ? f.tray : f.target);
+            var t = targets.filter(function(x) { return x.id === id; })[0];
+            if (t) parts.push(f.index + ':' + t.wire);
+        });
+        return parts.join(',');
+    }
+    function renderSheet(s) {
+        var box = $('start-sheet'); box.textContent = '';
+        var fil = s.filaments || [], targets = sheetTargets(s), editable = s.editable !== false && targets.length > 0;
+        if (fil.length && (targets.length || s.mapping_kind === 'none')) {
+            var t = el('table'); t.setAttribute('aria-label', 'Filament mapping');
+            var hr = el('tr'); ['Filament', 'Goes to'].forEach(function(h) { hr.appendChild(el('th', '', h)); }); t.appendChild(hr);
+            fil.forEach(function(f) {
+                var tr = el('tr'), td = el('td'), col = safeColour(f.colour || f.color);
+                if (col) { var sw = el('span', 'sw'); sw.style.background = col; td.appendChild(sw); }
+                td.appendChild(document.createTextNode((f.type || 'Filament') + ' ' + (f.index + 1)));
+                tr.appendChild(td);
+                var cur = s.trays ? f.tray : f.target, tt = el('td');
+                if (editable) {
+                    var sel = el('select'); sel.setAttribute('aria-label', 'Slot for filament ' + (f.index + 1));
+                    var none = el('option', '', '(none)'); none.value = ''; sel.appendChild(none);
+                    targets.forEach(function(x) { var o = el('option', '', x.label + (x.ready ? '' : ' (empty)')); o.value = x.id; sel.appendChild(o); });
+                    sel.value = cur || '';
+                    sel.onchange = function() { sheetChoice[f.index] = sel.value; recheckSheet(s); };
+                    tt.appendChild(sel);
+                } else {
+                    var lt = targets.filter(function(x) { return x.id === cur; })[0];
+                    tt.textContent = lt ? lt.label : (s.mapping_kind === 'none' ? 'as sliced' : '(none)');
+                }
+                tr.appendChild(tt);
+                if (f.problems && f.problems.length) { var pr = el('td', 'reason', f.problems.map(function(p) { return p.text || p; }).join(' ')); tr.appendChild(pr); }
+                t.appendChild(tr);
+            });
+            box.appendChild(t);
+        }
+        var notes = [];
+        // Toolheads the job was queued with (the Prepare tab's, or a send dialog's) are what the sheet shows.
+        if (s.mapping_kind === 'toolheads' && !sheetPicked && starting && starting.mapping === 'fixed') notes.push('Toolheads as chosen when the job was queued.');
+        (s.problems || []).forEach(function(p) { if (p && (p.filament === undefined || p.filament < 0)) notes.push(p.text || String(p)); });
+        (s.warnings || []).forEach(function(w) { notes.push(typeof w === 'string' ? w : (w.text || '')); });
+        if (s.can_send === false) sheetMsg(notes.join(' ') || 'This job cannot start on this printer as it is now.', true);
+        else sheetMsg(notes.join(' '), false);
+    }
+    window.__worklistSheet = function(a) {
+        if (!a || !starting || a.id !== starting.id || a.printer !== $('start-printer').value) return;
+        if (!a.ok) { sheet = null; sheetMsg(a.error || 'The printer could not be read.', true); updateGo(); return; }
+        sheet = a.sheet || {}; sheetChoice = {};
+        renderSheet(sheet);
+        updateGo();
+    };
+    $('start-go').onclick = function() {
+        var j = starting, s = sheet;
+        if (!j || !s || !$('start-plate').checked) return;
+        var msg = { id: j.id, rev: rev(), plate_clear: true };
+        if (!(j.target && j.target.printer)) msg.printer = $('start-printer').value;
+        if (s.route === 'cloud') msg.route = 'cloud'; // the sheet said so: the hub starts no cloud send without it
+        var wire = sheetWire(s);
+        if (wire) { if (s.trays) msg.ams_mapping = wire; else if (s.mapping_kind !== 'none') msg.mapping = wire; }
+        $('start').close(); starting = null; sheet = null;
+        result('Starting \u201c' + (j.title || j.id) + '\u201d\u2026', false);
+        post('worklist_start:' + JSON.stringify(msg));
+    };
     function keyMove(node, j) {
         node.tabIndex = 0;
         node.setAttribute('data-job', j.id);
@@ -306,16 +724,32 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         node.addEventListener('drop', function(e) { e.preventDefault(); node.classList.remove('drop'); if (dragId && dragId !== j.id) move(dragId, j.id); dragId = ''; });
         node.addEventListener('dragend', function() { dragId = ''; });
     }
+    // What the last Start did: where it went, why it failed, a dry run's word (PR 5).
+    function attemptLines(j, into) {
+        var a = j.attempt || {};
+        if ((j.state === 'sending' || j.state === 'printing') && a.printer && !(j.target && j.target.printer))
+            into.appendChild(el('div', 'jline', 'On ' + printerName(a.printer)));
+        if ((j.state === 'failed' || j.state === 'unknown' || j.state === 'cancelled') && a.error) into.appendChild(el('div', 'jerr', a.error));
+        // PR 12: a send that went back to Waiting because the way to the printer was gone.
+        if ((j.state === 'queued' || j.state === 'blocked' || j.state === 'ready') && a.error) into.appendChild(el('div', 'jerr', a.error));
+        if (j.state === 'unknown') into.appendChild(el('div', 'jerr', 'Check the printer: if it printed, press \u201cIt printed\u201d; if not, \u201cQueue again\u201d.'));
+        if (j.dry_run) into.appendChild(el('div', j.dry_run.ok ? 'jok' : 'jerr', j.dry_run.ok ? 'Dry run: the send was prepared, nothing was sent.' : 'Dry run failed: ' + (j.dry_run.error || '')));
+    }
     function jobCard(j) {
         var li = el('li', 'job');
         li.setAttribute('aria-label', (j.title || j.id) + ', ' + (STATES[j.state] || j.state) + '. Alt+Up or Alt+Down moves it.');
         li.appendChild(el('div', 'jtitle', j.title || j.id));
         var line = el('div', 'jline');
         line.appendChild(stateChip(j));
+        if (j.start === 'auto') { var ac = el('span', 'chip auto', 'Auto'); ac.title = 'Starts by itself when its printer is ready and the plate was confirmed clear.'; line.appendChild(ac); }
+        if (j.not_before && j.state !== 'printing' && j.state !== 'sending') line.appendChild(el('span', '', 'not before ' + new Date(j.not_before * 1000).toLocaleString()));
         if (j.estimated_time_s) line.appendChild(el('span', '', fmtTime(j.estimated_time_s)));
         filamentChips(j, line);
         li.appendChild(line);
-        if (j.state === 'blocked' && j.block_reason) li.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+        blockLine(j, li);
+        autoLine(j, li);
+        compatLines(j, li);
+        attemptLines(j, li);
         if (j.note) li.appendChild(el('div', 'jline', j.note));
         li.appendChild(jobActions(j));
         keyMove(li, j); dragMove(li, j);
@@ -334,6 +768,26 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             b.onclick = function() { post('worklist_plate:' + p.id); };
             acts.appendChild(b);
             if (tok && tok.active) acts.appendChild(el('span', 'lmeta', 'Plate confirmed ' + Math.max(1, Math.round(tok.age_s / 60)) + ' min ago'));
+            // PR 7: the printer's automatic-start switch (PC only) and a lane paused after a failure.
+            var rl = ruleOf(p.id), on = !!(rl && rl.auto_start);
+            var sw = el('button', 'autosw', on ? 'Auto-start: on' : 'Auto-start: off');
+            sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(on));
+            if (!p.can_auto && !on) { sw.disabled = true; sw.title = p.auto_why || 'This printer type starts only by hand in this version (Snapmaker U1, Moonraker / Klipper printers and Bambu Lab printers in LAN-only mode can start by themselves).'; }
+            else sw.title = on ? 'Jobs set to start automatically start on this printer by themselves. Click to turn it off.' : 'Let jobs set to start automatically start on this printer by themselves.';
+            sw.onclick = function() {
+                if (on) post('worklist_rule:' + JSON.stringify({ printer: p.id, rev: rev(), auto_start: false }));
+                else askAutoOn(p);
+            };
+            acts.appendChild(sw);
+            if (rl && rl.lane_paused) {
+                var lp = el('div', 'lpause');
+                lp.appendChild(el('span', '', 'Lane paused: ' + (rl.lane_pause_reason || 'after a failed print.') + ' Check the printer, then resume.'));
+                var rb = el('button', '', 'Resume lane');
+                rb.title = 'You checked the printer. Jobs may start again here (the plate still has to be confirmed clear).';
+                rb.onclick = function() { post('worklist_resume:' + rev() + ':' + p.id); };
+                lp.appendChild(rb);
+                h.appendChild(lp);
+            }
         }
         if (addTarget !== undefined && !READONLY) {
             var a = el('button', '', 'Add files...');
@@ -348,6 +802,8 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         var lanes = {}, order = [];
         function lane(key) { if (!lanes[key]) { lanes[key] = []; order.push(key); } return lanes[key]; }
         jobs().forEach(function(j) { lane(j.target && j.target.printer ? 'p:' + j.target.printer : 'm:' + (j.target && j.target.model)).push(j); });
+        // A printer with automatic start on, or a paused lane, keeps its column even when it has no job.
+        Object.keys((list && list.rules) || {}).forEach(function(id) { var r = list.rules[id]; if (r && (r.auto_start || r.lane_paused)) lane('p:' + id); });
         order.forEach(function(key) {
             var col = el('section', 'lane');
             if (key.indexOf('p:') === 0) {
@@ -382,7 +838,11 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
             var tf = el('td'); filamentChips(j, tf); tr.appendChild(tf);
             tr.appendChild(el('td', '', fmtTime(j.estimated_time_s)));
             var ts = el('td'); ts.appendChild(stateChip(j));
-            if (j.state === 'blocked' && j.block_reason) ts.appendChild(el('div', 'reason', REASONS[j.block_reason] || j.block_reason));
+            if (j.start === 'auto') { var ac = el('span', 'chip auto', 'Auto'); ac.title = 'Starts by itself when its printer is ready and the plate was confirmed clear.'; ts.appendChild(document.createTextNode(' ')); ts.appendChild(ac); }
+            blockLine(j, ts);
+            autoLine(j, ts);
+            compatLines(j, ts);
+            attemptLines(j, ts);
             tr.appendChild(ts);
             var ta = el('td'); ta.appendChild(jobActions(j)); tr.appendChild(ta);
             keyMove(tr, j); dragMove(tr, j);
@@ -414,13 +874,21 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         run.textContent = paused ? 'Paused' : 'Running';
         run.disabled = READONLY || !list;
         $('add').disabled = READONLY || !list;
+        $('quiet').disabled = READONLY || !list;
+        var hd = !!(list && list.settings && list.settings.hidden_dispatcher);
+        $('hdisp').setAttribute('aria-pressed', String(hd));
+        $('hdisp').textContent = 'Start while closed: ' + (hd ? 'On' : 'Off');
+        $('hdisp').disabled = READONLY || !list;
+        var qh = list && list.settings ? list.settings.quiet_hours : null;
+        $('quiet').textContent = qh ? 'Quiet ' + hm(qh.start_min) + '–' + hm(qh.end_min) : 'Quiet hours…';
         var n = $('notice'), text = list && list.notice ? list.notice : (READONLY ? 'This copy shows the Work List of the main EdgeSlicer install and cannot change it.' : '');
         n.textContent = text; n.style.display = text ? 'block' : 'none';
         var main = $('main'); main.textContent = '';
         if (view === 'history') { renderHistory(main); return; }
         if (!list) return;
-        if (!jobs().length) {
-            main.appendChild(el('p', 'empty', 'The Work List is empty. Add sliced files (.gcode, .gcode.3mf) with \u201cAdd files...\u201d. Nothing starts by itself: starting jobs comes in a later version.'));
+        var anyLane = Object.keys((list && list.rules) || {}).some(function(id) { var r = list.rules[id]; return r && (r.auto_start || r.lane_paused); });
+        if (!jobs().length && !(view === 'lanes' && anyLane)) {
+            main.appendChild(el('p', 'empty', 'The Work List is empty. Add sliced files (.gcode, .gcode.3mf) with \u201cAdd files...\u201d. Press Start on a job when its printer is ready, or set a job to start automatically on a printer whose automatic start is on.'));
             return;
         }
         if (view === 'list') renderList(main); else renderLanes(main);
@@ -432,7 +900,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
     }
 
     // ---- the slicer's answers ----
-    function busy() { return !!dragId || $('edit').open || $('confirm').open; }
+    function busy() { return !!dragId || $('edit').open || $('confirm').open || $('start').open || $('autoon').open || $('quietdlg').open || $('hdispdlg').open || $('addrdlg').open; }
     window.__worklist = function(payload) {
         if (!payload) return;
         if (payload.ok) banner(''); else banner(payload.error || 'The Work List could not be read.');
@@ -454,7 +922,13 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
         // In #result, not the banner: the list read that follows every action clears the banner at
         // once, which turned every action error into a flash nobody could read.
         if (a.action === 'add') { result(a.message || a.error || (a.ok ? '' : 'That did not work.'), !a.ok); announce(a.message || ''); return; }
-        if (a.ok) { result(''); announce('Done'); }
+        if (a.action === 'address' && addressDone(a)) return;
+        if (a.action === 'start') {
+            if (a.ok) { result('Sent to an EdgeSlicer window: the job follows the printer from here.', false); announce('Started'); }
+            else result(a.error || START_CODES[a.code] || REASONS[a.code] || 'The job did not start.', true);
+            return;
+        }
+        if (a.ok) { result(a.message || ''); announce(a.message || 'Done'); }
         else result(a.error || 'That did not work.', true);
     };
     window.__worklistActive = function(on) {
