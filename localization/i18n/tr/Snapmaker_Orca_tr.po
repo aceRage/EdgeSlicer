@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 11:15-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -61691,6 +61691,18 @@ msgstr "Bu sayfadaki tümünü daralt"
 msgid "Unfold all on this page"
 msgstr "Bu sayfadaki tümünü genişlet"
 
+msgid "New section"
+msgstr "Yeni bölüm"
+
+msgid "Rename section"
+msgstr "Bölümü yeniden adlandır"
+
+msgid "Remove section from Frequent"
+msgstr "Bölümü \"Sıklıkla\" sayfasından kaldır"
+
+msgid "Add section to Frequent"
+msgstr "Bölümü \"Sıklıkla\" sayfasına ekle"
+
 msgid "Hide the extruder pages"
 msgstr "Ekstruder sayfalarını gizle"
 
@@ -61719,6 +61731,9 @@ msgstr "\"%s\" bölümünü gizle"
 msgid "Show section \"%s\""
 msgstr "\"%s\" bölümünü göster"
 
+msgid "Move to section"
+msgstr "Bölüme taşı"
+
 msgid "Add to Frequent"
 msgstr "\"Sıklıkla\" sayfasına ekle"
 
@@ -61730,6 +61745,15 @@ msgstr "Bu ayarı yeniden göster"
 
 msgid "Hide this setting"
 msgstr "Bu ayarı gizle"
+
+msgid "No section"
+msgstr "Bölüm yok"
+
+msgid "Name of the section:"
+msgstr "Bölümün adı:"
+
+msgid "empty, not shown"
+msgstr "boş, gösterilmiyor"
 
 msgid "changed: stays visible"
 msgstr "değiştirildi: görünür kalır"
@@ -61769,6 +61793,9 @@ msgid ""
 msgstr ""
 "\"Sıklıkla\", işlem ayarlarının ilk sayfasıdır. Oraya eklediğiniz bir ayar "
 "kendi sayfasında da kalır."
+
+msgid "A section of your own on the Frequent page."
+msgstr "\"Sıklıkla\" sayfasında size ait bir bölüm."
 
 msgid "Reset this page"
 msgstr "Bu sayfayı sıfırla"

@@ -83,6 +83,7 @@ void StaticLine::SetFoldable(std::function<void()> on_click)
         if (wxRect(0, 0, fold_title().end, GetSize().y).Contains(event.GetPosition()))
             on_fold_click();
     });
+    messureSize();
     Refresh();
 }
 
@@ -173,6 +174,8 @@ void StaticLine::messureSize()
         szContent.y += 10;
     else
         szContent.x += 10;
+    if (on_fold_click) // a long title is cut off: it does not widen the page
+        szContent.x = std::min(szContent.x, FromDIP(160));
     SetMinSize(szContent);
 }
 
