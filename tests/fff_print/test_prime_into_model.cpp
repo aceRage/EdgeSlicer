@@ -742,6 +742,13 @@ TEST_CASE("Excluded objects take no other object's prime along", "[PrimeIntoMode
         CHECK(pim_run(on.gcode).worst < 0.02);
         CHECK(pim_worse_when_skipped(on.gcode, off.gcode) == 0);
         CHECK(on.primed(plate.need) > off.primed(plate.need));
+        // Support is the first tool's that the layer starts with; the next one may take it.
+        if (std::string(plate.name) == "support") {
+            const std::vector<PimVisit> changes = on.changes();
+            CHECK(std::count_if(changes.begin(), changes.end(), [&plate](const PimVisit &visit) {
+                return visit.lines.front().type == "Support" && visit.before_walls() > 0.98 * plate.need;
+            }) > 5);
+        }
         // The notice says why it is not more.
         const PimSliced free = slice("1", "0");
         CHECK(free.primed(plate.need) >= on.primed(plate.need));
@@ -829,8 +836,8 @@ TEST_CASE("What comes out before the first visible line is counted", "[PrimeInto
     Model model;
     pim_table(model, 50., 1);
     pim_box(model, 95., 2, Vec3d(15., 15., 8.));
-    // The support may not be given to another tool, but the tool that prints it prints it before its walls.
-    DynamicPrintConfig config = pim_config({ { "flush_into_support", "0" }, { "prime_volume", "4" }, { "draft_shield", "enabled" }, { "skirt_loops", "1" } });
+    // The support may not be given to another tool, but the tool that prints it prints it before its walls. No infill to prime in.
+    DynamicPrintConfig config = pim_config({ { "sparse_infill_density", "0%" }, { "flush_into_support", "0" }, { "prime_volume", "4" }, { "draft_shield", "enabled" }, { "skirt_loops", "1" } });
     for (const auto &item : PIM_SUPPORT)
         config.set_deserialize_strict({ item });
     config.set_deserialize_strict({ { "support_filament", "2" }, { "support_interface_filament", "2" } });

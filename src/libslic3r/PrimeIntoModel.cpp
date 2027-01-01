@@ -239,7 +239,7 @@ static const PrintInstance *own_first_copy(const Print &print, const LayerTools 
 }
 
 void WipingExtrusions::mark_priming(const Print &print, const SupportReach &reach, unsigned int incoming, double need,
-                                    const std::vector<unsigned int> &order, const std::vector<const PrintInstance *> *visits)
+                                    const std::vector<unsigned int> &order, int loaded, const std::vector<const PrintInstance *> *visits)
 {
     const LayerTools  &lt     = *m_layer_tools;
     const PrintConfig &config = print.config();
@@ -258,11 +258,19 @@ void WipingExtrusions::mark_priming(const Print &print, const SupportReach &reac
     // By part: whether "Exclude objects" allows it.
     std::vector<bool>        allowed;
     const PrintInstance     *own_copy = visits != nullptr ? own_first_copy(print, lt, reach, *visits, incoming) : nullptr;
-    // `donor`, whose part it is, must print walls in the copy too: otherwise its own first or last visit of the layer, with
-    // the moves around its tool changes, would go to another copy.
+    // `donor`, whose part it is, must keep the copies that it prints in first and last on the layer: the moves around its tool
+    // changes are in them. It does when it prints walls in this copy too. It also does when it is loaded already, so that no
+    // tool change comes before its first copy, and prints walls in a later copy.
+    const auto keeps_its_ends = [&](const PrintObject &object, unsigned int donor) {
+        if (object_share(print, lt, reach, object, donor) == ObjectShare::OuterWalls)
+            return true;
+        return int(donor) == loaded && order.front() == donor &&
+               std::any_of(std::next(std::find(visits->begin(), visits->end(), own_copy)), visits->end(), [&](const PrintInstance *later) {
+                   return object_share(print, lt, reach, *later->print_object, donor) == ObjectShare::OuterWalls;
+               });
+    };
     const auto allow = [&](const PrintObject &object, size_t copy, unsigned int donor) {
-        return visits == nullptr || (own_copy == &object.instances()[copy] &&
-                                     (donor == incoming || object_share(print, lt, reach, object, donor) == ObjectShare::OuterWalls));
+        return visits == nullptr || (own_copy == &object.instances()[copy] && (donor == incoming || keeps_its_ends(object, donor)));
     };
     const double             filament_flow = get_value_at(config, config.filament_flow_ratio, ConfigFlowDomain::Filament, incoming);
 
@@ -403,7 +411,7 @@ void plan_prime_into_model(const Print &print, ToolOrdering &ordering)
             const bool first_use = used.insert(order[i]).second;
             const bool changes   = i > 0 || (current >= 0 && int(order[i]) != current);
             if (known && changes && ! (first_use && first_use_primed))
-                lt.wiping_extrusions().mark_priming(print, reach, order[i], need, order, state.own_object_only ? &visits : nullptr);
+                lt.wiping_extrusions().mark_priming(print, reach, order[i], need, order, current, state.own_object_only ? &visits : nullptr);
         }
         current = known ? int(order.back()) : -1;
     }

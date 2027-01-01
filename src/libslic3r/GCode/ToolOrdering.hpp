@@ -58,10 +58,10 @@ public:
 
     // Without a prime tower: marks parts of the layer that `incoming` prints first, until `need` mm3 are through its nozzle
     // (PrimeIntoModel.hpp).
-    // `order`: the layer's filaments as the export prints them. `visits`: with "Exclude objects" on, the copies in the
-    // export's order; otherwise null.
+    // `order`: the layer's filaments as the export prints them. `loaded`: the one in hand before, negative when not known.
+    // `visits`: with "Exclude objects" on, the copies in the export's order; otherwise null.
     void   mark_priming(const Print &print, const SupportReach &reach, unsigned int incoming, double need,
-                        const std::vector<unsigned int> &order, const std::vector<const PrintInstance *> *visits);
+                        const std::vector<unsigned int> &order, int loaded, const std::vector<const PrintInstance *> *visits);
     // The mm3 marked for it that way.
     double planned_priming(unsigned int filament) const {
         auto it = m_priming.find(filament);

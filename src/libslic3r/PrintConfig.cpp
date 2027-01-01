@@ -12501,6 +12501,7 @@ void PrintConfigDef::init_fff_params()
         "If the walls are printed with transparent filament, the mixed color infill will be seen outside. "
         "It will not take effect, unless the prime tower is enabled. "
         "The Snapmaker U1 can also use it without a prime tower: after a tool change, the new tool then primes in the infill before it prints walls. "
+        "Just turn the prime tower off and this on: the printer option for it is already on there. "
         "With \"Exclude objects\" on, it primes only in the object that it prints next. This does not work when printing by object.");
     def->set_default_value(new ConfigOptionBool(false));
 
