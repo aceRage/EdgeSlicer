@@ -19,6 +19,7 @@
 #include <libslic3r/GCode/PostProcessor.hpp>
 #include <libslic3r/PrintConfig.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -31,7 +32,12 @@
 #include <thread>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -356,6 +362,122 @@ TEST_CASE("IPC channel delivers the last frame when POLLHUP arrives with POLLIN"
     CHECK(got["type"] == "hello");
 }
 #endif
+
+namespace {
+
+// A channel and the raw other end of its pipe.
+struct RawPeer
+{
+    plugin_ipc::Channel channel;
+#ifdef _WIN32
+    HANDLE peer = INVALID_HANDLE_VALUE;
+    RawPeer()
+    {
+        static std::atomic<int> count{0};
+        const std::wstring      name = L"\\\\.\\pipe\\edge-ipc-test-" + std::to_wstring(::GetCurrentProcessId()) + L"-" + std::to_wstring(++count);
+        HANDLE                  pipe = ::CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                                          PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, nullptr);
+        REQUIRE(pipe != INVALID_HANDLE_VALUE);
+        channel = plugin_ipc::Channel::from_windows_handle(pipe);
+        peer    = ::CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        REQUIRE(peer != INVALID_HANDLE_VALUE);
+    }
+    ~RawPeer() { ::CloseHandle(peer); }
+    bool send(const uint8_t* data, size_t size)
+    {
+        DWORD written = 0;
+        return ::WriteFile(peer, data, DWORD(size), &written, nullptr) && written == size;
+    }
+#else
+    int peer = -1;
+    RawPeer()
+    {
+        int sv[2] = {-1, -1};
+        REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+        channel = plugin_ipc::Channel::from_posix_fd(sv[0]);
+        peer    = sv[1];
+    }
+    ~RawPeer() { ::close(peer); }
+    bool send(const uint8_t* data, size_t size) { return ::write(peer, data, size) == ssize_t(size); }
+#endif
+};
+
+std::vector<uint8_t> frame_of(int id, size_t padding)
+{
+    std::vector<uint8_t> frame;
+    std::string          error;
+    REQUIRE(plugin_ipc::encode_message({{"type", "result"}, {"id", id}, {"message", std::string(padding, 'x')}}, frame, error));
+    return frame;
+}
+
+} // namespace
+
+TEST_CASE("A message that arrives in pieces survives reads that time out", "[PluginIpc][protocol]")
+{
+    RawPeer                    pipe;
+    const std::vector<uint8_t> frame = frame_of(7, 40);
+    std::string                error;
+    nlohmann::json             msg;
+    // In the length, right after it, in the body.
+    size_t sent = 0;
+    for (const size_t upto : {size_t(2), size_t(4), size_t(20)}) {
+        REQUIRE(pipe.send(frame.data() + sent, upto - sent));
+        sent = upto;
+        error.clear();
+        CHECK_FALSE(pipe.channel.read_json(msg, 20, error));
+        CHECK(error == "truncated IPC message");
+    }
+    REQUIRE(pipe.send(frame.data() + sent, frame.size() - sent));
+    plugin_ipc::Channel moved = std::move(pipe.channel);
+    REQUIRE(pipe.send(frame_of(8, 0).data(), frame_of(8, 0).size()));
+    REQUIRE(moved.read_json(msg, 2000, error));
+    CHECK(msg["id"] == 7);
+    REQUIRE(moved.read_json(msg, 2000, error));
+    CHECK(msg["id"] == 8);
+}
+
+TEST_CASE("Reading in 1 ms slices loses no message", "[PluginIpc][protocol]")
+{
+    RawPeer                           pipe;
+    constexpr int                     count = 400;
+    std::vector<std::vector<uint8_t>> frames;
+    for (int i = 0; i < count; ++i)
+        frames.push_back(frame_of(i, size_t(i % 50)));
+    std::atomic<bool> sent_all{true};
+    std::thread       writer([&] {
+        for (int i = 0; i < count; ++i) {
+            // Busy waits of 0 to 1.5 ms before each half: the end of a slice meets the arrival.
+            const auto half = frames[i].size() / 2;
+            const auto wait = [](int us) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
+                while (std::chrono::steady_clock::now() < until) {}
+            };
+            wait(i * 37 % 1500);
+            if (!pipe.send(frames[i].data(), half))
+                sent_all = false;
+            wait(i * 53 % 1500);
+            if (!pipe.send(frames[i].data() + half, frames[i].size() - half))
+                sent_all = false;
+        }
+    });
+    int         got = 0;
+    std::string error;
+    const auto  end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (got < count && std::chrono::steady_clock::now() < end) {
+        nlohmann::json msg;
+        error.clear();
+        if (pipe.channel.read_json(msg, 1, error)) {
+            if (msg["id"] != got)
+                break;
+            ++got;
+        } else if (error != "truncated IPC message")
+            break;
+    }
+    writer.join();
+    INFO(error);
+    CHECK(sent_all);
+    CHECK(got == count);
+}
 
 TEST_CASE("The plugin host is not spawned when no plugin is enabled", "[PluginIpc][spawn]")
 {
