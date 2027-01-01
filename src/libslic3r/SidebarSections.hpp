@@ -117,6 +117,7 @@ struct Placement
 using Placements = std::array<Placement, COUNT>;
 
 // Two columns docked in the same place would share it one above the other: the later one goes outside of every column.
+// A column without sections does not float.
 void separate(const Arrangement &arrangement, Placements &places);
 
 // What the user knows as "the sidebar": column 0, or while that one floats, the first docked column. It has the collapse button.

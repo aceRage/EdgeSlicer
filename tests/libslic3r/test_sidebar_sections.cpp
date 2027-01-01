@@ -284,6 +284,25 @@ TEST_CASE("The moves of the title menu", "[SidebarSections]")
         CHECK(a.is_default());
         CHECK_FALSE(places[0].floating);
     }
+    SECTION("A column that lost its sections keeps no window for the next one")
+    {
+        for (const Section section : ALL)
+            for (const bool close : {false, true}) {
+                INFO(name(section) << (close ? ", closed" : ", moved back"));
+                CHECK(apply_move(a, places, section, Move::Window, at));
+                CHECK(places[1].floating);
+                if (close)
+                    close_window(a, places, 1);
+                else
+                    CHECK(apply_move(a, places, section, Move::Back, at));
+                CHECK(a.is_default());
+                CHECK_FALSE(places[1].floating);
+            }
+        CHECK(apply_move(a, places, Filaments, Move::Window, at));
+        merge(a, places, 0, 1, true);
+        CHECK(a.column(1).empty());
+        CHECK_FALSE(places[1].floating);
+    }
     SECTION("Closing the window of the whole sidebar docks it")
     {
         places[0].floating = true;
@@ -321,6 +340,10 @@ TEST_CASE("The moves of the title menu", "[SidebarSections]")
                 held += a.column(i).size();
             REQUIRE(held == COUNT);
             REQUIRE_FALSE(a.column(0).empty());
+            for (size_t i = 0; i < COUNT; ++i) {
+                const bool empty_window = a.column(i).empty() && places[i].floating;
+                REQUIRE_FALSE(empty_window);
+            }
             Arrangement loaded;
             Placements  loaded_places = places;
             load(save(a, places), loaded, loaded_places);

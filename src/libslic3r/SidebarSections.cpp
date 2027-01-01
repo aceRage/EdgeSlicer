@@ -118,9 +118,13 @@ void separate(const Arrangement &arrangement, Placements &places)
 {
     std::set<std::tuple<Side, int, int>> taken;
     int                                  outer = 0;
-    for (size_t i = 0; i < COUNT; ++i)
-        if (!arrangement.column(i).empty() && !places[i].floating)
+    for (size_t i = 0; i < COUNT; ++i) {
+        // Its window would stay, hidden and with the smallest and largest size that the last sections needed.
+        if (arrangement.column(i).empty())
+            places[i].floating = false;
+        else if (!places[i].floating)
             outer = std::max(outer, places[i].layer);
+    }
     for (size_t i = 0; i < COUNT; ++i) {
         Placement &place = places[i];
         if (arrangement.column(i).empty() || place.floating)
