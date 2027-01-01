@@ -82,6 +82,7 @@ struct View
     Content          content;
     ImVec2           mouse{-1.f, -1.f};
     bool             down  = false;
+    bool             right = false; // the right button
     float            width = 1000.f, height = 800.f;
     std::vector<std::tuple<std::string, int, bool, bool>> asked;
 
@@ -99,6 +100,7 @@ struct View
         io.DeltaTime   = 1.f / 60.f;
         io.MousePos    = mouse;
         io.MouseDown[0] = down;
+        io.MouseDown[1] = right;
         unsigned char* pixels = nullptr;
         int            w = 0, h = 0;
         io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
@@ -406,4 +408,44 @@ TEST_CASE("Page icons: a hidden strip still has the pages, the one shown and the
     strip->DeleteItem(0);
     CHECK(strip->GetItemIcon(0).empty());
     frame->Destroy();
+}
+
+TEST_CASE("Page icons: a right-click names its page and does not open it", "[TabRail]")
+{
+    View view(Side::Left);
+    view.frame();
+    view.frame();
+    CHECK(view.tabs.right_clicked() == -1);
+
+    view.point_at(2);
+    view.frame();
+    view.right = true;
+    CHECK(view.frame() == -1);
+    CHECK(view.tabs.right_clicked() == -1); // on the release, as the tabs
+    view.right = false;
+    CHECK(view.frame() == -1);
+    CHECK(view.tabs.right_clicked() == 2);
+    view.frame();
+    CHECK(view.tabs.right_clicked() == -1); // once
+
+    // Pressed on one icon and released on another, or beside them.
+    view.right = true;
+    view.frame();
+    view.point_at(4);
+    view.right = false;
+    view.frame();
+    CHECK(view.tabs.right_clicked() == -1);
+    view.right = true;
+    view.frame();
+    view.mouse = {600.f, 400.f};
+    view.right = false;
+    view.frame();
+    CHECK(view.tabs.right_clicked() == -1);
+    // Pressed in the view, released on an icon.
+    view.right = true;
+    view.frame();
+    view.point_at(1);
+    view.right = false;
+    view.frame();
+    CHECK(view.tabs.right_clicked() == -1);
 }

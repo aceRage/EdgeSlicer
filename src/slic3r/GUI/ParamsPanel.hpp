@@ -179,6 +179,8 @@ class ParamsPanel : public wxPanel
         // The icons' content for the 3D view's frame, with positions on the screen; no pages when there are none to show.
         TabRailLayout::Content page_icons() const;
         void select_page(int item);
+        // The menu a right-click on the page's tab opens, at the mouse in `where`.
+        void show_page_menu(int item, wxWindow *where);
         void switch_to_global();
         void switch_to_object(bool with_tips = false);
         // Edge MCP: whether the Process panel's Global / Objects switch is on Objects.

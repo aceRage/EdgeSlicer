@@ -9012,6 +9012,9 @@ void GLCanvas3D::_render_page_tabs()
     if (const int page = m_page_tabs.render(*wxGetApp().imgui(), m_is_dark, ImVec4(changed.Red() / 255.f, changed.Green() / 255.f, changed.Blue() / 255.f, 1.f)); page >= 0)
         if (ParamsPanel* params = wxGetApp().params_panel(); params != nullptr)
             params->select_page(page);
+    if (const int page = m_page_tabs.right_clicked(); page >= 0)
+        if (ParamsPanel* params = wxGetApp().params_panel(); params != nullptr)
+            params->show_page_menu(page, m_canvas);
 }
 
 void GLCanvas3D::_render_view_options()
