@@ -19,6 +19,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <exception>
 #include <mutex>
@@ -173,7 +174,9 @@ struct PluginHandoffWindow::Impl
     std::string             start_error;
     std::deque<std::string> queued;
     Clock::time_point       first_at{}, last_at{};
-    int                     checking   = 0; // messages being checked; their sender may already be running again
+    // Messages whose check has begun and has ended, in this order; a sender may run again before its
+    // check has ended.
+    std::uint64_t           checks_begun = 0, checks_ended = 0;
     bool                    delivering = false;
     int                     flushing   = 0;
     bool                    stopping   = false;
@@ -224,6 +227,21 @@ struct PluginHandoffWindow::Impl
 
         if (!::InSendMessage()) // this thread itself never sends
             return FALSE;
+        struct Checking
+        {
+            Impl& impl;
+            explicit Checking(Impl& i) : impl(i)
+            {
+                std::lock_guard<std::mutex> lock(impl.mutex);
+                ++impl.checks_begun;
+            }
+            ~Checking()
+            {
+                std::lock_guard<std::mutex> lock(impl.mutex);
+                ++impl.checks_ended;
+                impl.cv.notify_all();
+            }
+        } in_check{*this};
         std::vector<Sender> senders = own_senders(session, window_tid);
         struct CloseSenders
         {
@@ -235,21 +253,6 @@ struct PluginHandoffWindow::Impl
                         ::CloseHandle(s.thread);
             }
         } close_senders{senders};
-        struct Checking
-        {
-            Impl& impl;
-            explicit Checking(Impl& i) : impl(i)
-            {
-                std::lock_guard<std::mutex> lock(impl.mutex);
-                ++impl.checking;
-            }
-            ~Checking()
-            {
-                std::lock_guard<std::mutex> lock(impl.mutex);
-                --impl.checking;
-                impl.cv.notify_all();
-            }
-        } in_check{*this};
         // The answer, at once as OrcaSlicer gives it. `data` is gone from here on.
         ::ReplyMessage(TRUE);
         if (!one_was_released(session, window_tid, senders)) {
@@ -359,8 +362,9 @@ struct PluginHandoffWindow::Impl
             cv.wait(lock, [this] { return stopping || !queued.empty(); });
             // A little time for the next file of the same export, unless somebody waits for this one.
             while (!stopping && flushing == 0) {
-                const auto due = std::min(last_at + std::chrono::milliseconds(options.quiet_ms),
-                                          first_at + std::chrono::milliseconds(options.max_wait_ms));
+                const auto latest = first_at + std::chrono::milliseconds(options.max_wait_ms);
+                const auto due    = checks_begun != checks_ended ? latest : // the next one may be this plugin's
+                                                                   std::min(last_at + std::chrono::milliseconds(options.quiet_ms), latest);
                 if (Clock::now() >= due)
                     break;
                 cv.wait_until(lock, due);
@@ -438,7 +442,9 @@ void PluginHandoffWindow::flush()
     std::unique_lock<std::mutex> lock(impl.mutex);
     ++impl.flushing;
     impl.cv.notify_all();
-    impl.cv.wait(lock, [&impl] { return impl.stopping || (impl.checking == 0 && impl.queued.empty() && !impl.delivering); });
+    // Only what was sent before: another program's messages must not hold this up.
+    const std::uint64_t begun = impl.checks_begun;
+    impl.cv.wait(lock, [&impl, begun] { return impl.stopping || (impl.checks_ended >= begun && impl.queued.empty() && !impl.delivering); });
     --impl.flushing;
 }
 

@@ -247,13 +247,15 @@ struct WindowSearch
 {
     DWORD             pid;
     std::wstring      class_name;
+    bool              any_marks;
     std::vector<HWND> found;
 };
 
-// The search the plugins do: every top-level window, own process, class, both marks.
-std::vector<HWND> find_windows(DWORD pid, const std::wstring& class_name)
+// The search the plugins do: every top-level window, own process, class, both marks. From another
+// process the marks of a helper's window cannot be read (its job has names of its own): any_marks.
+std::vector<HWND> find_windows(DWORD pid, const std::wstring& class_name, bool any_marks = false)
 {
-    WindowSearch search{pid, class_name, {}};
+    WindowSearch search{pid, class_name, any_marks, {}};
     ::EnumWindows(
         [](HWND hwnd, LPARAM param) -> BOOL {
             auto& s     = *reinterpret_cast<WindowSearch*>(param);
@@ -261,8 +263,8 @@ std::vector<HWND> find_windows(DWORD pid, const std::wstring& class_name)
             ::GetWindowThreadProcessId(hwnd, &owner);
             wchar_t name[64] = {};
             ::GetClassNameW(hwnd, name, 64);
-            if (owner == s.pid && s.class_name == name && ::GetPropW(hwnd, L"Instance_Hash_Minor") != nullptr &&
-                ::GetPropW(hwnd, L"Instance_Hash_Major") != nullptr)
+            if (owner == s.pid && s.class_name == name &&
+                (s.any_marks || (::GetPropW(hwnd, L"Instance_Hash_Minor") != nullptr && ::GetPropW(hwnd, L"Instance_Hash_Major") != nullptr)))
                 s.found.push_back(hwnd);
             return TRUE;
         },
@@ -590,7 +592,7 @@ def by_window(path, quoted=True, timeout=False):
     if timeout:
         user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
         return bool(user32.SendMessageTimeoutW(found[0], 0x004A, 0, ctypes.byref(data), 0x0003, 5000, None))
-    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p]
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p]
     user32.SendMessageW.restype = ctypes.c_ssize_t
     return bool(user32.SendMessageW(found[0], 0x004A, None, ctypes.byref(data)))
 
@@ -780,7 +782,7 @@ TEST_CASE("Plugin hand-off: another program's message is never taken, also while
     run_steps({{"window", "first.stl"}});
     const std::int64_t pid = plugin_ipc::PluginHostClient::instance().child_pid_for_testing();
     REQUIRE(pid > 0);
-    const std::vector<HWND> found = find_windows(DWORD(pid), L"wxWindowNR");
+    const std::vector<HWND> found = find_windows(DWORD(pid), L"wxWindowNR", true);
     REQUIRE(found.size() == 1);
     std::atomic<bool> stop{false};
     std::atomic<int>  sent{0};

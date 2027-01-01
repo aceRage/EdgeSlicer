@@ -399,6 +399,8 @@ fs::path written_out(const fs::path& path)
     for (const fs::path& part : components(path.relative_path())) {
         if (part.wstring().find_first_of(L"*?\"<>|") != std::wstring::npos)
             return {};
+        if (cur.back() != L'\\')
+            cur.push_back(L'\\');
         WIN32_FIND_DATAW found{};
         const HANDLE     h = ::FindFirstFileW((cur + part.wstring()).c_str(), &found);
         if (h == INVALID_HANDLE_VALUE)
@@ -407,8 +409,6 @@ fs::path written_out(const fs::path& path)
         if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0) &&
             found.dwReserved0 != IO_REPARSE_TAG_MOUNT_POINT)
             return {};
-        if (cur.back() != L'\\')
-            cur.push_back(L'\\');
         cur += found.cFileName;
     }
     return fs::path(cur);

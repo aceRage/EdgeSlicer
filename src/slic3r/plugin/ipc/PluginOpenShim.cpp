@@ -38,6 +38,13 @@
 #include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -416,7 +423,17 @@ std::string handoff_program_path()
     if (!file.empty() && fs::is_regular_file(file, ec))
         return utf8_path(file);
     file.clear();
+#ifdef _WIN32
+    // In the sandbox this names a folder inside the package's own one that may not be there yet.
+    wchar_t     buf[MAX_PATH + 1] = {};
+    const DWORD n                 = ::GetTempPathW(MAX_PATH + 1, buf);
+    if (n == 0 || n > MAX_PATH)
+        return {};
+    const fs::path temp(buf);
+    fs::create_directories(temp, ec);
+#else
     const fs::path temp = fs::temp_directory_path(ec);
+#endif
     if (ec)
         return {};
     // A new folder each time, so nothing that lies there already can stand in for the file.
