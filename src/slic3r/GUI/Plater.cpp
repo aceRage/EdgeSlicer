@@ -98,6 +98,7 @@
 #include <wx/timer.h>
 #include <wx/tokenzr.h>
 #include <wx/aui/aui.h>
+#include <wx/display.h>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Format/STL.hpp"
@@ -13348,6 +13349,9 @@ enum ExportingStatus{
 class DockArt : public wxAuiDefaultDockArt
 {
 public:
+    // Every floating window has its own copy.
+    wxAuiDockArt *Clone() override { return new DockArt(*this); }
+
     void DrawGripper(wxDC &dc, wxWindow *window, const wxRect &rect, wxAuiPaneInfo &) override
     {
         dc.SetPen(*wxTRANSPARENT_PEN);
@@ -13361,7 +13365,6 @@ public:
     }
 };
 
-// TODO: listen on dark ui change
 class FloatFrame : public wxAuiFloatingFrame
 {
 public:
@@ -13374,9 +13377,9 @@ public:
                                  wxFRAME_FLOAT_ON_PARENT | wxCLIP_CHILDREN)
     {
         wxGetApp().UpdateFrameDarkUI(this);
-        // The title bar of this window moves it: no grip as well.
-        if (wxAuiManager *inner = wxAuiManager::GetManager(this))
-            inner->GetArtProvider()->SetMetric(wxAUI_DOCKART_GRIPPER_SIZE, 0);
+        // The title bar of this window moves it: no grip as well. (GetManager(this) is the main window's manager, not this
+        // window's own.)
+        GetAuiManager().GetArtProvider()->SetMetric(wxAUI_DOCKART_GRIPPER_SIZE, 0);
         // Bound handlers run before wxAuiFloatingFrame's own, which closes the pane.
         Bind(wxEVT_CLOSE_WINDOW, [this, pane_window = pane.window](wxCloseEvent& evt) {
             wxAuiManager*  mgr     = GetOwnerManager();
@@ -13410,6 +13413,67 @@ public:
     virtual wxAuiFloatingFrame* CreateFloatingFrame(wxWindow* parent, const wxAuiPaneInfo& p) override
     {
         return new FloatFrame(parent, this, p);
+    }
+
+    static void apply_colours(wxAuiManager &mgr, bool is_dark)
+    {
+        const wxColour sash = is_dark ? wxColour(38, 46, 48) : wxColour(206, 206, 206);
+        wxAuiDockArt  *art  = mgr.GetArtProvider();
+        art->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR, sash);
+        art->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, *wxWHITE);
+        art->SetColour(wxAUI_DOCKART_SASH_COLOUR, sash);
+        art->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
+    }
+
+    // After a light/dark or theme change, the floating windows too.
+    void apply_colours(bool is_dark)
+    {
+        apply_colours(*this, is_dark);
+        const wxAuiPaneInfoArray &panes = GetAllPanes();
+        for (size_t i = 0; i < panes.GetCount(); ++i)
+            if (auto *frame = dynamic_cast<wxAuiFloatingFrame *>(panes[i].frame); frame != nullptr) {
+                apply_colours(frame->GetAuiManager(), is_dark);
+                wxGetApp().UpdateFrameDarkUI(frame);
+                frame->Refresh();
+            }
+    }
+
+    // A project that is not on screen has no windows on screen either. Update() shows them again.
+    void hide_floating_frames()
+    {
+        const wxAuiPaneInfoArray &panes = GetAllPanes();
+        for (size_t i = 0; i < panes.GetCount(); ++i)
+            if (panes[i].frame != nullptr)
+                panes[i].frame->Hide();
+    }
+
+    // After a perspective was loaded, before Update(): a floating window saved on a monitor that is gone opens on one that is
+    // there.
+    void keep_floating_panes_on_screen()
+    {
+        std::vector<SidebarSections::Rect> screens;
+        for (unsigned int i = 0; i < wxDisplay::GetCount(); ++i) {
+            const wxDisplay display(i);
+            const wxRect    area = display.GetClientArea();
+            if (area.IsEmpty())
+                continue;
+            screens.insert(display.IsPrimary() ? screens.begin() : screens.end(), {area.x, area.y, area.width, area.height});
+        }
+        wxAuiPaneInfoArray &panes = GetAllPanes();
+        for (size_t i = 0; i < panes.GetCount(); ++i) {
+            wxAuiPaneInfo &pane = panes[i];
+            if (!pane.IsFloating() || !pane.floating_pos.IsFullySpecified())
+                continue;
+            const wxSize                size  = pane.floating_size.IsFullySpecified() ? pane.floating_size : pane.best_size;
+            const SidebarSections::Rect saved{pane.floating_pos.x, pane.floating_pos.y, size.x, size.y};
+            const SidebarSections::Rect shown = SidebarSections::rect_on_screens(saved, screens, GetManagedWindow()->FromDIP(30),
+                                                                                 GetManagedWindow()->FromDIP(80));
+            if (shown == saved)
+                continue;
+            BOOST_LOG_TRIVIAL(info) << "window layout: the window of \"" << pane.name.ToUTF8().data() << "\" was saved off the screens; moved";
+            pane.FloatingPosition(shown.x, shown.y);
+            pane.FloatingSize(shown.w, shown.h);
+        }
     }
 };
 
@@ -14529,6 +14593,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                 uv_pane.Hide();
 
             sidebar_layout.is_collapsed = !sidebar.IsShown();
+            m_aui_mgr.keep_floating_panes_on_screen();
         }
         apply_sidebar_grip();
 
@@ -15203,6 +15268,8 @@ void Plater::priv::update_sidebar(bool force_update) {
     if (needs_update) {
         notification_manager->set_sidebar_collapsed(sidebar.IsShown());
         m_aui_mgr.Update();
+        if (!q->is_active_project())
+            m_aui_mgr.hide_floating_frames();
     }
 }
 
@@ -22012,11 +22079,7 @@ void Plater::priv::apply_color_mode()
     const bool is_dark         = wxGetApp().dark_mode();
     wxColour   orca_color      = wxColour(59, 68, 70);//wxColour(ColorRGBA::ORCA().r_uchar(), ColorRGBA::ORCA().g_uchar(), ColorRGBA::ORCA().b_uchar());
     orca_color                 = is_dark ? StateColor::darkModeColorFor(orca_color) : StateColor::lightModeColorFor(orca_color);
-    wxColour sash_color = is_dark ? wxColour(38, 46, 48) : wxColour(206, 206, 206);
-    m_aui_mgr.GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR, sash_color);
-    m_aui_mgr.GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, *wxWHITE);
-    m_aui_mgr.GetArtProvider()->SetColour(wxAUI_DOCKART_SASH_COLOUR, sash_color);
-    m_aui_mgr.GetArtProvider()->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
+    m_aui_mgr.apply_colours(is_dark);
 
     if (sidebar)
         sidebar->update_color_mix_panel();
@@ -23959,6 +24022,7 @@ void Plater::on_project_hidden()
     }
     p->auto_reslice_timer.Stop();
     p->auto_reslice_pending = false;
+    p->m_aui_mgr.hide_floating_frames(); // on_project_shown() brings them back
 }
 
 void Plater::on_project_shown()
@@ -33000,6 +33064,7 @@ void Plater::sys_color_changed()
 {
     p->preview->sys_color_changed();
     p->sidebar->sys_color_changed();
+    p->m_aui_mgr.apply_colours(wxGetApp().dark_mode());
     p->menus.sys_color_changed();
     if (p->m_select_machine_dlg) p->m_select_machine_dlg->sys_color_changed();
 
