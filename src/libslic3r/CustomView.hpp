@@ -10,13 +10,17 @@
 //       "process": { "hidden_pages": ["Others"],
 //                    "sections":     { "Quality": { "hidden": ["Ironing"] } },
 //                    "hidden_keys":  ["seam_gap"],
-//                    "shown_keys":   [] },
+//                    "shown_keys":   [],
+//                    "frequent":     ["layer_height", "wall_loops"] },
 //       "filament": {}, "printer": {} } } }
 //
 // Pages and sections are named by their English title in the source, all extruder pages together "extruder", a
 // section without a title "#1", "#2" ... in its page; a settings row by the key of its first setting, without
 // "#index". The object, part and layer tabs use the process part. A setting is stored per kind and not under its
 // page, so it stays hidden when a later version moves it.
+//
+// "frequent" (process only) is the user's own list for the "Frequent" page, in its order. Without it that page is the
+// one the other views have: four settings, on the object, part and layer tabs only.
 //
 // The order of pages, sections and rows ("page_order", "order", "line_order") and further layouts may come later:
 // whatever this version does not know stays in the file as it is. The file never goes into a project or preset.
@@ -27,9 +31,11 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Slic3r {
 
@@ -42,7 +48,9 @@ struct CustomViewSets
     std::map<std::string, std::set<std::string>> hidden_sections; // page -> sections, no empty entries
     std::set<std::string>                        hidden_keys;
     std::set<std::string>                        shown_keys;      // shown although the base hides them
+    std::optional<std::vector<std::string>>      frequent;        // the "Frequent" page once the user changed it, rows as above
 
+    // Nothing hidden or ticked.
     bool empty() const { return hidden_pages.empty() && hidden_sections.empty() && hidden_keys.empty() && shown_keys.empty(); }
     bool page_hidden(const std::string &page) const { return hidden_pages.count(page) != 0; }
     bool section_hidden(const std::string &page, const std::string &section) const;
@@ -53,13 +61,27 @@ struct CustomViewSets
     void hide_key(const std::string &key);
     void show_key(const std::string &key, bool base_shows);
 
+    // The view_key of the page, and its settings while the user has not changed them.
+    static constexpr const char           *frequent_page = "Frequent";
+    static const std::vector<std::string> &default_frequent();
+    const std::vector<std::string>        &frequent_keys() const { return frequent ? *frequent : default_frequent(); }
+    bool                                   on_frequent(const std::string &key) const;
+    // Adds the row at the end, or removes it.
+    void                                   set_frequent(const std::string &key, bool on);
+    // Two rows change places.
+    void                                   swap_frequent(const std::string &a, const std::string &b);
+
     bool operator==(const CustomViewSets &o) const
     {
         return hidden_pages == o.hidden_pages && hidden_sections == o.hidden_sections && hidden_keys == o.hidden_keys &&
-               shown_keys == o.shown_keys;
+               shown_keys == o.shown_keys && frequent == o.frequent;
     }
     bool operator!=(const CustomViewSets &o) const { return !(*this == o); }
 };
+
+// What the "Frequent" page of a tab lists: `sets` as ViewFilter::custom, nullptr in the other views; `items` for the
+// object, part and layer tabs, not the Process tab. Empty: no page.
+std::vector<std::string> frequent_page_rows(const CustomViewSets *sets, bool items);
 
 struct CustomViewLayout
 {

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -16558,9 +16558,6 @@ msgstr "Pagrindo tipas"
 msgid "Flushing volumes"
 msgstr "Valymo tūriai"
 
-msgid "Color Mixing Match"
-msgstr "Spalvų maišymo parinkimas"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16577,6 +16574,9 @@ msgstr ""
 "Parinktos spalvos gali skirtis nuo pradinio modelio.\n"
 "2. Spalvų susiejimo sąrašo tvarka gali skirtis nuo spalvų maišymo sąrašo "
 "tvarkos."
+
+msgid "Color Mixing Match"
+msgstr "Spalvų maišymo parinkimas"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "Modelio neaptikta. Norėdami tęsti, importuokite daugiaspalvį modelį."
@@ -21685,6 +21685,9 @@ msgstr "pilnas profilio pavadinimas"
 msgid "symbolic profile name"
 msgstr "simbolinis profilio pavadinimas"
 
+msgid "Frequent"
+msgstr "Dažnai"
+
 msgid "Line width"
 msgstr "Linijos plotis"
 
@@ -22141,9 +22144,6 @@ msgid ""
 msgstr ""
 "Klasikinės sienos: šie nustatymai skirti Arachne; įjunkite „Smulkios "
 "detalės“ arba „Aptikti plonas sieneles“, kad būtų spausdinamos plonos dalys."
-
-msgid "Frequent"
-msgstr "Dažnai"
 
 #, c-format
 msgid ""
@@ -62265,6 +62265,12 @@ msgstr "Slėpti skyrių „%s“"
 msgid "Show section \"%s\""
 msgstr "Rodyti skyrių „%s“"
 
+msgid "Add to Frequent"
+msgstr "Pridėti prie „Dažnai“"
+
+msgid "Remove from Frequent"
+msgstr "Pašalinti iš „Dažnai“"
+
 msgid "Show this setting again"
 msgstr "Vėl rodyti šį nustatymą"
 
@@ -62304,6 +62310,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "Įrašo čia rodomą išdėstymą į failą."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"„Dažnai“ yra pirmasis proceso nustatymų puslapis. Į jį pridėtas nustatymas "
+"lieka ir savo puslapyje."
+
 msgid "Reset this page"
 msgstr "Atkurti šį puslapį"
 
@@ -62318,6 +62331,9 @@ msgid ""
 "settings?"
 msgstr ""
 "Vėl rodyti viską, ką paslėpėte proceso, gijos ir spausdintuvo nustatymuose?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Puslapyje „Dažnai“ vėl bus numatytieji nustatymai."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "„Gerai“ ir „Taikyti“ taip pat perjungia nustatymus į savą rodinį."

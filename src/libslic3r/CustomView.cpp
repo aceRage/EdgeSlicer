@@ -8,6 +8,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
 
+#include <algorithm>
 #include <limits>
 
 namespace Slic3r {
@@ -57,6 +58,47 @@ void CustomViewSets::show_key(const std::string &key, bool base_shows)
         shown_keys.insert(key);
 }
 
+const std::vector<std::string> &CustomViewSets::default_frequent()
+{
+    static const std::vector<std::string> keys{ "layer_height", "sparse_infill_density", "wall_loops", "enable_support" };
+    return keys;
+}
+
+bool CustomViewSets::on_frequent(const std::string &key) const
+{
+    const std::vector<std::string> &keys = frequent_keys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
+void CustomViewSets::set_frequent(const std::string &key, bool on)
+{
+    if (on_frequent(key) == on)
+        return;
+    std::vector<std::string> keys = frequent_keys();
+    if (on)
+        keys.push_back(key);
+    else
+        keys.erase(std::find(keys.begin(), keys.end(), key));
+    frequent = std::move(keys);
+}
+
+void CustomViewSets::swap_frequent(const std::string &a, const std::string &b)
+{
+    std::vector<std::string> keys = frequent_keys();
+    const auto               at_a = std::find(keys.begin(), keys.end(), a), at_b = std::find(keys.begin(), keys.end(), b);
+    if (at_a == keys.end() || at_b == keys.end() || at_a == at_b)
+        return;
+    std::iter_swap(at_a, at_b);
+    frequent = std::move(keys);
+}
+
+std::vector<std::string> frequent_page_rows(const CustomViewSets *sets, bool items)
+{
+    if (sets != nullptr && sets->frequent)
+        return *sets->frequent;
+    return items ? CustomViewSets::default_frequent() : std::vector<std::string>();
+}
+
 const CustomViewSets *CustomViewLayout::sets(CustomViewKind kind) const
 {
     switch (kind) {
@@ -101,6 +143,21 @@ Strings present_keys(const Strings &keys)
     return out;
 }
 
+// The user's own list, each setting once. A list with nothing readable in it is no list; an empty one is.
+std::optional<std::vector<std::string>> frequent_of(const json *list)
+{
+    if (list == nullptr || !list->is_array())
+        return std::nullopt;
+    std::vector<std::string> out;
+    for (const json &entry : *list)
+        if (entry.is_string() && !entry.get_ref<const std::string &>().empty())
+            if (std::string key = present_key(entry.get<std::string>()); std::find(out.begin(), out.end(), key) == out.end())
+                out.push_back(std::move(key));
+    if (out.empty() && !list->empty())
+        return std::nullopt;
+    return out;
+}
+
 const char *base_name(ViewChoice base)
 {
     return base == ViewChoice::Basic ? "basic" : base == ViewChoice::Bambu ? "bambu" : "advanced";
@@ -127,6 +184,7 @@ CustomViewSets sets_of(const json *part)
     // Hidden wins, as in line_show().
     for (const std::string &key : sets.hidden_keys)
         sets.shown_keys.erase(key);
+    sets.frequent = frequent_of(member(*part, "frequent"));
     return sets;
 }
 
@@ -186,6 +244,12 @@ void put_sets(json &layout, const char *name, const CustomViewSets &sets)
         put_list(part, "hidden_keys", sets.hidden_keys);
     if (sets.shown_keys != before.shown_keys)
         put_list(part, "shown_keys", sets.shown_keys);
+    if (sets.frequent != before.frequent) {
+        if (sets.frequent)
+            part["frequent"] = *sets.frequent;
+        else
+            part.erase("frequent");
+    }
 }
 
 // A discarded value when the text is no layout file.

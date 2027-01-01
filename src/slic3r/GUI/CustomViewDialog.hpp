@@ -63,6 +63,12 @@ public:
     void go_to_page(const std::string& key);
     // The page the selected row is of; -1 for none.
     int  selected_page() const;
+    // The "Frequent" page. The setting selected, here or on its own page, empty for another row or one that cannot be
+    // added; whether it is the row on "Frequent".
+    std::string selected_setting() const;
+    bool        frequent_row_selected() const;
+    void        toggle_frequent();
+    void        move_frequent(bool up);
     void rescale();
 
     // After a click on a box: false when it was refused (no page would be left).
@@ -78,12 +84,17 @@ protected:
 private:
     struct Item
     {
-        int page = -1, section = -1, row = -1;
-        int depth() const { return row >= 0 ? 2 : section >= 0 ? 1 : 0; }
+        int page = -1, section = -1, row = -1; // no section: the row'th setting on "Frequent"
+        int depth() const { return (section >= 0 ? 1 : 0) + (row >= 0 ? 1 : 0); }
+        bool on_frequent() const { return section < 0 && row >= 0; }
         bool operator==(const Item& o) const { return page == o.page && section == o.section && row == o.row; }
     };
 
     void                       rebuild();
+    // The setting as a row of its own page.
+    Item                       own_row(const Item& item) const;
+    bool                       is_frequent_page(int page) const;
+    void                       show_menu(wxMouseEvent& event);
     CustomViewEditor::Tick     tick_of(const Item& item) const;
     wxString                   name_of(const Item& item) const;
     wxString                   note_of(const Item& item) const;
@@ -100,6 +111,7 @@ private:
     const CustomViewNames&                             m_names;
     CustomViewKind                                     m_kind = CustomViewKind::Process;
     std::vector<Item>                                  m_items; // the rows on show
+    std::vector<CustomViewEditor::Place>               m_frequent; // as in m_items
     std::map<CustomViewKind, std::map<std::pair<int, int>, bool>> m_open; // (page, section or -1)
     wxString                                           m_filter;
     ScalableBitmap                                     m_box_on, m_box_part, m_box_off;
@@ -117,6 +129,7 @@ protected:
 private:
     void apply();
     void refresh();
+    void update_frequent_buttons();
     void import_layout();
     void export_layout();
     void on_char_hook(wxKeyEvent& event);
@@ -133,6 +146,9 @@ private:
     CustomViewTree*  m_tree    = nullptr;
     Label*           m_message = nullptr;
     Button*          m_reset_page = nullptr;
+    Button*          m_frequent   = nullptr; // adds or removes
+    Button*          m_up         = nullptr;
+    Button*          m_down       = nullptr;
 };
 
 // Opens the window over the top-level window of `from`.

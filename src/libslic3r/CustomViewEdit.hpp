@@ -22,6 +22,7 @@ struct CustomViewCatalogue
     {
         std::vector<std::string> ids; // the option ids of the line, the first one names it
         ConfigOptionMode         mode = comSimple;
+        bool                     can_copy = true; // to the "Frequent" page
         std::string key() const { return ids.empty() ? std::string() : SettingsViewKeys::base_key(ids.front()); }
     };
     struct Section
@@ -66,10 +67,24 @@ public:
     // show). section and row -1: the page, the section. False as above.
     bool set_shown(CustomViewKind kind, int page, int section, int row, bool on);
 
+    // The process settings' "Frequent" page, one of the catalogue without sections: its rows in order, as the places
+    // they have on their own pages. Rows the catalogue does not have stay in the layout and are left out here.
+    struct Place
+    {
+        size_t page, section, row;
+        bool operator==(const Place &o) const { return page == o.page && section == o.section && row == o.row; }
+    };
+    std::vector<Place> frequent() const;
+    bool               on_frequent(const std::string &key) const { return m_layout.process.on_frequent(key); }
+    void               set_frequent(const std::string &key, bool on);
+    // One place up or down; false at the end of the list.
+    bool               can_move_frequent(const std::string &key, bool up) const { return !frequent_neighbour(key, up).empty(); }
+    void               move_frequent(const std::string &key, bool up);
+
     void set_base(ViewChoice base);
     // The page as its base shows it.
     void reset_page(CustomViewKind kind, size_t page);
-    // Nothing hidden and nothing added; the base stays.
+    // Nothing hidden and nothing added, "Frequent" as it was; the base stays.
     void reset_all();
     // Another layout in one step (an import).
     void replace(const CustomViewLayout &layout);
@@ -84,6 +99,7 @@ private:
     bool       base_shows(const CustomViewCatalogue::Row &row) const;
     bool       wanted(CustomViewKind kind, const CustomViewCatalogue::Row &row) const;
     bool       a_page_is_left(CustomViewKind kind) const;
+    std::string frequent_neighbour(const std::string &key, bool up) const;
     bool       change(CustomViewKind kind, const std::function<void()> &what);
     void       show_row(CustomViewKind kind, const CustomViewCatalogue::Row &row);
     // Turns "the page is hidden" into "all its sections are", and a section into its settings, so that one can be shown.

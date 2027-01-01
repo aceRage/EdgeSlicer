@@ -165,6 +165,10 @@ CustomLine custom_line(const ViewFilter &filter, const std::vector<std::string> 
     // Developer lines come with Developer mode only, ticked or not.
     if (option_ids.empty() || (line_mode == comDevelop && filter.level < comDevelop))
         return out;
+    if (filter.picked) {
+        out.show = filter.container_hidden ? LineShow::Hidden : LineShow::Shown;
+        return out;
+    }
     const std::string key      = row.empty() ? SettingsViewKeys::base_key(option_ids.front()) : row;
     const LineShow    base     = base_line_show(filter, option_ids, line_mode);
     const bool        wanted   = shown(base) || filter.custom->shown_keys.count(key) != 0;

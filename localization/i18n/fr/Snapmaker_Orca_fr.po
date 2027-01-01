@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -16829,9 +16829,6 @@ msgstr "Type de plaque"
 msgid "Flushing volumes"
 msgstr "Volumes de purge"
 
-msgid "Color Mixing Match"
-msgstr "Associer les mélanges"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16849,6 +16846,9 @@ msgstr ""
 "d’origine.\n"
 "2. L’ordre de la liste Mappage des couleurs peut différer de celui de la "
 "liste Mélange de couleurs."
+
+msgid "Color Mixing Match"
+msgstr "Associer les mélanges"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "Aucun modèle détecté. Importez un modèle multicolore pour continuer."
@@ -22088,6 +22088,9 @@ msgstr "nom complet du profil"
 msgid "symbolic profile name"
 msgstr "nom symbolique du profil"
 
+msgid "Frequent"
+msgstr "Fréquent"
+
 msgid "Line width"
 msgstr "Largeur de ligne"
 
@@ -22555,9 +22558,6 @@ msgid ""
 msgstr ""
 "Parois classiques : ces réglages concernent Arachne ; activez Détails fins "
 "ou Détecter les parois fines pour imprimer les parties fines."
-
-msgid "Frequent"
-msgstr "Fréquent"
 
 #, c-format
 msgid ""
@@ -63833,6 +63833,12 @@ msgstr "Masquer la section « %s »"
 msgid "Show section \"%s\""
 msgstr "Afficher la section « %s »"
 
+msgid "Add to Frequent"
+msgstr "Ajouter à « Fréquent »"
+
+msgid "Remove from Frequent"
+msgstr "Retirer de « Fréquent »"
+
 msgid "Show this setting again"
 msgstr "Afficher à nouveau ce réglage"
 
@@ -63872,6 +63878,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "Enregistre dans un fichier la disposition affichée ici."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"« Fréquent » est la première page des réglages de traitement. Un réglage que "
+"vous y ajoutez reste aussi sur sa propre page."
+
 msgid "Reset this page"
 msgstr "Réinitialiser cette page"
 
@@ -63887,6 +63900,9 @@ msgid ""
 msgstr ""
 "Afficher à nouveau tout ce que vous avez masqué dans les réglages de "
 "traitement, de filament et d’imprimante ?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "La page « Fréquent » retrouve ses réglages par défaut."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK et Appliquer font aussi passer les réglages à la vue personnalisée."

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -16046,9 +16046,6 @@ msgstr "베드 유형"
 msgid "Flushing volumes"
 msgstr "버리기 볼륨"
 
-msgid "Color Mixing Match"
-msgstr "색상 혼합 맞춤"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16064,6 +16061,9 @@ msgstr ""
 "1. 색상 혼합 맞춤은 공식 권장 필라멘트를 기준으로 합니다. 맞춘 색상은 원래 모"
 "델과 다를 수 있습니다.\n"
 "2. 색상 매핑 목록의 순서는 색상 혼합 목록의 순서와 다를 수 있습니다."
+
+msgid "Color Mixing Match"
+msgstr "색상 혼합 맞춤"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "모델이 감지되지 않습니다. 계속하려면 다색 모델을 가져오세요."
@@ -20969,6 +20969,9 @@ msgstr "전체 프로필 이름"
 msgid "symbolic profile name"
 msgstr "기호 프로필 이름"
 
+msgid "Frequent"
+msgstr "빈도"
+
 msgid "Line width"
 msgstr "선 너비"
 
@@ -21419,9 +21422,6 @@ msgid ""
 msgstr ""
 "클래식 벽: 이 설정은 Arachne용입니다. 가는 부분을 출력하려면 '미세 디테일' 또"
 "는 '얇은 벽 감지'를 켜세요."
-
-msgid "Frequent"
-msgstr "빈도"
 
 #, c-format
 msgid ""
@@ -59805,6 +59805,12 @@ msgstr "\"%s\" 섹션 숨기기"
 msgid "Show section \"%s\""
 msgstr "\"%s\" 섹션 표시"
 
+msgid "Add to Frequent"
+msgstr "\"빈도\"에 추가"
+
+msgid "Remove from Frequent"
+msgstr "\"빈도\"에서 제거"
+
 msgid "Show this setting again"
 msgstr "이 설정 다시 표시"
 
@@ -59841,6 +59847,13 @@ msgstr "파일에서 레이아웃을 불러옵니다. 확인 또는 적용을 �
 msgid "Save the layout shown here to a file."
 msgstr "여기에 표시된 레이아웃을 파일로 저장합니다."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"\"빈도\"는 프로세스 설정의 첫 번째 페이지입니다. 여기에 추가한 설정은 원래 페"
+"이지에도 그대로 남습니다."
+
 msgid "Reset this page"
 msgstr "이 페이지 초기화"
 
@@ -59854,6 +59867,9 @@ msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
 msgstr "프로세스, 필라멘트, 프린터 설정에서 숨긴 항목을 모두 다시 표시할까요?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "\"빈도\" 페이지가 기본 설정으로 돌아갑니다."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "확인 및 적용을 누르면 설정이 사용자 지정 보기로 전환됩니다."

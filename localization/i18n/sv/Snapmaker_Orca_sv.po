@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -16378,9 +16378,6 @@ msgstr "Typ av byggplatta"
 msgid "Flushing volumes"
 msgstr "Rensnings volymer"
 
-msgid "Color Mixing Match"
-msgstr "Matchning med färgblandning"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -16397,6 +16394,9 @@ msgstr ""
 "filamenten. De matchade färgerna kan skilja sig från originalmodellen.\n"
 "2. Ordningen i listan Färgmappning kan skilja sig från den i listan "
 "Färgblandning."
+
+msgid "Color Mixing Match"
+msgstr "Matchning med färgblandning"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
@@ -21462,6 +21462,9 @@ msgstr "fullständigt profilnamn"
 msgid "symbolic profile name"
 msgstr "symboliskt profilnamn"
 
+msgid "Frequent"
+msgstr "Återkommande"
+
 msgid "Line width"
 msgstr "Linjebredd"
 
@@ -21918,9 +21921,6 @@ msgid ""
 msgstr ""
 "Klassiska väggar: dessa inställningar gäller Arachne; slå på Fina detaljer "
 "eller Upptäck tunna väggar för att skriva ut tunna delar."
-
-msgid "Frequent"
-msgstr "Återkommande"
 
 #, c-format
 msgid ""
@@ -61637,6 +61637,12 @@ msgstr "Dölj sektionen ”%s”"
 msgid "Show section \"%s\""
 msgstr "Visa sektionen ”%s”"
 
+msgid "Add to Frequent"
+msgstr "Lägg till på ”Återkommande”"
+
+msgid "Remove from Frequent"
+msgstr "Ta bort från ”Återkommande”"
+
 msgid "Show this setting again"
 msgstr "Visa den här inställningen igen"
 
@@ -61676,6 +61682,13 @@ msgstr ""
 msgid "Save the layout shown here to a file."
 msgstr "Sparar layouten som visas här i en fil."
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"”Återkommande” är den första sidan i processinställningarna. En inställning "
+"som du lägger till där finns också kvar på sin egen sida."
+
 msgid "Reset this page"
 msgstr "Återställ den här sidan"
 
@@ -61691,6 +61704,9 @@ msgid ""
 msgstr ""
 "Visa allt igen som du har dolt i process-, filament- och "
 "skrivarinställningarna?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Sidan ”Återkommande” får tillbaka sina standardinställningar."
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "OK och Applicera växlar också inställningarna till den egna vyn."

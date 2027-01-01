@@ -1908,9 +1908,17 @@ void Tab::update_flow_variant_view_visibility()
         return;
     }
 
+    // "Frequent" only while it has such a setting.
+    const auto has_variants = [this](const Page& page) {
+        return page.view_key != CustomViewSets::frequent_page ||
+               std::any_of(page.m_optgroups.begin(), page.m_optgroups.end(), [this](const ConfigOptionsGroupShp& group) {
+                   return std::any_of(group->opt_map().begin(), group->opt_map().end(),
+                                      [this](const auto& option) { return m_flow_variant_view->is_option(option.second.first); });
+               });
+    };
     const bool active_page_supports_flow_variants = m_flow_variant_view &&
         std::any_of(m_flow_variant_view->pages.begin(), m_flow_variant_view->pages.end(),
-                    [this](const PageShp& page) { return m_active_page == page.get(); });
+                    [&](const PageShp& page) { return m_active_page == page.get() && has_variants(*page); });
     const bool show = active_page_supports_flow_variants && host
                       && (m_flow_variant_view->modes.size() > 1 || !m_flow_variant_view->nozzle_labels.empty() ||
                           !m_flow_variant_view->sizes.empty());
@@ -2310,9 +2318,12 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
 
     m_postpone_update_ui = true;
 
+    // The Process tab's "Frequent" page has copies only: their settings are reset on their own pages.
+    const auto only_copies = [this](const Page* page) { return m_type == Preset::TYPE_PRINT && page != nullptr && page->view_key == CustomViewSets::frequent_page; };
+
     // BBS: restore all preset
     for (auto page : m_pages)
-    for (auto group : page->m_optgroups) {
+    for (auto group : only_copies(page.get()) ? std::vector<ConfigOptionsGroupShp>() : page->m_optgroups) {
         if (group->title == "Capabilities") {
             if ((m_options_list["extruders_count"] & os) == 0)
                 to_sys ? group->back_to_sys_value("extruders_count") : group->back_to_initial_value("extruders_count");
@@ -2344,6 +2355,9 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
     m_presets->discard_current_changes();
 
     m_postpone_update_ui = false;
+
+    if (only_copies(m_active_page))
+        reload_config();
 
     // When all values are rolled, then we have to update whole tab in respect to the reverted values
     update();
@@ -2428,6 +2442,7 @@ void Tab::update_mode()
 
     if (m_mode_view)
         m_mode_view->update_from_app();
+    update_frequent_page();
     // A view change starts the "shown anyway" set afresh.
     refresh_view_printer_flag();
     m_view_exceptions = compute_view_exceptions();
@@ -3394,6 +3409,9 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
     const auto wanted = [&](int index) {
         if (!page_title.empty())
             return titles[index] == page_title;
+        // The user's "Frequent" page has copies: the setting's own page is meant.
+        if (custom_view_sets() != nullptr && m_pages[index]->view_key == CustomViewSets::frequent_page)
+            return false;
         for (const auto& group : m_pages[index]->m_optgroups)
             for (const Line& line : group->get_lines())
                 for (const Option& option : line.get_options())
@@ -3759,6 +3777,10 @@ void TabPrint::build()
     // Per-nozzle process P8: [Plate] [T1 0.4] ... leads the Process tab.
     create_tool_selector();
 
+    // Empty and not shown until the user fills it in the Custom settings view (update_frequent_page()).
+    if (m_type == Preset::TYPE_PRINT)
+        add_options_page(L("Frequent"), "empty");
+
     auto page = add_options_page(L("Quality"), "custom-gcode_quality"); // ORCA: icon only visible on placeholders
         auto optgroup = page->new_optgroup(L("Layer height"), L"param_layer_height");
         optgroup->append_single_option_line("layer_height","quality_settings_layer_height");
@@ -4060,7 +4082,7 @@ void TabPrint::build()
         {
             register_flow_variant_view(
                 ConfigFlowDomain::Process,
-                page,
+                std::vector<PageShp>{page, m_pages.front()}, // and the copies on "Frequent"
                 []() -> const std::vector<std::string>& { return process_flow_variant_options(); },
                 [](const std::string& key) { return is_process_flow_variant_option(key); });
         }
@@ -4699,6 +4721,9 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
     //     optgroup->append_single_option_line(option);
 
     //     build_preset_description_line(optgroup.get());
+
+    if (m_type == Preset::TYPE_PRINT)
+        update_frequent_page();
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -6028,9 +6053,13 @@ void TabPrintModel::build()
             return g->get_lines().empty();
         }), p->m_optgroups.end());
     }
-    m_pages.erase(std::remove_if(m_pages.begin(), m_pages.end(), [](auto & p) {
-        return p->m_optgroups.empty();
+    m_pages.erase(std::remove_if(m_pages.begin(), m_pages.end(), [&page](auto & p) {
+        return p->m_optgroups.empty() && p != page;
     }), m_pages.end());
+
+    m_default_frequent = page->m_optgroups;
+    m_frequent_rows    = frequent_page_rows(nullptr, true);
+    update_frequent_page();
 }
 
 void TabPrintModel::set_model_config(std::map<ObjectBase *, ModelConfig *> const & object_configs)

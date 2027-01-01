@@ -682,6 +682,28 @@ Option ConfigOptionsGroup::get_option(const std::string& opt_key, int opt_index 
 	return Option(*m_config->def()->get(opt_key), opt_id);
 }
 
+bool ConfigOptionsGroup::can_copy_line(const Line& line) const
+{
+    return !line.is_separator() && !line.get_options().empty() && !line_is_legend(line) && line.widget == nullptr &&
+           line.get_extra_widgets().empty() && label_width != 0;
+}
+
+void ConfigOptionsGroup::append_copy(const ConfigOptionsGroup& from, const Line& line)
+{
+    Line copy = line;
+    // Not the controls and the state of the row on its own page.
+    static_cast<UndoValueUIManager&>(copy) = UndoValueUIManager();
+    copy.near_label_widget_win = copy.extra_widget_win = nullptr;
+    copy.label_widget          = nullptr;
+    copy.widget_sizer = copy.extra_widget_sizer = nullptr;
+    copy.toggle_visible        = true;
+    copy.grey_note.clear();
+    for (const Option& option : copy.get_options())
+        if (const auto it = from.m_opt_map.find(option.opt_id); it != from.m_opt_map.end())
+            m_opt_map.insert(*it);
+    append_line(copy);
+}
+
 bool ConfigOptionsGroup::set_option_index(const std::string& opt_key, int opt_index)
 {
     bool updated = false;

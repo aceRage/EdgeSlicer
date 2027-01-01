@@ -4001,6 +4001,8 @@ static void settings_pages_json(Tab* tab, Preset::Type type, nlohmann::json& j)
     for (const std::string& k : presets.current_dirty_options()) dirty.insert(k);
     j["pages"] = nlohmann::json::array();
     for (const PageShp& page : tab->get_pages()) {
+        if (page->view_key == CustomViewSets::frequent_page) // copies of settings of the other pages
+            continue;
         nlohmann::json jp;
         jp["title"]  = page->title().ToUTF8().data();
         jp["groups"] = nlohmann::json::array();

@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:47-0600\n"
+"POT-Creation-Date: 2027-01-01 09:12-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -15375,9 +15375,6 @@ msgstr "热床类型"
 msgid "Flushing volumes"
 msgstr "冲刷体积"
 
-msgid "Color Mixing Match"
-msgstr "混色匹配"
-
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
 "original model colors and complete color mapping.\n"
@@ -15391,6 +15388,9 @@ msgstr ""
 "提示：\n"
 "1. 混色匹配基于官方推荐的耗材进行计算，匹配结果可能与模型原始颜色存在差异。\n"
 "2. 颜色映射列表中的顺序可能与耗材混色列表的顺序不同。"
+
+msgid "Color Mixing Match"
+msgstr "混色匹配"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "未检测到模型，请先导入多色模型。"
@@ -20000,6 +20000,9 @@ msgstr "配置全称"
 msgid "symbolic profile name"
 msgstr "配置名昵称"
 
+msgid "Frequent"
+msgstr "常用"
+
 msgid "Line width"
 msgstr "线宽"
 
@@ -20424,9 +20427,6 @@ msgid ""
 msgstr ""
 "经典墙生成器：这些设置用于Arachne；要打印薄的部分，请开启“精细细节”或“检查薄"
 "壁”。"
-
-msgid "Frequent"
-msgstr "常用"
 
 #, c-format
 msgid ""
@@ -56410,6 +56410,12 @@ msgstr "隐藏分区“%s”"
 msgid "Show section \"%s\""
 msgstr "显示分区“%s”"
 
+msgid "Add to Frequent"
+msgstr "添加到“常用”"
+
+msgid "Remove from Frequent"
+msgstr "从“常用”中移除"
+
 msgid "Show this setting again"
 msgstr "重新显示此设置"
 
@@ -56444,6 +56450,11 @@ msgstr "从文件加载布局。点击“确定”或“应用”后生效。"
 msgid "Save the layout shown here to a file."
 msgstr "将此处显示的布局保存到文件。"
 
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr "“常用”是工艺设置的第一页。添加到这里的设置仍会保留在原来的页面上。"
+
 msgid "Reset this page"
 msgstr "重置此页面"
 
@@ -56457,6 +56468,9 @@ msgid ""
 "Show everything again that you hid, in the process, filament and printer "
 "settings?"
 msgstr "要重新显示您在工艺、耗材和打印机设置中隐藏的所有内容吗？"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "“常用”页面将恢复为默认设置。"
 
 msgid "OK and Apply also switch the settings to the Custom view."
 msgstr "点击“确定”或“应用”还会将设置切换到自定义视图。"
