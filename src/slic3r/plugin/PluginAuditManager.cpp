@@ -1154,8 +1154,14 @@ std::vector<boost::filesystem::path> PluginAuditManager::secret_store_paths()
     const std::string     data = data_dir();
     if (!data.empty()) {
         const fs::path d(data);
-        for (const char* name : {"hub", "plugins", "plugin_host_acl", "go2rtc.yaml", "simplyprint_oauth.json", "FlashNetwork", "cameratools"})
+        // "mcp": the MCP endpoint's bearer token and its inbox (Mcp/McpToken.hpp); whoever holds the
+        // token drives EdgeSlicer's own window, the plugin switches included.
+        for (const char* name :
+             {"hub", "plugins", "plugin_host_acl", "go2rtc.yaml", "simplyprint_oauth.json", "FlashNetwork", "cameratools", "mcp"})
             out.push_back(d / name);
+        // Packages of plugins that run without the sandbox (PluginPrivatePackages.hpp): what a sandboxed
+        // plugin put there would run with the user's rights.
+        out.push_back(d / "python" / "packages_private");
         out.push_back(d / "orca_plugins" / "trust.json");
         // Consented dependency locks (PluginDependencyLock): a plugin that could edit its own lock
         // would get other wheels installed outside the sandbox without a prompt.
@@ -1178,6 +1184,37 @@ std::vector<boost::filesystem::path> PluginAuditManager::secret_store_paths()
     if (const fs::path imports = plugin_import::imports_root(); !imports.empty())
         out.push_back(imports);
     return out;
+}
+
+PluginAuditManager::PluginFolderReach PluginAuditManager::plugin_folder_reach(const boost::filesystem::path& candidate,
+                                                                              const std::string&             plugin_key)
+{
+    namespace fs           = boost::filesystem;
+    const std::string data = data_dir();
+    if (data.empty() || candidate.empty())
+        return PluginFolderReach::Any;
+    fs::path path = candidate;
+    if (path.filename() == "*" || path.filename().empty())
+        path = path.parent_path();
+    const fs::path plugins     = fs::path(data) / "orca_plugins";
+    const fs::path plugin_data = plugins / PLUGIN_DATA_DIR;
+    // The same comparison as for the secret stores: links resolved, any case on Windows.
+    if (is_ultranet_plugins_target(path, plugin_data)) {
+        fs::path own;
+        try {
+            if (!plugin_key.empty())
+                own = PluginManager::instance().get_storage_dir(plugin_key);
+        } catch (...) {
+            // Not registered (being installed or removed): a local plugin's folder has its key's name.
+            const fs::path name(plugin_key);
+            if (name.has_filename() && !name.has_parent_path() && !name.has_root_path() && plugin_key != "." && plugin_key != "..")
+                own = plugin_data / name;
+        }
+        return !own.empty() && is_inside_allowed_root(path, own) ? PluginFolderReach::Any : PluginFolderReach::NoAccess;
+    }
+    if (is_ultranet_plugins_target(path, plugins) || is_ultranet_plugins_target(path, fs::path(data) / "python"))
+        return PluginFolderReach::NoWrite;
+    return PluginFolderReach::Any;
 }
 
 bool PluginAuditManager::is_secret_store_path(const boost::filesystem::path& candidate) const
@@ -2618,6 +2655,21 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
     if (event_name == "socket.__new__")
         return 0;
 
+    // Unconfined helper (the user chose "Run without the sandbox", D3 a): no prompts and no grants.
+    // The secret-store deny-list still answers no to Python-level opens; best effort only (a plain
+    // process can bypass a Python hook, and EdgeSlicer says so).
+    if (plugin_ipc::child_unconfined()) {
+        if (fs_category) {
+            for (const auto& target : targets) {
+                const boost::filesystem::path path(target);
+                // Its own packages live in a secret store of the sandboxed ones.
+                if (mgr.is_denied_path(path) && !plugin_ipc::in_child_private_folder(path))
+                    return report_denied(mgr, event_name, {false, "denied path"}, target);
+            }
+        }
+        return 0;
+    }
+
     // Where the event goes, for the "all public HTTPS" grant: taken before a connect's address
     // target is replaced by the name it was looked up as, since the grant judges the address
     // itself and its port.
@@ -2860,6 +2912,10 @@ bool PluginAuditManager::sidecar_covers_path(const boost::filesystem::path& path
     if (!PluginManager::instance().get_install_state(plugin_key, state))
         return false;
 
+    const PluginFolderReach reach = plugin_folder_reach(path, plugin_key);
+    if (reach == PluginFolderReach::NoAccess || (is_write && reach == PluginFolderReach::NoWrite))
+        return false;
+
     const std::string target = path.string();
     // Same split as decide_audited_event: a write grant never covers a read, or the reverse.
     if (is_write)
@@ -2884,6 +2940,10 @@ const std::string& PluginAuditManager::hosted_write_outside_storage_reason()
 
 AuditDecision PluginAuditManager::check_hosted_path_access(const boost::filesystem::path& candidate, bool is_write)
 {
+    if (const std::string key = current_plugin(); !key.empty() && plugin_folder_reach(candidate, key) == PluginFolderReach::NoAccess) {
+        BOOST_LOG_TRIVIAL(warning) << "[AUDIT] block path=" << candidate.string() << " plugin=" << key << " reason=another plugin's data";
+        return {false, "another plugin's data"};
+    }
     const AuditDecision d = check_path_access(candidate, is_write);
     if (d.allowed) {
         // D9 (tests/design_plugin_downloads.md): the helper's OS sandbox lets a plugin write only
@@ -2924,6 +2984,11 @@ bool PluginAuditManager::request_permissions(const std::string& plugin_key, cons
     // D3: in the helper the plugin is being imported for EdgeSlicer, which owns the sidecar and
     // the prompt. The helper cannot write the sidecar (plugin_root is read-only to it) and has
     // no UI, so the request goes to EdgeSlicer, which honours it only during that import.
+    // An unconfined helper (the user's choice) needs no grants and asks nothing (D3 a). Nothing is
+    // stored, so the plugin asks again if the user puts it back in the sandbox, and nothing here can
+    // switch the mode (full_access stays its own install-state field, never set by this).
+    if (plugin_ipc::child_unconfined())
+        return true;
     if (plugin_ipc::in_child_process())
         return plugin_ipc::rpc_request_permissions(plugin_key, requested);
 

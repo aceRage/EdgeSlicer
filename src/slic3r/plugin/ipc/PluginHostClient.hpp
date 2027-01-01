@@ -143,6 +143,39 @@ public:
     std::int64_t  child_pid_for_testing() const;
     SandboxReport last_sandbox_report() const;
 
+    // The plugin's live helper as EdgeSlicer confirmed it at its start (unsandboxed mode, UM-1).
+    // `confinement` is EdgeSlicer's own look at the helper's token (observe_host_confinement), not
+    // the helper's report; `report` is kept for the log only. Not running: default values.
+    struct HelperSandboxStatus
+    {
+        bool            running{false};
+        bool            unconfined_spec{false}; // started for the user's "Run without the sandbox"
+        HostConfinement confinement{HostConfinement::Unknown};
+        SandboxReport   report;
+        std::uint64_t   generation{0};
+    };
+    HelperSandboxStatus helper_sandbox_status(const std::string& plugin_key) const;
+    // The "No sandbox" badge (UM-2): the plugin's helper is running and EdgeSlicer saw no sandbox on
+    // it. Driven by the token check, so a stored choice alone, or a helper's own claim, never sets it.
+    bool                helper_runs_without_sandbox(const std::string& plugin_key) const;
+    // Global key turned off (all), or a choice taken back (one plugin): the unconfined helper and the
+    // programs it started are killed at once, whatever the worker is doing; the next use starts it with
+    // the current spec (sandboxed). Change the key or the choice first. Any thread; never waits for a
+    // running request.
+    void                stop_unconfined_helpers(const std::string& plugin_key = {});
+    // The same for running unconfined helpers whose choice no longer counts: the plugin's files changed,
+    // or another EdgeSlicer on this data folder turned the mode or the choice off. A watch calls it while
+    // such a helper runs (trust.json every second, the plugin's files every 15 seconds).
+    void                stop_stale_unconfined_helpers();
+    // Every running helper of a plugin that is not approved to run any more ("allow unsigned" turned off).
+    void                stop_untrusted_helpers();
+    // "Enable Python plugins" turned off: every helper is killed and none starts until it is turned on
+    // again. The rest of the runtime ends with EdgeSlicer, as before.
+    void                set_turned_off(bool off);
+    // Private packages folders of helpers without the sandbox that have not ended yet
+    // (plugin_private::sweep leaves them alone).
+    std::vector<std::string> private_folders_in_use() const;
+
     void shutdown();
 
 private:

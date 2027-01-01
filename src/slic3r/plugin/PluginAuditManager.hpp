@@ -158,6 +158,13 @@ public:
     // read or write them under any grant, Full access included: the audit hook denies them, and
     // OS grants that would reach them are narrowed or dropped (make_sandbox_spec).
     static std::vector<boost::filesystem::path> secret_store_paths();
+
+    // What a grant of plugin_key may do with `path` when it lies in EdgeSlicer's own plugin folders.
+    // NoAccess: another plugin's data (orca_plugins/plugin_data/<other>, or plugin_data itself).
+    // NoWrite: code that other plugins or EdgeSlicer import (orca_plugins/<any plugin>, the shared Python
+    // packages and certificates in python/). Any: everything else, the plugin's own data included.
+    enum class PluginFolderReach { Any, NoWrite, NoAccess };
+    static PluginFolderReach plugin_folder_reach(const boost::filesystem::path& path, const std::string& plugin_key);
     bool                                        is_secret_store_path(const boost::filesystem::path& candidate) const;
     // True when a grant root is a secret store, lies inside one, or contains one.
     static bool grant_reaches_secret_store(const boost::filesystem::path& root);

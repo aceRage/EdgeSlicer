@@ -66,6 +66,12 @@ public:
     // place, so nothing a dependency installed is importable before then (H1).
     bool add_shared_packages_to_sys_path(std::string& error);
     bool shared_packages_on_sys_path() const { return m_shared_packages_added.load(std::memory_order_acquire); }
+    // The helper of a plugin without the sandbox: `dir` (PluginPrivatePackages.hpp; may be empty) goes on
+    // the end of sys.path instead, and the shared folder can no longer be added in this process.
+    bool use_private_packages(const std::string& dir, std::string& error);
+    // Certificates for the sandboxed helpers' TLS ({data_dir}/python/ca). Written by EdgeSlicer only; no
+    // package install goes there.
+    static std::string ca_dir();
 
     // Bundled Python executable path, or empty when no executable is found.
     static std::string bundled_python_executable();
@@ -156,6 +162,7 @@ private:
 
     std::atomic<bool> m_initialized{false};
     std::atomic<bool> m_shared_packages_added{false};
+    std::atomic<bool> m_private_packages_only{false};
     bool              add_shared_packages_with_gil(std::string& error);
     mutable std::shared_timed_mutex m_runtime_mutex;
     PyThreadState* m_main_thread_state = nullptr; // thread state saved after releasing GIL post-initialize

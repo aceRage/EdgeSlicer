@@ -222,7 +222,9 @@ ImportOutcome run_import(const ImportCall& call)
         return out;
     }
 
-    const bool   always = access == plugin_trust::LanAccess::Allowed;
+    // Unconfined (the user's choice): no question for model files; a 3MF or ZIP is still asked about
+    // (how its settings load is a content check, not consent).
+    const bool   always = access == plugin_trust::LanAccess::Allowed || call.unconfined;
     const bool   asked  = needs_dialog(always, staged.files);
     DialogAnswer answer;
     answer.import = true;

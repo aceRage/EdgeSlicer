@@ -496,7 +496,7 @@ TEST_CASE("UM-0: a plain spawn after a sandboxed run of the same plugin leaves n
     }
 }
 
-TEST_CASE("UM-0: several plain helpers live together; a plain spawn ends a live sandboxed grant session", "[PluginUnconfined][um0][windows][slow]")
+TEST_CASE("UM-0: several plain helpers live together; a plain spawn leaves a live sandboxed grant session", "[PluginUnconfined][um0][windows][slow]")
 {
     if (!plugin_ipc::helper_exists())
         SKIP("edge-plugin-host is not next to the test binary");
@@ -570,11 +570,11 @@ TEST_CASE("UM-0: several plain helpers live together; a plain spawn ends a live 
         WARN("UM-0 sandboxed helper's grant paths: " << grants_before << " before, " << grants_with_plain << " while a plain helper runs, "
                                                      << grants_after << " after it closes; sandboxed helper still running: "
                                                      << (still_running(sandboxed.host) ? "yes" : "no"));
-        // Today spawn_host and close_host end the one global grant session whatever the spec
-        // (spawn_host begins with close_host, which calls close_parent_sandbox). UM-1 must leave
-        // the session alone for an unconfined spawn and close. Recorded, not enforced, in UM-0.
-        CHECK_NOFAIL(grants_with_plain == grants_before);
-        CHECK_NOFAIL(grants_after == grants_before);
+        // UM-0 found that a plain spawn and close ended the one global grant session whatever the
+        // spec. Since UM-1 only the helper that opened the session (SpawnedHost::holds_grants)
+        // revokes it, so this is enforced now.
+        CHECK(grants_with_plain == grants_before);
+        CHECK(grants_after == grants_before);
     }
 }
 #endif // _WIN32

@@ -470,7 +470,7 @@ OpenOutcome run_open(const OpenCall& call)
         if (!take_rate_slot(call.plugin_key, rate_reason))
             return refuse(rate_reason);
         bool asked = false;
-        if (access != plugin_trust::LanAccess::Allowed) {
+        if (access != plugin_trust::LanAccess::Allowed && !call.unconfined) {
             {
                 std::lock_guard<std::mutex> lock(g_gate_mutex);
                 if (!g_asking.insert(call.plugin_key).second)

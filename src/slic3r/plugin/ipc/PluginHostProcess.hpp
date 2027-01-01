@@ -27,6 +27,12 @@ struct SpawnedHost
 #endif
     int  last_wait_status = 0;
     bool wait_reaped      = false;
+    // Windows: spawn_host opened the process-wide AppContainer grant session for this helper. Only
+    // then may close_host revoke it: closing a plain helper (unconfined, or the test-only
+    // EDGE_PLUGIN_SANDBOX=0 spawn) or a never-started one leaves another helper's grants alone.
+    bool holds_grants     = false;
+    // The spec was SandboxSpec::unconfined (the user's choice). Set by spawn_host.
+    bool unconfined       = false;
     // Parent-chosen path passed as --host-log. Survives close_host so the caller can
     // still attach the tail after a crash.
     std::string host_log_path;
@@ -54,6 +60,13 @@ bool app_is_signed_release();
 // Other kinds (macOS App Sandbox is checked by the kernel in the child) pass. False with
 // `why` when the report cannot be confirmed; the caller then treats the helper as unsandboxed.
 bool verify_child_sandbox(const SpawnedHost& host, const SandboxReport& report, std::string& why);
+// What EdgeSlicer itself sees of a running helper, independent of what the helper reported: the
+// "No sandbox" badge and the [AUDIT] spawn line come from this, never from hello_ok. Windows:
+// TokenIsAppContainer on the child's token. Linux: Seccomp 2 + NoNewPrivs 1 in /proc/<pid>/status.
+// Unknown where EdgeSlicer cannot look (macOS: the App Sandbox is the kernel's, entitlement-based).
+// (HostConfinement is declared in PluginSandbox.hpp.)
+HostConfinement observe_host_confinement(const SpawnedHost& host);
+const char*     host_confinement_name(HostConfinement confinement);
 // Linux /proc/<pid>/status text check, for tests.
 bool proc_status_shows_seccomp_filter(const std::string& status_text);
 
@@ -69,7 +82,7 @@ EDGE_PLUGIN_TEST_HOOK void set_allow_helper_env_overrides_for_testing(bool allow
 bool                       helper_env_overrides_allowed();
 #ifdef _WIN32
 // Entries that go into the AppContainer CreateProcessW env block (KEY=value).
-EDGE_PLUGIN_TEST_HOOK std::vector<std::wstring> win_scrubbed_helper_env_entries_for_testing();
+EDGE_PLUGIN_TEST_HOOK std::vector<std::wstring> win_scrubbed_helper_env_entries_for_testing(bool unconfined = false);
 #endif
 
 // Spawn edge-plugin-host. POSIX: socketpair + fork/exec. POSIX_SPAWN_CLOEXEC_DEFAULT
@@ -80,6 +93,10 @@ EDGE_PLUGIN_TEST_HOOK std::vector<std::wstring> win_scrubbed_helper_env_entries_
 // grandchildren die too. setsid and setpgid are denied in the Linux seccomp filter
 // after the sandbox applies (the pre-exec setpgid(0,0) still runs). Linux does not
 // set PR_SET_CHILD_SUBREAPER (no reap path, and orphans would become Edge zombies).
+// Unconfined spec (the user's choice): no AppContainer, no grant session (another helper's grants
+// stay live), default pipe security; the job keeps KILL_ON_JOB_CLOSE with a 4 GiB per-process cap
+// and nothing else (D7; programs the plugin starts stay in the job and die with it, D18 a). Linux:
+// the child skips Landlock/seccomp; PR_SET_PDEATHSIG and the watchdog stay.
 // Windows: named pipe + Job object (KILL_ON_JOB_CLOSE, ACTIVE_PROCESS=1, no breakaway),
 // create suspended, assign, resume. AppContainer ACL grants live until close_host.
 // The pipe client pid must match the child. The helper env is an allow-list, not
@@ -96,6 +113,21 @@ void kill_host_handle(void* process);
 // Waits up to timeout_ms for a killed helper to have exited (tests: TerminateProcess is async).
 void wait_host_handle_exit(void* process, unsigned timeout_ms);
 #endif
+// Stops a running helper and every program it started, from any thread, without its SpawnedHost
+// (which belongs to the worker that talks to it). Windows: its own handle to the helper's job, taken
+// while the helper is alive; release it before close_host, or the job outlives the close. POSIX:
+// the helper's process group; valid only until the helper is reaped.
+struct HostStopHandle
+{
+#ifdef _WIN32
+    void* job = nullptr; // HANDLE
+#else
+    std::int64_t pid = 0;
+#endif
+};
+HostStopHandle host_stop_handle(const SpawnedHost& host);
+bool           stop_host_tree(const HostStopHandle& handle);
+void           release_host_stop_handle(HostStopHandle& handle);
 void close_host(SpawnedHost& host);
 // close_host for a parked helper: Windows keeps one AppContainer grant session per process, and
 // a parked helper's grants were already handed to another helper, so its close must not revoke
@@ -109,7 +141,9 @@ bool regrant_host_sandbox(const SandboxSpec& spec, std::string& error);
 std::string drain_host_stderr(SpawnedHost& host);
 // Human-readable waitpid / GetExitCodeProcess result after close_host.
 std::string host_exit_summary(const SpawnedHost& host);
-// True when the child was killed for exceeding JOB_OBJECT_LIMIT_PROCESS_MEMORY (1 GiB).
+// The job's per-process memory cap: 1 GiB sandboxed, 4 GiB unconfined (D7).
+std::uint64_t host_job_memory_limit_bytes(bool unconfined);
+// True when the child was killed for exceeding JOB_OBJECT_LIMIT_PROCESS_MEMORY.
 bool host_exceeded_job_memory_limit(const SpawnedHost& host);
 // On closed-pipe / early-exit, wait briefly, record GetExitCodeProcess / waitpid, and
 // append the exit code plus the last ~40 lines of host_log_path (and POSIX stderr).

@@ -14,6 +14,7 @@
 #include "PluginTrust.hpp"
 #include "PythonInterpreter.hpp"
 #include "PythonPluginBridge.hpp"
+#include "ipc/PluginIpcProtocol.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
@@ -169,6 +170,18 @@ void teardown_capabilities(std::vector<std::shared_ptr<PluginCapabilityInterface
     capabilities.clear();
 }
 
+// Where the plugin's wheels are unpacked: its storage folder, or its private packages folder in a helper
+// without the sandbox, which nothing sandboxed can reach. Unpacked afresh for every import.
+std::string wheel_extract_root(const PluginDescriptor& descriptor)
+{
+    if (const std::string own = plugin_ipc::child_private_folder(); !own.empty())
+        return own;
+    try {
+        return PluginManager::instance().get_storage_dir(descriptor.plugin_key);
+    } catch (...) {}
+    return {};
+}
+
 // Add every .whl sitting next to the plugin entry file to sys.path, extracting it first.
 bool add_wheel_dependencies_to_sys_path(const PluginDescriptor& descriptor, std::vector<std::string>& plugin_paths, std::string& error)
 {
@@ -187,13 +200,15 @@ bool add_wheel_dependencies_to_sys_path(const PluginDescriptor& descriptor, std:
         if (it->path() == entry_path)
             continue;
 
-        fs::path extract_root = plugin_dir / "__whl_extracted__";
-        try {
-            extract_root = fs::path(PluginManager::instance().get_storage_dir(descriptor.plugin_key)) / "__whl_extracted__";
-        } catch (...) {}
-        const fs::path            dep_dir = extract_root / it->path().stem().string();
+        const std::string         root         = wheel_extract_root(descriptor);
+        const fs::path            extract_root = (root.empty() ? plugin_dir : fs::path(root)) / "__whl_extracted__";
+        const fs::path            dep_dir      = extract_root / it->path().stem().string();
         boost::system::error_code ec;
         fs::remove_all(dep_dir, ec);
+        if (boost::system::error_code left_ec; fs::symlink_status(dep_dir, left_ec).type() != fs::file_not_found) {
+            error = GUI::format(_u8L("Files left over from an earlier run of the plugin could not be deleted: %1%"), dep_dir.string());
+            return false;
+        }
         std::string extract_error;
         if (!extract_zip_to_directory(it->path(), dep_dir, extract_error)) {
             // TRN %1% is the dependency file, %2% the error detail.
@@ -223,12 +238,8 @@ PyObject* import_plugin_module(const PluginDescriptor&   descriptor,
         return interpreter.load_module_from_file(descriptor.entry_path, error, &plugin_paths, &plugin_modules);
 
     if (boost::filesystem::path(descriptor.entry_path).extension() == ".whl") {
-        std::string extract_root;
-        try {
-            extract_root = PluginManager::instance().get_storage_dir(descriptor.plugin_key);
-        } catch (...) {}
         return interpreter.load_module_from_whl(descriptor.entry_path, descriptor.entry_package, error, &plugin_paths, &plugin_modules,
-                                                extract_root);
+                                                wheel_extract_root(descriptor));
     }
 
     return interpreter.load_module_from_directory(descriptor.entry_path, descriptor.entry_package, error, &plugin_paths, &plugin_modules);
@@ -669,12 +680,16 @@ bool is_archive_or_path_requirement(const std::string& trimmed)
 
 std::vector<std::string> uv_install_args(const std::string& python_executable,
                                          const std::string& target_dir,
-                                         const std::string& requirements_file)
+                                         const std::string& requirements_file,
+                                         bool               own_copies)
 {
-    return {"pip",           "install",          "--no-config",       "--python",
-            python_executable, "--no-python-downloads", "--target",   target_dir,
-            "--only-binary", ":all:",            "--require-hashes",
-            "--index-url",   "https://pypi.org/simple", "-r",          requirements_file};
+    std::vector<std::string> args = {"pip",           "install",          "--no-config",       "--python",
+                                     python_executable, "--no-python-downloads", "--target",   target_dir,
+                                     "--only-binary", ":all:",            "--require-hashes"};
+    if (own_copies)
+        args.insert(args.end(), {"--link-mode", "copy"});
+    args.insert(args.end(), {"--index-url", "https://pypi.org/simple", "-r", requirements_file});
+    return args;
 }
 
 std::vector<std::string> uv_compile_args(const std::string& python_executable,
@@ -927,9 +942,17 @@ bool load(const PluginDescriptor&                          descriptor,
     const boost::filesystem::path import_root = !descriptor.plugin_root.empty() ?
                                                     boost::filesystem::path(descriptor.plugin_root) :
                                                     boost::filesystem::path(descriptor.entry_path).parent_path();
-    discard_stale_plugin_import_artifacts(import_root);
+    // Nothing Python would import but the tree hash skips (__pycache__, an old extract folder) may stay.
+    // The sandboxed helper has the folder read-only: EdgeSlicer did this before it sent the load.
+    if (std::string left; !discard_stale_plugin_import_artifacts(import_root, left) &&
+                          (!plugin_ipc::in_child_process() || plugin_ipc::child_unconfined())) {
+        error = GUI::format(_u8L("Files left over from an earlier run of the plugin could not be deleted: %1%"), left);
+        return false;
+    }
 
     if (!skip_deps) {
+        // Into the shared folder: this import runs in EdgeSlicer itself, whose Python path has that one
+        // (a plugin without the sandbox is imported in its helper, HostedPluginImport.cpp).
         std::string pkg_install_error;
         if (!plugin_deps::install_plugin_dependencies(descriptor, pkg_install_error)) {
             error = GUI::format(_u8L("Failed to install plugin dependencies: %1%"), pkg_install_error);
@@ -1217,7 +1240,7 @@ bool run_uv(const std::vector<std::string>& args, const boost::filesystem::path&
 }
 
 
-bool install_packages(const std::vector<std::string>& pkgs, std::string& error)
+bool install_packages(const std::vector<std::string>& pkgs, std::string& error, const std::string& own_target_dir)
 {
     if (pkgs.empty())
         return true;
@@ -1238,7 +1261,7 @@ bool install_packages(const std::vector<std::string>& pkgs, std::string& error)
         return false;
     }
 
-    const std::string target_dir = PythonInterpreter::shared_packages_dir();
+    const std::string target_dir = own_target_dir.empty() ? PythonInterpreter::shared_packages_dir() : own_target_dir;
 
     namespace fs = boost::filesystem;
     boost::system::error_code ec;
@@ -1250,7 +1273,7 @@ bool install_packages(const std::vector<std::string>& pkgs, std::string& error)
 
     BOOST_LOG_TRIVIAL(info) << "Installing Python packages via uv for " << python_executable << ": " << boost::algorithm::join(pkgs, ", ");
 
-    // Start-up hook files already in the shared folder; anything new after the install is refused.
+    // Start-up hook files already in the folder; anything new after the install is refused.
     const std::vector<std::string> hooks_before = PythonInterpreter::find_startup_hook_files(target_dir);
 
     struct UvCwd
@@ -1296,7 +1319,8 @@ bool install_packages(const std::vector<std::string>& pkgs, std::string& error)
             return false;
         }
     }
-    const std::vector<std::string> args = uv_install_args(python_executable, target_dir, requirements_file.string());
+    const std::vector<std::string> args = uv_install_args(python_executable, target_dir, requirements_file.string(),
+                                                          /*own_copies=*/!own_target_dir.empty());
 
     if (!run_uv(args, uv_cwd.p, "uv pip install", error))
         return false;
