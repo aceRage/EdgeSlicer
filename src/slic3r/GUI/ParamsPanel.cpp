@@ -230,6 +230,7 @@ ParamsPanel::ParamsPanel( wxWindow* parent, wxWindowID id, const wxPoint& pos, c
         m_process_icon = new ScalableButton(m_top_panel, wxID_ANY, "process");
 
         m_title_label = new Label(m_top_panel, _L("Process"));
+        Sidebar::make_title_draggable(SidebarSections::Section::Process, m_top_panel, {m_process_icon, m_title_label}, {});
 
         //int width, height;
         // BBS: new layout
@@ -545,6 +546,9 @@ TabRailLayout::Side ParamsPanel::page_icons_side() const
     if (docked == Sidebar::None)
         return Side::None;
     const bool left = docked == Sidebar::Left;
+    // A column of the sidebar lies there, over the view.
+    if (plater->get_view_covered(!left) > 0)
+        return Side::None;
     if (!canvas->get_wxglcanvas()->IsShownOnScreen())
         return left ? Side::Left : Side::Right;
     // Another pane (the UV editor, another column of the sidebar) can be docked between the two.
