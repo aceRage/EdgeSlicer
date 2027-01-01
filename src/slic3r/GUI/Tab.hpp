@@ -135,7 +135,8 @@ public:
     Line *      get_line(const t_config_option_key &opt_key);
 	bool		set_value(const t_config_option_key& opt_key, const boost::any& value);
 	// BBS. Add is_extruder_og parameter.
-	ConfigOptionsGroupShp	new_optgroup(const wxString& title, const wxString& icon = wxEmptyString, int noncommon_label_width = -1, bool is_extruder_og = false);
+	// `key`: the section's view_key, instead of its title.
+	ConfigOptionsGroupShp	new_optgroup(const wxString& title, const wxString& icon = wxEmptyString, int noncommon_label_width = -1, bool is_extruder_og = false, const std::string& key = std::string());
 	const ConfigOptionsGroupShp	get_optgroup(const wxString& title) const;
 
 	bool		set_item_colour(const wxColour *clr) {
@@ -747,7 +748,7 @@ public:
 protected:
 	// The "Frequent" page as build() made it (none on the Process tab), and the rows it has now.
 	std::vector<ConfigOptionsGroupShp>	m_default_frequent;
-	std::vector<std::string>			m_frequent_rows;
+	FrequentPage						m_frequent_rows;
 
 private:
 	// Per-nozzle process P8.

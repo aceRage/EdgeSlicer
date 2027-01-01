@@ -13,11 +13,14 @@
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/CustomView.hpp"
+#include "libslic3r/PresetBundle.hpp"
 
+#include <wx/control.h>
 #include <wx/menu.h>
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -60,9 +63,9 @@ void TabPrint::update_frequent_page()
     const auto it = std::find_if(m_pages.begin(), m_pages.end(), [](const PageShp& page) { return page->view_key == CustomViewSets::frequent_page; });
     if (it == m_pages.end()) // the plate's settings
         return;
-    const PageShp                  page  = *it;
-    const bool                     items = m_type != Preset::TYPE_PRINT;
-    const std::vector<std::string> rows  = frequent_page_rows(custom_view_sets(), items);
+    const PageShp      page  = *it;
+    const bool         items = m_type != Preset::TYPE_PRINT;
+    const FrequentPage rows  = frequent_page_rows(custom_view_sets(), items);
     if (rows == m_frequent_rows)
         return;
 
@@ -82,22 +85,31 @@ void TabPrint::update_frequent_page()
     if (rows == frequent_page_rows(nullptr, items))
         page->m_optgroups = m_default_frequent;
     else {
-        const ConfigOptionsGroupShp copies = page->new_optgroup("");
         // A setting that is no row here now (an object cannot override it, another version had it) is left out.
-        const auto add = [&](const std::string& key) {
+        const auto add = [&](ConfigOptionsGroup& copies, const std::string& key) {
             for (const PageShp& from : m_pages)
                 for (const ConfigOptionsGroupShp& group : from->m_optgroups)
                     for (const Line& line : group->get_lines())
                         if (from != page && line_view_key(line) == key && group->can_copy_line(line)) {
-                            copies->append_copy(*group, line);
-                            copies->have_sys_config = group->have_sys_config;
+                            copies.append_copy(*group, line);
+                            copies.have_sys_config = group->have_sys_config;
                             return;
                         }
         };
-        for (const std::string& key : rows)
-            add(key);
-        if (copies->get_lines().empty())
-            page->m_optgroups.clear();
+        for (const FrequentSection& section : rows) {
+            wxString icon = section.id.empty() ? "" : "param_settings";
+            for (const PageShp& from : m_pages)
+                for (const ConfigOptionsGroupShp& group : from->m_optgroups)
+                    if (!section.section.empty() && from->view_key == section.page && group->view_key == section.section)
+                        icon = group->icon;
+            const bool                  named  = !section.name.empty();
+            const ConfigOptionsGroupShp copies = page->new_optgroup(from_u8(named ? section.name : section.section), icon, -1, false, section.id);
+            copies->own_title = named;
+            for (const std::string& key : section.keys)
+                add(*copies, key);
+            if (copies->get_lines().empty())
+                page->m_optgroups.pop_back();
+        }
     }
 
     if (shown) {
@@ -117,6 +129,9 @@ struct ViewMenuEntry
     wxString                             text;
     std::function<void(CustomViewSets&)> change;
     std::set<std::string>                hides; // settings it hides: one opened from search goes too
+    bool                                 enabled = true;
+    std::function<bool()>                ask     = nullptr; // before the change; false: no change
+    std::vector<ViewMenuEntry>           below   = {};      // it is a submenu of these
 };
 
 // "Fold all on this page" and "Unfold all on this page" in the menu of a section's title.
@@ -154,6 +169,72 @@ void add_keys(std::set<std::string>& keys, ConfigOptionsGroup& group)
 {
     for (const Line& line : group.get_lines())
         add_keys(keys, line);
+}
+
+// Asks for a section's name, then changes the layout with it.
+ViewMenuEntry name_entry(Tab& tab, const wxString& text, const wxString& now, std::function<void(CustomViewSets&, const std::string&)> change)
+{
+    auto name = std::make_shared<std::string>();
+    ViewMenuEntry out{text, [name, change](CustomViewSets& s) { change(s, *name); }, {}};
+    out.ask = [&tab, name, now]() {
+        *name = wxGetApp().checked_tab(&tab) ? ask_frequent_section_name(&tab, now) : std::string();
+        return !name->empty();
+    };
+    return out;
+}
+
+// Adds the setting to "Frequent" or moves it there: a submenu of the sections.
+ViewMenuEntry place_entry(Tab& tab, const wxString& text, const FrequentPage& page, const std::string& key)
+{
+    ViewMenuEntry out{text, nullptr, {}};
+    for (const FrequentSection& section : page)
+        out.below.push_back({wxControl::EscapeMnemonics(frequent_section_title(section)),
+                             [key, id = section.id](CustomViewSets& s) { s.place_frequent(key, id); }, {},
+                             std::find(section.keys.begin(), section.keys.end(), key) == section.keys.end()});
+    out.below.push_back(name_entry(tab, _L("New section") + dots, wxString(), [key](CustomViewSets& s, const std::string& name) {
+        s.place_frequent(key, s.add_frequent_section(name));
+    }));
+    return out;
+}
+
+// What to do with a section of "Frequent". One that is not on show here is passed in one go.
+std::vector<ViewMenuEntry> frequent_section_entries(Tab& tab, const Page& page, const CustomViewSets& sets, const std::string& id)
+{
+    std::vector<ViewMenuEntry> out;
+    const int                  at = sets.frequent_section(id);
+    if (at < 1)
+        return out;
+    out.push_back(name_entry(tab, _L("Rename section") + dots, frequent_section_title(sets.frequent_list()[at]),
+                             [id](CustomViewSets& s, const std::string& name) { s.rename_frequent_section(id, name); }));
+    const std::vector<std::string> shown = tab.foldable_sections(page);
+    const auto                     here  = std::find(shown.begin(), shown.end(), id);
+    for (const bool up : {true, false}) {
+        const bool        can   = here != shown.end() && (up ? here != shown.begin() : here + 1 != shown.end());
+        const std::string other = can ? *(up ? here - 1 : here + 1) : std::string();
+        out.push_back({up ? _L("Move up") : _L("Move down"),
+                       [id, other, up](CustomViewSets& s) {
+                           while (s.frequent_section(other) > 0 && s.can_move_frequent_section(id, up) &&
+                                  (s.frequent_section(id) < s.frequent_section(other)) != up)
+                               s.move_frequent_section(id, up);
+                       }, {}, can});
+    }
+    out.push_back({_L("Remove section from Frequent"), [id](CustomViewSets& s) { s.remove_frequent_section(id); }, {}});
+    return out;
+}
+
+// "Add section to Frequent", the whole of it also where an object's tab shows less.
+void add_section_entry(std::vector<ViewMenuEntry>& entries, const std::string& page, const std::string& section)
+{
+    CustomViewNames        names;
+    const CustomViewEditor editor(read_custom_view_catalogue(names), wxGetApp().custom_view().layout(), wxGetApp().developer_mode_on(),
+                                  wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor());
+    const auto&            pages = editor.catalogue().process;
+    for (size_t p = 0; p < pages.size(); ++p)
+        for (size_t s = 0; s < pages[p].sections.size(); ++s)
+            if (pages[p].key == page && pages[p].sections[s].key == section)
+                if (const std::vector<std::string> keys = editor.rows_for_frequent(p, s); !keys.empty())
+                    entries.push_back({_L("Add section to Frequent"), [page, section, keys](CustomViewSets& sets) { sets.add_frequent_section(page, section, keys); },
+                                       {}, editor.can_add_to_frequent(p, s)});
 }
 
 wxString page_entry(bool hide, const wxString& name, bool extruders)
@@ -194,21 +275,37 @@ static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMe
                              const std::vector<FoldMenuEntry>& folds = {}, const ParamsPanel* strip = nullptr)
 {
     const int  first      = wxID_HIGHEST + 1;
-    const int  customize  = int(choices.size());
-    const int  first_fold = customize + 1;
-    const int  tabs       = first_fold + int(folds.size());
-    const int  icons      = tabs + 1;
+    const int  customize  = 0;
+    const int  tabs       = 1;
+    const int  icons      = 2;
+    const int  first_fold = 3;
+    const int  first_pick = first_fold + int(folds.size());
     const bool views      = tab.custom_view_kind() != CustomViewKind::None;
     wxMenu    menu;
-    for (size_t i = 0; i < choices.size(); ++i) {
-        wxMenuItem* item = menu.Append(first + int(i), choices[i].text);
-        if (!choices[i].hides.empty()) {
+    std::vector<const ViewMenuEntry*> picks;
+    const auto append = [&](wxMenu& to, const ViewMenuEntry& entry) {
+        wxMenuItem* item = to.Append(first + first_pick + int(picks.size()), entry.text);
+        picks.push_back(&entry);
+        item->Enable(entry.enabled);
+        if (!entry.hides.empty()) {
             // The last page stays.
             CustomViewSets sets = *tab.custom_view_sets();
-            choices[i].change(sets);
+            entry.change(sets);
             item->Enable(tab.custom_view_keeps_a_page(sets));
         }
-    }
+    };
+    for (const ViewMenuEntry& entry : choices)
+        if (entry.below.empty())
+            append(menu, entry);
+        else {
+            auto* places = new wxMenu;
+            for (const ViewMenuEntry& place : entry.below) {
+                if (place.ask) // "New section..."
+                    places->AppendSeparator();
+                append(*places, place);
+            }
+            menu.AppendSubMenu(places, entry.text);
+        }
     if (!choices.empty())
         menu.AppendSeparator();
     for (size_t i = 0; i < folds.size(); ++i)
@@ -236,10 +333,12 @@ static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMe
             if (ParamsPanel* params = wxGetApp().params_panel(); params != nullptr)
                 params->set_page_icons(to_icons);
         });
-    if (picked < 0 || picked >= int(choices.size()))
+    if (picked < first_pick || picked >= first_pick + int(picks.size()))
         return true;
     // Later: the change rebuilds the page the click came from.
-    wxGetApp().CallAfter([kind = tab.custom_view_kind(), choice = choices[picked]]() {
+    wxGetApp().CallAfter([kind = tab.custom_view_kind(), choice = *picks[size_t(picked - first_pick)]]() {
+        if (choice.ask && !choice.ask())
+            return;
         for (const std::string& key : choice.hides)
             wxGetApp().settings_view_revealed().erase(key);
         wxGetApp().change_custom_view([&](CustomViewLayout& layout) {
@@ -261,11 +360,22 @@ bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, con
     std::vector<ViewMenuEntry> choices;
     if (const std::string key = line != nullptr ? line_view_key(*line) : std::string();
         !key.empty() && custom_view_kind() == CustomViewKind::Process && (sets->on_frequent(key) || group.can_copy_line(*line))) {
-        const bool add = !sets->on_frequent(key);
-        choices.push_back({add ? _L("Add to Frequent") : _L("Remove from Frequent"), [key, add](CustomViewSets& s) { s.set_frequent(key, add); }, {}});
+        const bool add      = !sets->on_frequent(key);
+        const bool sections = sets->frequent_list().size() > 1;
+        if (!add && page.view_key == CustomViewSets::frequent_page)
+            choices.push_back(place_entry(*this, _L("Move to section"), sets->frequent_list(), key));
+        if (add && sections)
+            choices.push_back(place_entry(*this, _L("Add to Frequent"), sets->frequent_list(), key));
+        else
+            choices.push_back({add ? _L("Add to Frequent") : _L("Remove from Frequent"), [key, add](CustomViewSets& s) { s.set_frequent(key, add); }, {}});
     }
-    if (page.view_key == CustomViewSets::frequent_page) // the rest is for the setting's own page
+    if (page.view_key == CustomViewSets::frequent_page) { // the rest is for the setting's own page
+        if (line == nullptr)
+            choices = frequent_section_entries(*this, page, *sets, group.view_key);
         return choose_from_menu(*this, where, choices, page.view_key, folds);
+    }
+    if (line == nullptr && custom_view_kind() == CustomViewKind::Process)
+        add_section_entry(choices, page.view_key, group.view_key);
     if (const std::string key = line != nullptr ? line_view_key(*line) : std::string(); !key.empty()) {
         if (sets->hidden_keys.count(key) != 0) {
             ViewFilter base = view_filter();

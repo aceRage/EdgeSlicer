@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 11:52-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -63168,6 +63168,18 @@ msgstr "Alles op deze pagina inklappen"
 msgid "Unfold all on this page"
 msgstr "Alles op deze pagina uitklappen"
 
+msgid "New section"
+msgstr "Nieuwe sectie"
+
+msgid "Rename section"
+msgstr "Naam van sectie wijzigen"
+
+msgid "Remove section from Frequent"
+msgstr "Sectie verwijderen uit 'Veelgebruikt'"
+
+msgid "Add section to Frequent"
+msgstr "Sectie toevoegen aan 'Veelgebruikt'"
+
 msgid "Hide the extruder pages"
 msgstr "De extruderpagina's verbergen"
 
@@ -63196,6 +63208,9 @@ msgstr "Sectie \"%s\" verbergen"
 msgid "Show section \"%s\""
 msgstr "Sectie \"%s\" tonen"
 
+msgid "Move to section"
+msgstr "Naar sectie verplaatsen"
+
 msgid "Add to Frequent"
 msgstr "Toevoegen aan 'Veelgebruikt'"
 
@@ -63207,6 +63222,15 @@ msgstr "Deze instelling weer tonen"
 
 msgid "Hide this setting"
 msgstr "Deze instelling verbergen"
+
+msgid "No section"
+msgstr "Geen sectie"
+
+msgid "Name of the section:"
+msgstr "Naam van de sectie:"
+
+msgid "empty, not shown"
+msgstr "leeg, niet getoond"
 
 msgid "changed: stays visible"
 msgstr "gewijzigd: blijft zichtbaar"
@@ -63247,6 +63271,9 @@ msgid ""
 msgstr ""
 "'Veelgebruikt' is de eerste pagina van de procesinstellingen. Een instelling "
 "die u daar toevoegt, blijft ook op haar eigen pagina staan."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Een eigen sectie op de pagina 'Veelgebruikt'."
 
 msgid "Reset this page"
 msgstr "Deze pagina herstellen"

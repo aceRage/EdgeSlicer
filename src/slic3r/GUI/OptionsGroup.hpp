@@ -149,6 +149,9 @@ public:
     wxWindow *     stb{ nullptr };
     const wxString  icon;
     const wxString  title;
+    // The title is a name the user gave: shown as it is, not translated.
+    bool            own_title{ false };
+    wxString        shown_title() const;
     size_t			label_width = 20 ;// {200};
     wxSizer*		sizer {nullptr};
 	OG_CustomCtrl*  custom_ctrl{ nullptr };

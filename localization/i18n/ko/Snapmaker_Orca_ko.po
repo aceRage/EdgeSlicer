@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 11:52-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -59931,6 +59931,18 @@ msgstr "이 페이지 모두 접기"
 msgid "Unfold all on this page"
 msgstr "이 페이지 모두 펼치기"
 
+msgid "New section"
+msgstr "새 섹션"
+
+msgid "Rename section"
+msgstr "섹션 이름 변경"
+
+msgid "Remove section from Frequent"
+msgstr "섹션을 \"빈도\"에서 제거"
+
+msgid "Add section to Frequent"
+msgstr "섹션을 \"빈도\"에 추가"
+
 msgid "Hide the extruder pages"
 msgstr "압출기 페이지 숨기기"
 
@@ -59959,6 +59971,9 @@ msgstr "\"%s\" 섹션 숨기기"
 msgid "Show section \"%s\""
 msgstr "\"%s\" 섹션 표시"
 
+msgid "Move to section"
+msgstr "섹션으로 이동"
+
 msgid "Add to Frequent"
 msgstr "\"빈도\"에 추가"
 
@@ -59970,6 +59985,15 @@ msgstr "이 설정 다시 표시"
 
 msgid "Hide this setting"
 msgstr "이 설정 숨기기"
+
+msgid "No section"
+msgstr "섹션 없음"
+
+msgid "Name of the section:"
+msgstr "섹션 이름:"
+
+msgid "empty, not shown"
+msgstr "비어 있음, 표시되지 않음"
 
 msgid "changed: stays visible"
 msgstr "변경됨: 계속 표시"
@@ -60007,6 +60031,9 @@ msgid ""
 msgstr ""
 "\"빈도\"는 프로세스 설정의 첫 번째 페이지입니다. 여기에 추가한 설정은 원래 페"
 "이지에도 그대로 남습니다."
+
+msgid "A section of your own on the Frequent page."
+msgstr "\"빈도\" 페이지에 만드는 나만의 섹션입니다."
 
 msgid "Reset this page"
 msgstr "이 페이지 초기화"

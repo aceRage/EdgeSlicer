@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 11:52-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -63959,6 +63959,18 @@ msgstr "Tout réduire sur cette page"
 msgid "Unfold all on this page"
 msgstr "Tout développer sur cette page"
 
+msgid "New section"
+msgstr "Nouvelle section"
+
+msgid "Rename section"
+msgstr "Renommer la section"
+
+msgid "Remove section from Frequent"
+msgstr "Retirer la section de « Fréquent »"
+
+msgid "Add section to Frequent"
+msgstr "Ajouter la section à « Fréquent »"
+
 msgid "Hide the extruder pages"
 msgstr "Masquer les pages d’extrudeur"
 
@@ -63987,6 +63999,9 @@ msgstr "Masquer la section « %s »"
 msgid "Show section \"%s\""
 msgstr "Afficher la section « %s »"
 
+msgid "Move to section"
+msgstr "Déplacer vers une section"
+
 msgid "Add to Frequent"
 msgstr "Ajouter à « Fréquent »"
 
@@ -63998,6 +64013,15 @@ msgstr "Afficher à nouveau ce réglage"
 
 msgid "Hide this setting"
 msgstr "Masquer ce réglage"
+
+msgid "No section"
+msgstr "Sans section"
+
+msgid "Name of the section:"
+msgstr "Nom de la section :"
+
+msgid "empty, not shown"
+msgstr "vide, non affichée"
 
 msgid "changed: stays visible"
 msgstr "modifié : reste visible"
@@ -64038,6 +64062,9 @@ msgid ""
 msgstr ""
 "« Fréquent » est la première page des réglages de traitement. Un réglage que "
 "vous y ajoutez reste aussi sur sa propre page."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Une section à vous sur la page « Fréquent »."
 
 msgid "Reset this page"
 msgstr "Réinitialiser cette page"
