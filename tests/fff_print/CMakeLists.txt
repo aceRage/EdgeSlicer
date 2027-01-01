@@ -74,6 +74,7 @@ add_executable(${_TEST_NAME}_tests
 	test_tower_only_flush.cpp
 	test_wipe_tower_data.cpp
 	test_light_wall_protection.cpp
+	test_prime_into_model.cpp
 	test_object_prime_towers.cpp
 	test_u1_multiace.cpp
 	test_creality_k3_slice.cpp

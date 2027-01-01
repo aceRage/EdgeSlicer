@@ -5,6 +5,7 @@
 #include "GCode/WipeTowerEstimate.hpp"
 #include "Layer.hpp"
 #include "MixedFilament.hpp"
+#include "PrimeIntoModel.hpp"
 #include "Print.hpp"
 
 #include <algorithm>
@@ -26,6 +27,9 @@ double filament_color_brightness(const std::string &color)
 static bool plate_flushes_into_infill(const Print &print)
 {
     const PrintConfig &config = print.config();
+    // Without a tower, a tool changer may prime in the infill.
+    if (prime_into_model_state(print).active())
+        return true;
     if (config.spiral_mode.value || ! print.has_wipe_tower() || print.extruders(true).size() < 2)
         return false;
     // A Type 2 tower only plans a flush on a printer whose filaments share a nozzle. The CLI sets is_BBL_printer() after
