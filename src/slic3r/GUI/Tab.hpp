@@ -98,8 +98,9 @@ class Page: public std::enable_shared_from_this<Page>// : public wxScrolledWindo
     void            update_view_footer(const ViewFilter& filter);
     void            ensure_view_footer();
     void            fit_view_footer();
-    void            fit_width();
 public:
+    // The labels of its settings follow the width of the sidebar.
+    void            fit_width();
 	//BBS: GUI refactor
     Page(wxWindow* parent, const wxString& title, int iconID, wxPanel* tab_owner);
 	~Page() {}
