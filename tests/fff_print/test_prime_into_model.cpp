@@ -840,7 +840,8 @@ TEST_CASE("What comes out before the first visible line is counted", "[PrimeInto
     DynamicPrintConfig config = pim_config({ { "sparse_infill_density", "0%" }, { "flush_into_support", "0" }, { "prime_volume", "4" }, { "draft_shield", "enabled" }, { "skirt_loops", "1" } });
     for (const auto &item : PIM_SUPPORT)
         config.set_deserialize_strict({ item });
-    config.set_deserialize_strict({ { "support_filament", "2" }, { "support_interface_filament", "2" } });
+    // The table first: its support comes before the box of the same tool.
+    config.set_deserialize_strict({ { "support_filament", "2" }, { "support_interface_filament", "2" }, { "print_order", "as_obj_list" } });
     const PimSliced             sliced   = pim_slice(print, model, config);
     std::vector<PimVisit>       changes  = sliced.changes();
     // A tool that prints only support on the layer shows nothing.
