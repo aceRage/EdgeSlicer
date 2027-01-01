@@ -1144,9 +1144,10 @@ public:
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
-    // Edge: what the sidebar's columns over the view take of its width, those that reach further down than `below`.
-    float get_covered_left(float below = 0.f) const;
-    float get_covered_right(float below = 0.f) const;
+    float get_toolbars_bottom() const { return m_toolbars_top + std::max(get_top_toolbar_height(), get_collapse_toolbar_height()); }
+    // Edge: what the sidebar's columns over the view take of its width between two heights.
+    float get_covered_left(float from = 0.f, float to = 1e6f) const;
+    float get_covered_right(float from = 0.f, float to = 1e6f) const;
     // Edge: the left and right end of the width that is free for the view's own panels (below a height): all of it, or beside
     // the sidebar's columns and the settings pages' icons (SettingsPageTabs) where those stick into the view.
     float get_free_left(float below = 0.f) const { return m_page_tabs.inset(SettingsPageTabs::Side::Left) + get_covered_left(below); }
@@ -1157,6 +1158,7 @@ public:
     float get_toolbars_top() const { return m_toolbars_top; }
     // Edge: as get_free_right(), for what opens below the toolbars.
     float get_panels_right() const { return get_free_right(m_toolbars_top); }
+    float get_panels_left() const { return get_covered_left(m_toolbars_top); }
 
     void update_volumes_colors_by_extruder();
 
@@ -1638,8 +1640,8 @@ private:
     void _render_selection_center();
 #endif // ENABLE_RENDER_SELECTION_CENTER
     void _check_and_update_toolbar_icon_scale();
-    // Edge: m_toolbars_top, for toolbars that want `enough` of the width (at a display scaling of 100 %).
-    void _place_toolbars(float enough);
+    // Edge: m_toolbars_top, for toolbars `height` high that want `enough` of the width (at a display scaling of 100 %).
+    void _place_toolbars(float enough, float height);
     void _render_overlays();
     void _render_style_editor();
     void _render_volumes_for_picking(const Camera& camera) const;

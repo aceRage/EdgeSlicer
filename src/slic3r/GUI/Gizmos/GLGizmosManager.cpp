@@ -1500,7 +1500,8 @@ void GLGizmosManager::do_render_overlay() const
             //render_input_window uses a different coordination(imgui)
             //1. no need to scale by camera zoom, set {0,0} at left-up corner for imgui
             //gizmo->render_input_window(width, 0.5f * cnv_h - zoomed_top_y * zoom, toolbar_top);
-            m_gizmos[m_current]->render_input_window(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
+            // Edge: and beside a column of the sidebar at the lower left.
+            m_gizmos[m_current]->render_input_window(std::max<float>(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_panels_left()), m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
 
             is_render_current = true;
         }
@@ -1509,7 +1510,7 @@ void GLGizmosManager::do_render_overlay() const
 
     // BBS simplify gizmo is not a selected gizmo and need to render input window
     if (!is_render_current && m_current != Undefined) {
-        m_gizmos[m_current]->render_input_window(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
+        m_gizmos[m_current]->render_input_window(std::max<float>(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_panels_left()), m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
     }
 }
 

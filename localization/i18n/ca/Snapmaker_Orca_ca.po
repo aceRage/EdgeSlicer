@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 11:34-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16806,6 +16806,12 @@ msgstr "Columna pròpia a l'esquerra"
 
 msgid "Own column on the right"
 msgstr "Columna pròpia a la dreta"
+
+msgid "Column at the top"
+msgstr "Columna a dalt"
+
+msgid "Column at the bottom"
+msgstr "Columna a baix"
 
 msgid "Back to the sidebar"
 msgstr "Torna a la barra lateral"

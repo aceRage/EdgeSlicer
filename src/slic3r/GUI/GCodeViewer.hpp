@@ -114,7 +114,7 @@ public:
             void set_visible(bool visible) { m_visible = visible; }
 
             void render(int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
-            void render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
+            void render_position_window(const libvgcode::Viewer* viewer, float middle, int canvas_height, const libvgcode::EViewType& view_type);
             void on_change_color_mode(bool is_dark) { m_is_dark = is_dark; }
         };
 
@@ -163,7 +163,7 @@ public:
         GCodeWindow gcode_window;
         float m_scale = 1.0;
         bool m_show_marker = false;
-        void render(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type);
+        void render(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, float middle, const libvgcode::EViewType& view_type);
     };
     // helper to render shells
     struct Shells
@@ -398,7 +398,8 @@ public:
     //BBS: GUI refactor: add canvas width and height
     // Edge: right_inset: of canvas_width, what the settings pages' icons take at the right (GLCanvas3D::get_free_right()).
     // top_inset: where the legend and the layers slider start (GLCanvas3D::get_toolbars_top()).
-    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f);
+    // bottom_insets: what is taken at the left and the right where the moves slider is.
+    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f, const std::array<float, 2> &bottom_insets = {});
     bool has_data() const { return !m_viewer.get_extrusion_roles().empty(); }
     // EDGE (phone / remote preview, GLCanvas3D::render_gcode_preview_image): the toolpaths alone,
     // with whatever camera is current on the Plater; no legend, sliders or other ImGui.

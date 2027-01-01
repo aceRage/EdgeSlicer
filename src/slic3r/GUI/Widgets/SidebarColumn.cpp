@@ -14,6 +14,15 @@
 
 namespace Slic3r { namespace GUI {
 
+int row_min_width(const wxSizer &row, int giving)
+{
+    int width = 0;
+    for (wxSizerItem *item : row.GetChildren())
+        if (item->IsShown())
+            width += item->GetProportion() == 0 ? item->CalcMin().x : giving + item->GetMinSizeWithBorder().x - item->GetMinSize().x;
+    return width;
+}
+
 SidebarColumn::SidebarColumn(wxWindow *parent, const wxString &name)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE, name)
 {
@@ -60,7 +69,9 @@ int SidebarColumn::fixed_height() const
 
 bool SidebarColumn::Layout()
 {
-    const wxSize client  = GetClientSize();
+    const wxSize client = GetClientSize();
+    if (before_layout && client.x > 0)
+        before_layout(client.x);
     const int    content = grows() ? 0 : fixed_height();
     const int    range   = client.y > 0 ? SidebarSections::max_scroll(grows(), content, client.y) : 0;
     bool         done    = true;

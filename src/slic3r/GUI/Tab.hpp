@@ -98,6 +98,7 @@ class Page: public std::enable_shared_from_this<Page>// : public wxScrolledWindo
     void            update_view_footer(const ViewFilter& filter);
     void            ensure_view_footer();
     void            fit_view_footer();
+    void            fit_width();
 public:
 	//BBS: GUI refactor
     Page(wxWindow* parent, const wxString& title, int iconID, wxPanel* tab_owner);
@@ -180,6 +181,9 @@ protected:
 	wxBoxSizer* m_top_sizer;
 	// The process, object, part, layer range and plate settings are in the sidebar; the others in their own windows.
 	bool		in_sidebar() const { return m_type != Preset::TYPE_FILAMENT && m_type != Preset::TYPE_SLA_MATERIAL && m_type != Preset::TYPE_PRINTER; }
+	// In the sidebar: the page shown follows the width of the page view; what the preset row and the settings need at least.
+	void		fit_page() { if (m_active_page != nullptr && in_sidebar()) m_active_page->fit_width(); }
+	int			min_width();
 	void		size_top_row();
 	wxBoxSizer* m_top_left_sizer;
 	wxGridSizer* m_top_right_sizer;

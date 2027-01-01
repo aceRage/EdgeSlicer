@@ -87,7 +87,7 @@ PrintModePanel::PrintModePanel(wxWindow *parent)
     auto *sizer = new wxBoxSizer(wxVERTICAL);
 
     // "Print mode  ( ) Mirror  ( ) Copy  ( ) Single  (o) Multi", its title lined up with the Bed type title.
-    auto *mode_row = new wxBoxSizer(wxHORIZONTAL);
+    auto *mode_row = m_mode_row = new wxBoxSizer(wxHORIZONTAL);
     m_title        = new wxStaticText(this, wxID_ANY, _L("Print mode"));
     m_title->SetFont(Label::Body_14);
     m_title->SetToolTip(_L("Multi: every filament, with tool changes. Single: one nozzle or slot prints everything. "
@@ -204,11 +204,12 @@ bool PrintModePanel::refresh()
     case pmMirror: hint = wxString::Format(_L("Prints with: Left nozzle (filament 1); mirrored copy on Right %d"), tool); break;
     default: break;
     }
-    m_hint->SetLabel(hint);
+    m_hint_text = hint;
+    m_hint_wrap = 0;
     int wrap = GetParent() != nullptr ? GetParent()->GetClientSize().GetWidth() - FromDIP(2 * PrinterSection::SIDE_MARGIN) : 0;
     if (wrap < FromDIP(150))
         wrap = FromDIP(300);
-    m_hint->Wrap(wrap);
+    fit_width(wrap);
     m_hint->Show(!hint.empty());
     m_syncing = false;
 
@@ -216,6 +217,22 @@ bool PrintModePanel::refresh()
     Show();
     Layout();
     return true;
+}
+
+void PrintModePanel::fit_width(int width)
+{
+    const int beside = m_title->GetBestSize().x + FromDIP(PrinterSection::LABEL_GAP) + m_modes->GetBestSize().x;
+    m_mode_row->SetOrientation(beside > width ? wxVERTICAL : wxHORIZONTAL);
+    if (width == m_hint_wrap)
+        return;
+    m_hint_wrap = width;
+    m_hint->SetLabel(m_hint_text);
+    m_hint->Wrap(width);
+}
+
+int PrintModePanel::min_width() const
+{
+    return std::max(m_modes->GetBestSize().x, m_tool_title->GetBestSize().x + FromDIP(PrinterSection::LABEL_GAP) + 10 * em_unit(this));
 }
 
 void PrintModePanel::on_mode_selected(int index)

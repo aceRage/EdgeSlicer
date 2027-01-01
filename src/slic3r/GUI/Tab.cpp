@@ -70,6 +70,7 @@
 #endif
 
 #include "Widgets/Label.hpp"
+#include "Widgets/SidebarColumn.hpp"
 #include "Widgets/TabCtrl.hpp"
 #include "Widgets/TabWrap.hpp"
 #include "SettingsPageIcons.hpp"
@@ -12442,6 +12443,44 @@ void Page::ensure_view_footer()
     m_view_footer_text   = text;
     m_view_footer_button = show_all;
     m_view_footer_customize = customize;
+}
+
+void Page::fit_width()
+{
+    for (const auto& group : m_optgroups)
+        if (group->custom_ctrl)
+            group->custom_ctrl->fit_width();
+    if (m_view_footer && m_view_footer->IsShown())
+        fit_view_footer();
+}
+
+int Tab::min_width()
+{
+    const int em = em_unit(this);
+    // The longest word of the labels wraps only where it is very long. They change with the language, a restart.
+    static int measured_font = 0, longest = 0;
+    if (const int font = Label::Body_14.GetPixelSize().y * 1000 + em; font != measured_font && !m_pages.empty()) {
+        measured_font = font;
+        longest       = 0;
+        const auto measure = [this](const wxString& text) {
+            for (const wxString& word : wxSplit(text, ' ', '\0')) {
+                int width = 0;
+                GetTextExtent(word, &width, nullptr, nullptr, nullptr, &Label::Body_14);
+                longest = std::max(longest, width);
+            }
+        };
+        for (const PageShp& page : m_pages)
+            for (const auto& group : page->m_optgroups)
+                for (const Line& line : group->get_lines()) {
+                    measure(line.label);
+                    if (line.get_options().size() > 1)
+                        for (const Option& option : line.get_options())
+                            if (!option.opt.label.empty())
+                                measure(_(option.opt.label));
+                }
+    }
+    const int settings = std::clamp(longest + 1, 9 * em, 15 * em) + OG_CustomCtrl::width_beside_label(this);
+    return std::max(row_min_width(*m_top_sizer, 10 * em), settings);
 }
 
 void Page::fit_view_footer()

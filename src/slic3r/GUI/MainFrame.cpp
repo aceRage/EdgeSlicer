@@ -4403,7 +4403,7 @@ void MainFrame::init_menubar_as_editor()
         };
         for (const SidebarSections::Section section : SidebarSections::ALL) {
             auto *section_menu = new wxMenu();
-            for (const SidebarSections::Move move : SidebarSections::MOVES)
+            for (const SidebarSections::Move move : Sidebar::section_moves())
                 append_menu_item(
                     section_menu, wxID_ANY, Sidebar::section_move_label(move), wxEmptyString,
                     [this, section, move](wxCommandEvent &) { m_plater->move_sidebar_section(section, move); }, "", this,

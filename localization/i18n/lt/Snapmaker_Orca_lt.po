@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 11:34-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -16660,6 +16660,12 @@ msgstr "Atskiras stulpelis kairėje"
 
 msgid "Own column on the right"
 msgstr "Atskiras stulpelis dešinėje"
+
+msgid "Column at the top"
+msgstr "Stulpelis viršuje"
+
+msgid "Column at the bottom"
+msgstr "Stulpelis apačioje"
 
 msgid "Back to the sidebar"
 msgstr "Grąžinti į šoninę juostą"

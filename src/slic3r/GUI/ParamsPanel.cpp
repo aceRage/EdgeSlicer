@@ -287,12 +287,13 @@ ParamsPanel::ParamsPanel( wxWindow* parent, wxWindowID id, const wxPoint& pos, c
     class PageScrolledWindow : public wxScrolledWindow
     {
     public:
-        PageScrolledWindow(wxWindow *parent)
+        PageScrolledWindow(wxWindow *parent, bool in_sidebar)
             : wxScrolledWindow(parent,
                                wxID_ANY,
                                wxDefaultPosition,
                                wxDefaultSize,
                                wxVSCROLL) // hide hori-bar will cause hidden field mis-position
+            , m_in_sidebar(in_sidebar)
         {
             // ShowScrollBar(GetHandle(), SB_BOTH, FALSE);
             Bind(wxEVT_SCROLL_CHANGED, [this](auto &e) {
@@ -300,6 +301,12 @@ ParamsPanel::ParamsPanel( wxWindow* parent, wxWindowID id, const wxPoint& pos, c
                 if (child != this)
                     EnsureVisible(child);
             });
+        }
+        // In the sidebar the page is as wide as the column: nothing may be to the right of it, out of reach.
+        wxSize GetBestVirtualSize() const override
+        {
+            const wxSize size = wxScrolledWindow::GetBestVirtualSize();
+            return m_in_sidebar ? wxSize(GetClientSize().x, size.y) : size;
         }
         virtual bool ShouldScrollToChildOnFocus(wxWindow *child)
         {
@@ -350,6 +357,9 @@ ParamsPanel::ParamsPanel( wxWindow* parent, wxWindowID id, const wxPoint& pos, c
             }
             Scroll(startx, starty);
         }
+
+    private:
+        bool m_in_sidebar;
     };
 
     m_page_header = new wxPanel(page_parent);
@@ -358,7 +368,13 @@ ParamsPanel::ParamsPanel( wxWindow* parent, wxWindowID id, const wxPoint& pos, c
     m_page_header->SetSizer(m_page_header_sizer);
     m_page_header->Hide();
 
-    m_page_view = new PageScrolledWindow(page_parent);
+    m_page_view = new PageScrolledWindow(page_parent, m_top_panel != nullptr);
+    if (m_top_panel)
+        m_page_view->Bind(wxEVT_SIZE, [this](wxSizeEvent &e) {
+            if (auto *tab = dynamic_cast<Tab *>(m_current_tab))
+                tab->fit_page();
+            e.Skip(); // and lays the page out
+        });
     m_page_view->SetBackgroundColour(*wxWHITE);
     m_page_sizer = new wxBoxSizer(wxVERTICAL);
 
@@ -388,26 +404,23 @@ void ParamsPanel::create_layout()
 
     m_left_sizer = new wxBoxSizer( wxVERTICAL );
     // BBS: new layout
-    m_left_sizer->SetMinSize( wxSize(40 * em_unit(this), -1 ) );
+    if (m_top_panel == nullptr) // the sidebar has a smallest width of its own, min_width()
+        m_left_sizer->SetMinSize( wxSize(40 * em_unit(this), -1 ) );
 
     if (m_top_panel) {
         m_mode_sizer = new wxBoxSizer( wxHORIZONTAL );
         m_mode_sizer->AddSpacer(FromDIP(SidebarProps::TitlebarMargin()));
         m_mode_sizer->Add(m_process_icon, 0, wxALIGN_CENTER);
-        m_mode_sizer->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
-        m_mode_sizer->Add( m_title_label, 0, wxALIGN_CENTER );
+        m_mode_sizer->Add( m_title_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) );
         m_mode_sizer->AddStretchSpacer(2);
         m_mode_sizer->Add(m_mode_region, 0, wxALIGN_CENTER);
         m_mode_sizer->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
         m_mode_sizer->Add(m_tips_arrow, 0, wxALIGN_CENTER);
         m_mode_sizer->AddStretchSpacer(8);
         m_mode_sizer->Add(m_mode_view, 0, wxALIGN_CENTER);
-        m_mode_sizer->AddSpacer(FromDIP(SidebarProps::IconSpacing())); // ORCA using spacer prevents shaky mode_view when tips_arrow highlighting mode_region instead using AddStretchSpacer
-        m_mode_sizer->Add(m_manage_btn, 0, wxALIGN_CENTER);
-        m_mode_sizer->AddSpacer(FromDIP(SidebarProps::IconSpacing()));
-        m_mode_sizer->Add(m_setting_btn, 0, wxALIGN_CENTER);
-        m_mode_sizer->AddSpacer(FromDIP(SidebarProps::IconSpacing()));
-        m_mode_sizer->Add(m_compare_btn, 0, wxALIGN_CENTER);
+        // ORCA fixed gaps prevent shaky mode_view when tips_arrow highlighting mode_region instead using AddStretchSpacer
+        for (ScalableButton *button : {m_manage_btn, m_setting_btn, m_compare_btn})
+            m_mode_sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
 
         m_mode_sizer->AddSpacer(FromDIP(SidebarProps::TitlebarMargin()));
         //m_mode_sizer->Add( m_search_btn, 0, wxALIGN_CENTER );
@@ -494,6 +507,60 @@ void ParamsPanel::size_title_bar()
     m_mode_sizer->SetMinSize(-1, row_h);
     if (m_mode_view)
         m_mode_view->set_height(row_h - 2 * FromDIP(SidebarLayout::ITEM_BORDER));
+}
+
+int ParamsPanel::title_width(const std::vector<wxWindow *> &without) const
+{
+    int width = m_mode_view->narrow_width();
+    for (wxSizerItem *item : m_mode_sizer->GetChildren())
+        if (item->IsShown() && item->GetWindow() != m_mode_view && std::find(without.begin(), without.end(), item->GetWindow()) == without.end())
+            width += item->CalcMin().x;
+    return width;
+}
+
+void ParamsPanel::fit_title(int width)
+{
+    if (m_mode_sizer == nullptr || width <= 0)
+        return;
+    const std::vector<wxWindow *> parts{m_manage_btn, m_setting_btn, m_compare_btn, m_title_label}; // the most important first
+    std::vector<int>              widths;
+    for (wxWindow *part : parts)
+        widths.push_back(m_mode_sizer->GetItem(part)->CalcMin().x);
+    const int shown   = SidebarLayout::parts_shown(widths, width - title_width(parts));
+    bool      changed = false;
+    for (int i = 0; i < int(parts.size()); ++i)
+        changed = parts[i]->Show(i < shown) || changed;
+    if (!changed)
+        return;
+    m_process_icon->SetToolTip(m_title_label->IsShown() ? wxString() : _L("Process"));
+    m_top_panel->Layout();
+}
+
+bool ParamsPanel::append_hidden_buttons(wxMenu &menu)
+{
+    bool any = false;
+    for (ScalableButton *button : {m_manage_btn, m_setting_btn, m_compare_btn})
+        if (button != nullptr && !button->IsShown()) {
+            any = true;
+            menu.Bind(wxEVT_MENU, [this, button](wxCommandEvent &) {
+                // Not in the menu's own event: a dialog opens.
+                CallAfter([button] {
+                    wxCommandEvent click(wxEVT_BUTTON, button->GetId());
+                    click.SetEventObject(button);
+                    button->GetEventHandler()->ProcessEvent(click);
+                });
+            }, menu.Append(wxID_ANY, button->GetToolTipText())->GetId());
+        }
+    return any;
+}
+
+int ParamsPanel::min_width() const
+{
+    if (m_mode_sizer == nullptr)
+        return 0;
+    const int title = title_width({m_manage_btn, m_setting_btn, m_compare_btn, m_title_label});
+    auto     *tab   = dynamic_cast<Tab *>(m_tab_print);
+    return tab != nullptr ? std::max(title, tab->min_width()) : title;
 }
 
 void ParamsPanel::rebuild_panels()
@@ -759,8 +826,10 @@ void ParamsPanel::update_mode()
 {
     // Settings views: the selectors read GUI_App::get_view_choice() (Developer mode shows "Developer").
     // Each Tab refreshes its own selector in Tab::update_mode().
-    if (m_mode_view)
+    if (m_mode_view) {
         m_mode_view->update_from_app();
+        fit_title(m_top_panel->GetClientSize().x); // the Custom view's gear came or went
+    }
 }
 
 void ParamsPanel::msw_rescale()
@@ -771,7 +840,8 @@ void ParamsPanel::msw_rescale()
     if (m_search_btn) m_search_btn->msw_rescale();
     if (m_compare_btn) m_compare_btn->msw_rescale();
     if (m_tips_arrow) m_tips_arrow->msw_rescale();
-    m_left_sizer->SetMinSize(wxSize(40 * em_unit(this), -1));
+    if (m_top_panel == nullptr)
+        m_left_sizer->SetMinSize(wxSize(40 * em_unit(this), -1));
     if (m_mode_region)
         ((SwitchButton* )m_mode_region)->Rescale();
     if (m_mode_view)

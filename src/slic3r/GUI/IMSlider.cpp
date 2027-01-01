@@ -43,9 +43,12 @@ static ImVec4 m_tick_rect;
 
 float IMSlider::horizontal_slider_left(float canvas_width) const
 {
-    // As render() lays the moves slider out: centred, LEFT_MARGIN or a fifth of the canvas off each side.
-    return std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width);
+    // As render() lays the moves slider out: centred, LEFT_MARGIN or a fifth of the canvas off each side, less where it is narrow.
+    const float width = canvas_width - m_left_inset;
+    return m_left_inset + std::min(std::max(LEFT_MARGIN * m_scale, 0.2f * width), std::max(0.f, 0.5f * (width - 2.f * LEFT_MARGIN * m_scale)));
 }
+
+float IMSlider::horizontal_slider_height() const { return HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale; }
 
 // ORCA: keep the slider window width in one place for layout alignment.
 float IMSlider::vertical_slider_window_width()
@@ -1299,8 +1302,9 @@ bool IMSlider::render(int canvas_width, int canvas_height, float top_inset)
     float scale = (float) wxGetApp().display_em_unit() / 10.0f * TextSize::factor(); // room for the labels
 
     if (is_horizontal()) {
-        ImVec2 size  = ImVec2(canvas_width - 2 * std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width), HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);
-        imgui.set_next_window_pos(0.5f * static_cast<float>(canvas_width), canvas_height, ImGuiCond_Always, 0.5f, 1.0f);
+        const float left = horizontal_slider_left(float(canvas_width));
+        ImVec2 size  = ImVec2(std::max(canvas_width + m_left_inset - 2 * left, 2 * LEFT_MARGIN * m_scale), horizontal_slider_height());
+        imgui.set_next_window_pos(left, canvas_height, ImGuiCond_Always, 0.0f, 1.0f);
         imgui.begin(std::string("moves_slider"), windows_flag);
         imgui.name_window("Moves slider");
         int value = GetHigherValue();

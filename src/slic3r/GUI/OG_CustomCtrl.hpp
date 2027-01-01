@@ -40,6 +40,8 @@ class OG_CustomCtrl :public wxPanel, public HasAgentRegions
     int     m_v_gap2;
     int     m_h_gap;
     int     m_em_unit;
+    int     m_label_width{0};  // the label column
+    bool    m_narrow{false};   // it is narrower than it comes: labels wrap, a line of several options has its label above them
 
     wxSize  m_bmp_mode_sz;
     wxSize  m_bmp_blinking_sz;
@@ -95,6 +97,12 @@ class OG_CustomCtrl :public wxPanel, public HasAgentRegions
 
     std::vector<CtrlLine> ctrl_lines;
 
+    bool    update_label_width();
+    // Of the line's text alone.
+    int     label_height(const Line& line);
+    // Of one of the rows of a line with several options.
+    int     row_height(const Line& line, int height) const;
+
 public:
     OG_CustomCtrl(  wxWindow* parent,
                     OptionsGroup* og,
@@ -125,7 +133,11 @@ public:
     void fixup_items_positions();
     // Edge: a control in a line changed its height: the lines take their height again, smaller or larger, and the group
     // its size.
-    void    refit_lines();
+    void    refit_lines(bool layout = true);
+    // The sidebar: the label column follows the width of the page; the caller lays out.
+    void    fit_width();
+    // What a row of the sidebar needs beside its label, with the page's borders and scroll bar.
+    static int width_beside_label(wxWindow* window);
 
     void    msw_rescale();
     void    sys_color_changed();

@@ -116,6 +116,9 @@ public:
     bool is_horizontal() const { return m_style == wxSL_HORIZONTAL; }
     // Edge: left edge of the horizontal slider window on a canvas this wide (for overlays to keep clear of it).
     float horizontal_slider_left(float canvas_width) const;
+    float horizontal_slider_height() const;
+    // Edge: of canvas_width, what a horizontal slider keeps free at the left.
+    void  set_left_inset(float inset) { m_left_inset = inset; }
     bool is_one_layer() const { return m_is_one_layer; }
     bool is_lower_at_min() const { return m_lower_value == m_min_value; }
     bool is_higher_at_max() const { return m_higher_value == m_max_value; }
@@ -143,6 +146,7 @@ public:
     Type get_post_tick_event_type() { return m_tick_change_event_type; }
 
     float m_scale = 1.0;
+    float m_left_inset = 0.f;
     void set_scale(float scale = 1.0);
     // ORCA: expose vertical slider width for right-margin alignment in the preview UI.
     static float vertical_slider_window_width();

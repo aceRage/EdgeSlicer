@@ -8984,16 +8984,18 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
     return options;
 }
 
-float GLCanvas3D::get_covered_left(float below) const
+float GLCanvas3D::get_covered_left(float from, float to) const
 {
     const Plater *plater = wxGetApp().plater();
-    return plater != nullptr ? float(plater->get_view_covered(false, int(below / get_scale() + 0.01f))) * get_scale() : 0.f;
+    const float   sc     = get_scale();
+    return plater != nullptr ? float(plater->get_view_covered(false, int(from / sc + 0.01f), int(to / sc))) * sc : 0.f;
 }
 
-float GLCanvas3D::get_covered_right(float below) const
+float GLCanvas3D::get_covered_right(float from, float to) const
 {
     const Plater *plater = wxGetApp().plater();
-    return plater != nullptr ? float(plater->get_view_covered(true, int(below / get_scale() + 0.01f))) * get_scale() : 0.f;
+    const float   sc     = get_scale();
+    return plater != nullptr ? float(plater->get_view_covered(true, int(from / sc + 0.01f), int(to / sc))) * sc : 0.f;
 }
 
 void GLCanvas3D::_place_page_tabs()
@@ -12017,7 +12019,10 @@ void GLCanvas3D::_render_xray_volumes()
 //BBS: GUI refactor: add canvas size as parameters
 void GLCanvas3D::_render_gcode(int canvas_width, int canvas_height)
 {
-    m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE, canvas_width - int(get_panels_right()), m_toolbars_top);
+    // What the columns at the bottom take of the moves slider's place.
+    const float slider_top = float(canvas_height) - m_gcode_viewer.get_moves_slider()->horizontal_slider_height();
+    m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE, canvas_width - int(get_panels_right()), m_toolbars_top,
+                          {get_covered_left(slider_top), get_covered_right(slider_top)});
     IMSlider *layers_slider = m_gcode_viewer.get_layers_slider();
     IMSlider *moves_slider  = m_gcode_viewer.get_moves_slider();
 
@@ -12172,7 +12177,7 @@ void GLCanvas3D::_render_selection_center()
 }
 #endif // ENABLE_RENDER_SELECTION_CENTER
 
-void GLCanvas3D::_place_toolbars(float enough)
+void GLCanvas3D::_place_toolbars(float enough, float height)
 {
 #ifdef __APPLE__
     const float display = 1.f;
@@ -12182,7 +12187,7 @@ void GLCanvas3D::_place_toolbars(float enough)
     const Plater* plater = wxGetApp().plater();
     const float   sc     = get_scale();
     const Size    size   = get_canvas_size();
-    m_toolbars_top = float(plater->get_view_toolbars_top({int(size.get_width() / sc), int(size.get_height() / sc)}, int(enough * display))) * sc;
+    m_toolbars_top = float(plater->get_view_toolbars_top({int(size.get_width() / sc), int(size.get_height() / sc)}, int(height / sc), int(enough * display))) * sc;
 }
 
 void GLCanvas3D::_check_and_update_toolbar_icon_scale()
@@ -12193,8 +12198,8 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
 
     // Don't update a toolbar scale, when we are on a Preview
     if (wxGetApp().plater()->is_preview_shown()) {
-        // Edge: the legend with the vertical slider, and the list of the plates.
-        _place_toolbars(560.f);
+        // Edge: the legend with the vertical slider, and the list of the plates. They go down to the lower edge.
+        _place_toolbars(560.f, float(get_canvas_size().get_height()));
         IMSlider   *m_layers_slider = get_gcode_viewer().get_layers_slider();
         IMSlider   *m_moves_slider  = get_gcode_viewer().get_moves_slider();
         float sc              = get_scale();
@@ -12242,10 +12247,11 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
     float noitems_width = top_tb_width - size * items_cnt; // width of separators and borders in top toolbars
 
     // Edge: below the sidebar's columns rather than with icons of less than half the size beside them; 15 % for the separators.
-    _place_toolbars(items_cnt * GLToolbar::Default_Icons_Size * 0.5f * 1.15f);
+    _place_toolbars(items_cnt * GLToolbar::Default_Icons_Size * 0.5f * 1.15f, std::max(get_top_toolbar_height(), get_collapse_toolbar_height()));
 
     // calculate scale needed for items in all top toolbars
-    float new_h_scale = (cnv_size.get_width() - get_covered_left(m_toolbars_top) - get_covered_right(m_toolbars_top) - noitems_width) / (items_cnt * GLToolbar::Default_Icons_Size);
+    float new_h_scale = (cnv_size.get_width() - get_covered_left(m_toolbars_top, get_toolbars_bottom()) -
+                         get_covered_right(m_toolbars_top, get_toolbars_bottom()) - noitems_width) / (items_cnt * GLToolbar::Default_Icons_Size);
 
     //for protect
     if (new_h_scale <= 0) {
@@ -12508,8 +12514,8 @@ float GLCanvas3D::get_top_toolbar_height() const
 
 int GLCanvas3D::get_main_toolbar_offset() const
 {
-    const float covered_left           = get_covered_left(m_toolbars_top);
-    const float cnv_width              = float(get_canvas_size().get_width()) - covered_left - get_covered_right(m_toolbars_top);
+    const float covered_left           = get_covered_left(m_toolbars_top, get_toolbars_bottom());
+    const float cnv_width              = float(get_canvas_size().get_width()) - covered_left - get_covered_right(m_toolbars_top, get_toolbars_bottom());
     const float collapse_toolbar_width = get_collapse_toolbar_width() * 2;
     const float toolbar_total_width    = get_top_toolbar_width() + collapse_toolbar_width;
 
@@ -12931,7 +12937,7 @@ void GLCanvas3D::_render_return_toolbar() const
     auto canvas_h = float(cnv_size.get_height());
     float window_width = real_size.x + button_icon_size.x + imgui.scaled(2.0f);
     float window_height = button_icon_size.y + imgui.scaled(2.0f);
-    float window_pos_x = get_covered_left(m_toolbars_top) + 30.0f + (is_collapse_toolbar_on_left() ? (get_collapse_toolbar_width() + 5.f) : 0);
+    float window_pos_x = get_covered_left(m_toolbars_top, get_toolbars_bottom()) + 30.0f + (is_collapse_toolbar_on_left() ? (get_collapse_toolbar_width() + 5.f) : 0);
     float window_pos_y = m_toolbars_top + 14.0f;
 
     imgui.set_next_window_pos(window_pos_x, window_pos_y, ImGuiCond_Always, 0, 0);
@@ -13059,8 +13065,8 @@ void GLCanvas3D::_render_collapse_toolbar() const
 
     const Size cnv_size = get_canvas_size();
     const float top  = 0.5f * (float)cnv_size.get_height() - m_toolbars_top;
-    const float left = sidebar_docking_dir == Sidebar::Right ? 0.5f * (float) cnv_size.get_width() - get_covered_right(m_toolbars_top) - (float) collapse_toolbar.get_width() :
-                                                               -0.5f * (float) cnv_size.get_width() + get_covered_left(m_toolbars_top);
+    const float left = sidebar_docking_dir == Sidebar::Right ? 0.5f * (float) cnv_size.get_width() - get_covered_right(m_toolbars_top, get_toolbars_bottom()) - (float) collapse_toolbar.get_width() :
+                                                               -0.5f * (float) cnv_size.get_width() + get_covered_left(m_toolbars_top, get_toolbars_bottom());
 
     collapse_toolbar.set_position(top, left);
     collapse_toolbar.render(*this);

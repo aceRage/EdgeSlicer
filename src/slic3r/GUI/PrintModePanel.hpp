@@ -29,6 +29,10 @@ public:
     // (shown, hidden, the tool picker or hint changed), so the caller lays the printer section out again.
     bool refresh();
 
+    // The title stands above the modes where they do not fit beside each other, and the hint wraps.
+    void fit_width(int width);
+    int  min_width() const;
+
     void sys_color_changed();
     void msw_rescale();
 
@@ -40,11 +44,14 @@ private:
     void update_colours();
 
     wxStaticText    *m_title{ nullptr };
+    wxBoxSizer      *m_mode_row{ nullptr };
     RadioGroup      *m_modes{ nullptr };
     wxPanel         *m_tool_row{ nullptr };
     wxStaticText    *m_tool_title{ nullptr };
     ComboBox        *m_tools{ nullptr };
     wxStaticText    *m_hint{ nullptr };
+    wxString         m_hint_text; // before it is wrapped
+    int              m_hint_wrap{ 0 };
     // The print_mode_tool value of each row of m_tools.
     std::vector<int> m_tool_values;
     // Set while refresh() selects the controls: their selection events must not write the project.

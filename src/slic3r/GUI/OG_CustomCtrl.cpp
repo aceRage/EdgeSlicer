@@ -5,6 +5,7 @@
 #include "GUI_App.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/SidebarLayout.hpp"
 
 #include <wx/bitmap.h>
 #include <wx/dcmemory.h>
@@ -72,8 +73,71 @@ OG_CustomCtrl::OG_CustomCtrl(   wxWindow*            parent,
     this->Bind(wxEVT_LEAVE_WINDOW, &OG_CustomCtrl::OnLeaveWin, this);
 }
 
+int OG_CustomCtrl::width_beside_label(wxWindow* window)
+{
+    const int em  = em_unit(window);
+    const int gap = lround(0.2 * em);
+    // The indent, the undo icon and the field; then the group's borders.
+    return 2 * em + 4 + gap + get_bitmap_size(create_scaled_bitmap("blank_16", window)).GetWidth() + gap + Field::def_width_wider() * em + gap +
+           em / 2 + 2 * 5 + std::max(0, wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, window));
+}
+
+bool OG_CustomCtrl::update_label_width()
+{
+    const int full  = int(opt_group->label_width) * m_em_unit;
+    int       width = full;
+    if (const int room = opt_group->parent()->GetSize().x; opt_group->split_multi_line && room > 15 * m_em_unit) // else not laid out yet
+        width = SidebarLayout::label_width(room, width_beside_label(opt_group->parent()), full, 8 * m_em_unit);
+    if (width == m_label_width)
+        return false;
+    m_label_width = width;
+    m_narrow      = width < full;
+    return true;
+}
+
+void OG_CustomCtrl::fit_width()
+{
+    if (!update_label_width())
+        return;
+    refit_lines(false);
+    Refresh();
+}
+
+int OG_CustomCtrl::row_height(const Line& line, int height) const
+{
+    const int options = int(line.get_options().size());
+    return (height - m_v_gap + m_v_gap2) / (options + (m_narrow && options > 1 ? 1 : 0));
+}
+
+int OG_CustomCtrl::label_height(const Line& line)
+{
+    const auto wrapped = [this](const wxString& text) {
+        wxClientDC dc(this);
+        dc.SetFont(m_font);
+        wxString lines;
+        return Label::split_lines(dc, m_label_width, text, lines).y;
+    };
+    const std::vector<Option>& options  = line.get_options();
+    const wxSize               label_sz = GetTextExtent(line.label);
+    if (opt_group->split_multi_line && options.size() > 1) { // BBS
+        int row  = label_sz.y;
+        int rows = int(options.size());
+        if (m_narrow) {
+            ++rows;
+            for (const Option& option : options)
+                if (!option.opt.label.empty())
+                    row = std::max(row, wrapped(_(option.opt.label)));
+        }
+        return (row + m_v_gap2) * rows + m_v_gap - m_v_gap2;
+    }
+    if (m_narrow && !line.label.IsEmpty())
+        return wrapped(line.label) + m_v_gap;
+    return label_sz.y * (label_sz.GetWidth() > m_label_width ? 2 : 1) + m_v_gap;
+}
+
 void OG_CustomCtrl::init_ctrl_lines()
 {
+    update_label_width();
     const std::vector<Line>& og_lines = opt_group->get_lines();
     for (const Line& line : og_lines)
     {
@@ -103,15 +167,7 @@ void OG_CustomCtrl::init_ctrl_lines()
         }
         else if (opt_group->label_width != 0 && (!line.label.IsEmpty() || line_is_legend(line)) )
         {
-            wxSize label_sz = GetTextExtent(line.label);
-            if (opt_group->split_multi_line) {
-                if (option_set.size() > 1) // BBS
-                    height = (label_sz.y + m_v_gap2) * option_set.size() + m_v_gap - m_v_gap2;
-                else
-                    height = label_sz.y * (label_sz.GetWidth() > int(opt_group->label_width * m_em_unit) ? 2 : 1) + m_v_gap;
-            } else {
-                height = label_sz.y * (label_sz.GetWidth() > int(opt_group->label_width * m_em_unit) ? 2 : 1) + m_v_gap;
-            }
+            height = label_height(line);
             ctrl_lines.emplace_back(CtrlLine(height, this, line, false, opt_group->staticbox));
         }
         else
@@ -191,8 +247,12 @@ wxPoint OG_CustomCtrl::get_pos(const Line& line, Field* field_in/* = nullptr*/)
             }
 
             wxString label = line.label;
+            if (m_narrow && line.get_options().size() > 1) {
+                label.clear();
+                v_pos += row_height(line, ctrl_line.height);
+            }
             if (opt_group->label_width != 0)
-                add_label_width(ctrl_line, label, opt_group->label_width * m_em_unit);
+                add_label_width(ctrl_line, label, m_label_width);
 
             int blinking_button_width = m_bmp_blinking_sz.GetWidth() + m_h_gap;
 
@@ -260,7 +320,7 @@ wxPoint OG_CustomCtrl::get_pos(const Line& line, Field* field_in/* = nullptr*/)
                     break;
                 }
                 if (opt_group->split_multi_line) {// BBS
-                    v_pos += (ctrl_line.height - m_v_gap + m_v_gap2) / option_set.size();
+                    v_pos += row_height(line, ctrl_line.height);
                 } else {
                     // BBS: new layout
                     h_pos += field->getWindow()->GetSize().x;
@@ -633,6 +693,9 @@ void OG_CustomCtrl::OnLeaveWin(wxMouseEvent& event)
 
 bool OG_CustomCtrl::update_visibility(const ViewFilter& filter)
 {
+    if (update_label_width())
+        for (CtrlLine& line : ctrl_lines)
+            line.reset_height();
     // BBS: new layout
     wxCoord    h_pos = (ctrlWidth + get_title_width() - titleWidth) * m_em_unit;
     wxCoord    h_pos2 = get_title_width() * m_em_unit;
@@ -679,12 +742,12 @@ bool OG_CustomCtrl::update_visibility(const ViewFilter& filter)
     }
     if (v_pos < label_sz.y) v_pos = label_sz.y;
 
-    this->SetMinSize(wxSize(h_pos, v_pos));
+    this->SetMinSize(wxSize(opt_group->split_multi_line ? 1 : h_pos, v_pos));
 
     return has_visible_lines;
 }
 
-void OG_CustomCtrl::refit_lines()
+void OG_CustomCtrl::refit_lines(bool layout)
 {
     wxCoord v_pos = 0;
     for (CtrlLine& line : ctrl_lines) {
@@ -697,7 +760,8 @@ void OG_CustomCtrl::refit_lines()
     if (GetMinSize() == size)
         return;
     SetMinSize(size);
-    GetParent()->Layout();
+    if (layout)
+        GetParent()->Layout();
     Refresh();
 }
 
@@ -717,7 +781,7 @@ void OG_CustomCtrl::correct_window_position(wxWindow* win, const Line& line, Fie
     int line_height = get_height(line);
     if (opt_group->split_multi_line) { // BBS
         if (line.get_options().size() > 1)
-            line_height = (line_height - m_v_gap + m_v_gap2) / line.get_options().size();
+            line_height = row_height(line, line_height);
     }
     pos.y += std::max(0, int(0.5 * (line_height - win->GetSize().y)));
     win->SetPosition(pos);
@@ -786,6 +850,7 @@ void OG_CustomCtrl::msw_rescale()
     m_bmp_blinking_sz = create_scaled_bitmap("blank_16", this).GetSize();
 
     m_max_win_width = 0;
+    update_label_width();
 
     wxCoord    h_pos = (ctrlWidth + get_title_width() - titleWidth) * m_em_unit;
     wxCoord    h_pos2 = get_title_width() * m_em_unit;
@@ -806,7 +871,7 @@ void OG_CustomCtrl::msw_rescale()
     }
     if (v_pos < label_sz.y) v_pos = label_sz.y;
     // BBS: new layout
-    this->SetMinSize(wxSize(h_pos, v_pos));
+    this->SetMinSize(wxSize(opt_group->split_multi_line ? 1 : h_pos, v_pos));
 
     GetParent()->Layout();
 }
@@ -885,18 +950,8 @@ void OG_CustomCtrl::CtrlLine::msw_rescale()
 // The height of the line's label alone; correct_items_positions() grows it to the line's controls.
 void OG_CustomCtrl::CtrlLine::reset_height()
 {
-    if (ctrl->opt_group->label_width != 0 && !og_line.label.IsEmpty()) {
-        wxSize label_sz = ctrl->GetTextExtent(og_line.label);
-        if (ctrl->opt_group->split_multi_line) { // BBS
-            const std::vector<Option> &option_set = og_line.get_options();
-            if (option_set.size() > 1)
-                height = (label_sz.y + ctrl->m_v_gap2) * option_set.size() + ctrl->m_v_gap - ctrl->m_v_gap2;
-            else
-                height = label_sz.y * (label_sz.GetWidth() > int(ctrl->opt_group->label_width * ctrl->m_em_unit) ? 2 : 1) + ctrl->m_v_gap;
-        } else {
-            height = label_sz.y * (label_sz.GetWidth() > int(ctrl->opt_group->label_width * ctrl->m_em_unit) ? 2 : 1) + ctrl->m_v_gap;
-        }
-    }
+    if (ctrl->opt_group->label_width != 0 && !og_line.label.IsEmpty())
+        height = ctrl->label_height(og_line);
 }
 
 void OG_CustomCtrl::CtrlLine::update_visibility(LineShow line_show)
@@ -990,6 +1045,8 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
         h_pos += og_line.near_label_widget_win->GetSize().x + ctrl->m_h_gap;
 
     const std::vector<Option>& option_set = og_line.get_options();
+    const bool    label_above = ctrl->m_narrow && option_set.size() > 1;
+    const wxCoord label_pos   = h_pos;
 
     wxString label = og_line.label;
     wxColour blink_color = StateColor::darkModeColorFor("#009688");
@@ -1028,11 +1085,21 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
             }
         }
         // BBS
-        h_pos = draw_text(dc, wxPoint(h_pos + flow_icon_offset, v_pos), label /* + ":" */, text_clr, ctrl->opt_group->label_width * ctrl->m_em_unit - flow_icon_offset, is_url_string, true);
+        const wxCoord line_height  = height;
+        const int     label_column = label_above ? ctrl->GetSize().GetWidth() - h_pos - ctrl->m_h_gap : ctrl->m_label_width;
+        if (label_above)
+            height = ctrl->row_height(og_line, height);
+        h_pos = draw_text(dc, wxPoint(h_pos + flow_icon_offset, v_pos), label /* + ":" */, text_clr, label_column - flow_icon_offset, is_url_string, true);
         rect_chip = wxRect();
         if (has_chip())
             draw_chip(dc, v_pos, h_pos - ctrl->m_h_gap);
+        if (label_above) {
+            v_pos += height;
+            height = line_height;
+            h_pos  = label_pos + ctrl->m_label_width + ctrl->m_h_gap;
+        }
     }
+    const wxRect rect_line_label = rect_label;
 
     // Widget rows have no Field; use the line's undo state and reserve the same
     // space as get_pos(), so the widget cannot cover the icon or its hit area.
@@ -1103,12 +1170,7 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
     for (const Option& opt : option_set) {
         field = ctrl->opt_group->get_field(opt.opt_id);
         ConfigOptionDef option = opt.opt;
-        if (ctrl->opt_group->option_label_at_right)
-            draw_buttons(field, bmp_rect_id++);
-        if (ctrl->opt_group->option_label_at_right) // BBS
-            add_field_width(field);
-        // add label if any
-        if (is_multioption_line && !option.label.empty()) {
+        auto draw_option_label = [&](wxCoord x, int width) {
             //!            To correct translation by context have to use wxGETTEXT_IN_CONTEXT macro from wxWidget 3.1.1
             label = (option.label == L_CONTEXT("Top", "Layers") || option.label == L_CONTEXT("Bottom", "Layers")) ?
                     _CTX(option.label, "Layers") : _(option.label);
@@ -1120,9 +1182,18 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
             else if(opt == option_set.front())
                 is_url_string = !suppress_hyperlinks && !og_line.label_path.empty();
             wxColor c = StateColor::darkModeColorFor("#6B6B6B");
-            h_pos = draw_text(dc, wxPoint(h_pos, v_pos), label, field ? (field->blink() ? &blink_color : &c) : nullptr, ctrl->opt_group->sublabel_width * ctrl->m_em_unit, is_url_string);
-            h_pos += 8;
-        }
+            return draw_text(dc, wxPoint(x, v_pos), label, field ? (field->blink() ? &blink_color : &c) : nullptr, width, is_url_string) + 8;
+        };
+        const bool has_label = is_multioption_line && !option.label.empty();
+        if (has_label && label_above)
+            draw_option_label(label_pos, ctrl->m_label_width);
+        if (ctrl->opt_group->option_label_at_right)
+            draw_buttons(field, bmp_rect_id++);
+        if (ctrl->opt_group->option_label_at_right) // BBS
+            add_field_width(field);
+        // add label if any
+        if (has_label && !label_above)
+            h_pos = draw_option_label(h_pos, ctrl->opt_group->sublabel_width * ctrl->m_em_unit);
 
         // BBS: new layout
         // add field
@@ -1149,10 +1220,12 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
             h_pos += lround(0.6 * ctrl->m_em_unit);
 
         if (ctrl->opt_group->split_multi_line) { // BBS
-            v_pos += (height - ctrl->m_v_gap + ctrl->m_v_gap2) / option_set.size();
+            v_pos += ctrl->row_height(og_line, height);
             h_pos = h_pos2;
         }
     }
+    if (label_above)
+        rect_label = rect_line_label;
 }
 
 wxCoord OG_CustomCtrl::CtrlLine::draw_text(wxDC &dc, wxPoint pos, const wxString &text, const wxColour *color, int width, bool is_url/* = false*/, bool is_main/* = false*/)
@@ -1164,8 +1237,7 @@ wxCoord OG_CustomCtrl::CtrlLine::draw_text(wxDC &dc, wxPoint pos, const wxString
         const wxString& out_text = multiline_text.IsEmpty() ? text : multiline_text;
 
         if (ctrl->opt_group->split_multi_line && !is_main) { // BBS
-            const std::vector<Option> &option_set = og_line.get_options();
-            pos.y = pos.y + lround(((height - ctrl->m_v_gap + ctrl->m_v_gap2) / option_set.size() - size.y) / 2);
+            pos.y = pos.y + lround((ctrl->row_height(og_line, height) - size.y) / 2);
         } else {
             pos.y = pos.y + lround((height - size.y) / 2);
         }
