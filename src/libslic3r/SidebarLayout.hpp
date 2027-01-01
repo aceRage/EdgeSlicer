@@ -6,7 +6,6 @@
 // PrinterSectionLayout.hpp.
 
 #include <algorithm>
-#include <vector>
 
 namespace Slic3r {
 namespace SidebarLayout {
@@ -30,25 +29,6 @@ constexpr int SWATCH_GAP = 2;
 
 // All in pixels.
 inline int row_height(int text_h, int text_pad, int min_h) { return std::max(min_h, text_h + text_pad); }
-
-// Text buttons that turn into icon buttons where the room runs out, the last one first.
-struct ButtonWidths
-{
-    int text{ 0 };
-    int icon{ 0 };
-};
-inline std::vector<bool> buttons_with_text(const std::vector<ButtonWidths> &buttons, int width)
-{
-    std::vector<bool> with_text(buttons.size(), true);
-    int               sum = 0;
-    for (const ButtonWidths &b : buttons)
-        sum += b.text;
-    for (size_t i = buttons.size(); i-- > 0 && sum > width;) {
-        with_text[i] = false;
-        sum += buttons[i].icon - buttons[i].text;
-    }
-    return with_text;
-}
 
 // How many of `count` swatches are drawn in `width`; the rest is a "+n" of `more_w`.
 inline int swatches_shown(int count, int width, int swatch, int gap, int more_w)

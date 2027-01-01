@@ -18,8 +18,6 @@ class FilamentSwatches : public wxWindow, public HasAgentRegions
 public:
     explicit FilamentSwatches(wxWindow *parent);
     void set_swatches(std::vector<wxBitmap> swatches);
-    // The width that shows them all.
-    int  full_width() const;
     // For the automation: how many are drawn, of how many.
     std::vector<AgentRegion> agent_regions() const override;
 
