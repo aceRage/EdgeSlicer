@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 11:15-0600\n"
+"POT-Creation-Date: 2027-01-01 15:22-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -20245,6 +20245,17 @@ msgid ""
 "A plugin you approved on this computer but that no shipped publisher key "
 "signs. Only applies to signed release builds; developer builds always allow "
 "them."
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
 msgstr ""
 
 msgid "Troubleshooting"
@@ -46776,6 +46787,35 @@ msgstr ""
 "Введіть назву хоста або IP-адресу, за потреби з портом, або повну URL-адресу "
 "http:// чи https://."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Недійсний запит на збереження дозволів."
 
@@ -47148,6 +47188,7 @@ msgstr ""
 "Цей плагін не є довіреним. Схваліть його під час встановлення з локального "
 "файлу або встановіть пакет, підписаний довіреним видавцем."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Підписано: %1%"
@@ -47173,6 +47214,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Пакет плагіна має бути файлом .py або .whl, отримано: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -47299,6 +47345,118 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Помилка плагіна конвеєра нарізки '%1%': %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"Не вдалося застосувати пісочницю ОС для «%1%».\n"
+"\n"
+"Без пісочниці ОС плагін працює з доступом цього облікового запису до "
+"файлової системи та мережі. За замовчуванням він не запускається.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"«%1%» хоче спілкуватися з пристроями у вашій локальній мережі.\n"
+"\n"
+"Дозволяйте, лише якщо довіряєте цьому плагіну свої принтери та інші пристрої "
+"вдома чи на роботі. Пізніше це можна змінити в «Домашня» > «Плагіни»."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"«%1%» хоче спілкуватися зі службами на цьому комп'ютері: %2%\n"
+"\n"
+"EdgeSlicer передає його вебзапити лише на ці порти, наприклад локальним "
+"Spoolman, Moonraker або OctoPrint. Дозволяйте, лише якщо довіряєте цьому "
+"плагіну ці служби. Пізніше це можна змінити в «Домашня» > «Плагіни»."
+
+msgid "Localhost access"
+msgstr "Доступ до localhost"
+
+msgid "Local network access"
+msgstr "Доступ до локальної мережі"
+
+msgid "Don't allow"
+msgstr "Не дозволяти"
+
+msgid "Allow"
+msgstr "Дозволити"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Пісочниця плагінів недоступна"
+
+msgid "Don't run"
+msgstr "Не запускати"
+
+msgid "Run anyway"
+msgstr "Усе одно запустити"
+
 msgid "Missing plugin"
 msgstr "Відсутній плагін"
 
@@ -47370,18 +47528,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Деякі файли плагіна не вдалося видалити."
-
-msgid "Localhost access"
-msgstr "Доступ до localhost"
-
-msgid "Local network access"
-msgstr "Доступ до локальної мережі"
-
-msgid "Don't allow"
-msgstr "Не дозволяти"
-
-msgid "Allow"
-msgstr "Дозволити"
 
 msgid "The localhost setting could not be saved."
 msgstr "Не вдалося зберегти налаштування localhost."
@@ -47485,6 +47631,49 @@ msgstr "Цей плагін не має можливості скрипту дл
 
 msgid "The script could not be started."
 msgstr "Не вдалося запустити скрипт."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Нічого не друкується."
@@ -52284,7 +52473,15 @@ msgstr "Каталог"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -60813,57 +61010,6 @@ msgstr "Система плагінів завершує роботу."
 
 msgid "Plugin permission request denied"
 msgstr "Запит дозволу плагіна відхилено"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"Не вдалося застосувати пісочницю ОС для «%1%».\n"
-"\n"
-"Без пісочниці ОС плагін працює з доступом цього облікового запису до "
-"файлової системи та мережі. За замовчуванням він не запускається.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"«%1%» хоче спілкуватися з пристроями у вашій локальній мережі.\n"
-"\n"
-"Дозволяйте, лише якщо довіряєте цьому плагіну свої принтери та інші пристрої "
-"вдома чи на роботі. Пізніше це можна змінити в «Домашня» > «Плагіни»."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"«%1%» хоче спілкуватися зі службами на цьому комп'ютері: %2%\n"
-"\n"
-"EdgeSlicer передає його вебзапити лише на ці порти, наприклад локальним "
-"Spoolman, Moonraker або OctoPrint. Дозволяйте, лише якщо довіряєте цьому "
-"плагіну ці служби. Пізніше це можна змінити в «Домашня» > «Плагіни»."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Пісочниця плагінів недоступна"
-
-msgid "Don't run"
-msgstr "Не запускати"
-
-msgid "Run anyway"
-msgstr "Усе одно запустити"
 
 msgid "Text for QR code is empty."
 msgstr "Текст для QR-коду порожній."
