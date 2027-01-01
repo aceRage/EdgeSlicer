@@ -239,7 +239,7 @@ namespace {
 using Keys = std::vector<std::string>;
 Keys frequent_in(const std::string &list)
 {
-    const CustomViewFile::Content content = CustomViewFile::parse(R"({ "layouts": { "default": { "process": { "frequent": )" + list + " } } } })");
+    const CustomViewFile::Content content = CustomViewFile::parse(R"({ "layouts": { "default": { "process": { "frequent": )" + list + " } } } }");
     REQUIRE(content.ok);
     return frequent_page_rows(&content.layout.process, false);
 }
