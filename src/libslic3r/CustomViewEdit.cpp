@@ -265,7 +265,8 @@ CustomViewSets CustomViewEditor::frequent_moved(const std::string &key, bool up)
         return sets;
     // Past the next row there is to see.
     std::vector<std::string> keys;
-    for (const Place &place : frequent()[at])
+    const std::vector<Place> shown = frequent()[at];
+    for (const Place &place : shown)
         keys.push_back(m_catalogue.process[place.page].sections[place.section].rows[place.row].key());
     const auto it   = std::find(keys.begin(), keys.end(), key);
     const int  next = up ? at - 1 : at + 1;

@@ -195,7 +195,8 @@ TEST_CASE("Customize view: the Frequent page", "[CustomView]")
 {
     const auto names = [](const CustomViewEditor &e) {
         std::vector<std::string> out;
-        for (const CustomViewEditor::Place &at : e.frequent().front())
+        const auto places = e.frequent();
+        for (const CustomViewEditor::Place &at : places.front())
             out.push_back(e.catalogue().process[at.page].sections[at.section].rows[at.row].key());
         return out;
     };
