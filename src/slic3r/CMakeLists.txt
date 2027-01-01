@@ -724,6 +724,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/RemoteTimelapse.hpp
     GUI/RemoteSnapmaker.cpp
     GUI/RemoteSnapmaker.hpp
+    GUI/SnapmakerCloudRoute.cpp
+    GUI/SnapmakerCloudRoute.hpp
     GUI/SnapmakerLan.cpp
     GUI/U1LanRoute.cpp
     GUI/U1LanRoute.hpp
@@ -959,6 +961,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Tab.cpp
     GUI/Tab.hpp
     GUI/TabCustomView.cpp
+    GUI/TabFolds.cpp
     GUI/CustomViewDialog.cpp
     GUI/CustomViewDialog.hpp
     GUI/TaskManager.cpp
@@ -1222,6 +1225,16 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkListStore.hpp
     Utils/WorkListPage.cpp
     Utils/WorkListPage.hpp
+    Utils/WorkListDispatch.cpp
+    Utils/WorkListDispatch.hpp
+    Utils/WorkListCompat.cpp
+    Utils/WorkListCompat.hpp
+    Utils/WorkListAuto.cpp
+    Utils/WorkListAuto.hpp
+    Utils/WorkListPhone.cpp
+    Utils/WorkListPhone.hpp
+    Utils/WorkListDispatcher.cpp
+    Utils/WorkListDispatcher.hpp
     Utils/HubHandover.hpp
     Utils/PrivateHubRules.hpp
     Utils/HubQuit.hpp

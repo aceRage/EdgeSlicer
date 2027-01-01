@@ -26,6 +26,9 @@
 #include "RemotePaintV1.hpp"
 #include "RemoteSend.hpp"
 #include "WorkListAddPlate.hpp"
+#include "slic3r/Utils/WorkListDispatch.hpp"
+#include "slic3r/Utils/WorkListDispatcher.hpp"
+#include "slic3r/Utils/WorkList.hpp"
 #include "RemoteSliceV1.hpp"
 #include "LibVGCode/LibVGCodeWrapper.hpp"
 #include <boost/format.hpp>
@@ -35,6 +38,7 @@
 #include "RemoteSnapmaker.hpp"
 #include "RemoteTimelapse.hpp"
 #include "PrinterTimelapse.hpp"
+#include "SnapmakerCloudRoute.hpp"
 #include "SnapmakerLan.hpp"
 #include "Selection.hpp"
 #include "Tab.hpp"
@@ -189,8 +193,73 @@ bool RemoteAccess::auto_confirm() { return s_auto_confirm_depth > 0; }
 RemoteAccess::AutoConfirmScope::AutoConfirmScope() { ++s_auto_confirm_depth; }
 RemoteAccess::AutoConfirmScope::~AutoConfirmScope() { --s_auto_confirm_depth; }
 
+// Work List PR 8b: the deny scope (RemoteAccess.hpp, DenyDialogsHere).
+static int                   s_deny_depth = 0;   // GUI thread only
+static thread_local int      t_deny_requests = 0; // on the worker thread that asked
+static std::atomic<unsigned> s_dialogs_denied { 0 };
+RemoteAccess::DenyDialogsHere::DenyDialogsHere() { ++t_deny_requests; }
+RemoteAccess::DenyDialogsHere::~DenyDialogsHere() { --t_deny_requests; }
+bool     RemoteAccess::deny_dialogs() { return s_deny_depth > 0; }
+unsigned RemoteAccess::dialogs_denied() { return s_dialogs_denied.load(); }
+void     RemoteAccess::note_dialog_denied()
+{
+    ++s_dialogs_denied;
+    BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: a question came up during a Work List automatic start; not shown, answered with "
+                                  "its do-nothing button";
+}
+struct WlAutoDenyScope
+{
+    WlAutoDenyScope() { ++s_deny_depth; }
+    ~WlAutoDenyScope() { --s_deny_depth; }
+};
+
+bool RemoteAccess::dispatcher_marker()
+{
+    static const bool on = []() {
+        const char* v = std::getenv(WorkListDispatcher::ENV);
+        return v != nullptr && std::string(v) == "1";
+    }();
+    return on;
+}
+
+bool RemoteAccess::is_dispatcher() { return dispatcher_marker() && hidden(); }
+
+void RemoteAccess::dispatcher_self_check()
+{
+    if (!dispatcher_marker()) return;
+    static const long long started = (long long) std::time(nullptr);
+    static long long       last    = 0;
+    static bool            asked   = false;
+    const long long        now     = (long long) std::time(nullptr);
+    if (asked || now - last < 30) return;
+    last = now;
+    bool sending, hidden_now, project;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        sending    = m_send_running;
+        hidden_now = m_hidden;
+        project    = !m_path.empty();
+    }
+    if (!WorkListDispatcher::self_should_quit(now - started, sending, hidden_now, project)) return;
+    asked = true;
+    BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List hidden dispatcher ran " << (now - started)
+                               << " s, past its own limit; quitting (nothing is being sent)";
+    wxGetApp().CallAfter([]() {
+        if (wxGetApp().mainframe) wxGetApp().mainframe->request_quit(true);
+    });
+}
+
 RemoteAccess::Mode RemoteAccess::dialog_mode()
 {
+    // Work List PR 8b: nothing approves a question during an automatic start, whatever else holds.
+    // Every site that asks is about to show or answer something: count it (the executor refuses then).
+    if (s_deny_depth > 0) {
+        note_dialog_denied();
+        return Mode::Background;
+    }
+    // Work List PR 10: the hidden dispatcher answers nothing with Yes, ever (no Request mode, no agent
+    // test mode's open dialog that nobody would close).
+    if (RemoteAccess::get().is_dispatcher()) return Mode::Background;
     // MCP port: in agent test mode nothing answers a dialog on its own, not even one a phone-style
     // request opens. The dialog stays open, the MCP modal tracker lists it (app_state.dialogs) and the
     // agent decides. An answered dialog would also get no Exit on the tracker's hook, which would then
@@ -329,7 +398,9 @@ protected:
         for (const ClassRule& r : k_class_rules)
             if (cls == r.cls) { rule = &r; break; }
         const bool affirmative = mode == RemoteAccess::Mode::Request;
-        const int  answer      = rule ? rule->answer : default_answer(style_of(dlg), affirmative);
+        // Work List PR 8b: inside an automatic start no class rule approves anything either.
+        const bool denied = RemoteAccess::deny_dialogs(); // counted by dialog_mode() above
+        const int  answer      = rule && !denied ? rule->answer : default_answer(style_of(dlg), denied ? false : affirmative);
         RemoteAccess::get().note_attention(cls + (title.empty() ? "" : " \"" + title + "\""), answer_name(answer));
         BOOST_LOG_TRIVIAL(warning) << "hidden-mode dialog answered " << answer_name(answer) << ": " << cls << " \"" << title << "\"";
         if (rule && rule->human)
@@ -355,6 +426,10 @@ public:
         if (RemoteAccess::gui_closing())
             return;
         RemoteAccess::get().heartbeat_review(g_modal_depth);
+        // Work List PR 10: a hidden dispatcher's own time limit.
+        try {
+            RemoteAccess::get().dispatcher_self_check();
+        } catch (...) {}
         // The LAN reconnect tick rides here too. A LAN-mode Bambu printer's MQTT session used to be
         // re-established only by MonitorPanel::update, and only with a Bambu cloud login - so with
         // no account a dropped session stayed dropped until the user left the Device tab and came
@@ -436,6 +511,12 @@ void RemoteAccess::raise_attention(const std::string& reason, const char* kind)
         if (m_on) write_instance_file();
     }
     BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: needs attention (" << kind << "): " << reason;
+    // Work List PR 10: the hidden dispatcher never puts a window on the desktop; the hub sees the
+    // attention in its instance file and asks it to quit.
+    if (dispatcher_marker() && hidden()) {
+        BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: hidden dispatcher: the window is not shown; the hub will stop this instance";
+        return;
+    }
     if (hidden())
         show_window(reason);
 }
@@ -515,6 +596,12 @@ static void post_via_wx(std::function<void()> f) { wxGetApp().CallAfter(std::mov
 
 MainCallResult RemoteAccess::call_on_main(std::function<void()> fn, int timeout_ms)
 {
+    // Work List PR 8b: a worker thread inside DenyDialogsHere asks for GUI work with dialogs denied.
+    if (t_deny_requests > 0)
+        fn = [inner = std::move(fn)]() {
+            WlAutoDenyScope deny;
+            inner();
+        };
     return call_and_wait(gui_gate(), post_via_wx, std::move(fn), std::chrono::milliseconds(timeout_ms));
 }
 
@@ -667,6 +754,12 @@ int RemoteAccess::port()
 }
 
 // <datadir>/hub/instances/<pid>.json — how the hub finds this instance (m_mutex held).
+void RemoteAccess::on_startup_settled()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_on) write_instance_file();
+}
+
 void RemoteAccess::write_instance_file()
 {
     boost::system::error_code ec;
@@ -682,6 +775,8 @@ void RemoteAccess::write_instance_file()
     j["path"]    = m_path;
     j["needs_attention"]  = m_needs_attention;
     j["attention_reason"] = m_attention_reason;
+    j["dispatcher"]       = dispatcher_marker(); // Work List PR 10: the hub's hidden sender
+    j["settled"]          = wxGetApp().startup_settled();
     boost::nowide::ofstream f((fs::path(RemoteHub::instances_dir()) / (std::to_string(wxGetProcessId()) + ".json")).string(), std::ios::trunc);
     f << j.dump(2);
 }
@@ -1957,12 +2052,17 @@ RemoteAccess::ApiResponse RemoteAccess::api_plate_delete(int plate, const std::s
 // Work List (design tests/design_work_list_queue.md, PR 4): "plate -> store". The plate's file is
 // exported the way its send would upload it and handed to the hub's Work List as a manual job;
 // nothing is sent to a printer and nothing starts. Form: [printer={id}] (a Bambu dev_id, sm:<id>,
-// ph:<id>; empty, "host" or "connect" = the pool of the plate's model), [name=] (the file's name),
+// ph:<id>; "selected" = as the print button's drop-down: the printer selected in the slicer, else the
+// pool; empty, "host" or "connect" = the pool of the plate's model), [name=] (the file's name),
 // [notify=0] (no notification on the PC). PC only: the hub's phone allow-list does not carry it.
 RemoteAccess::ApiResponse RemoteAccess::api_plate_worklist(int plate, const std::string& form)
 {
     WorkListPlate::Options o;
     o.choice.printer_id = query_param(form, "printer");
+    if (o.choice.printer_id == "selected") {
+        o.choice.printer_id.clear();
+        o.selected_printer = true;
+    }
     o.file_name         = query_param(form, "name");
     o.notify            = query_param(form, "notify") != "0";
     ApiResponse r;
@@ -2317,6 +2417,26 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
                 n["target"] = e.target_temp;
                 p["nozzles"].push_back(n);
             }
+            // The Work List's nozzle check (PR 6): every nozzle diameter the printer reports - the
+            // rack's too - as BambuReprint's per-extruder check reads them, but as a set: which file
+            // extruder is which side is that check's business, right before a send.
+            {
+                nlohmann::json diameters = nlohmann::json::array();
+                for (const Nozzle& n : m->m_nozzle_data.nozzles)
+                    if (n.is_normal() && n.diameter > 0.f) diameters.push_back(std::round(n.diameter * 100.0) / 100.0);
+                if (diameters.empty())
+                    for (const Extder& e : m->m_extder_data.extders) {
+                        if (e.current_nozzle_type == ntUndefine || !(e.current_nozzle_diameter > 0.f)) {
+                            diameters = nlohmann::json::array(); // one unknown: no list at all
+                            break;
+                        }
+                        diameters.push_back(std::round(e.current_nozzle_diameter * 100.0) / 100.0);
+                    }
+                if (!diameters.empty()) {
+                    p["nozzle_diameters"] = diameters;
+                    p["nozzle_order"]     = m->m_extder_data.total_extder_count <= 1 && diameters.size() == 1 ? "extruder" : "any";
+                }
+            }
             // The cloud's picture of the running plate, when the cloud told us about this job (the
             // Device tab shows the same one). LAN-only and SD-card jobs have none.
             if (m->slice_info && m->is_in_printing() && !m->is_sdcard_printing()) {
@@ -2324,6 +2444,17 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
                 if (u.compare(0, 8, "https://") == 0 && u.size() < 4096) p["cover_url"] = u;
             }
             p["selected"] = (selected == m);
+            // Work List PR 8b: what an automatic start needs to know beyond the send capabilities -
+            // the extruders and the H2C rack (which nozzle a job uses), whether a full report (AMS,
+            // spools) arrived on this session, and whether the printer is updating, calibrating or
+            // changing filament (busy whatever its print state word says, as BambuReprint refuses it).
+            p["extruder_count"] = m->m_extder_data.total_extder_count;
+            p["nozzle_rack"]    = m->has_nozzle_rack();
+            p["full_report"]    = m->m_full_report_seen;
+            // The first extruder's nozzle type (hardness): BambuReprint passes an unreported one for a
+            // person's send; an automatic start needs it (auto_start_refusal), so the hub waits for it.
+            p["nozzle_type_known"] = !m->m_extder_data.extders.empty() && m->m_extder_data.extders[0].current_nozzle_type != ntUndefine;
+            p["device_busy"]    = m->is_in_upgrading() || m->is_system_printing() || m->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE;
             RemoteSend::describe_bambu(m, p);    // kind, send capabilities, option defaults
             RemoteControl::describe_bambu(m, p); // can_pause / can_resume / can_stop, stage, print error
             j["printers"].push_back(p);
@@ -2354,6 +2485,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
     // One card per printer: the Device tab's connect (often through the Snapmaker cloud) gives way
     // to the same printer's LAN card while that one answers.
     try { SnapmakerLan::prefer_lan((*out)["printers"]); } catch (...) {}
+    // Work List PR 12: what the printer behind a Snapmaker cloud connect says about itself (row["cloud"]).
+    try {
+        for (nlohmann::json& p : (*out)["printers"]) SnapmakerCloudRoute::describe_row(p, watching);
+    } catch (...) {}
     // Skip objects v1: every row carries skip_objects. The Moonraker rows have theirs by now; a
     // Bambu row left the push it was read with (P1), answered here because it may read the skip
     // index or the G-code archive; what is left (a print host that is not a Klipper one, the Device tab's connect
@@ -2847,6 +2982,251 @@ RemoteAccess::ApiResponse RemoteAccess::api_archive_send(const std::string& id, 
     return r;
 }
 
+// Work List PR 5: execute a manual Start the hub authorised. Form: ticket=<32 hex>. Answers 200 at
+// once (the hub is waiting on this call); a worker then redeems the ticket at the hub (single use),
+// prepares the queued job's own file (RemoteSend::prepare_from_payload - never forced, always a
+// print), runs the same RemoteSend::run() as a phone send under the same single-flight lock, and
+// reports the end back to the hub: sent, failed (refused before anything left the PC) or lost (it
+// went wrong after the transfer began: the printer may have it). SNORCA_SEND_DRYRUN=1 still forces a
+// dry run; EDGE_WORKLIST_NO_DISPATCH=1 refuses every dispatch.
+RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string& form_body)
+{
+    using json = nlohmann::json;
+    ApiResponse       r;
+    const std::string ticket = query_param(form_body, "ticket");
+    if (!WorkListDispatch::valid_ticket(ticket)) { r.status = 400; r.body = json_error("not a dispatch ticket"); return r; }
+    if (RemoteHub::no_hub()) {
+        r.status = 409;
+        r.body   = json_error("this copy does not own the hub, so it does not send Work List jobs");
+        return r;
+    }
+    if (const char* off = std::getenv("EDGE_WORKLIST_NO_DISPATCH"); off && std::string(off) == "1") {
+        r.status = 409;
+        r.body   = json_error("Work List sends are switched off in this window (EDGE_WORKLIST_NO_DISPATCH)");
+        return r;
+    }
+    // Follow-up on #1566: the hidden dispatcher takes nothing before its start-up has settled or while
+    // it asks for attention (the hub does not offer it then; this is the backstop).
+    if (is_dispatcher()) {
+        bool attention = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            attention = m_needs_attention;
+        }
+        if (attention || !wxGetApp().startup_settled()) {
+            r.status = 409;
+            r.body   = json_error("this hidden EdgeSlicer is not ready to send (still starting, or it needs a person)");
+            return r;
+        }
+    }
+    Job job;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_send_running) { r.status = 409; r.body = json_error("a send is already running; wait for it to finish"); return r; }
+        m_send_running = true; // released by finish_job()
+        job.id      = m_next_job++;
+        job.plate   = -1;
+        job.kind    = "send";
+        job.state   = "running";
+        job.mode    = "print";
+        job.text    = "Work List: picking up the job";
+        m_jobs.push_back(job);
+        if (m_jobs.size() > 50) m_jobs.erase(m_jobs.begin());
+    }
+    const int jid = job.id;
+    std::thread([this, ticket, jid]() {
+        auto hub_post = [](const std::string& sub, const json& body) {
+            std::pair<int, std::string> res(502, std::string());
+            try { res = RemoteHub::worklist_call("POST", sub, body.dump()); } catch (...) {}
+            return res;
+        };
+        // 1. The ticket, once.
+        const auto rd = hub_post("/tickets/redeem", json{ { "ticket", ticket } });
+        const json t  = json::parse(rd.second, nullptr, false);
+        if (rd.first != 200 || !t.is_object()) {
+            finish_job(jid, false, "the hub did not hand over the job (" + std::to_string(rd.first) + ")", json::object());
+            return; // the hub fails the attempt itself when the ticket is not redeemed
+        }
+        const json        jobj    = t.value("job", json::object());
+        const std::string job_id  = jobj.value("id", std::string());
+        const std::string attempt = t.value("attempt", std::string());
+        const std::string printer = t.value("printer", std::string());
+        const bool        dry_run = t.value("dry_run", false);
+        auto report = [job_id, attempt, hub_post](const std::string& result, const std::string& error, const json& details) {
+            json o = { { "attempt", attempt }, { "result", result }, { "error", error } };
+            if (details.is_object()) {
+                if (details.contains("archived") && details["archived"].is_string()) o["archive_id"] = details["archived"];
+                if (details.contains("history_uid") && details["history_uid"].is_string()) o["history_uid"] = details["history_uid"];
+                if (details.contains("filename") && details["filename"].is_string()) o["file"] = details["filename"];
+                else if (details.contains("upload_path") && details["upload_path"].is_string()) o["file"] = details["upload_path"];
+                json d = json::object();
+                for (const char* k : { "kind", "mode", "dry_run", "uploaded", "post_action", "two_step", "canvas_guard", "qidi_guard", "call" })
+                    if (details.contains(k)) d[k] = details[k];
+                o["details"] = d;
+            }
+            const auto res = hub_post("/jobs/" + job_id + "/outcome", o);
+            if (res.first != 200) BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List outcome not taken by the hub: " << res.first;
+        };
+        // 1b. Work List PR 7: an automatic start is re-checked here, against this window's own live
+        // row for the printer, right before anything is sent (design 4.3): online, watched and
+        // fresh, not busy, no error, and its last job still the one the plate confirmation saw. A
+        // printer that changed in between is not sent to: the attempt fails, nothing left the PC.
+        const std::string trigger = t.value("trigger", std::string("manual"));
+        BOOST_LOG_TRIVIAL(info) << "RemoteAccess: Work List send of job " << job_id << " (attempt " << attempt << ") on " << printer
+                                << ", trigger " << trigger << (dry_run ? ", dry run" : "");
+        // PR 8b: nothing the GUI is asked for during an automatic start may approve a question (any
+        // dialog is answered with its do-nothing button and counted); a question that came up before
+        // the send stops it (3b below).
+        std::unique_ptr<RemoteAccess::DenyDialogsHere> deny;
+        // PR 10: in the hidden dispatcher every ticket runs in the deny scope, and it takes automatic
+        // ones only (the hub never hands it a person's Start; this is the second lock).
+        const bool dispatcher = RemoteAccess::dispatcher_marker();
+        if (trigger == "auto" || dispatcher) deny = std::make_unique<RemoteAccess::DenyDialogsHere>();
+        if (dispatcher && trigger != "auto") {
+            const std::string why = "Not sent: the hidden EdgeSlicer the Work List started only sends automatic starts. Start it from an open window.";
+            BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List job " << job_id << ": " << why;
+            report(dry_run ? "dry_run_failed" : "failed", why, json::object());
+            finish_job(jid, false, why, json::object());
+            return;
+        }
+        const unsigned denied_before = RemoteAccess::dialogs_denied();
+        if (trigger == "auto" && !dry_run) {
+            WorkList::Block why = WorkList::Block::StatusUnknown;
+            std::string     words;
+            try {
+                const ApiResponse pr   = api_printers(-1, true);
+                const json        rows = json::parse(pr.body, nullptr, false);
+                const WorkList::Time now = (WorkList::Time) std::time(nullptr);
+                if (rows.is_object() && rows.contains("printers") && rows["printers"].is_array())
+                    for (const json& row : rows["printers"])
+                        if (row.is_object() && row.value("id", std::string()) == printer) {
+                            const json ts = t.value("token_snapshot", json::object());
+                            const WorkList::Snapshot snap{ ts.value("job", std::string()), ts.value("job_id", std::string()),
+                                                           ts.value("state", std::string()) };
+                            why = WorkList::executor_recheck(WorkList::printer_from_row(row, now), snap, now);
+                        }
+            } catch (...) {}
+            if (why != WorkList::Block::None) {
+                switch (why) {
+                case WorkList::Block::PrinterOffline: words = "the printer went offline"; break;
+                case WorkList::Block::PrinterBusy: words = "the printer is busy"; break;
+                case WorkList::Block::NeedsAttention: words = "the printer reports an error"; break;
+                case WorkList::Block::PlateNotCleared: words = "the printer printed something since the plate was confirmed"; break;
+                default: words = "this window could not see the printer's current status"; break;
+                }
+                BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List automatic start of job " << job_id << " not sent: " << words;
+                report("failed", "Not sent: at the last check " + words + ".", json::object());
+                finish_job(jid, false, "Work List: not sent - " + words, json::object());
+                return;
+            }
+        }
+        // 2. The send the job asks for.
+        const WorkListDispatch::SendPlan plan = WorkListDispatch::send_plan(jobj, printer, t.value("overrides", json::object()), dry_run);
+        RemoteSend::Request req;
+        req.plate              = -1;
+        req.printer            = plan.printer;
+        req.mode               = plan.mode;
+        req.confirm            = true;
+        req.dry_run            = plan.dry_run;
+        req.name               = plan.name;
+        req.mapping            = plan.mapping;
+        // The sheet's (or the scheduler's) mapping names every filament; the job's own may leave some out.
+        req.complete_mapping   = !t.value("overrides", json::object()).contains("mapping");
+        req.ams_mapping        = plan.ams_mapping;
+        req.unload_at_end      = plan.unload_at_end;
+        req.bed_leveling       = plan.bed_leveling;
+        req.flow_cali          = plan.flow_cali;
+        req.timelapse          = plan.timelapse;
+        req.use_ams            = plan.use_ams;
+        req.nozzle_offset_cali = plan.nozzle_offset_cali;
+        req.worklist_job       = job_id;
+        req.worklist_input_hash = jobj.value("input_hash", std::string());
+        // PR 12: the person's sheet said that the send goes through the Snapmaker cloud. Never by itself, whatever
+        // the ticket says (the hub does not hand such a job out).
+        req.allow_cloud = trigger != "auto" && !dispatcher && t.value("route", std::string()) == "cloud";
+        if (trigger == "auto") { // PR 8b: what the hub verified, for the executor's last check
+            const json ov = t.value("overrides", json::object());
+            req.worklist_auto     = true;
+            req.worklist_verified = ov.is_object() && ov.contains("verified") && ov["verified"].is_array() ? ov["verified"] : json::array();
+            const json opts       = jobj.value("options", json::object());
+            req.worklist_colour_ignore = opts.is_object() && opts.value("colour_match", std::string()) == "ignore";
+        }
+        GcodeArchive::Record payload;
+        payload.path = t.value("payload_path", std::string());
+        payload.file = t.value("payload_name", std::string());
+        payload.size = t.value("payload_size", 0LL);
+        payload.json = WorkListDispatch::payload_sidecar(jobj, printer);
+        payload.json["title"] = jobj.value("title", std::string());
+        std::shared_ptr<RemoteSend::Prepared> p;
+        std::pair<int, std::string>           prep(500, "not run");
+        update_job(jid, 1, "Work List: preparing the send");
+        try {
+            prep = RemoteSend::prepare_from_payload(req, payload, p);
+        } catch (const std::exception& e) {
+            prep = { 500, std::string("preparing the send failed: ") + e.what() };
+        } catch (...) {
+            prep = { 500, "preparing the send failed" };
+        }
+        if (prep.first != 200 || !p) {
+            const std::string why = prep.first == 200 ? std::string("preparing the send failed") : prep.second;
+            report(dry_run ? "dry_run_failed" : prep.first == RemoteSend::PREPARE_ROUTE_GONE ? "returned" : "failed", why, json::object());
+            finish_job(jid, false, why, json::object());
+            return;
+        }
+        // 3b. PR 8b: an automatic start that raised a question, or a Bambu one that would not go over
+        // the printer's own LAN connection (start_local_print, no cloud fallback), is not sent.
+        if (trigger == "auto") {
+            std::string why;
+            if (RemoteAccess::dialogs_denied() != denied_before)
+                why = "Not sent by itself: a question came up while preparing it that needs a person at the PC.";
+            else if (p->kind == "bambu" && (p->call != "start_local_print" || p->lan_fallback_to_cloud))
+                why = "Not sent by itself: it would not go over the printer's own LAN connection.";
+            if (!why.empty()) {
+                BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List automatic start of job " << job_id << " not sent: " << why;
+                report(dry_run ? "dry_run_failed" : "failed", why, json::object());
+                finish_job(jid, false, why, json::object());
+                return;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (Job& j : m_jobs)
+                if (j.id == jid) j.printer = p->printer_id;
+        }
+        // 3. Run it, and say how it ended.
+        auto max_pct = std::make_shared<std::atomic<int>>(0);
+        RemoteSend::Sink sink;
+        sink.progress = [this, jid, max_pct](int pct, const std::string& text) {
+            if (pct > max_pct->load()) max_pct->store(pct);
+            update_job(jid, pct, text);
+        };
+        const std::string kind = p->kind;
+        const bool     automatic = trigger == "auto";
+        const unsigned denied_at_send = RemoteAccess::dialogs_denied();
+        sink.done = [this, jid, report, dry_run, max_pct, kind, automatic, denied_at_send, job_id](bool ok, const std::string& error,
+                                                                                                  const nlohmann::json& res) {
+            // PR 8b: a question the send itself raised (on this thread, inside the deny scope) was
+            // answered with its do-nothing button; the send's own result says what that did. Logged so
+            // a hand test can see it; nothing after this point is approved by itself either way.
+            if (automatic && RemoteAccess::dialogs_denied() != denied_at_send)
+                BOOST_LOG_TRIVIAL(warning) << "RemoteAccess: Work List automatic start of job " << job_id
+                                           << ": a question came up during the send and was declined";
+            // Past the start of the transfer, a failure may still have reached the printer.
+            const bool transfer_started = WorkListDispatch::send_in_doubt(res, kind, max_pct->load());
+            const bool dry = dry_run || (res.is_object() && res.value("dry_run", false));
+            // PR 12: nothing was started, because the Device tab went to another printer meanwhile.
+            const bool returned = !ok && !dry && !transfer_started && res.is_object() && res.value("returned", false);
+            if (returned) report("returned", error, res);
+            else report(dry ? (ok ? "dry_run" : "dry_run_failed") : WorkListDispatch::outcome_word(ok, false, transfer_started), error, res);
+            finish_job(jid, ok, error, res);
+        };
+        RemoteSend::run(p, sink);
+    }).detach();
+    r.status = 200; // not 202: this router has no 202 status line (it would go out as 500)
+    r.body   = json{ { "job", jid }, { "accepted", true } }.dump();
+    return r;
+}
+
 // A Bambu reprint's mapping sheet, before anything is sent (RemoteSend::preview_record): the job
 // read back from the archived .gcode.3mf, matched against the target printer's AMS the way the
 // desktop's send dialog matches a plate. Form: [printer=<id>][&mode=print|upload][&ams_mapping=
@@ -3188,8 +3568,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_snapmaker_devices()
     });
     ApiResponse r;
     if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
-    try { SnapmakerLan::start_discovery(); } catch (...) {}      // mDNS, at most once a minute
-    try { SnapmakerLan::merge_stream_devices(); } catch (...) {} // the Stream tab's cameras
+    SnapmakerLan::search_network(); // mDNS, at most once a minute, and the Stream tab's cameras
     nlohmann::json out;
     SnapmakerLan::list_json(out);
     // The PC-side MQTT connect: optional, and only interesting for the printers it knows.
@@ -4903,6 +5282,7 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "GET"},  {"path", "/api/archive/{id}/thumbnail.png"}, {"description", "the plate preview stored with that record"} },
             { {"method", "POST"}, {"path", "/api/archive/{id}/send"},     {"description", "form [printer={id}][&mode=upload|print]&confirm=1[&force=1][&dry_run=1][&name=][&mapping=0:1,1:2][&ams_mapping=0:0-2,1:128-0][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=]: send that archived file to a printer again - the stored bytes are the payload, so nothing is re-sliced and no project has to be open. `printer` and every option not given fall back to the record; confirm=1 is always required. Returns the same job id and progress shape as /api/plates/{index}/send (kind send, followed through /api/jobs/{id}). 404 for an unknown record, 409 when its file is gone or the target printer is of another kind (a .gcode.3mf cannot go to a Moonraker host); reprinting over the PC's Snapmaker connection (\"connect\") is not supported. `printer` may name another printer of the same kind and model as the record's (a sliced file fits any printer of its model); a record with no known model may only go back to its own printer, and a file is started in place only on the very printer it was sent to. A Bambu printer gets the job read back from the .gcode.3mf and sent the way the desktop's send dialog sends a plate: `ams_mapping` is the AMS slot per filament (<filament>:<ams_id>-<slot_id>, what /preview proposes; empty = the automatic mapping), the options default to the dialog's remembered choices, and the send is refused with the reason when the printer is offline, busy, of another model or nozzle diameter, has no usable storage, or a filament has no slot of its type on the side it was sliced for. Every reprint is added to the record's `reprints` history"} },
             { {"method", "POST"}, {"path", "/api/archive/{id}/preview"},  {"description", "form [printer={id}][&mode=print|upload][&ams_mapping=][&use_ams=&bed_leveling=&flow_cali=&timelapse=&nozzle_offset_cali=][&force=1]: a Bambu reprint's mapping sheet, nothing sent. Selects the printer on the PC (connecting it) and answers within ~25 s with {record, mode, file, printer {id, name, model, model_name, dual, has_ams, lan_mode, nozzle_rack}, job {plate, model, model_name, dual, nozzle_diameters, bed_type, estimated_time_s, estimated_weight_g}, filaments [{index, type, colour, grams, side L|R|\"\", tray \"<ams>-<slot>\"|null, auto, problems []}], trays [{id \"<ams>-<slot>\", ams_id, slot_id, name A1|HT-A, side, exists, ready, type, match_type, colour}], mapping (the ams_mapping to send back), problems [{filament, code unmapped|type|side, text}], options {bed_leveling|flow_cali|timelapse|use_ams|nozzle_offset_cali: {value, shown}}, warnings [], nozzle_mapping {applies, state accepted|refused|no_answer, reason?} (H2C, advisory), can_send}. 409 with the reason when the printer cannot take the job at all (offline, busy, another model or nozzle, no storage, no LAN access)"} },
+            { {"method", "POST"}, {"path", "/api/worklist/dispatch"},     {"description", "form ticket=<32 hex>: the hub hands this window a Work List Start it decided (loopback only, never proxied to the phone). Answers 200 {job} at once; the window then redeems the ticket at the hub (single use), sends the queued job's own file with RemoteSend (always a print, never forced) under the send single-flight lock, and reports sent / failed / lost / dry_run back to the hub. 409 in a copy that does not own the hub, while another send runs, or with EDGE_WORKLIST_NO_DISPATCH=1"} },
             { {"method", "POST"}, {"path", "/api/archive/{id}/delete"},   {"description", "delete one stored file with its details and preview"} },
             { {"method", "DELETE"}, {"path", "/api/archive/{id}"},        {"description", "delete one stored file with its details and preview (the same as POST /api/archive/{id}/delete)"} }
         });
@@ -5174,6 +5554,10 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
         if (what == "/preview" && method == "POST")
             return api_archive_preview(rest.substr(0, slash), body.empty() ? query : body);
     }
+    // Work List PR 5: the hub hands this window a Start's single-use ticket. Loopback only, and
+    // never proxied to the phone (RemoteHub's instance_api_allowed has no /api/worklist route).
+    if (path == "/worklist/dispatch" && method == "POST")
+        return api_worklist_dispatch(body.empty() ? query : body);
     r.status = 404;
     r.body   = json_error("no such route; see /api");
     return r;

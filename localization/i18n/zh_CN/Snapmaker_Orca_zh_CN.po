@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 17:52-0600\n"
+"POT-Creation-Date: 2026-12-31 18:42-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -52096,6 +52096,9 @@ msgstr "中枢拒绝了请求（%1%）。"
 msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr "拖入已切片文件（.gcode、.gcode.3mf）即可添加到任务列表"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "将已切片文件添加到任务列表"
 
@@ -56341,6 +56344,12 @@ msgstr "不接受指向本机或局域网的链接。"
 
 msgid "The link redirects too many times."
 msgstr "链接重定向次数过多。"
+
+msgid "Fold all on this page"
+msgstr "折叠此页面的所有分区"
+
+msgid "Unfold all on this page"
+msgstr "展开此页面的所有分区"
 
 msgid "Hide the extruder pages"
 msgstr "隐藏挤出机页面"

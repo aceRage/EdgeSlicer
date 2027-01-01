@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 17:52-0600\n"
+"POT-Creation-Date: 2026-12-31 18:42-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -58371,6 +58371,9 @@ msgstr ""
 "Deixeu anar fitxers laminats (.gcode, .gcode.3mf) per afegir-los a la Llista "
 "de treball"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Afegir fitxers laminats a la Llista de treball"
 
@@ -63044,6 +63047,12 @@ msgstr "No s'accepten enllaços a aquest ordinador ni a una xarxa local."
 
 msgid "The link redirects too many times."
 msgstr "L'enllaç redirigeix massa vegades."
+
+msgid "Fold all on this page"
+msgstr "Replega-ho tot en aquesta pàgina"
+
+msgid "Unfold all on this page"
+msgstr "Desplega-ho tot en aquesta pàgina"
 
 msgid "Hide the extruder pages"
 msgstr "Amaga les pàgines d'extrusor"

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 17:52-0600\n"
+"POT-Creation-Date: 2026-12-31 18:42-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -56669,6 +56669,9 @@ msgstr ""
 "Přetažením slicovaných souborů (.gcode, .gcode.3mf) je přidáte do Seznamu "
 "úloh"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Přidat slicované soubory do Seznamu úloh"
 
@@ -61203,6 +61206,12 @@ msgstr "Odkazy na tento počítač nebo místní síť se nepřijímají."
 
 msgid "The link redirects too many times."
 msgstr "Odkaz přesměrovává příliš mnohokrát."
+
+msgid "Fold all on this page"
+msgstr "Sbalit vše na této stránce"
+
+msgid "Unfold all on this page"
+msgstr "Rozbalit vše na této stránce"
 
 msgid "Hide the extruder pages"
 msgstr "Skrýt stránky extruderů"

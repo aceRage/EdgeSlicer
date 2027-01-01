@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 17:52-0600\n"
+"POT-Creation-Date: 2026-12-31 18:42-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -57551,6 +57551,9 @@ msgstr ""
 "Перетягніть нарізані файли (.gcode, .gcode.3mf), щоб додати їх до Списку "
 "завдань"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Додати нарізані файли до Списку завдань"
 
@@ -62096,6 +62099,12 @@ msgstr "Посилання на цей комп'ютер або локальну
 
 msgid "The link redirects too many times."
 msgstr "Посилання перенаправляє забагато разів."
+
+msgid "Fold all on this page"
+msgstr "Згорнути все на цій сторінці"
+
+msgid "Unfold all on this page"
+msgstr "Розгорнути все на цій сторінці"
 
 msgid "Hide the extruder pages"
 msgstr "Приховати сторінки екструдерів"

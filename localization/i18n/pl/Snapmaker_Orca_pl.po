@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 17:52-0600\n"
+"POT-Creation-Date: 2026-12-31 18:42-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -57700,6 +57700,9 @@ msgstr "Hub odmówił (%1%)."
 msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr "Upuść pocięte pliki (.gcode, .gcode.3mf), aby dodać je do listy zadań"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Dodaj pocięte pliki do listy zadań"
 
@@ -62276,6 +62279,12 @@ msgstr "Linki do tego komputera lub sieci lokalnej nie są akceptowane."
 
 msgid "The link redirects too many times."
 msgstr "Link przekierowuje zbyt wiele razy."
+
+msgid "Fold all on this page"
+msgstr "Zwiń wszystko na tej stronie"
+
+msgid "Unfold all on this page"
+msgstr "Rozwiń wszystko na tej stronie"
 
 msgid "Hide the extruder pages"
 msgstr "Ukryj strony ekstruderów"

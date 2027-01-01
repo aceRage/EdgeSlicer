@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 17:52-0600\n"
+"POT-Creation-Date: 2026-12-31 18:42-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -58532,6 +58532,9 @@ msgstr ""
 "Suelte archivos laminados (.gcode, .gcode.3mf) para añadirlos a la Lista de "
 "trabajo"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Añadir archivos laminados a la Lista de trabajo"
 
@@ -63213,6 +63216,12 @@ msgstr "No se aceptan enlaces a este ordenador ni a una red local."
 
 msgid "The link redirects too many times."
 msgstr "El enlace redirige demasiadas veces."
+
+msgid "Fold all on this page"
+msgstr "Contraer todo en esta página"
+
+msgid "Unfold all on this page"
+msgstr "Expandir todo en esta página"
 
 msgid "Hide the extruder pages"
 msgstr "Ocultar las páginas del extrusor"

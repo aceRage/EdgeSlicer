@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 17:52-0600\n"
+"POT-Creation-Date: 2026-12-31 18:42-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -57606,6 +57606,9 @@ msgstr ""
 "Numeskite susluoksniuotus failus (.gcode, .gcode.3mf), kad pridėtumėte juos "
 "į darbų sąrašą"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Pridėti susluoksniuotus failus į darbų sąrašą"
 
@@ -62195,6 +62198,12 @@ msgstr "Nuorodos į šį kompiuterį ar vietinį tinklą nepriimamos."
 
 msgid "The link redirects too many times."
 msgstr "Nuoroda peradresuoja per daug kartų."
+
+msgid "Fold all on this page"
+msgstr "Suskleisti viską šiame puslapyje"
+
+msgid "Unfold all on this page"
+msgstr "Išskleisti viską šiame puslapyje"
 
 msgid "Hide the extruder pages"
 msgstr "Slėpti ekstruderių puslapius"
