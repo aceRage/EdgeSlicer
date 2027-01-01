@@ -2324,17 +2324,18 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
     // BBS: restore all preset
     for (auto page : m_pages)
     for (auto group : only_copies(page.get()) ? std::vector<ConfigOptionsGroupShp>() : page->m_optgroups) {
-        if (group->title == "Capabilities") {
+        const wxString title = group->own_title ? wxString() : group->title;
+        if (title == "Capabilities") {
             if ((m_options_list["extruders_count"] & os) == 0)
                 to_sys ? group->back_to_sys_value("extruders_count") : group->back_to_initial_value("extruders_count");
         }
-        if (group->title == "Size and coordinates") {
+        if (title == "Size and coordinates") {
             if ((m_options_list["printable_area"] & os) == 0) {
                 to_sys ? group->back_to_sys_value("printable_area") : group->back_to_initial_value("printable_area");
                 load_key_value("printable_area", true/*some value*/, true);
             }
         }
-        if (group->title == "Profile dependencies") {
+        if (title == "Profile dependencies") {
             if (m_type != Preset::TYPE_PRINTER && (m_options_list["compatible_printers"] & os) == 0) {
                 to_sys ? group->back_to_sys_value("compatible_printers") : group->back_to_initial_value("compatible_printers");
                 load_key_value("compatible_printers", true/*some value*/, true);
@@ -12565,7 +12566,7 @@ bool Page::set_value(const t_config_option_key &opt_key, const boost::any &value
 }
 
 // package Slic3r::GUI::Tab::Page;
-ConfigOptionsGroupShp Page::new_optgroup(const wxString &title, const wxString &icon, int noncommon_label_width /*= -1*/, bool is_extruder_og /* false */)
+ConfigOptionsGroupShp Page::new_optgroup(const wxString &title, const wxString &icon, int noncommon_label_width /*= -1*/, bool is_extruder_og /* false */, const std::string &key)
 {
     //! config_ have to be "right"
     ConfigOptionsGroupShp optgroup  = is_extruder_og ? std::make_shared<ExtruderOptionsGroup>(m_parent, title, icon, m_config, true) // ORCA: add support for icons
@@ -12576,7 +12577,9 @@ ConfigOptionsGroupShp Page::new_optgroup(const wxString &title, const wxString &
         optgroup->label_width = noncommon_label_width;
 
     // The section's name in the Custom settings view's file; one without a title gets a number.
-    if (!title.empty())
+    if (!key.empty())
+        optgroup->view_key = key;
+    else if (!title.empty())
         optgroup->view_key = into_u8(title);
     else
         optgroup->view_key = "#" + std::to_string(1 + std::count_if(m_optgroups.begin(), m_optgroups.end(), [](const auto& group) {

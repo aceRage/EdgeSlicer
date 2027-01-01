@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 14:53-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -61673,6 +61673,18 @@ msgstr "Fäll ihop alla på den här sidan"
 msgid "Unfold all on this page"
 msgstr "Expandera alla på den här sidan"
 
+msgid "New section"
+msgstr "Ny sektion"
+
+msgid "Rename section"
+msgstr "Döp om sektionen"
+
+msgid "Remove section from Frequent"
+msgstr "Ta bort sektionen från ”Återkommande”"
+
+msgid "Add section to Frequent"
+msgstr "Lägg till sektionen på ”Återkommande”"
+
 msgid "Hide the extruder pages"
 msgstr "Dölj extrudersidorna"
 
@@ -61701,6 +61713,9 @@ msgstr "Dölj sektionen ”%s”"
 msgid "Show section \"%s\""
 msgstr "Visa sektionen ”%s”"
 
+msgid "Move to section"
+msgstr "Flytta till sektion"
+
 msgid "Add to Frequent"
 msgstr "Lägg till på ”Återkommande”"
 
@@ -61712,6 +61727,15 @@ msgstr "Visa den här inställningen igen"
 
 msgid "Hide this setting"
 msgstr "Dölj den här inställningen"
+
+msgid "No section"
+msgstr "Ingen sektion"
+
+msgid "Name of the section:"
+msgstr "Sektionens namn:"
+
+msgid "empty, not shown"
+msgstr "tom, visas inte"
 
 msgid "changed: stays visible"
 msgstr "ändrad: visas fortfarande"
@@ -61752,6 +61776,9 @@ msgid ""
 msgstr ""
 "”Återkommande” är den första sidan i processinställningarna. En inställning "
 "som du lägger till där finns också kvar på sin egen sida."
+
+msgid "A section of your own on the Frequent page."
+msgstr "En egen sektion på sidan ”Återkommande”."
 
 msgid "Reset this page"
 msgstr "Återställ den här sidan"

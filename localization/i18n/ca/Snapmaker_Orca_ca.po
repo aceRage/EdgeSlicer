@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 14:53-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -63150,6 +63150,18 @@ msgstr "Replega-ho tot en aquesta pàgina"
 msgid "Unfold all on this page"
 msgstr "Desplega-ho tot en aquesta pàgina"
 
+msgid "New section"
+msgstr "Secció nova"
+
+msgid "Rename section"
+msgstr "Canvia el nom de la secció"
+
+msgid "Remove section from Frequent"
+msgstr "Elimina la secció de «Freqüent»"
+
+msgid "Add section to Frequent"
+msgstr "Afegeix la secció a «Freqüent»"
+
 msgid "Hide the extruder pages"
 msgstr "Amaga les pàgines d'extrusor"
 
@@ -63178,6 +63190,9 @@ msgstr "Amaga la secció «%s»"
 msgid "Show section \"%s\""
 msgstr "Mostra la secció «%s»"
 
+msgid "Move to section"
+msgstr "Mou a una secció"
+
 msgid "Add to Frequent"
 msgstr "Afegeix a «Freqüent»"
 
@@ -63189,6 +63204,15 @@ msgstr "Torna a mostrar aquest ajust"
 
 msgid "Hide this setting"
 msgstr "Amaga aquest ajust"
+
+msgid "No section"
+msgstr "Sense secció"
+
+msgid "Name of the section:"
+msgstr "Nom de la secció:"
+
+msgid "empty, not shown"
+msgstr "buida, no es mostra"
 
 msgid "changed: stays visible"
 msgstr "canviat: es continua veient"
@@ -63229,6 +63253,9 @@ msgid ""
 msgstr ""
 "«Freqüent» és la primera pàgina dels ajustos de procés. Un ajust que hi "
 "afegiu també es queda a la seva pàgina."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Una secció pròpia a la pàgina «Freqüent»."
 
 msgid "Reset this page"
 msgstr "Restableix aquesta pàgina"

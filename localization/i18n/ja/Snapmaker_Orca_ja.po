@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 14:53-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -60487,6 +60487,18 @@ msgstr "このページのすべてを折りたたむ"
 msgid "Unfold all on this page"
 msgstr "このページのすべてを展開"
 
+msgid "New section"
+msgstr "新しいセクション"
+
+msgid "Rename section"
+msgstr "セクション名を変更"
+
+msgid "Remove section from Frequent"
+msgstr "セクションを「よく使う」から削除"
+
+msgid "Add section to Frequent"
+msgstr "セクションを「よく使う」に追加"
+
 msgid "Hide the extruder pages"
 msgstr "押出機のページを非表示"
 
@@ -60515,6 +60527,9 @@ msgstr "セクション「%s」を非表示"
 msgid "Show section \"%s\""
 msgstr "セクション「%s」を表示"
 
+msgid "Move to section"
+msgstr "セクションへ移動"
+
 msgid "Add to Frequent"
 msgstr "「よく使う」に追加"
 
@@ -60526,6 +60541,15 @@ msgstr "この設定を再び表示"
 
 msgid "Hide this setting"
 msgstr "この設定を非表示"
+
+msgid "No section"
+msgstr "セクションなし"
+
+msgid "Name of the section:"
+msgstr "セクションの名前:"
+
+msgid "empty, not shown"
+msgstr "空のため非表示"
 
 msgid "changed: stays visible"
 msgstr "変更済み：表示されたまま"
@@ -60565,6 +60589,9 @@ msgid ""
 msgstr ""
 "「よく使う」はプロセス設定の最初のページです。追加した設定は元のページにも残"
 "ります。"
+
+msgid "A section of your own on the Frequent page."
+msgstr "「よく使う」ページの自分用セクションです。"
 
 msgid "Reset this page"
 msgstr "このページをリセット"

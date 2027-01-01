@@ -21,6 +21,7 @@
 #include <wx/filedlg.h>
 #include <wx/menu.h>
 #include <wx/sizer.h>
+#include <wx/textdlg.h>
 
 #include <algorithm>
 
@@ -108,6 +109,31 @@ CustomViewCatalogue read_custom_view_catalogue(CustomViewNames& names)
     return catalogue;
 }
 
+wxString frequent_section_title(const FrequentSection& section)
+{
+    return section.id.empty() ? _L("No section") : section.name.empty() ? _(section.section) : from_u8(section.name);
+}
+
+std::string ask_frequent_section_name(wxWindow* parent, const wxString& now)
+{
+    wxTextEntryDialog dialog(parent, _L("Name of the section:"), now.empty() ? _L("New section") : _L("Rename section"), now);
+    dialog.SetMaxLength(max_frequent_name);
+    const auto check = [&dialog](const wxString& text) {
+        if (wxWindow* ok = dialog.FindWindow(wxID_OK))
+            ok->Enable(!clean_frequent_name(into_u8(text)).empty());
+    };
+    check(now);
+    dialog.Bind(wxEVT_TEXT, [&check](wxCommandEvent& event) {
+        check(event.GetString());
+        event.Skip();
+    });
+    wxGetApp().UpdateDlgDarkUI(&dialog);
+    if (dialog.ShowModal() != wxID_OK)
+        return std::string();
+    const std::string name = clean_frequent_name(into_u8(dialog.GetValue()));
+    return name == into_u8(now) ? std::string() : name;
+}
+
 // ------------------------------------------------------------------------------------------------ the tree
 
 CustomViewTree::CustomViewTree(wxWindow* parent, CustomViewEditor& editor, const CustomViewNames& names)
@@ -142,7 +168,7 @@ void CustomViewTree::set_filter(const wxString& text)
 
 void CustomViewTree::update()
 {
-    if (m_editor.frequent() != m_frequent)
+    if (m_editor.frequent_list() != m_frequent_list)
         rebuild();
     Refresh();
 }
@@ -154,48 +180,167 @@ bool CustomViewTree::is_frequent_page(int page) const
 
 CustomViewTree::Item CustomViewTree::own_row(const Item& item) const
 {
-    if (!item.on_frequent())
+    if (item.row < 0 || !is_frequent_page(item.page))
         return item;
-    const CustomViewEditor::Place& at = m_frequent[item.row];
+    const CustomViewEditor::Place& at = m_frequent[std::max(item.section, 0)][item.row];
     return {int(at.page), int(at.section), int(at.row)};
 }
 
-bool CustomViewTree::frequent_row_selected() const
+CustomViewTree::Item CustomViewTree::selected() const
 {
-    const int selected = GetSelection();
-    return selected >= 0 && selected < int(m_items.size()) && m_items[selected].on_frequent();
+    const int n = GetSelection();
+    return n >= 0 && n < int(m_items.size()) ? m_items[n] : Item();
 }
 
 std::string CustomViewTree::selected_setting() const
 {
-    const int selected = GetSelection();
-    if (m_kind != CustomViewKind::Process || selected < 0 || selected >= int(m_items.size()) || m_items[selected].row < 0)
+    const Item item = own_row(selected());
+    if (m_kind != CustomViewKind::Process || item.row < 0)
         return std::string();
-    const Item                      item = own_row(m_items[selected]);
-    const CustomViewCatalogue::Row& row  = m_editor.catalogue().process[item.page].sections[item.section].rows[item.row];
+    const CustomViewCatalogue::Row& row = m_editor.catalogue().process[item.page].sections[item.section].rows[item.row];
     return row.can_copy ? row.key() : std::string();
+}
+
+std::string CustomViewTree::selected_frequent_section() const
+{
+    const Item item = selected();
+    return item.section >= 0 && item.row < 0 && is_frequent_page(item.page) ? m_frequent_list[item.section].id : std::string();
+}
+
+CustomViewTree::FrequentActions CustomViewTree::frequent_actions() const
+{
+    FrequentActions   out{_L("Add to Frequent")};
+    const Item        item = selected();
+    const std::string key = selected_setting(), section = selected_frequent_section();
+    if (!key.empty()) {
+        out.can_toggle = true;
+        if (m_editor.on_frequent(key))
+            out.toggle = _L("Remove from Frequent");
+        if (is_frequent_page(item.page)) {
+            out.up   = m_editor.can_move_frequent(key, true);
+            out.down = m_editor.can_move_frequent(key, false);
+        }
+    } else if (!section.empty()) {
+        out.toggle     = _L("Remove section from Frequent");
+        out.can_toggle = out.rename = true;
+        out.up         = m_editor.layout().process.can_move_frequent_section(section, true);
+        out.down       = m_editor.layout().process.can_move_frequent_section(section, false);
+    } else if (m_kind == CustomViewKind::Process && item.section >= 0 && item.row < 0) {
+        out.toggle     = _L("Add section to Frequent");
+        out.can_toggle = m_editor.can_add_to_frequent(item.page, item.section);
+    }
+    return out;
 }
 
 void CustomViewTree::toggle_frequent()
 {
-    if (const std::string key = selected_setting(); !key.empty()) {
-        m_editor.set_frequent(key, !m_editor.on_frequent(key));
-        on_click(true);
+    if (!frequent_actions().can_toggle)
+        return;
+    const Item        item = selected();
+    const std::string key = selected_setting(), section = selected_frequent_section();
+    if (!key.empty() && !m_editor.on_frequent(key) && m_editor.frequent_list().size() > 1) {
+        wxMenu    places;
+        const int first = wxID_HIGHEST + 1;
+        append_places(places, first, key);
+        pick_place(popup_menu_selection(this, places) - first, key);
+        return;
     }
+    if (!key.empty())
+        m_editor.set_frequent(key, !m_editor.on_frequent(key));
+    else if (!section.empty())
+        m_editor.remove_frequent_section(section);
+    else
+        m_editor.add_to_frequent(item.page, item.section);
+    on_click(true);
 }
 
 void CustomViewTree::move_frequent(bool up)
 {
-    const std::string key = selected_setting();
-    if (!frequent_row_selected() || !m_editor.can_move_frequent(key, up))
+    const FrequentActions can = frequent_actions();
+    if (!(up ? can.up : can.down))
         return;
-    const int page = selected_page(), row = m_items[GetSelection()].row + (up ? -1 : 1);
-    m_editor.move_frequent(key, up);
+    const std::string key = selected_setting(), section = selected_frequent_section();
+    if (key.empty())
+        m_editor.move_frequent_section(section, up);
+    else
+        m_editor.move_frequent(key, up);
     on_click(true);
-    // The selection goes with it. (The filter may hide the row it passed, never the row itself.)
-    const auto at = std::find(m_items.begin(), m_items.end(), Item{page, -1, row});
-    if (at != m_items.end())
-        SetSelection(int(at - m_items.begin()));
+    select_on_frequent(key.empty() ? section : key);
+}
+
+void CustomViewTree::rename_section()
+{
+    const std::string id = selected_frequent_section();
+    if (id.empty())
+        return;
+    const std::string name = ask_frequent_section_name(this, name_of(selected()));
+    if (!name.empty()) {
+        m_editor.rename_frequent_section(id, name);
+        on_click(true);
+    }
+}
+
+void CustomViewTree::new_section()
+{
+    const std::string name = ask_frequent_section_name(this, wxString());
+    if (!name.empty()) {
+        const std::string id = m_editor.new_frequent_section(name);
+        on_click(true);
+        select_on_frequent(id);
+    }
+}
+
+void CustomViewTree::append_places(wxMenu& menu, int first, const std::string& key) const
+{
+    const int at = m_editor.layout().process.frequent_section_of(key);
+    for (int s = 0; s < int(m_frequent_list.size()); ++s)
+        menu.Append(first + s, wxControl::EscapeMnemonics(frequent_section_title(m_frequent_list[s])))->Enable(s != at);
+    menu.AppendSeparator();
+    menu.Append(first + int(m_frequent_list.size()), _L("New section") + dots);
+}
+
+void CustomViewTree::pick_place(int place, const std::string& key)
+{
+    if (place < 0 || place > int(m_frequent_list.size()))
+        return;
+    if (place < int(m_frequent_list.size()))
+        m_editor.place_frequent(key, m_frequent_list[place].id);
+    else if (const std::string name = ask_frequent_section_name(this, wxString()); !name.empty())
+        m_editor.new_frequent_section(name, key);
+    else
+        return;
+    const bool follow = is_frequent_page(selected_page());
+    on_click(true);
+    if (follow)
+        select_on_frequent(key);
+}
+
+void CustomViewTree::select(const Item& item)
+{
+    const auto find = [this](const Item& wanted) { return int(std::find(m_items.begin(), m_items.end(), wanted) - m_items.begin()); };
+    if (find(item) == int(m_items.size()) && m_filter.empty()) {
+        m_open[m_kind][open_key({item.page, -1, -1})] = true;
+        if (item.row >= 0)
+            m_open[m_kind][open_key(item)] = true;
+        rebuild();
+    }
+    if (const int at = find(item); at < int(m_items.size()))
+        SetSelection(at);
+}
+
+void CustomViewTree::select_on_frequent(const std::string& key_or_id)
+{
+    const auto& pages = m_editor.catalogue().process;
+    int         page  = 0;
+    while (page < int(pages.size()) && !is_frequent_page(page))
+        ++page;
+    for (int s = 0; s < int(m_frequent.size()) && page < int(pages.size()); ++s) {
+        if (s > 0 && m_frequent_list[s].id == key_or_id)
+            return select({page, s, -1});
+        for (int r = 0; r < int(m_frequent[s].size()); ++r)
+            if (const CustomViewEditor::Place& at = m_frequent[s][r]; pages[at.page].sections[at.section].rows[at.row].key() == key_or_id)
+                return select({page, s > 0 ? s : -1, r});
+    }
 }
 
 void CustomViewTree::show_menu(wxMouseEvent& event)
@@ -205,21 +350,41 @@ void CustomViewTree::show_menu(wxMouseEvent& event)
         return;
     SetFocus();
     SetSelection(n);
-    const std::string key = selected_setting();
-    if (key.empty())
-        return;
-    enum { Toggle = wxID_HIGHEST + 1, Up, Down };
+    const Item            item     = m_items[n];
+    const std::string     key      = selected_setting();
+    const FrequentActions can      = frequent_actions();
+    const bool            frequent = is_frequent_page(item.page);
+    enum { Toggle = wxID_HIGHEST + 1, Up, Down, Rename, New, Place };
     wxMenu menu;
-    menu.Append(Toggle, m_editor.on_frequent(key) ? _L("Remove from Frequent") : _L("Add to Frequent"));
-    if (frequent_row_selected()) {
-        menu.Append(Up, _L("Move up"))->Enable(m_editor.can_move_frequent(key, true));
-        menu.Append(Down, _L("Move down"))->Enable(m_editor.can_move_frequent(key, false));
+    if (frequent && item.depth() == 0)
+        menu.Append(New, _L("New section") + dots);
+    if (can.rename)
+        menu.Append(Rename, _L("Rename section") + dots);
+    const bool add = !key.empty() && !m_editor.on_frequent(key);
+    if (!key.empty() && (frequent || (add && m_editor.frequent_list().size() > 1))) {
+        auto* places = new wxMenu;
+        append_places(*places, Place, key);
+        menu.AppendSubMenu(places, frequent ? _L("Move to section") : _L("Add to Frequent"));
     }
+    if (frequent && item.depth() > 0) {
+        menu.Append(Up, _L("Move up"))->Enable(can.up);
+        menu.Append(Down, _L("Move down"))->Enable(can.down);
+    }
+    if ((key.empty() ? item.section >= 0 && item.row < 0 && m_kind == CustomViewKind::Process : !add || m_editor.frequent_list().size() == 1))
+        menu.Append(Toggle, can.toggle)->Enable(can.can_toggle);
+    if (menu.GetMenuItemCount() == 0)
+        return;
     const int picked = popup_menu_selection(this, menu);
     if (picked == Toggle)
         toggle_frequent();
     else if (picked == Up || picked == Down)
         move_frequent(picked == Up);
+    else if (picked == Rename)
+        rename_section();
+    else if (picked == New)
+        new_section();
+    else
+        pick_place(picked - Place, key);
 }
 
 void CustomViewTree::rebuild()
@@ -227,28 +392,32 @@ void CustomViewTree::rebuild()
     const int  selected = GetSelection();
     const Item keep     = selected >= 0 && selected < int(m_items.size()) ? m_items[selected] : Item();
     m_items.clear();
-    m_frequent = m_editor.frequent();
+    m_frequent_list = m_editor.frequent_list();
+    m_frequent      = m_editor.frequent();
     const auto  found = m_names.pages.find(m_kind);
     const auto& cat   = m_editor.catalogue().pages(m_kind);
     if (found != m_names.pages.end()) {
         const auto matches = [this](const wxString& name) { return name.Lower().Contains(m_filter); };
+        const auto rows_of = [&](int p, int s, size_t count, bool whole) {
+            std::vector<Item> rows;
+            for (int r = 0; r < int(count); ++r) {
+                const Item own = own_row({p, s, r});
+                // Also by the setting's key, as the search does.
+                if (whole || matches(name_of(own)) || matches(from_u8(cat[own.page].sections[own.section].rows[own.row].key())))
+                    rows.push_back({p, s, r});
+            }
+            return rows;
+        };
         for (int p = 0; p < int(found->second.size()); ++p) {
             const CustomViewNames::Page& page       = found->second[p];
             const bool                   whole_page = m_filter.empty() || matches(page.title);
+            const bool                   frequent   = is_frequent_page(p);
             std::vector<Item>            below;
-            for (int r = 0; is_frequent_page(p) && r < int(m_frequent.size()); ++r) {
-                const Item own = own_row({p, -1, r});
-                if (whole_page || matches(name_of(own)) || matches(from_u8(cat[own.page].sections[own.section].rows[own.row].key())))
-                    below.push_back({p, -1, r});
-            }
-            for (int s = 0; s < int(page.sections.size()); ++s) {
-                const CustomViewNames::Section& section = page.sections[s];
-                const bool        whole = whole_page || matches(section.title);
-                std::vector<Item> rows;
-                for (int r = 0; r < int(section.rows.size()); ++r)
-                    // Also by the setting's key, as the search does.
-                    if (whole || matches(section.rows[r]) || matches(from_u8(cat[p].sections[s].rows[r].key())))
-                        rows.push_back({p, s, r});
+            if (frequent)
+                below = rows_of(p, -1, m_frequent.front().size(), whole_page);
+            for (int s = frequent ? 1 : 0; s < int(frequent ? m_frequent.size() : page.sections.size()); ++s) {
+                const bool              whole = whole_page || matches(name_of({p, s, -1}));
+                const std::vector<Item> rows  = rows_of(p, s, frequent ? m_frequent[s].size() : page.sections[s].rows.size(), whole);
                 if (!whole && rows.empty())
                     continue;
                 below.push_back({p, s, -1});
@@ -286,11 +455,7 @@ void CustomViewTree::go_to_page(const std::string& key)
         }
 }
 
-int CustomViewTree::selected_page() const
-{
-    const int selected = GetSelection();
-    return selected >= 0 && selected < int(m_items.size()) ? m_items[selected].page : -1;
-}
+int CustomViewTree::selected_page() const { return selected().page; }
 
 void CustomViewTree::rescale()
 {
@@ -302,7 +467,7 @@ void CustomViewTree::rescale()
 
 Tick CustomViewTree::tick_of(const Item& item) const
 {
-    if (item.on_frequent())
+    if (is_frequent_page(item.page) && item.depth() > 0)
         return Tick::On;
     if (item.row >= 0)
         return m_editor.row_ticked(m_kind, item.page, item.section, item.row) ? Tick::On : Tick::Off;
@@ -311,19 +476,21 @@ Tick CustomViewTree::tick_of(const Item& item) const
 
 wxString CustomViewTree::name_of(const Item& item) const
 {
-    if (item.on_frequent())
-        return name_of(own_row(item));
+    if (is_frequent_page(item.page) && item.depth() > 0)
+        return item.row >= 0 ? name_of(own_row(item)) : frequent_section_title(m_frequent_list[item.section]);
     const CustomViewNames::Page& page = m_names.pages.at(m_kind)[item.page];
     return item.row >= 0 ? page.sections[item.section].rows[item.row] : item.section >= 0 ? page.sections[item.section].title : page.title;
 }
 
 wxString CustomViewTree::note_of(const Item& item) const
 {
-    if (item.on_frequent()) { // "Outer wall" of what
+    if (is_frequent_page(item.page) && item.row >= 0) { // "Outer wall" of what
         Item section = own_row(item);
         section.row  = -1;
         return name_of(section);
     }
+    if (is_frequent_page(item.page) && item.section >= 0) // on the page it has no title then
+        return m_frequent[item.section].empty() ? _L("empty, not shown") : wxString();
     if (item.row >= 0)
         return m_names.pages.at(m_kind)[item.page].sections[item.section].changed[item.row] &&
                        m_editor.row_hidden_by_user(m_kind, item.page, item.section, item.row) ?
@@ -342,9 +509,15 @@ bool CustomViewTree::can_open(const Item& item) const
     if (item.row >= 0)
         return false;
     if (is_frequent_page(item.page))
-        return !m_frequent.empty();
+        return item.section >= 0 ? !m_frequent[item.section].empty() : m_frequent.size() > 1 || !m_frequent.front().empty();
     const auto& page = m_editor.catalogue().pages(m_kind)[item.page];
     return item.section >= 0 ? !page.sections[item.section].rows.empty() : !page.sections.empty();
+}
+
+std::pair<int, std::string> CustomViewTree::open_key(const Item& item) const
+{
+    return {item.page, item.section < 0 ? std::string() : is_frequent_page(item.page) ? m_frequent_list[item.section].id :
+                                                          m_editor.catalogue().pages(m_kind)[item.page].sections[item.section].key};
 }
 
 bool CustomViewTree::is_open(const Item& item) const
@@ -352,19 +525,19 @@ bool CustomViewTree::is_open(const Item& item) const
     const auto kind = m_open.find(m_kind);
     if (kind == m_open.end())
         return false;
-    const auto it = kind->second.find({item.page, item.section});
+    const auto it = kind->second.find(open_key(item));
     return it != kind->second.end() && it->second;
 }
 
 void CustomViewTree::set_open(const Item& item, bool open)
 {
-    m_open[m_kind][{item.page, item.section}] = open;
+    m_open[m_kind][open_key(item)] = open;
     rebuild();
 }
 
 void CustomViewTree::click(const Item& item)
 {
-    if (item.on_frequent()) {
+    if (is_frequent_page(item.page) && item.depth() > 0) {
         toggle_frequent(); // it is the row selected
         return;
     }
@@ -426,7 +599,7 @@ void CustomViewTree::OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const
     int            end  = rect.GetRight() - FromDIP(10);
     if (!note.empty()) {
         dc.SetFont(Label::Body_12);
-        dc.SetTextForeground(themed(item.row >= 0 && !item.on_frequent() ? "#009688" : "#6B6B6B"));
+        dc.SetTextForeground(themed(item.row >= 0 && !is_frequent_page(item.page) ? "#009688" : "#6B6B6B"));
         const wxSize extent = dc.GetTextExtent(note);
         end -= extent.x;
         dc.DrawText(note, end, rect.y + (rect.height - extent.y) / 2);
@@ -476,6 +649,7 @@ void CustomViewTree::on_key(wxKeyEvent& event)
     const Item item = m_items[selected];
     switch (event.GetKeyCode()) {
     case WXK_SPACE: click(item); return;
+    case WXK_F2: rename_section(); return;
     case WXK_RIGHT:
         if (can_open(item) && !is_open(item))
             set_open(item, true);
@@ -604,12 +778,18 @@ CustomViewDialog::CustomViewDialog(wxWindow* parent, CustomViewKind kind, const 
     m_up->SetToolTip(wxString::FromUTF8("Alt+\xE2\x86\x91"));
     m_down = new Button(this, _L("Move down"));
     m_down->SetToolTip(wxString::FromUTF8("Alt+\xE2\x86\x93"));
-    auto* frequent_row = new wxBoxSizer(wxHORIZONTAL);
-    for (Button* button : {m_frequent, m_up, m_down}) {
-        button->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
-        frequent_row->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+    m_rename = new Button(this, _L("Rename section") + dots);
+    m_rename->SetToolTip("F2");
+    m_new = new Button(this, _L("New section") + dots);
+    m_new->SetToolTip(_L("A section of your own on the Frequent page."));
+    for (const auto& buttons : {std::vector<Button*>{m_frequent, m_up, m_down}, std::vector<Button*>{m_new, m_rename}}) {
+        auto* frequent_row = new wxBoxSizer(wxHORIZONTAL);
+        for (Button* button : buttons) {
+            button->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+            frequent_row->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+        }
+        top->Add(frequent_row, 0, wxLEFT | wxRIGHT | wxTOP, gap);
     }
-    top->Add(frequent_row, 0, wxLEFT | wxRIGHT | wxTOP, gap);
 
     m_message = new Label(this, Label::Body_12, wxEmptyString);
     m_message->SetForegroundColour(wxColour("#6B6B6B"));
@@ -655,6 +835,8 @@ CustomViewDialog::CustomViewDialog(wxWindow* parent, CustomViewKind kind, const 
     m_frequent->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { m_tree->toggle_frequent(); });
     m_up->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { m_tree->move_frequent(true); });
     m_down->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { m_tree->move_frequent(false); });
+    m_rename->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { m_tree->rename_section(); });
+    m_new->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { m_tree->new_section(); });
     // They follow the row selected, however it was.
     m_tree->Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent&) { update_frequent_buttons(); });
     m_reset_page->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
@@ -713,13 +895,14 @@ void CustomViewDialog::refresh()
 
 void CustomViewDialog::update_frequent_buttons()
 {
-    const std::string key = m_tree->selected_setting();
-    const bool        row = m_tree->frequent_row_selected();
-    m_frequent->Enable(!key.empty());
-    m_up->Enable(row && m_editor->can_move_frequent(key, true));
-    m_down->Enable(row && m_editor->can_move_frequent(key, false));
-    if (const wxString text = !key.empty() && m_editor->on_frequent(key) ? _L("Remove from Frequent") : _L("Add to Frequent"); m_frequent->GetLabel() != text) {
-        m_frequent->SetLabel(text);
+    const CustomViewTree::FrequentActions can = m_tree->frequent_actions();
+    m_frequent->Enable(can.can_toggle);
+    m_up->Enable(can.up);
+    m_down->Enable(can.down);
+    m_rename->Enable(can.rename);
+    m_new->Enable(m_tree->kind() == CustomViewKind::Process);
+    if (m_frequent->GetLabel() != can.toggle) {
+        m_frequent->SetLabel(can.toggle);
         Layout();
     }
 }

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 14:53-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -62382,6 +62382,18 @@ msgstr "Zwiń wszystko na tej stronie"
 msgid "Unfold all on this page"
 msgstr "Rozwiń wszystko na tej stronie"
 
+msgid "New section"
+msgstr "Nowa sekcja"
+
+msgid "Rename section"
+msgstr "Zmień nazwę sekcji"
+
+msgid "Remove section from Frequent"
+msgstr "Usuń sekcję z „Cz.używ.”"
+
+msgid "Add section to Frequent"
+msgstr "Dodaj sekcję do „Cz.używ.”"
+
 msgid "Hide the extruder pages"
 msgstr "Ukryj strony ekstruderów"
 
@@ -62410,6 +62422,9 @@ msgstr "Ukryj sekcję „%s”"
 msgid "Show section \"%s\""
 msgstr "Pokaż sekcję „%s”"
 
+msgid "Move to section"
+msgstr "Przenieś do sekcji"
+
 msgid "Add to Frequent"
 msgstr "Dodaj do „Cz.używ.”"
 
@@ -62421,6 +62436,15 @@ msgstr "Pokaż to ustawienie ponownie"
 
 msgid "Hide this setting"
 msgstr "Ukryj to ustawienie"
+
+msgid "No section"
+msgstr "Bez sekcji"
+
+msgid "Name of the section:"
+msgstr "Nazwa sekcji:"
+
+msgid "empty, not shown"
+msgstr "pusta, niewyświetlana"
 
 msgid "changed: stays visible"
 msgstr "zmienione: pozostaje widoczne"
@@ -62460,6 +62484,9 @@ msgid ""
 msgstr ""
 "„Cz.używ.” (często używane) to pierwsza strona ustawień procesu. Dodane tam "
 "ustawienie pozostaje też na swojej stronie."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Własna sekcja na stronie „Cz.używ.”."
 
 msgid "Reset this page"
 msgstr "Resetuj tę stronę"

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 14:53-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -51853,6 +51853,18 @@ msgstr "Fold all on this page"
 msgid "Unfold all on this page"
 msgstr "Unfold all on this page"
 
+msgid "New section"
+msgstr "New section"
+
+msgid "Rename section"
+msgstr "Rename section"
+
+msgid "Remove section from Frequent"
+msgstr "Remove section from Frequent"
+
+msgid "Add section to Frequent"
+msgstr "Add section to Frequent"
+
 msgid "Hide the extruder pages"
 msgstr "Hide the extruder pages"
 
@@ -51881,6 +51893,9 @@ msgstr "Hide section \"%s\""
 msgid "Show section \"%s\""
 msgstr "Show section \"%s\""
 
+msgid "Move to section"
+msgstr "Move to section"
+
 msgid "Add to Frequent"
 msgstr "Add to Frequent"
 
@@ -51892,6 +51907,15 @@ msgstr "Show this setting again"
 
 msgid "Hide this setting"
 msgstr "Hide this setting"
+
+msgid "No section"
+msgstr "No section"
+
+msgid "Name of the section:"
+msgstr "Name of the section:"
+
+msgid "empty, not shown"
+msgstr "empty, not shown"
 
 msgid "changed: stays visible"
 msgstr "changed: stays visible"
@@ -51930,6 +51954,9 @@ msgid ""
 msgstr ""
 "Frequent is the first page of the process settings. A setting you add there "
 "stays on its own page too."
+
+msgid "A section of your own on the Frequent page."
+msgstr "A section of your own on the Frequent page."
 
 msgid "Reset this page"
 msgstr "Reset this page"

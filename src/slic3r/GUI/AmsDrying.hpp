@@ -8,7 +8,7 @@
 // commands and the user gets the same limits:
 //   * only AMS 2 Pro (N3F, type 3) and AMS HT (N3S, type 4) dry, and only when the firmware
 //     sets fun2 bit 5 ("is_support_remote_dry");
-//   * temperature 45-65 degC on AMS 2 Pro, 45-85 degC on AMS HT; time 1-24 h;
+//   * temperature 45-65 degC on AMS 2 Pro, 45-85 degC on AMS HT; time 1-72 h;
 //   * while slots hold filament, the lowest heat distortion temperature of what they hold and of
 //     the filament picked in the list caps the setting (a type without a preset counts as PLA);
 //   * while the unit feeds a running print, the setting may not exceed the recommended
@@ -96,7 +96,7 @@ struct Limits
     int min_temp  = 45;
     int max_temp  = 65;
     int min_hours = 1;
-    int max_hours = 24;
+    int max_hours = 72;
 };
 bool limits_for(int unit_type, Limits &out); // false for units without a heater
 

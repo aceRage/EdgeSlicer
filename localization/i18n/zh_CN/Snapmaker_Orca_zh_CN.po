@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 14:53-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -56446,6 +56446,18 @@ msgstr "折叠此页面的所有分区"
 msgid "Unfold all on this page"
 msgstr "展开此页面的所有分区"
 
+msgid "New section"
+msgstr "新建分区"
+
+msgid "Rename section"
+msgstr "重命名分区"
+
+msgid "Remove section from Frequent"
+msgstr "从“常用”中移除分区"
+
+msgid "Add section to Frequent"
+msgstr "将分区添加到“常用”"
+
 msgid "Hide the extruder pages"
 msgstr "隐藏挤出机页面"
 
@@ -56474,6 +56486,9 @@ msgstr "隐藏分区“%s”"
 msgid "Show section \"%s\""
 msgstr "显示分区“%s”"
 
+msgid "Move to section"
+msgstr "移动到分区"
+
 msgid "Add to Frequent"
 msgstr "添加到“常用”"
 
@@ -56485,6 +56500,15 @@ msgstr "重新显示此设置"
 
 msgid "Hide this setting"
 msgstr "隐藏此设置"
+
+msgid "No section"
+msgstr "无分区"
+
+msgid "Name of the section:"
+msgstr "分区名称："
+
+msgid "empty, not shown"
+msgstr "空，不显示"
 
 msgid "changed: stays visible"
 msgstr "已更改：保持可见"
@@ -56518,6 +56542,9 @@ msgid ""
 "Frequent is the first page of the process settings. A setting you add there "
 "stays on its own page too."
 msgstr "“常用”是工艺设置的第一页。添加到这里的设置仍会保留在原来的页面上。"
+
+msgid "A section of your own on the Frequent page."
+msgstr "“常用”页面上您自己的分区。"
 
 msgid "Reset this page"
 msgstr "重置此页面"

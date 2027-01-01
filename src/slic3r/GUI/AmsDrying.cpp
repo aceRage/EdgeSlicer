@@ -137,13 +137,13 @@ bool shows_drying_icon(const DryState &state, bool fun2_remote_dry, int left_dry
 
 bool limits_for(int unit_type, Limits &out)
 {
-    // AMSDryCtrWin::update_normal_description: { N3F, 45, 65, "AMS2" }, { N3S, 45, 85, "AMS-S" }; 1-24 h.
+    // AMSDryCtrWin::update_normal_description: { N3F, 45, 65, "AMS2" }, { N3S, 45, 85, "AMS-S" }; 1-72 h.
     if (unit_type == AmsDual::UNIT_N3F) {
-        out = Limits{45, 65, 1, 24};
+        out = Limits{45, 65, 1, 72};
         return true;
     }
     if (unit_type == AmsDual::UNIT_N3S) {
-        out = Limits{45, 85, 1, 24};
+        out = Limits{45, 85, 1, 72};
         return true;
     }
     return false;
