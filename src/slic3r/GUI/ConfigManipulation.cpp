@@ -1538,6 +1538,17 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     for (auto el : {"flush_into_infill", "flush_into_support", "flush_into_objects"})
         toggle_field(el, have_prime_tower);
 
+    // Light wall protection only works on what is flushed into the infill: with a second filament, a prime tower and tool
+    // changes that flush (light_wall_band_depths()). Greyed out otherwise; its values show once it is on.
+    const bool light_wall_protection     = config->opt_bool("flush_light_wall_protection");
+    const bool can_protect_light_walls   = have_prime_tower && have_multiple_filaments && config->opt_bool("flush_into_infill") &&
+                                           (!supports_wipe_tower_2 || (purge_in_primetower && bSEMM));
+    toggle_field("flush_light_wall_protection", can_protect_light_walls);
+    for (auto el : {"flush_light_wall_depth", "flush_light_wall_brightness"}) {
+        toggle_line(el, light_wall_protection);
+        toggle_field(el, light_wall_protection && can_protect_light_walls);
+    }
+
     bool have_avoid_crossing_perimeters = config->opt_bool("reduce_crossing_wall");
     toggle_line("max_travel_detour_distance", have_avoid_crossing_perimeters);
 

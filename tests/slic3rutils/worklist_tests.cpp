@@ -91,7 +91,8 @@ TEST_CASE("work list: transitions", "[WorkList]")
     CHECK(can_transition(State::Printing, State::Done));
     CHECK(can_transition(State::Failed, State::Queued));
     CHECK(can_transition(State::Unknown, State::Done));
-    // Never back from Sending to a waiting state: an interrupted send needs a person.
+    // Never back from Sending to a waiting state: an interrupted send needs a person. (PR 12: only
+    // Event::SendReturned does it, snapmaker_cloud_route_tests.cpp.)
     CHECK_FALSE(can_transition(State::Sending, State::Queued));
     CHECK_FALSE(can_transition(State::Sending, State::Ready));
     CHECK_FALSE(can_transition(State::Unknown, State::Sending));
@@ -602,8 +603,13 @@ TEST_CASE("work list: pool matching (D8)", "[WorkList]")
     CHECK(nozzles_match({ 0.4 }, {}));          // not reported: not checked (D9)
     CHECK(nozzles_match({ 0.4, 0.4 }, { 0.4, 0.4 }));
     CHECK_FALSE(nozzles_match({ 0.4, 0.4 }, { 0.4, 0.8 }));
-    CHECK_FALSE(nozzles_match({ 0.4 }, { 0.4, 0.4 }));
-    CHECK_FALSE(nozzles_match({}, { 0.4 }));    // the file does not say: cannot tell
+    // PR 6: a one-nozzle file on a printer whose every nozzle is that diameter fits (a U1 reports
+    // four toolheads); a file that does not say is "not checked" (it never starts by itself:
+    // NozzleNotChecked), not a mismatch. worklist_compat_tests.cpp has the full table.
+    CHECK(nozzles_match({ 0.4 }, { 0.4, 0.4 }));
+    CHECK_FALSE(nozzles_match({ 0.6 }, { 0.4, 0.4 }));
+    CHECK(nozzles_match({}, { 0.4 }));
+    CHECK(nozzle_check({}, { 0.4 }) == Check::NotChecked);
     Job pj = pool_job("p");
     CHECK(lane_includes(pj, u1("sm:any")));
     Printer j1 = u1();

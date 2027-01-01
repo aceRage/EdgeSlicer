@@ -12493,6 +12493,42 @@ void PrintConfigDef::init_fff_params()
         "It will not take effect, unless the prime tower is enabled.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    // EdgeSlicer, light wall protection (LightWallProtection.hpp).
+    def = this->add("flush_light_wall_protection", coBool);
+    def->category = L("Flush options");
+    def->label = L("Protect light walls");
+    def->tooltip = L("Keeps dark colors that are flushed into the infill from showing through light walls, such as white or yellow ones. "
+        "Behind light walls, a solid band is printed in the color of the walls, and nothing is flushed into it. "
+        "The infill further inside still takes the flush. "
+        "This uses more filament and time, and what no longer fits into the infill goes to the prime tower or the purge chute. "
+        "It only works together with \"Flush into objects' infill\", and not in areas with 0% sparse infill.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("flush_light_wall_depth", coFloat);
+    def->category = L("Flush options");
+    def->label = L("Protection depth");
+    def->tooltip = L("How thick the solid band behind light walls is, measured from the inside of the walls. "
+        "A thicker band hides more, but leaves less infill to flush into. "
+        "Where the inside of a part is narrower than two bands, it is filled completely and takes no flush.");
+    def->sidetext = "mm";	// milimeters, don't need translation
+    def->min = 0.2;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.8));
+
+    def = this->add("flush_light_wall_brightness", coPercent);
+    def->category = L("Flush options");
+    def->label = L("Light from brightness");
+    def->tooltip = L("Walls count as light when the brightness of their filament color is at least this value: black is 0%, white is 100%. "
+        "Yellow is about 93%, light gray about 80%. Lower the value to protect darker colors as well. "
+        "A mixed color counts by the color it mixes to. A filament without a color is never protected.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(85));
+
     def = this->add("flush_into_support", coBool);
     def->category = L("Flush options");
     def->label = L("Flush into objects' support");
