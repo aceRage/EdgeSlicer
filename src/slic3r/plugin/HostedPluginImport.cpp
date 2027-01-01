@@ -6,7 +6,9 @@
 #include "PluginLoader.hpp"
 #include "PluginManager.hpp"
 #include "PluginPreferences.hpp"
+#include "PluginPrivatePackages.hpp"
 #include "ipc/PluginHostClient.hpp"
+#include "ipc/PluginSandbox.hpp"
 #include "pluginTypes/pages/PagesPluginCapability.hpp"
 #include "pluginTypes/script/ScriptPluginCapability.hpp"
 #include "pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp"
@@ -250,7 +252,18 @@ bool load_hosted(const PluginDescriptor&                          descriptor,
 
         // Dependencies are wheels only, pinned and hashed (H6), or resolved to that with the
         // person's OK (PluginDependencyLock): installing them runs no plugin code.
-        if (!skip_deps && !descriptor.dependencies.empty()) {
+        // A plugin the user runs without the sandbox gets them in a folder of its own, once per version of
+        // its files. When that fails it stays in the sandbox and uses the shared folder like the others.
+        bool own_folder = false;
+        if (!skip_deps && !descriptor.dependencies.empty() && plugin_ipc::unconfined_chosen(descriptor.plugin_key)) {
+            const std::string hash = plugin_ipc::unconfined_choice_hash(descriptor.plugin_key);
+            std::string       own_error;
+            own_folder = plugin_private::ready(descriptor.plugin_key, hash) || plugin_private::prepare(descriptor, hash, own_error);
+            if (!own_folder)
+                BOOST_LOG_TRIVIAL(warning) << "[AUDIT] plugin=" << descriptor.plugin_key
+                                           << " stays in the sandbox: its packages could not be installed into its own folder: " << own_error;
+        }
+        if (!own_folder && !skip_deps && !descriptor.dependencies.empty()) {
             std::string pkg_error;
             if (!plugin_deps::install_plugin_dependencies(descriptor, pkg_error)) {
                 error = GUI::format(_u8L("Failed to install plugin dependencies: %1%"), pkg_error);

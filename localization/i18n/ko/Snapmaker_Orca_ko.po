@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:53-0600\n"
+"POT-Creation-Date: 2027-01-01 15:55-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -19615,6 +19615,17 @@ msgid ""
 "A plugin you approved on this computer but that no shipped publisher key "
 "signs. Only applies to signed release builds; developer builds always allow "
 "them."
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
 msgstr ""
 
 msgid "Troubleshooting"
@@ -44962,6 +44973,35 @@ msgstr ""
 "호스트 이름이나 IP 주소(포트는 선택 사항) 또는 전체 http:// 또는 https:// URL"
 "을 입력하세요."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "잘못된 권한 저장 요청입니다."
 
@@ -45244,6 +45284,7 @@ msgstr ""
 "이 플러그인은 신뢰되지 않습니다. 로컬 파일에서 설치할 때 승인하거나, 신뢰할 "
 "수 있는 게시자가 서명한 패키지를 설치하세요."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "%1% 서명"
@@ -45269,6 +45310,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "플러그인 패키지는 .py 또는 .whl 파일이어야 합니다. 받은 값: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -45395,6 +45441,118 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "슬라이싱 파이프라인 플러그인 '%1%' 오류: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"\"%1%\"에 OS 샌드박스를 적용할 수 없습니다.\n"
+"\n"
+"OS 샌드박스가 없으면 플러그인이 이 계정의 파일 시스템 및 네트워크 접근 권한으"
+"로 실행됩니다. 기본값은 실행하지 않는 것입니다.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\"이(가) 로컬 네트워크의 장치와 통신하려고 합니다.\n"
+"\n"
+"집이나 직장의 프린터 및 기타 장치를 이 플러그인에 맡겨도 된다고 신뢰하는 경우"
+"에만 허용하세요. 나중에 '홈 > 플러그인'에서 변경할 수 있습니다."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\"이(가) 이 컴퓨터의 서비스와 통신하려고 합니다: %2%\n"
+"\n"
+"EdgeSlicer는 해당 웹 요청을 이 포트로만 전달합니다(예: 로컬 Spoolman, "
+"Moonraker 또는 OctoPrint). 이 서비스를 이 플러그인에 맡겨도 된다고 신뢰하는 "
+"경우에만 허용하세요. 나중에 '홈 > 플러그인'에서 변경할 수 있습니다."
+
+msgid "Localhost access"
+msgstr "localhost 접근"
+
+msgid "Local network access"
+msgstr "로컬 네트워크 접근"
+
+msgid "Don't allow"
+msgstr "허용 안 함"
+
+msgid "Allow"
+msgstr "허용"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "플러그인 샌드박스를 사용할 수 없음"
+
+msgid "Don't run"
+msgstr "실행 안 함"
+
+msgid "Run anyway"
+msgstr "그래도 실행"
+
 msgid "Missing plugin"
 msgstr "플러그인 없음"
 
@@ -45466,18 +45624,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "플러그인의 일부 파일을 삭제할 수 없습니다."
-
-msgid "Localhost access"
-msgstr "localhost 접근"
-
-msgid "Local network access"
-msgstr "로컬 네트워크 접근"
-
-msgid "Don't allow"
-msgstr "허용 안 함"
-
-msgid "Allow"
-msgstr "허용"
 
 msgid "The localhost setting could not be saved."
 msgstr "localhost 설정을 저장할 수 없습니다."
@@ -45581,6 +45727,49 @@ msgstr "이 플러그인에는 실행할 스크립트 기능이 없습니다."
 
 msgid "The script could not be started."
 msgstr "스크립트를 시작할 수 없습니다."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "출력 중인 작업이 없습니다."
@@ -50221,7 +50410,15 @@ msgstr "카탈로그"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -58454,6 +58651,14 @@ msgstr "플러그인 패키지가 이미 로드되었습니다: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "유형 %1% 및 이름 '%2%'의 기능 충돌"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "중복된 플러그인 키가 발견되었습니다: %1%"
@@ -58546,57 +58751,6 @@ msgstr "플러그인 시스템을 종료하는 중입니다."
 
 msgid "Plugin permission request denied"
 msgstr "플러그인 권한 요청이 거부되었습니다"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"\"%1%\"에 OS 샌드박스를 적용할 수 없습니다.\n"
-"\n"
-"OS 샌드박스가 없으면 플러그인이 이 계정의 파일 시스템 및 네트워크 접근 권한으"
-"로 실행됩니다. 기본값은 실행하지 않는 것입니다.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\"이(가) 로컬 네트워크의 장치와 통신하려고 합니다.\n"
-"\n"
-"집이나 직장의 프린터 및 기타 장치를 이 플러그인에 맡겨도 된다고 신뢰하는 경우"
-"에만 허용하세요. 나중에 '홈 > 플러그인'에서 변경할 수 있습니다."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\"이(가) 이 컴퓨터의 서비스와 통신하려고 합니다: %2%\n"
-"\n"
-"EdgeSlicer는 해당 웹 요청을 이 포트로만 전달합니다(예: 로컬 Spoolman, "
-"Moonraker 또는 OctoPrint). 이 서비스를 이 플러그인에 맡겨도 된다고 신뢰하는 "
-"경우에만 허용하세요. 나중에 '홈 > 플러그인'에서 변경할 수 있습니다."
-
-msgid "Plugin sandbox unavailable"
-msgstr "플러그인 샌드박스를 사용할 수 없음"
-
-msgid "Don't run"
-msgstr "실행 안 함"
-
-msgid "Run anyway"
-msgstr "그래도 실행"
 
 msgid "Text for QR code is empty."
 msgstr "QR 코드의 텍스트가 비어 있습니다."

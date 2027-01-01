@@ -66,8 +66,10 @@ signed `EdgeSlicer.exe` (plugins do not run).
 ## AppContainer access to the install tree
 
 Every plugin helper token carries the custom capability `edgeSlicerPluginRuntime` (#1335). The
-install folder, `python\`, `resources\` and `{data_dir}\python\packages\<abi>` need one read-only,
-inheritable ACE for it, unless ALL APPLICATION PACKAGES can already read them.
+install folder, `python\` and `resources\` need one read-only, inheritable ACE for it, unless ALL
+APPLICATION PACKAGES can already read them. `{data_dir}\python\packages\<abi>` and the certificates in the
+data folder have one for a capability of that data folder instead (`edgeSlicerPluginData.<hash>`); only the
+app writes it.
 
 | Install | Who can fix the ACL | What happens |
 |---|---|---|
@@ -84,7 +86,7 @@ no path, so an elevated caller cannot point it elsewhere.
 
 Uninstall (NSIS, after the hub closer, before the files are deleted):
 - `--remove-plugin-profiles`: deletes this user's `EdgeSlicer.ph.*` / `EdgeSlicer.t.*` AppContainer
-  profiles (registry mapping + `%LOCALAPPDATA%\Packages\<name>`). Skipped on a silent uninstall,
+  profiles, with today's names and those of earlier versions (registry mapping + `%LOCALAPPDATA%\Packages\<name>`). Skipped on a silent uninstall,
   which is what an upgrade runs, so the new version keeps them. Other Windows users' profiles stay
   (each user's own hive); they are harmless and recreated on demand.
 - `--runtime-acl remove`: drops the explicit ACE, in case the folder outlives the uninstall.

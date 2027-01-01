@@ -153,6 +153,9 @@ struct OpenCall
     nlohmann::json          args;
     bool                    may_block_on_ui = true;  // false in a slicing step
     bool                    during_load     = false; // the plugin is being imported
+    // The plugin runs without the sandbox by the user's choice (design 2.5): a link is not asked
+    // about (an explicit "turned off" on its card is still honoured); the URL and program rules stay.
+    bool                    unconfined      = false;
     // The plugin's saved read / read-write grants (production: PluginAuditManager); may be empty.
     std::function<bool(const boost::filesystem::path&)> grant_covers;
     // Model files (PathAction::Import) go to import_files with these args; may be empty (refused).
