@@ -51377,6 +51377,18 @@ msgstr ""
 msgid "Unfold all on this page"
 msgstr ""
 
+msgid "New section"
+msgstr ""
+
+msgid "Rename section"
+msgstr ""
+
+msgid "Remove section from Frequent"
+msgstr ""
+
+msgid "Add section to Frequent"
+msgstr ""
+
 msgid "Hide the extruder pages"
 msgstr ""
 
@@ -51405,6 +51417,9 @@ msgstr ""
 msgid "Show section \"%s\""
 msgstr ""
 
+msgid "Move to section"
+msgstr ""
+
 msgid "Add to Frequent"
 msgstr ""
 
@@ -51415,6 +51430,15 @@ msgid "Show this setting again"
 msgstr ""
 
 msgid "Hide this setting"
+msgstr ""
+
+msgid "No section"
+msgstr ""
+
+msgid "Name of the section:"
+msgstr ""
+
+msgid "empty, not shown"
 msgstr ""
 
 msgid "changed: stays visible"
@@ -51449,6 +51473,9 @@ msgstr ""
 msgid ""
 "Frequent is the first page of the process settings. A setting you add there "
 "stays on its own page too."
+msgstr ""
+
+msgid "A section of your own on the Frequent page."
 msgstr ""
 
 msgid "Reset this page"

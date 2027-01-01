@@ -9,7 +9,10 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
+#include <random>
+#include <string_view>
 
 namespace Slic3r {
 
@@ -58,45 +61,178 @@ void CustomViewSets::show_key(const std::string &key, bool base_shows)
         shown_keys.insert(key);
 }
 
-const std::vector<std::string> &CustomViewSets::default_frequent()
+std::string clean_frequent_name(const std::string &text)
 {
-    static const std::vector<std::string> keys{ "layer_height", "sparse_infill_density", "wall_loops", "enable_support" };
-    return keys;
+    const auto trim = [](std::string_view name) {
+        // Also what only looks empty: no-break, ideographic and zero-width spaces.
+        static const std::string_view blanks[] = { " ", "\xC2\xA0", "\xE3\x80\x80", "\xE2\x80\x8B", "\xEF\xBB\xBF" };
+        for (bool again = true; again;) {
+            again = false;
+            for (const std::string_view blank : blanks) {
+                for (; name.substr(0, blank.size()) == blank; again = true)
+                    name.remove_prefix(blank.size());
+                for (; name.size() >= blank.size() && name.substr(name.size() - blank.size()) == blank; again = true)
+                    name.remove_suffix(blank.size());
+            }
+        }
+        return name;
+    };
+    std::string line = text;
+    for (char &c : line)
+        if ((unsigned char) c < ' ' || c == 0x7f)
+            c = ' ';
+    std::string_view name  = trim(line);
+    size_t           count = 0;
+    for (size_t i = 0; i < name.size(); ++i)
+        if (((unsigned char) name[i] & 0xC0) != 0x80 && ++count > max_frequent_name) {
+            name = trim(name.substr(0, i));
+            break;
+        }
+    return std::string(name);
 }
 
-bool CustomViewSets::on_frequent(const std::string &key) const
+namespace {
+
+bool holds(const std::vector<std::string> &keys, const std::string &key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); }
+
+std::string new_section_id(const FrequentPage &page)
 {
-    const std::vector<std::string> &keys = frequent_keys();
-    return std::find(keys.begin(), keys.end(), key) != keys.end();
+    std::random_device random;
+    for (;;) {
+        char id[9];
+        snprintf(id, sizeof(id), "%08x", unsigned(random()));
+        if (std::none_of(page.begin(), page.end(), [&id](const FrequentSection &section) { return section.id == id; }))
+            return id;
+    }
+}
+
+} // namespace
+
+const FrequentPage &CustomViewSets::default_frequent()
+{
+    static const FrequentPage page{ { "", "", "", "", { "layer_height", "sparse_infill_density", "wall_loops", "enable_support" } } };
+    return page;
+}
+
+int CustomViewSets::frequent_section_of(const std::string &key) const
+{
+    const FrequentPage &page = frequent_list();
+    const auto          it   = std::find_if(page.begin(), page.end(), [&key](const FrequentSection &section) { return holds(section.keys, key); });
+    return it == page.end() ? -1 : int(it - page.begin());
+}
+
+int CustomViewSets::frequent_section(const std::string &id) const
+{
+    const FrequentPage &page = frequent_list();
+    const auto          it   = std::find_if(page.begin(), page.end(), [&id](const FrequentSection &section) { return section.id == id; });
+    return it == page.end() ? -1 : int(it - page.begin());
 }
 
 void CustomViewSets::set_frequent(const std::string &key, bool on)
 {
-    if (on_frequent(key) == on)
-        return;
-    std::vector<std::string> keys = frequent_keys();
-    if (on)
-        keys.push_back(key);
-    else
+    const int at = frequent_section_of(key);
+    if (on && at < 0)
+        place_frequent(key, std::string());
+    else if (!on && at >= 0) {
+        FrequentPage page = frequent_list();
+        auto        &keys = page[at].keys;
         keys.erase(std::find(keys.begin(), keys.end(), key));
-    frequent = std::move(keys);
+        frequent = std::move(page);
+    }
+}
+
+void CustomViewSets::place_frequent(const std::string &key, const std::string &id, bool first)
+{
+    const int to = frequent_section(id);
+    if (to < 0 || to == frequent_section_of(key))
+        return;
+    set_frequent(key, false);
+    FrequentPage page = frequent_list();
+    auto        &keys = page[to].keys;
+    keys.insert(first ? keys.begin() : keys.end(), key);
+    frequent = std::move(page);
 }
 
 void CustomViewSets::swap_frequent(const std::string &a, const std::string &b)
 {
-    std::vector<std::string> keys = frequent_keys();
-    const auto               at_a = std::find(keys.begin(), keys.end(), a), at_b = std::find(keys.begin(), keys.end(), b);
-    if (at_a == keys.end() || at_b == keys.end() || at_a == at_b)
+    const int at = frequent_section_of(a);
+    if (at < 0 || at != frequent_section_of(b) || a == b)
         return;
-    std::iter_swap(at_a, at_b);
-    frequent = std::move(keys);
+    FrequentPage page = frequent_list();
+    auto        &keys = page[at].keys;
+    std::iter_swap(std::find(keys.begin(), keys.end(), a), std::find(keys.begin(), keys.end(), b));
+    frequent = std::move(page);
 }
 
-std::vector<std::string> frequent_page_rows(const CustomViewSets *sets, bool items)
+std::string CustomViewSets::add_frequent_section(const std::string &name)
+{
+    const std::string clean = clean_frequent_name(name);
+    if (clean.empty())
+        return std::string();
+    FrequentPage page = frequent_list();
+    page.push_back({ new_section_id(page), clean, "", "", {} });
+    frequent = std::move(page);
+    return frequent->back().id;
+}
+
+std::string CustomViewSets::add_frequent_section(const std::string &page, const std::string &section, const std::vector<std::string> &keys)
+{
+    if (keys.empty())
+        return std::string();
+    FrequentPage list = frequent_list();
+    auto it = std::find_if(list.begin() + 1, list.end(), [&](const FrequentSection &s) { return s.page == page && s.section == section; });
+    if (it == list.end())
+        it = list.insert(it, FrequentSection{ new_section_id(list), "", page, section, {} });
+    const std::string id = it->id;
+    frequent             = std::move(list);
+    for (const std::string &key : keys)
+        place_frequent(key, id);
+    return id;
+}
+
+bool CustomViewSets::rename_frequent_section(const std::string &id, const std::string &name)
+{
+    const std::string clean = clean_frequent_name(name);
+    const int         at    = frequent_section(id);
+    if (at < 1 || clean.empty())
+        return false;
+    FrequentPage page = frequent_list();
+    page[at].name     = clean;
+    frequent          = std::move(page);
+    return true;
+}
+
+void CustomViewSets::remove_frequent_section(const std::string &id)
+{
+    const int at = frequent_section(id);
+    if (at < 1)
+        return;
+    FrequentPage page = frequent_list();
+    page.erase(page.begin() + at);
+    frequent = std::move(page);
+}
+
+bool CustomViewSets::can_move_frequent_section(const std::string &id, bool up) const
+{
+    const int at = frequent_section(id);
+    return at >= 1 && (up ? at > 1 : at + 1 < int(frequent_list().size()));
+}
+
+void CustomViewSets::move_frequent_section(const std::string &id, bool up)
+{
+    if (!can_move_frequent_section(id, up))
+        return;
+    const int    at   = frequent_section(id);
+    FrequentPage page = frequent_list();
+    std::swap(page[at], page[up ? at - 1 : at + 1]);
+    frequent = std::move(page);
+}
+
+FrequentPage frequent_page_rows(const CustomViewSets *sets, bool items)
 {
     if (sets != nullptr && sets->frequent)
         return *sets->frequent;
-    return items ? CustomViewSets::default_frequent() : std::vector<std::string>();
+    return items ? CustomViewSets::default_frequent() : FrequentPage();
 }
 
 const CustomViewSets *CustomViewLayout::sets(CustomViewKind kind) const
@@ -143,18 +279,80 @@ Strings present_keys(const Strings &keys)
     return out;
 }
 
-// The user's own list, each setting once. A list with nothing readable in it is no list; an empty one is.
-std::optional<std::vector<std::string>> frequent_of(const json *list)
+std::string string_of(const json *value) { return value != nullptr && value->is_string() ? value->get<std::string>() : std::string(); }
+
+// The user's own list, each setting once: in a section rather than without one. A list with nothing readable in it is no
+// list; an empty one is.
+std::optional<FrequentPage> frequent_of(const json *list, const json *sections)
 {
-    if (list == nullptr || !list->is_array())
+    const auto texts = [](const json *from) {
+        std::vector<std::string> out;
+        if (from != nullptr && from->is_array())
+            for (const json &entry : *from)
+                if (entry.is_string() && !entry.get_ref<const std::string &>().empty())
+                    out.push_back(entry.get<std::string>());
+        return out;
+    };
+    FrequentPage page(1);
+    Strings      there, ids;
+    const auto   take = [&there](const std::vector<std::string> &keys, std::vector<std::string> &to) {
+        for (const std::string &key : keys)
+            if (const std::string present = present_key(key); there.insert(present).second)
+                to.push_back(present);
+    };
+
+    std::vector<std::string> loose = texts(list), nameless;
+    const bool               listed = list != nullptr && list->is_array() && (list->empty() || !loose.empty());
+    if (sections != nullptr && sections->is_array())
+        for (const json &entry : *sections) {
+            const std::vector<std::string> keys = texts(member(entry, "settings"));
+            FrequentSection                section;
+            section.name = clean_frequent_name(string_of(member(entry, "name")));
+            if (const std::string title = string_of(member(entry, "section")); clean_frequent_name(title) == title && !title.empty()) {
+                section.page    = string_of(member(entry, "page"));
+                section.section = title;
+            }
+            if (section.name.empty() && section.section.empty()) {
+                nameless.insert(nameless.end(), keys.begin(), keys.end());
+                continue;
+            }
+            // "#" is for sections without a title (SettingsFolds).
+            const auto usable = [&ids](const std::string &id) {
+                return !id.empty() && id.front() != '#' && id.size() <= max_frequent_name && ids.count(id) == 0;
+            };
+            section.id = string_of(member(entry, "id"));
+            for (size_t n = page.size(); !usable(section.id); ++n)
+                section.id = "s" + std::to_string(n);
+            ids.insert(section.id);
+            take(keys, section.keys);
+            page.push_back(std::move(section));
+        }
+    if (!listed && page.size() == 1 && nameless.empty())
         return std::nullopt;
-    std::vector<std::string> out;
-    for (const json &entry : *list)
-        if (entry.is_string() && !entry.get_ref<const std::string &>().empty())
-            if (std::string key = present_key(entry.get<std::string>()); std::find(out.begin(), out.end(), key) == out.end())
-                out.push_back(std::move(key));
-    if (out.empty() && !list->empty())
-        return std::nullopt;
+    take(listed ? loose : CustomViewSets::default_frequent().front().keys, page.front().keys);
+    take(nameless, page.front().keys);
+    return page;
+}
+
+json sections_json(const FrequentPage &page, const json *previous)
+{
+    json out = json::array();
+    for (size_t i = 1; i < page.size(); ++i) {
+        const FrequentSection &section = page[i];
+        json                   entry   = json::object();
+        if (previous != nullptr && previous->is_array()) // what a later version has there stays
+            for (const json &old : *previous)
+                if (old.is_object() && string_of(member(old, "id")) == section.id)
+                    entry = old;
+        entry["id"] = section.id;
+        for (const auto &[name, value] : { std::pair("name", &section.name), std::pair("page", &section.page), std::pair("section", &section.section) })
+            if (value->empty())
+                entry.erase(name);
+            else
+                entry[name] = *value;
+        entry["settings"] = section.keys;
+        out.push_back(std::move(entry));
+    }
     return out;
 }
 
@@ -184,7 +382,7 @@ CustomViewSets sets_of(const json *part)
     // Hidden wins, as in line_show().
     for (const std::string &key : sets.hidden_keys)
         sets.shown_keys.erase(key);
-    sets.frequent = frequent_of(member(*part, "frequent"));
+    sets.frequent = frequent_of(member(*part, "frequent"), member(*part, "frequent_sections"));
     return sets;
 }
 
@@ -245,10 +443,13 @@ void put_sets(json &layout, const char *name, const CustomViewSets &sets)
     if (sets.shown_keys != before.shown_keys)
         put_list(part, "shown_keys", sets.shown_keys);
     if (sets.frequent != before.frequent) {
+        part.erase("frequent");
+        json sections = sets.frequent ? sections_json(*sets.frequent, member(part, "frequent_sections")) : json::array();
+        part.erase("frequent_sections");
         if (sets.frequent)
-            part["frequent"] = *sets.frequent;
-        else
-            part.erase("frequent");
+            part["frequent"] = sets.frequent->front().keys;
+        if (!sections.empty())
+            part["frequent_sections"] = std::move(sections);
     }
 }
 

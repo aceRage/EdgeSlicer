@@ -63566,6 +63566,18 @@ msgstr "Alle auf dieser Seite einklappen"
 msgid "Unfold all on this page"
 msgstr "Alle auf dieser Seite ausklappen"
 
+msgid "New section"
+msgstr "Neuer Abschnitt"
+
+msgid "Rename section"
+msgstr "Abschnitt umbenennen"
+
+msgid "Remove section from Frequent"
+msgstr "Abschnitt aus „Häufig“ entfernen"
+
+msgid "Add section to Frequent"
+msgstr "Abschnitt zu „Häufig“ hinzufügen"
+
 msgid "Hide the extruder pages"
 msgstr "Extruderseiten ausblenden"
 
@@ -63594,6 +63606,9 @@ msgstr "Abschnitt „%s“ ausblenden"
 msgid "Show section \"%s\""
 msgstr "Abschnitt „%s“ anzeigen"
 
+msgid "Move to section"
+msgstr "In Abschnitt verschieben"
+
 msgid "Add to Frequent"
 msgstr "Zu „Häufig“ hinzufügen"
 
@@ -63605,6 +63620,15 @@ msgstr "Diese Einstellung wieder anzeigen"
 
 msgid "Hide this setting"
 msgstr "Diese Einstellung ausblenden"
+
+msgid "No section"
+msgstr "Kein Abschnitt"
+
+msgid "Name of the section:"
+msgstr "Name des Abschnitts:"
+
+msgid "empty, not shown"
+msgstr "leer, nicht angezeigt"
 
 msgid "changed: stays visible"
 msgstr "geändert: bleibt sichtbar"
@@ -63645,6 +63669,9 @@ msgid ""
 msgstr ""
 "„Häufig“ ist die erste Seite der Prozesseinstellungen. Eine Einstellung, die "
 "Sie dort hinzufügen, bleibt auch auf ihrer eigenen Seite."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Ein eigener Abschnitt auf der Seite „Häufig“."
 
 msgid "Reset this page"
 msgstr "Diese Seite zurücksetzen"

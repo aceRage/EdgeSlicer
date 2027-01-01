@@ -62525,6 +62525,18 @@ msgstr "Свернуть всё на этой странице"
 msgid "Unfold all on this page"
 msgstr "Развернуть всё на этой странице"
 
+msgid "New section"
+msgstr "Новый раздел"
+
+msgid "Rename section"
+msgstr "Переименовать раздел"
+
+msgid "Remove section from Frequent"
+msgstr "Убрать раздел из «Частые»"
+
+msgid "Add section to Frequent"
+msgstr "Добавить раздел в «Частые»"
+
 msgid "Hide the extruder pages"
 msgstr "Скрыть страницы экструдеров"
 
@@ -62553,6 +62565,9 @@ msgstr "Скрыть раздел «%s»"
 msgid "Show section \"%s\""
 msgstr "Показать раздел «%s»"
 
+msgid "Move to section"
+msgstr "Переместить в раздел"
+
 msgid "Add to Frequent"
 msgstr "Добавить в «Частые»"
 
@@ -62564,6 +62579,15 @@ msgstr "Снова показывать эту настройку"
 
 msgid "Hide this setting"
 msgstr "Скрыть эту настройку"
+
+msgid "No section"
+msgstr "Без раздела"
+
+msgid "Name of the section:"
+msgstr "Название раздела:"
+
+msgid "empty, not shown"
+msgstr "пусто, не показывается"
 
 msgid "changed: stays visible"
 msgstr "изменена: остаётся видимой"
@@ -62605,6 +62629,9 @@ msgid ""
 msgstr ""
 "«Частые» — первая страница настроек процесса. Добавленная туда настройка "
 "остаётся и на своей странице."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Собственный раздел на странице «Частые»."
 
 msgid "Reset this page"
 msgstr "Сбросить эту страницу"

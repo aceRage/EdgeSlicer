@@ -63260,6 +63260,18 @@ msgstr "Contraer todo en esta página"
 msgid "Unfold all on this page"
 msgstr "Expandir todo en esta página"
 
+msgid "New section"
+msgstr "Nueva sección"
+
+msgid "Rename section"
+msgstr "Cambiar el nombre de la sección"
+
+msgid "Remove section from Frequent"
+msgstr "Quitar la sección de «Frecuente»"
+
+msgid "Add section to Frequent"
+msgstr "Añadir la sección a «Frecuente»"
+
 msgid "Hide the extruder pages"
 msgstr "Ocultar las páginas del extrusor"
 
@@ -63288,6 +63300,9 @@ msgstr "Ocultar la sección «%s»"
 msgid "Show section \"%s\""
 msgstr "Mostrar la sección «%s»"
 
+msgid "Move to section"
+msgstr "Mover a una sección"
+
 msgid "Add to Frequent"
 msgstr "Añadir a «Frecuente»"
 
@@ -63299,6 +63314,15 @@ msgstr "Volver a mostrar este ajuste"
 
 msgid "Hide this setting"
 msgstr "Ocultar este ajuste"
+
+msgid "No section"
+msgstr "Sin sección"
+
+msgid "Name of the section:"
+msgstr "Nombre de la sección:"
+
+msgid "empty, not shown"
+msgstr "vacía, no se muestra"
 
 msgid "changed: stays visible"
 msgstr "cambiado: sigue visible"
@@ -63339,6 +63363,9 @@ msgid ""
 msgstr ""
 "«Frecuente» es la primera página de los ajustes de proceso. Un ajuste que "
 "añada allí también permanece en su propia página."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Una sección propia en la página «Frecuente»."
 
 msgid "Reset this page"
 msgstr "Restablecer esta página"

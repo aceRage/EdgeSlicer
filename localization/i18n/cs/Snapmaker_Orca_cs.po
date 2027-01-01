@@ -61251,6 +61251,18 @@ msgstr "Sbalit vše na této stránce"
 msgid "Unfold all on this page"
 msgstr "Rozbalit vše na této stránce"
 
+msgid "New section"
+msgstr "Nová sekce"
+
+msgid "Rename section"
+msgstr "Přejmenovat sekci"
+
+msgid "Remove section from Frequent"
+msgstr "Odebrat sekci ze stránky „Časté“"
+
+msgid "Add section to Frequent"
+msgstr "Přidat sekci na stránku „Časté“"
+
 msgid "Hide the extruder pages"
 msgstr "Skrýt stránky extruderů"
 
@@ -61279,6 +61291,9 @@ msgstr "Skrýt sekci „%s“"
 msgid "Show section \"%s\""
 msgstr "Zobrazit sekci „%s“"
 
+msgid "Move to section"
+msgstr "Přesunout do sekce"
+
 msgid "Add to Frequent"
 msgstr "Přidat na stránku „Časté“"
 
@@ -61290,6 +61305,15 @@ msgstr "Znovu zobrazit toto nastavení"
 
 msgid "Hide this setting"
 msgstr "Skrýt toto nastavení"
+
+msgid "No section"
+msgstr "Bez sekce"
+
+msgid "Name of the section:"
+msgstr "Název sekce:"
+
+msgid "empty, not shown"
+msgstr "prázdná, nezobrazuje se"
 
 msgid "changed: stays visible"
 msgstr "změněno: zůstává viditelné"
@@ -61330,6 +61354,9 @@ msgid ""
 msgstr ""
 "„Časté“ je první stránka nastavení procesu. Nastavení, které na ni přidáte, "
 "zůstane i na své vlastní stránce."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Vlastní sekce na stránce „Časté“."
 
 msgid "Reset this page"
 msgstr "Obnovit tuto stránku"

@@ -62144,6 +62144,18 @@ msgstr "Згорнути все на цій сторінці"
 msgid "Unfold all on this page"
 msgstr "Розгорнути все на цій сторінці"
 
+msgid "New section"
+msgstr "Новий розділ"
+
+msgid "Rename section"
+msgstr "Перейменувати розділ"
+
+msgid "Remove section from Frequent"
+msgstr "Вилучити розділ з «Частий»"
+
+msgid "Add section to Frequent"
+msgstr "Додати розділ до «Частий»"
+
 msgid "Hide the extruder pages"
 msgstr "Приховати сторінки екструдерів"
 
@@ -62172,6 +62184,9 @@ msgstr "Приховати розділ «%s»"
 msgid "Show section \"%s\""
 msgstr "Показати розділ «%s»"
 
+msgid "Move to section"
+msgstr "Перемістити до розділу"
+
 msgid "Add to Frequent"
 msgstr "Додати до «Частий»"
 
@@ -62183,6 +62198,15 @@ msgstr "Знову показувати це налаштування"
 
 msgid "Hide this setting"
 msgstr "Приховати це налаштування"
+
+msgid "No section"
+msgstr "Без розділу"
+
+msgid "Name of the section:"
+msgstr "Назва розділу:"
+
+msgid "empty, not shown"
+msgstr "порожній, не показується"
 
 msgid "changed: stays visible"
 msgstr "змінено: залишається видимим"
@@ -62225,6 +62249,9 @@ msgid ""
 msgstr ""
 "«Частий» — перша сторінка налаштувань процесу. Додане туди налаштування "
 "залишається й на своїй сторінці."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Власний розділ на сторінці «Частий»."
 
 msgid "Reset this page"
 msgstr "Скинути цю сторінку"
