@@ -707,6 +707,8 @@ set(lisbslic3r_sources
     CustomView.hpp
     CustomViewEdit.cpp
     CustomViewEdit.hpp
+    SettingsFolds.cpp
+    SettingsFolds.hpp
     SettingsView.cpp
     SettingsView.hpp
     PresetFlowVariant.cpp
@@ -752,6 +754,8 @@ set(lisbslic3r_sources
     ToolSlots.hpp
     ConsistentLayerTime.cpp
     ConsistentLayerTime.hpp
+    LightWallProtection.cpp
+    LightWallProtection.hpp
     ConsistentLayerTimeInfill.cpp
     ConsistentLayerTimeInfill.hpp
     LayerTimeSpeedSmoothing.cpp

@@ -48,6 +48,8 @@ public:
     // Draws them in an ImGui window of their own; returns the page that was clicked, or -1.
     int render(ImGuiWrapper &imgui, bool dark, const ImVec4 &changes_colour, const IconSource &icons);
     int render(ImGuiWrapper &imgui, bool dark, const ImVec4 &changes_colour);
+    // The page that was right-clicked in the last frame, or -1.
+    int right_clicked() const { return m_right_clicked; }
 
 private:
     Icon load_icon(const std::string &icon, int height, bool dark, bool white);
@@ -55,6 +57,8 @@ private:
     Content                m_content;
     TabRailLayout::Metrics m_metrics;
     TabRailLayout::Rail    m_rail;
+    int                    m_right_pressed = -1; // the page the right button went down on
+    int                    m_right_clicked = -1;
 
     struct Loaded
     {

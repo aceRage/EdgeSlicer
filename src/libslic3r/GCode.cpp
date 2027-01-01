@@ -8168,6 +8168,7 @@ static std::unique_ptr<ExtrusionEntityCollection> clip_extrusion_collection_for_
     auto out = std::make_unique<ExtrusionEntityCollection>();
     out->no_sort = source.no_sort;
     out->print_before_walls = source.print_before_walls;
+    out->light_wall_band = source.light_wall_band;
 
     ExtrusionEntityCollection flattened = source.flatten(false);
     for (const ExtrusionEntity* entity : flattened.entities) {
@@ -8526,6 +8527,7 @@ static bool split_extrusion_collection_for_pointillism_paths(
             dst = std::make_unique<ExtrusionEntityCollection>();
             dst->no_sort = source.no_sort;
             dst->print_before_walls = source.print_before_walls;
+            dst->light_wall_band = source.light_wall_band;
         }
         ExtrusionPath out_path(piece, src_path);
         out_path.inset_idx = k_pointillism_path_inset_marker;
@@ -9793,9 +9795,9 @@ LayerResult GCode::process_layer(const Print& print,
             // so that lookup harmlessly misses rather than misinterpreting it.
             if (entities.image_row_extruder_1based != 0)
                 return entities.image_row_extruder_1based;
-            const ExtrusionRole role = entities.entities.empty() ? erNone : entities.entities.front()->role();
-            // EdgeSlicer surface filaments: fill_filament_source_1based() covers the top / bottom skins too.
-            return unsigned(fill_filament_source_1based(region.config(), fill_filament_source(region.config(), role, entities.ironed_surface)));
+            // EdgeSlicer surface filaments: fill_filament_source_1based() covers the top / bottom skins too, and the
+            // band of the light wall protection (the walls' filament).
+            return unsigned(fill_filament_source_1based(region.config(), fill_filament_source(region.config(), entities)));
         }
         return layer_tools.extruder_override == 0 ? unsigned(region.config().wall_filament.value) : layer_tools.extruder_override;
     };
@@ -9815,6 +9817,9 @@ LayerResult GCode::process_layer(const Print& print,
             // filament, exactly as it wins over the region's nominal one).
             if (entities.image_row_extruder_1based != 0 && layer_tools.extruder_override == 0)
                 return int(entities.image_row_extruder_1based) - 1;
+            // EdgeSlicer, light wall protection: the band prints with the walls' filament.
+            if (entities.light_wall_band)
+                return int(layer_tools.wall_filament(region));
             const ExtrusionRole role = entities.entities.empty() ? erNone : entities.entities.front()->role();
             // EdgeSlicer surface filaments: LayerTools::fill_filament() covers the top / bottom skins too.
             return int(layer_tools.fill_filament(region, role, entities.ironed_surface));

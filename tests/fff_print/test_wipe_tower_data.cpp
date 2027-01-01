@@ -564,7 +564,8 @@ struct FlushSlice
 };
 
 // One object beside the plate's tower, or (per_object) two with a tower each.
-FlushSlice slice_flush(const Machine &m, const FlushCase &flush, bool on, bool by_object, bool per_object = false)
+FlushSlice slice_flush(const Machine &m, const FlushCase &flush, bool on, bool by_object, bool per_object = false,
+                       const std::map<std::string, std::string> &more = {})
 {
     const bool         objects = flush.key == INTO_OBJECTS.key;
     DynamicPrintConfig cfg     = machine_config(m, true, by_object, m.tower, 3);
@@ -580,6 +581,8 @@ FlushSlice slice_flush(const Machine &m, const FlushCase &flush, bool on, bool b
     });
     if (on)
         cfg.set_deserialize_strict({ { flush.key, "1" } });
+    for (const auto &[key, value] : more)
+        cfg.set_deserialize_strict(key, value);
     // All filaments on one nozzle, or no change flushes.
     if (cfg.option<ConfigOptionFloats>("nozzle_diameter")->size() == 2)
         cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,1,1" } });
@@ -686,4 +689,56 @@ TEST_CASE("A copy's own prime tower takes the whole flush", "[WipeTowerData][Flu
     CHECK(on.visits.size() > 2);
     CHECK(on.planned == off.planned);
     check_same_visits(on.visits, off.visits);
+}
+
+// Light wall protection (LightWallProtection.hpp): the band behind light walls takes no flush, so less infill is left for
+// it. What the infill no longer takes has to be back in the tower's plan: nothing of a flush may get lost.
+TEST_CASE("What a protected light wall keeps out of the infill goes to the tower's plan", "[WipeTowerData][FlushInto][LightWallProtection][slow]")
+{
+    const Machine *machine = GENERATE(&X1C, &H2D, &H2C, &Voron);
+    INFO(machine->printer);
+    // Outer walls in white, the rest in yellow: both light.
+    const std::map<std::string, std::string> colours{ { "filament_colour", "#FFFF00;#FFFFFF;#FFFF00" } };
+    std::map<std::string, std::string>       protect = colours;
+    protect["flush_light_wall_protection"]           = "1";
+    const FlushSlice with = slice_flush(*machine, INTO_INFILL, true, false, false, protect);
+    const FlushSlice without = slice_flush(*machine, INTO_INFILL, true, false, false, colours);
+    REQUIRE(with.flushed);
+    REQUIRE(with.visits.size() == without.visits.size());
+    double band = 0., infill_with = 0., infill_without = 0.;
+    for (size_t i = 0; i < with.visits.size(); ++i) {
+        const ToolVisit &a = with.visits[i], &b = without.visits[i];
+        REQUIRE(a.to == b.to);
+        infill_with += a.printed("Sparse infill");
+        infill_without += b.printed("Sparse infill");
+        band += a.printed("nternal solid infill") - b.printed("nternal solid infill");
+        // The band, like all other solid infill here, is the inner walls' filament, never the one that flushes.
+        if (a.to == 1)
+            CHECK(a.printed("nternal solid infill") == 0.);
+    }
+    CHECK(band > 0.);
+    CHECK(infill_with < infill_without);
+    if (! machine->bbl)
+        return;
+    const FlushSlice off = slice_flush(*machine, INTO_INFILL, false, false, false, colours);
+    REQUIRE_FALSE(off.planned.empty());
+    const float full = *std::max_element(off.planned.begin(), off.planned.end());
+    REQUIRE(with.planned.size() == without.planned.size());
+    REQUIRE(with.planned.size() + 1 == with.visits.size());
+    const double filament_area = PI * 1.75 * 1.75 / 4.;
+    double       cut_with = 0., cut_without = 0.;
+    for (size_t i = 0; i < with.planned.size(); ++i) {
+        const ToolVisit &visit = with.visits[i + 1];
+        const double     into  = visit.printed("Sparse infill") * filament_area;
+        const double     taken = full - with.planned[i];
+        INFO("tool change " << i << ", " << visit.from << " to " << visit.to);
+        // Planned for the tower or the chute + taken by the infill = the whole flush.
+        CHECK(taken <= into * 1.03 + 0.5);
+        if (visit.to == 1)
+            CHECK(into <= taken * 1.03 + 0.5);
+        cut_with += taken;
+        cut_without += full - without.planned[i];
+    }
+    CHECK(cut_with > 0.);
+    CHECK(cut_with < cut_without);
 }

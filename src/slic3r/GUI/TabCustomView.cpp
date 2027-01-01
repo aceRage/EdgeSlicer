@@ -15,7 +15,11 @@
 #include <wx/menu.h>
 
 #include <algorithm>
+#include <functional>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Slic3r { namespace GUI {
 
@@ -56,6 +60,31 @@ struct ViewMenuEntry
     std::function<void(CustomViewSets&)> change;
     std::set<std::string>                hides; // settings it hides: one opened from search goes too
 };
+
+// "Fold all on this page" and "Unfold all on this page" in the menu of a section's title.
+struct FoldMenuEntry
+{
+    wxString              text;
+    bool                  enabled;
+    std::function<void()> fold;
+};
+
+std::vector<FoldMenuEntry> fold_entries(Tab& tab, const Page& page, const std::string& clicked)
+{
+    std::vector<FoldMenuEntry>     out;
+    const std::vector<std::string> sections = tab.foldable_sections(page);
+    if (sections.empty())
+        return out;
+    for (const bool fold : {true, false})
+        out.push_back({fold ? _L("Fold all on this page") : _L("Unfold all on this page"),
+                       std::any_of(sections.begin(), sections.end(),
+                                   [&](const std::string& section) { return tab.section_folded(page.view_key, section) != fold; }),
+                       [&tab, key = page.view_key, sections, clicked, fold]() {
+                           if (wxGetApp().checked_tab(&tab))
+                               tab.fold_sections(key, sections, fold, clicked);
+                       }});
+    return out;
+}
 
 void add_keys(std::set<std::string>& keys, const Line& line)
 {
@@ -100,11 +129,14 @@ bool Tab::custom_view_keeps_a_page(const CustomViewSets& sets) const
     return false;
 }
 
-// The entries, and "Customize view..." opening at `page`.
-static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMenuEntry>& choices, const std::string& page)
+// The entries, those that fold, and "Customize view..." opening at `page` (not for settings without a Custom view).
+static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMenuEntry>& choices, const std::string& page,
+                             const std::vector<FoldMenuEntry>& folds = {})
 {
-    const int first     = wxID_HIGHEST + 1;
-    const int customize = int(choices.size());
+    const int  first      = wxID_HIGHEST + 1;
+    const int  customize  = int(choices.size());
+    const int  first_fold = customize + 1;
+    const bool views      = tab.custom_view_kind() != CustomViewKind::None;
     wxMenu    menu;
     for (size_t i = 0; i < choices.size(); ++i) {
         wxMenuItem* item = menu.Append(first + int(i), choices[i].text);
@@ -117,8 +149,16 @@ static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMe
     }
     if (!choices.empty())
         menu.AppendSeparator();
-    menu.Append(first + customize, _L("Customize view") + dots);
+    for (size_t i = 0; i < folds.size(); ++i)
+        menu.Append(first + first_fold + int(i), folds[i].text)->Enable(folds[i].enabled);
+    if (!folds.empty() && views)
+        menu.AppendSeparator();
+    if (views)
+        menu.Append(first + customize, _L("Customize view") + dots);
     const int picked = popup_menu_selection(where, menu) - first;
+    // Later, as the changes below: the click came from a title of the page.
+    if (picked >= first_fold && picked < first_fold + int(folds.size()))
+        wxGetApp().CallAfter(folds[size_t(picked - first_fold)].fold);
     if (picked == customize)
         wxGetApp().CallAfter([&tab, page]() { show_custom_view_dialog(&tab, tab.custom_view_kind(), page); });
     if (picked < 0 || picked >= int(choices.size()))
@@ -137,11 +177,12 @@ static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMe
 
 bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, const Line* line, wxWindow* where)
 {
-    if (custom_view_kind() == CustomViewKind::None)
+    const std::vector<FoldMenuEntry> folds = line == nullptr ? fold_entries(*this, page, group.view_key) : std::vector<FoldMenuEntry>();
+    if (custom_view_kind() == CustomViewKind::None && folds.empty())
         return false;
     const CustomViewSets* sets = custom_view_sets();
     if (sets == nullptr) // another view: only the window
-        return choose_from_menu(*this, where, {}, page.view_key);
+        return choose_from_menu(*this, where, {}, page.view_key, folds);
     std::vector<ViewMenuEntry> choices;
     if (const std::string key = line != nullptr ? line_view_key(*line) : std::string(); !key.empty()) {
         if (sets->hidden_keys.count(key) != 0) {
@@ -170,7 +211,7 @@ bool Tab::show_custom_view_menu(const Page& page, ConfigOptionsGroup& group, con
     if (sets->page_hidden(page_key))
         choices.push_back({page_entry(false, translate_category(page.title(), m_type), page_key == extruder_page_view_key),
                            [page_key](CustomViewSets& s) { s.hide_page(page_key, false); }, {}});
-    return choose_from_menu(*this, where, choices, page_key);
+    return choose_from_menu(*this, where, choices, page_key, folds);
 }
 
 bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
