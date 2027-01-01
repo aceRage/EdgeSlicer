@@ -81,6 +81,8 @@ enum class Block {
     NozzleNotChecked,   // the file does not say which nozzle it was sliced for (automatic starts only)
     // PR 8b
     NotSelected,        // a Bambu printer no EdgeSlicer window has selected and connected (automatic starts only)
+    // PR 12
+    CloudRoute,         // a U1 that answers only through the Snapmaker cloud right now (automatic starts only)
 };
 
 const char* block_name(Block b);
@@ -130,7 +132,17 @@ struct Printer
     // only that window may send to it by itself (D2: an automatic start never switches a window's
     // selected printer, so the Device tab is never changed under a person).
     bool        bambu_selected_by_executor { false };
+    // PR 12: a U1 whose LAN card does not answer, reached through the Snapmaker cloud session of the
+    // window `instance` (apply_cloud_routes). The same printer and lane as over the LAN; a person's Start only.
+    bool        cloud_route { false };
 };
+
+// PR 12 (D21 as changed on 2026-12-29). The Device tab's "connect" row as a route of the printer it is
+// connected to: a row that goes through the Snapmaker cloud, names its printer's serial (lan_id) and
+// carries that printer's own answer (`cloud`, SnapmakerCloudRoute::describe_row) becomes the row
+// "sm:<serial>" with `route`: "cloud". An offline LAN card of the same printer is replaced by it, one that
+// answers wins and the connect row stays what it was: no target. `rows` are the hub's.
+void apply_cloud_routes(nlohmann::json& rows);
 
 // Reads `watched` and `status_at` when the row carries them (PR 2 adds them to every row); a Bambu
 // row without `status_at` dates its status from `report_age_s`, and only a status_source "report"
@@ -382,6 +394,7 @@ enum class Event {
     SendOk,           // -> Printing
     SendFailed,       // nothing left the PC -> Failed
     SendLost,         // something may have -> Unknown
+    SendReturned,     // PR 12: nothing was started because the way to the printer went away -> Queued
     PrinterFinished,  // -> Done
     PrinterFailed,    // -> Failed
     PrinterCancelled, // -> Cancelled

@@ -699,6 +699,10 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
     // Bambu without a LAN route (and anything else that cannot be sent): never automated (design 4.1).
     if (!capability(p).can_send)
         return err(409, "manual_only", "This printer cannot be started from the Work List. Use Hand off or Export.");
+    // PR 12: only a sheet that said so starts a send through the Snapmaker cloud (the file is stored on
+    // Snapmaker's servers). One read while the LAN answered, or the app's, did not.
+    if (p.cloud_route && sval(body, "route") != "cloud")
+        return err(409, "cloud_route", "This printer answers only through the Snapmaker cloud right now. Press Start on the PC to see what that means and send it.");
     if (!wl_true(body, "plate_clear"))
         return err(400, "plate_not_confirmed", "Tick \"The plate is clear\" after checking the printer's plate.");
     // Another printer of a pool may take it now (PR 6): every refusal of a pool job names it.
@@ -743,6 +747,7 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
     f.printer = printer;
     f.dry_run = dry_run;
     f.made    = now;
+    f.cloud_route = p.cloud_route;
     json ov   = json::object();
     for (const char* k : { "mapping", "ams_mapping" })
         if (body.contains(k) && body[k].is_string() && body[k].get<std::string>().size() < 2000) ov[k] = body[k];
@@ -813,6 +818,7 @@ Reply Store::redeem(const json& body, Time now)
     return Reply{ 200, { { "ok", true }, { "job", job_to_json(*it) }, { "printer", f->printer }, { "attempt", f->attempt_id },
                          { "dry_run", f->dry_run }, { "overrides", f->overrides }, { "payload_path", path },
                          { "trigger", f->automatic ? "auto" : "manual" },
+                         { "route", f->cloud_route ? "cloud" : "" },
                          { "token_snapshot", { { "job", f->token_snapshot.job }, { "job_id", f->token_snapshot.job_id },
                                                { "state", f->token_snapshot.state } } },
                          { "payload_name", it->payload_name }, { "payload_size", it->payload_size }, { "payload_sha256", it->payload_sha256 } } };
@@ -840,8 +846,10 @@ Reply Store::outcome_locked(const std::string& id, const json& body, Time now)
     Event e = Event::SendLost;
     if (result == "sent") e = Event::SendOk;
     else if (result == "failed") e = Event::SendFailed;
+    // PR 12: nothing was started. An automatic send is tried once, so it fails (and its lane waits) instead.
+    else if (result == "returned") e = it->attempt.trigger == "auto" ? Event::SendFailed : Event::SendReturned;
     else if (result == "lost" || result == "dry_run") e = Event::SendLost; // a dry run answer to a real send: look at it
-    else return err(400, "bad_result", "result must be sent, failed, lost or dry_run.");
+    else return err(400, "bad_result", "result must be sent, failed, returned, lost or dry_run.");
     if (!apply(*it, e, ea)) return err(409, "not_sending", "The job is no longer being sent.");
     it->attempt.error = error;
     // PR 7: an automatic send is tried once. Whatever went wrong, its lane waits for a person.
@@ -872,7 +880,8 @@ Reply Store::outcome_locked(const std::string& id, const json& body, Time now)
         const std::string file = sval(body, "file");
         if (!file.empty() && file.size() < 400) it->attempt.file = file;
     }
-    const std::string archive = sval(body, "archive_id"), uid = sval(body, "history_uid");
+    const std::string archive = e == Event::SendReturned ? std::string() : sval(body, "archive_id");
+    const std::string uid     = e == Event::SendReturned ? std::string() : sval(body, "history_uid");
     if (!archive.empty() && archive.size() < 200) it->attempt.archive_id = archive;
     if (!uid.empty() && uid.size() < 200) it->attempt.history_uid = uid;
     ++m_doc.rev;

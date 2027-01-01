@@ -186,6 +186,7 @@ bool reason_notifies(Block b)
     case Block::NeedsSlicer:
     case Block::LanePaused:
     case Block::NotSelected:
+    case Block::CloudRoute:
     case Block::NeedsAttention: return true;
     default: return false;
     }
@@ -215,6 +216,8 @@ std::string wait_text(Block b, const std::string& name)
     case Block::WorkListPaused: return "Waiting: the Work List is paused.";
     case Block::AutoStartOff: return "Waiting: automatic start is off for " + n + ".";
     case Block::ManualOnly: return n + " can only be started by hand in this version.";
+    case Block::CloudRoute:
+        return "Waiting for a person: " + n + " is reached through the Snapmaker cloud right now, so its jobs start by hand only.";
     case Block::NotSelected:
         return "Waiting for a person: " + n + " is not the selected printer of an open EdgeSlicer window (Device tab), so the Work "
                "List does not send to it by itself.";

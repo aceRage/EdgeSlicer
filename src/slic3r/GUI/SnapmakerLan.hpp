@@ -189,6 +189,13 @@ std::vector<std::pair<double, double>> nozzle_temps_of(const nlohmann::json& sta
 // The toolheads of a /printer/objects/query status object: print_task_config's per-toolhead arrays
 // and each extruder's nozzle.
 std::vector<Toolhead> toolheads_of(const nlohmann::json& status_obj);
+// The objects a status query asks for ("print_stats&display_status&..."), and what the answer's status
+// object says, but for the progress (print_stats, the heaters, the controls, the print's objects). Shared
+// by the LAN probe and the Snapmaker cloud route.
+std::string           status_query();
+void                  read_status(const nlohmann::json& status_obj, Status& s);
+// The `toolheads` of a printer row.
+nlohmann::json        toolheads_json(const std::vector<Toolhead>& heads);
 // Probes the printer, at most once every few seconds per device. Online/offline follows Presence:
 // a probe that does not answer leaves a printer that was online online (with its last reading)
 // until it has missed FAILS_TO_OFFLINE probes or been silent for SILENCE_MS.

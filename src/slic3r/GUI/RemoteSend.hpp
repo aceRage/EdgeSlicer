@@ -10,6 +10,7 @@
 
 #include "BambuSendDiagnosis.hpp"
 #include "GcodeArchive.hpp"
+#include "SnapmakerCloudRoute.hpp"
 #include "SnapmakerLan.hpp"
 #include "slic3r/Utils/ElegooCanvasMapping.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
@@ -78,7 +79,15 @@ struct Request
     bool           worklist_auto { false };
     nlohmann::json worklist_verified = nlohmann::json::array();
     bool           worklist_colour_ignore { false };
+    // Work List PR 12: a U1 whose LAN card does not answer may be reached through the Device tab's
+    // Snapmaker cloud session (SnapmakerCloudRoute): the confirm sheet, which says so, and the start it led
+    // to. Never an automatic start.
+    bool           allow_cloud { false };
 };
+
+// prepare_from_payload(): the way to the printer is gone (another printer on the Device tab, the session
+// lost). Nothing was sent; the job goes back to Waiting.
+constexpr int PREPARE_ROUTE_GONE = 423;
 
 // Everything prepare() worked out on the GUI thread; run() only performs the transfer.
 struct Prepared
@@ -125,6 +134,10 @@ struct Prepared
     std::vector<SnapmakerLan::FileFilament> file_filaments;
     std::vector<int>                        mapping;      // toolhead per project filament, -1 = unused
     std::vector<SnapmakerLan::Toolhead>     toolheads;
+    // Work List PR 12: through the Snapmaker cloud instead, on this very session.
+    bool                                          cloud { false };
+    std::string                                   cloud_serial, cloud_note;
+    std::shared_ptr<SnapmakerCloudRoute::Session> cloud_session;
     // The printer preset's unload_filaments_at_end, for a Snapmaker tool changer. The flag cannot
     // ride in the G-code (the firmware refuses print_task_config commands while it is printing),
     // so it goes with the print start as END_UNLOAD_FILAMENT.

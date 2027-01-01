@@ -38,6 +38,7 @@
 #include "RemoteSnapmaker.hpp"
 #include "RemoteTimelapse.hpp"
 #include "PrinterTimelapse.hpp"
+#include "SnapmakerCloudRoute.hpp"
 #include "SnapmakerLan.hpp"
 #include "Selection.hpp"
 #include "Tab.hpp"
@@ -2484,6 +2485,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
     // One card per printer: the Device tab's connect (often through the Snapmaker cloud) gives way
     // to the same printer's LAN card while that one answers.
     try { SnapmakerLan::prefer_lan((*out)["printers"]); } catch (...) {}
+    // Work List PR 12: what the printer behind a Snapmaker cloud connect says about itself (row["cloud"]).
+    try {
+        for (nlohmann::json& p : (*out)["printers"]) SnapmakerCloudRoute::describe_row(p, watching);
+    } catch (...) {}
     // Skip objects v1: every row carries skip_objects. The Moonraker rows have theirs by now; a
     // Bambu row left the push it was read with (P1), answered here because it may read the skip
     // index or the G-code archive; what is left (a print host that is not a Klipper one, the Device tab's connect
@@ -3136,6 +3141,9 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         req.nozzle_offset_cali = plan.nozzle_offset_cali;
         req.worklist_job       = job_id;
         req.worklist_input_hash = jobj.value("input_hash", std::string());
+        // PR 12: the person's sheet said that the send goes through the Snapmaker cloud. Never by itself, whatever
+        // the ticket says (the hub does not hand such a job out).
+        req.allow_cloud = trigger != "auto" && !dispatcher && t.value("route", std::string()) == "cloud";
         if (trigger == "auto") { // PR 8b: what the hub verified, for the executor's last check
             const json ov = t.value("overrides", json::object());
             req.worklist_auto     = true;
@@ -3161,7 +3169,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         }
         if (prep.first != 200 || !p) {
             const std::string why = prep.first == 200 ? std::string("preparing the send failed") : prep.second;
-            report(dry_run ? "dry_run_failed" : "failed", why, json::object());
+            report(dry_run ? "dry_run_failed" : prep.first == RemoteSend::PREPARE_ROUTE_GONE ? "returned" : "failed", why, json::object());
             finish_job(jid, false, why, json::object());
             return;
         }
@@ -3206,7 +3214,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
             // Past the start of the transfer, a failure may still have reached the printer.
             const bool transfer_started = WorkListDispatch::send_in_doubt(res, kind, max_pct->load());
             const bool dry = dry_run || (res.is_object() && res.value("dry_run", false));
-            report(dry ? (ok ? "dry_run" : "dry_run_failed") : WorkListDispatch::outcome_word(ok, false, transfer_started), error, res);
+            // PR 12: nothing was started, because the Device tab went to another printer meanwhile.
+            const bool returned = !ok && !dry && !transfer_started && res.is_object() && res.value("returned", false);
+            if (returned) report("returned", error, res);
+            else report(dry ? (ok ? "dry_run" : "dry_run_failed") : WorkListDispatch::outcome_word(ok, false, transfer_started), error, res);
             finish_job(jid, ok, error, res);
         };
         RemoteSend::run(p, sink);

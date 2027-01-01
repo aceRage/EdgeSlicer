@@ -229,6 +229,8 @@ private:
         // PR 7: an automatic start - the executor re-checks the printer against the token's snapshot.
         bool           automatic { false };
         Snapshot       token_snapshot;
+        // PR 12: the person was shown, and started, a send through the Snapmaker cloud.
+        bool           cloud_route { false };
     };
     std::vector<InFlight> m_inflight;
     // The last dry run's word per job (memory only, shown on the row).

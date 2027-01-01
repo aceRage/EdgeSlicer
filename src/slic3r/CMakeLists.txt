@@ -724,6 +724,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/RemoteTimelapse.hpp
     GUI/RemoteSnapmaker.cpp
     GUI/RemoteSnapmaker.hpp
+    GUI/SnapmakerCloudRoute.cpp
+    GUI/SnapmakerCloudRoute.hpp
     GUI/SnapmakerLan.cpp
     GUI/U1LanRoute.cpp
     GUI/U1LanRoute.hpp

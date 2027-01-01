@@ -582,9 +582,11 @@ static std::string wlc_connected_without_address(const json& rows, const std::st
     for (const json& row : rows) {
         if (!row.is_object() || wlc_str(row, "id") != "connect" || !model_matches(model, printer_from_row(row, 0).model)) continue;
         const std::string name = wlc_str(row, "alias").empty() ? wlc_str(row, "name") : wlc_str(row, "alias");
-        return (name.empty() ? "A " + model : name) +
-               (wlc_str(row, "via") == "cloud" ? " is connected only through the Snapmaker account." : " is connected on the Device tab.") +
-               " The Work List needs its address on your network.";
+        // PR 12: a U1 that answers through the cloud has a row of its own (apply_cloud_routes); this one does not.
+        if (wlc_str(row, "via") == "cloud")
+            return (name.empty() ? "A " + model : name) + " cannot be reached through the Snapmaker cloud right now. Check that it is on, or enter "
+                   "its address on your network.";
+        return (name.empty() ? "A " + model : name) + " is connected on the Device tab. The Work List needs its address on your network.";
     }
     return std::string();
 }

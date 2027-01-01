@@ -8709,6 +8709,14 @@ bool HubServer::worklist_watching()
 }
 
 static void worklist_canonical_row(json& row); // below, with printer_row()
+// The hub's printer rows as the Work List sees them: models in one spelling, and a U1 that answers only
+// through the Device tab's Snapmaker cloud session under its own id (WorkList::apply_cloud_routes).
+static json worklist_rows(json rows)
+{
+    for (json& row : rows) worklist_canonical_row(row);
+    WorkList::apply_cloud_routes(rows);
+    return rows;
+}
 
 static bool worklist_dispatch_off()
 {
@@ -8724,8 +8732,7 @@ static bool worklist_dispatch_off()
 void HubServer::worklist_auto_tick()
 {
     if (!m_worklist) return;
-    json rows = printers_json();
-    for (json& row : rows) worklist_canonical_row(row);
+    json rows = worklist_rows(printers_json());
     const WorkList::Time now = (WorkList::Time) std::time(nullptr);
     std::time_t          t   = (std::time_t) now;
     std::tm              lt {};
@@ -8899,8 +8906,7 @@ void HubServer::worklist_dispatcher_tick(bool full)
             if (s.first != mine && std::none_of(live.begin(), live.end(), [&](const Instance& i) { return i.pid == s.first; })) ++windows;
     }
 
-    json rows = printers_json();
-    for (json& row : rows) worklist_canonical_row(row);
+    json rows = worklist_rows(printers_json());
     const WorkList::Time                 wnow = (WorkList::Time) now;
     const WorkList::Store::DispatcherNeed need = m_worklist->dispatcher_need(rows, wnow, wl_local_minute(wnow));
     const bool                           enabled = m_worklist->hidden_dispatcher_on();
@@ -9094,11 +9100,8 @@ static void worklist_canonical_row(json& row)
 // Loopback-only: the slicer instances and the hub's own page (GET /hub/) talk to these.
 json HubServer::printer_row(const std::string& id)
 {
-    for (json row : printers_json())
-        if (row.is_object() && row.contains("id") && row["id"].is_string() && row["id"].get<std::string>() == id) {
-            worklist_canonical_row(row);
-            return row;
-        }
+    for (const json& row : worklist_rows(printers_json()))
+        if (row.is_object() && row.contains("id") && row["id"].is_string() && row["id"].get<std::string>() == id) return row;
     return json();
 }
 
@@ -9129,8 +9132,7 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
         // "The plate is clear" and Start can be offered.
         m_watch_ms = now_millis();
         // PR 6: each waiting job checked against the printer rows (model, nozzle, filament; pools).
-        json rows = printers_json();
-        for (json& row : rows) worklist_canonical_row(row);
+        const json rows = worklist_rows(printers_json());
         out = m_worklist->list(now, rows);
     } else if (route.kind == WorkList::Route::Kind::History) {
         out = m_worklist->history();
@@ -9220,15 +9222,21 @@ WorkList::Reply HubServer::worklist_start(const std::string& job_id, const json&
         for (const WorkList::Job& j : m_worklist->snapshot().jobs)
             if (j.id == job_id) printer = j.target_printer;
     // The row is at most one poll (10 s) old: the open tab (or the app's list) keeps the rows watched.
-    json rows = printers_json();
-    for (json& row : rows) worklist_canonical_row(row);
+    const json rows = worklist_rows(printers_json());
+    const json row  = printer.empty() ? json() : printer_row(printer);
+    // PR 12: a send through the Snapmaker cloud goes to the window whose Device tab has that session, and
+    // to no other: another window's session is another printer's, or none.
+    bool only = false;
+    if (row.is_object() && row.value("route", std::string()) == "cloud") {
+        only       = true;
+        prefer_pid = row.contains("instance") && row["instance"].is_number_integer() ? (long) row["instance"].get<long long>() : 0;
+    }
     // PR 10: a person's Start goes to a window a person can see, never to the hidden dispatcher.
-    WorkList::Reply out = m_worklist->start(job_id, b, printer.empty() ? json() : printer_row(printer), worklist_executor_available(prefer_pid, true), now,
-                                            rows);
+    WorkList::Reply out = m_worklist->start(job_id, b, row, (!only || prefer_pid > 0) && worklist_executor_available(prefer_pid, true), now, rows);
     if (out.status == 200) {
         const std::string ticket = out.body.value("ticket", std::string());
         std::string       why;
-        if (!worklist_dispatch(prefer_pid, ticket, why, false, true)) {
+        if (!worklist_dispatch(prefer_pid, ticket, why, only, true)) {
             m_worklist->dispatch_undelivered(ticket, why, (WorkList::Time) std::time(nullptr));
             out = WorkList::Reply{ 503, json{ { "error", why }, { "code", "not_delivered" } } };
         } else {
@@ -9254,11 +9262,7 @@ void HubServer::handle_worklist_phone(tcp::socket& client, Request& r, const std
     if (!m_worklist) { respond_json(client, 404, json{ { "error", "The Work List is not available on this PC." }, { "code", "not_found" } }.dump()); return; }
     const WorkList::Route& route = gate.route;
     const WorkList::Time   now   = (WorkList::Time) std::time(nullptr);
-    auto rows_now = [this]() {
-        json rows = printers_json();
-        for (json& row : rows) worklist_canonical_row(row);
-        return rows;
-    };
+    auto rows_now = [this]() { return worklist_rows(printers_json()); };
     WorkList::Reply out;
     if (route.kind == WorkList::Route::Kind::List) {
         // The app's list is open: the rows are asked for watched status, as for the PC's tab, so
@@ -10814,7 +10818,7 @@ void HubServer::loop(bool idle_exit)
             // Work List PR 5: follow the started jobs to Done / Failed / Cancelled.
             if (m_worklist) {
                 try {
-                    const int changed = m_worklist->observe_printers(printers_json(), (WorkList::Time) std::time(nullptr));
+                    const int changed = m_worklist->observe_printers(worklist_rows(printers_json()), (WorkList::Time) std::time(nullptr));
                     if (changed > 0) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List followed " << changed << " job(s)";
                 } catch (...) {}
                 try { worklist_auto_tick(); } catch (...) {} // PR 7: automatic starts

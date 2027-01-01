@@ -823,6 +823,44 @@ struct Probe
 // all): /server/info says the printer is there, /printer/objects/query what it is doing.
 // /access/info only changes when somebody turns on the printer's login, so it is asked on the first
 // probe and then every few minutes rather than on every one.
+std::string status_query()
+{
+    return "print_stats&display_status&virtual_sdcard&heater_bed&" + DeviceControls::klipper_extruders_query(TOOLHEAD_COUNT) +
+           "&print_task_config&" + DeviceControls::moonraker_controls_query() + "&" + SkipObjects::moonraker_query();
+}
+
+void read_status(const json& st, Status& s)
+{
+    if (st.contains("print_stats")) {
+        const json& ps   = st["print_stats"];
+        s.state          = str_of(ps, "state");
+        s.filename       = str_of(ps, "filename");
+        s.message        = str_of(ps, "message");
+        s.print_duration = num_of(ps, "print_duration");
+        s.total_duration = num_of(ps, "total_duration");
+        if (ps.contains("info") && ps["info"].is_object()) {
+            s.layer        = (int) num_of(ps["info"], "current_layer");
+            s.total_layers = (int) num_of(ps["info"], "total_layer");
+        }
+    }
+    if (st.contains("heater_bed")) {
+        s.bed_temp   = num_of(st["heater_bed"], "temperature");
+        s.bed_target = num_of(st["heater_bed"], "target");
+    }
+    if (st.contains("extruder")) {
+        s.nozzle_temp   = num_of(st["extruder"], "temperature");
+        s.nozzle_target = num_of(st["extruder"], "target");
+    }
+    s.nozzles = nozzle_temps_of(st);
+    // The U1's heaters, speed factor, cavity light and fans, for the phone's printer screen.
+    // Limits: the U1's own (bed 100 C, toolheads 300 C); Klipper refuses anything past its
+    // configured max_temp in any case, and says so in the command's answer.
+    s.caps = DeviceControls::moonraker_caps(st, 100, 300, TOOLHEAD_COUNT);
+    // The print's objects, for the phone's Skip objects (the row's skip_objects).
+    s.skip = SkipObjects::parse_status(st);
+    s.bed  = SkipObjects::parse_bed(st);
+}
+
 static Probe probe(const Device& d, bool ask_access)
 {
     Probe       r;
@@ -851,27 +889,12 @@ static Probe probe(const Device& d, bool ask_access)
     }
     json        q;
     std::string qerror;
-    if (get_json(base_url(d) +
-                     "/printer/objects/query?print_stats&display_status&virtual_sdcard&heater_bed&" +
-                     DeviceControls::klipper_extruders_query(TOOLHEAD_COUNT) + "&print_task_config&" +
-                     DeviceControls::moonraker_controls_query() + "&" + SkipObjects::moonraker_query(),
-                 q, qerror, 3, 2) &&
+    if (get_json(base_url(d) + "/printer/objects/query?" + status_query(), q, qerror, 3, 2) &&
         q.contains("result") && q["result"].contains("status")) {
         r.queried      = true;
         const json& st = q["result"]["status"];
         r.heads        = toolheads_of(st);
-        if (st.contains("print_stats")) {
-            const json& ps   = st["print_stats"];
-            s.state          = str_of(ps, "state");
-            s.filename       = str_of(ps, "filename");
-            s.message        = str_of(ps, "message");
-            s.print_duration = num_of(ps, "print_duration");
-            s.total_duration = num_of(ps, "total_duration");
-            if (ps.contains("info") && ps["info"].is_object()) {
-                s.layer        = (int) num_of(ps["info"], "current_layer");
-                s.total_layers = (int) num_of(ps["info"], "total_layer");
-            }
-        }
+        read_status(st, s);
         {
             // Percent and time left the way the printer's own Device page works them out.
             const MoonrakerProgress::Sample   sample = MoonrakerProgress::parse_sample(st);
@@ -879,22 +902,6 @@ static Probe probe(const Device& d, bool ask_access)
             s.progress    = e.fraction;
             s.left_time_s = e.left_s;
         }
-        if (st.contains("heater_bed")) {
-            s.bed_temp   = num_of(st["heater_bed"], "temperature");
-            s.bed_target = num_of(st["heater_bed"], "target");
-        }
-        if (st.contains("extruder")) {
-            s.nozzle_temp   = num_of(st["extruder"], "temperature");
-            s.nozzle_target = num_of(st["extruder"], "target");
-        }
-        s.nozzles = nozzle_temps_of(st);
-        // The U1's heaters, speed factor, cavity light and fans, for the phone's printer screen.
-        // Limits: the U1's own (bed 100 C, toolheads 300 C); Klipper refuses anything past its
-        // configured max_temp in any case, and says so in the command's answer.
-        s.caps = DeviceControls::moonraker_caps(st, 100, 300, TOOLHEAD_COUNT);
-        // The print's objects, for the phone's Skip objects (the row's skip_objects).
-        s.skip = SkipObjects::parse_status(st);
-        s.bed  = SkipObjects::parse_bed(st);
     }
     return r;
 }
@@ -1077,7 +1084,7 @@ std::vector<Status> status_all(const std::vector<Device>& list, long long budget
 
 std::vector<Toolhead> toolheads(const Device& d) { return probe_cached(d).heads; }
 
-static json toolheads_json(const std::vector<Toolhead>& heads)
+json toolheads_json(const std::vector<Toolhead>& heads)
 {
     json out = json::array();
     for (const Toolhead& t : heads) {
