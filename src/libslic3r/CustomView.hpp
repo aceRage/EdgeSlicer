@@ -11,7 +11,9 @@
 //                    "sections":     { "Quality": { "hidden": ["Ironing"] } },
 //                    "hidden_keys":  ["seam_gap"],
 //                    "shown_keys":   [],
-//                    "frequent":     ["layer_height", "wall_loops"] },
+//                    "frequent":     ["layer_height", "wall_loops"],
+//                    "frequent_sections": [{ "id": "4f09c2d1", "name": "My walls", "settings": ["wall_generator"] },
+//                                          { "id": "b71e6a30", "page": "Quality", "section": "Seam", "settings": ["seam_gap"] }] },
 //       "filament": {}, "printer": {} } } }
 //
 // Pages and sections are named by their English title in the source, all extruder pages together "extruder", a
@@ -20,7 +22,9 @@
 // page, so it stays hidden when a later version moves it.
 //
 // "frequent" (process only) is the user's own list for the "Frequent" page, in its order. Without it that page is the
-// one the other views have: four settings, on the object, part and layer tabs only.
+// one the other views have: four settings, on the object, part and layer tabs only. "frequent_sections" are its sections,
+// after the settings without one: the user's own by "name", one added from another page by where it is from until it is
+// renamed. The "id" tells two of the same name apart.
 //
 // The order of pages, sections and rows ("page_order", "order", "line_order") and further layouts may come later:
 // whatever this version does not know stays in the file as it is. The file never goes into a project or preset.
@@ -42,13 +46,35 @@ namespace Slic3r {
 // Which part of a layout a settings tab uses. None: plates and resin tabs show the base view.
 enum class CustomViewKind { None, Process, Filament, Printer };
 
+// A section of the "Frequent" page.
+struct FrequentSection
+{
+    std::string              id;            // names its fold; never used again for another one
+    std::string              name;          // the user's text; empty: the title of `section`
+    std::string              page, section; // where it was added from, by their names in the file; empty for the user's own
+    std::vector<std::string> keys;          // rows by their first setting
+
+    bool operator==(const FrequentSection &o) const
+    {
+        return id == o.id && name == o.name && page == o.page && section == o.section && keys == o.keys;
+    }
+    bool operator!=(const FrequentSection &o) const { return !(*this == o); }
+};
+// The first one is the settings without a section and has neither id nor name. A setting is there once.
+using FrequentPage = std::vector<FrequentSection>;
+
+// A name as the user typed it (or a file has it) on one line, without spaces around it, cut to max_frequent_name
+// characters. Empty: no name.
+constexpr size_t max_frequent_name = 60;
+std::string      clean_frequent_name(const std::string &text);
+
 struct CustomViewSets
 {
     std::set<std::string>                        hidden_pages;
     std::map<std::string, std::set<std::string>> hidden_sections; // page -> sections, no empty entries
     std::set<std::string>                        hidden_keys;
     std::set<std::string>                        shown_keys;      // shown although the base hides them
-    std::optional<std::vector<std::string>>      frequent;        // the "Frequent" page once the user changed it, rows as above
+    std::optional<FrequentPage>                  frequent;        // the "Frequent" page once the user changed it
 
     // Nothing hidden or ticked.
     bool empty() const { return hidden_pages.empty() && hidden_sections.empty() && hidden_keys.empty() && shown_keys.empty(); }
@@ -62,14 +88,31 @@ struct CustomViewSets
     void show_key(const std::string &key, bool base_shows);
 
     // The view_key of the page, and its settings while the user has not changed them.
-    static constexpr const char           *frequent_page = "Frequent";
-    static const std::vector<std::string> &default_frequent();
-    const std::vector<std::string>        &frequent_keys() const { return frequent ? *frequent : default_frequent(); }
-    bool                                   on_frequent(const std::string &key) const;
-    // Adds the row at the end, or removes it.
-    void                                   set_frequent(const std::string &key, bool on);
-    // Two rows change places.
-    void                                   swap_frequent(const std::string &a, const std::string &b);
+    static constexpr const char *frequent_page = "Frequent";
+    static const FrequentPage   &default_frequent();
+    const FrequentPage          &frequent_list() const { return frequent ? *frequent : default_frequent(); }
+    // The place in the list of the section a row is in, or of a section; -1: there is none.
+    int                          frequent_section_of(const std::string &key) const;
+    int                          frequent_section(const std::string &id) const;
+    bool                         on_frequent(const std::string &key) const { return frequent_section_of(key) >= 0; }
+    // Adds the row at the end of the settings without a section, or removes it.
+    void                         set_frequent(const std::string &key, bool on);
+    // Adds the row at the end of a section or moves it there (`first`: to its start). Nothing for an unknown id; the
+    // settings without a section have an empty one.
+    void                         place_frequent(const std::string &key, const std::string &id, bool first = false);
+    // Two rows of a section change places.
+    void                         swap_frequent(const std::string &a, const std::string &b);
+    // An empty section at the end. Its id; empty when the name is.
+    std::string                  add_frequent_section(const std::string &name);
+    // A section of another page with these rows; those on "Frequent" already move there. One that was added before gets
+    // the rows it does not have. Its id; empty without rows.
+    std::string                  add_frequent_section(const std::string &page, const std::string &section, const std::vector<std::string> &keys);
+    // False when the name is empty.
+    bool                         rename_frequent_section(const std::string &id, const std::string &name);
+    // With its settings.
+    void                         remove_frequent_section(const std::string &id);
+    bool                         can_move_frequent_section(const std::string &id, bool up) const;
+    void                         move_frequent_section(const std::string &id, bool up);
 
     bool operator==(const CustomViewSets &o) const
     {
@@ -81,7 +124,7 @@ struct CustomViewSets
 
 // What the "Frequent" page of a tab lists: `sets` as ViewFilter::custom, nullptr in the other views; `items` for the
 // object, part and layer tabs, not the Process tab. Empty: no page.
-std::vector<std::string> frequent_page_rows(const CustomViewSets *sets, bool items);
+FrequentPage frequent_page_rows(const CustomViewSets *sets, bool items);
 
 struct CustomViewLayout
 {

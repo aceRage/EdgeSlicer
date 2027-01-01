@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:39-0600\n"
+"POT-Creation-Date: 2027-01-01 14:54-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -62480,6 +62480,18 @@ msgstr "Összes összecsukása ezen az oldalon"
 msgid "Unfold all on this page"
 msgstr "Összes kibontása ezen az oldalon"
 
+msgid "New section"
+msgstr "Új szakasz"
+
+msgid "Rename section"
+msgstr "Szakasz átnevezése"
+
+msgid "Remove section from Frequent"
+msgstr "Szakasz eltávolítása a „Gyakori” oldalról"
+
+msgid "Add section to Frequent"
+msgstr "Szakasz hozzáadása a „Gyakori” oldalhoz"
+
 msgid "Hide the extruder pages"
 msgstr "Az extruderoldalak elrejtése"
 
@@ -62508,6 +62520,9 @@ msgstr "A(z) „%s” szakasz elrejtése"
 msgid "Show section \"%s\""
 msgstr "A(z) „%s” szakasz megjelenítése"
 
+msgid "Move to section"
+msgstr "Áthelyezés szakaszba"
+
 msgid "Add to Frequent"
 msgstr "Hozzáadás a „Gyakori” oldalhoz"
 
@@ -62519,6 +62534,15 @@ msgstr "A beállítás megjelenítése újra"
 
 msgid "Hide this setting"
 msgstr "A beállítás elrejtése"
+
+msgid "No section"
+msgstr "Nincs szakasz"
+
+msgid "Name of the section:"
+msgstr "A szakasz neve:"
+
+msgid "empty, not shown"
+msgstr "üres, nem látható"
 
 msgid "changed: stays visible"
 msgstr "módosítva: látható marad"
@@ -62559,6 +62583,9 @@ msgid ""
 msgstr ""
 "A „Gyakori” a folyamatbeállítások első oldala. Az oda felvett beállítás a "
 "saját oldalán is megmarad."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Saját szakasz a „Gyakori” oldalon."
 
 msgid "Reset this page"
 msgstr "Oldal visszaállítása"

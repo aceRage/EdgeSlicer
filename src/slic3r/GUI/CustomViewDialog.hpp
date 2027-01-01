@@ -22,6 +22,7 @@ class Button;
 class ComboBox;
 class Label;
 class TextInput;
+class wxMenu;
 
 namespace Slic3r { namespace GUI {
 
@@ -49,6 +50,11 @@ struct CustomViewNames
 // language, in the same places.
 CustomViewCatalogue read_custom_view_catalogue(CustomViewNames& names);
 
+// A section of the "Frequent" page as it is shown; "No section" for the settings without one.
+wxString    frequent_section_title(const FrequentSection& section);
+// Asks for its name, a new one's when `now` is empty. Empty when cancelled or left as it was.
+std::string ask_frequent_section_name(wxWindow* parent, const wxString& now);
+
 class CustomViewTree : public wxVListBox, public HasAgentRegions
 {
 public:
@@ -63,12 +69,17 @@ public:
     void go_to_page(const std::string& key);
     // The page the selected row is of; -1 for none.
     int  selected_page() const;
-    // The "Frequent" page. The setting selected, here or on its own page, empty for another row or one that cannot be
-    // added; whether it is the row on "Frequent".
-    std::string selected_setting() const;
-    bool        frequent_row_selected() const;
-    void        toggle_frequent();
-    void        move_frequent(bool up);
+    // The "Frequent" page: what can be done with the setting or section selected, here or on its own page.
+    struct FrequentActions
+    {
+        wxString toggle; // adds or removes it
+        bool     can_toggle = false, up = false, down = false, rename = false;
+    };
+    FrequentActions frequent_actions() const;
+    void            toggle_frequent();
+    void            move_frequent(bool up);
+    void            rename_section();
+    void            new_section();
     void rescale();
 
     // After a click on a box: false when it was refused (no page would be left).
@@ -84,9 +95,9 @@ protected:
 private:
     struct Item
     {
-        int page = -1, section = -1, row = -1; // no section: the row'th setting on "Frequent"
+        // On "Frequent" the places in m_frequent, without a section for the settings that have none.
+        int page = -1, section = -1, row = -1;
         int depth() const { return (section >= 0 ? 1 : 0) + (row >= 0 ? 1 : 0); }
-        bool on_frequent() const { return section < 0 && row >= 0; }
         bool operator==(const Item& o) const { return page == o.page && section == o.section && row == o.row; }
     };
 
@@ -94,6 +105,17 @@ private:
     // The setting as a row of its own page.
     Item                       own_row(const Item& item) const;
     bool                       is_frequent_page(int page) const;
+    Item                       selected() const;
+    // The setting selected, here or on its own page; empty for another row or one that cannot be added.
+    std::string                selected_setting() const;
+    // The section of "Frequent" selected, itself and not a setting of it; its id, empty for none.
+    std::string                selected_frequent_section() const;
+    // Selects a row, in an open page and section.
+    void                       select(const Item& item);
+    void                       select_on_frequent(const std::string& key_or_id);
+    void                       append_places(wxMenu& menu, int first, const std::string& key) const;
+    void                       pick_place(int place, const std::string& key);
+    std::pair<int, std::string> open_key(const Item& item) const;
     void                       show_menu(wxMouseEvent& event);
     CustomViewEditor::Tick     tick_of(const Item& item) const;
     wxString                   name_of(const Item& item) const;
@@ -111,8 +133,9 @@ private:
     const CustomViewNames&                             m_names;
     CustomViewKind                                     m_kind = CustomViewKind::Process;
     std::vector<Item>                                  m_items; // the rows on show
-    std::vector<CustomViewEditor::Place>               m_frequent; // as in m_items
-    std::map<CustomViewKind, std::map<std::pair<int, int>, bool>> m_open; // (page, section or -1)
+    FrequentPage                                       m_frequent_list; // as in m_items
+    std::vector<std::vector<CustomViewEditor::Place>>  m_frequent;      // its rows
+    std::map<CustomViewKind, std::map<std::pair<int, std::string>, bool>> m_open; // (page, section's key, id or "")
     wxString                                           m_filter;
     ScalableBitmap                                     m_box_on, m_box_part, m_box_off;
 };
@@ -149,6 +172,8 @@ private:
     Button*          m_frequent   = nullptr; // adds or removes
     Button*          m_up         = nullptr;
     Button*          m_down       = nullptr;
+    Button*          m_rename     = nullptr;
+    Button*          m_new        = nullptr;
 };
 
 // Opens the window over the top-level window of `from`.

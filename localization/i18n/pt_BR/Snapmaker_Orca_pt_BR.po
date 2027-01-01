@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:39-0600\n"
+"POT-Creation-Date: 2027-01-01 14:54-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -62784,6 +62784,18 @@ msgstr "Recolher tudo nesta página"
 msgid "Unfold all on this page"
 msgstr "Expandir tudo nesta página"
 
+msgid "New section"
+msgstr "Nova seção"
+
+msgid "Rename section"
+msgstr "Renomear seção"
+
+msgid "Remove section from Frequent"
+msgstr "Remover a seção de \"Frequente\""
+
+msgid "Add section to Frequent"
+msgstr "Adicionar a seção a \"Frequente\""
+
 msgid "Hide the extruder pages"
 msgstr "Ocultar as páginas de extrusora"
 
@@ -62812,6 +62824,9 @@ msgstr "Ocultar a seção \"%s\""
 msgid "Show section \"%s\""
 msgstr "Mostrar a seção \"%s\""
 
+msgid "Move to section"
+msgstr "Mover para a seção"
+
 msgid "Add to Frequent"
 msgstr "Adicionar a \"Frequente\""
 
@@ -62823,6 +62838,15 @@ msgstr "Mostrar esta configuração novamente"
 
 msgid "Hide this setting"
 msgstr "Ocultar esta configuração"
+
+msgid "No section"
+msgstr "Sem seção"
+
+msgid "Name of the section:"
+msgstr "Nome da seção:"
+
+msgid "empty, not shown"
+msgstr "vazia, não exibida"
 
 msgid "changed: stays visible"
 msgstr "alterada: continua visível"
@@ -62863,6 +62887,9 @@ msgid ""
 msgstr ""
 "\"Frequente\" é a primeira página das configurações de processo. Uma "
 "configuração adicionada ali também permanece na própria página."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Uma seção sua na página \"Frequente\"."
 
 msgid "Reset this page"
 msgstr "Redefinir esta página"
