@@ -168,6 +168,34 @@ public:
     // on) - otherwise the rows would never be fresh enough to start one.
     bool wants_watching(Time now) const;
 
+    // ---- PR 10: the hidden dispatcher (WorkListDispatcher.hpp) --------------------------------------
+
+    // The opt-in setting (Settings::hidden_dispatcher).
+    bool hidden_dispatcher_on() const;
+    struct DispatcherNeed
+    {
+        std::vector<std::string> jobs;      // WorkListDispatcher::jobs_needing_window on the remembered rows
+        std::string              signature; // WorkListDispatcher::signature of those
+        // The last scheduler tick saw an automatic job wait only on a transient reason, or a job of
+        // ours is being sent: a running dispatcher has work (LifeInput::has_work).
+        bool                     transient { false };
+    };
+    // Plans the automatic starts as if no window were open (ctx.executor_available = false) on the
+    // hub's rows, and reports which jobs wait only for a window. Changes nothing (no notices, no
+    // waits overlay, no rev).
+    DispatcherNeed dispatcher_need(const nlohmann::json& rows, Time now, int minute_of_day) const;
+    // Whether a ticket is still open (handed out, not answered, not expired): the window holding it
+    // may be sending.
+    bool ticket_open(const std::string& ticket, Time now) const;
+    // Whether the hub should stay up for the Work List with no window and no phone access: the
+    // setting is on and wants_watching() holds (an armed automatic job, a send or print to follow).
+    bool keeps_hub(Time now) const;
+    // Follow-up on #1566: why the hub cannot start a hidden EdgeSlicer on this data dir ("" = it can).
+    // Memory only, set by the hub each round; while set (and the setting is on) the jobs that wait
+    // for a window say so in words, and list() reports it as "dispatcher_blocked".
+    void        set_dispatcher_blocked(const std::string& why);
+    std::string dispatcher_blocked() const;
+
     // For tests and the hub's own log.
     Document           snapshot() const;
     std::string        notice() const;
@@ -217,6 +245,7 @@ private:
     // never bumps rev), what each job was last notified for, and the notices not yet sent.
     std::map<std::string, std::pair<std::string, Time>> m_state_seen;
     std::map<std::string, AutoWait>                     m_auto_waits;
+    std::string                                         m_dispatcher_blocked; // follow-up on #1566
     std::map<std::string, Block>                        m_notified;
     std::vector<nlohmann::json>                         m_outbox;
 };

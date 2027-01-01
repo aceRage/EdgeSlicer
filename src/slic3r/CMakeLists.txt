@@ -1230,6 +1230,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkListAuto.hpp
     Utils/WorkListPhone.cpp
     Utils/WorkListPhone.hpp
+    Utils/WorkListDispatcher.cpp
+    Utils/WorkListDispatcher.hpp
     Utils/HubHandover.hpp
     Utils/PrivateHubRules.hpp
     Utils/HubQuit.hpp

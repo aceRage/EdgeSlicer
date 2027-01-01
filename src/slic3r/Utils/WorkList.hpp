@@ -432,6 +432,9 @@ struct Settings
 {
     Time       stagger_s { DEFAULT_STAGGER_S };
     QuietHours quiet;
+    // PR 10: the hub may start a hidden EdgeSlicer of its own to send an armed automatic job while
+    // no window is open (WorkListDispatcher.hpp). Off by default; set at the PC only.
+    bool       hidden_dispatcher { false };
 };
 
 struct Document

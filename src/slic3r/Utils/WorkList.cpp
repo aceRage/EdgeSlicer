@@ -945,7 +945,7 @@ json document_to_json(const Document& d)
     for (const auto& kv : d.tokens) o["plate_tokens"][kv.first] = token_json(kv.second);
     json q = json::object();
     if (d.settings.quiet.start_min >= 0) q = { { "start_min", d.settings.quiet.start_min }, { "end_min", d.settings.quiet.end_min } };
-    o["settings"] = { { "stagger_s", d.settings.stagger_s }, { "quiet_hours", q } };
+    o["settings"] = { { "stagger_s", d.settings.stagger_s }, { "quiet_hours", q }, { "hidden_dispatcher", d.settings.hidden_dispatcher } };
     o["last_start_at"] = d.last_start_at;
     return o;
 }
@@ -1011,6 +1011,8 @@ ParseResult parse_document(const std::string& text)
             const long long a = int_of(s["quiet_hours"], "start_min", -1), b = int_of(s["quiet_hours"], "end_min", -1);
             if (a >= 0 && a < 1440 && b >= 0 && b < 1440) d.settings.quiet = QuietHours{ (int) a, (int) b };
         }
+        // PR 10: anything but a real true is off (fail closed).
+        d.settings.hidden_dispatcher = s.contains("hidden_dispatcher") && s["hidden_dispatcher"].is_boolean() && s["hidden_dispatcher"].get<bool>();
     }
     r.ok = true;
     return r;
