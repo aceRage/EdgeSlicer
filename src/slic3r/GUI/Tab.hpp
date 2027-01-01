@@ -189,8 +189,8 @@ protected:
 	ScalableButton*		m_btn_compare_preset;
 	ScalableButton*		m_btn_save_preset;
 	ScalableButton*		m_btn_delete_preset;
-	// Copies differing extruder or nozzle-variant values. Hidden when the open page has nothing to copy to.
-	ScalableButton*		m_btn_extruder_sync { nullptr };
+	// Printer tab only: copies the open extruder page's settings to the other extruders. Shown on those pages.
+	ScalableButton*		m_btn_extruder_sync {nullptr};
 	// Filament and Process tabs only: stars the selected preset (favourite filaments / process presets), next to the preset combo.
 	ScalableButton*		m_btn_favorite {nullptr};
 	bool				m_searching {false};
@@ -641,8 +641,6 @@ protected:
     bool enter_flow_variant_both();
     void on_copy_standard_to_high_flow();
     void maybe_dual_write_flow_variant(const std::string& opt_key);
-    void update_extruder_sync_button();
-    void sync_extruder_params();
 
     // Per-nozzle process P1 (tests/design_per_nozzle_process.md D5).
     // Nozzle switch labels for the edited printer: Left / Right on a Bambu two-extruder machine, T1..Tn on
@@ -1102,8 +1100,13 @@ public:
 	bool		apply_extruder_cnt_from_cache();
 	// Rebuilds the extruder pages when the per-variant slots they edit have moved (another nozzle flow type).
 	void		update_extruder_variant_pages();
+	// The copy button of the extruder pages: shown on them when the printer has another extruder.
+	void		update_extruder_sync_button();
+	void		sync_extruder_settings();
 
 private:
+	// The extruder of the open page, -1 when that is not an extruder page or the printer has no other extruder.
+	int			active_extruder_page() const;
 	// A printer in the per-extruder-variant layout keeps one retraction value per (extruder, variant) slot;
 	// each extruder page edits the slot the slicer reads for that extruder (printer_extruder_variant_value_index).
 	size_t		extruder_field_index(const std::string &key, size_t extruder_idx) const;

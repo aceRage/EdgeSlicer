@@ -3,9 +3,6 @@
 
 #include <wx/dataview.h>
 #include <map>
-#include <set>
-#include <string>
-#include <utility>
 #include <vector>
 
 #include "GUI_Utils.hpp"
@@ -14,10 +11,8 @@
 #include "Widgets/Button.hpp"
 #include "Widgets/ScrolledWindow.hpp"
 
-class CheckBox;
 class ScalableButton;
 class wxStaticText;
-class wxCheckBox;
 
 namespace Slic3r {
 namespace GUI{
@@ -273,23 +268,6 @@ struct PresetItem
 
 class UnsavedChangesDialog : public DPIDialog
 {
-public:
-    // Copy of differing extruder / nozzle-variant values (OrcaSlicer #18427, adapted).
-    struct SyncExtruderParams
-    {
-        struct Positions
-        {
-            std::vector<int> index; // slot of each column, -1 when that column has no copy
-        };
-        DynamicPrintConfig *             config { nullptr };
-        std::vector<wxString>            titles;
-        int                              source { 0 };
-        std::map<std::string, Positions> positions;
-        std::set<std::string>            modified;
-        std::set<std::string>            ticked;
-        std::map<std::string, wxString>  labels;
-    };
-
 protected:
     wxPanel *     m_top_line;
     wxPanel *     m_panel_tab;
@@ -353,32 +331,12 @@ private:
 
     std::string m_new_selected_preset_name;
 
-    bool                     m_sync_mode { false };
-    SyncExtruderParams       m_sync_params;
-    wxCheckBox *             m_sync_modified_only { nullptr };
-    ::CheckBox *             m_sync_all { nullptr };
-    wxStaticText *           m_sync_all_label { nullptr };
-    std::vector<::CheckBox *> m_sync_column_all;
-    wxScrolledWindow *       m_sync_list { nullptr };
-    struct SyncCheck {
-        ::CheckBox * check { nullptr };
-        std::string  key;
-        int          index { -1 };
-        int          column { -1 };
-        wxWindow *   row { nullptr };
-        bool         modified { false };
-    };
-    std::vector<SyncCheck>   m_sync_checks;
-    void build_sync(const wxString &header);
-    void refresh_sync_rows();
-    void update_sync_all_check();
-
 public:
+
     // show unsaved changes when preset is switching
     UnsavedChangesDialog(Preset::Type type, PresetCollection* dependent_presets, const std::string& new_selected_preset, bool no_transfer = false);
     // show unsaved changes for all another cases
     UnsavedChangesDialog(const wxString& caption, const wxString& header, const std::string& app_config_key, int act_buttons);
-    UnsavedChangesDialog(const wxString &caption, const wxString &header, Preset::Type type, SyncExtruderParams params);
     ~UnsavedChangesDialog() override = default;
 
     int ShowModal();
@@ -397,9 +355,6 @@ public:
     bool save_preset() const        { return m_exit_action == Action::Save;     }
     bool transfer_changes() const   { return m_exit_action == Action::Transfer; }
     bool discard() const            { return m_exit_action == Action::Discard;  }
-
-    // Option and target slot of each ticked copy in the extruder sync dialog.
-    std::vector<std::pair<std::string, int>> get_sync_selection() const;
 
     // get full bundle of preset names and types for saving
     //BBS: add project embedded preset relate logic
