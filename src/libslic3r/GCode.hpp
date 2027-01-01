@@ -1297,7 +1297,7 @@ private:
         double                      filament_max_volumetric_speed { 0. };
         bool                        variable { false };           // laid point by point, at the speeds of `points`
         bool                        overhang_fan_active { false };
-        std::vector<ProcessedPoint> points;                       // a point's speed is that of the move leaving it
+        std::vector<ProcessedPoint> points;                       // a point's speed and overlap are those of the move leaving it
     };
     PathSpeed   path_speed(const ExtrusionPath &path, double speed, const HeightSlowdown &height_slowdown);
     std::string _extrude_moves(std::string gcode, const ExtrusionPath &path, const std::string &description, const PathSpeed &path_speed,

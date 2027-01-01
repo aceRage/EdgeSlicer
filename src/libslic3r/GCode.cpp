@@ -14384,8 +14384,9 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
                 if (!variable)
                     out[i].points.push_back(p);
                 else if (cut)
-                    // The speed of the move it cuts, and an overlap that leaves the overhang fan as it is over that move.
-                    new_points.push_back({ p, old_points[k - 1].speed, std::max(old_points[k - 1].overlap, old_points[k].overlap) });
+                    // The speed and the overlap of the move it cuts: both belong to the move that leaves a point, so the
+                    // rest of the move keeps its speed and its overhang fan (Orca #18599).
+                    new_points.push_back({ p, old_points[k - 1].speed, old_points[k - 1].overlap });
                 else
                     new_points.push_back(old_points[k]);
             };
