@@ -155,7 +155,8 @@ the CLI never call `Tab::select_preset()` for a printer switch, so they never ca
 The "keep my printer on open" option does switch printers through
 `Tab::select_preset()` after a project loads, so it carries the project's process
 settings like a manual switch (and then re-applies the project's modifications as
-before).
+before, without the printer-coupled ones since 2026-12-31: those belong to the
+project's printer, see "Each printer keeps its own values").
 
 ## Same-slot preset switches (auto-transfer)
 
@@ -193,6 +194,31 @@ auto-matched (or, with "Remember printer configuration", the remembered) preset.
 So A -> B -> A and A -> B -> C -> A land on A's original preset with only the
 user's own edits dirty, with the remember option on or off. Picking another process
 preset by hand starts a new origin.
+
+## Each printer keeps its own values
+
+Added 2026-12-31 (owner report: a U1 project with the prime tower off, flush into
+infill on and Exclude objects off had all three back at the profile's values after
+U1 -> X1C -> U1). Printer-coupled keys go to no other printer, but what the user or
+the project changed in them on a printer must not be lost when that printer returns:
+
+- Leaving a printer keeps its printer-coupled changes (values that differ from its
+  process preset). Selecting the same printer again puts them back as unsaved
+  changes, each revertable. Every printer has its own: a change or "discard all" on
+  another printer does not touch them. Leaving again replaces what was kept, so a
+  value reverted on its printer stays reverted. They do not stay on a process preset
+  that fits both printers either.
+- Same printer (`print_carry_printer_key`) = same `printer_model`, same diameter of
+  every nozzle, same number of nozzles. A user's copy of a printer is that printer.
+  The generic printers of the Custom vendor stand for any machine, so they are told
+  apart by preset name.
+- The values are put back whichever process preset the printer ends up with, as the
+  carried settings are, and before the carried settings, so the conflict rules see
+  them. Not put back: preset identity, the layout keys, the calibration switch
+  (`print_carry_returns_with_printer`), and a list whose length differs.
+- They belong to the open project: a new project or another project's settings clear
+  them, a project tile brings its own along (`ProjectPresetState`). They are not
+  saved: a project saved while on another printer holds that printer's values.
 
 ## Presets that store an inconsistent support style
 
