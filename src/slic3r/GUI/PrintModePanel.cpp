@@ -232,7 +232,7 @@ void PrintModePanel::fit_width(int width)
 
 int PrintModePanel::min_width() const
 {
-    return std::max(m_modes->GetBestSize().x, m_tool_title->GetBestSize().x + FromDIP(PrinterSection::LABEL_GAP) + 10 * em_unit(this));
+    return std::max(m_modes->GetBestSize().x, m_tool_title->GetBestSize().x + FromDIP(PrinterSection::LABEL_GAP) + 10 * wxGetApp().room_em_unit());
 }
 
 void PrintModePanel::on_mode_selected(int index)
