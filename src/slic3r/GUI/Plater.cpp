@@ -170,6 +170,7 @@
 #include "ExtruderSettingsDialog.hpp"
 #include "Widgets/FilamentSwatches.hpp"
 #include "Widgets/NozzleStrip.hpp"
+#include "Widgets/PressDrag.hpp"
 #include "Widgets/SidebarColumn.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "libslic3r/MaxFlowTest.hpp"
@@ -3010,16 +3011,12 @@ Sidebar::Sidebar(Plater *parent)
 
         // add printer title
         printer_sizer->Add(p->m_panel_printer_title, 0, wxEXPAND | wxALL, 0);
-        // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
-        // close on mouse-down, so a leftover LEFT_UP would land on this title
-        // and collapse the section.
-        auto toggle_printer_section = [this](auto &) { set_printer_section_collapsed(p->m_panel_printer_content->IsShown()); };
-        for (wxWindow *w : {static_cast<wxWindow *>(p->m_panel_printer_title), static_cast<wxWindow *>(p->m_printer_chevron),
-                            static_cast<wxWindow *>(p->m_printer_icon), static_cast<wxWindow *>(p->m_printer_title_cover)}) {
-            w->Bind(wxEVT_LEFT_DOWN, toggle_printer_section);
-            w->Bind(wxEVT_LEFT_DCLICK, toggle_printer_section);
-        }
-        p->m_printer_chevron->Bind(wxEVT_BUTTON, toggle_printer_section); // Space on the focused chevron
+        // A click folds, a drag moves the section. Selection dialogs close on mouse-down, so a leftover LEFT_UP can land on
+        // this title: without a press here it does nothing.
+        auto toggle_printer_section = [this] { set_printer_section_collapsed(p->m_panel_printer_content->IsShown()); };
+        make_title_draggable(SidebarSections::Section::Printer, p->m_panel_printer_title,
+                             {p->m_printer_chevron, p->m_printer_icon, p->m_printer_title_cover}, toggle_printer_section);
+        p->m_printer_chevron->Bind(wxEVT_BUTTON, [toggle_printer_section](auto &) { toggle_printer_section(); }); // Space on the focused chevron
 
         // add spliter 2
         auto spliter_2 = new ::StaticLine(printer_section);
@@ -3222,7 +3219,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_filament_title->SetToolTip(_L("Click to collapse / expand"));
     // One line: chevron, icon, "Filaments" (folded: the filaments' colours too), then the buttons. update_filament_title() says
     // which of them show; the sizes are set by apply_filament_section_sizes().
-    auto toggle_filament_section = [this](auto &) { set_filament_section_collapsed(p->m_panel_filament_content->IsShown()); };
+    auto toggle_filament_section = [this] { set_filament_section_collapsed(p->m_panel_filament_content->IsShown()); };
 
     wxBoxSizer* bSizer39;
     bSizer39 = new wxBoxSizer( wxHORIZONTAL );
@@ -3230,7 +3227,7 @@ Sidebar::Sidebar(Plater *parent)
                                                wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, false, 12);
     p->m_filament_chevron->SetCursor(wxCURSOR_HAND);
     p->m_filament_chevron->SetToolTip(_L("Click to collapse / expand"));
-    p->m_filament_chevron->Bind(wxEVT_BUTTON, toggle_filament_section); // Space on the focused chevron
+    p->m_filament_chevron->Bind(wxEVT_BUTTON, [toggle_filament_section](auto &) { toggle_filament_section(); }); // Space on the focused chevron
     bSizer39->Add(p->m_filament_chevron, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::TitlebarMargin()));
     p->m_filament_icon = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "filament");
     bSizer39->Add(p->m_filament_icon, 0, wxALIGN_CENTER | wxLEFT, FromDIP(SidebarProps::ElementSpacing()));
@@ -3241,30 +3238,20 @@ Sidebar::Sidebar(Plater *parent)
     p->m_filament_swatches = new FilamentSwatches(p->m_panel_filament_title);
     p->m_filament_swatches->Hide();
     bSizer39->Add(p->m_filament_swatches, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(SidebarLayout::LABEL_GAP));
-    // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
-    // close on mouse-down, so a leftover LEFT_UP would land on this title
-    // and collapse the section.
-    for (wxWindow *w : {static_cast<wxWindow *>(p->m_filament_chevron), static_cast<wxWindow *>(p->m_filament_icon),
-                        static_cast<wxWindow *>(p->m_filament_swatches)}) {
-        w->Bind(wxEVT_LEFT_DOWN, toggle_filament_section);
-        w->Bind(wxEVT_LEFT_DCLICK, toggle_filament_section);
-    }
-    // Orca #14406: clicks on the bar right of the first visible title button (in the gaps between the buttons) do not fold.
-    // The label passes its clicks on with its own coordinates; it ends left of the buttons.
-    auto toggle_from_bar = [this, toggle_filament_section](wxMouseEvent &e) {
+    // As the Printer title. Orca #14406: clicks on the bar right of the first visible title button (in the gaps between the
+    // buttons) do not fold.
+    auto left_of_buttons = [this](const wxPoint &at) {
         for (const wxSizerItem *item : p->m_panel_filament_title->GetSizer()->GetChildren()) {
             const wxWindow *win = item->GetWindow();
             if (win == nullptr || !win->IsShown() || win == p->m_filament_chevron || win == p->m_filament_icon ||
                 win == p->m_staticText_filament_settings || win == p->m_filament_swatches)
                 continue;
-            if (e.GetPosition().x > win->GetPosition().x)
-                return;
-            break;
+            return at.x <= win->GetPosition().x;
         }
-        toggle_filament_section(e);
+        return true;
     };
-    p->m_panel_filament_title->Bind(wxEVT_LEFT_DOWN, toggle_from_bar);
-    p->m_panel_filament_title->Bind(wxEVT_LEFT_DCLICK, toggle_from_bar);
+    make_title_draggable(SidebarSections::Section::Filaments, p->m_panel_filament_title,
+                         {p->m_filament_chevron, p->m_filament_icon, p->m_filament_swatches}, toggle_filament_section, left_of_buttons);
 
     p->m_panel_filament_title->Bind(wxEVT_CONTEXT_MENU, [this](wxContextMenuEvent &e) {
         popup_section_menu(SidebarSections::Section::Filaments, p->m_panel_filament_title, e.GetPosition());
@@ -4519,6 +4506,25 @@ void Sidebar::popup_section_menu(SidebarSections::Section section, wxWindow *tit
     menu.Bind(wxEVT_MENU, [plater = p->plater](wxCommandEvent &) { plater->CallAfter([plater] { plater->reset_window_layout(); }); },
               reset->GetId());
     popup_menu(title, &menu, title->ScreenToClient(pos));
+}
+
+void Sidebar::make_title_draggable(SidebarSections::Section section, wxWindow *title, const std::vector<wxWindow *> &parts,
+                                   std::function<void()> on_click, std::function<bool(const wxPoint &)> may_press)
+{
+    // Of the project shown: the window's one Process panel moves between their sidebars.
+    PressDrag drag;
+    drag.on_click = std::move(on_click);
+    drag.on_move  = [section](const wxPoint &pressed, const wxPoint &at, bool may_dock) {
+        wxGetApp().plater()->drag_sidebar_section(section, pressed, at, may_dock, false);
+    };
+    drag.on_drop = [section](const wxPoint &pressed, const wxPoint &at, bool may_dock) {
+        wxGetApp().plater()->drag_sidebar_section(section, pressed, at, may_dock, true);
+    };
+    drag.on_end = [] {
+        if (Plater *plater = wxGetApp().plater(); plater != nullptr)
+            plater->end_sidebar_drag();
+    };
+    make_draggable(title, parts, std::move(drag), std::move(may_press));
 }
 
 void Sidebar::relayout_section(SidebarSections::Section section)
@@ -13463,6 +13469,7 @@ public:
         : wxAuiFloatingFrame(parent, ownerMgr, pane, wxID_ANY,
                              wxRESIZE_BORDER | wxSYSTEM_MENU | wxCAPTION | wxCLOSE_BOX | wxFRAME_NO_TASKBAR |
                                  wxFRAME_FLOAT_ON_PARENT | wxCLIP_CHILDREN)
+        , m_pane_window(pane.window)
     {
         wxGetApp().UpdateFrameDarkUI(this);
         // The title bar of this window moves it: no grip as well. (GetManager(this) is the main window's manager, not this
@@ -13482,19 +13489,79 @@ public:
             managed->CallAfter([managed, pane_window] { dock_from_window(managed, pane_window); });
         });
     }
+
+protected:
+    // A column of the sidebar goes where it goes when it is dragged by a title; the UV editor docks as wxAUI has it.
+    void OnMoving(const wxRect &window_rect, wxDirection dir) override
+    {
+        if (!column_moved(false))
+            wxAuiFloatingFrame::OnMoving(window_rect, dir);
+    }
+    void OnMoveFinished() override
+    {
+        if (!column_moved(true))
+            wxAuiFloatingFrame::OnMoveFinished();
+    }
+
+private:
+    bool column_moved(bool finished); // below
+
+    wxWindow *m_pane_window;
 };
 
 class AuiMgr : public wxAuiManager
 {
 public:
-    AuiMgr() : wxAuiManager(){}
+    AuiMgr() : wxAuiManager()
+    {
+        // The grip of a docked column drags it as its titles do. These run before wxAuiManager's own.
+        m_grip.on_move = [this](const wxPoint &pressed, const wxPoint &at, bool may_dock) { on_drag_column(m_grip_column, pressed, at, may_dock, false); };
+        m_grip.on_drop = [this](const wxPoint &pressed, const wxPoint &at, bool may_dock) { on_drag_column(m_grip_column, pressed, at, may_dock, true); };
+        m_grip.on_end  = [this] { HideHint(); };
+        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &event) {
+            const wxAuiDockUIPart *part   = HitTest(event.GetX(), event.GetY());
+            const int              column = part != nullptr && part->type == wxAuiDockUIPart::typeGripper ? column_of(part->pane->window) : -1;
+            if (column < 0 || !on_drag_column) {
+                event.Skip();
+                return;
+            }
+            m_grip_column = size_t(column);
+            m_grip.press(m_frame, m_frame->ClientToScreen(event.GetPosition()));
+        });
+        Bind(wxEVT_MOTION, [this](wxMouseEvent &event) { event.Skip(!m_grip.move(event)); });
+        Bind(wxEVT_LEFT_UP, [this](wxMouseEvent &event) { event.Skip(!m_grip.release(event)); });
+        Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent &event) { event.Skip(!m_grip.lost()); });
+    }
 
     // The windows of the sidebar's columns (by SidebarSections' column number). Set by Plater::priv.
     std::array<wxWindow *, SidebarSections::COUNT> columns{};
     // The close button of a floating column.
     std::function<void(size_t column)> on_close_column;
-    // A column was dropped on another one, above or below its sections.
-    std::function<void(size_t from, size_t into, bool above)> on_join_columns;
+    // A whole column is dragged from `pressed` to `at`, by its grip or, without a `pressed`, by the system with its window.
+    std::function<void(size_t column, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop)> on_drag_column;
+
+    // The hint of wxAUI at a place of our own: at once, as it follows the pointer, and without taking the keyboard from the
+    // main window.
+    void show_hint_at(const wxRect &rect)
+    {
+        if (rect.IsEmpty())
+            return HideHint();
+        if (m_hintWnd == nullptr)
+            return ShowHint(rect);
+        if (m_lastHint == rect && m_hintWnd->IsShown())
+            return;
+        m_lastHint = rect;
+        m_hintFadeTimer.Stop();
+        m_hintWnd->SetSize(rect);
+        m_hintWnd->SetTransparent(m_hintFadeMax);
+        if (!m_hintWnd->IsShown())
+            m_hintWnd->ShowWithoutActivating();
+#ifdef __WXMSW__
+        ::SetWindowPos(m_hintWnd->GetHWND(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#else
+        m_hintWnd->Raise();
+#endif
+    }
 
     // -1: not a column.
     int column_of(const wxWindow *window) const
@@ -13520,24 +13587,6 @@ public:
             if (!other && (ours || side))
                 m_docks.RemoveAt(d);
         }
-    }
-
-    // Two columns are never docked one above the other with a sash between them: a column dropped there joins the other one.
-    bool ProcessDockResult(wxAuiPaneInfo &target, const wxAuiPaneInfo &new_pos) override
-    {
-        const int from = column_of(target.window);
-        if (from >= 0 && new_pos.IsDocked() && target.name != "__HINT__") // the hint shows the place above or below
-            for (size_t i = 0; i < m_panes.GetCount(); ++i) {
-                const wxAuiPaneInfo &pane = m_panes[i];
-                const int            into = column_of(pane.window);
-                if (into < 0 || into == from || !pane.IsShown() || !pane.IsDocked() || pane.dock_direction != new_pos.dock_direction ||
-                    pane.dock_layer != new_pos.dock_layer || pane.dock_row != new_pos.dock_row)
-                    continue;
-                if (on_join_columns)
-                    on_join_columns(size_t(from), size_t(into), new_pos.dock_pos < pane.dock_pos);
-                return false; // it floats until then
-            }
-        return wxAuiManager::ProcessDockResult(target, new_pos);
     }
 
     virtual wxAuiFloatingFrame* CreateFloatingFrame(wxWindow* parent, const wxAuiPaneInfo& p) override
@@ -13605,7 +13654,22 @@ public:
             pane.FloatingSize(shown.w, shown.h);
         }
     }
+
+private:
+    PressDrag m_grip;
+    size_t    m_grip_column{ 0 };
 };
+
+bool FloatFrame::column_moved(bool finished)
+{
+    auto *    mgr    = dynamic_cast<AuiMgr *>(GetOwnerManager());
+    const int column = mgr != nullptr ? mgr->column_of(m_pane_window) : -1;
+    if (column < 0 || !mgr->on_drag_column)
+        return false;
+    mgr->GetPane(m_pane_window).floating_pos = GetPosition();
+    mgr->on_drag_column(size_t(column), wxDefaultPosition, wxGetMousePosition(), !(wxGetKeyState(WXK_CONTROL) || wxGetKeyState(WXK_ALT)), finished);
+    return true;
+}
 
 static void dock_from_window(wxWindow *managed, wxWindow *pane_window)
 {
@@ -14098,6 +14162,11 @@ struct Plater::priv
     void change_columns(const ColumnsLayout &layout); // the user's change: applied and saved
     void fit_floating_columns();
     void watch_columns();
+    // A section or a column is dragged to `at` (screen): shows where it would go, or puts it there. No `pressed`: the system
+    // moves its window.
+    void drag_sections(const SidebarSections::Dragged &what, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop);
+    SidebarSections::Scene drag_scene() const;
+    SidebarSections::Rect  window_for(const SidebarSections::Dragged &what, const ColumnsLayout &layout, const wxPoint &pressed, const wxPoint &at) const;
     void save_window_layout();
     Sidebar::DockingState column_docking_state(size_t column) const;
     Sidebar::DockingState get_sidebar_docking_state();
@@ -14726,13 +14795,8 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         SidebarSections::close_window(layout.arrangement, layout.places, column);
         change_columns(layout);
     };
-    m_aui_mgr.on_join_columns = [this](size_t from, size_t into, bool above) {
-        // Not in wxAUI's own drop.
-        this->q->CallAfter([this, from, into, above] {
-            ColumnsLayout layout = columns_layout();
-            SidebarSections::merge(layout.arrangement, layout.places, from, into, above);
-            change_columns(layout);
-        });
+    m_aui_mgr.on_drag_column = [this](size_t column, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop) {
+        drag_sections({column, {}}, pressed, at, may_dock, drop);
     };
 
     // UV editor pane for GLGizmoTextureDisplacement's LSCM unwrap preview - a resizable/dockable
@@ -15617,6 +15681,105 @@ void Plater::priv::watch_columns()
         s_columns_layout = now;
     } else
         save_window_layout();
+}
+
+static SidebarSections::Rect to_rect(const wxRect &rect) { return {rect.x, rect.y, rect.width, rect.height}; }
+
+SidebarSections::Scene Plater::priv::drag_scene() const
+{
+    SidebarSections::Scene scene;
+    AuiMgr &               mgr = const_cast<AuiMgr &>(m_aui_mgr);
+    wxRect                 area(q->ClientToScreen(wxPoint(0, 0)), q->GetClientSize());
+    scene.sash = mgr.GetArtProvider()->GetMetric(wxAUI_DOCKART_SASH_SIZE);
+    // The UV editor is docked at an edge of its own.
+    if (const wxAuiPaneInfo &uv = mgr.GetPane("uv_editor"); uv.IsOk() && uv.IsShown() && uv.IsDocked()) {
+        const wxRect pane(q->ClientToScreen(uv.rect.GetPosition()), uv.rect.GetSize());
+        const int    w = pane.width + scene.sash, h = pane.height + scene.sash;
+        switch (uv.dock_direction) {
+        case wxAUI_DOCK_LEFT: area.x += w; [[fallthrough]];
+        case wxAUI_DOCK_RIGHT: area.width -= w; break;
+        case wxAUI_DOCK_TOP: area.y += h; [[fallthrough]];
+        case wxAUI_DOCK_BOTTOM: area.height -= h; break;
+        }
+    }
+    scene.area = to_rect(area);
+    scene.view = to_rect(panel_3d->GetScreenRect());
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        const wxAuiPaneInfo &pane = mgr.GetPane(sidebar->column_window(i));
+        if (!pane.IsShown())
+            continue;
+        if (pane.IsFloating()) {
+            if (pane.frame != nullptr && pane.frame->IsShown())
+                scene.columns[i] = to_rect(pane.frame->GetRect());
+            continue;
+        }
+        wxRect    rect = pane.window->GetScreenRect();
+        const int grip = mgr.GetArtProvider()->GetMetric(wxAUI_DOCKART_GRIPPER_SIZE);
+        rect.y -= grip;
+        rect.height += grip;
+        scene.columns[i] = to_rect(rect);
+    }
+    for (const SidebarSections::Section section : SidebarSections::ALL)
+        scene.sections[size_t(section)] = to_rect(sidebar->section_panel(section)->GetScreenRect());
+    scene.width       = 42 * wxGetApp().room_em_unit();
+    scene.column_edge = q->FromDIP(10);
+    scene.view_edge   = q->FromDIP(24);
+    scene.bar         = q->FromDIP(6);
+    return scene;
+}
+
+// A window moves with the pointer; a new one opens with its title under it.
+SidebarSections::Rect Plater::priv::window_for(const SidebarSections::Dragged &what, const ColumnsLayout &layout, const wxPoint &pressed, const wxPoint &at) const
+{
+    const SidebarSections::Placement &place = layout.places[what.column];
+    const bool                        whole = SidebarSections::whole_column(layout.arrangement, what);
+    if (whole && place.floating) {
+        SidebarSections::Rect window = place.window;
+        if (pressed.IsFullySpecified()) {
+            window.x += at.x - pressed.x;
+            window.y += at.y - pressed.y;
+        }
+        return window;
+    }
+    const wxPoint pos = at - q->FromDIP(wxPoint(40, 12));
+    wxSize        size;
+    if (whole && place.window.w > 0 && place.window.h > 0)
+        size = {place.window.w, place.window.h};
+    else {
+        int height = 0;
+        for (const SidebarSections::Section section : SidebarSections::dragged_sections(layout.arrangement, what))
+            height += sidebar->section_panel(section)->GetSize().GetHeight();
+        size = {sidebar->section_panel(SidebarSections::dragged_sections(layout.arrangement, what).front())->GetSize().GetWidth() + q->FromDIP(16),
+                std::clamp(height + q->FromDIP(40), q->FromDIP(200), std::max(q->FromDIP(200), 90 * wxGetApp().room_em_unit()))};
+    }
+    return {pos.x, pos.y, size.x, size.y};
+}
+
+void Plater::priv::drag_sections(const SidebarSections::Dragged &what, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop)
+{
+    using Kind = SidebarSections::Drop::Kind;
+    const ColumnsLayout layout = columns_layout();
+    if (!sidebar_layout.is_enabled || layout.arrangement.column(what.column).empty())
+        return m_aui_mgr.HideHint();
+    const SidebarSections::Scene scene  = drag_scene();
+    const SidebarSections::Drop  target = SidebarSections::drop_at(layout.arrangement, layout.places, what, at.x, at.y, may_dock, scene);
+    const SidebarSections::Rect  window = window_for(what, layout, pressed, at);
+    const bool                   moved_by_system = target.kind == Kind::Window && !pressed.IsFullySpecified();
+    if (!drop) {
+        const SidebarSections::Rect hint = moved_by_system ? SidebarSections::Rect() :
+                                                             SidebarSections::drop_hint(layout.arrangement, layout.places, what, target, window, scene);
+        m_aui_mgr.show_hint_at({hint.x, hint.y, hint.w, hint.h});
+        return;
+    }
+    m_aui_mgr.HideHint();
+    if (target.kind == Kind::None || moved_by_system)
+        return;
+    // After the event: the title that was dragged moves to another window, and a window that was dropped goes.
+    q->CallAfter([this, what, target, window] {
+        ColumnsLayout now = columns_layout();
+        if (SidebarSections::apply_drop(now.arrangement, now.places, what, target, window))
+            change_columns(now);
+    });
 }
 
 void Plater::priv::save_window_layout()
@@ -27964,6 +28127,13 @@ void Plater::move_sidebar_section(SidebarSections::Section section, SidebarSecti
         reveal_sidebar_section(section);
     });
 }
+
+void Plater::drag_sidebar_section(SidebarSections::Section section, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop)
+{
+    p->drag_sections({p->sidebar->arrangement().column_of(section), section}, pressed, at, may_dock, drop);
+}
+
+void Plater::end_sidebar_drag() { p->m_aui_mgr.HideHint(); }
 
 void Plater::raise_sidebar_section(SidebarSections::Section section)
 {

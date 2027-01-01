@@ -72,13 +72,17 @@ bool Arrangement::move(Section section, int by)
     return true;
 }
 
-size_t Arrangement::merge(size_t from, size_t into, bool above)
+size_t Arrangement::insert(const std::vector<Section> &sections, size_t into, size_t index)
 {
-    if (from >= COUNT || into >= COUNT || from == into || m_columns[from].empty() || m_columns[into].empty())
+    if (into >= COUNT || sections.empty())
         return 0;
-    std::vector<Section> &target = m_columns[into];
-    target.insert(above ? target.begin() : target.end(), m_columns[from].begin(), m_columns[from].end());
-    m_columns[from].clear();
+    const auto moves = [&sections](Section section) { return std::find(sections.begin(), sections.end(), section) != sections.end(); };
+    std::vector<Section> target = m_columns[into];
+    index                       = std::min(index, target.size());
+    index -= size_t(std::count_if(target.begin(), target.begin() + index, moves));
+    for (std::vector<Section> &column : m_columns)
+        column.erase(std::remove_if(column.begin(), column.end(), moves), column.end());
+    m_columns[into].insert(m_columns[into].begin() + index, sections.begin(), sections.end());
     return fill_first();
 }
 
@@ -223,10 +227,179 @@ void close_window(Arrangement &arrangement, Placements &places, size_t column)
     separate(arrangement, places);
 }
 
-void merge(Arrangement &arrangement, Placements &places, size_t from, size_t into, bool above)
+// ---- Dragging ----------------------------------------------------------------------------------------------------------------
+
+bool whole_column(const Arrangement &arrangement, const Dragged &what)
 {
-    take_over(places, arrangement.merge(from, into, above));
+    return !what.section || arrangement.column(what.column).size() <= 1;
+}
+
+std::vector<Section> dragged_sections(const Arrangement &arrangement, const Dragged &what)
+{
+    return whole_column(arrangement, what) ? arrangement.column(what.column) : std::vector<Section>{*what.section};
+}
+
+std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placements &places, Side side)
+{
+    std::vector<size_t> out;
+    for (size_t i = 0; i < COUNT; ++i)
+        if (!arrangement.column(i).empty() && !places[i].floating && places[i].side == side)
+            out.push_back(i);
+    std::stable_sort(out.begin(), out.end(), [&places](size_t a, size_t b) {
+        return places[a].layer != places[b].layer ? places[a].layer > places[b].layer : places[a].row < places[b].row;
+    });
+    return out;
+}
+
+std::array<Rect, COUNT> column_rects(const Arrangement &arrangement, const Placements &places, const Scene &scene)
+{
+    std::array<Rect, COUNT> out;
+    for (const Side side : {Side::Left, Side::Right}) {
+        int used = 0;
+        for (const size_t column : docked_columns(arrangement, places, side)) {
+            const int width = places[column].width > 0 ? places[column].width : scene.width;
+            out[column]     = {side == Side::Left ? scene.area.x + used : scene.area.x + scene.area.w - used - width, scene.area.y, width,
+                               scene.area.h};
+            used += width + scene.sash;
+        }
+    }
+    return out;
+}
+
+Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene)
+{
+    const bool whole = whole_column(arrangement, what);
+    const Drop window{Drop::Kind::Window};
+
+    // Number `outside` among the columns of a side: a column that moves as a whole is not one of them.
+    const auto beside = [&](size_t column, bool nearer_to_view) {
+        Drop drop{Drop::Kind::Column, places[column].side};
+        for (const size_t other : docked_columns(arrangement, places, drop.side)) {
+            if (other == column) {
+                drop.outside += nearer_to_view ? 1 : 0;
+                break;
+            }
+            drop.outside += whole && other == what.column ? 0 : 1;
+        }
+        return drop;
+    };
+
+    // The windows are above the docked columns.
+    for (const bool floating : {true, false})
+        for (size_t i = 0; i < COUNT; ++i) {
+            const Rect &rect = scene.columns[i];
+            if (arrangement.column(i).empty() || places[i].floating != floating || !rect.contains(x, y))
+                continue;
+            // A window that is dragged is always under the pointer: what counts is what lies below it.
+            if (whole && floating && i == what.column)
+                continue;
+            if (!may_dock)
+                return window;
+            // A docked column has to leave its place first.
+            if (whole && i == what.column)
+                return {};
+            if (!floating) {
+                const bool left = x < rect.x + scene.column_edge, right = x >= rect.x + rect.w - scene.column_edge;
+                if (left || right)
+                    return beside(i, left == (places[i].side == Side::Right));
+            }
+            const std::vector<Section> &column = arrangement.column(i);
+            Drop                        join{Drop::Kind::Join};
+            join.into = i;
+            while (join.index < column.size()) {
+                const Rect &section = scene.sections[size_t(column[join.index])];
+                if (y < section.y + section.h / 2)
+                    break;
+                ++join.index;
+            }
+            if (i == what.column) {
+                const size_t at = size_t(std::find(column.begin(), column.end(), *what.section) - column.begin());
+                if (join.index == at || join.index == at + 1)
+                    return {};
+            }
+            return join;
+        }
+
+    if (may_dock && scene.view.contains(x, y)) {
+        const bool left = x < scene.view.x + scene.view_edge, right = x >= scene.view.x + scene.view.w - scene.view_edge;
+        if (left || right) {
+            Drop drop{Drop::Kind::Column, left ? Side::Left : Side::Right};
+            for (const size_t other : docked_columns(arrangement, places, drop.side))
+                drop.outside += whole && other == what.column ? 0 : 1;
+            return drop;
+        }
+    }
+    return window;
+}
+
+bool apply_drop(Arrangement &arrangement, Placements &places, const Dragged &what, const Drop &drop, const Rect &window)
+{
+    if (what.column >= COUNT || arrangement.column(what.column).empty())
+        return false;
+    const Arrangement  before        = arrangement;
+    const Placements   before_places = places;
+    const bool         whole         = whole_column(arrangement, what);
+    const auto         own_column    = [&] {
+        const size_t to = whole ? what.column : arrangement.own_column(*what.section);
+        if (to != what.column)
+            places[to] = places[what.column];
+        return to;
+    };
+    switch (drop.kind) {
+    case Drop::Kind::None: return false;
+    case Drop::Kind::Window: {
+        const size_t to     = own_column();
+        places[to].floating = true;
+        places[to].window   = window;
+        break;
+    }
+    case Drop::Kind::Column: {
+        const size_t to     = own_column();
+        places[to].floating = true; // not one of the docked ones
+        std::vector<size_t> order = docked_columns(arrangement, places, drop.side);
+        order.insert(order.begin() + std::min(drop.outside, order.size()), to);
+        places[to].floating = false;
+        places[to].side     = drop.side;
+        // Layer 0 is the UV editor's, which docks beside them.
+        for (size_t i = 0; i < order.size(); ++i) {
+            places[order[i]].layer = int(order.size() - i);
+            places[order[i]].row   = 0;
+        }
+        break;
+    }
+    case Drop::Kind::Join:
+        if (drop.into >= COUNT || arrangement.column(drop.into).empty())
+            return false;
+        take_over(places, arrangement.insert(dragged_sections(arrangement, what), drop.into, drop.index));
+        break;
+    }
     separate(arrangement, places);
+    return arrangement != before || places != before_places;
+}
+
+Rect drop_hint(const Arrangement &arrangement, const Placements &places, const Dragged &what, const Drop &drop, const Rect &window, const Scene &scene)
+{
+    switch (drop.kind) {
+    case Drop::Kind::None: break;
+    case Drop::Kind::Window: return window;
+    case Drop::Kind::Column: {
+        Arrangement arranged = arrangement;
+        Placements  placed   = places;
+        apply_drop(arranged, placed, what, drop, window);
+        return column_rects(arranged, placed, scene)[arranged.column_of(dragged_sections(arrangement, what).front())];
+    }
+    case Drop::Kind::Join: {
+        const std::vector<Section> &column = arrangement.column(drop.into);
+        if (column.empty())
+            break;
+        const Rect &rect  = scene.columns[drop.into];
+        const bool  below = drop.index >= column.size();
+        const Rect &next  = scene.sections[size_t(below ? column.back() : column[drop.index])];
+        const int   y     = (below ? next.y + next.h : next.y) - scene.bar / 2;
+        return {next.x, std::clamp(y, rect.y, std::max(rect.y, rect.y + rect.h - scene.bar)), next.w, scene.bar};
+    }
+    }
+    return {};
 }
 
 // ---- Saving ------------------------------------------------------------------------------------------------------------------
