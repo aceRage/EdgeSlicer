@@ -249,7 +249,8 @@ CustomViewLayout frequent_file(const std::string &list, const std::string &secti
 }
 Keys frequent_in(const std::string &list)
 {
-    const FrequentPage page = frequent_page_rows(&frequent_file(list, "null").process, false);
+    const CustomViewSets sets = frequent_file(list, "null").process;
+    const FrequentPage   page = frequent_page_rows(&sets, false);
     CHECK(page.size() <= 1);
     return loose(page);
 }
