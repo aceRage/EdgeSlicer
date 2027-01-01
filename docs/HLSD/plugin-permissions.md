@@ -219,7 +219,8 @@ with its question, limits and refusals:
   `WM_COPYDATA` with `dwData` 1 and a command line of at most 512 KiB, 32 files; the first
   item (the program), options and links are dropped. It takes a message only when one of the
   helper's own threads is the one that waits for it (Wait Chain Traversal; window hooks do
-  not tell the sender's process). What cannot be checked is dropped. Files sent together
+  not tell the sender's process). What cannot be checked is dropped, and so is everything in
+  the second after a message from another program. Files sent together
   are one import, and a run's result waits until its files are answered.
 - Program: `shutil.which("orca-slicer")` (and `OrcaSlicer`, `orca_slicer`, `edgeslicer`)
   gives the path of a small text file, not a program. `subprocess`, `os.system` and

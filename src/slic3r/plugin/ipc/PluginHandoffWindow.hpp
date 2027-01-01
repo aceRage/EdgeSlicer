@@ -13,7 +13,9 @@
 // (the hooks that claim to say so answer "yes" for every other thread, of any process), so the
 // window checks it itself: before it answers, a thread of this process must be waiting in a send to
 // this window, and after it has answered that thread must have been released. Another program's
-// message releases only that program. A message that cannot be checked is dropped.
+// message releases only that program. A message that cannot be checked is dropped, and so is every
+// message in the second after one from elsewhere: while another program sends all the time, this window
+// takes nothing.
 
 #include <functional>
 #include <memory>

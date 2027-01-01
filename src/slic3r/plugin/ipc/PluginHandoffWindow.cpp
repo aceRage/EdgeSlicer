@@ -63,7 +63,13 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr DWORD k_start_wait_ms   = 5000;
-constexpr DWORD k_release_wait_ms = 500;
+// A released thread shows at once or a moment later; the shorter this is, the less room there is for a
+// send that ends by its own time limit just then. Looked at three times at least.
+constexpr DWORD k_release_wait_ms = 50;
+// After a message from elsewhere, or one that could not be checked, none is taken for this long. A
+// sender that gives up (SendMessageTimeout) looks like one that got its answer, and it gives up only
+// when it had to wait, which is when such messages came before it.
+constexpr DWORD k_distrust_ms = 1000;
 constexpr UINT  k_msg_stop        = WM_APP + 1;
 
 enum class WaitState
@@ -110,6 +116,12 @@ std::vector<Sender> own_senders(HWCT session, DWORD window_tid)
     for (BOOL ok = ::Thread32First(snapshot, &entry); ok; ok = ::Thread32Next(snapshot, &entry)) {
         if (entry.th32OwnerProcessID != pid || entry.th32ThreadID == window_tid)
             continue;
+        // Only a thread that uses windows can be in a send. Asking for the others' wait chains costs
+        // about 1 ms each in the sandbox and 20 ms outside it, and number libraries have dozens.
+        GUITHREADINFO gui{};
+        gui.cbSize = sizeof(gui);
+        if (!::GetGUIThreadInfo(entry.th32ThreadID, &gui))
+            continue;
         Sender s;
         s.tid = entry.th32ThreadID;
         if (wait_state(session, s.tid, window_tid, s.switches) != WaitState::Sending)
@@ -121,12 +133,27 @@ std::vector<Sender> own_senders(HWCT session, DWORD window_tid)
     return out;
 }
 
+// Leaves those that are still in that same wait.
+void keep_waiting(HWCT session, DWORD window_tid, std::vector<Sender>& senders)
+{
+    for (auto it = senders.begin(); it != senders.end();) {
+        DWORD switches = 0;
+        if (wait_state(session, it->tid, window_tid, switches) == WaitState::Sending && switches == it->switches)
+            ++it;
+        else {
+            if (it->thread != nullptr)
+                ::CloseHandle(it->thread);
+            it = senders.erase(it);
+        }
+    }
+}
+
 // The message has been answered: was one of `senders` let go by that? Only the sender of this message
 // is; every other one waits for its own, which this thread has not read yet.
 bool one_was_released(HWCT session, DWORD window_tid, const std::vector<Sender>& senders)
 {
     const auto deadline = Clock::now() + std::chrono::milliseconds(k_release_wait_ms);
-    while (!senders.empty()) {
+    for (int looks = 1; !senders.empty(); ++looks) {
         for (const Sender& s : senders) {
             if (s.thread != nullptr && ::WaitForSingleObject(s.thread, 0) == WAIT_OBJECT_0)
                 return true;
@@ -140,7 +167,7 @@ bool one_was_released(HWCT session, DWORD window_tid, const std::vector<Sender>&
             case WaitState::Unknown: break;
             }
         }
-        if (Clock::now() >= deadline)
+        if (looks >= 3 && Clock::now() >= deadline)
             break;
         ::Sleep(1);
     }
@@ -167,6 +194,7 @@ struct PluginHandoffWindow::Impl
     // Window thread only, after the start.
     HWCT  session    = nullptr;
     DWORD window_tid = 0;
+    Clock::time_point distrust_until{};
 
     std::mutex              mutex;
     std::condition_variable cv;
@@ -254,9 +282,15 @@ struct PluginHandoffWindow::Impl
             }
         } close_senders{senders};
         // The answer, at once as OrcaSlicer gives it. `data` is gone from here on.
+        keep_waiting(session, window_tid, senders);
         ::ReplyMessage(TRUE);
         if (!one_was_released(session, window_tid, senders)) {
+            distrust_until = Clock::now() + std::chrono::milliseconds(k_distrust_ms);
             log("a message that did not come from this plugin was dropped");
+            return TRUE;
+        }
+        if (Clock::now() < distrust_until) {
+            log("a message was dropped: another program has just sent one");
             return TRUE;
         }
         std::vector<std::string> paths;

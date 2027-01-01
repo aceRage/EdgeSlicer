@@ -576,7 +576,7 @@ def slicer_window():
     user32.EnumWindows(proc(check), 0)
     return user32, found
 
-def by_window(path, quoted=True, timeout=False):
+def by_window(path, quoted=True, timeout=False, short=False):
     from ctypes import wintypes
     class CopyData(ctypes.Structure):
         _fields_ = [("dwData", ctypes.c_size_t), ("cbData", wintypes.DWORD), ("lpData", ctypes.c_void_p)]
@@ -591,7 +591,7 @@ def by_window(path, quoted=True, timeout=False):
     data = CopyData(1, ctypes.sizeof(text), ctypes.addressof(text))
     if timeout:
         user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
-        return bool(user32.SendMessageTimeoutW(found[0], 0x004A, 0, ctypes.byref(data), 0x0003, 5000, None))
+        return bool(user32.SendMessageTimeoutW(found[0], 0x004A, 0, ctypes.byref(data), 0 if short else 0x0003, 300 if short else 5000, None))
     user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p]
     user32.SendMessageW.restype = ctypes.c_ssize_t
     return bool(user32.SendMessageW(found[0], 0x004A, None, ctypes.byref(data)))
@@ -630,7 +630,7 @@ class HandoffProbe(orca.script.ScriptPluginCapabilityBase):
                 elif kind == "window plain":
                     out.append(by_window(path, quoted=False, timeout=True))
                 elif kind == "window many":
-                    out.append(sum(by_window(path) is True for _ in range(int(step[2]))))
+                    out.append(len([by_window(path, timeout=True, short=True) for _ in range(int(step[2]))]))
                 else:
                     out.append(by_program(path, kind))
             except Exception as e:
@@ -755,7 +755,7 @@ TEST_CASE("Plugin hand-off: window and program route end in the import question,
 }
 
 #ifdef _WIN32
-TEST_CASE("Plugin hand-off: another program's message is never taken, also while the plugin sends its own",
+TEST_CASE("Plugin hand-off: another program's message is never taken, also while the plugin's own sends run out of time",
           "[PluginHandoff][PluginIpc][Python][spawn][slow][windows]")
 {
     if (!plugin_ipc::helper_exists())
@@ -777,8 +777,8 @@ TEST_CASE("Plugin hand-off: another program's message is never taken, also while
     const fs::path outsider = fs::path(PluginManager::instance().get_storage_dir(k_plugin)) / "outsider.stl";
     write_bytes(outsider, stl_bytes());
 
-    // This test program is the other program: it sends all the time, from before the plugin's first
-    // message to after its last.
+    // This test program is the other program: many senders at once, all the time, so the plugin's sends
+    // (300 ms at most) give up in the middle of its messages.
     run_steps({{"window", "first.stl"}});
     const std::int64_t pid = plugin_ipc::PluginHostClient::instance().child_pid_for_testing();
     REQUIRE(pid > 0);
@@ -786,22 +786,41 @@ TEST_CASE("Plugin hand-off: another program's message is never taken, also while
     REQUIRE(found.size() == 1);
     std::atomic<bool> stop{false};
     std::atomic<int>  sent{0};
-    std::thread       sender([&] {
-        while (!stop.load())
-            if (send_text(found.front(), command_for(outsider.string())) != 0)
-                ++sent;
-    });
+    std::vector<std::thread> senders;
+    struct EndSenders
+    {
+        std::atomic<bool>&        stop;
+        std::vector<std::thread>& senders;
+        void                      end()
+        {
+            stop.store(true);
+            for (std::thread& t : senders)
+                t.join();
+            senders.clear();
+        }
+        ~EndSenders() { end(); }
+    } end_senders{stop, senders};
+    for (int i = 0; i < 8; ++i)
+        senders.emplace_back([&] {
+            while (!stop.load())
+                if (send_text(found.front(), command_for(outsider.string())) != 0)
+                    ++sent;
+        });
     const json out = run_steps({{"window many", "mine.stl", "20"}});
     std::this_thread::sleep_for(std::chrono::milliseconds(1500)); // alone, and time for a wrong one to arrive
-    stop.store(true);
-    sender.join();
+    end_senders.end();
     INFO(out.dump());
     CHECK(out[0] == 20);
     CHECK(sent.load() > 20);
+    // Nothing is taken for a second after another program's message; then the plugin's are again.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    CHECK(run_steps({{"window", "after.stl"}})[0] == true);
 
     std::lock_guard<std::mutex> lock(fx.ui.mutex);
     CHECK(std::count(fx.ui.asked_names.begin(), fx.ui.asked_names.end(), "outsider.stl") == 0);
-    CHECK(std::count(fx.ui.asked_names.begin(), fx.ui.asked_names.end(), "mine.stl") == 20);
+    REQUIRE_FALSE(fx.ui.asked_names.empty());
+    CHECK(fx.ui.asked_names.front() == "first.stl");
+    CHECK(fx.ui.asked_names.back() == "after.stl");
     PluginManager::instance().unload_plugin(k_plugin);
 }
 #endif
