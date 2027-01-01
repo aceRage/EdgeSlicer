@@ -170,6 +170,7 @@
 #include "ExtruderSettingsDialog.hpp"
 #include "Widgets/FilamentSwatches.hpp"
 #include "Widgets/NozzleStrip.hpp"
+#include "Widgets/CompactColumn.hpp"
 #include "Widgets/PressDrag.hpp"
 #include "Widgets/SidebarColumn.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
@@ -1565,9 +1566,13 @@ struct Sidebar::priv
     std::array<wxPanel *, SidebarSections::COUNT> sections{};
     // The columns the sections are in: 0 is `scrolled`, the others are windows beside the sidebar, hidden while they are empty.
     std::array<SidebarColumn *, SidebarSections::COUNT> columns{};
+    // ... and the windows over the 3D view that hold them instead while they are compact. None where that is not supported.
+    std::array<CompactColumn *, SidebarSections::COUNT> compact_columns{};
+    std::array<bool, SidebarSections::COUNT>            compact{};
     SidebarSections::Arrangement                        arrangement;
-    std::array<wxWeakRef<wxWindow>, SidebarSections::COUNT> column_refs;    // columns 1 and 2: not children of the sidebar
-    std::array<wxWeakRef<wxWindow>, SidebarSections::COUNT> frozen_columns; // see Sidebar::DoFreeze()
+    // The windows above that are not children of the sidebar.
+    std::array<wxWeakRef<wxWindow>, 2 * SidebarSections::COUNT> column_refs;
+    std::array<wxWeakRef<wxWindow>, 2 * SidebarSections::COUNT> frozen_columns; // see Sidebar::DoFreeze()
     PlaterPresetComboBox *combo_print = nullptr; // Ultra: never created in this fork (the Process tab owns the process combo); keep it null, not garbage
     std::vector<PlaterPresetComboBox*> combos_filament;
     int editing_filament = -1;
@@ -4410,9 +4415,9 @@ Sidebar::Sidebar(Plater *parent)
 Sidebar::~Sidebar()
 {
     // The sections go with the sidebar, whichever window they were in. (A column that is gone took its sections along.)
-    for (size_t i = 1; i < SidebarSections::COUNT; ++i)
-        if (wxWindow *column = p->column_refs[i].get(); column != nullptr && !p->arrangement.column(i).empty()) {
-            static_cast<SidebarColumn *>(column)->release();
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i)
+        if (wxWindow *window = p->column_refs[p->compact[i] ? SidebarSections::COUNT + i : i].get(); window != nullptr && !p->arrangement.column(i).empty()) {
+            column(i)->release();
             for (const SidebarSections::Section section : p->arrangement.column(i)) {
                 section_panel(section)->Hide();
                 section_panel(section)->Reparent(p->scrolled);
@@ -4422,21 +4427,44 @@ Sidebar::~Sidebar()
 
 wxPanel *Sidebar::section_panel(SidebarSections::Section section) const { return p->sections[size_t(section)]; }
 
-SidebarColumn *Sidebar::column(size_t index) const { return p->columns[index]; }
+void Sidebar::make_compact_columns(wxWindow *view)
+{
+    if (!CompactColumn::SUPPORTED)
+        return;
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        p->compact_columns[i]                       = new CompactColumn(view, "sidebar_compact_" + std::to_string(i + 1));
+        p->column_refs[SidebarSections::COUNT + i] = p->compact_columns[i];
+    }
+}
+
+bool Sidebar::is_compact(size_t index) const { return p->compact[index]; }
+
+CompactColumn *Sidebar::compact_column(size_t index) const { return p->compact_columns[index]; }
+
+SidebarColumn *Sidebar::pane_column(size_t index) const { return p->columns[index]; }
+
+SidebarColumn *Sidebar::column(size_t index) const { return p->compact[index] ? p->compact_columns[index]->column() : p->columns[index]; }
 
 wxWindow *Sidebar::column_window(size_t index) const
 {
     return index == 0 ? static_cast<wxWindow *>(const_cast<Sidebar *>(this)) : p->columns[index];
 }
 
-wxWindow *Sidebar::column_window(SidebarSections::Section section) const { return column_window(p->arrangement.column_of(section)); }
+wxWindow *Sidebar::column_window(SidebarSections::Section section) const
+{
+    const size_t index = p->arrangement.column_of(section);
+    return p->compact[index] ? p->compact_columns[index] : column_window(index);
+}
 
 const SidebarSections::Arrangement &Sidebar::arrangement() const { return p->arrangement; }
 
 void Sidebar::fill_columns()
 {
-    for (SidebarColumn *column : p->columns)
-        column->release();
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        p->columns[i]->release();
+        if (p->compact_columns[i] != nullptr)
+            p->compact_columns[i]->column()->release();
+    }
     for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
         std::vector<wxWindow *> panels;
         wxWindow *              growing = nullptr;
@@ -4446,13 +4474,16 @@ void Sidebar::fill_columns()
             if (section == SidebarSections::Section::Process)
                 growing = panels.back();
         }
-        p->columns[i]->hold(panels, growing);
+        column(i)->hold(panels, growing);
     }
 }
 
-void Sidebar::place_sections(const SidebarSections::Arrangement &arrangement)
+void Sidebar::place_sections(const SidebarSections::Arrangement &arrangement, const SidebarSections::Placements &places)
 {
-    if (arrangement == p->arrangement)
+    std::array<bool, SidebarSections::COUNT> compact{};
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i)
+        compact[i] = p->compact_columns[i] != nullptr && SidebarSections::is_compact(arrangement, places, i);
+    if (arrangement == p->arrangement && compact == p->compact)
         return;
     // The keyboard leaves a section that moves: a value that is being typed is taken over first.
     if (wxWindow *focus = wxWindow::FindFocus(); focus != nullptr)
@@ -4463,13 +4494,14 @@ void Sidebar::place_sections(const SidebarSections::Arrangement &arrangement)
                     break;
                 }
     p->arrangement = arrangement;
+    p->compact     = compact;
     fill_columns();
 }
 
 void Sidebar::DoFreeze()
 {
     wxPanel::DoFreeze();
-    for (size_t i = 1; i < SidebarSections::COUNT; ++i)
+    for (size_t i = 0; i < p->column_refs.size(); ++i)
         // wxWidgets calls this again when a hidden frozen window is shown: each column is frozen once.
         if (wxWindow *column = p->column_refs[i].get(); column != nullptr && p->frozen_columns[i].get() != column) {
             column->Freeze();
@@ -13492,17 +13524,7 @@ public:
     // Every floating window has its own copy.
     wxAuiDockArt *Clone() override { return new DockArt(*this); }
 
-    void DrawGripper(wxDC &dc, wxWindow *window, const wxRect &rect, wxAuiPaneInfo &) override
-    {
-        dc.SetPen(*wxTRANSPARENT_PEN);
-        dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#F1F1F1"))));
-        dc.DrawRectangle(rect);
-        const int dot  = window->FromDIP(2);
-        const int step = window->FromDIP(6);
-        dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#ACACAC"))));
-        for (int i = -2; i <= 2; ++i)
-            dc.DrawRectangle(rect.x + rect.width / 2 + i * step - dot / 2, rect.y + (rect.height - dot) / 2, dot, dot);
-    }
+    void DrawGripper(wxDC &dc, wxWindow *window, const wxRect &rect, wxAuiPaneInfo &) override { draw_column_grip(dc, window, rect); }
 };
 
 // The panes of the sidebar's columns. An empty column has a hidden pane.
@@ -14218,6 +14240,14 @@ struct Plater::priv
     // moves its window.
     void drag_sections(const SidebarSections::Dragged &what, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop);
     SidebarSections::Scene drag_scene() const;
+    // The docked columns without the Process section lie over the 3D view, as high as their sections.
+    void                   setup_compact_columns();
+    void                   place_compact_columns();
+    void                   fill_compact_scene(SidebarSections::Scene &scene) const;
+    std::array<bool, SidebarSections::COUNT> m_compact_shown{};
+    // What they take of the view at the left and the right: how far each one reaches into it and down.
+    std::array<std::vector<wxSize>, 2>       m_view_covered;
+    bool                                     m_placing_compact{ false };
     SidebarSections::Rect  window_for(const SidebarSections::Dragged &what, const ColumnsLayout &layout, const wxPoint &pressed, const wxPoint &at) const;
     void save_window_layout();
     Sidebar::DockingState column_docking_state(size_t column) const;
@@ -14880,6 +14910,8 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     panel_3d->SetSizer(panel_sizer);
     m_aui_mgr.AddPane(panel_3d, wxAuiPaneInfo().Name("main").CenterPane().PaneBorder(false));
 
+    setup_compact_columns();
+
     m_default_window_layout = m_aui_mgr.SavePerspective();
 
     {
@@ -14914,11 +14946,11 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                 place.window.w = TextSize::layout_width(place.window.w, saved_text_size, TextSize::percent());
             }
             SidebarSections::separate(columns.arrangement, columns.places);
-            this->sidebar->place_sections(columns.arrangement);
         }
+        this->sidebar->place_sections(columns.arrangement, columns.places);
         place_columns(columns);
         for (size_t i = 0; i < SidebarSections::COUNT; ++i)
-            this->sidebar->column(i)->on_layout = [this]() {
+            this->sidebar->pane_column(i)->on_layout = [this]() {
                 // Not at once: wxAUI lays a column out while it still makes its window, before the window has its size.
                 m_fit_columns = true;
                 wxWakeUpIdle();
@@ -15577,6 +15609,7 @@ void Plater::priv::update_sidebar(bool force_update) {
         return;
     }
     bool  needs_update = force_update;
+    std::array<bool, SidebarSections::COUNT> shown{};
 
     // Showcase has its own panel on the right; the print settings are not for it.
     const bool off = !sidebar_layout.is_enabled || is_showcase_shown();
@@ -15585,7 +15618,9 @@ void Plater::priv::update_sidebar(bool force_update) {
         // Only hide if empty, collapsed or is floating and is not 3d view
         const bool should_hide = off || this->sidebar->arrangement().column(i).empty() || sidebar_layout.is_collapsed ||
                                  (pane.IsFloating() && !sidebar_layout.show);
-        const bool should_show = !should_hide;
+        m_compact_shown[i]     = !should_hide && this->sidebar->is_compact(i);
+        shown[i]               = !should_hide;
+        const bool should_show = !should_hide && !m_compact_shown[i];
         if (should_show != pane.IsShown()) {
             pane.Show(should_show);
             needs_update = true;
@@ -15593,17 +15628,94 @@ void Plater::priv::update_sidebar(bool force_update) {
     }
 
     if (needs_update) {
-        notification_manager->set_sidebar_collapsed(sidebar.IsShown());
+        notification_manager->set_sidebar_collapsed(shown[0]);
         m_aui_mgr.Update();
         if (!q->is_active_project())
             m_aui_mgr.hide_floating_frames();
         fit_floating_columns();
     }
+    place_compact_columns();
+}
+
+void Plater::priv::setup_compact_columns()
+{
+    sidebar->make_compact_columns(panel_3d);
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        CompactColumn *host = sidebar->compact_column(i);
+        if (host == nullptr)
+            continue;
+        host->edge_colour  = [this] { return m_aui_mgr.GetArtProvider()->GetColour(wxAUI_DOCKART_SASH_COLOUR); };
+        host->grip.on_move = [this, i](const wxPoint &pressed, const wxPoint &at, bool may_dock) { drag_sections({i, {}}, pressed, at, may_dock, false); };
+        host->grip.on_drop = [this, i](const wxPoint &pressed, const wxPoint &at, bool may_dock) { drag_sections({i, {}}, pressed, at, may_dock, true); };
+        host->grip.on_end  = [this] { m_aui_mgr.HideHint(); };
+        host->on_width     = [this, i](int width) {
+            // Some of the view stays free.
+            const int      smallest = 42 * wxGetApp().room_em_unit();
+            wxAuiPaneInfo &pane     = m_aui_mgr.GetPane(sidebar->column_window(i));
+            pane.BestSize(std::clamp(width, smallest, std::max(smallest, panel_3d->GetClientSize().GetWidth() * 3 / 4)), pane.best_size.GetHeight());
+            place_compact_columns(); // saved by watch_columns() after the release
+        };
+        // At once: the column would scroll in its old height for a moment.
+        host->column()->on_layout = [this] { place_compact_columns(); };
+    }
+    panel_3d->Bind(wxEVT_SIZE, [this](wxSizeEvent &event) {
+        event.Skip();
+        place_compact_columns();
+    });
+}
+
+void Plater::priv::fill_compact_scene(SidebarSections::Scene &scene) const
+{
+    const wxAuiDockArt *art = const_cast<AuiMgr &>(m_aui_mgr).GetArtProvider();
+    scene.compact           = CompactColumn::SUPPORTED;
+    scene.width             = 42 * wxGetApp().room_em_unit();
+    scene.sash              = const_cast<wxAuiDockArt *>(art)->GetMetric(wxAUI_DOCKART_SASH_SIZE);
+    scene.frame             = const_cast<wxAuiDockArt *>(art)->GetMetric(wxAUI_DOCKART_GRIPPER_SIZE) + scene.sash;
+    for (const SidebarSections::Section section : SidebarSections::ALL)
+        scene.heights[size_t(section)] = sidebar->section_panel(section)->GetEffectiveMinSize().GetHeight();
+}
+
+void Plater::priv::place_compact_columns()
+{
+    if (m_placing_compact)
+        return;
+    m_placing_compact = true;
+    const ColumnsLayout    layout = columns_layout();
+    SidebarSections::Scene scene;
+    fill_compact_scene(scene);
+    const wxSize view  = panel_3d->GetClientSize();
+    const auto   rects = SidebarSections::compact_rects(layout.arrangement, layout.places, {0, 0, view.x, view.y}, scene);
+    std::array<std::vector<wxSize>, 2> covered;
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        CompactColumn *host = sidebar->compact_column(i);
+        if (host == nullptr)
+            continue;
+        const SidebarSections::Rect &rect = rects[i];
+        if (!m_compact_shown[i] || rect.w <= 0 || rect.h <= 0) {
+            host->Hide();
+            continue;
+        }
+        const bool right = layout.places[i].side == SidebarSections::Side::Right;
+        host->place({rect.x, rect.y, rect.w, rect.h}, right, scene.frame - scene.sash, scene.sash);
+        if (!host->IsShown())
+            host->show_over_view();
+        covered[right ? 1 : 0].emplace_back((right ? view.x - rect.x : rect.x + rect.w) + scene.sash, rect.y + rect.h);
+    }
+    m_placing_compact = false;
+    if (covered == m_view_covered)
+        return;
+    m_view_covered = std::move(covered);
+    // The view's own panels make room.
+    if (GLCanvas3D *canvas = q->get_current_canvas3D(); canvas != nullptr) {
+        canvas->set_as_dirty();
+        canvas->request_extra_frame();
+        wxWakeUpIdle();
+    }
 }
 
 void Plater::priv::reset_window_layout()
 {
-    sidebar->place_sections(SidebarSections::Arrangement());
+    sidebar->place_sections(SidebarSections::Arrangement(), SidebarSections::Placements());
     m_aui_mgr.LoadPerspective(m_default_window_layout, false);
     place_columns(columns_layout());
     sidebar_layout.is_collapsed = false;
@@ -15667,7 +15779,7 @@ void Plater::priv::place_columns(const ColumnsLayout &layout)
 void Plater::priv::apply_columns(ColumnsLayout layout)
 {
     SidebarSections::separate(layout.arrangement, layout.places);
-    sidebar->place_sections(layout.arrangement);
+    sidebar->place_sections(layout.arrangement, layout.places);
     place_columns(layout);
     m_aui_mgr.forget_column_docks();
     update_sidebar(true);
@@ -15742,7 +15854,7 @@ SidebarSections::Scene Plater::priv::drag_scene() const
     SidebarSections::Scene scene;
     AuiMgr &               mgr = const_cast<AuiMgr &>(m_aui_mgr);
     wxRect                 area(q->ClientToScreen(wxPoint(0, 0)), q->GetClientSize());
-    scene.sash = mgr.GetArtProvider()->GetMetric(wxAUI_DOCKART_SASH_SIZE);
+    fill_compact_scene(scene);
     // The UV editor is docked at an edge of its own.
     if (const wxAuiPaneInfo &uv = mgr.GetPane("uv_editor"); uv.IsOk() && uv.IsShown() && uv.IsDocked()) {
         const wxRect pane(q->ClientToScreen(uv.rect.GetPosition()), uv.rect.GetSize());
@@ -15757,6 +15869,11 @@ SidebarSections::Scene Plater::priv::drag_scene() const
     scene.area = to_rect(area);
     scene.view = to_rect(panel_3d->GetScreenRect());
     for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        if (sidebar->is_compact(i)) {
+            if (const CompactColumn *host = sidebar->compact_column(i); host->IsShown())
+                scene.columns[i] = to_rect(host->column_rect());
+            continue;
+        }
         const wxAuiPaneInfo &pane = mgr.GetPane(sidebar->column_window(i));
         if (!pane.IsShown())
             continue;
@@ -15773,7 +15890,6 @@ SidebarSections::Scene Plater::priv::drag_scene() const
     }
     for (const SidebarSections::Section section : SidebarSections::ALL)
         scene.sections[size_t(section)] = to_rect(sidebar->section_panel(section)->GetScreenRect());
-    scene.width       = 42 * wxGetApp().room_em_unit();
     scene.column_edge = q->FromDIP(10);
     scene.view_edge   = q->FromDIP(24);
     scene.bar         = q->FromDIP(6);
@@ -15829,7 +15945,7 @@ void Plater::priv::drag_sections(const SidebarSections::Dragged &what, const wxP
     // After the event: the title that was dragged moves to another window, and a window that was dropped goes.
     q->CallAfter([this, what, target, window] {
         ColumnsLayout now = columns_layout();
-        if (SidebarSections::apply_drop(now.arrangement, now.places, what, target, window))
+        if (SidebarSections::apply_drop(now.arrangement, now.places, what, target, window, CompactColumn::SUPPORTED))
             change_columns(now);
     });
 }
@@ -28183,11 +28299,20 @@ void Plater::drag_sidebar_section(SidebarSections::Section section, const wxPoin
     p->drag_sections({p->sidebar->arrangement().column_of(section), section}, pressed, at, may_dock, drop);
 }
 
+int Plater::get_view_covered(bool right, int below) const
+{
+    int width = 0;
+    for (const wxSize &column : p->m_view_covered[right ? 1 : 0])
+        if (column.y > below)
+            width = std::max(width, column.x);
+    return width;
+}
+
 void Plater::end_sidebar_drag() { p->m_aui_mgr.HideHint(); }
 
 void Plater::raise_sidebar_section(SidebarSections::Section section)
 {
-    const wxAuiPaneInfo &pane = p->m_aui_mgr.GetPane(p->sidebar->column_window(section));
+    const wxAuiPaneInfo &pane = p->m_aui_mgr.GetPane(p->sidebar->column_window(p->sidebar->arrangement().column_of(section)));
     if (pane.IsFloating() && pane.frame != nullptr && pane.frame->IsShown())
         pane.frame->Raise();
 }

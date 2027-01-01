@@ -141,6 +141,12 @@ void separate(const Arrangement &arrangement, Placements &places)
     }
 }
 
+bool is_compact(const Arrangement &arrangement, const Placements &places, size_t column)
+{
+    const std::vector<Section> &sections = arrangement.column(column);
+    return !sections.empty() && !places[column].floating && std::find(sections.begin(), sections.end(), Section::Process) == sections.end();
+}
+
 std::optional<size_t> main_column(const Arrangement &arrangement, const Placements &places)
 {
     for (size_t i = 0; i < COUNT; ++i)
@@ -239,13 +245,15 @@ std::vector<Section> dragged_sections(const Arrangement &arrangement, const Drag
     return whole_column(arrangement, what) ? arrangement.column(what.column) : std::vector<Section>{*what.section};
 }
 
-std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placements &places, Side side)
+std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placements &places, Side side, bool compact)
 {
     std::vector<size_t> out;
     for (size_t i = 0; i < COUNT; ++i)
         if (!arrangement.column(i).empty() && !places[i].floating && places[i].side == side)
             out.push_back(i);
-    std::stable_sort(out.begin(), out.end(), [&places](size_t a, size_t b) {
+    std::stable_sort(out.begin(), out.end(), [&](size_t a, size_t b) {
+        if (compact && is_compact(arrangement, places, a) != is_compact(arrangement, places, b))
+            return is_compact(arrangement, places, b);
         return places[a].layer != places[b].layer ? places[a].layer > places[b].layer : places[a].row < places[b].row;
     });
     return out;
@@ -254,12 +262,40 @@ std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placeme
 std::array<Rect, COUNT> column_rects(const Arrangement &arrangement, const Placements &places, const Scene &scene)
 {
     std::array<Rect, COUNT> out;
+    Rect                    view = scene.area;
+    for (const Side side : {Side::Left, Side::Right})
+        for (const size_t column : docked_columns(arrangement, places, side, scene.compact)) {
+            if (scene.compact && is_compact(arrangement, places, column))
+                continue;
+            const int width = places[column].width > 0 ? places[column].width : scene.width;
+            out[column]     = {side == Side::Left ? view.x : view.x + view.w - width, view.y, width, view.h};
+            view.w -= width + scene.sash;
+            if (side == Side::Left)
+                view.x += width + scene.sash;
+        }
+    if (scene.compact) {
+        const std::array<Rect, COUNT> compact = compact_rects(arrangement, places, view, scene);
+        for (size_t i = 0; i < COUNT; ++i)
+            if (is_compact(arrangement, places, i))
+                out[i] = compact[i];
+    }
+    return out;
+}
+
+std::array<Rect, COUNT> compact_rects(const Arrangement &arrangement, const Placements &places, const Rect &view, const Scene &scene)
+{
+    std::array<Rect, COUNT> out;
     for (const Side side : {Side::Left, Side::Right}) {
         int used = 0;
-        for (const size_t column : docked_columns(arrangement, places, side)) {
+        for (const size_t column : docked_columns(arrangement, places, side, true)) {
+            if (!is_compact(arrangement, places, column))
+                continue;
+            int height = scene.frame;
+            for (const Section section : arrangement.column(column))
+                height += scene.heights[size_t(section)];
             const int width = places[column].width > 0 ? places[column].width : scene.width;
-            out[column]     = {side == Side::Left ? scene.area.x + used : scene.area.x + scene.area.w - used - width, scene.area.y, width,
-                               scene.area.h};
+            // Higher than the view: it scrolls.
+            out[column] = {side == Side::Left ? view.x + used : view.x + view.w - used - width, view.y, width, std::min(height, view.h)};
             used += width + scene.sash;
         }
     }
@@ -274,7 +310,7 @@ Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dra
     // Number `outside` among the columns of a side: a column that moves as a whole is not one of them.
     const auto beside = [&](size_t column, bool nearer_to_view) {
         Drop drop{Drop::Kind::Column, places[column].side};
-        for (const size_t other : docked_columns(arrangement, places, drop.side)) {
+        for (const size_t other : docked_columns(arrangement, places, drop.side, scene.compact)) {
             if (other == column) {
                 drop.outside += nearer_to_view ? 1 : 0;
                 break;
@@ -324,15 +360,17 @@ Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dra
         const bool left = x < scene.view.x + scene.view_edge, right = x >= scene.view.x + scene.view.w - scene.view_edge;
         if (left || right) {
             Drop drop{Drop::Kind::Column, left ? Side::Left : Side::Right};
-            for (const size_t other : docked_columns(arrangement, places, drop.side))
-                drop.outside += whole && other == what.column ? 0 : 1;
+            // Nearest to the view, but under the pointer: a compact column pushes the others away from the edge of the view.
+            for (const size_t other : docked_columns(arrangement, places, drop.side, scene.compact))
+                if (!(whole && other == what.column) && !(scene.compact && is_compact(arrangement, places, other)))
+                    ++drop.outside;
             return drop;
         }
     }
     return window;
 }
 
-bool apply_drop(Arrangement &arrangement, Placements &places, const Dragged &what, const Drop &drop, const Rect &window)
+bool apply_drop(Arrangement &arrangement, Placements &places, const Dragged &what, const Drop &drop, const Rect &window, bool compact)
 {
     if (what.column >= COUNT || arrangement.column(what.column).empty())
         return false;
@@ -356,7 +394,7 @@ bool apply_drop(Arrangement &arrangement, Placements &places, const Dragged &wha
     case Drop::Kind::Column: {
         const size_t to     = own_column();
         places[to].floating = true; // not one of the docked ones
-        std::vector<size_t> order = docked_columns(arrangement, places, drop.side);
+        std::vector<size_t> order = docked_columns(arrangement, places, drop.side, compact);
         order.insert(order.begin() + std::min(drop.outside, order.size()), to);
         places[to].floating = false;
         places[to].side     = drop.side;
@@ -385,7 +423,7 @@ Rect drop_hint(const Arrangement &arrangement, const Placements &places, const D
     case Drop::Kind::Column: {
         Arrangement arranged = arrangement;
         Placements  placed   = places;
-        apply_drop(arranged, placed, what, drop, window);
+        apply_drop(arranged, placed, what, drop, window, scene.compact);
         return column_rects(arranged, placed, scene)[arranged.column_of(dragged_sections(arrangement, what).front())];
     }
     case Drop::Kind::Join: {

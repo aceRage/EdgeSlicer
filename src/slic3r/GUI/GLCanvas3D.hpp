@@ -1143,10 +1143,13 @@ public:
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
-    // Edge: the left and right end of the width that is free for the view's own panels: all of it, or beside the settings
-    // pages' icons (SettingsPageTabs) where those stick into the view.
-    float get_free_left() const { return m_page_tabs.inset(SettingsPageTabs::Side::Left); }
-    float get_free_right() const { return float(get_canvas_size().get_width()) - m_page_tabs.inset(SettingsPageTabs::Side::Right); }
+    // Edge: what the sidebar's columns over the view take of its width, those that reach further down than `below`.
+    float get_covered_left(float below = 0.f) const;
+    float get_covered_right(float below = 0.f) const;
+    // Edge: the left and right end of the width that is free for the view's own panels (below a height): all of it, or beside
+    // the sidebar's columns and the settings pages' icons (SettingsPageTabs) where those stick into the view.
+    float get_free_left(float below = 0.f) const { return m_page_tabs.inset(SettingsPageTabs::Side::Left) + get_covered_left(below); }
+    float get_free_right(float below = 0.f) const { return float(get_canvas_size().get_width()) - m_page_tabs.inset(SettingsPageTabs::Side::Right) - get_covered_right(below); }
     const SettingsPageTabs& get_page_tabs() const { return m_page_tabs; }
 
     void update_volumes_colors_by_extruder();

@@ -538,6 +538,9 @@ TabRailLayout::Side ParamsPanel::page_icons_side() const
     if (docked == Sidebar::None)
         return Side::None;
     const bool left = docked == Sidebar::Left;
+    // A column of the sidebar lies there, over the view.
+    if (plater->get_view_covered(!left) > 0)
+        return Side::None;
     if (!canvas->get_wxglcanvas()->IsShownOnScreen())
         return left ? Side::Left : Side::Right;
     // Another pane (the UV editor, another column of the sidebar) can be docked between the two.
