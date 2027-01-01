@@ -59,14 +59,19 @@ public:
     unsigned int image_row_extruder_1based = 0;
     // EdgeSlicer: the surface an ironing collection irons; Top for every other collection.
     IronedSurface ironed_surface = IronedSurface::Top;
+    // EdgeSlicer, light wall protection (LightWallProtection.hpp): the solid band behind light walls. Its paths are
+    // erSolidInfill, but the collection prints with the walls' filament (fill_filament_source()) and never takes a flush
+    // (WipingExtrusions::is_overriddable()). False for every other collection.
+    bool light_wall_band = false;
     ExtrusionEntityCollection(): no_sort(false) {}
     ExtrusionEntityCollection(const ExtrusionEntityCollection &other)
         : no_sort(other.no_sort), print_before_walls(other.print_before_walls), is_reverse(other.is_reverse), image_row_extruder_1based(other.image_row_extruder_1based),
-          ironed_surface(other.ironed_surface)
+          ironed_surface(other.ironed_surface), light_wall_band(other.light_wall_band)
         { this->append(other.entities); }
     ExtrusionEntityCollection(ExtrusionEntityCollection &&other)
         : entities(std::move(other.entities)), no_sort(other.no_sort), print_before_walls(other.print_before_walls), is_reverse(other.is_reverse),
-          image_row_extruder_1based(other.image_row_extruder_1based), ironed_surface(other.ironed_surface) {}
+          image_row_extruder_1based(other.image_row_extruder_1based), ironed_surface(other.ironed_surface),
+          light_wall_band(other.light_wall_band) {}
     explicit ExtrusionEntityCollection(const ExtrusionPaths &paths);
     ExtrusionEntityCollection& operator=(const ExtrusionEntityCollection &other);
     ExtrusionEntityCollection& operator=(ExtrusionEntityCollection &&other)
@@ -77,6 +82,7 @@ public:
         is_reverse     = other.is_reverse;
         image_row_extruder_1based = other.image_row_extruder_1based;
         ironed_surface            = other.ironed_surface;
+        light_wall_band           = other.light_wall_band;
         return *this;
     }
     ~ExtrusionEntityCollection() { clear(); }

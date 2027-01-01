@@ -339,7 +339,8 @@ SupportMergePlan make_support_merge_plan(const PrintObject &object)
                 const bool sparse_for_solid = role == erSolidInfill &&
                     std::abs(region_config.sparse_infill_density.value - 100.) < EPSILON;
                 // EdgeSlicer surface filaments: the top / bottom skins and ironing print with their own filament.
-                if (is_top_surface_filament_role(role) || is_bottom_surface_filament_role(role) || role == erIroning)
+                // So does the band of the light wall protection, with the walls' filament.
+                if (fill->light_wall_band || is_top_surface_filament_role(role) || is_bottom_surface_filament_role(role) || role == erIroning)
                     extruded.emplace_back(fill_filament_source_1based(region_config, fill_filament_source(region_config, *fill)));
                 else
                     extruded.emplace_back(is_solid_infill(role) && ! sparse_for_solid ?
