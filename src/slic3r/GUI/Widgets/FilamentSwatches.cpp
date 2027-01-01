@@ -29,12 +29,6 @@ void FilamentSwatches::set_swatches(std::vector<wxBitmap> swatches)
     Refresh();
 }
 
-int FilamentSwatches::full_width() const
-{
-    const int n = int(m_swatches.size());
-    return n * FromDIP(SWATCH) + std::max(0, n - 1) * FromDIP(SWATCH_GAP);
-}
-
 wxSize FilamentSwatches::DoGetBestClientSize() const { return wxSize(FromDIP(SWATCH), FromDIP(SWATCH)); }
 
 int FilamentSwatches::shown_in(int width) const
