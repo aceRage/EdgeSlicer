@@ -230,6 +230,7 @@ ParamsPanel::ParamsPanel( wxWindow* parent, wxWindowID id, const wxPoint& pos, c
         m_process_icon = new ScalableButton(m_top_panel, wxID_ANY, "process");
 
         m_title_label = new Label(m_top_panel, _L("Process"));
+        Sidebar::make_title_draggable(SidebarSections::Section::Process, m_top_panel, {m_process_icon, m_title_label}, {});
 
         //int width, height;
         // BBS: new layout

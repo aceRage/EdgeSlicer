@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <functional>
 #include <vector>
 #include <boost/filesystem/path.hpp>
 
@@ -345,6 +346,9 @@ public:
     static wxString         section_move_label(SidebarSections::Move move);
     // The right-click menu of a section's title.
     void                    popup_section_menu(SidebarSections::Section section, wxWindow *title, const wxPoint &screen_pos);
+    // A click on the title folds the section (or does nothing), a drag moves it. `may_press`: not everywhere in the title.
+    static void             make_title_draggable(SidebarSections::Section section, wxWindow *title, const std::vector<wxWindow *> &parts,
+                                                 std::function<void()> on_click, std::function<bool(const wxPoint &)> may_press = {});
     // After a change of the section's height or content.
     void                    relayout_section(SidebarSections::Section section);
     void                    relayout_sections();
@@ -704,6 +708,9 @@ public:
     // current event. `screen_pos`: where the menu was opened, for a new window.
     bool can_move_sidebar_section(SidebarSections::Section section, SidebarSections::Move move) const;
     void move_sidebar_section(SidebarSections::Section section, SidebarSections::Move move, const wxPoint &screen_pos = wxDefaultPosition);
+    // A section dragged by its title from `pressed` to `at` (screen): shows where it would go, or moves it there.
+    void drag_sidebar_section(SidebarSections::Section section, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop);
+    void end_sidebar_drag();
     // A section in a window of its own comes to the front.
     void raise_sidebar_section(SidebarSections::Section section);
     // ... and a collapsed sidebar opens: something in the section is about to be shown.
