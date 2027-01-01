@@ -134,6 +134,9 @@ static const std::pair<Block, const char*> BLOCK_NAMES[] = {
     { Block::DispatchBusy, "dispatch_busy" },
     { Block::Stagger, "stagger" },
     { Block::Cooldown, "cooldown" },
+    { Block::NozzleNotChecked, "nozzle_not_checked" },
+    { Block::NotSelected, "not_selected" },
+    { Block::CloudRoute, "cloud_route" },
 };
 
 const char* block_name(Block b)
@@ -152,7 +155,8 @@ Block block_from_name(const std::string& name)
 
 bool block_passable(Block b)
 {
-    return b == Block::FilamentMismatch || b == Block::FilamentNotChecked || b == Block::NozzleMismatch || b == Block::NotBefore;
+    return b == Block::FilamentMismatch || b == Block::FilamentNotChecked || b == Block::NozzleMismatch || b == Block::NozzleNotChecked ||
+           b == Block::NotBefore;
 }
 
 // ---- printers -----------------------------------------------------------------------------------------
@@ -195,6 +199,7 @@ Printer printer_from_row(const json& row, Time now)
     // Watched: the row says so (PR 2 puts it on every row). A row that does not say is not watched.
     p.watched   = bool_of(row, "watched", false);
     p.status_at = int_of(row, "status_at", 0);
+    p.cloud_route = p.kind == "snapmaker" && str_of(row, "route") == "cloud";
     if (p.kind == "bambu") {
         // Only the printer's own push is a fact; the cloud list is a status word and nothing more.
         if (str_of(row, "status_source") != "report") p.watched = false;
@@ -206,15 +211,86 @@ Printer printer_from_row(const json& row, Time now)
         const bool code     = bool_of(row, "access_code_set", false);
         const bool sdcard   = bool_of(row, "sdcard", false);
         p.bambu_lan_route   = lan_mode || (code && sdcard);
+        // PR 8b. Absent = false / unknown: a row that does not say is not a case that starts by itself.
+        p.bambu_lan_mode    = lan_mode;
+        p.bambu_access_code = code;
+        p.bambu_storage     = sdcard;
+        p.bambu_has_ams     = bool_of(row, "has_ams", false);
+        p.bambu_ams_mapping = bool_of(row, "ams_mapping", false);
+        p.bambu_extruders   = (int) int_of(row, "extruder_count", 0);
+        p.bambu_nozzle_rack_known = row.contains("nozzle_rack") && row["nozzle_rack"].is_boolean();
+        p.bambu_nozzle_rack = bool_of(row, "nozzle_rack", false);
+        p.bambu_full_report = bool_of(row, "full_report", false);
+        p.bambu_nozzle_type_known = bool_of(row, "nozzle_type_known", false);
+        p.bambu_selected_by_executor = bool_of(row, "selected", false) && int_of(row, "instance", 0) > 0;
+        // A firmware update, a calibration or a filament load / unload: the printer is moving or
+        // cannot take a job, whatever its print state word says (BambuReprint refuses these too).
+        if (bool_of(row, "device_busy", false)) p.state = "preparing";
     }
-    if (row.contains("nozzles") && row["nozzles"].is_array())
-        for (const json& n : row["nozzles"]) {
+    // The nozzle diameters (PR 6), from the first source that names every one of them. A list with a
+    // nozzle missing is no list: it would compare the wrong extruders (unknown is never a match).
+    auto all_of = [](const json& arr, const char* key, std::vector<double>& out) {
+        out.clear();
+        if (!arr.is_array() || arr.empty()) return false;
+        for (const json& n : arr) {
             double d = 0;
             if (n.is_number()) d = n.get<double>();
-            else if (n.is_object()) d = num_of(n, "diameter", 0);
-            if (d > 0 && std::isfinite(d)) p.nozzles.push_back(d);
+            else if (n.is_object() && key) d = num_of(n, key, 0);
+            if (!(d > 0 && d < 5 && std::isfinite(d))) {
+                out.clear();
+                return false;
+            }
+            out.push_back(d);
         }
+        return true;
+    };
+    if (row.contains("nozzle_diameters") && all_of(row["nozzle_diameters"], nullptr, p.nozzles)) {
+        // A Bambu row: every nozzle it has, in no extruder order (design 5; RemoteAccess::api_printers).
+        p.nozzles_unordered = str_of(row, "nozzle_order") != "extruder";
+    } else if (row.contains("nozzles") && all_of(row["nozzles"], "diameter", p.nozzles)) {
+    } else if (row.contains("toolheads") && all_of(row["toolheads"], "nozzle", p.nozzles)) {
+        // A Snapmaker U1: T1..T4 in extruder order (extruder<N>.nozzle_diameter).
+        p.nozzles_by_toolhead = true;
+    }
     return p;
+}
+
+static bool id_chars(const std::string& s, size_t from, const char* extra);
+
+void apply_cloud_routes(json& rows)
+{
+    if (!rows.is_array()) return;
+    auto stale = [](const json& r) { return r.contains("stale") && !(r["stale"].is_boolean() && !r["stale"].get<bool>()); };
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const json connect = rows[i];
+        if (str_of(connect, "id") != "connect" || str_of(connect, "via") != "cloud" || !connect.contains("cloud") || !connect["cloud"].is_object())
+            continue;
+        const std::string id = str_of(connect, "lan_id");
+        if (id.compare(0, 3, "sm:") != 0 || !valid_target_id(id) || str_of(connect["cloud"], "serial") != id.substr(3)) continue;
+        size_t card = rows.size();
+        for (size_t k = 0; k < rows.size(); ++k)
+            if (str_of(rows[k], "id") == id) card = k;
+        if (card < rows.size() && bool_of(rows[card], "online", false) && !stale(rows[card])) continue; // the LAN wins
+        json row = connect;
+        // The name the person knows the printer by is on its own card, when it has one.
+        if (card < rows.size())
+            for (const char* k : { "name", "alias" })
+                if (!str_of(rows[card], k).empty()) row[k] = rows[card][k];
+        for (const auto& kv : connect["cloud"].items())
+            if (kv.key() != "serial") row[kv.key()] = kv.value();
+        row.erase("cloud");
+        row["id"]     = id;
+        row["kind"]   = "snapmaker";
+        row["route"]  = "cloud";
+        row["online"] = true;
+        if (card < rows.size()) {
+            rows[card] = row;
+            rows.erase(rows.begin() + (json::difference_type) i);
+        } else {
+            rows[i] = row;
+        }
+        return; // the hub has one connect row
+    }
 }
 
 static bool id_chars(const std::string& s, size_t from, const char* extra)
@@ -248,7 +324,7 @@ Capability capability(const Printer& p)
         c.can_send   = p.bambu_lan_route; // without a LAN route: Export / Hand off only (D11)
         c.can_auto   = p.bambu_lan_route;
     } else if (p.kind == "snapmaker") {
-        c = { true, true, true };
+        c = { true, true, !p.cloud_route }; // PR 12: through the Snapmaker cloud by hand only
     } else if (p.kind == "printhost") {
         const std::string& t = p.host_type;
         if (t == "moonraker" || t == "klipper" || t == "moonraker_mqtt" || t == "elegoolink") {
@@ -262,6 +338,56 @@ Capability capability(const Printer& p)
         }
     }
     return c;
+}
+
+std::string bambu_manual_reason(const Printer& p)
+{
+    if (p.kind != "bambu") return "Not a Bambu Lab printer.";
+    // Order: the first thing the owner would have to change.
+    if (!p.bambu_lan_mode)
+        return "This Bambu Lab printer is bound to a Bambu account. The Work List starts a Bambu printer by itself only in "
+               "LAN-only mode (its own network connection from this PC, never the cloud). Start its jobs by hand.";
+    if (!p.bambu_access_code) return "Enter this printer's access code on the PC (Device tab) first. Until then its jobs start by hand.";
+    if (p.bambu_extruders <= 0 || !p.bambu_nozzle_rack_known)
+        return "This printer has not reported its nozzles to an EdgeSlicer window yet. Select it on the Device tab, then try again.";
+    if (p.bambu_nozzle_rack)
+        return "A Bambu Lab H2C picks its nozzles from the rack when the print starts, so the Work List cannot check the nozzle a "
+               "job will use. Start its jobs by hand.";
+    if (p.bambu_extruders > 1)
+        return "On a two-nozzle Bambu Lab printer the Work List cannot yet check which side each filament was sliced for. Start "
+               "its jobs by hand.";
+    if (!p.bambu_nozzle_type_known)
+        return "This printer has not reported its nozzle type (stainless or hardened), so the Work List cannot check the filament "
+               "is safe for it. Set the nozzle on the printer or the Device tab; until then its jobs start by hand.";
+    if (!p.bambu_has_ams || !p.bambu_ams_mapping)
+        return "This printer has no AMS that maps slots, and an external spool cannot be checked slot by slot. Start its jobs by hand.";
+    if (!p.bambu_storage) return "This printer reports no usable SD card or storage. A LAN print is uploaded to it first.";
+    return std::string();
+}
+
+bool auto_rollout(const Printer& p)
+{
+    if (!capability(p).can_auto) return false;
+    if (p.kind == "snapmaker") return true;
+    if (p.kind == "bambu") return bambu_manual_reason(p).empty(); // PR 8b
+    return p.kind == "printhost" && (p.host_type == "moonraker" || p.host_type == "klipper");
+}
+
+std::string manual_only_reason(const Printer& p)
+{
+    if (auto_rollout(p)) return std::string();
+    if (p.kind == "printhost" && p.host_type == "elegoolink")
+        return "An Elegoo Centauri Carbon does not report its nozzle size, and its CANVAS trays cannot be checked slot by slot, so the "
+               "Work List cannot check a job against it. Start its jobs by hand.";
+    if (p.kind == "bambu") {
+        const std::string why = bambu_manual_reason(p);
+        return why.empty() ? std::string("This Bambu Lab printer starts only by hand.") : why;
+    }
+    if (p.cloud_route)
+        return "This printer is reached through the Snapmaker cloud right now. The Work List starts it by itself only over your own network; "
+               "start its jobs by hand.";
+    return "This printer type starts only by hand in this version (Snapmaker U1, Moonraker / Klipper printers and Bambu Lab printers "
+           "in LAN-only mode can start by themselves).";
 }
 
 // ---- plate token ----------------------------------------------------------------------------------------
@@ -352,14 +478,49 @@ bool model_matches(const std::string& job_model, const std::string& printer_mode
     return !a.empty() && a == b;
 }
 
-bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer)
+const char* check_name(Check c)
 {
-    if (printer.empty()) return true;  // the printer does not say: "Nozzle not checked" (D9)
-    if (job.empty()) return false;     // the file does not say and the printer does: cannot tell
-    if (job.size() != printer.size()) return false;
-    for (size_t i = 0; i < job.size(); ++i)
-        if (std::fabs(job[i] - printer[i]) > 0.001) return false;
-    return true;
+    switch (c) {
+    case Check::Ok: return "ok";
+    case Check::Mismatch: return "mismatch";
+    case Check::NotChecked: return "not_checked";
+    }
+    return "not_checked";
+}
+
+static bool wl_same_diameter(double a, double b) { return std::fabs(a - b) < 0.01; }
+
+static bool wl_has_diameter(const std::vector<double>& v, double d)
+{
+    return std::any_of(v.begin(), v.end(), [d](double x) { return wl_same_diameter(x, d); });
+}
+
+Check nozzle_check(const std::vector<double>& job, const std::vector<double>& printer, bool unordered)
+{
+    if (printer.empty()) return Check::NotChecked; // the printer does not say: "Nozzle not checked" (D9)
+    if (job.empty()) return Check::NotChecked;     // the file does not say
+    if (unordered) {
+        for (double d : job)
+            if (!wl_has_diameter(printer, d)) return Check::Mismatch;
+        return Check::Ok;
+    }
+    if (job.size() == printer.size()) {
+        for (size_t i = 0; i < job.size(); ++i)
+            if (!wl_same_diameter(job[i], printer[i])) return Check::Mismatch;
+        return Check::Ok;
+    }
+    for (double d : job)
+        if (!wl_has_diameter(printer, d)) return Check::Mismatch;
+    auto uniform = [](const std::vector<double>& v) {
+        return std::all_of(v.begin(), v.end(), [&v](double x) { return wl_same_diameter(x, v.front()); });
+    };
+    if (uniform(job) && uniform(printer)) return Check::Ok; // every nozzle is the one the file needs
+    return Check::NotChecked;                               // depends on the toolhead the mapping picks
+}
+
+bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer, bool unordered)
+{
+    return nozzle_check(job, printer, unordered) != Check::Mismatch;
 }
 
 bool lane_includes(const Job& j, const Printer& p)
@@ -400,7 +561,8 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     if (autostart) {
         if (ctx.paused) return Decision::no(Block::WorkListPaused);
         if (!job.auto_start) return Decision::no(Block::ManualStart);
-        if (!cap.can_auto) return Decision::no(Block::ManualOnly);
+        if (p.cloud_route) return Decision::no(Block::CloudRoute);
+        if (!cap.can_auto || !auto_rollout(p)) return Decision::no(Block::ManualOnly);
         if (!rule.auto_start) return Decision::no(Block::AutoStartOff);
     }
     if (rule.lane_paused) return Decision::no(Block::LanePaused);
@@ -416,13 +578,30 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     if (p.state.empty()) return Decision::no(Block::StatusUnknown);
     if ((p.state == "failed" || p.state == "cancelled") && p.has_error) return Decision::no(Block::PrinterBusy);
     if (p.has_error) return Decision::no(Block::NeedsAttention);
+    // PR 8b: a Bambu printer is sent to by itself only through the window whose live LAN session this
+    // row is, and only while that window has it selected: the send never selects (and so never
+    // connects, or switches a Device tab to) another printer (D2).
+    if (autostart && p.kind == "bambu" && !p.bambu_selected_by_executor) return Decision::no(Block::NotSelected);
 
     // Rule 6: compatibility (section 5). Job-specific blocks come before the printer-wide plate
     // wait, so that a later job may pass them (D10).
-    if (!nozzles_match(job.nozzles, p.nozzles) || compat.nozzle == Check::Mismatch) return Decision::no(Block::NozzleMismatch);
+    // (On a U1 the check went by toolhead: the position of a size in the two lists says nothing.)
+    if ((!p.nozzles_by_toolhead && !nozzles_match(job.nozzles, p.nozzles, p.nozzles_unordered)) || compat.nozzle == Check::Mismatch)
+        return Decision::no(Block::NozzleMismatch);
     if (compat.filament == Check::Mismatch) return Decision::no(Block::FilamentMismatch);
-    if (compat.filament == Check::NotChecked && autostart && !(rule.start_without_slot_data && job.filaments.size() <= 1))
-        return Decision::no(Block::FilamentNotChecked);
+    // PR 7: an automatic start needs every check done. A file or a printer that does not say its
+    // nozzle, a printer that lists no slots: a person's Start only (the brief: any "not checked"
+    // blocks auto-start; start_without_slot_data does not pass it in this version).
+    if (autostart && (job.nozzles.empty() || p.nozzles.empty() || compat.nozzle != Check::Ok))
+        return Decision::no(Block::NozzleNotChecked);
+    // PR 8b: on a Bambu printer only one nozzle against one nozzle is a fact the hub can check (an
+    // unordered set says nothing about which extruder holds which).
+    if (autostart && p.kind == "bambu" && (p.nozzles.size() != 1 || job.nozzles.size() != 1))
+        return Decision::no(Block::NozzleNotChecked);
+    if (autostart && compat.filament != Check::Ok) return Decision::no(Block::FilamentNotChecked);
+    // D9: colour exact (or as the job says) for an automatic start; a person's Start shows the sheet.
+    if (autostart && compat.colour == Check::Mismatch) return Decision::no(Block::FilamentMismatch);
+    if (autostart && compat.colour == Check::NotChecked) return Decision::no(Block::FilamentNotChecked);
     if (autostart) {
         if (job.not_before > 0 && now < job.not_before) return Decision::no(Block::NotBefore);
         if (in_quiet_hours(ctx.quiet, ctx.minute_of_day)) return Decision::no(Block::QuietHours);
@@ -437,6 +616,19 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     if (ctx.dispatch_running) return Decision::no(Block::DispatchBusy);
     if (autostart && ctx.last_start_at > 0 && now - ctx.last_start_at < ctx.stagger_s) return Decision::no(Block::Stagger);
     return Decision::go();
+}
+
+Block executor_recheck(const Printer& p, const Snapshot& s, Time now)
+{
+    if (!p.online) return Block::PrinterOffline;
+    if (!p.watched) return Block::StatusUnknown;
+    if (p.status_at <= 0 || p.status_at > now + CLOCK_SKEW_S || now - p.status_at > STATUS_FRESH_S) return Block::StatusUnknown;
+    if (state_busy(p.state)) return Block::PrinterBusy;
+    if (p.state.empty()) return Block::StatusUnknown;
+    if (p.has_error) return Block::NeedsAttention;
+    // Anything printed since the plate was confirmed (here or from another PC) changes the last job.
+    if (!(snapshot_of(p) == s)) return Block::PlateNotCleared;
+    return Block::None;
 }
 
 // ---- order and lanes ---------------------------------------------------------------------------------------
@@ -527,6 +719,14 @@ bool apply(Job& j, Event e, const EventArgs& a)
         j.finished_at = a.now;
         return true;
     case Event::SendLost: return j.state == State::Sending && go_to(j, State::Unknown);
+    case Event::SendReturned:
+        // The one way back from Sending without a person, so not in can_transition(): the executor says for
+        // certain that no start left this PC.
+        if (j.state != State::Sending) return false;
+        j.state        = State::Queued;
+        j.attempt      = Attempt();
+        j.block_reason = Block::None;
+        return true;
     case Event::PrinterFinished:
     case Event::PrinterFailed:
     case Event::PrinterCancelled: {
@@ -556,6 +756,66 @@ bool apply(Job& j, Event e, const EventArgs& a)
         return true;
     }
     return false;
+}
+
+// ---- following a started job (PR 5) --------------------------------------------------------------------
+
+// The stem of a job or file name: no folders, no .gcode / .gcode.3mf / .3mf, lower case, trimmed.
+static std::string follow_stem(const std::string& name)
+{
+    std::string s = name;
+    const size_t slash = s.find_last_of("/\\");
+    if (slash != std::string::npos) s = s.substr(slash + 1);
+    s = lower(trim(s));
+    for (const char* ext : { ".gcode.3mf", ".3mf", ".gcode" }) {
+        const size_t n = std::strlen(ext);
+        if (s.size() > n && s.compare(s.size() - n, n, ext) == 0) {
+            s.resize(s.size() - n);
+            break;
+        }
+    }
+    return trim(s);
+}
+
+bool job_name_matches(const std::string& printer_job, const std::string& sent_file)
+{
+    const std::string a = follow_stem(printer_job), b = follow_stem(sent_file);
+    if (a.empty() || b.empty()) return true;
+    if (a == b) return true;
+    // A name the printer cut short: the longer one starts with the shorter, and the shorter is not
+    // a mere fragment.
+    const std::string& shortn = a.size() < b.size() ? a : b;
+    const std::string& longn  = a.size() < b.size() ? b : a;
+    return shortn.size() >= 16 && longn.compare(0, shortn.size(), shortn) == 0;
+}
+
+const char* follow_name(Follow f)
+{
+    switch (f) {
+    case Follow::None: return "none";
+    case Follow::SeenPrinting: return "seen_printing";
+    case Follow::Finished: return "finished";
+    case Follow::Failed: return "failed";
+    case Follow::Cancelled: return "cancelled";
+    }
+    return "none";
+}
+
+Follow follow(const Job& j, const Printer& p, Time now)
+{
+    if (j.state != State::Printing || j.attempt.printer.empty() || p.id != j.attempt.printer) return Follow::None;
+    if (!p.watched || !p.online) return Follow::None;
+    if (p.status_at <= 0 || p.status_at > now + CLOCK_SKEW_S || now - p.status_at > FOLLOW_FRESH_S) return Follow::None;
+    const bool ours = job_name_matches(p.job, j.attempt.file);
+    if (state_busy(p.state)) {
+        if (ours) return j.attempt.seen_printing ? Follow::None : Follow::SeenPrinting;
+        return j.attempt.seen_printing ? Follow::Finished : Follow::None;
+    }
+    if (!j.attempt.seen_printing) return Follow::None; // still the previous print's state
+    if (p.state == "finished" || p.state == "idle") return Follow::Finished;
+    if (p.state == "failed") return Follow::Failed;
+    if (p.state == "cancelled") return Follow::Cancelled;
+    return Follow::None; // "" (unknown): wait for a word
 }
 
 // ---- JSON -----------------------------------------------------------------------------------------------------
@@ -588,8 +848,12 @@ json job_to_json(const Job& j)
     o["payload"]       = { { "name", j.payload_name }, { "size", j.payload_size }, { "sha256", j.payload_sha256 },
                            { "thumbnail", j.has_thumbnail } };
     json fil = json::array();
-    for (const Filament& f : j.filaments)
+    for (const Filament& f : j.filaments) {
         fil.push_back({ { "index", f.index }, { "type", f.type }, { "colour", f.colour }, { "grams", f.grams } });
+        if (f.tool >= 0) fil.back()["tool"] = f.tool;
+        if (f.nozzle > 0) fil.back()["nozzle"] = f.nozzle;
+        if (!f.flow.empty()) fil.back()["flow"] = f.flow;
+    }
     o["sliced_for"]       = { { "printer_model", j.model }, { "nozzles", nozzles_json(j.nozzles) }, { "bed_type", j.bed_type } };
     o["filaments"]        = fil;
     o["estimated_time_s"] = j.estimated_time_s;
@@ -602,7 +866,10 @@ json job_to_json(const Job& j)
     o["state"]            = state_name(j.state);
     o["block_reason"]     = block_name(j.block_reason);
     o["attempt"] = { { "id", j.attempt.id }, { "printer", j.attempt.printer }, { "started_at", j.attempt.started_at },
-                     { "archive_id", j.attempt.archive_id }, { "history_uid", j.attempt.history_uid } };
+                     { "archive_id", j.attempt.archive_id }, { "history_uid", j.attempt.history_uid },
+                     { "file", j.attempt.file }, { "seen_printing", j.attempt.seen_printing }, { "sent_at", j.attempt.sent_at },
+                     { "error", j.attempt.error }, { "trigger", j.attempt.trigger }, { "token_created", j.attempt.token_created },
+                     { "token_by", j.attempt.token_by } };
     o["source"]      = j.source;
     o["input_hash"]  = j.input_hash;
     o["note"]        = j.note;
@@ -643,6 +910,11 @@ bool job_from_json(const json& in, Job& j)
             fl.type   = str_of(f, "type");
             fl.colour = str_of(f, "colour");
             fl.grams  = num_of(f, "grams", 0);
+            const long long tool = int_of(f, "tool", -1);
+            fl.tool   = tool >= 0 && tool < 64 ? (int) tool : -1;
+            const double nozzle = num_of(f, "nozzle", 0);
+            fl.nozzle = std::isfinite(nozzle) && nozzle > 0 && nozzle < 5 ? nozzle : 0;
+            fl.flow   = str_of(f, "flow");
             j.filaments.push_back(fl);
         }
     j.estimated_time_s = int_of(in, "estimated_time_s", 0);
@@ -671,6 +943,13 @@ bool job_from_json(const json& in, Job& j)
         j.attempt.started_at = int_of(a, "started_at", 0);
         j.attempt.archive_id = str_of(a, "archive_id");
         j.attempt.history_uid = str_of(a, "history_uid");
+        j.attempt.file          = str_of(a, "file");
+        j.attempt.seen_printing = bool_of(a, "seen_printing", false);
+        j.attempt.sent_at       = int_of(a, "sent_at", 0);
+        j.attempt.error         = str_of(a, "error");
+        j.attempt.trigger       = str_of(a, "trigger") == "auto" ? "auto" : "manual";
+        j.attempt.token_created = int_of(a, "token_created", 0);
+        j.attempt.token_by      = str_of(a, "token_by");
     }
     j.source      = str_of(in, "source", "desktop") == "phone" ? "phone" : "desktop";
     j.input_hash  = str_of(in, "input_hash");
@@ -718,7 +997,8 @@ json document_to_json(const Document& d)
     for (const auto& kv : d.tokens) o["plate_tokens"][kv.first] = token_json(kv.second);
     json q = json::object();
     if (d.settings.quiet.start_min >= 0) q = { { "start_min", d.settings.quiet.start_min }, { "end_min", d.settings.quiet.end_min } };
-    o["settings"] = { { "stagger_s", d.settings.stagger_s }, { "quiet_hours", q } };
+    o["settings"] = { { "stagger_s", d.settings.stagger_s }, { "quiet_hours", q }, { "hidden_dispatcher", d.settings.hidden_dispatcher } };
+    o["last_start_at"] = d.last_start_at;
     return o;
 }
 
@@ -737,6 +1017,7 @@ ParseResult parse_document(const std::string& text)
     Document& d = r.doc;
     d.rev       = std::max(0LL, int_of(j, "rev", 0));
     d.paused    = bool_of(j, "paused", true);
+    d.last_start_at = std::max(0LL, int_of(j, "last_start_at", 0));
     for (const json& jj : j["jobs"]) {
         Job job;
         if (!job_from_json(jj, job) ||
@@ -782,6 +1063,8 @@ ParseResult parse_document(const std::string& text)
             const long long a = int_of(s["quiet_hours"], "start_min", -1), b = int_of(s["quiet_hours"], "end_min", -1);
             if (a >= 0 && a < 1440 && b >= 0 && b < 1440) d.settings.quiet = QuietHours{ (int) a, (int) b };
         }
+        // PR 10: anything but a real true is off (fail closed).
+        d.settings.hidden_dispatcher = s.contains("hidden_dispatcher") && s["hidden_dispatcher"].is_boolean() && s["hidden_dispatcher"].get<bool>();
     }
     r.ok = true;
     return r;

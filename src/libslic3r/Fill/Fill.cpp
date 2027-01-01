@@ -388,6 +388,9 @@ struct SurfaceFillParams
     // phase 3 doc's "why not the fourth list" note.
     int             image_row_filament_id = 0;
 
+    // EdgeSlicer: the band behind light walls (split_light_wall_bands()). False for every other fill.
+    bool            light_wall_band = false;
+
 	bool operator<(const SurfaceFillParams &rhs) const {
 #define RETURN_COMPARE_NON_EQUAL(KEY) if (this->KEY < rhs.KEY) return true; if (this->KEY > rhs.KEY) return false;
 #define RETURN_COMPARE_NON_EQUAL_TYPED(TYPE, KEY) if (TYPE(this->KEY) < TYPE(rhs.KEY)) return true; if (TYPE(this->KEY) > TYPE(rhs.KEY)) return false;
@@ -437,6 +440,7 @@ struct SurfaceFillParams
         RETURN_COMPARE_NON_EQUAL(separated_infills);
 		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, fill_order);
         RETURN_COMPARE_NON_EQUAL(global_fill);
+        RETURN_COMPARE_NON_EQUAL(light_wall_band);
 
 		return false;
 	}
@@ -480,7 +484,8 @@ struct SurfaceFillParams
                 this->center_of_surface_pattern == rhs.center_of_surface_pattern &&
                 this->separated_infills     == rhs.separated_infills &&
                 this->fill_order            == rhs.fill_order &&
-                this->global_fill           == rhs.global_fill;
+                this->global_fill           == rhs.global_fill &&
+                this->light_wall_band       == rhs.light_wall_band;
 	}
 };
 
@@ -1489,6 +1494,94 @@ static bool touches_resin_well(const Surface &surface, const ExPolygons &area)
            ! intersection_ex(surface.expolygon, ClipperUtils::clip_clipper_polygons_with_subject_bbox(area, get_extents(surface.expolygon).inflated(SCALED_EPSILON))).empty();
 }
 
+// EdgeSlicer, light wall protection (LightWallProtection.hpp): cut the band behind light walls (LayerRegion::light_wall_band)
+// out of the sparse fills and return it as fills of its own, one per region and sparse fill, printed in the walls' filament
+// at their line width and nozzle. By geometry, since a sparse fill may hold several regions. The rest of the sparse fill
+// keeps its pattern and overlaps the band as it would overlap the walls. Nothing is touched without a band.
+static std::vector<SurfaceFill> split_light_wall_bands(const Layer &layer, std::vector<SurfaceFill> &surface_fills)
+{
+    std::vector<SurfaceFill> bands;
+    for (size_t region_id = 0; region_id < layer.regions().size(); ++ region_id) {
+        const LayerRegion &layerm = *layer.regions()[region_id];
+        if (layerm.light_wall_band.empty())
+            continue;
+        for (SurfaceFill &fill : surface_fills) {
+            if (fill.surface.surface_type != stInternal || fill.expolygons.empty() ||
+                std::find(fill.region_id_group.begin(), fill.region_id_group.end(), region_id) == fill.region_id_group.end())
+                continue;
+            ExPolygons band = opening_ex(intersection_ex(fill.expolygons, layerm.light_wall_band), float(scale_(0.05)));
+            if (band.empty())
+                continue;
+            // What the band leaves too narrow for a line of infill joins it where the two touch.
+            const ExPolygons rest = diff_ex(fill.expolygons, band);
+            ExPolygons       core = opening_ex(rest, 0.5f * float(fill.params.flow.scaled_width()));
+            ExPolygons       joined;
+            const ExPolygons near_band = offset_ex(band, float(scale_(0.01)));
+            for (ExPolygon &piece : diff_ex(rest, core))
+                (intersection_ex(ExPolygons{ piece }, near_band).empty() ? core : joined).emplace_back(std::move(piece));
+            if (! joined.empty()) {
+                append(joined, std::move(band));
+                band = union_safety_offset_ex(joined);
+            }
+            const Flow   wall_flow = layerm.flow(frPerimeter);
+            const double overlap   = layerm.region().config().infill_wall_overlap.get_abs_value(0.5 * (wall_flow.spacing() + fill.params.flow.spacing()));
+            if (! core.empty())
+                core = intersection_ex(offset_ex(core, float(scale_(std::max(0., overlap)))), fill.expolygons);
+            fill.expolygons = std::move(core);
+
+            SurfaceFillParams params;
+            params.extruder        = layerm.extruder(frPerimeter);
+            params.pattern         = ipConcentricInternal; // lines of variable width: fills any width of band
+            params.density         = 100.f;
+            params.bridge          = false;
+            params.bridge_angle    = -1.f;
+            params.extrusion_role  = erSolidInfill;
+            // As thick as the fill it is cut from: a merged layer of the larger nozzle is thicker than this layer.
+            params.flow            = layerm.flow(frPerimeter, fill.surface.thickness == -1 ? layer.height : fill.surface.thickness,
+                                                 layer.id() == 0 || layerm.bed_slab());
+            params.spacing         = params.flow.spacing();
+            params.light_wall_band = true;
+            SurfaceFill out(params);
+            out.region_id                = region_id;
+            out.region_id_group          = { region_id };
+            out.surface.surface_type     = stInternalSolid;
+            out.surface.thickness        = fill.surface.thickness;
+            out.surface.thickness_layers = fill.surface.thickness_layers;
+            // The filler stays inside this, so the band does not run over the walls.
+            out.no_overlap_expolygons    = layerm.fill_no_overlap_expolygons.empty() ? band : layerm.fill_no_overlap_expolygons;
+            out.expolygons               = std::move(band);
+            bands.emplace_back(std::move(out));
+        }
+    }
+    return bands;
+}
+
+// The lines of such a band, for what looks at the infill before it is made.
+static void append_light_wall_band_lines(const Layer &layer, const SurfaceFill &band, Polylines &out)
+{
+    FillConcentricInternal filler;
+    filler.layer_id            = layer.id();
+    filler.z                   = layer.print_z;
+    filler.print_config        = &layer.object()->print()->config();
+    filler.print_object_config = &layer.object()->config();
+    FillParams params;
+    params.density             = 1.f;
+    params.use_arachne         = true;
+    params.layer_height        = layer.height;
+    params.flow                = band.params.flow;
+    params.extrusion_role      = band.params.extrusion_role;
+    params.config              = &layer.regions()[band.region_id]->region().config();
+    params.pattern             = band.params.pattern;
+    for (const ExPolygon &expolygon : band.expolygons) {
+        filler.no_overlap_expolygons = intersection_ex(band.no_overlap_expolygons, ExPolygons{ expolygon }, ApplySafetyOffset::Yes);
+        filler.spacing               = band.params.spacing;
+        Surface                   surface(stInternalSolid, expolygon);
+        ExtrusionEntityCollection lines;
+        filler.fill_surface_extrusion(&surface, params, lines.entities);
+        lines.collect_polylines(out);
+    }
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1882,6 +1975,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	        }
 	}
 
+    // EdgeSlicer: before the steps below, which must neither widen the band nor cut it up.
+    std::vector<SurfaceFill> light_wall_bands = split_light_wall_bands(layer, surface_fills);
+
     // we need to detect any narrow surfaces that might collapse
     // when adding spacing below
     // such narrow surfaces are often generated in sloping walls
@@ -2064,6 +2160,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
             }
         }
     }
+
+    append(surface_fills, std::move(light_wall_bands));
 
 	return surface_fills;
 }
@@ -2375,6 +2473,12 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 				params,
 				region_fill_entities);
 
+			// EdgeSlicer, light wall protection: from here on the collection carries what the band is.
+			if (surface_fill.params.light_wall_band)
+				for (size_t i = entities_before; i < region_fill_entities.size(); ++ i)
+					if (auto *band = dynamic_cast<ExtrusionEntityCollection *>(region_fill_entities[i]); band != nullptr)
+						band->light_wall_band = true;
+
 			// Phase 3 (image row): fill_surface_extrusion() above pushed the new top-level
 			// entities for this expolygon (normally exactly one collection; FillLockedZag's own
 			// override can push more, so every newly pushed entity in [entities_before, end) is
@@ -2457,6 +2561,11 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
     Polylines sparse_infill_polylines{};
 
     for (SurfaceFill &surface_fill : surface_fills) {
+		// EdgeSlicer: a bridge ends on the band behind light walls as well as on the infill it is cut from.
+		if (surface_fill.params.light_wall_band) {
+			append_light_wall_band_lines(*this, surface_fill, sparse_infill_polylines);
+			continue;
+		}
 		if (surface_fill.surface.surface_type != stInternal) {
 			continue;
 		}

@@ -19,12 +19,14 @@
 #include <boost/nowide/fstream.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <ctime>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <future>
 #include <map>
 #include <set>
@@ -492,6 +494,9 @@ static Bonjour::Ptr s_lookup; // kept alive while it runs
 
 void start_discovery()
 {
+    // Gates against an emulated printer: no search, so a real printer on this network is never found or probed.
+    static const bool off = std::getenv("EDGESLICER_NO_DISCOVERY") != nullptr;
+    if (off) return;
     std::lock_guard<std::mutex> lock(s_discovery_mutex);
     if (s_last_discovery != 0 && now_ms() - s_last_discovery < 60000)
         return;
@@ -583,6 +588,47 @@ void merge_stream_devices()
         d.added_by = "streams";
         BOOST_LOG_TRIVIAL(info) << "[SnapmakerLan] the camera at " << ip << " is a " << d.model;
         store_device(d);
+    }
+}
+
+void remember(const Device& d, const std::string& source)
+{
+    if (d.id.empty() || d.id == d.ip || !is_local_address(d.ip))
+        return;
+    Device card   = d;
+    card.added_by = source;
+    try { store_device(card); } catch (...) {}
+}
+
+void search_network()
+{
+    try { start_discovery(); } catch (...) {}
+    try { merge_stream_devices(); } catch (...) {}
+}
+
+void search_in_background()
+{
+    static std::atomic<bool>      running { false };
+    static std::atomic<long long> last { 0 };
+    const long long now = now_ms();
+    if (last.load() != 0 && now - last.load() < 65000) // a little over the mDNS pass's own minute
+        return;
+    if (running.exchange(true))
+        return;
+    last = now;
+    try { merge_app_devices(); } catch (...) {}
+    // Gates and agent copies: nothing is asked over the network.
+    if (std::getenv("EDGESLICER_NO_DISCOVERY") != nullptr) {
+        running = false;
+        return;
+    }
+    try {
+        std::thread([]() {
+            search_network();
+            running = false;
+        }).detach();
+    } catch (...) {
+        running = false;
     }
 }
 
@@ -777,6 +823,44 @@ struct Probe
 // all): /server/info says the printer is there, /printer/objects/query what it is doing.
 // /access/info only changes when somebody turns on the printer's login, so it is asked on the first
 // probe and then every few minutes rather than on every one.
+std::string status_query()
+{
+    return "print_stats&display_status&virtual_sdcard&heater_bed&" + DeviceControls::klipper_extruders_query(TOOLHEAD_COUNT) +
+           "&print_task_config&" + DeviceControls::moonraker_controls_query() + "&" + SkipObjects::moonraker_query();
+}
+
+void read_status(const json& st, Status& s)
+{
+    if (st.contains("print_stats")) {
+        const json& ps   = st["print_stats"];
+        s.state          = str_of(ps, "state");
+        s.filename       = str_of(ps, "filename");
+        s.message        = str_of(ps, "message");
+        s.print_duration = num_of(ps, "print_duration");
+        s.total_duration = num_of(ps, "total_duration");
+        if (ps.contains("info") && ps["info"].is_object()) {
+            s.layer        = (int) num_of(ps["info"], "current_layer");
+            s.total_layers = (int) num_of(ps["info"], "total_layer");
+        }
+    }
+    if (st.contains("heater_bed")) {
+        s.bed_temp   = num_of(st["heater_bed"], "temperature");
+        s.bed_target = num_of(st["heater_bed"], "target");
+    }
+    if (st.contains("extruder")) {
+        s.nozzle_temp   = num_of(st["extruder"], "temperature");
+        s.nozzle_target = num_of(st["extruder"], "target");
+    }
+    s.nozzles = nozzle_temps_of(st);
+    // The U1's heaters, speed factor, cavity light and fans, for the phone's printer screen.
+    // Limits: the U1's own (bed 100 C, toolheads 300 C); Klipper refuses anything past its
+    // configured max_temp in any case, and says so in the command's answer.
+    s.caps = DeviceControls::moonraker_caps(st, 100, 300, TOOLHEAD_COUNT);
+    // The print's objects, for the phone's Skip objects (the row's skip_objects).
+    s.skip = SkipObjects::parse_status(st);
+    s.bed  = SkipObjects::parse_bed(st);
+}
+
 static Probe probe(const Device& d, bool ask_access)
 {
     Probe       r;
@@ -805,27 +889,12 @@ static Probe probe(const Device& d, bool ask_access)
     }
     json        q;
     std::string qerror;
-    if (get_json(base_url(d) +
-                     "/printer/objects/query?print_stats&display_status&virtual_sdcard&heater_bed&" +
-                     DeviceControls::klipper_extruders_query(TOOLHEAD_COUNT) + "&print_task_config&" +
-                     DeviceControls::moonraker_controls_query() + "&" + SkipObjects::moonraker_query(),
-                 q, qerror, 3, 2) &&
+    if (get_json(base_url(d) + "/printer/objects/query?" + status_query(), q, qerror, 3, 2) &&
         q.contains("result") && q["result"].contains("status")) {
         r.queried      = true;
         const json& st = q["result"]["status"];
         r.heads        = toolheads_of(st);
-        if (st.contains("print_stats")) {
-            const json& ps   = st["print_stats"];
-            s.state          = str_of(ps, "state");
-            s.filename       = str_of(ps, "filename");
-            s.message        = str_of(ps, "message");
-            s.print_duration = num_of(ps, "print_duration");
-            s.total_duration = num_of(ps, "total_duration");
-            if (ps.contains("info") && ps["info"].is_object()) {
-                s.layer        = (int) num_of(ps["info"], "current_layer");
-                s.total_layers = (int) num_of(ps["info"], "total_layer");
-            }
-        }
+        read_status(st, s);
         {
             // Percent and time left the way the printer's own Device page works them out.
             const MoonrakerProgress::Sample   sample = MoonrakerProgress::parse_sample(st);
@@ -833,22 +902,6 @@ static Probe probe(const Device& d, bool ask_access)
             s.progress    = e.fraction;
             s.left_time_s = e.left_s;
         }
-        if (st.contains("heater_bed")) {
-            s.bed_temp   = num_of(st["heater_bed"], "temperature");
-            s.bed_target = num_of(st["heater_bed"], "target");
-        }
-        if (st.contains("extruder")) {
-            s.nozzle_temp   = num_of(st["extruder"], "temperature");
-            s.nozzle_target = num_of(st["extruder"], "target");
-        }
-        s.nozzles = nozzle_temps_of(st);
-        // The U1's heaters, speed factor, cavity light and fans, for the phone's printer screen.
-        // Limits: the U1's own (bed 100 C, toolheads 300 C); Klipper refuses anything past its
-        // configured max_temp in any case, and says so in the command's answer.
-        s.caps = DeviceControls::moonraker_caps(st, 100, 300, TOOLHEAD_COUNT);
-        // The print's objects, for the phone's Skip objects (the row's skip_objects).
-        s.skip = SkipObjects::parse_status(st);
-        s.bed  = SkipObjects::parse_bed(st);
     }
     return r;
 }
@@ -1031,7 +1084,7 @@ std::vector<Status> status_all(const std::vector<Device>& list, long long budget
 
 std::vector<Toolhead> toolheads(const Device& d) { return probe_cached(d).heads; }
 
-static json toolheads_json(const std::vector<Toolhead>& heads)
+json toolheads_json(const std::vector<Toolhead>& heads)
 {
     json out = json::array();
     for (const Toolhead& t : heads) {
@@ -1044,6 +1097,7 @@ static json toolheads_json(const std::vector<Toolhead>& heads)
         j["loaded"]   = t.loaded;
         j["official"] = t.official;
         j["nozzle"]   = t.nozzle;
+        if (!t.flow.empty()) j["flow"] = t.flow; // standard | high_flow, when the firmware reports it
         out.push_back(j);
     }
     return out;
@@ -1367,9 +1421,8 @@ void apply_sliced_nozzles(std::vector<FileFilament>& filaments, std::vector<Tool
     for (FileFilament& f : filaments) {
         const int tool = f.gcode_tool();
         f.nozzle       = WorkListPage::sliced_nozzle(meta, tool);
-        // The slicer reads a filament past the end of the list as Standard (filament_volume_type_at).
         if (!meta.filament_flows.empty())
-            f.flow = tool >= 0 && tool < (int) meta.filament_flows.size() ? meta.filament_flows[tool] : "standard";
+            f.flow = WorkListPage::sliced_flow(meta, tool);
     }
     for (size_t h = 0; h < heads.size() && h < meta.nozzles.size(); ++h)
         if (heads[h].nozzle <= 0) {
@@ -1488,6 +1541,29 @@ std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const st
         if (out[i] < 0) out[i] = 0;
     }
     return out;
+}
+
+void complete_mapping(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads, std::vector<int>& mapping)
+{
+    mapping.resize(filaments.size(), -1);
+    std::vector<FileFilament> open  = filaments;
+    std::vector<Toolhead>     spare = heads;
+    bool                      any   = false;
+    for (size_t i = 0; i < open.size(); ++i) {
+        if (mapping[i] >= 0) {
+            open[i].used = false;
+            if (mapping[i] < (int) spare.size()) spare[(size_t) mapping[i]].loaded = false;
+        }
+        any |= open[i].used;
+    }
+    if (!any) return;
+    const std::vector<int> first = auto_match(open, spare), all = auto_match(open, heads);
+    for (size_t i = 0; i < open.size(); ++i) {
+        if (!open[i].used) continue;
+        const int  h  = first[i];
+        const bool ok = h >= 0 && h < (int) spare.size() && spare[(size_t) h].loaded && nozzle_misfit(open[i], spare[(size_t) h]).empty();
+        mapping[i]    = ok ? h : all[i];
+    }
 }
 
 std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const std::vector<int>& mapping)
