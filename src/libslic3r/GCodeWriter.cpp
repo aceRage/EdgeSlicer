@@ -18,10 +18,6 @@
 #include <boost/log/trivial.hpp>
 #include <GCode/GCodeProcessor.hpp>
 
-#ifdef __APPLE__
-    #include <boost/spirit/include/karma.hpp>
-#endif
-
 #define FLAVOR_IS(val) this->config.gcode_flavor == val
 #define FLAVOR_IS_NOT(val) this->config.gcode_flavor != val
 
@@ -1770,14 +1766,8 @@ void GCodeFormatter::emit_axis(const char axis, const double v_in, size_t digits
 
     char *base_ptr = this->ptr_err.ptr;
     auto  v_int    = int64_t(std::round(v * pow_10[digits]));
-    // Older stdlib on macOS doesn't support std::from_chars at all, so it is used boost::spirit::karma::generate instead of it.
-    // That is a little bit slower than std::to_chars but not much.
-#ifdef __APPLE__
-    boost::spirit::karma::generate(this->ptr_err.ptr, boost::spirit::karma::int_generator<int64_t>(), v_int);
-#else
     // this->buf_end minus 1 because we need space for adding the extra decimal point.
     this->ptr_err = std::to_chars(this->ptr_err.ptr, this->buf_end - 1, v_int);
-#endif
     size_t writen_digits = (this->ptr_err.ptr - base_ptr) - (v_int < 0 ? 1 : 0);
     if (writen_digits < digits) {
         // Number is smaller than 10^digits, so that we will pad it with zeros.
