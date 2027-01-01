@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:46-0600\n"
+"POT-Creation-Date: 2026-12-31 20:47-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -12877,6 +12877,9 @@ msgstr ""
 msgid "Reset to default window layout"
 msgstr ""
 
+msgid "Sidebar sections"
+msgstr ""
+
 msgid "Show 3Dconnexion Settings"
 msgstr ""
 
@@ -14703,6 +14706,18 @@ msgid ""
 msgstr ""
 
 msgid "Search plate, object and part."
+msgstr ""
+
+msgid "Move to its own window"
+msgstr ""
+
+msgid "Own column on the left"
+msgstr ""
+
+msgid "Own column on the right"
+msgstr ""
+
+msgid "Back to the sidebar"
 msgstr ""
 
 msgid "Pellet Configuration"
@@ -16695,7 +16710,8 @@ msgid ""
 "Text tabs: tabs with names above the settings.\n"
 "Icons beside the sidebar: small icons that stick out of the sidebar into the "
 "3D view, which leaves more room for the settings. Point at an icon to see "
-"its name. While the sidebar floats, the tabs with names are shown."
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
 msgstr ""
 
 msgid "Text tabs"
