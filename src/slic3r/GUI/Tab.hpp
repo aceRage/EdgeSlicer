@@ -189,6 +189,8 @@ protected:
 	ScalableButton*		m_btn_compare_preset;
 	ScalableButton*		m_btn_save_preset;
 	ScalableButton*		m_btn_delete_preset;
+	// Copies differing extruder or nozzle-variant values. Hidden when the open page has nothing to copy to.
+	ScalableButton*		m_btn_extruder_sync { nullptr };
 	// Filament and Process tabs only: stars the selected preset (favourite filaments / process presets), next to the preset combo.
 	ScalableButton*		m_btn_favorite {nullptr};
 	bool				m_searching {false};
@@ -639,6 +641,8 @@ protected:
     bool enter_flow_variant_both();
     void on_copy_standard_to_high_flow();
     void maybe_dual_write_flow_variant(const std::string& opt_key);
+    void update_extruder_sync_button();
+    void sync_extruder_params();
 
     // Per-nozzle process P1 (tests/design_per_nozzle_process.md D5).
     // Nozzle switch labels for the edited printer: Left / Right on a Bambu two-extruder machine, T1..Tn on

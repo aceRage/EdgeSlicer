@@ -36,6 +36,7 @@
 #include <wx/filedlg.h>
 #include <algorithm>
 #include <cstdint>
+#include <set>
 #include <iomanip>
 #include <sstream>
 
@@ -100,6 +101,7 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "ExtruderSettingsDialog.hpp"
 #include "libslic3r/NozzleStripModel.hpp"
 #include "FlowVariantEdit.hpp"
+#include "ExtruderSync.hpp"
 #include "FlowTableField.hpp"
 #include "MaxFlowResultDialog.hpp"
 #include "libslic3r/MaxFlowTest.hpp"
@@ -360,6 +362,12 @@ void Tab::create_preset_tab()
     //add_scaled_button(panel, &m_btn_compare_preset, "compare");
     add_scaled_button(m_top_panel, &m_btn_save_preset, "save");
     add_scaled_button(m_top_panel, &m_btn_delete_preset, "cross");
+    if (m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_PRINT || m_type == Preset::TYPE_FILAMENT) {
+        add_scaled_button(m_top_panel, &m_btn_extruder_sync, "copy_menu");
+        m_btn_extruder_sync->SetToolTip(_L("Copy differing values to the other extruders or nozzle variants"));
+        m_btn_extruder_sync->Hide();
+        m_btn_extruder_sync->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { sync_extruder_params(); });
+    }
     if (FavoritePresets::Kind favorite_kind; FavoriteFilamentsUI::kind_of(m_type, favorite_kind)) {
         // Favourite filaments / process presets: the star toggles the selected preset; the combo's
         // context menu (right-click, context-menu key, Shift+F10) and the stars in its list do the same.
@@ -451,6 +459,7 @@ void Tab::create_preset_tab()
         // Orca #18357: show the delete button only when the preset can be deleted (not for system presets)
         m_searching = false;
         update_btns_enabling();
+        update_extruder_sync_button();
 
         m_search_item->Refresh();
         m_search_item->Update();
@@ -477,6 +486,8 @@ void Tab::create_preset_tab()
              m_presets_choice->Hide();
 
          m_btn_save_preset->Hide();
+         if (m_btn_extruder_sync)
+             m_btn_extruder_sync->Hide();
          m_btn_delete_preset->Hide(); // ORCA: fixes delete preset button visible while search box focused
          if (m_btn_favorite)
              m_btn_favorite->Hide();
@@ -525,6 +536,8 @@ void Tab::create_preset_tab()
     if (m_btn_favorite)
         m_top_sizer->Add(m_btn_favorite, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_btn_save_preset, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
+    if (m_btn_extruder_sync)
+        m_top_sizer->Add(m_btn_extruder_sync, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_btn_delete_preset, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_btn_search, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_search_item, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ContentMargin()));
@@ -1197,6 +1210,161 @@ void Tab::on_copy_standard_to_high_flow()
     update_dirty();
     toggle_options();
     update_visibility();
+    m_parent->Layout();
+}
+
+static void collect_page_option_keys(const Page *page, std::set<std::string> &keys)
+{
+    if (page == nullptr)
+        return;
+    for (const ConfigOptionsGroupShp &group : page->m_optgroups) {
+        if (!group)
+            continue;
+        for (const auto &option : group->opt_map())
+            keys.insert(option.second.first);
+    }
+}
+
+static int printer_page_extruder_index(const Page *page, size_t extruder_count)
+{
+    if (page == nullptr)
+        return -1;
+    for (size_t i = 0; i < extruder_count; ++i) {
+        const int n = int(i + 1);
+        if (page->title() == wxString::Format(_L("Extruder %d"), n) || page->title() == wxString::Format("Extruder %d", n))
+            return int(i);
+    }
+    return -1;
+}
+
+void Tab::update_extruder_sync_button()
+{
+    if (m_btn_extruder_sync == nullptr)
+        return;
+    bool show = false;
+    if (!m_searching && m_config != nullptr && m_active_page != nullptr) {
+        if (m_type == Preset::TYPE_PRINTER) {
+            const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(m_config->option("nozzle_diameter"));
+            const size_t count  = nozzles == nullptr ? 0 : nozzles->size();
+            show = count >= 2 && printer_page_extruder_index(m_active_page, count) >= 0;
+        } else if (m_flow_variant_view && m_flow_variant_view->edit_scope != FlowVariantView::EditScope::Both) {
+            const bool on_flow_page = std::any_of(m_flow_variant_view->pages.begin(), m_flow_variant_view->pages.end(),
+                                                  [this](const PageShp &page) { return m_active_page == page.get(); });
+            if (on_flow_page && !(m_type == Preset::TYPE_FILAMENT && m_flow_variant_view->selected_size > 0.)) {
+                if (m_type == Preset::TYPE_PRINT && process_nozzles_split(*m_config))
+                    show = m_flow_variant_view->nozzle_labels.size() >= 2;
+                else if (m_type == Preset::TYPE_PRINT && process_has_diameter_slots(*m_config))
+                    show = process_slot_diameters(*m_config).size() >= 2 && m_flow_variant_view->selected_size > 0.;
+                else
+                    show = m_flow_variant_view->modes.size() >= 2;
+            }
+        }
+    }
+    if (m_btn_extruder_sync->Show(show))
+        m_top_panel->Layout();
+}
+
+void Tab::sync_extruder_params()
+{
+    if (m_config == nullptr || m_presets == nullptr)
+        return;
+
+    ExtruderSyncRequest request;
+    request.type   = m_type;
+    request.edited = m_config;
+    request.saved  = &m_presets->get_selected_preset().config;
+    collect_page_option_keys(m_active_page, request.open_page_keys);
+
+    DynamicPrintConfig printer_view;
+    if (m_preset_bundle != nullptr) {
+        printer_view = m_preset_bundle->printers.get_edited_preset().config;
+        if (const ConfigOption *volumes = m_preset_bundle->project_config.option("nozzle_volume_type"))
+            printer_view.set_key_value("nozzle_volume_type", volumes->clone());
+        request.printer = &printer_view;
+    }
+
+    if (m_type == Preset::TYPE_PRINTER) {
+        const auto *nozzles = dynamic_cast<const ConfigOptionVectorBase *>(m_config->option("nozzle_diameter"));
+        const size_t count  = nozzles == nullptr ? 0 : nozzles->size();
+        request.source_extruder = printer_page_extruder_index(m_active_page, count);
+        for (const PageShp &page : m_pages) {
+            if (printer_page_extruder_index(page.get(), count) < 0)
+                continue;
+            std::set<std::string> keys;
+            collect_page_option_keys(page.get(), keys);
+            request.keys.insert(request.keys.end(), keys.begin(), keys.end());
+        }
+        std::sort(request.keys.begin(), request.keys.end());
+        request.keys.erase(std::unique(request.keys.begin(), request.keys.end()), request.keys.end());
+    } else {
+        if (m_flow_variant_view == nullptr)
+            return;
+        request.flow_modes       = m_flow_variant_view->modes;
+        request.source_flow_mode = m_flow_variant_view->selected_mode.empty() ? FLOW_MODE_STANDARD : m_flow_variant_view->selected_mode;
+        request.source_nozzle    = m_flow_variant_view->selected_extruder;
+        request.source_size      = m_flow_variant_view->selected_size;
+        request.process_split_nozzle = m_type == Preset::TYPE_PRINT && process_nozzles_split(*m_config);
+        request.process_split_size   = m_type == Preset::TYPE_PRINT && process_has_diameter_slots(*m_config);
+        request.sizes                = process_slot_diameters(*m_config);
+        for (const PageShp &page : m_flow_variant_view->pages) {
+            std::set<std::string> keys;
+            collect_page_option_keys(page.get(), keys);
+            request.keys.insert(request.keys.end(), keys.begin(), keys.end());
+        }
+        std::sort(request.keys.begin(), request.keys.end());
+        request.keys.erase(std::unique(request.keys.begin(), request.keys.end()), request.keys.end());
+    }
+
+    const ExtruderSyncPlan plan = plan_extruder_sync(request);
+    if (plan.rows.empty() || plan.columns.size() < 2) {
+        MessageDialog md(this, _L("No parameters need to be copied."), _L("Copy parameters"), wxICON_INFORMATION | wxOK);
+        md.ShowModal();
+        return;
+    }
+
+    UnsavedChangesDialog::SyncExtruderParams params;
+    params.config = m_config;
+    params.source = plan.source_column;
+    wxString to_names;
+    for (size_t c = 0; c < plan.columns.size(); ++c) {
+        params.titles.push_back(from_u8(plan.columns[c].title));
+        if (int(c) != plan.source_column)
+            to_names += (to_names.empty() ? "" : ", ") + params.titles.back();
+    }
+    for (const ExtruderSyncRow &row : plan.rows) {
+        UnsavedChangesDialog::SyncExtruderParams::Positions positions;
+        positions.index = row.target_indexes;
+        if (plan.source_column >= 0 && size_t(plan.source_column) < positions.index.size())
+            positions.index[size_t(plan.source_column)] = row.source_index;
+        params.positions.emplace(row.key, std::move(positions));
+        if (row.modified)
+            params.modified.insert(row.key);
+        if (row.initially_ticked)
+            params.ticked.insert(row.key);
+        const ConfigOptionDef *def = print_config_def.get(row.key);
+        const std::string label = def ? (def->full_label.empty() ? def->label : def->full_label) : row.key;
+        params.labels[row.key] = label.empty() ? from_u8(row.key) : _L(label);
+    }
+
+    const wxString from_name = params.titles[size_t(plan.source_column)];
+    const wxString title     = _L("Copy parameters");
+    const wxString header    = wxString::Format(_L("Copy the following parameters of %s to %s?"), from_name, to_names);
+    UnsavedChangesDialog dlg(title, header, m_type, std::move(params));
+    dlg.ShowModal();
+    if (!dlg.transfer_changes())
+        return;
+
+    const auto selection = dlg.get_sync_selection();
+    if (!apply_extruder_sync(*m_config, plan, selection))
+        return;
+    refresh_flow_variant_view();
+    Tab::reload_config();
+    update_dirty();
+    update_changed_ui();
+    toggle_options();
+    update_visibility();
+    if (m_active_page)
+        m_active_page->update_visibility(view_filter(), true);
     m_parent->Layout();
 }
 
@@ -1949,6 +2117,7 @@ void Tab::update_flow_variant_view_visibility()
     }
 
     m_parent->show_page_header(show);
+    update_extruder_sync_button();
 }
 
 
@@ -11352,6 +11521,7 @@ void Tab::activate_selected_page(std::function<void()> throw_if_canceled)
         toggle_options();
     m_active_page->update_visibility(view_filter(), true); // for taggle line
     update_flow_variant_view_visibility();
+    update_extruder_sync_button();
 }
 
 //BBS: GUI refactor
