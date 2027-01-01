@@ -79,6 +79,8 @@ public:
     // call; each argument is checked (types, lengths, enums, the window belongs to the caller).
     // Never throws.
     static bool                   is_bridge_method(const std::string& method);
+    // Every bridge method name (tests pin the set: no bridge method may change trust or preferences).
+    static std::vector<std::string> bridge_methods();
     // True for a plugin's own HTML window or dialog (an import question may stack on it).
     static bool                   is_plugin_window(const wxWindow* window);
     // `path` when the hosted plugin may see it (its grants cover it and it is no secret store),

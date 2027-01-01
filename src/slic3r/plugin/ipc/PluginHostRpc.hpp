@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace Slic3r {
 class Model;
@@ -48,5 +49,10 @@ struct HostResult
 // here; the child is not trusted to have checked them. Unknown methods are denied.
 // Never returns UltraNet `{data_dir}/plugins` paths or secrets.
 HostResult handle_host_call(const HostCall& call);
+
+// Every method name handle_host_call accepts (its allow-list plus the UI bridge), sorted. Tests pin
+// the exact set: none of them may change trust, grants or preferences, so a sandboxed plugin can
+// never switch its own sandbox mode through the host.
+std::vector<std::string> host_rpc_methods_for_testing();
 
 } // namespace Slic3r::plugin_ipc
