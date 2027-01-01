@@ -1644,11 +1644,8 @@ struct Sidebar::priv
     wxStaticLine* m_staticline2;
     wxPanel* m_panel_project_title;
     ScalableButton* m_filament_icon = nullptr;
-    Button * m_flushing_volume_btn = nullptr;
-    Button*  m_btn_batch_match      = nullptr;              // Batch color-match mapping
-    // "Flushing volumes" and "Color Mixing Match" where the Filaments title has no room for their text.
-    ScalableButton* m_flushing_volume_icon = nullptr;
-    ScalableButton* m_batch_match_icon     = nullptr;
+    ScalableButton* m_btn_flushing_volumes = nullptr;
+    ScalableButton* m_btn_batch_match      = nullptr; // Color Mixing Match
     // The filaments' colours in the title while the section is folded.
     FilamentSwatches* m_filament_swatches  = nullptr;
     bool     m_filament_sync_available     = false; // the printer has a filament sync (update_filament_sync_button)
@@ -3226,8 +3223,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_filament_title->SetBorderColor(StateColor(std::pair<wxColour, int>(wxColour(206, 206, 206), StateColor::Normal)));
     p->m_panel_filament_title->SetToolTip(_L("Click to collapse / expand"));
     // One line: chevron, icon, "Filaments" (folded: the filaments' colours too), then the buttons. update_filament_title() says
-    // which of them show, and whether "Flushing volumes" and "Color Mixing Match" fit as text; the sizes are set by
-    // apply_filament_section_sizes().
+    // which of them show; the sizes are set by apply_filament_section_sizes().
     auto toggle_filament_section = [this] { set_filament_section_collapsed(p->m_panel_filament_content->IsShown()); };
 
     wxBoxSizer* bSizer39;
@@ -3261,10 +3257,6 @@ Sidebar::Sidebar(Plater *parent)
     };
     make_title_draggable(SidebarSections::Section::Filaments, p->m_panel_filament_title,
                          {p->m_filament_chevron, p->m_filament_icon, p->m_filament_swatches}, toggle_filament_section, left_of_buttons);
-    p->m_panel_filament_title->Bind(wxEVT_SIZE, [this](wxSizeEvent &e) {
-        e.Skip();
-        update_filament_title();
-    });
 
     p->m_panel_filament_title->Bind(wxEVT_CONTEXT_MENU, [this](wxContextMenuEvent &e) {
         popup_section_menu(SidebarSections::Section::Filaments, p->m_panel_filament_title, e.GetPosition());
@@ -3279,27 +3271,12 @@ Sidebar::Sidebar(Plater *parent)
     spliter_2->SetLineColour("#CECECE");
     filaments_sizer->Add(spliter_2, 0, wxEXPAND);
 
-    // The short form of a text button of this title: the same command.
-    auto add_icon_form = [this](Button *button, const std::string &icon, const wxString &tip) {
-        auto *form = new ScalableButton(p->m_panel_filament_title, wxID_ANY, icon);
-        form->SetToolTip(tip);
-        form->Bind(wxEVT_BUTTON, [button](wxCommandEvent &) {
-            wxCommandEvent click(wxEVT_BUTTON, button->GetId());
-            click.SetEventObject(button);
-            button->GetEventHandler()->ProcessEvent(click);
-        });
-        form->Hide();
-        p->m_panel_filament_title->GetSizer()->Add(form, 0, wxALIGN_CENTER_VERTICAL);
-        return form;
-    };
-
     // BBS
     // add wiping dialog
     //wiping_dialog_button->SetFont(wxGetApp().normal_font());
-    p->m_flushing_volume_btn = new Button(p->m_panel_filament_title, _L("Flushing volumes"));
-    p->m_flushing_volume_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Compact);
-    p->m_flushing_volume_btn->SetId(wxID_RESET);
-    p->m_flushing_volume_btn->Bind(wxEVT_BUTTON, ([parent](wxCommandEvent &e)
+    p->m_btn_flushing_volumes = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "flush_volumes");
+    p->m_btn_flushing_volumes->SetToolTip(_L("Flushing volumes"));
+    p->m_btn_flushing_volumes->Bind(wxEVT_BUTTON, ([parent](wxCommandEvent &e)
         {
             auto& project_config = wxGetApp().preset_bundle->project_config;
             const std::vector<double>& init_matrix = (project_config.option<ConfigOptionFloats>("flush_volumes_matrix"))->values;
@@ -3327,18 +3304,16 @@ Sidebar::Sidebar(Plater *parent)
             }
         }));
 
-    p->m_flushing_volume_btn->Hide();
-    bSizer39->Add(p->m_flushing_volume_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()));
-    p->m_flushing_volume_icon = add_icon_form(p->m_flushing_volume_btn, "flush_volumes", _L("Flushing volumes"));
+    p->m_btn_flushing_volumes->Hide();
+    bSizer39->Add(p->m_btn_flushing_volumes, 0, wxALIGN_CENTER_VERTICAL);
 
     // Batch color-match mapping button
-    p->m_btn_batch_match = new Button(p->m_panel_filament_title, _L("Color Mixing Match"));
-    p->m_btn_batch_match->SetStyle(ButtonStyle::Confirm, ButtonType::Compact);
+    p->m_btn_batch_match = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "color_match");
     const wxString batch_match_tip = _L("Automatically calculate the color mixing scheme that best matches the original model colors and complete color mapping.\n"
                                         "Note:\n"
                                         "1. Color mixing match is based on the official recommended filaments. The matched colors may differ from the original model.\n"
                                         "2. The order of the Color Mapping list may differ from that of the Color Mixing list.");
-    p->m_btn_batch_match->SetToolTip(batch_match_tip);
+    p->m_btn_batch_match->SetToolTip(_L("Color Mixing Match") + "\n" + batch_match_tip);
     p->m_btn_batch_match->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         if (!wxGetApp().preset_bundle) return;
         // No loaded model → batch match has nothing to map. Surface as a confirmation
@@ -3799,8 +3774,7 @@ Sidebar::Sidebar(Plater *parent)
         // dismiss (otherwise the bar visibly aborts when the dialog leaves scope).
         set_progress(100);
     });
-    bSizer39->Add(p->m_btn_batch_match, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()));
-    p->m_batch_match_icon = add_icon_form(p->m_btn_batch_match, "color_match", _L("Color Mixing Match") + "\n" + batch_match_tip);
+    bSizer39->Add(p->m_btn_batch_match, 0, wxALIGN_CENTER_VERTICAL);
 
     // add filament content
     p->m_panel_filament_content = new wxPanel( filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
@@ -5341,10 +5315,8 @@ void Sidebar::msw_rescale()
     p->m_printer_setting->msw_rescale();
     for (ScalableButton *btn : {p->m_filament_icon, p->m_color_mix_icon, p->m_btn_add_color_mix, p->m_btn_del_color_mix,
                                 p->m_bpButton_add_filament, p->m_bpButton_del_filament, p->m_bpButton_add_filament_type,
-                                p->m_bpButton_spool, p->m_bpButton_sync_filament, p->m_flushing_volume_icon, p->m_batch_match_icon})
+                                p->m_bpButton_spool, p->m_bpButton_sync_filament, p->m_btn_flushing_volumes, p->m_btn_batch_match})
         btn->msw_rescale();
-    p->m_flushing_volume_btn->Rescale();
-    p->m_btn_batch_match->Rescale();
     if (p->m_nozzle_strip != nullptr)
         p->m_nozzle_strip->msw_rescale();
     if (p->m_print_mode_panel != nullptr)
@@ -5432,10 +5404,8 @@ void Sidebar::sys_color_changed()
     p->m_printer_setting->msw_rescale();
     for (ScalableButton *btn : {p->m_filament_icon, p->m_color_mix_icon, p->m_btn_add_color_mix, p->m_btn_del_color_mix,
                                 p->m_bpButton_add_filament, p->m_bpButton_del_filament, p->m_bpButton_add_filament_type,
-                                p->m_bpButton_spool, p->m_bpButton_sync_filament, p->m_flushing_volume_icon, p->m_batch_match_icon})
+                                p->m_bpButton_spool, p->m_bpButton_sync_filament, p->m_btn_flushing_volumes, p->m_btn_batch_match})
         btn->msw_rescale();
-    p->m_flushing_volume_btn->Rescale();
-    p->m_btn_batch_match->Rescale();
     if (p->m_nozzle_strip != nullptr)
         p->m_nozzle_strip->sys_color_changed();
     if (p->m_print_mode_panel != nullptr)
@@ -6483,11 +6453,10 @@ void Sidebar::apply_filament_section_sizes()
     p->m_panel_color_mix_title->SetMinSize(wxSize(-1, row_h));
     p->m_panel_color_mix_title->SetMaxSize(wxSize(-1, row_h));
     for (ScalableButton *btn : {p->m_bpButton_add_filament, p->m_bpButton_del_filament, p->m_bpButton_add_filament_type, p->m_bpButton_spool,
-                                p->m_bpButton_sync_filament, p->m_flushing_volume_icon, p->m_batch_match_icon, p->m_btn_add_color_mix,
+                                p->m_bpButton_sync_filament, p->m_btn_flushing_volumes, p->m_btn_batch_match, p->m_btn_add_color_mix,
                                 p->m_btn_del_color_mix})
         btn->SetMinSize(FromDIP(wxSize(ICON_BTN, ICON_BTN)));
-    for (Button *btn : {p->m_flushing_volume_btn, p->m_btn_batch_match, p->m_apply_all_btn})
-        btn->SetMinSize(wxSize(-1, ::Label::RoomDIP(TEXT_BTN_H, this)));
+    p->m_apply_all_btn->SetMinSize(wxSize(-1, ::Label::RoomDIP(TEXT_BTN_H, this)));
     p->m_filament_swatches->SetMinSize(wxSize(0, FromDIP(SWATCH)));
     p->m_apply_all_combo->SetMinSize(wxSize(-1, row_h));
     for (size_t i = 0; i < p->m_filament_gaps.size(); ++i) // the filament rows bring a border of their own
@@ -6537,6 +6506,7 @@ void Sidebar::update_filament_title()
     p->m_bpButton_add_filament_type->Show(!folded);
     p->m_bpButton_spool->Show(!folded);
     p->m_bpButton_sync_filament->Show(p->m_filament_sync_available);
+    p->m_btn_flushing_volumes->Show(p->m_filament_edit_shown && several);
     p->m_bpButton_add_filament->Show(!folded && p->m_filament_edit_shown);
     p->m_bpButton_del_filament->Show(!folded && p->m_filament_edit_shown && several);
 
@@ -6545,28 +6515,6 @@ void Sidebar::update_filament_title()
     label->SetMinSize(wxSize(folded ? label_w : FromDIP(20), -1));
     sizer->GetItem(label)->SetProportion(folded ? 0 : 1);
 
-    // Which of the two text buttons fit with their text.
-    struct Form { Button *text; ScalableButton *icon; bool shown; };
-    const std::vector<Form> forms{ { p->m_flushing_volume_btn, p->m_flushing_volume_icon, p->m_filament_edit_shown && several },
-                                   { p->m_btn_batch_match, p->m_batch_match_icon, true } };
-    int room = p->m_panel_filament_title->GetClientSize().x - (folded ? p->m_filament_swatches->full_width() : label_w - FromDIP(20));
-    for (wxSizerItem *item : sizer->GetChildren()) {
-        const wxWindow *win  = item->GetWindow();
-        const bool      form = std::any_of(forms.begin(), forms.end(), [win](const Form &f) { return win == f.text || win == f.icon; });
-        if (!form && item->IsShown())
-            room -= item->CalcMin().x;
-    }
-    std::vector<ButtonWidths> widths;
-    for (const Form &f : forms)
-        if (f.shown)
-            widths.push_back({ sizer->GetItem(f.text)->CalcMin().x, sizer->GetItem(f.icon)->CalcMin().x });
-    const std::vector<bool> with_text = buttons_with_text(widths, room);
-    size_t                  at        = 0;
-    for (const Form &f : forms) {
-        const bool text = f.shown && with_text[at++];
-        f.text->Show(text);
-        f.icon->Show(f.shown && !text);
-    }
     p->m_panel_filament_title->Layout();
 }
 

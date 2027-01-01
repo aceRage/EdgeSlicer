@@ -21,6 +21,7 @@
 #include "LocalesUtils.hpp"
 #include <set>
 #include "LocalZOrderOptimizer.hpp"
+#include "PrimeIntoModel.hpp"
 #include "MixedSublayer.hpp"
 #include "ParallelForFirstError.hpp"
 #include "ShortestPath.hpp"
@@ -646,6 +647,7 @@ void Print::clear()
     m_object_tower_statistics.clear();
     m_tool_ordering_reach.clear();
     m_planned_unprintable_filaments.clear();
+    m_prime_into_model_signature.clear();
     m_filament_map_decided = false;
     m_decided_filament_map.clear();
     m_filament_map_decision.reset();
@@ -1601,6 +1603,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_c
             || opt_key == "enable_filament_ramming"
             || opt_key == "tool_change_on_wipe_tower"
             || opt_key == "wait_for_temp_on_wipe_tower"
+            || opt_key == "toolchange_prime_in_model"
             || opt_key == "purge_in_prime_tower"
             || opt_key == "wipe_tower_type"
             || opt_key == "z_offset"
@@ -8570,6 +8573,11 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         m_tool_ordering_reach           = std::move(reach);
         m_planned_unprintable_filaments = std::move(unprintable_filaments);
     }
+    // Tools primed in the model: what they prime in also follows settings that only the export reads otherwise.
+    if (prime_into_model_signature(*this) != m_prime_into_model_signature) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
+    }
 
     // Print by object: group the filaments onto the nozzles and plan every copy's chained tool ordering before the
     // prime tower step, which the per-object prime towers will plan from it. On every call, as GCode::_do_export
@@ -8599,6 +8607,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         m_wipe_tower_data.clear();
         m_tool_ordering.clear();
         m_brim_reach_demands.reset();
+        m_prime_into_model_signature = prime_into_model_signature(*this);
         // Orca: _make_wipe_tower() sets it up only for a tower it generates, so none is left from an earlier
         // slicing of the plate, nor uninitialized when the plate turns out to change no filament.
         m_fake_wipe_tower = FakeWipeTower();
@@ -8618,6 +8627,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         	m_tool_ordering = ToolOrdering(*this, -1, false, true);
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.");
+            // A tool changer without a tower: which infill and support its tools prime in.
+            plan_prime_into_model(*this, m_tool_ordering);
             if (const MixedLayeringSharedPlan &plan = m_tool_ordering.shared_pass(); plan.watches_positions) {
                 log_shared_pass(plan);
                 if (plan.applied)
