@@ -15,6 +15,7 @@
 #include "libslic3r/Print.hpp"                // Print::get_hrc_by_nozzle_type
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ToolSlots.hpp"             // format_nozzle_diameter_word
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/Utils/WorkListCompat.hpp" // Work List PR 8b: type_key, colour_key
 
@@ -501,6 +502,29 @@ static std::string model_name(const std::string& code)
     return n.empty() ? code : n;
 }
 
+// What a nozzle warning says, as an id made of its facts: "nozzle_size:0=0.4/0.6" (extruder = sliced / reported).
+// Another extruder, size or slot sentence is another id, so accepting one never covers the next.
+static std::string nozzle_warning_id(const SendNozzleCheck& check)
+{
+    std::string id = "nozzle_size:", sep;
+    for (const NozzleSizeMismatch& m : check.sizes) {
+        id += sep + std::to_string(m.tool) + "=" + format_nozzle_diameter_word(m.sliced) + "/" + format_nozzle_diameter_word(m.reported);
+        sep = ",";
+    }
+    for (const std::string& slot : check.slots) {
+        id += sep;
+        for (char c : slot) id += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ? c : c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : '-';
+        sep = ",";
+    }
+    return id;
+}
+
+static std::string sentence(std::string s)
+{
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = char(s[0] - 'a' + 'A');
+    return s.empty() || s.back() == '.' ? s : s + ".";
+}
+
 Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const Env& env, const std::vector<FilamentInfo>& automatic)
 {
     Evaluation ev;
@@ -547,7 +571,14 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
     const std::string     nozzle_note = send_nozzle_sentence(nozzles, name, job.dual());
     if (nozzles.level == SendNozzleCheck::Level::Refuse && starts)
         return refuse(409, nozzle_note + "; change the nozzle, or slice again for one it has");
-    if (nozzles.level != SendNozzleCheck::Level::Ok && !req.force && !req.preview)
+    const bool nozzle_warns = nozzles.level != SendNozzleCheck::Level::Ok;
+    if (nozzle_warns && req.worklist && !req.preview) {
+        const std::vector<std::string>& ok = req.accepted_warnings;
+        if (std::find(ok.begin(), ok.end(), nozzle_warning_id(nozzles)) == ok.end()) {
+            ev.needs_person = true;
+            return refuse(409, nozzle_note + "; change the nozzle, or slice again for it");
+        }
+    } else if (nozzle_warns && !req.force && !req.preview)
         return refuse(409, nozzle_note + "; change the nozzle, or slice again for it" + FORCE_HINT);
     if (env.required_hrc && (starts || !req.force))
         for (const Filament& f : job.filaments) {
@@ -732,7 +763,17 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
                       { "use_ams", { { "value", ev.use_ams }, { "shown", pr.has_ams } } },
                       { "nozzle_offset_cali", { { "value", ev.auto_offset_cali != 0 }, { "shown", job.dual() } } } };
     json warnings = json::array();
-    if (nozzles.level != SendNozzleCheck::Level::Ok) warnings.push_back(nozzle_note + ".");
+    if (req.worklist) {
+        json confirm = json::array();
+        if (nozzle_warns) confirm.push_back({ { "id", nozzle_warning_id(nozzles) }, { "text", sentence(nozzle_note) } });
+        p["confirm_warnings"] = confirm;
+        // Without the AMS the send takes no slot choice (above), so the sheet offers none.
+        if (!ev.use_ams) {
+            p["editable"] = false;
+            p["ams_off"]  = true;
+        }
+    } else if (nozzle_warns)
+        warnings.push_back(nozzle_note + ".");
     if (job.timelapse_warning) warnings.push_back("This slice cannot record a timelapse (spiral vase or by-object printing).");
     if (ev.spool_holders) {
         std::map<int, std::string> holder_types, holder_names;

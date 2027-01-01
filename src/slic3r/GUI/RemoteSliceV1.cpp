@@ -339,7 +339,7 @@ static std::string upper(std::string s)
     return s;
 }
 
-void check_toolheads(Sheet& s, bool force)
+void check_toolheads(Sheet& s, bool force, bool may_force)
 {
     const int heads = (int) s.targets.size();
     for (const SheetFilament& f : s.filaments) {
@@ -354,7 +354,8 @@ void check_toolheads(Sheet& s, bool force)
         else if (!f.misfit.empty())
             probs.push_back(f.misfit);
         else if (heads > 0 && !s.targets[size_t(pos)].ready && !force)
-            probs.push_back("toolhead " + std::to_string(pos + 1) + " is empty; load it, pick another, or send anyway");
+            probs.push_back("toolhead " + std::to_string(pos + 1) + " is empty; load it" +
+                            (may_force ? ", pick another, or send anyway" : " or pick another toolhead"));
         else if (heads > 0 && !f.type.empty() && !s.targets[size_t(pos)].type.empty() && upper(f.type) != upper(s.targets[size_t(pos)].type))
             s.warnings.push_back("Filament " + std::to_string(f.index + 1) + " (" + f.type + ") prints from toolhead " + std::to_string(pos + 1) +
                                  ", which holds " + s.targets[size_t(pos)].type + ".");
