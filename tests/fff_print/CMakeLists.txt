@@ -148,6 +148,7 @@ add_executable(${_TEST_NAME}_tests
 	test_status_callback_race.cpp
 	test_modifier_effect.cpp
 	test_tree_support_determinism.cpp
+	test_organic_interface_gcode_determinism.cpp
 	test_slicing_thread_cap.cpp
 	test_low_ram_release.cpp
 	test_export_again.cpp
@@ -181,6 +182,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bridge_controls.cpp
 	test_bridge_anchor.cpp
 	test_bridge_pattern.cpp
+	test_bridge.cpp
 	test_first_filament_toolchange.cpp
 	test_start_gcode_nozzle_wait.cpp
 	test_bed_leveling_tool_gcode.cpp
