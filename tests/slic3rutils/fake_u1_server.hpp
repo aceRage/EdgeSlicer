@@ -33,7 +33,8 @@ public:
         std::vector<double> nozzles { 0.4, 0.4, 0.4, 0.4 };
     };
 
-    explicit FakeU1Server(Setup setup = Setup()) : m_setup(std::move(setup))
+    FakeU1Server() : FakeU1Server(Setup()) {} // not a default argument: clang refuses a nested struct with initializers there
+    explicit FakeU1Server(Setup setup) : m_setup(std::move(setup))
     {
         using tcp = boost::asio::ip::tcp;
         m_acceptor.open(tcp::v4());
