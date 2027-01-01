@@ -4583,7 +4583,7 @@ void Sidebar::make_title_draggable(SidebarSections::Section section, wxWindow *t
 static int nozzle_box_width() { return 9 * wxGetApp().room_em_unit(); }
 
 // What label, box, label and box need in 4 columns beside each other, or in 2 below each other.
-static int nozzle_row_width(const wxFlexGridSizer &row, int columns, const wxWindow *window)
+static int nozzle_row_width(wxFlexGridSizer &row, int columns, const wxWindow *window)
 {
     const int first = row.GetItem(size_t(0))->CalcMin().x, second = row.GetItem(size_t(2))->CalcMin().x;
     const int width = columns == 4 ? first + second + 2 * nozzle_box_width() + window->FromDIP(12) : std::max(first, second) + nozzle_box_width();
@@ -4631,7 +4631,7 @@ int Sidebar::min_section_width(SidebarSections::Section section) const
         int width = std::max(row_min_width(*p->panel_printer_preset->GetSizer(), 14 * em), row_min_width(*p->m_bed_type_row->GetSizer(), 10 * em));
         width     = std::max(width, p->m_nozzle_strip->min_width());
         if (!p->m_nozzle_strip->tiles_active())
-            for (const wxFlexGridSizer *row : p->m_nozzle_rows)
+            for (wxFlexGridSizer *row : p->m_nozzle_rows)
                 width = std::max(width, nozzle_row_width(*row, 2, this));
         if (!p->m_print_mode_panel->IsShown())
             return std::max(row_min_width(*p->m_panel_printer_title->GetSizer(), label), width + margin);
