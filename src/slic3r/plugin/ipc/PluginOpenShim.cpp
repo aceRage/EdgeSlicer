@@ -10,9 +10,11 @@
 //     the slicer itself with files, open -a <the slicer> files               -> import_files
 //
 // Anything else goes to the original function untouched, so the sandbox and the audit hook refuse
-// it exactly as before. Nothing here is trusted: EdgeSlicer checks every call again. Installed by
+// it exactly as before. In an unconfined helper (the user's choice) only the slicer-with-model-files
+// case is routed; everything else goes to the OS directly. Nothing here is trusted: EdgeSlicer checks every call again. Installed by
 // the helper itself after the sandbox (no sitecustomize, nothing on disk).
 
+#include "PluginHostChild.hpp"
 #include "PluginIpcProtocol.hpp"
 
 #include "slic3r/plugin/EdgePythonInclude.hpp"
@@ -129,32 +131,31 @@ class _EdgeBrowser(webbrowser.BaseBrowser):
     def open(self, url, new=0, autoraise=True):
         return _wb_open(url, new, autoraise)
 
-webbrowser.open = _wb_open
-webbrowser.open_new = lambda url: _wb_open(url, 1)
-webbrowser.open_new_tab = lambda url: _wb_open(url, 2)
-try:
-    webbrowser.register("edgeslicer", None, _EdgeBrowser("edgeslicer"), preferred=True)
-except Exception:
-    pass
-_orig_wb_get = webbrowser.get
 def _wb_get(using=None):
     return _EdgeBrowser("edgeslicer")
-webbrowser.get = _wb_get
+
+def _install_webbrowser():
+    webbrowser.open = _wb_open
+    webbrowser.open_new = lambda url: _wb_open(url, 1)
+    webbrowser.open_new_tab = lambda url: _wb_open(url, 2)
+    try:
+        webbrowser.register("edgeslicer", None, _EdgeBrowser("edgeslicer"), preferred=True)
+    except Exception:
+        pass
+    webbrowser.get = _wb_get
 
 # ---- os.startfile ----------------------------------------------------------------------------
-if hasattr(os, "startfile"):
-    def _startfile(filepath, operation=None, arguments="", cwd=None, show_cmd=1):
-        op = (operation or "open").lower()
-        if arguments:
-            raise PermissionError("EdgeSlicer: plugins cannot pass arguments to os.startfile")
-        if op == "open":
-            _open_any(filepath)
-        elif op == "explore":
-            _host.open_path(_text(filepath))
-        else:
-            raise PermissionError("EdgeSlicer: os.startfile can only open (not %r) for plugins" % op)
-        return None
-    os.startfile = _startfile
+def _startfile(filepath, operation=None, arguments="", cwd=None, show_cmd=1):
+    op = (operation or "open").lower()
+    if arguments:
+        raise PermissionError("EdgeSlicer: plugins cannot pass arguments to os.startfile")
+    if op == "open":
+        _open_any(filepath)
+    elif op == "explore":
+        _host.open_path(_text(filepath))
+    else:
+        raise PermissionError("EdgeSlicer: os.startfile can only open (not %r) for plugins" % op)
+    return None
 
 # ---- command lines ---------------------------------------------------------------------------
 def _argv(args, shell):
@@ -198,7 +199,18 @@ def _is_slicer(a):
     p = _prog(a)
     return p in _SLICER_NAMES or p.endswith(".app") and p[:-4] in _SLICER_NAMES
 
+# Unconfined helper (the user's choice, design 2.5): only the slicer-with-model-files case is
+# routed (import), so the plugin does not start a second EdgeSlicer; every other command, link and
+# file goes to the OS directly.
+_MODE = {"slicer_only": False}
+
 def _plan(argv):
+    p = _plan_any(argv)
+    if p is not None and _MODE["slicer_only"] and p[0] != "import":
+        return None
+    return p
+
+def _plan_any(argv):
     """(kind, value) for a command the shim handles, or None. kind: open, reveal, import."""
     if not argv:
         return None
@@ -268,21 +280,36 @@ def _popen_init(self, args, *a, **kw):
     self._waitpid_lock = threading.Lock()
     self._edge_shim = True
 
-subprocess.Popen.__init__ = _popen_init
-
 _orig_system = os.system
 def _system(command):
     plan = _plan(_argv(command, True))
     if plan is None:
         return _orig_system(command)
     return 0 if _do(plan) else 1
-os.system = _system
+
+def _install(slicer_only, apply=True):
+    """Patches what the mode routes; returns the names it patches (apply=False: names only, tests)."""
+    _MODE["slicer_only"] = bool(slicer_only)
+    names = []
+    if not slicer_only:
+        names += ["webbrowser.open", "webbrowser.open_new", "webbrowser.open_new_tab", "webbrowser.get"]
+        if hasattr(os, "startfile"):
+            names.append("os.startfile")
+    names += ["subprocess.Popen", "os.system"]
+    if apply:
+        if not slicer_only:
+            _install_webbrowser()
+            if hasattr(os, "startfile"):
+                os.startfile = _startfile
+        subprocess.Popen.__init__ = _popen_init
+        os.system = _system
+    return names
 )PYSHIM";
 
 } // namespace
 
 // Helper side: called once, after the sandbox is applied and before any plugin is imported.
-bool install_open_shim(std::string& error)
+bool install_open_shim(std::string& error, bool slicer_only)
 {
     try {
         py::gil_scoped_acquire gil;
@@ -293,6 +320,27 @@ bool install_open_shim(std::string& error)
         globals["__builtins__"]        = py::module_::import("builtins");
         sys.attr("modules")["_edge_open_shim"] = shim;
         py::exec(k_open_shim_source, globals);
+        globals["_install"](slicer_only);
+        return true;
+    } catch (const std::exception& ex) {
+        error = ex.what();
+        return false;
+    }
+}
+
+bool open_shim_plan_for_testing(const std::vector<std::string>& argv, bool slicer_only, std::string& kind,
+                                std::vector<std::string>& patched, std::string& error)
+{
+    try {
+        py::gil_scoped_acquire gil;
+        py::module_            types   = py::module_::import("types");
+        py::object             shim    = types.attr("ModuleType")("_edge_open_shim_test");
+        py::dict               globals = shim.attr("__dict__");
+        globals["__builtins__"]        = py::module_::import("builtins");
+        py::exec(k_open_shim_source, globals);
+        patched          = globals["_install"](slicer_only, false).cast<std::vector<std::string>>();
+        py::object plan  = globals["_plan"](argv);
+        kind             = plan.is_none() ? std::string("none") : plan.cast<py::tuple>()[0].cast<std::string>();
         return true;
     } catch (const std::exception& ex) {
         error = ex.what();

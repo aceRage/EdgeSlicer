@@ -20116,6 +20116,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Sorun Giderme"
 
@@ -46441,6 +46452,35 @@ msgstr ""
 "Ana bilgisayar adı veya IP adresi (isteğe bağlı olarak portla birlikte) ya "
 "da tam bir http:// veya https:// URL'si girin."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Geçersiz izin kaydetme isteği."
 
@@ -46752,6 +46792,7 @@ msgstr ""
 "Bu eklenti güvenilmeyen bir eklenti. Yerel bir dosyadan kurarken onaylayın "
 "veya güvenilir bir yayıncının imzaladığı bir paket kurun."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "%1% tarafından imzalandı"
@@ -46777,6 +46818,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Eklenti paketi bir .py veya .whl dosyası olmalıdır, alınan: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -46903,6 +46949,120 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Dilimleme hattı eklentisi '%1%' hatası: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"\"%1%\" için işletim sistemi korumalı alanı uygulanamadı.\n"
+"\n"
+"İşletim sistemi korumalı alanı olmadan eklenti bu hesabın dosya sistemi ve "
+"ağ erişimiyle çalışır. Varsayılan, onu çalıştırmamaktır.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" yerel ağınızdaki cihazlarla konuşmak istiyor.\n"
+"\n"
+"Buna yalnızca bu eklentiye yazıcılarınız ve evdeki veya işteki diğer "
+"cihazlar konusunda güveniyorsanız izin verin. Bunu daha sonra Ana Sayfa > "
+"Eklentiler bölümünden değiştirebilirsiniz."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" bu bilgisayardaki hizmetlerle konuşmak istiyor: %2%\n"
+"\n"
+"EdgeSlicer web isteklerini yalnızca bu portlara iletir, örneğin yerel bir "
+"Spoolman, Moonraker veya OctoPrint. Buna yalnızca bu eklentiye bu hizmetler "
+"konusunda güveniyorsanız izin verin. Bunu daha sonra Ana Sayfa > Eklentiler "
+"bölümünden değiştirebilirsiniz."
+
+msgid "Localhost access"
+msgstr "Localhost erişimi"
+
+msgid "Local network access"
+msgstr "Yerel ağ erişimi"
+
+msgid "Don't allow"
+msgstr "İzin verme"
+
+msgid "Allow"
+msgstr "İzin ver"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Eklenti korumalı alanı kullanılamıyor"
+
+msgid "Don't run"
+msgstr "Çalıştırmayın"
+
+msgid "Run anyway"
+msgstr "Yine de çalıştır"
+
 msgid "Missing plugin"
 msgstr "Eksik eklenti"
 
@@ -46974,18 +47134,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Eklentinin bazı dosyaları silinemedi."
-
-msgid "Localhost access"
-msgstr "Localhost erişimi"
-
-msgid "Local network access"
-msgstr "Yerel ağ erişimi"
-
-msgid "Don't allow"
-msgstr "İzin verme"
-
-msgid "Allow"
-msgstr "İzin ver"
 
 msgid "The localhost setting could not be saved."
 msgstr "Localhost ayarı kaydedilemedi."
@@ -47088,6 +47236,49 @@ msgstr "Bu eklentinin çalıştırılacak bir betik yeteneği yok."
 
 msgid "The script could not be started."
 msgstr "Betik başlatılamadı."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Hiçbir şey yazdırılmıyor."
@@ -51852,7 +52043,15 @@ msgstr "Katalog"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -60289,6 +60488,14 @@ msgstr "Eklenti paketi zaten yüklü: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "%1% türü ve '%2%' adı için yetenek çakışması"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "Yinelenen eklenti anahtarı bulundu: %1%"
@@ -60380,59 +60587,6 @@ msgstr "Eklenti sistemi kapanıyor."
 
 msgid "Plugin permission request denied"
 msgstr "Eklenti izin isteği reddedildi"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"\"%1%\" için işletim sistemi korumalı alanı uygulanamadı.\n"
-"\n"
-"İşletim sistemi korumalı alanı olmadan eklenti bu hesabın dosya sistemi ve "
-"ağ erişimiyle çalışır. Varsayılan, onu çalıştırmamaktır.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" yerel ağınızdaki cihazlarla konuşmak istiyor.\n"
-"\n"
-"Buna yalnızca bu eklentiye yazıcılarınız ve evdeki veya işteki diğer "
-"cihazlar konusunda güveniyorsanız izin verin. Bunu daha sonra Ana Sayfa > "
-"Eklentiler bölümünden değiştirebilirsiniz."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" bu bilgisayardaki hizmetlerle konuşmak istiyor: %2%\n"
-"\n"
-"EdgeSlicer web isteklerini yalnızca bu portlara iletir, örneğin yerel bir "
-"Spoolman, Moonraker veya OctoPrint. Buna yalnızca bu eklentiye bu hizmetler "
-"konusunda güveniyorsanız izin verin. Bunu daha sonra Ana Sayfa > Eklentiler "
-"bölümünden değiştirebilirsiniz."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Eklenti korumalı alanı kullanılamıyor"
-
-msgid "Don't run"
-msgstr "Çalıştırmayın"
-
-msgid "Run anyway"
-msgstr "Yine de çalıştır"
 
 msgid "Text for QR code is empty."
 msgstr "QR kod metni boş."

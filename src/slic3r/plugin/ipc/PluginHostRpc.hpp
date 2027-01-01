@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace Slic3r {
 class Model;
@@ -35,6 +36,10 @@ struct HostCall
     // False while a slicing step runs (the UI thread may be waiting for it): a call that would
     // wait on the person (host.plater.import_files) is refused instead.
     bool                  may_block_on_ui = true;
+    // Set by EdgeSlicer from the helper's spec (SandboxSpec::unconfined), never from the helper's
+    // message: the user chose "Run without the sandbox" for this plugin. Consent questions are then
+    // treated as answered (design 2.5); explicit "turned off" choices and content checks stay.
+    bool                  unconfined      = false;
 };
 
 struct HostResult
@@ -48,5 +53,10 @@ struct HostResult
 // here; the child is not trusted to have checked them. Unknown methods are denied.
 // Never returns UltraNet `{data_dir}/plugins` paths or secrets.
 HostResult handle_host_call(const HostCall& call);
+
+// Every method name handle_host_call accepts (its allow-list plus the UI bridge), sorted. Tests pin
+// the exact set: none of them may change trust, grants or preferences, so a sandboxed plugin can
+// never switch its own sandbox mode through the host.
+std::vector<std::string> host_rpc_methods_for_testing();
 
 } // namespace Slic3r::plugin_ipc

@@ -410,6 +410,9 @@ bool is_valid_plugin_id(const std::string& id)
         return false;
     if (is_reserved_plugin_directory_name(id))
         return false;
+    // Windows drops a trailing dot from a folder name: "foo." would get the data folder of "foo".
+    if (id.back() == '.')
+        return false;
     // `test.` is reserved for the sandbox test harness (EdgeSlicer.t.* monikers).
     if (id.size() >= 5 && id[4] == '.' && Slic3r::ascii_tolower(static_cast<unsigned char>(id[0])) == 't' &&
         Slic3r::ascii_tolower(static_cast<unsigned char>(id[1])) == 'e' && Slic3r::ascii_tolower(static_cast<unsigned char>(id[2])) == 's' &&
@@ -423,6 +426,21 @@ bool is_valid_plugin_id(const std::string& id)
     }
 
     return true;
+}
+
+bool plugin_ids_share_a_folder(const std::string& a, const std::string& b)
+{
+    auto folder_name = [](std::string id) {
+#if defined(_WIN32) || defined(__APPLE__)
+        std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
+#endif
+#ifdef _WIN32
+        while (!id.empty() && (id.back() == '.' || id.back() == ' '))
+            id.pop_back();
+#endif
+        return id;
+    };
+    return folder_name(a) == folder_name(b);
 }
 
 namespace {
@@ -861,23 +879,25 @@ bool extract_zip_to_directory(const boost::filesystem::path& zip_path, const boo
     return true;
 }
 
-void discard_stale_plugin_import_artifacts(const boost::filesystem::path& plugin_root)
+bool discard_stale_plugin_import_artifacts(const boost::filesystem::path& plugin_root, std::string& left)
 {
     namespace fs = boost::filesystem;
-    if (plugin_root.empty())
-        return;
-
+    left.clear();
     boost::system::error_code ec;
-    fs::remove_all(plugin_root / "__whl_extracted__", ec);
+    if (plugin_root.empty() || !fs::is_directory(plugin_root, ec))
+        return true;
 
-    std::vector<fs::path> dirs{plugin_root};
-    std::vector<fs::path> kill;
+    std::vector<fs::path>     dirs{plugin_root};
+    std::vector<fs::path>     kill{plugin_root / "__whl_extracted__"};
     while (!dirs.empty()) {
         const fs::path dir = dirs.back();
         dirs.pop_back();
         fs::directory_iterator it(dir, ec);
-        if (ec)
+        if (ec) {
+            if (left.empty() && fs::exists(plugin_root))
+                left = dir.string();
             continue;
+        }
         const fs::directory_iterator end;
         for (; it != end; it.increment(ec)) {
             if (ec)
@@ -888,7 +908,7 @@ void discard_stale_plugin_import_artifacts(const boost::filesystem::path& plugin
             const fs::file_status st = fs::symlink_status(path, ec);
             if (ec)
                 continue;
-            if (name == "__pycache__") {
+            if (name == "__pycache__" || name == "__whl_extracted__") {
                 kill.push_back(path);
                 continue;
             }
@@ -906,7 +926,11 @@ void discard_stale_plugin_import_artifacts(const boost::filesystem::path& plugin
     for (const fs::path& path : kill) {
         ec.clear();
         fs::remove_all(path, ec);
+        boost::system::error_code left_ec;
+        if (left.empty() && fs::symlink_status(path, left_ec).type() != fs::file_not_found)
+            left = path.string();
     }
+    return left.empty();
 }
 
 bool read_install_state(const boost::filesystem::path& plugin_dir, PluginDescriptor& entry)

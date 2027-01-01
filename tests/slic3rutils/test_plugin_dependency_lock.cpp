@@ -70,7 +70,7 @@ struct Seams
             ++prompts;
             return approve;
         });
-        plugin_deps::set_installer_for_testing([this](const std::vector<std::string>& lines, std::string&) {
+        plugin_deps::set_installer_for_testing([this](const std::vector<std::string>& lines, const std::string&, std::string&) {
             ++installs;
             installed = lines;
             return true;

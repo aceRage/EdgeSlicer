@@ -119,6 +119,36 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-color: var(--warn-fg);
 }
 
+.sandbox-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.sandbox-row button {
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid var(--ctl-line);
+  border-radius: 6px;
+  background: var(--ctl);
+  cursor: pointer;
+}
+
+.sandbox-card .permission-full-access-help { margin-top: 8px; }
+
+.sandbox-row button:hover { border-color: var(--accent); }
+.sandbox-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.sandbox-badge {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-size: 11px;
+}
+
 .permission-access-card.is-disabled,
 .permission-editor:disabled {
   opacity: 0.55;

@@ -12,10 +12,13 @@
 #include "slic3r/plugin/ipc/PluginHostChild.hpp"
 #include "slic3r/plugin/ipc/PluginHostClient.hpp"
 #include "slic3r/plugin/ipc/PluginIpcProtocol.hpp"
+#include "slic3r/plugin/ipc/PluginSandbox.hpp"
+#include "slic3r/Utils/HomePluginsLogic.hpp"
 #include "slic3r/plugin/pluginTypes/pages/PagesPluginCapability.hpp"
 
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
+#include <slic3r/GUI/I18N.hpp>
 #include <slic3r/GUI/MainFrame.hpp>
 #include <slic3r/GUI/MsgDialog.hpp>
 #include <slic3r/GUI/NotificationManager.hpp>
@@ -1242,6 +1245,15 @@ plugin_ipc::HostResult ok_value(json value)
     return r;
 }
 
+// The title of a window a helper opens. Fixed for the window's life: it closes with that helper.
+std::string marked_title(const std::string& plugin_key, const std::string& title)
+{
+    const std::string clean = HomeTab::plugin_title(plugin_ipc::plugin_text_for_dialog(title, 120),
+                                                    plugin_ipc::PluginHostClient::instance().helper_runs_without_sandbox(plugin_key),
+                                                    _u8L("No sandbox"));
+    return clean.empty() ? plugin_ipc::plugin_text_for_dialog(plugin_key) : clean;
+}
+
 // Strict argument readers: the helper is untrusted. Each throws std::invalid_argument.
 std::string arg_string(const json& args, const char* key, std::size_t max_bytes, const std::string& fallback = std::string())
 {
@@ -1416,12 +1428,12 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
         if (icon != "info" && icon != "warning" && icon != "error" && icon != "question")
             throw std::invalid_argument("unknown icon");
         return ok_value({{"button", ui_message_in_app(arg_string(args, "text", plugin_ipc::k_max_message_bytes),
-                                                      arg_string(args, "title", 256, "OrcaSlicer"), buttons, icon)}});
+                                                      marked_title(call.plugin_key, arg_string(args, "title", 256, "OrcaSlicer")), buttons, icon)}});
     }
     if (method == "host.ui.create_window" || method == "host.ui.create_dock_panel") {
         const bool        dock_panel = method == "host.ui.create_dock_panel";
         const std::string html       = arg_string(args, "html", plugin_ipc::k_max_config_ui_bytes);
-        const std::string title      = arg_string(args, "title", 256, "OrcaSlicer");
+        const std::string title      = marked_title(call.plugin_key, arg_string(args, "title", 256, "OrcaSlicer"));
         const int         w          = arg_int(args, "width", 0, 4096, 0);
         const int         h          = arg_int(args, "height", 0, 4096, 0);
         WindowOptions     options;
@@ -1491,7 +1503,7 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
             const int style = arg_int(args, "style", 0, (std::numeric_limits<int>::max)(), wxPD_APP_MODAL | wxPD_AUTO_HIDE);
             if ((style & ~allowed) != 0)
                 throw std::invalid_argument("unsupported progress dialog style flags");
-            const UiProgressHandle h = progress_create_in_app(call.plugin_key, arg_string(args, "title", 256),
+            const UiProgressHandle h = progress_create_in_app(call.plugin_key, marked_title(call.plugin_key, arg_string(args, "title", 256)),
                                                               arg_string(args, "message", plugin_ipc::k_max_message_bytes),
                                                               arg_int(args, "maximum", 0, 1000000000, 100), style,
                                                               call.helper_generation, true);
@@ -1576,14 +1588,19 @@ std::string PluginHostUi::path_visible_to_plugin(const std::string& plugin_key, 
 
 bool PluginHostUi::is_plugin_window(const wxWindow* window) { return dynamic_cast<const PluginHtmlWindow*>(window) != nullptr; }
 
+namespace {
+const char* const k_bridge_methods[] = {"host.ui.message",  "host.ui.create_window", "host.ui.create_dock_panel",
+                                        "host.ui.post",     "host.ui.close",         "host.ui.show",
+                                        "host.ui.hide",     "host.ui.is_open",       "host.ui.progress",
+                                        "host.ui.notify",   "host.plater.state",     "host.ui.page_post"};
+} // namespace
+
 bool PluginHostUi::is_bridge_method(const std::string& method)
 {
-    static const char* const k_methods[] = {"host.ui.message",  "host.ui.create_window", "host.ui.create_dock_panel",
-                                            "host.ui.post",     "host.ui.close",         "host.ui.show",
-                                            "host.ui.hide",     "host.ui.is_open",       "host.ui.progress",
-                                            "host.ui.notify",   "host.plater.state",     "host.ui.page_post"};
-    return std::find(std::begin(k_methods), std::end(k_methods), method) != std::end(k_methods);
+    return std::find(std::begin(k_bridge_methods), std::end(k_bridge_methods), method) != std::end(k_bridge_methods);
 }
+
+std::vector<std::string> PluginHostUi::bridge_methods() { return {std::begin(k_bridge_methods), std::end(k_bridge_methods)}; }
 
 plugin_ipc::HostResult PluginHostUi::handle_bridge_call(const plugin_ipc::HostCall& call)
 {
