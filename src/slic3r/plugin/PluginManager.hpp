@@ -347,6 +347,9 @@ private:
     void load_plugin_impl(const std::string& plugin_key, bool skip_deps, const std::vector<std::string>& capabilities_to_enable);
     // Caller holds m_mutex. Non-empty return means the load must be abandoned.
     std::string check_registry_locked(const std::string& plugin_key, const Plugin& candidate) const;
+    // Why `descriptor` may not be installed or loaded beside another installed plugin whose data folder
+    // is the same one (plugin_ids_share_a_folder), or empty.
+    std::string shared_data_folder_error(const PluginDescriptor& descriptor) const;
 
     void run_discovery(bool async, bool clear);
     void run_discovery_task(bool clear);

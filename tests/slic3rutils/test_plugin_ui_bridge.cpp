@@ -716,6 +716,8 @@ TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks
     CHECK(helper_switches() - after_switches == 0);
     CHECK(client.pending_lifecycle_events("UiClick_Listen") > 0);
 
+    // Counted from here: the grants may be back before the checks below are done.
+    const std::uint64_t after_events = PluginHostClient::regrant_count();
     // The events still all arrive, in one batch per plugin once the clicks stop...
     REQUIRE(client.wait_lifecycle_events_idle_for_testing(std::chrono::seconds(90)));
     for (int i = 0; i < k_clicks; ++i) {
@@ -723,7 +725,6 @@ TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks
         CHECK(events_log_has(manager, "UiClick_Log", "after-" + std::to_string(i)));
     }
     // ...and the tab helper then gets its grants back while idle, so the next click does not wait.
-    const std::uint64_t after_events = PluginHostClient::regrant_count();
     const auto          deadline     = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (PluginHostClient::regrant_count() == after_events && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));

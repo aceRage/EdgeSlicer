@@ -17,6 +17,7 @@
 #include "PluginImportStaging.hpp"
 #include "HostedPluginImport.hpp"
 #include "PluginAuditManager.hpp"
+#include "PluginPrivatePackages.hpp"
 #include "PluginTrust.hpp"
 #include "host/PluginHostUi.hpp"
 #include "PyPluginTrampoline.hpp"
@@ -297,6 +298,25 @@ std::string PluginManager::check_registry_locked(const std::string& plugin_key, 
         }
     }
 
+    return {};
+}
+
+std::string PluginManager::shared_data_folder_error(const PluginDescriptor& descriptor) const
+{
+    // A cloud plugin's id is a UUID, in a folder of its user's own.
+    if (descriptor.is_cloud_plugin())
+        return {};
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const Plugin& other : m_plugins) {
+        const std::string& key = other.descriptor.plugin_key;
+        if (key == descriptor.plugin_key || other.descriptor.is_cloud_plugin() || m_missing_plugin_keys.count(key) != 0 ||
+            !plugin_ids_share_a_folder(key, descriptor.plugin_key))
+            continue;
+        // TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+        return GUI::format(_u8L("\"%1%\" and the installed plugin \"%2%\" would share one data folder, because their names are the same "
+                                "apart from upper and lower case. Remove \"%2%\" first."),
+                           descriptor.plugin_key, key);
+    }
     return {};
 }
 
@@ -1186,6 +1206,12 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
         fail(GUI::format(_u8L("Plugin manifest not found: %1%"), plugin_key));
         return;
     }
+    if (!plugin_ipc::in_child_process()) {
+        if (std::string shared = shared_data_folder_error(descriptor); !shared.empty()) {
+            fail(std::move(shared));
+            return;
+        }
+    }
 
     plugin_import::ImportPlacement placement = plugin_import::ImportPlacement::Helper;
     {
@@ -1806,6 +1832,20 @@ bool PluginManager::install_plugin(const boost::filesystem::path& filepath, Plug
             unload_plugin(local_plugin_key);
     }
 
+    // Before anything is replaced: a package whose id differs from an installed one only in case.
+    if (!plugin_descriptor.is_cloud_plugin()) {
+        PluginDescriptor incoming;
+        bool             existing = false;
+        std::string      ignored; // the installer reports a package it cannot read
+        if (plugin_loader::inspect_local_plugin_package(filepath, incoming, existing, ignored)) {
+            error = shared_data_folder_error(incoming);
+            if (!error.empty()) {
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": " << error;
+                return false;
+            }
+        }
+    }
+
     if (!plugin_loader::install_plugin(filepath, cloud_user_id, plugin_descriptor, error)) {
         if (!plugin_descriptor.plugin_key.empty())
             set_plugin_error(plugin_descriptor.plugin_key, error);
@@ -2280,6 +2320,14 @@ bool PluginManager::delete_installed_plugin_package(const PluginDescriptor& plug
 
     // Permanent uninstall of this exact plugin_key only — not host close or test teardown.
     plugin_ipc::delete_parent_sandbox_profile(plugin.plugin_key);
+    // Its "Run without the sandbox" choice goes with it: the same files installed again start in the
+    // sandbox and ask again.
+    {
+        std::string choice_error;
+        if (plugin_trust::has_unconfined_entry(plugin.plugin_key) && !plugin_trust::clear_unconfined(plugin.plugin_key, choice_error))
+            BOOST_LOG_TRIVIAL(warning) << "Plugin " << plugin.plugin_key << ": its no-sandbox choice could not be removed: " << choice_error;
+        plugin_private::sweep(); // its own packages; a helper still ending is swept after that
+    }
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);

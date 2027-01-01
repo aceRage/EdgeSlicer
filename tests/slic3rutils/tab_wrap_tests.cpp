@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 
+#include "plain_wx_app.hpp"
+
 // The sidebar's settings pages as tabs on several rows (Widgets/TabWrap): the row layout, the count of changed
 // settings, and a TabCtrl's items, selection and events in it, as the MCP tools read them too.
 
@@ -7,11 +9,9 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/Widgets/TabWrap.hpp"
 
-#include <wx/app.h>
 #include <wx/dcmemory.h>
 #include <wx/frame.h>
 #include <wx/image.h>
-#include <wx/init.h>
 #include <wx/sizer.h>
 
 #include <clocale>
@@ -70,10 +70,10 @@ public:
     }
 };
 
-// A plain wxApp, not GUI_App.
 struct Fixture
 {
-    LocaleGuard      locale_guard;
+    LocaleGuard      locale_guard; // first: starting wx may change the locale
+    PlainWxApp       wx_app;
     wxFrame*         frame = nullptr;
     wxWindow*        panel = nullptr;
     ProbeTabs*       pages = nullptr;
@@ -81,13 +81,6 @@ struct Fixture
 
     explicit Fixture(int width = 420)
     {
-        if (wxApp::GetInstance() == nullptr) {
-            wxApp::SetInstance(new wxApp());
-            static wxChar  arg0[] = wxT("slic3rutils_tests");
-            static wxChar* argv[] = {arg0, nullptr};
-            static int     argc   = 1;
-            REQUIRE(wxEntryStart(argc, argv));
-        }
         // Never shown.
         frame = new wxFrame(nullptr, wxID_ANY, "pages", wxDefaultPosition, wxSize(1000, 600));
         panel = new wxWindow(frame, wxID_ANY, wxDefaultPosition, wxSize(width, 500));
