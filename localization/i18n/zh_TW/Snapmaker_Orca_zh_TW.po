@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 11:15-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -56521,6 +56521,18 @@ msgstr "摺疊此頁面的所有區段"
 msgid "Unfold all on this page"
 msgstr "展開此頁面的所有區段"
 
+msgid "New section"
+msgstr "新增區段"
+
+msgid "Rename section"
+msgstr "重新命名區段"
+
+msgid "Remove section from Frequent"
+msgstr "從「常用」移除區段"
+
+msgid "Add section to Frequent"
+msgstr "將區段加入「常用」"
+
 msgid "Hide the extruder pages"
 msgstr "隱藏擠出機頁面"
 
@@ -56549,6 +56561,9 @@ msgstr "隱藏區段「%s」"
 msgid "Show section \"%s\""
 msgstr "顯示區段「%s」"
 
+msgid "Move to section"
+msgstr "移動到區段"
+
 msgid "Add to Frequent"
 msgstr "加入「常用」"
 
@@ -56560,6 +56575,15 @@ msgstr "重新顯示此設定"
 
 msgid "Hide this setting"
 msgstr "隱藏此設定"
+
+msgid "No section"
+msgstr "無區段"
+
+msgid "Name of the section:"
+msgstr "區段名稱："
+
+msgid "empty, not shown"
+msgstr "空白，不顯示"
 
 msgid "changed: stays visible"
 msgstr "已變更：保持可見"
@@ -56593,6 +56617,9 @@ msgid ""
 "Frequent is the first page of the process settings. A setting you add there "
 "stays on its own page too."
 msgstr "「常用」是列印參數設定的第一頁。加入這裡的設定仍會保留在原本的頁面上。"
+
+msgid "A section of your own on the Frequent page."
+msgstr "「常用」頁面上您自己的區段。"
 
 msgid "Reset this page"
 msgstr "重設此頁面"

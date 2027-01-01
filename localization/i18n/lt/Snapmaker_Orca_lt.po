@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 09:12-0600\n"
+"POT-Creation-Date: 2027-01-01 11:15-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -62237,6 +62237,18 @@ msgstr "Suskleisti viską šiame puslapyje"
 msgid "Unfold all on this page"
 msgstr "Išskleisti viską šiame puslapyje"
 
+msgid "New section"
+msgstr "Naujas skyrius"
+
+msgid "Rename section"
+msgstr "Pervardyti skyrių"
+
+msgid "Remove section from Frequent"
+msgstr "Pašalinti skyrių iš „Dažnai“"
+
+msgid "Add section to Frequent"
+msgstr "Pridėti skyrių prie „Dažnai“"
+
 msgid "Hide the extruder pages"
 msgstr "Slėpti ekstruderių puslapius"
 
@@ -62265,6 +62277,9 @@ msgstr "Slėpti skyrių „%s“"
 msgid "Show section \"%s\""
 msgstr "Rodyti skyrių „%s“"
 
+msgid "Move to section"
+msgstr "Perkelti į skyrių"
+
 msgid "Add to Frequent"
 msgstr "Pridėti prie „Dažnai“"
 
@@ -62276,6 +62291,15 @@ msgstr "Vėl rodyti šį nustatymą"
 
 msgid "Hide this setting"
 msgstr "Slėpti šį nustatymą"
+
+msgid "No section"
+msgstr "Be skyriaus"
+
+msgid "Name of the section:"
+msgstr "Skyriaus pavadinimas:"
+
+msgid "empty, not shown"
+msgstr "tuščias, nerodomas"
 
 msgid "changed: stays visible"
 msgstr "pakeista: lieka matoma"
@@ -62316,6 +62340,9 @@ msgid ""
 msgstr ""
 "„Dažnai“ yra pirmasis proceso nustatymų puslapis. Į jį pridėtas nustatymas "
 "lieka ir savo puslapyje."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Jūsų skyrius puslapyje „Dažnai“."
 
 msgid "Reset this page"
 msgstr "Atkurti šį puslapį"

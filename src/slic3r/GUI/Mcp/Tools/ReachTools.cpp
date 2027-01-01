@@ -197,7 +197,7 @@ json sections_json(const std::string& where)
     json list              = json::array();
     for (const ConfigOptionsGroupShp& group : page->m_optgroups) {
         const bool shown = group->stb != nullptr && !group->title.empty() ? group->stb->IsShown() : group->sizer != nullptr;
-        list.push_back({{"title", into_u8(group->title)}, {"label", group->title.empty() ? std::string() : into_u8(_(group->title))},
+        list.push_back({{"title", into_u8(group->title)}, {"label", into_u8(group->shown_title())},
                         {"can_fold", bool(group->m_is_folded)}, {"expanded", !group->is_folded()}, {"shown", shown},
                         {"changed", tab->changed_settings_count(*group)}});
     }
@@ -669,7 +669,7 @@ void register_reach_tools(CommandCatalog& catalog)
                 std::vector<std::string> keys;
                 for (const ConfigOptionsGroupShp& g : page->m_optgroups)
                     if (g->m_is_folded) {
-                        names.push_back({into_u8(g->title), into_u8(_(g->title))});
+                        names.push_back({into_u8(g->title), into_u8(g->shown_title())});
                         keys.push_back(g->view_key);
                     }
                 std::string clicked;
