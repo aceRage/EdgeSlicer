@@ -251,8 +251,7 @@ public:
     // Its sizes for the current DPI and text size; one filament's row.
     void apply_filament_section_sizes();
     void size_filament_row(PlaterPresetComboBox *combo);
-    // The Filaments title: which buttons show, "Flushing volumes" and "Color Mixing Match" as text or as icons, and while folded
-    // the filaments' colours, with their names in the tooltip.
+    // The Filaments title: which buttons show, and while folded the filaments' colours, with their names in the tooltip.
     void update_filament_title();
     void update_folded_filament_title();
     // The single nozzle's (or the notebook's) Diameter / Flow page: the section is as tall as its tallest page.
