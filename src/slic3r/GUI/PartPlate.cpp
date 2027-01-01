@@ -4177,7 +4177,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_del_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_close_dark.svg" : "plate_close.svg");
-		if (!m_del_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_del_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4185,7 +4185,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_del_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_close_hover_dark.svg" : "plate_close_hover.svg");
-		if (!m_del_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_del_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4194,7 +4194,7 @@ void PartPlateList::generate_icon_textures()
 	// if (m_move_front_texture.get_id() == 0)
     {
         file_name = path + (m_is_dark ? "plate_move_front_dark.svg" : "plate_move_front.svg");
-        if (!m_move_front_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+        if (!m_move_front_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
         }
     }
@@ -4202,7 +4202,7 @@ void PartPlateList::generate_icon_textures()
     // if (m_move_front_hovered_texture.get_id() == 0)
     {
         file_name = path + (m_is_dark ? "plate_move_front_hover_dark.svg" : "plate_move_front_hover.svg");
-        if (!m_move_front_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+        if (!m_move_front_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
         }
     }
@@ -4217,7 +4217,7 @@ void PartPlateList::generate_icon_textures()
 		};
 		for (const auto& icon : history_icons) {
 			file_name = path + (m_is_dark ? icon.dark : icon.light);
-			if (!icon.texture->load_from_svg_file(file_name, true, false, false, icon_size))
+			if (!icon.texture->load_from_svg_file(file_name, true, false, true, icon_size))
 				BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4225,7 +4225,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_arrange_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_arrange_dark.svg" : "plate_arrange.svg");
-		if (!m_arrange_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_arrange_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4233,7 +4233,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_arrange_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_arrange_hover_dark.svg" : "plate_arrange_hover.svg");
-		if (!m_arrange_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_arrange_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4241,7 +4241,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_orient_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_orient_dark.svg" : "plate_orient.svg");
-		if (!m_orient_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_orient_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4249,7 +4249,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_orient_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_orient_hover_dark.svg" : "plate_orient_hover.svg");
-		if (!m_orient_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_orient_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4257,7 +4257,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_locked_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_locked_dark.svg" : "plate_locked.svg");
-		if (!m_locked_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_locked_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4265,7 +4265,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_locked_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_locked_hover_dark.svg" : "plate_locked_hover.svg");
-		if (!m_locked_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_locked_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4273,7 +4273,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_lockopen_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_unlocked_dark.svg" : "plate_unlocked.svg");
-		if (!m_lockopen_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_lockopen_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4281,7 +4281,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_lockopen_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_unlocked_hover_dark.svg" : "plate_unlocked_hover.svg");
-		if (!m_lockopen_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_lockopen_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4289,7 +4289,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_bedtype_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_settings_dark.svg" : "plate_settings.svg");
-		if (!m_plate_settings_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_settings_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4297,7 +4297,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_bedtype_changed_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_settings_changed_dark.svg" : "plate_settings_changed.svg");
-		if (!m_plate_settings_changed_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_settings_changed_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4305,7 +4305,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_bedtype_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_settings_hover_dark.svg" : "plate_settings_hover.svg");
-		if (!m_plate_settings_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_settings_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4313,7 +4313,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_bedtype_changed_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_settings_changed_hover_dark.svg" : "plate_settings_changed_hover.svg");
-		if (!m_plate_settings_changed_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_settings_changed_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -4321,14 +4321,14 @@ void PartPlateList::generate_icon_textures()
 	// if (m_plate_name_edit_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_name_edit_dark.svg" : "plate_name_edit.svg");
-		if (!m_plate_name_edit_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_name_edit_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		 }
 	}
     // if (m_plate_name_edit_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_name_edit_hover_dark.svg" : "plate_name_edit_hover.svg");
-		if (!m_plate_name_edit_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_name_edit_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}

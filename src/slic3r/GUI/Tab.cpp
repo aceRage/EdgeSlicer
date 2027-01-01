@@ -34,6 +34,7 @@
 #include <wx/imaglist.h>
 #include <wx/settings.h>
 #include <wx/filedlg.h>
+#include <wx/textentry.h>
 #include <algorithm>
 #include <cstdint>
 #include <iomanip>
@@ -628,8 +629,19 @@ void Tab::create_preset_tab()
 #ifdef __linux__
         // Events queue is opposite On Linux. wxEVT_SET_FOCUS invokes after wxEVT_TAB_SEL_CHANGED,
         // and a result wxEVT_KILL_FOCUS doesn't invoke for the TextCtrls.
-        // So, call SetFocus explicitly for this control before changing of the selection
-        m_tabctrl->SetFocus();
+        // So, call SetFocus explicitly for this control before changing of the selection.
+        // Only do it when a text field has the focus: this event is also sent when the page tree is rebuilt after
+        // an object is selected, and taking the focus from the 3D canvas would break its keyboard shortcuts.
+        // Edge settings fields wrap wxTextCtrl in TextInput/SpinInput, so walk parents the way MainFrame does.
+        bool text_field_focused = false;
+        for (wxWindow *window = wxWindow::FindFocus(); window != nullptr; window = window->GetParent()) {
+            if (dynamic_cast<wxTextEntry *>(window) != nullptr) {
+                text_field_focused = true;
+                break;
+            }
+        }
+        if (text_field_focused)
+            m_tabctrl->SetFocus();
 #endif
             if (!m_disable_tree_sel_changed_event && !m_pages.empty()) {
                 if (m_page_switch_running)

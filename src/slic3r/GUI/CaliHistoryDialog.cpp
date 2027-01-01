@@ -308,12 +308,7 @@ void HistoryWindow::sync_history_data() {
             gbSizer->SetEmptyCellSize({ 0,0 });
             m_history_data_panel->Layout();
             m_history_data_panel->Fit();
-            PACalibIndexInfo cali_info;
-            cali_info.tray_id         = result.tray_id;
-            cali_info.cali_idx        = result.cali_idx;
-            cali_info.nozzle_diameter = result.nozzle_diameter;
-            cali_info.filament_id     = result.filament_id;
-            CalibUtils::delete_PA_calib_result(cali_info);
+            CalibUtils::delete_PA_calib_result(pa_calib_index_for_delete(result));
             });
 
         auto edit_button = new Button(m_history_data_panel, _L("Edit"));
