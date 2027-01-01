@@ -34,21 +34,6 @@ bool read_int(const json &j, const char *key, int &out)
     return false;
 }
 
-// Optional hour-cap keys. Current AMS reports do not carry them; when a later firmware does, the
-// lowest positive value wins and the slicer never offers more than Limits::max_hours.
-const char *const k_max_hour_keys[] = { "dry_max_duration", "dry_max_hours", "dry_max_hour", "max_dry_duration", "max_dry_hours" };
-
-void take_reported_max_hours(const json &j, int &out)
-{
-    if (!j.is_object())
-        return;
-    for (const char *key : k_max_hour_keys) {
-        int v = 0;
-        if (read_int(j, key, v) && v > 0 && (out <= 0 || v < out))
-            out = v;
-    }
-}
-
 std::string upper(std::string s)
 {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
@@ -115,11 +100,6 @@ void parse_dry_fields(const json &j_ams, DryState &state)
         read_int(s, "dry_duration", state.setting_hours);
     }
 
-    // An explicit cap in this push replaces the previous one; a partial push without it keeps it.
-    const int reported = reported_max_hours(j_ams);
-    if (reported > 0)
-        state.firmware_max_hours = reported;
-
     if (j_ams.contains("dry_sf_reason") && j_ams["dry_sf_reason"].is_array()) {
         state.has_cannot_reasons = true;
         state.cannot_reasons.clear();
@@ -127,15 +107,6 @@ void parse_dry_fields(const json &j_ams, DryState &state)
             if (r.is_number_integer())
                 state.cannot_reasons.push_back(r.get<int>());
     }
-}
-
-int reported_max_hours(const json &j)
-{
-    int hours = 0;
-    take_reported_max_hours(j, hours);
-    if (j.is_object() && j.contains("dry_setting"))
-        take_reported_max_hours(j["dry_setting"], hours);
-    return hours;
 }
 
 bool unit_has_heater(int unit_type) { return unit_type == AmsDual::UNIT_N3F || unit_type == AmsDual::UNIT_N3S; }
@@ -164,21 +135,18 @@ bool shows_drying_icon(const DryState &state, bool fun2_remote_dry, int left_dry
     return left_dry_minutes > 0;
 }
 
-bool limits_for(int unit_type, Limits &out, int firmware_max_hours)
+bool limits_for(int unit_type, Limits &out)
 {
     // AMSDryCtrWin::update_normal_description: { N3F, 45, 65, "AMS2" }, { N3S, 45, 85, "AMS-S" }; 1-72 h.
     if (unit_type == AmsDual::UNIT_N3F) {
         out = Limits{45, 65, 1, 72};
-    } else if (unit_type == AmsDual::UNIT_N3S) {
-        out = Limits{45, 85, 1, 72};
-    } else {
-        return false;
+        return true;
     }
-    if (firmware_max_hours > 0 && firmware_max_hours < out.max_hours)
-        out.max_hours = firmware_max_hours;
-    if (out.max_hours < out.min_hours)
-        out.max_hours = out.min_hours;
-    return true;
+    if (unit_type == AmsDual::UNIT_N3S) {
+        out = Limits{45, 85, 1, 72};
+        return true;
+    }
+    return false;
 }
 
 const Preset *preset_for_type(const std::string &filament_type)
@@ -276,7 +244,7 @@ int recommended_temp(int unit_type, const std::vector<std::string> &loaded_types
 }
 
 Check check_request(int unit_type, const std::string &filament_type, int temp, int hours, bool printing,
-                    const std::vector<LoadedSlot> &loaded, int firmware_max_hours)
+                    const std::vector<LoadedSlot> &loaded)
 {
     Check c;
     std::vector<std::string> types;
@@ -296,7 +264,7 @@ Check check_request(int unit_type, const std::string &filament_type, int temp, i
         c.limiting_known = known != nullptr;
     }
 
-    if (limits_for(unit_type, c.limits, firmware_max_hours)) {
+    if (limits_for(unit_type, c.limits)) {
         if (temp > c.limits.max_temp) {
             c.issues.push_back(Issue::TempAboveMax);
             c.can_start = false;
@@ -339,9 +307,9 @@ Check check_request(int unit_type, const std::string &filament_type, int temp, i
 }
 
 json start_command(const std::string &sequence_id, int ams_id, int unit_type, const std::string &filament_type, int temp, int hours,
-                   bool rotate_tray, bool printing, const std::vector<LoadedSlot> &loaded, int firmware_max_hours)
+                   bool rotate_tray, bool printing, const std::vector<LoadedSlot> &loaded)
 {
-    if (!check_request(unit_type, filament_type, temp, hours, printing, loaded, firmware_max_hours).can_start)
+    if (!check_request(unit_type, filament_type, temp, hours, printing, loaded).can_start)
         return nullptr;
     return build_start(sequence_id, ams_id, filament_type, temp, hours, rotate_tray, cooling_temp_for(filament_type, loaded));
 }

@@ -8,8 +8,7 @@
 // commands and the user gets the same limits:
 //   * only AMS 2 Pro (N3F, type 3) and AMS HT (N3S, type 4) dry, and only when the firmware
 //     sets fun2 bit 5 ("is_support_remote_dry");
-//   * temperature 45-65 degC on AMS 2 Pro, 45-85 degC on AMS HT; time 1-72 h
-//     (OrcaSlicer #18824 / Bambu Studio). A firmware that reports a lower hour cap is respected;
+//   * temperature 45-65 degC on AMS 2 Pro, 45-85 degC on AMS HT; time 1-72 h;
 //   * while slots hold filament, the lowest heat distortion temperature of what they hold and of
 //     the filament picked in the list caps the setting (a type without a preset counts as PLA);
 //   * while the unit feeds a running print, the setting may not exceed the recommended
@@ -73,16 +72,11 @@ struct DryState
 
     bool             has_cannot_reasons = false; // "dry_sf_reason" present
     std::vector<int> cannot_reasons;             // CannotDryReason values
-
-    // Firmware hour cap when the unit (or print.ams) reports one; 0 = not reported, use Limits::max_hours.
-    int firmware_max_hours = 0;
 };
 
 // Read the drying fields of one entry of print.ams.ams[]. Fields that are absent leave the
 // previous values alone, as the incremental pushes omit what did not change.
 void parse_dry_fields(const nlohmann::json &j_ams, DryState &state);
-// Hour cap a firmware reports on a unit, on dry_setting, or on print.ams. 0 when none is present.
-int reported_max_hours(const nlohmann::json &j);
 
 // AMS 2 Pro and AMS HT have heaters; AMS and AMS lite do not.
 bool unit_has_heater(int unit_type);
@@ -104,9 +98,7 @@ struct Limits
     int min_hours = 1;
     int max_hours = 72;
 };
-// firmware_max_hours: a cap the firmware reported, or 0 when it did not. A reported cap below
-// max_hours is kept; a higher one does not raise the slicer's 72 h limit.
-bool limits_for(int unit_type, Limits &out, int firmware_max_hours = 0); // false for units without a heater
+bool limits_for(int unit_type, Limits &out); // false for units without a heater
 
 // Bambu's drying preset for one filament type.
 struct Preset
@@ -179,13 +171,12 @@ struct Check
 // AMSDryCtrWin::update_normal_description, and the check of every slot Bambu Studio makes on its next page, minus the
 // widgets. `printing`: the unit feeds the running print.
 Check check_request(int unit_type, const std::string &filament_type, int temp, int hours, bool printing,
-                    const std::vector<LoadedSlot> &loaded, int firmware_max_hours = 0);
+                    const std::vector<LoadedSlot> &loaded);
 
 // The start command for this unit, or null when check_request() refuses it: the one way to a start command, so none
 // leaves with a temperature a loaded filament does not stand.
 nlohmann::json start_command(const std::string &sequence_id, int ams_id, int unit_type, const std::string &filament_type, int temp,
-                             int hours, bool rotate_tray, bool printing, const std::vector<LoadedSlot> &loaded,
-                             int firmware_max_hours = 0);
+                             int hours, bool rotate_tray, bool printing, const std::vector<LoadedSlot> &loaded);
 
 // {"print":{"command":"ams_filament_drying","mode":1,...}} - DevFilaSystem::CtrlAmsStartDryingHour.
 nlohmann::json build_start(const std::string &sequence_id, int ams_id, const std::string &filament_type, int temp, int hours,

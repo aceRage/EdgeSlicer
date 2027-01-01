@@ -4,7 +4,6 @@
 // read before them leaves std::byte and the SDK's byte ambiguous (see bambu_reprint_tests.cpp).
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
-#include "slic3r/GUI/AmsDrying.hpp"
 #include "slic3r/GUI/AmsDualLayout.hpp"
 #include "slic3r/GUI/AmsTypes.hpp"
 #include "slic3r/GUI/BambuSendMapping.hpp"
@@ -979,9 +978,9 @@ TEST_CASE("The drying check sees every spool a report puts in the unit", "[Bambu
     CHECK(obj.command_ams_filament_drying_start(7, "PLA", 45, 12, false) == -1);
 }
 
-// Made-up AMS 2 Pro and AMS HT reports: hour range, start payload, and a firmware that still caps at 24 h.
+// Made-up AMS 2 Pro and AMS HT reports: hour range and start payload.
 // Nothing is published: a refused start returns -1 before publish_json, and an accepted start is only built.
-TEST_CASE("Fake printer drying accepts 1 to 72 hours and respects a lower firmware cap", "[BambuAmsReport][AmsDrying]")
+TEST_CASE("Fake printer drying accepts 1 to 72 hours", "[BambuAmsReport][AmsDrying]")
 {
     MachineObject obj { nullptr, "fake-h2d", "FAKEH2D00000002", "127.0.0.1" };
     json pro = unit("0", "3", 4, 1), ht = unit("128", "4", 1, 1); // AMS 2 Pro, AMS HT, PLA in the first slot
@@ -1000,7 +999,7 @@ TEST_CASE("Fake printer drying accepts 1 to 72 hours and respects a lower firmwa
     auto payload_hours = [&](int ams_id, int hours) {
         Ams *ams = obj.amsList[std::to_string(ams_id)];
         const json j = AmsDrying::start_command("1", ams_id, ams->type, "PLA", 45, hours, false, false,
-                                                obj.ams_loaded_slots(std::to_string(ams_id)), ams->dry.firmware_max_hours);
+                                                obj.ams_loaded_slots(std::to_string(ams_id)));
         return j.is_null() ? 0 : j["print"]["duration"].get<int>();
     };
 
@@ -1019,20 +1018,7 @@ TEST_CASE("Fake printer drying accepts 1 to 72 hours and respects a lower firmwa
     CHECK(obj.command_ams_filament_drying_start(128, "PLA", 45, 0, false) == -1);
     CHECK(obj.command_ams_filament_drying_start(128, "PLA", 45, 73, false) == -1);
 
-    // Older firmware reports a 24 h cap on the unit: 36 h is refused, 24 h still builds.
-    pro["dry_max_duration"] = 24;
-    ht["dry_max_duration"]  = 24;
-    print["ams"]["ams"]     = json::array({ pro, ht });
-    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
-    CHECK(obj.amsList["0"]->dry.firmware_max_hours == 24);
-    CHECK(obj.amsList["128"]->dry.firmware_max_hours == 24);
-    CHECK(payload_hours(0, 24) == 24);
-    CHECK(payload_hours(0, 36) == 0);
-    CHECK(payload_hours(128, 36) == 0);
-    CHECK(obj.command_ams_filament_drying_start(0, "PLA", 45, 36, false) == -1);
-    CHECK(obj.command_ams_filament_drying_start(128, "PLA", 45, 36, false) == -1);
-
-    // Print-time temperature cap is unchanged at 36 h: PETG in the AMS 2 Pro may not go above 55 degC.
+    // The print-time temperature limit is unchanged at 36 h: PETG in the AMS 2 Pro may not go above 55 degC.
     MachineObject printing { nullptr, "fake-h2d", "FAKEH2D00000003", "127.0.0.1" };
     json petg_slot = tray(0, true);
     petg_slot["tray_type"]     = "PETG";
@@ -1049,16 +1035,4 @@ TEST_CASE("Fake printer drying accepts 1 to 72 hours and respects a lower firmwa
     CHECK(loaded[0].type == "PETG");
     CHECK_FALSE(AmsDrying::start_command("1", 0, AmsDual::UNIT_N3F, "PETG", 55, 36, false, true, loaded).is_null());
     CHECK(AmsDrying::start_command("1", 0, AmsDual::UNIT_N3F, "PETG", 65, 36, false, true, loaded).is_null());
-
-    // A printer-wide cap on print.ams is applied to every heated unit.
-    MachineObject capped { nullptr, "fake-h2d", "FAKEH2D00000004", "127.0.0.1" };
-    json print_cap;
-    print_cap["ams"]["ams"]              = json::array({ unit("0", "3", 4, 1), unit("128", "4", 1, 1) });
-    print_cap["ams"]["ams_exist_bits"]   = "11";
-    print_cap["ams"]["tray_exist_bits"]  = "10001";
-    print_cap["ams"]["dry_max_duration"] = 24;
-    REQUIRE_NOTHROW(capped.parse_ams_report(print_cap, false));
-    CHECK(capped.amsList["0"]->dry.firmware_max_hours == 24);
-    CHECK(capped.amsList["128"]->dry.firmware_max_hours == 24);
-    CHECK(capped.command_ams_filament_drying_start(0, "PLA", 45, 36, false) == -1);
 }
