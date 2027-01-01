@@ -176,6 +176,9 @@ class ParamsPanel : public wxPanel
         // icons beside the sidebar where that is at an edge of the 3D view (else tabs too). Works on the open window: the
         // page shown and its scroll position stay.
         void update_page_strips();
+        // Sets that preference and follows it. Whether the icons have an edge of the 3D view to stand at now.
+        void set_page_icons(bool icons);
+        bool page_icons_fit() const { return page_icons_side() != TabRailLayout::Side::None; }
         // The icons' content for the 3D view's frame, with positions on the screen; no pages when there are none to show.
         TabRailLayout::Content page_icons() const;
         void select_page(int item);
