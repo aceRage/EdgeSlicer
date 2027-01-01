@@ -7,6 +7,7 @@
 
 #include "libslic3r/AgentTestMode.hpp"
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/PersonOnly.hpp"
 #include "slic3r/GUI/Mcp/KeyRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
@@ -39,6 +40,28 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 using nlohmann::json;
 
 namespace {
+
+DragPlace drag_place(const json& value, const std::string& name)
+{
+    const bool has_ref = value.is_object() && value.contains("ref");
+    const bool has_x   = value.is_object() && value.contains("x") && value.contains("y");
+    if (has_ref == has_x || (has_x && (value.contains("across") || value.contains("down"))))
+        fail("invalid_argument", name + " is {ref, across, down} or {x, y}");
+    DragPlace place;
+    if (has_x) {
+        place.x = arg_int(value, "x", 0);
+        place.y = arg_int(value, "y", 0);
+        return place;
+    }
+    place.ref = arg_string(value, "ref");
+    for (auto [key, number] : {std::pair<const char*, double*>{"across", &place.across}, {"down", &place.down}})
+        if (value.contains(key)) {
+            if (!value[key].is_number() || value[key].get<double>() < 0. || value[key].get<double>() > 1.)
+                fail("invalid_argument", name + "." + key + " is 0 to 1");
+            *number = value[key].get<double>();
+        }
+    return place;
+}
 
 // Edge: what widget_click {button:"wheel"}, {button:"focus"} or {button:"left_slow"} and widget_key share: `queue` puts the input on its way, as a click is, and
 // the reply waits for what came of it, unless a dialog it opened keeps the handler.
@@ -131,7 +154,11 @@ void register_gui_tools(CommandCatalog& catalog)
         "dialog's message...). "
         "A setting field carries its config option key. The orange arrow beside a setting is a `revert` with that key: `changed` (another "
         "value than the saved preset's; the arrow puts the saved one back) or `own value` (drawn with a lock: an object, part, height range or plate has "
-        "a value of its own; it goes back to the global one); a row without an arrow has none listed. A list's rows follow it (at most 200 per list). A field that "
+        "a value of its own; it goes back to the global one); a row without an arrow has none listed. A list's rows follow it (at most 200 per list). An open "
+        "drop-down list of the app's own kind is a `popup` (target popup lists only those): in agent test mode its rows follow it in order, each a `row` with "
+        "`[checked]` on the picked one and `[disabled]` on a grey one, a group's title a `heading`, and after a preset's row its "
+        "`favorite_star`, in the sidebar's preset lists with `[checked]` or `[unchecked]`; the popup's line says which rows its scrolling shows and the text typed to filter it; a list of filaments can need `max_nodes` 1000. "
+        "widget_click takes a row or a star. A field that "
         "holds a secret shows no value. A 3D canvas lists the ImGui buttons, menus and sliders of its last frame by name, "
         "with a menu item's eye as `[checked]` or `[unchecked]`; canvas_click clicks one by its place, in the "
         "canvas's own pixels. The texts its panels and tooltips show are `imgui_text` lines (query imgui_text) among them, in reading "
@@ -260,6 +287,8 @@ void register_gui_tools(CommandCatalog& catalog)
                 for (const json& b : buttons)
                     if (box && b["id"].get<int>() == id)
                         label = b["label"].get<std::string>();
+                if (const std::string why = person_only_reason(button); !why.empty())
+                    throw ToolFailure(why, {{"code", "person_only"}, {"title", title}, {"buttons", buttons}});
                 if (button != nullptr && !button->IsEnabled())
                     throw ToolFailure("That button is disabled", {{"code", "button_disabled"}, {"title", title}, {"buttons", buttons}});
                 // A dialog of the Device tab may ask before it sends a command ("not at home"); closing one sends nothing.
@@ -314,12 +343,13 @@ void register_gui_tools(CommandCatalog& catalog)
         "Clicks one element by its `ref` from widget_list, or a notification's button by its `ref` from app_state's notifications: a menu item, a button, a checkbox, switch or toggle, a "
         "notebook tab, or a static text / Label that listens for a mouse click (e.g. the Nozzles row's \"Settings ›\"), "
         "a `revert` arrow beside a setting, "
-        "or a combo box of the app's own kind (its list opens, or closes; widget_set picks a row), or a `tab` of the sidebar's settings pages (its value says how many settings are changed there). "
+        "or a combo box of the app's own kind (its list opens, or closes; widget_set picks a row), or a `tab` of the sidebar's settings pages (its value says how many settings are changed there), "
+        "or a `row` of an open drop-down list (picks it and closes the list; one scrolled out is scrolled to first) or its `favorite_star` (adds or removes the favourite; the list stays open). "
         "The click happens inside the app: the element's own click event is handed to its handler. No "
         "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
         "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
         "stale ref (call widget_list again), an element that is not shown, disabled or hidden from automation, any "
-        "other kind of element (fields take a value by widget_set; list rows and toolbar buttons "
+        "other kind of element (fields take a value by widget_set; the rows of other lists, a drop-down list's headings and its rows that start the setup wizard, and toolbar buttons "
         "are not clicked yet: `unsupported`; canvas_click clicks in the 3D canvas, web_click clicks in a web page), and, "
         "while a modal dialog is open, any element outside that dialog. With no dialog open a click is a change like "
         "any other: it is refused while a slice or another operation holds the project (app_wait first). It types nothing: widget_set does. "
@@ -327,7 +357,8 @@ void register_gui_tools(CommandCatalog& catalog)
         "the panel's own scrolling (the reply then has `scrolled: true`); one with no room in its window or past its "
         "edge is refused with `not_shown` (widget_list marks it `[off-screen]`). "
         "A checkbox or switch bound to a setting settings_set refuses (bbl_use_printhost ...) is refused with "
-        "refused_key, as widget_set refuses it. A static text gets only a mouse press and release: one that listens "
+        "refused_key, as widget_set refuses it. A control that takes its answer from the person at the computer only "
+        "(running a plug-in without the sandbox) is refused with person_only, here and in widget_set. A static text gets only a mouse press and release: one that listens "
         "for none does nothing (the reply still says queued), and a link label cannot open a page, since every "
         "browser launch goes through the app's one launcher, which refuses in this mode (link controls are not "
         "clicked at all). "
@@ -479,7 +510,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "Presses a key on one control by its `ref` from widget_list, as if it had the keyboard; the focus stays where it is and no real "
         "key is pressed. `key` by kind: a combo box of the app's own kind takes the arrows (the next row), enter or space (opens the "
         "list), and in a list that filters escape, backspace and a character; page tabs the arrows; a number field up and down; a text field "
-        "up, down, pageup, pagedown and escape; a list the arrows, home, end, pageup, pagedown and escape (`shift` extends the "
+        "up, down, pageup, pagedown and escape; the tree of \"Customize view\" the arrows, home, end, pageup, pagedown and space (its box); a list the arrows, home, end, pageup, pagedown and escape (`shift` extends the "
         "selection), and the list of objects also delete and a digit (the filament), which act on the rows selected in the list: "
         "the selection of the 3D view does not follow the arrows here, object_select sets both. `repeat` holds the key down for that many "
         "presses. The reply has the value or the selected rows before and after, and `taken: false` when the control uses no such "
@@ -511,6 +542,51 @@ void register_gui_tools(CommandCatalog& catalog)
     key.guard      = GuardClass::Recover; // as widget_click
     key.journal    = true;
     catalog.add(key);
+
+    const json drag_place_schema = {{"type", "object"},
+                                    {"properties",
+                                     {{"ref", prop("string", "An element from widget_list")},
+                                      {"across", prop("number", "0 (its left edge) to 1 (its right edge); default 0.5")},
+                                      {"down", prop("number", "0 (its top) to 1 (its bottom); default 0.5")},
+                                      {"x", prop("integer", "Without ref: pixels from the left of the main window, as widget_list counts")},
+                                      {"y", prop("integer", "Without ref: pixels from the top")}}},
+                                    {"additionalProperties", false}};
+    NativeCommand drag = inspect_tool(
+        "widget_drag", L("Drag with the mouse"),
+        "Presses the left mouse button at `from`, moves to `to` in `steps` and lets go there, outside the 3D view (canvas_drag): a title of a sidebar "
+        "section, the dotted grip above a docked column, the edge between two columns. The events go to the window under `from`, or to the one that takes the "
+        "mouse meanwhile; no real pointer moves. `hold: true` leaves the button down at `to`, for a window_screenshot of what the drag shows; the next "
+        "widget_drag without `from` goes on from there. The reply has `pressed_on` and `released` or `held`. Not reached: the title bar of a window, "
+        "which the system drags (window_set moves one), and whatever asks the system where the real pointer is. Refused as widget_click refuses. "
+        "Agent test mode only.",
+        object_schema({{"from", drag_place_schema},
+                       {"to", drag_place_schema},
+                       {"steps", prop("integer", "Mouse moves, 1 to 100; default 8")},
+                       {"shift", prop("boolean", "Hold Shift")},
+                       {"ctrl", prop("boolean", "Hold Ctrl")},
+                       {"alt", prop("boolean", "Hold Alt")},
+                       {"hold", prop("boolean", "Keep the button down at the end")}},
+                      {"to"}),
+        [](const json& args, ToolContext& ctx) {
+            DragCall call;
+            if (args.contains("from"))
+                call.from = drag_place(args["from"], "from");
+            call.to    = drag_place(args.contains("to") ? args["to"] : json(), "to");
+            call.steps = arg_int(args, "steps", 8);
+            if (call.steps < 1 || call.steps > 100)
+                fail("invalid_argument", "steps is 1 to 100");
+            call.shift = arg_bool(args, "shift", false);
+            call.ctrl  = arg_bool(args, "ctrl", false);
+            call.alt   = arg_bool(args, "alt", false);
+            call.hold  = arg_bool(args, "hold", false);
+            return send_and_read(ctx, [call](UiInspector& inspector, const std::shared_ptr<SentInput>& sent) { return inspector.drag(call, sent); });
+        });
+    drag.group      = "The GUI";
+    drag.read_only  = false;
+    drag.idempotent = false;
+    drag.guard      = GuardClass::Recover; // as widget_click
+    drag.journal    = true;
+    catalog.add(drag);
 
     answer.group      = "The GUI";
     answer.read_only  = false;

@@ -939,3 +939,100 @@ TEST_CASE("An axis is at home when the printer says so or says nothing", "[Bambu
     for (const std::string& axis : axes)
         CHECK(obj.is_axis_at_home(axis));
 }
+
+// What the drying window and the start command take as loaded, read from a report: every spool in the unit, each with
+// the filament it was given.
+TEST_CASE("The drying check sees every spool a report puts in the unit", "[BambuAmsReport][AmsDrying]")
+{
+    MachineObject obj { nullptr, "fake-h2d", "FAKEH2D00000001", "127.0.0.1" };
+    json petg = tray(1, true);
+    petg["tray_type"]     = "PETG";
+    petg["tray_info_idx"] = "GFG99";
+    json unnamed = tray(3, true);
+    unnamed["tray_type"]     = "";
+    unnamed["tray_info_idx"] = "";
+    json pro = unit("0", "3", 4, 0), ht = unit("128", "4", 1, 1); // AMS 2 Pro, AMS HT
+    pro["tray"] = json::array({ tray(0, false), petg, tray(2, true), unnamed });
+    json print;
+    print["ams"]["ams"]             = json::array({ pro, ht });
+    print["ams"]["ams_exist_bits"]  = "11";
+    print["ams"]["tray_exist_bits"] = "1000e"; // A2, A3, A4 and the AMS HT's slot
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+
+    const std::vector<AmsDrying::LoadedSlot> loaded = obj.ams_loaded_slots("0");
+    REQUIRE(loaded.size() == 3);
+    CHECK(loaded[0].slot == "A2");
+    CHECK(loaded[0].type == "PETG");
+    CHECK(loaded[1].slot == "A3");
+    CHECK(loaded[1].type == "PLA");
+    CHECK(loaded[2].slot == "A4");
+    CHECK(loaded[2].type.empty());
+    const std::vector<AmsDrying::LoadedSlot> in_ht = obj.ams_loaded_slots("128");
+    REQUIRE(in_ht.size() == 1);
+    CHECK(in_ht[0].type == "PLA");
+    CHECK(obj.ams_loaded_slots("7").empty());
+
+    // Refused before anything is sent, whatever the caller asks for.
+    CHECK(obj.command_ams_filament_drying_start(128, "PA-CF", 85, 12, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(0, "PETG", 65, 12, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(7, "PLA", 45, 12, false) == -1);
+}
+
+// Made-up AMS 2 Pro and AMS HT reports: hour range and start payload.
+// Nothing is published: a refused start returns -1 before publish_json, and an accepted start is only built.
+TEST_CASE("Fake printer drying accepts 1 to 72 hours", "[BambuAmsReport][AmsDrying]")
+{
+    MachineObject obj { nullptr, "fake-h2d", "FAKEH2D00000002", "127.0.0.1" };
+    json pro = unit("0", "3", 4, 1), ht = unit("128", "4", 1, 1); // AMS 2 Pro, AMS HT, PLA in the first slot
+    json print;
+    print["ams"]["ams"]             = json::array({ pro, ht });
+    print["ams"]["ams_exist_bits"]  = "11";
+    print["ams"]["tray_exist_bits"] = "10001"; // A1 and the AMS HT slot
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+    REQUIRE(obj.amsList.count("0") == 1);
+    REQUIRE(obj.amsList.count("128") == 1);
+
+    const int n3f = obj.amsList["0"]->type, n3s = obj.amsList["128"]->type;
+    CHECK(n3f == AmsDual::UNIT_N3F);
+    CHECK(n3s == AmsDual::UNIT_N3S);
+
+    auto payload_hours = [&](int ams_id, int hours) {
+        Ams *ams = obj.amsList[std::to_string(ams_id)];
+        const json j = AmsDrying::start_command("1", ams_id, ams->type, "PLA", 45, hours, false, false,
+                                                obj.ams_loaded_slots(std::to_string(ams_id)));
+        return j.is_null() ? 0 : j["print"]["duration"].get<int>();
+    };
+
+    CHECK(payload_hours(0, 1) == 1);
+    CHECK(payload_hours(0, 24) == 24);
+    CHECK(payload_hours(0, 36) == 36);
+    CHECK(payload_hours(0, 72) == 72);
+    CHECK(payload_hours(128, 1) == 1);
+    CHECK(payload_hours(128, 24) == 24);
+    CHECK(payload_hours(128, 36) == 36);
+    CHECK(payload_hours(128, 72) == 72);
+
+    // 0 and 73 never leave the slicer.
+    CHECK(obj.command_ams_filament_drying_start(0, "PLA", 45, 0, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(0, "PLA", 45, 73, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(128, "PLA", 45, 0, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(128, "PLA", 45, 73, false) == -1);
+
+    // The print-time temperature limit is unchanged at 36 h: PETG in the AMS 2 Pro may not go above 55 degC.
+    MachineObject printing { nullptr, "fake-h2d", "FAKEH2D00000003", "127.0.0.1" };
+    json petg_slot = tray(0, true);
+    petg_slot["tray_type"]     = "PETG";
+    petg_slot["tray_info_idx"] = "GFG99";
+    json pro_petg              = unit("0", "3", 4, 0);
+    pro_petg["tray"]           = json::array({ petg_slot, tray(1, false), tray(2, false), tray(3, false) });
+    json print_petg;
+    print_petg["ams"]["ams"]             = json::array({ pro_petg });
+    print_petg["ams"]["ams_exist_bits"]  = "1";
+    print_petg["ams"]["tray_exist_bits"] = "1";
+    REQUIRE_NOTHROW(printing.parse_ams_report(print_petg, false));
+    const std::vector<AmsDrying::LoadedSlot> loaded = printing.ams_loaded_slots("0");
+    REQUIRE(loaded.size() == 1);
+    CHECK(loaded[0].type == "PETG");
+    CHECK_FALSE(AmsDrying::start_command("1", 0, AmsDual::UNIT_N3F, "PETG", 55, 36, false, true, loaded).is_null());
+    CHECK(AmsDrying::start_command("1", 0, AmsDual::UNIT_N3F, "PETG", 65, 36, false, true, loaded).is_null());
+}

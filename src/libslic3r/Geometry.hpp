@@ -524,6 +524,8 @@ extern Eigen::Quaterniond rotation_xyz_diff(const Vec3d &rot_xyz_from, const Vec
 // Rotation by Z to align rot_xyz_from to rot_xyz_to.
 // This should only be called if it is known, that the two rotations only differ in rotation around the Z axis.
 extern double rotation_diff_z(const Vec3d &rot_xyz_from, const Vec3d &rot_xyz_to);
+// Whether two transformations give a mesh one shape, up to a rotation around Z and a mirroring in XY. Offsets don't count.
+extern bool same_shape_up_to_z_rotation(const Transform3d &a, const Transform3d &b);
 
 // Is the angle close to a multiple of 90 degrees?
 inline bool is_rotation_ninety_degrees(double a)

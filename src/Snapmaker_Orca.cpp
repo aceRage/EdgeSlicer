@@ -2261,7 +2261,7 @@ int CLI::run(int argc, char **argv)
     ConfigOptionBool* allow_rotations_option = m_config.option<ConfigOptionBool>("allow_rotations");
     if (allow_rotations_option)
         allow_rotations = allow_rotations_option->value;
-    // Only an explicit --align-to-y-axis overrides the printer-structure default.
+    // Only an explicit --align-to-y-axis overrides the default (arrangement::resolve_align_to_y).
     std::optional<bool> align_to_y_axis;
     if (m_given_option_keys.count("align_to_y_axis") > 0)
         align_to_y_axis = m_config.opt_bool("align_to_y_axis");
@@ -4447,7 +4447,7 @@ int CLI::run(int argc, char **argv)
             shrink_to_new_bed = 1;
         }
         else {
-            if ((current_exclude_area.size() > 0)&&(current_exclude_area != old_exclude_area)) {
+            if (bed_exclude_area_moves_project(m_print_config, old_exclude_area)) {
                 BOOST_LOG_TRIVIAL(info) << boost::format("old printable size {%1%, %2%, %3%}, new printable size {%4%, %5%, %6%}, exclude_area different, need to shrink")
                    %old_printable_width %old_printable_depth %old_printable_height %current_printable_width %current_printable_depth %current_printable_height;
                 shrink_to_new_bed = 2;
@@ -5558,11 +5558,8 @@ int CLI::run(int argc, char **argv)
                     arrange_cfg.bed_shrink_x = BED_SHRINK_SEQ_PRINT;
                     arrange_cfg.bed_shrink_y = BED_SHRINK_SEQ_PRINT;
                 }
-                if (align_to_y_axis.has_value()) {
-                    arrange_cfg.align_to_y_axis = *align_to_y_axis;
-                } else if (auto printer_structure_opt = m_print_config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                    arrange_cfg.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-                }
+                arrange_cfg.align_to_y_axis = arrangement::resolve_align_to_y(align_to_y_axis, arrangement::is_bed_slinger(m_print_config),
+                                                                              arrange_cfg.is_seq_print, allow_rotations);
                 // Arrange towards the printer's preferred spot, as the application's Arrange does
                 // (ArrangeJob.cpp init_arrange_params). Left unset, align_center kept the bed's middle,
                 // whatever best_object_pos says (the H2D family's 0.3x0.5, the A1 mini's 0.7x0.5).
@@ -6007,11 +6004,8 @@ int CLI::run(int argc, char **argv)
                     arrange_cfg.bed_shrink_x = BED_SHRINK_SEQ_PRINT;
                     arrange_cfg.bed_shrink_y = BED_SHRINK_SEQ_PRINT;
                 }
-                if (align_to_y_axis.has_value()) {
-                    arrange_cfg.align_to_y_axis = *align_to_y_axis;
-                } else if (auto printer_structure_opt = m_print_config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-                    arrange_cfg.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-                }
+                arrange_cfg.align_to_y_axis = arrangement::resolve_align_to_y(align_to_y_axis, arrangement::is_bed_slinger(m_print_config),
+                                                                              arrange_cfg.is_seq_print, allow_rotations);
                 // Arrange towards the printer's preferred spot, as the application's Arrange does
                 // (ArrangeJob.cpp init_arrange_params). Left unset, align_center kept the bed's middle,
                 // whatever best_object_pos says (the H2D family's 0.3x0.5, the A1 mini's 0.7x0.5).
@@ -6626,6 +6620,23 @@ int CLI::run(int argc, char **argv)
                     }
                 }
 
+                // An object off every plate is not printed. Say so: the file may be the only thing the user gets to see.
+                {
+                    std::vector<BuildVolume> plate_volumes;
+                    for (int index = 0; index < partplate_list.get_plate_count(); index++)
+                        plate_volumes.emplace_back(partplate_list.get_plate(index)->get_shape(), print_height);
+                    std::vector<std::string> left_out;
+                    for (const ModelInstance *instance : model.printable_instances_outside(plate_volumes))
+                        if (skip_maps.find(instance->loaded_id) == skip_maps.end())
+                            left_out.push_back(instance->get_object()->name);
+                    for (const std::string &name : left_out) {
+                        const std::string text = "\"" + name + "\" is outside the print volume of every plate and is not printed.";
+                        BOOST_LOG_TRIVIAL(warning) << text;
+                        boost::nowide::cerr << "Warning: " << text << std::endl;
+                        cli_record_warning(sliced_info, "object_outside_plates", nlohmann::json{{"object", name}, {"text", text}});
+                    }
+                }
+
                 while(!finished)
                 {
                     //BBS: slice every partplate one by one
@@ -6726,10 +6737,14 @@ int CLI::run(int argc, char **argv)
                                         continue;
                                     }
 
-                                    if (i->print_volume_state == ModelInstancePVS_Partly_Outside)
+                                    // One that is not printed anyway may lie anywhere.
+                                    if (i->print_volume_state == ModelInstancePVS_Partly_Outside && model_object->printable && i->printable)
                                     {
+                                        const std::string detail = "\"" + model_object->name + "\" is partly outside the print volume.";
                                         BOOST_LOG_TRIVIAL(error) << "plate "<< index+1<< ": Found Object " << model_object->name <<" partly inside, can not be sliced." << std::endl;
-                                        record_exit_reson(outfile_dir, CLI_OBJECTS_PARTLY_INSIDE, index+1, cli_errors[CLI_OBJECTS_PARTLY_INSIDE], sliced_info);
+                                        boost::nowide::cerr << "plate " << index+1 << ": " << detail << std::endl;
+                                        record_exit_reson(outfile_dir, CLI_OBJECTS_PARTLY_INSIDE, index+1, cli_errors[CLI_OBJECTS_PARTLY_INSIDE], sliced_info,
+                                                          { { "error_detail", detail } });
                                         flush_and_exit(CLI_OBJECTS_PARTLY_INSIDE);
                                     }
                                     else if (i->print_volume_state == ModelInstancePVS_Inside)
@@ -7135,6 +7150,8 @@ int CLI::run(int argc, char **argv)
                                         if (status.message_type == PrintStateBase::SlicingPreciseSeamWarning || status.message_type == PrintStateBase::SlicingRackMixedDiameter || status.message_type == PrintStateBase::SlicingHeadCollision ||
                                             status.message_type == PrintStateBase::SlicingCurvedTopsHeadCheck ||
                                             status.message_type == PrintStateBase::SlicingByObjectGantryReach ||
+                                            status.message_type == PrintStateBase::SlicingByObjectCustomGcodes ||
+                                            status.message_type == PrintStateBase::SlicingPrimeIntoModel ||
                                             status.message_type == PrintStateBase::SlicingBrimCutToReach ||
                                             status.message_type == PrintStateBase::SlicingSkirtCutToReach ||
                                             status.message_type == PrintStateBase::SlicingInfillVibration) {

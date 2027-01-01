@@ -179,6 +179,14 @@ either, except through the existing send dialogs.
   attempt id, loopback + hub secret). The instance re-checks 4.2 itself against the printer's live
   state immediately before the start command, then runs `RemoteSend` with a payload-based
   `prepare` (the generalised `prepare_from_record`).
+- A **warning a person may overrule** (today: another nozzle size than the file was sliced for, found
+  by the live check on a Bambu printer) is not `force`. The confirm sheet lists it in
+  `confirm_warnings` [{id, text}] with its own "Start anyway" tick, and the Start carries the ids
+  ticked there (`accept_warnings`). The id is made of the facts (extruder, sliced and reported
+  size). The send's own check passes a warning only if its id is among them; another or a new one
+  sends the job back to Waiting with the reason, and the next Start's sheet shows it. Automatic
+  starts and phone Starts never carry ids. Refusals (model, rack, hardness, storage, an empty
+  toolhead, section 5's `nozzle_mismatch`) cannot be accepted.
 - `force` is always false. The dispatch runs **outside** the Request-mode auto-confirm scope: any
   dialog that would open is cancelled and turns the job into `needs_attention`, never an
   auto-Yes. The stored per-printer rule plus the plate token are what stand in for the phone

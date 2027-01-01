@@ -168,6 +168,7 @@ struct Nozzle
     int   id;
     NozzleType      nozzle_type;       // 0-stainless_steel 1-hardened_steel
     float diameter = {0.4f}; // 0-0.2mm  1-0.4mm 2-0.6 mm3-0.8mm
+    bool  diameter_reported{true}; // false: the report named no size and diameter is the 0.4 stand-in
     int   max_temp = 0;
     int   wear = 0;
     NozzleVolumeType nozzle_flow{NozzleVolumeType::nvtStandard}; // Ultra: Standard / High Flow
@@ -1227,7 +1228,12 @@ public:
     int command_ams_drying_stop();
     /* AMS Dryness Control (AMS 2 Pro / AMS HT), the payloads of DevFilaSystem::CtrlAmsStartDryingHour /
      * CtrlAmsStopDrying; see AmsDrying.hpp */
-    int command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray, int cooling_temp);
+    /* -1 without sending anything when the unit's own filaments, or its state, do not allow it (AmsDrying::check_request) */
+    int command_ams_filament_drying_start(int ams_id, const std::string& filament_type, int temp, int hours, bool rotate_tray);
+    /* The slots of a unit with a spool in them, with the filament each one was given */
+    std::vector<GUI::AmsDrying::LoadedSlot> ams_loaded_slots(const std::string& ams_id) const;
+    /* "Printing" for drying purposes: a job is running and this unit feeds an extruder */
+    bool ams_feeds_print(const std::string& ams_id);
     int command_ams_filament_drying_off(int ams_id);
     /* both take the blob the dialog was handed with the error; see PrintErrorCommands.hpp */
     int command_ack_proceed(const nlohmann::json& action_json);

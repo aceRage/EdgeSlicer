@@ -7,6 +7,7 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpCustomView.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
@@ -49,17 +50,17 @@ std::string check(const char* name, const char* args) { return validate_argument
 
 TEST_CASE("the settings reach commands are registered as reads and changes", "[Mcp][McpReach]")
 {
-    for (const char* name : {"settings_list_pages", "project_get_settings"}) {
+    for (const char* name : {"settings_list_pages", "settings_groups", "project_get_settings"}) {
         INFO(name);
         CHECK(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Inspect);
     }
-    for (const char* name : {"settings_page_select", "project_set_settings", "view_set", "window_set", "settings_set", "project_open"}) {
+    for (const char* name : {"settings_page_select", "settings_group_fold", "project_set_settings", "view_set", "window_set", "settings_set", "project_open"}) {
         INFO(name);
         CHECK_FALSE(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Mutate);
     }
-    for (const char* name : {"settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings"}) {
+    for (const char* name : {"settings_list_pages", "settings_page_select", "settings_groups", "settings_group_fold", "project_get_settings", "project_set_settings"}) {
         INFO(name);
         CHECK(tool(name).listed);
         CHECK(tool(name).description.size() > 100);
@@ -95,6 +96,21 @@ TEST_CASE("settings_list_pages and settings_page_select take the panel's words",
     CHECK_FALSE(check("settings_page_select", R"({"region": "object"})").empty());
     CHECK_FALSE(check("settings_page_select", R"({"page": 3})").empty());
     CHECK_FALSE(check("settings_page_select", R"({"tab": "Support"})").empty());
+    CHECK(check("settings_page_select", R"({"region": "global", "setting": "seam_position"})").empty());
+    CHECK_FALSE(check("settings_page_select", R"({"setting": 1})").empty());
+}
+
+TEST_CASE("settings_groups and settings_group_fold take a window and a group", "[Mcp][McpReach]")
+{
+    CHECK(check("settings_groups", "{}").empty());
+    CHECK(check("settings_groups", R"({"where": "filament"})").empty());
+    CHECK_FALSE(check("settings_groups", R"({"where": "object"})").empty());
+
+    CHECK(check("settings_group_fold", R"({"expanded": false})").empty());
+    CHECK(check("settings_group_fold", R"({"group": "Seam", "expanded": true, "where": "process"})").empty());
+    CHECK_FALSE(check("settings_group_fold", R"({"group": "Seam"})").empty()); // expanded is required
+    CHECK_FALSE(check("settings_group_fold", R"({"expanded": "no"})").empty());
+    CHECK(gcode_viewer_rule("settings_group_fold") == GcodeViewerRule::Runs);
 }
 
 TEST_CASE("project_get_settings and project_set_settings take a plate and the tower keys", "[Mcp][McpReach]")
@@ -250,6 +266,44 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK_FALSE(check("view_set", R"({"view_type": "summary"})").empty());
     CHECK(check("view_set", R"({"user_mode": "develop"})").empty());
     CHECK_FALSE(check("view_set", R"({"user_mode": "expert"})").empty());
+    CHECK(check("view_set", R"({"settings_view": "custom"})").empty());
+    CHECK_FALSE(check("view_set", R"({"settings_view": "simple"})").empty());
+    CHECK(check("view_set", R"({"custom_view": {"base": "bambu", "reset": true, "hide": [{"page": "Others"}], "show": [{"type": "printer", "setting": "nozzle_type"}]}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"base": "custom"}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"hide": ["Others"]}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"order": []}})").empty());
+}
+
+TEST_CASE("view_set edits the Custom settings view by name", "[Mcp][McpReach][CustomView]")
+{
+    using namespace Slic3r;
+    CustomViewCatalogue catalogue;
+    catalogue.process = {{"Quality", {{"Layer height", {{{"layer_height"}, comSimple}}}, {"#1", {{{"seam_gap", "seam_position"}, comAdvanced}}}}},
+                         {"Others", {{"Notes", {{{"notes"}, comAdvanced}}}}}};
+    catalogue.printer = {{"extruder", {{"Retraction", {{{"retraction_length#0"}, comSimple}}}}}, {"Motion ability", {{"Speed", {{{"machine_max_speed_x"}, comSimple}}}}}};
+    CustomViewEditor editor(catalogue, {}, false, false);
+    const auto       edit = [&editor](const char* text) { return edit_custom_view(editor, json::parse(text)).code; };
+
+    CHECK(edit(R"({"base": "basic", "hide": [{"page": "others"}, {"page": "quality", "section": "#1"}, {"type": "printer", "setting": "retraction_length"}]})").empty());
+    CHECK(editor.layout().base == ViewChoice::Basic);
+    CHECK(editor.layout().process.page_hidden("Others"));
+    CHECK(editor.layout().process.section_hidden("Quality", "#1"));
+    CHECK(editor.layout().printer.hidden_keys == std::set<std::string>{"retraction_length"});
+    // The last page can go when another one comes in the same call.
+    CHECK(edit(R"({"hide": [{"page": "Quality"}]})") == "last_page");
+    CHECK(edit(R"({"hide": [{"page": "Quality"}], "show": [{"page": "Others"}]})").empty());
+    // A row by its second setting: the row goes, under the name of its first.
+    CHECK(edit(R"({"reset": true, "base": "advanced", "hide": [{"setting": "seam_position"}]})").empty());
+    CHECK(editor.layout().process.hidden_keys == std::set<std::string>{"seam_gap"});
+    CHECK(editor.layout().printer.empty());
+
+    CHECK(edit(R"({"hide": [{"page": "Speed"}]})") == "no_such_page");
+    CHECK(edit(R"({"hide": [{"page": "Quality", "section": "Ironing"}]})") == "no_such_section");
+    CHECK(edit(R"({"hide": [{"setting": "wall_loops"}]})") == "no_such_setting");
+    CHECK(edit(R"({"hide": [{}]})") == "invalid_argument");
+    CHECK(edit(R"({"hide": [{"page": "Quality", "setting": "layer_height"}]})") == "invalid_argument");
+    CHECK(edit(R"({"base": "custom"})") == "invalid_argument");
+    CHECK(edit("{}") == "invalid_argument");
 }
 
 TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")

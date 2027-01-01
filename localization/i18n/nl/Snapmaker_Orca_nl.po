@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6357,6 +6357,13 @@ msgstr ""
 "Crashrapporten staan aan. Met Voorkeuren > Algemeen > Privacy zet u ze weer "
 "uit."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Het indelingsbestand van de aangepaste instellingenweergave kan niet worden "
+"gelezen, daarom zijn er geen instellingen verborgen."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6434,6 +6441,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6789,6 +6800,27 @@ msgstr "EdgeSlicer - Overschakelen van taal mislukt"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"De indeling van de aangepaste instellingenweergave kon niet worden "
+"opgeslagen. Ze blijft behouden tot u EdgeSlicer sluit."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Het indelingsbestand van de aangepaste instellingenweergave was beschadigd. "
+"Het is bewaard als %s in de configuratiemap en er is een nieuw bestand "
+"begonnen."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s bevat een eerdere indeling: \"Weergave aanpassen\" kan die importeren."
 
 msgid "Change Region"
 msgstr "Regio wijzigen"
@@ -12053,6 +12085,12 @@ msgstr "Print opdracht voorbereiden"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Abnormale printbestand. Slice opnieuw"
 
+msgid "The job is not sent to these printers:"
+msgstr "De taak wordt niet naar deze printers verzonden:"
+
+msgid "Do you want to continue?"
+msgstr "Wilt u doorgaan?"
+
 msgid "There is no device available to send printing."
 msgstr "Er is geen apparaat beschikbaar om de print naartoe te sturen."
 
@@ -13906,6 +13944,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Uitlijnen op Y-as"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Draait lange objecten zo dat hun lange zijde langs de Y-as ligt, als ze zo "
+"passen. Zolang u dit niet zelf instelt, staat het alleen aan voor printers "
+"met een bewegend bed (i3) die per laag printen, en draait het een object "
+"alleen waar dat beter past."
+
 msgid "X-Ray"
 msgstr "Röntgenweergave"
 
@@ -14118,6 +14166,9 @@ msgstr "Kalibreren"
 
 msgid "No step selected"
 msgstr "Geen stap geselecteerd"
+
+msgid "The printer is printing."
+msgstr "De printer is aan het printen."
 
 msgid "Auto-record Monitoring"
 msgstr "Automatische opnamebewaking"
@@ -14718,6 +14769,9 @@ msgstr "Vensterindeling terugzetten"
 
 msgid "Reset to default window layout"
 msgstr "Terugzetten naar de standaard vensterindeling"
+
+msgid "Sidebar sections"
+msgstr "Secties van de zijbalk"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "Toon 3Dconnexion instellingen"
@@ -16044,6 +16098,9 @@ msgstr "GEANNULEERD"
 msgid "Cancel upload"
 msgstr "Upload annuleren"
 
+msgid "Extruder settings"
+msgstr "Extruderinstellingen"
+
 msgid "Jump to"
 msgstr "Ga naar"
 
@@ -16188,6 +16245,26 @@ msgstr ""
 "systeemvoorinstelling, het object het overschrijft of u het via zoeken hebt "
 "geopend."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde afwijkt "
+"van het systeemprofiel of omdat het object ze overschrijft."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat de waarde nog niet "
+"is opgeslagen."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+"U hebt deze instelling verborgen. Ze wordt getoond omdat u ze hebt geopend."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Verborgen"
+
 msgid "Not in Bambu Studio"
 msgstr "Niet in Bambu Studio"
 
@@ -16262,6 +16339,10 @@ msgstr "Materiaalinstellingen"
 msgid "Basic"
 msgstr "Basis"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Aangepast"
+
 msgid "The most used settings."
 msgstr "De meestgebruikte instellingen."
 
@@ -16275,8 +16356,19 @@ msgstr ""
 "De instellingen die Bambu Studio toont, in de indeling van EdgeSlicer. "
 "Instellingen die u hebt gewijzigd, blijven zichtbaar."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Uw eigen keuze: klik met de rechtermuisknop op een instelling, een "
+"sectietitel of een pagina om die te verbergen, of gebruik het tandwiel. "
+"Instellingen die u hebt gewijzigd, blijven zichtbaar."
+
 msgid "Settings view"
 msgstr "Instellingenweergave"
+
+msgid "Customize view"
+msgstr "Weergave aanpassen"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Huidige plaat verwijderen (als het niet de laatste is)"
@@ -16618,14 +16710,8 @@ msgstr "De machine is verbonden en staat momenteel in de werkmodus"
 msgid "Bed type"
 msgstr "Printbed type"
 
-msgid "Filament Management"
-msgstr "Filamentbeheer"
-
 msgid "Flushing volumes"
 msgstr "Spoelvolumes"
-
-msgid "Color Mixing Match"
-msgstr "Kleurmengsel zoeken"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16645,6 +16731,9 @@ msgstr ""
 "2. De volgorde van de lijst Kleurtoewijzing kan afwijken van die van de "
 "lijst Kleurmenging."
 
+msgid "Color Mixing Match"
+msgstr "Kleurmengsel zoeken"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
 "Geen model gedetecteerd. Importeer een meerkleurenmodel om door te gaan."
@@ -16662,14 +16751,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "De lijst met filamenten en kleurmengsels bijwerken..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Synchroniseer filamentlijst vanuit AMS"
+msgid "Click to edit preset"
+msgstr "Klik om de instelling te veranderen"
 
 msgid "Manage filament presets"
 msgstr "Filamentvoorinstellingen beheren"
-
-msgid "Click to edit preset"
-msgstr "Klik om de instelling te veranderen"
 
 msgid "Spool Manager"
 msgstr "Spoelbeheer"
@@ -16723,6 +16809,18 @@ msgstr ""
 
 msgid "Search plate, object and part."
 msgstr "Zoek plaat, object en onderdeel."
+
+msgid "Move to its own window"
+msgstr "Naar een eigen venster verplaatsen"
+
+msgid "Own column on the left"
+msgstr "Eigen kolom links"
+
+msgid "Own column on the right"
+msgstr "Eigen kolom rechts"
+
+msgid "Back to the sidebar"
+msgstr "Terug naar de zijbalk"
 
 msgid "Pellet Configuration"
 msgstr "Pelletconfiguratie"
@@ -16831,21 +16929,21 @@ msgstr "Rek van extruder %d: %s mm (slots in rekvolgorde)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Mondstukmaten in dit project: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Geen proces past bij deze mondstukmaat"
+
+msgid "Nozzles"
+msgstr "Mondstukken"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenten op deze plaat die hier printen: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Geen proces past bij deze mondstukmaat"
 
 msgid "Click to change the nozzle."
 msgstr "Klik om het mondstuk te wijzigen."
 
 msgid "Empty slot"
 msgstr "Leeg slot"
-
-msgid "Extruder settings"
-msgstr "Extruderinstellingen"
 
 msgid "Sync from printer"
 msgstr "Synchroniseren vanaf printer"
@@ -17071,6 +17169,13 @@ msgstr ""
 "Werk EdgeSlicer bij of start EdgeSlicer opnieuw om te controleren of er een "
 "update van de systeemvoorinstellingen is."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Voor deze sleuven is geen preset van hun materiaal gevonden. Kies er het "
+"juiste filament voor voordat u slicet:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -17090,6 +17195,9 @@ msgid ""
 msgstr ""
 "Er is geen printer verbonden. De AMS van %s gebruiken? Deze kan sindsdien "
 "zijn veranderd; u kunt daarna elk filament in de lijst wijzigen."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Synchroniseer filamentlijst vanuit AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamenten synchroniseren vanaf CANVAS"
@@ -18497,9 +18605,6 @@ msgstr "Gebogen bovenkanten met een niet-geverifieerde printkop"
 msgid "I understand the risk, continue"
 msgstr "Ik begrijp het risico, doorgaan"
 
-msgid "Do you want to continue?"
-msgstr "Wilt u doorgaan?"
-
 msgid "Confirm slicing"
 msgstr "Slicen bevestigen"
 
@@ -18546,6 +18651,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Gewijzigd: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "De slicer is nog bezig. Probeer het opnieuw als deze klaar is."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Plaat %1% is gewijzigd sinds het slicen. Slice de plaat opnieuw en print of "
+"exporteer deze daarna."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Platen %1% zijn gewijzigd sinds het slicen. Slice ze opnieuw en print of "
+"exporteer ze daarna."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18647,6 +18773,20 @@ msgstr "De afbeelding kan niet worden toegepast."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Afbeeldingsvulling toegepast: %1% facetten, %2% filamenten."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Een tekstgrootte van %s%% is zichtbaar na opnieuw starten: EdgeSlicer nu "
+"opnieuw starten?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Als het project niet-opgeslagen wijzigingen heeft, wordt u eerst gevraagd "
+"het op te slaan."
+
+msgid "Restart now"
+msgstr "Nu opnieuw starten"
 
 msgid "Switching the language requires application restart.\n"
 msgstr ""
@@ -19013,6 +19153,19 @@ msgstr "Donkere modus inschakelen"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Het huidige thema kiest licht of donker (hoofdmenu > Thema's...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (standaard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Maakt de tekst van EdgeSlicer kleiner of groter. Rijen en knoppen met tekst "
+"passen zich aan, pictogrammen houden hun grootte. Komt boven op de "
+"schermschaling van het systeem en is zichtbaar na opnieuw starten."
+
 msgid "Color set"
 msgstr "Kleurenset"
 
@@ -19043,6 +19196,32 @@ msgstr "Kleurenblindvriendelijk (roodzwak)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Kleurenblindvriendelijk (blauwzwak)"
+
+msgid "Settings pages"
+msgstr "Instellingenpagina's"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Hoe de zijbalk de pagina's van de proces-, object- en plaatinstellingen "
+"toont (Kwaliteit, Sterkte, Snelheid...).\n"
+"Teksttabbladen: tabbladen met namen boven de instellingen.\n"
+"Pictogrammen naast de zijbalk: kleine pictogrammen die uit de zijbalk in de "
+"3D-weergave steken, waardoor er meer ruimte voor de instellingen overblijft. "
+"Wijs een pictogram aan om de naam te zien. Zolang de sectie Proces zweeft of "
+"de 3D-weergave niet raakt, worden de tabbladen met namen getoond."
+
+msgid "Text tabs"
+msgstr "Teksttabbladen"
+
+msgid "Icons beside the sidebar"
+msgstr "Pictogrammen naast de zijbalk"
 
 msgid "Privacy"
 msgstr "Privacy"
@@ -20315,6 +20494,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Probleemoplossing"
 
@@ -20904,6 +21094,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Geen spoelhouder is ingesteld op het materiaal van filament %s. Klik "
+"hierboven op het filament en kies de houder waar de spoel op zit."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -21022,6 +21220,20 @@ msgstr ""
 "niet overeen met de momenteel geselecteerde printer. Het wordt aanbevolen "
 "hetzelfde printertype te gebruiken voor het slicen."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamenten %s printen allemaal vanaf spoelhouder %s. De printer stopt niet "
+"vanzelf om de spoel te wisselen."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"De printer heeft %s op spoelhouder %s, maar filament %s is geslicet als %s."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -21030,33 +21242,6 @@ msgstr ""
 "Er zijn enkele onbekende filamenten in de AMS mappings. Controleer of het de "
 "vereiste filamenten zijn. Als ze in orde zijn, klikt u op \"Bevestigen\" om "
 "het afdrukken te starten."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Deze opdracht is gesliced voor mondstukmaten die de printer niet op die "
-"extruder heeft: %s. Wijzig de mondstukmaten in de zijbalk van Voorbereiden "
-"(of synchroniseer ze vanaf de printer) en slice opnieuw."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "mondstuk in voorinstelling: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "mondstuk onthouden: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"De dieameter van het mondstuk in het bestand komt niet overeen met het "
-"opgeslagen mondstuk. Als u uw mondstuk onlangs hebt gewijzigd, ga dan naar "
-"Apparaat > Printeronderdelen om de instellingen te wijzigen."
 
 #, c-format
 msgid ""
@@ -21100,6 +21285,13 @@ msgstr ""
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr ""
 "De printer vragen hoe deze de filamenten aan zijn mondstukken toewijst..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Een AMS-slot dat vóór het slicen is gekozen past niet meer, daarom zijn de "
+"slots opnieuw toegewezen. Controleer ze."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21744,6 +21936,9 @@ msgstr "volledige profielnaam"
 msgid "symbolic profile name"
 msgstr "symbolische profielnaam"
 
+msgid "Frequent"
+msgstr "Veelgebruikt"
+
 msgid "Line width"
 msgstr "Lijn dikte"
 
@@ -22209,9 +22404,6 @@ msgstr ""
 "Klassieke wanden: deze instellingen zijn voor Arachne; schakel 'Fijne "
 "details' of 'Detecteer dunne wanden' in om dunne onderdelen te printen."
 
-msgid "Frequent"
-msgstr "Veelgebruikt"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -22285,14 +22477,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool (koud) printbed"
 
+msgid "Smooth Cool Plate"
+msgstr "Glad Cool (koud) printbed"
+
 msgid "Textured Cool Plate"
 msgstr "Getextureerd Cool (koud) printbed"
 
 msgid "Engineering Plate"
 msgstr "Engineering plate (technisch printbed)"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Gladde PEI-plaat / Hoge temperatuurplaat"
+msgid "Smooth PEI Plate"
+msgstr "Gladde PEI-plaat"
+
+msgid "Smooth High Temp Plate"
+msgstr "Glad hogetemperatuurprintbed"
 
 msgid "Textured PEI Plate"
 msgstr "Getextureerde PEI-plaat"
@@ -22506,9 +22704,6 @@ msgstr "Niet gebruikt"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Extra koelventilator voor onderdelen (rechts)"
-
-msgid "Smooth PEI Plate"
-msgstr "Gladde PEI-plaat"
 
 #, c-format
 msgid "Tool %d"
@@ -22951,20 +23146,37 @@ msgstr ""
 "Klik om de huidige aanpassingen te verwerpen en terug te gaan naar de "
 "standaard instelling."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Instellingen die door de Bambu-weergave zijn verborgen"
+msgid "Settings hidden by the settings view"
+msgstr "Instellingen verborgen door de instellingenweergave"
 
 msgid "Show all"
 msgstr "Alles tonen"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "De instellingenweergave op Geavanceerd zetten: elke instelling."
+msgid "You hid every page here, so all of them show."
+msgstr ""
+"U hebt hier alle pagina's verborgen, daarom worden ze allemaal getoond."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d verborgen instelling op deze pagina"
+msgstr[1] "%d verborgen instellingen op deze pagina"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Nog %d EdgeSlicer-instelling op deze pagina"
 msgstr[1] "Nog %d EdgeSlicer-instellingen op deze pagina"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Toon ze tot u de instellingenweergave wijzigt. Klik met de rechtermuisknop "
+"op een instelling om die blijvend weer te tonen."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "De instellingenweergave op Geavanceerd zetten: elke instelling."
 
 msgid "Process Settings"
 msgstr "Procesinstellingen"
@@ -24941,6 +25153,11 @@ msgid " and %1% more"
 msgstr " en nog %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr ""
+"Rand (brim) van %1% ingekort aan de grens van het bereik van zijn tool."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr ""
 "Rand (brim) van %1% ingekort aan de grens van het bereik van elk mondstuk."
@@ -24956,6 +25173,15 @@ msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr ""
 "Rand (brim) van %1% ingekort aan de grens van het bereik van het rechter "
 "mondstuk."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Skirt ingekort aan de grens van het gebied dat de modi Kopie en Spiegelen "
+"vrijhouden."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Skirt ingekort aan de grens van het bereik van zijn tool."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Skirt ingekort aan de grens van het bereik van elk mondstuk."
@@ -25025,6 +25251,28 @@ msgstr ""
 "De rijen van de test van de eerste laag moeten van de hoogste naar de "
 "laagste worden geprint."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%1% van %2% gereedschapswissels beginnen zonder voldoende primen, %3% "
+"daarvan omdat \"Objecten uitsluiten\" aan staat: een gereedschap primet dan "
+"alleen in het object dat het hierna print. Zet het uit om er meer te primen, "
+"of zet de prime toren aan om ze allemaal te primen."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%1% van %2% gereedschapswissels beginnen zonder voldoende primen, omdat hun "
+"lagen daarvoor te weinig vulling of ondersteuning hebben. Zet de prime toren "
+"aan om elke wissel te primen."
+
 msgid "Honeycomb"
 msgstr "Honinggraad"
 
@@ -25071,13 +25319,11 @@ msgstr "mondstuk %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Filament %1% is toegewezen aan het mondstuk %2%, maar een deel van %3% ligt "
-"buiten wat dat mondstuk kan bereiken (%4%): tot %5$.1f mm, bij X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f."
+"De tool van filament %1% bereikt alleen %2%, maar een deel van de print "
+"(%3%) ligt daarbuiten: tot %4$.1f mm, bij X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25085,6 +25331,26 @@ msgid ""
 msgstr ""
 "Verplaats de objecten naar het midden van de plaat, zet het 'Skirt-type' op "
 "Per object, of schakel de skirt uit."
+
+msgid "Move the object into that area."
+msgstr "Verplaats het object naar dat gebied."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Verplaats het object naar dat gebied, of print het met een filament waarvan "
+"de tool het bereikt."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Filament %1% is toegewezen aan het mondstuk %2%, maar een deel van %3% ligt "
+"buiten wat dat mondstuk kan bereiken (%4%): tot %5$.1f mm, bij X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25311,6 +25577,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"De prime toren ligt buiten wat de tool van filament %1% kan bereiken (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Verplaats de prime toren naar het midden "
+"van de plaat."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25356,6 +25632,20 @@ msgstr ""
 " bevindt zich te dicht bij het uitsluitingsgebied en er zullen botsingen "
 "worden veroorzaakt.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Bij printen op basis van object zou de kop tegen de skirt of het tochtscherm "
+"rond de plaat botsen: die is %1% mm hoog wanneer het volgende object begint, "
+"en onder de kop past maar %2% mm. Zet Skirt-type op Per object, maak de "
+"skirt lager of schakel het tochtscherm uit, of print op basis van laag."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25381,6 +25671,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "alles wat het print, of de prime toren"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% ligt buiten wat de tool van filament %2% kan bereiken (%3%)."
 
 #, boost-format
 msgid ""
@@ -25839,17 +26133,6 @@ msgstr ""
 "%4% mm print op of net boven het printbed, dus de eerste laag behoudt haar "
 "hoogte. Print de onderkant van het model met één mondstukmaat, of wijzig de "
 "laaghoogte of de hoogte van de eerste laag."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Printen per object met een dikkere eerste plak voor een groter mondstuk: de "
-"rand (brim) van een object dat het printbed alleen met dat mondstuk raakt, "
-"wordt daarmee geprint op de eerstelaaghoogte van de plaat, te dun om goed te "
-"houden. Print per laag, of schakel de rand voor dat object uit."
 
 #, boost-format
 msgid ""
@@ -26378,6 +26661,14 @@ msgstr ""
 "ervan uit."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Meerdere objecten of kopieën worden op basis van object geprint: de pauzes, "
+"filamentwissels en aangepaste G-code die op een hoogte zijn ingesteld, "
+"worden weggelaten. Print op basis van laag om ze te gebruiken."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26433,6 +26724,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% wordt zonder prime toren geprint: de skirt rond de toren zou buiten de "
+"printplaat vallen. Verplaats het object verder van de rand of schakel de "
+"skirt uit."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26461,6 +26761,23 @@ msgid ""
 msgstr ""
 "%1% wordt zonder prime toren geprint: de toren werd groter dan gepland en "
 "zou te dicht bij andere objecten staan."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% wordt zonder prime toren geprint: op die plek staan supports of een vlot "
+"(raft). Sleep de toren verder van het object af."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"Geen dunne lagen\" wordt niet gebruikt bij \"Prime toren per object\": de "
+"torens worden op elke laag geprint. Bij een lagere toren zou de printkop het "
+"object ernaast raken."
 
 #, boost-format
 msgid ""
@@ -26812,12 +27129,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Printbedden ondersteund door de printer"
-
-msgid "Smooth Cool Plate"
-msgstr "Glad Cool (koud) printbed"
-
-msgid "Smooth High Temp Plate"
-msgstr "Glad hogetemperatuurprintbed"
 
 msgid "Default bed type"
 msgstr "Standaard printbedtype"
@@ -36151,6 +36462,21 @@ msgstr ""
 "uitgeschakeld, wordt direct na de opdracht voor de toolwissel op de "
 "temperatuur gewacht."
 
+msgid "Prime in the model without a prime tower"
+msgstr "In het model primen zonder prime toren"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"Met de prime toren uit primet \"Uitspoelen in de opvulling van objecten\" "
+"elk gereedschap in de vulling van zijn laag, voordat het wanden print. Staat "
+"ook \"Uitspoelen in de ondersteuning van objecten\" aan, dan wordt ook de "
+"ondersteuning gebruikt. Alleen voor gereedschapswisselaars waarvan de wissel-"
+"G-code wacht tot het nieuwe gereedschap heet is."
+
 msgid "Ramming line width ratio"
 msgstr "Verhouding van lijndikte bij ramming"
 
@@ -36183,14 +36509,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Als dit is ingeschakeld, wordt het afveegblok niet geprint op lagen zonder "
 "toolwissels. Op lagen met een toolwissel beweegt de extruder omlaag om het "
 "afveegblok te printen, zodat de toren onder het model uitkomt en de printkop "
 "ernaartoe omlaag moet reiken. Opstellingen waarbij dat zou botsen met een al "
 "geprint object, worden afgewezen. Heeft geen effect bij vloeiende timelapse, "
-"die op elke laag een toren nodig heeft."
+"die op elke laag een toren nodig heeft. \"Prime toren per object\" gebruikt "
+"deze optie ook niet."
 
 msgid "Combine sparse layers"
 msgstr "Dunne lagen combineren"
@@ -38989,27 +39317,93 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "Het purgen na het verwisselen van het filament vindt plaats in de vullingen "
 "van objecten. Dit kan de hoeveelheid afval verminderen en de printtijd "
 "verkorten. Als de wanden zijn geprint met transparant filament, is de infill "
 "in gemengde kleuren zichtbaar. Het wordt niet van kracht tenzij de prime "
-"tower is ingeschakeld."
+"tower is ingeschakeld. De Snapmaker U1 kan dit ook zonder prime toren "
+"gebruiken: na een gereedschapswissel primet het nieuwe gereedschap dan in de "
+"vulling voordat het wanden print. Zet alleen de prime toren uit en dit aan: "
+"de printeroptie ervoor staat daar al aan. Met \"Objecten uitsluiten\" aan "
+"primet het alleen in het object dat het hierna print. Dit werkt niet bij "
+"printen per object."
+
+msgid "Protect light walls"
+msgstr "Lichte wanden beschermen"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Voorkomt dat donkere kleuren die in de vulling worden gespoeld door lichte "
+"wanden heen schijnen, zoals witte of gele. Achter lichte wanden wordt een "
+"dichte band in de kleur van de wanden geprint, waarin niets wordt gespoeld. "
+"De vulling verder naar binnen neemt het spoelen nog steeds op. Dit kost meer "
+"filament en tijd, en wat niet meer in de vulling past gaat naar de prime "
+"toren of de afvoergoot. Het werkt alleen samen met \"Uitspoelen in de "
+"opvulling van objecten\", en niet in gebieden met 0% vulling."
+
+msgid "Protection depth"
+msgstr "Beschermingsdiepte"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"Hoe dik de dichte band achter lichte wanden is, gemeten vanaf de binnenkant "
+"van de wanden. Een dikkere band verbergt meer, maar laat minder vulling over "
+"om in te spoelen. Waar de binnenkant van een onderdeel smaller is dan twee "
+"banden, wordt deze helemaal gevuld en wordt er niet in gespoeld."
+
+msgid "Light from brightness"
+msgstr "Licht vanaf helderheid"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"Wanden gelden als licht wanneer de helderheid van hun filamentkleur minstens "
+"deze waarde is: zwart is 0%, wit is 100%. Geel is ongeveer 93%, lichtgrijs "
+"ongeveer 80%. Verlaag de waarde om ook donkerdere kleuren te beschermen. Een "
+"gemengde kleur telt als de kleur die eruit ontstaat. Een filament zonder "
+"kleur wordt nooit beschermd."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "Het spoelen na een filamentwissel gebeurt in de ondersteuning van objecten. "
 "Dit kan het afval en de printtijd verminderen. Het werkt niet als de prime "
 "toren niet is ingeschakeld. Genegeerd voor een object waarvan de bron van "
 "het filament voor de support interface op 'Dichtstbijzijnde wand' staat - de "
 "ondersteuning behoudt de al aangepaste kleur in plaats van voor het spoelen "
-"te worden gebruikt."
+"te worden gebruikt. De Snapmaker U1 kan dit ook zonder prime toren "
+"gebruiken, maar alleen samen met \"Uitspoelen in de opvulling van objecten"
+"\": na een gereedschapswissel primet het nieuwe gereedschap dan ook in de "
+"ondersteuning."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -40525,10 +40919,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Indien ingeschakeld draait het rangschikken elk lang object zo dat de lange "
+"zijde langs de Y-as ligt, als het zo past. Indien niet opgegeven draaien i3-"
+"printers die per laag printen een object alleen waar dat beter past, en "
+"wordt er verder niets gedraaid, net als in de grafische interface. Heeft "
+"geen effect met --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -41202,6 +41602,18 @@ msgstr ""
 "Object %1%: filament %2% begint net boven het printbed, binnen de eerste "
 "plak van een groter mondstuk. De onderste lagen ervan daar worden door die "
 "plak geprint. Laat het onderdeel op het printbed of boven de plak beginnen."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Object %1%: de wanden van filament %2% worden in lagen van %3% mm geprint, "
+"te dun voor het mondstuk van %4% mm. Filament %5% print andere lijnen van "
+"hetzelfde onderdeel met een mondstuk van %6% mm, dat geen dikkere lagen kan "
+"leggen. Print dat onderdeel met één mondstukmaat of verhoog de laaghoogte."
 
 #, boost-format
 msgid ""
@@ -43267,6 +43679,10 @@ msgstr ""
 "print wordt niet gestart; het bestand kan nog wel worden geüpload."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43420,6 +43836,68 @@ msgstr ""
 "Upload alleen het bestand, probeer de printer opnieuw uit te lezen, of print "
 "toch met de huidige slottoewijzing van de printer."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Terug"
+
 msgid "Checking printer..."
 msgstr "Printer controleren..."
 
@@ -43460,6 +43938,9 @@ msgid ""
 msgstr ""
 "Filament %1% is gesliced voor een mondstuk van %2% mm, maar %3% heeft een "
 "mondstuk van %4% mm."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box gebruiken"
@@ -44391,6 +44872,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "mondstuk in voorinstelling: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "mondstuk onthouden: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -45536,6 +46021,11 @@ msgstr "De verbinding met ElegooLink werkt correct."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Kan geen verbinding maken met ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Berekenen van de controlesom van het uploadbestand is mislukt."
@@ -46942,6 +47432,35 @@ msgstr ""
 "Voer een hostnaam of IP-adres in, eventueel met een poort, of een volledige "
 "URL met http:// of https://."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Ongeldig verzoek om machtigingen op te slaan."
 
@@ -47257,6 +47776,7 @@ msgstr ""
 "een lokaal bestand, of installeer een pakket dat door een vertrouwde "
 "uitgever is ondertekend."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Ondertekend door %1%"
@@ -47282,6 +47802,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Plug-inpakket moet een .py- of .whl-bestand zijn, ontvangen: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -47408,6 +47933,121 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Fout in plug-in '%1%' voor de slicepijplijn: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"De sandbox van het besturingssysteem kon niet worden toegepast op \"%1%\".\n"
+"\n"
+"Zonder sandbox van het besturingssysteem draait de plug-in met de "
+"bestandssysteem- en netwerktoegang van dit account. Standaard wordt de plug-"
+"in niet uitgevoerd.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" wil communiceren met apparaten in uw lokale netwerk.\n"
+"\n"
+"Sta dit alleen toe als u deze plug-in vertrouwt met uw printers en andere "
+"apparaten thuis of op het werk. U kunt dit later wijzigen onder Thuis > Plug-"
+"ins."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" wil communiceren met services op deze computer: %2%\n"
+"\n"
+"EdgeSlicer geeft de webverzoeken ervan alleen door naar deze poorten, "
+"bijvoorbeeld een lokale Spoolman, Moonraker of OctoPrint. Sta dit alleen toe "
+"als u deze plug-in vertrouwt met die services. U kunt dit later wijzigen "
+"onder Thuis > Plug-ins."
+
+msgid "Localhost access"
+msgstr "Toegang tot localhost"
+
+msgid "Local network access"
+msgstr "Toegang tot het lokale netwerk"
+
+msgid "Don't allow"
+msgstr "Niet toestaan"
+
+msgid "Allow"
+msgstr "Toestaan"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Plug-insandbox niet beschikbaar"
+
+msgid "Don't run"
+msgstr "Niet uitvoeren"
+
+msgid "Run anyway"
+msgstr "Toch uitvoeren"
+
 msgid "Missing plugin"
 msgstr "Ontbrekende plug-in"
 
@@ -47482,18 +48122,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Sommige bestanden van de plug-in konden niet worden verwijderd."
-
-msgid "Localhost access"
-msgstr "Toegang tot localhost"
-
-msgid "Local network access"
-msgstr "Toegang tot het lokale netwerk"
-
-msgid "Don't allow"
-msgstr "Niet toestaan"
-
-msgid "Allow"
-msgstr "Toestaan"
 
 msgid "The localhost setting could not be saved."
 msgstr "De localhost-instelling kon niet worden opgeslagen."
@@ -47605,6 +48233,49 @@ msgstr "Deze plug-in heeft geen scriptmogelijkheid om uit te voeren."
 
 msgid "The script could not be started."
 msgstr "Het script kon niet worden gestart."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Er wordt niets geprint."
@@ -48103,6 +48774,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"het gebogen bovenoppervlak zo dicht bij het printbed ligt dat er geen "
+"gebogen laag boven de eerste laag (Z %1% mm) past."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48183,20 +48862,13 @@ msgstr "de vulling van gebogen laag %1% niet kon worden opgebouwd."
 msgid "no curved path could be built on its top surface."
 msgstr "er geen gebogen pad op het bovenoppervlak kon worden opgebouwd."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"een gebogen beweging een ongeldige hoogte zou krijgen (overschrijvingen voor "
-"ontwikkelaars kunnen dit niet veranderen)."
+msgid "a curved move would get an invalid height."
+msgstr "een gebogen beweging een ongeldige hoogte zou krijgen."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"een gebogen beweging Z %1% mm zou bereiken, onder de eerste laag (Z %2% mm) "
-"(overschrijvingen voor ontwikkelaars kunnen dit niet veranderen)."
+"een gebogen beweging Z %1% mm zou bereiken, onder de eerste laag (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -48225,6 +48897,13 @@ msgstr ""
 "Gedeeltelijk gebogen: onder Z %1% mm staan delen van het object naast het "
 "gebogen oppervlak waar de printkop langs zou komen, dus de gebogen lagen "
 "beginnen daarboven."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Gedeeltelijk gebogen: het gebogen oppervlak komt te dicht bij het printbed "
+"voor gebogen lagen, die boven de eerste laag moeten blijven."
 
 #, boost-format
 msgid ""
@@ -48398,10 +49077,10 @@ msgstr "%1% niet op een horizontaal bovenvlak"
 msgid "%1% in a pocket"
 msgstr "%1% in een uitsparing"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% dicht geprint (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% bovenaan gesloten (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -48413,7 +49092,7 @@ msgstr "%1% te klein"
 msgid "%1% in other solid layers"
 msgstr "%1% in andere dichte lagen"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Geen bovenlagen: %1%."
@@ -49213,6 +49892,24 @@ msgid ""
 msgstr ""
 "De temperatuur mag de warmtevervormingstemperatuur van het filament niet "
 "overschrijden"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Sleuf %1% bevat %2%, dat tot maximaal %3% mag worden verwarmd. Verlaag de "
+"temperatuur of haal het eerst uit de AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Voor het filament in sleuf %1% (%2%) is geen droogtemperatuur bekend, dus "
+"geldt de limiet van PLA: %3%. Stel het filament van de sleuf in of haal het "
+"eerst uit de AMS."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "De minimale tijdwaarde kan niet kleiner zijn dan 1."
@@ -50358,9 +51055,6 @@ msgstr "geen AMS"
 msgid "external spool (%s)"
 msgstr "externe spoel (%s)"
 
-msgid "no usable nozzle"
-msgstr "geen bruikbaar mondstuk"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50416,9 +51110,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: slot %s is niet meer geladen."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit project."
+"Deze opdracht is gesliced voor mondstukmaten die de printer niet op die "
+"extruder heeft: %s. Wijzig de mondstukmaten in de zijbalk van Voorbereiden "
+"(of synchroniseer ze vanaf de printer) en slice opnieuw."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"De dieameter van het mondstuk in het bestand komt niet overeen met het "
+"opgeslagen mondstuk. Als u uw mondstuk onlangs hebt gewijzigd, ga dan naar "
+"Apparaat > Printeronderdelen om de instellingen te wijzigen."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "mondstuk in voorinstelling: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -52447,7 +53159,15 @@ msgstr "Catalogus"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -54784,9 +55504,6 @@ msgstr "Kleuren gelijkmatig verdelen"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Terug naar Recent, Bibliotheek en de andere onderdelen van Thuis"
 
-msgid "Go back"
-msgstr "Terug"
-
 msgid "Forward"
 msgstr "Vooruit"
 
@@ -55724,9 +56441,6 @@ msgstr "Dit bestand kan nu niet vanaf hier worden gestart."
 
 msgid "The printer has a paused print."
 msgstr "De printer heeft een gepauzeerde print."
-
-msgid "The printer is printing."
-msgstr "De printer is aan het printen."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Voltooi of annuleer die opdracht voordat u een andere start."
@@ -57612,14 +58326,6 @@ msgstr ""
 "Het thema \"%s\" is toegepast. De lettertypen verschijnen na een herstart: "
 "EdgeSlicer nu opnieuw starten?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Als het project niet-opgeslagen wijzigingen heeft, wordt u eerst gevraagd "
-"het op te slaan."
-
-msgid "Restart now"
-msgstr "Nu opnieuw starten"
-
 msgid "Choose a theme"
 msgstr "Een thema kiezen"
 
@@ -57841,6 +58547,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Sleep geslicede bestanden (.gcode, .gcode.3mf) hierheen om ze aan de "
 "Werklijst toe te voegen"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "Geslicede bestanden aan de Werklijst toevoegen"
@@ -60703,9 +61412,6 @@ msgstr "Persoonlijke materiaalstatistieken"
 msgid "IP-Address"
 msgstr "IP-adres"
 
-msgid "Nozzles"
-msgstr "Mondstukken"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -60775,6 +61481,17 @@ msgstr "Verbinding met CrealityPrint is gemaakt!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "Kan geen verbinding maken met CrealityPrint"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "De verbinding met ESP3D werkt correct."
@@ -61044,6 +61761,14 @@ msgstr "Plug-inpakket is al geladen: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "Botsing van mogelijkheden voor type %1% en naam '%2%'"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "Dubbele plug-insleutel gevonden: %1%"
@@ -61139,60 +61864,6 @@ msgstr "Plug-insysteem wordt afgesloten."
 
 msgid "Plugin permission request denied"
 msgstr "Toestemmingsverzoek van plug-in geweigerd"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"De sandbox van het besturingssysteem kon niet worden toegepast op \"%1%\".\n"
-"\n"
-"Zonder sandbox van het besturingssysteem draait de plug-in met de "
-"bestandssysteem- en netwerktoegang van dit account. Standaard wordt de plug-"
-"in niet uitgevoerd.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" wil communiceren met apparaten in uw lokale netwerk.\n"
-"\n"
-"Sta dit alleen toe als u deze plug-in vertrouwt met uw printers en andere "
-"apparaten thuis of op het werk. U kunt dit later wijzigen onder Thuis > Plug-"
-"ins."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" wil communiceren met services op deze computer: %2%\n"
-"\n"
-"EdgeSlicer geeft de webverzoeken ervan alleen door naar deze poorten, "
-"bijvoorbeeld een lokale Spoolman, Moonraker of OctoPrint. Sta dit alleen toe "
-"als u deze plug-in vertrouwt met die services. U kunt dit later wijzigen "
-"onder Thuis > Plug-ins."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Plug-insandbox niet beschikbaar"
-
-msgid "Don't run"
-msgstr "Niet uitvoeren"
-
-msgid "Run anyway"
-msgstr "Toch uitvoeren"
 
 msgid "Text for QR code is empty."
 msgstr "Tekst voor de QR-code is leeg."
@@ -61876,6 +62547,10 @@ msgstr ""
 "het object heeft geen buitenste wand om te bakken - slice eerst de plaat"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Het mondstuk %1% kan filament %2% niet printen (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": geen mondstukdiameter in mm"
 
@@ -61956,10 +62631,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% is ingesteld om op %2% te printen, maar dat rek heeft %3% "
 "mondstukken."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Het mondstuk %1% kan filament %2% niet printen (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62331,6 +63002,11 @@ msgstr ""
 "De CFS meldt geen geladen slots, dus er is niets toe te wijzen. De plaat "
 "wordt precies zo verzonden als ze is gesliced."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "dit apparaat heeft geen adres"
 
@@ -62485,6 +63161,231 @@ msgstr ""
 
 msgid "The link redirects too many times."
 msgstr "De link leidt te vaak om."
+
+msgid "Fold all on this page"
+msgstr "Alles op deze pagina inklappen"
+
+msgid "Unfold all on this page"
+msgstr "Alles op deze pagina uitklappen"
+
+msgid "New section"
+msgstr "Nieuwe sectie"
+
+msgid "Rename section"
+msgstr "Naam van sectie wijzigen"
+
+msgid "Remove section from Frequent"
+msgstr "Sectie verwijderen uit 'Veelgebruikt'"
+
+msgid "Add section to Frequent"
+msgstr "Sectie toevoegen aan 'Veelgebruikt'"
+
+msgid "Hide the extruder pages"
+msgstr "De extruderpagina's verbergen"
+
+msgid "Show the extruder pages"
+msgstr "De extruderpagina's tonen"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Pagina \"%s\" verbergen"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Pagina \"%s\" tonen"
+
+msgid "Hide this section"
+msgstr "Deze sectie verbergen"
+
+msgid "Show this section"
+msgstr "Deze sectie tonen"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Sectie \"%s\" verbergen"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Sectie \"%s\" tonen"
+
+msgid "Move to section"
+msgstr "Naar sectie verplaatsen"
+
+msgid "Add to Frequent"
+msgstr "Toevoegen aan 'Veelgebruikt'"
+
+msgid "Remove from Frequent"
+msgstr "Verwijderen uit 'Veelgebruikt'"
+
+msgid "Show this setting again"
+msgstr "Deze instelling weer tonen"
+
+msgid "Hide this setting"
+msgstr "Deze instelling verbergen"
+
+msgid "No section"
+msgstr "Geen sectie"
+
+msgid "Name of the section:"
+msgstr "Naam van de sectie:"
+
+msgid "empty, not shown"
+msgstr "leeg, niet getoond"
+
+msgid "changed: stays visible"
+msgstr "gewijzigd: blijft zichtbaar"
+
+msgid "on objects and parts"
+msgstr "bij objecten en onderdelen"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d verborgen"
+msgstr[1] "%d verborgen"
+
+msgid "Start from"
+msgstr "Uitgaan van"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"De weergave waarop deze is gebaseerd. Wat u verbergt en toevoegt, blijft "
+"behouden als u een andere kiest."
+
+msgid "Filter settings"
+msgstr "Instellingen filteren"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Laadt een indeling uit een bestand. Ze wordt gebruikt wanneer u op OK of "
+"Toepassen klikt."
+
+msgid "Save the layout shown here to a file."
+msgstr "Slaat de hier getoonde indeling op in een bestand."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"'Veelgebruikt' is de eerste pagina van de procesinstellingen. Een instelling "
+"die u daar toevoegt, blijft ook op haar eigen pagina staan."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Een eigen sectie op de pagina 'Veelgebruikt'."
+
+msgid "Reset this page"
+msgstr "Deze pagina herstellen"
+
+msgid "Reset all"
+msgstr "Alles herstellen"
+
+msgid "One page has to stay visible."
+msgstr "Eén pagina moet zichtbaar blijven."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Alles weer tonen wat u hebt verborgen in de proces-, filament- en "
+"printerinstellingen?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "De pagina 'Veelgebruikt' krijgt haar standaardinstellingen terug."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr ""
+"OK en Toepassen schakelen de instellingen ook over op de aangepaste weergave."
+
+msgid "Settings view layout"
+msgstr "Indeling van de instellingenweergave"
+
+msgid "Import a settings view layout"
+msgstr "Een indeling van de instellingenweergave importeren"
+
+msgid "The file cannot be read."
+msgstr "Het bestand kan niet worden gelezen."
+
+msgid "The file holds no settings view layout."
+msgstr "Het bestand bevat geen indeling van de instellingenweergave."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"De indeling komt uit een nieuwere EdgeSlicer. Wat deze versie niet kent, "
+"wordt weggelaten."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"De indeling is geladen. Klik op OK of Toepassen om ze te gebruiken, of op "
+"Ongedaan maken om ze te verwerpen."
+
+msgid "Export the settings view layout"
+msgstr "De indeling van de instellingenweergave exporteren"
+
+msgid "The file could not be saved."
+msgstr "Het bestand kon niet worden opgeslagen."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"De extruder (%1%) heeft geen bruikbaar mondstuk. Controleer het voordat u "
+"print."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"De extruder (%1%) en zijn rek hebben geen bruikbaar mondstuk van %2% mm, dat "
+"dit project gebruikt. Voeg er een toe voordat u print."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"De printer meldt geen mondstukmaat voor de extruder (%1%). Dit project "
+"gebruikt %2% mm: controleer het mondstuk voordat u print."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"De extruder (%1%) heeft een mondstuk van %2% mm, dit project gebruikt %3% "
+"mm. Vervang het voordat u print."
+
+msgid "no usable nozzle"
+msgstr "geen bruikbaar mondstuk"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "heeft %1% mm, nodig %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Gereedschapswissels worden niet in de vulling geprimed bij printen per "
+"object. Print per laag of zet de prime toren aan."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"Gereedschapswissels worden niet in de vulling geprimed in de "
+"spiraalvaasmodus, die geen vulling print."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"Gereedschapswissels worden niet in de vulling geprimed bij een vloeiende "
+"timelapse, die de prime toren nodig heeft."
 
 #. hint:Precise wall
 msgid ""
@@ -62870,6 +63771,109 @@ msgstr ""
 "Wist u dat bij het printen van materialen die gevoelig zijn voor "
 "kromtrekken, zoals ABS, een passende verhoging van de printbedtemperatuur de "
 "kans op kromtrekken kan verkleinen?"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "Het purgen na het verwisselen van het filament vindt plaats in de "
+#~ "vullingen van objecten. Dit kan de hoeveelheid afval verminderen en de "
+#~ "printtijd verkorten. Als de wanden zijn geprint met transparant filament, "
+#~ "is de infill in gemengde kleuren zichtbaar. Het wordt niet van kracht "
+#~ "tenzij de prime tower is ingeschakeld."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "Het spoelen na een filamentwissel gebeurt in de ondersteuning van "
+#~ "objecten. Dit kan het afval en de printtijd verminderen. Het werkt niet "
+#~ "als de prime toren niet is ingeschakeld. Genegeerd voor een object "
+#~ "waarvan de bron van het filament voor de support interface op "
+#~ "'Dichtstbijzijnde wand' staat - de ondersteuning behoudt de al aangepaste "
+#~ "kleur in plaats van voor het spoelen te worden gebruikt."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Hoe de zijbalk de pagina's van de proces-, object- en plaatinstellingen "
+#~ "toont (Kwaliteit, Sterkte, Snelheid...).\n"
+#~ "Teksttabbladen: tabbladen met namen boven de instellingen.\n"
+#~ "Pictogrammen naast de zijbalk: kleine pictogrammen die uit de zijbalk in "
+#~ "de 3D-weergave steken, waardoor er meer ruimte voor de instellingen "
+#~ "overblijft. Wijs een pictogram aan om de naam te zien. Zolang de zijbalk "
+#~ "zweeft, worden de tabbladen met namen getoond."
+
+#~ msgid "Filament Management"
+#~ msgstr "Filamentbeheer"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Instellingen die door de Bambu-weergave zijn verborgen"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "De extruder %s heeft geen bruikbaar mondstuk met de diameter van dit "
+#~ "project."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Printen per object met een dikkere eerste plak voor een groter mondstuk: "
+#~ "de rand (brim) van een object dat het printbed alleen met dat mondstuk "
+#~ "raakt, wordt daarmee geprint op de eerstelaaghoogte van de plaat, te dun "
+#~ "om goed te houden. Print per laag, of schakel de rand voor dat object uit."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Als dit is ingeschakeld, wordt het afveegblok niet geprint op lagen "
+#~ "zonder toolwissels. Op lagen met een toolwissel beweegt de extruder "
+#~ "omlaag om het afveegblok te printen, zodat de toren onder het model "
+#~ "uitkomt en de printkop ernaartoe omlaag moet reiken. Opstellingen waarbij "
+#~ "dat zou botsen met een al geprint object, worden afgewezen. Heeft geen "
+#~ "effect bij vloeiende timelapse, die op elke laag een toren nodig heeft."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "een gebogen beweging een ongeldige hoogte zou krijgen (overschrijvingen "
+#~ "voor ontwikkelaars kunnen dit niet veranderen)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "een gebogen beweging Z %1% mm zou bereiken, onder de eerste laag (Z %2% "
+#~ "mm) (overschrijvingen voor ontwikkelaars kunnen dit niet veranderen)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% dicht geprint (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Gladde PEI-plaat / Hoge temperatuurplaat"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

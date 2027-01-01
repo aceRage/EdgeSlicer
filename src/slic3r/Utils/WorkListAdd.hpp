@@ -14,6 +14,7 @@
 // Nothing here starts or sends anything: a job is always added with start "manual" (D5).
 
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +29,9 @@ struct Filament
     int         index { 0 };
     std::string type, colour;
     double      grams { 0.0 };
+    int         tool { -1 }; // the G-code's tool number when it is not `index` (GcodeArchive::Filament)
+    double      nozzle { 0.0 }; // what that tool was sliced for (WorkListPage::sliced_nozzle / sliced_flow)
+    std::string flow;
 };
 
 // What the sliced plate says about the job (GcodeArchive::meta_for_plate + the plate's fingerprint).
@@ -96,6 +100,18 @@ std::pair<int, std::string> post_job(const Call& call, const std::function<nlohm
 // The hub's answer as a sentence for the person: "Added to the Work List (Any Snapmaker U1)." /
 // the hub's own refusal / "The phone hub did not answer.". `where` names the target.
 std::string outcome_sentence(int status, const std::string& reply_body, const std::string& where);
+// After an add to a pool: why no printer can take job `job_id`, in the list's own words (its `compat`,
+// Store::list); "" when one can, now or later. One GET.
+std::string pool_problem(const Call& call, const std::string& job_id);
+// PR 11. The hub will not have this printer as a target (it does not know it, it is a kind that never is
+// one, or another model): the job may go to the pool instead. Any other refusal is the person's to read.
+bool printer_refused(int status, const std::string& reply_body);
+// "3 sliced plates added to the Work List (U1 left)." / "2 of 5 sliced plates added to the Work List
+// (Any Snapmaker U1). <why the third was not>" / why none was.
+std::string all_plates_sentence(int added, size_t count, const std::string& where, const std::string& first_error);
+// The toolheads chosen on the Prepare tab ({filament: toolhead}, both 0-based) as a mapping wire, for the
+// filaments a plate uses; choices for other filaments or a toolhead the printer cannot have are left out.
+std::string toolheads_wire(const std::map<int, int>& chosen, const std::vector<int>& used_filaments, int toolheads);
 // What a job's target reads as: "Any <model>" for a pool, else `printer_name` (or the id).
 std::string where_text(const Plan& plan, const std::string& printer_name);
 

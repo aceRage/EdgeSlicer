@@ -466,9 +466,11 @@ public:
 
     std::vector<std::unique_ptr<PrintRegion>>   all_regions;
     std::vector<LayerRangeRegions>              layer_ranges;
-    // Transformation of this ModelObject into one of the associated PrintObjects (all PrintObjects derived from a single modelObject differ by a Z rotation only).
+    // Transformation of this ModelObject into one of the associated PrintObjects (PrintObjects derived from a single modelObject usually differ by a Z rotation only).
     // This transformation is used to calculate VolumeExtents.
     Transform3d                                 trafo_bboxes;
+    // Edge: those of the copies that differ by more (another size or tilt). The extents cover them too.
+    std::vector<Transform3d>                    trafos_bboxes_other;
     std::vector<ObjectID>                       cached_volume_ids;
 
     void ref_cnt_inc() { ++ m_ref_cnt; }
@@ -505,6 +507,8 @@ public:
     // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
     // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
     bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
+    // The object lies on the bed only with such slabs: no other filament prints on its first layer.
+    bool lies_on_bed_slabs() const;
 
     // Size of an object: XYZ in scaled coordinates. The size might not be quite snug in XY plane.
     const Vec3crd&               size() const			{ return m_size; }
@@ -1043,6 +1047,9 @@ public:
     bool                    invalidate_state_by_config_options(
         const ConfigOptionResolver &old_config, const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys);
     // If ! m_slicing_params.valid, recalculate.
+    // Bottom and top of the model as this PrintObject's own instances place it (ModelObject::min_z() / max_z() are the
+    // first instance's, which can be a copy of another size).
+    std::pair<double, double> model_min_max_z() const;
     void                    update_slicing_parameters();
 
     static PrintObjectConfig object_config_from_model_object(const PrintObjectConfig &default_object_config, const ModelObject &object, size_t num_extruders);
@@ -1063,6 +1070,16 @@ private:
     // layers a bed slab of another nozzle took (their filaments).
     std::vector<std::pair<unsigned int, double>> m_bed_slab_thin_first_layers;
     std::vector<unsigned int>                    m_bed_slab_covered_filaments;
+    // Parts whose walls and other lines print with two nozzle sizes, where the wall nozzle prints layers thinner than it
+    // can lay well because the finer nozzle holds the slabs down (filaments 1-based).
+    struct ThinSharedLayers { unsigned int filament; double nozzle; unsigned int finer_filament; double finer_nozzle; };
+    std::vector<ThinSharedLayers>                m_thin_shared_layers;
+    // The footprints of the bed slabs, kept from the bed up to layer `top_idx`. apply_bed_slab_claims() gives each to its
+    // region's slices on those layers and takes it from the others': after planning, and again whenever the slices are
+    // restored from the raw ones for the fills alone.
+    struct BedSlabClaim { size_t region_id; size_t top_idx; ExPolygons area; };
+    std::vector<BedSlabClaim>                    m_bed_slab_claims;
+    void apply_bed_slab_claims();
     // The fill half of the merge: lifts each merge span's fill onto its group top at the merged height and drops
     // the swallowed steps' fill. Runs at the end of prepare_infill(), before combine_infill().
     void combine_adaptive_infill();
@@ -1119,6 +1136,7 @@ private:
     void process_external_surfaces();
     void discover_vertical_shells();
     void prepare_under_top_infill();
+    void prepare_light_wall_bands();
     void bridge_over_infill();
     void clip_fill_surfaces();
     void discover_horizontal_shells();
@@ -1192,6 +1210,8 @@ private:
     FillAdaptive::RegionOctrees             m_adaptive_fill_octrees;
     std::vector<BoundingBox>                m_separated_body_bboxes;
     FillLightning::GeneratorPtr m_lightning_generator;
+    // EdgeSlicer, light wall protection: light_wall_band_depths(), resolved by Print::apply(). Empty without a band.
+    std::vector<double>                     m_light_wall_band_depths;
     // EdgeSlicer: sparse_infill_layout_widths() when the octrees and the lightning trees were built.
     std::vector<double>                     m_sparse_infill_layout_widths;
     AdaptiveInfillFields m_adaptive_infill_fields;
@@ -1245,8 +1265,8 @@ struct FakeWipeTower
     float cone_angle;
     Vec2d plate_origin;
     std::map<float, Polylines> outer_wall;
-    // Walls outer_wall does not hold, for the conflict check: a Type 1 tower's wall without ribs, or every printed wall and
-    // brim loop of a Type 2 tower. Empty for a Type 1 tower with ribs, which has them in outer_wall.
+    // Walls outer_wall does not hold, for the conflict check: every printed wall and
+    // brim loop of a Type 2 tower, or of a Type 1 tower without ribs. Empty for a Type 1 tower with ribs, which has them in outer_wall.
     std::map<float, Polylines> conflict_wall;
 
     void set_fake_extrusion_data(Vec2f p, float w, float h, float lh, float d, float bd, Vec2d o)
@@ -1663,6 +1683,8 @@ struct ObjectTowerPlacement
     double               width      = 0.;
     double               depth      = 0.;
     double               brim_width = 0.;
+    // How far (mm) past the outline the skirt that goes round the tower reaches. 0: no skirt goes round it.
+    double               skirt_reach = 0.;
     // PR 5 (GUI): the estimated height (the copy's), and the centre of the copy's bounding box in plate coordinates,
     // which the object's prime_tower_offset_x/y are measured from.
     double               height     = 0.;
@@ -1695,12 +1717,21 @@ struct ObjectTowerPlan
     }
 };
 
+// A prime tower as the path conflict check sees it. instance: the copy it prints for, nullptr for the plate's tower.
+struct ConflictTower
+{
+    const FakeWipeTower *walls    = nullptr;
+    const PrintInstance *instance = nullptr;
+};
+
 struct ObjectWipeTower
 {
     const PrintInstance           *instance = nullptr;
     Vec2d                          pos { 0., 0. };
     std::unique_ptr<ToolOrdering>  tool_ordering;
     std::unique_ptr<WipeTowerData> data;
+    // Its walls, for the path conflict check.
+    FakeWipeTower                  walls {};
 };
 
 // The complete print tray with possibly multiple objects.
@@ -1793,6 +1824,11 @@ public:
     // the filament map the grouping computed (ToolOrdering): each filament reads its extruder's slot, then its own
     // filament overrides. True when a value changed. A no-op on every other printer.
     bool realign_printer_variants_to_filament_map(const std::vector<int> &filament_map);
+    // Once the filaments are grouped (and filament_map written): each filament slices the flow type of the nozzle it was put on
+    // (BambuFlowSupport::apply_filament_volume_types_from_map), and what apply() worked out from the types of the settings
+    // follows: the filaments' retraction overrides and the slots of the rack's own processes. Every other value packed per flow
+    // type is read through filament_volume_type when it is needed. True when a type changed.
+    bool follow_nozzle_flow_types(const MultiNozzleUtils::LayeredNozzleGroupResult &grouping);
     std::unordered_map<int, std::unordered_map<int, double>> get_filament_print_time() const { return m_filament_print_time; }
     void set_filament_print_time(const std::unordered_map<int, std::unordered_map<int, double>>& v) { m_filament_print_time = v; }
     const std::vector<std::set<int>>& get_geometric_unprintable_filaments() const { return m_geometric_unprintable_filaments; }
@@ -1827,6 +1863,15 @@ public:
     // Empty (single-nozzle result) on single-nozzle machines and on the Snapmaker U1, which declare no
     // extruder_printable_area. See ExtruderAreas.hpp.
     ExtruderAreas         get_extruder_areas() const;
+    // A printer whose filaments keep their own tool (Sovol M1D): two nozzles or more, no shared nozzle, no filament grouping.
+    // Which tool prints a filament is then known from the settings, before slicing.
+    bool                  has_fixed_tools() const;
+    // The 0-based tool that prints a 0-based filament on such a printer, -1 on every other. Copy and Mirror print with the
+    // left head.
+    int                   fixed_tool_of_filament(unsigned int filament) const;
+    // What each tool of such a printer may print, plate-local: get_extruder_areas(), in Copy / Mirror less the part of the
+    // bed the mode keeps free for the copy. No areas when every tool reaches the same, and on every other printer.
+    ExtruderAreas         fixed_tool_areas() const;
     std::vector<Polygons> get_extruder_printable_polygons() const;
     std::vector<Polygons> get_extruder_unprintable_polygons() const;
 
@@ -1890,6 +1935,13 @@ public:
     StringObjectException validate(std::vector<StringObjectException> *warnings = nullptr, Polygons* collison_polygons = nullptr, std::vector<std::pair<Polygon, float>>* height_polygons = nullptr) const override;
     double              skirt_first_layer_height() const;
     Flow                brim_flow() const;
+    // The line one object's brim is laid with: brim_flow(), or the line of its bed slab when it has a slab_brim_region().
+    Flow                brim_flow(const PrintObject &object) const;
+    // Mixed first slab, printing by object: an object that lies on the bed with slabs only prints nothing on its first
+    // layers, and no other object's filament is loaded there to lay its brim (by layer, the first layer's filament does).
+    // Its brim then goes down with the slab, from the bed up to the slab's top. The region that prints the slab, on the
+    // slab's top layer; null for every other object, and with a brim filament of its own.
+    const LayerRegion  *slab_brim_region(const PrintObject &object, double *slab_height = nullptr) const;
     Flow                skirt_flow() const;
 
     std::vector<unsigned int> object_extruders() const;
@@ -2081,6 +2133,11 @@ public:
     const WipeTowerData        &object_tower_statistics() const { return m_object_tower_statistics; }
     // Printed copies on the plate (what normalize_fdm_2 counts as objects).
     size_t                      printed_copies_count() const;
+    // The pauses, filament changes and custom G-code set at a height in the preview are printed: by layer, and by object
+    // when one copy is printed. With several copies printed one after the other every height comes once per copy, so they
+    // are left out; by_object_custom_gcodes_notice() says so (empty when nothing is left out).
+    bool                        custom_gcodes_at_height_apply() const;
+    std::string                 by_object_custom_gcodes_notice() const;
     // Re-run clearance with current instance / tower / z_offset / toolhead values and
     // copy the matching TCR into wipe_tower_data().final_purge. Safe when the tower
     // step was skipped (N2: drag object or tower, change clearance, change z_offset).
@@ -2116,6 +2173,8 @@ public:
     const PrintRegion&          get_print_region(size_t idx) const  { return *m_print_regions[idx]; }
     const ToolOrdering&         get_tool_ordering() const { return m_wipe_tower_data.tool_ordering; }
     const FakeWipeTower& get_fake_wipe_tower() const { return m_fake_wipe_tower; }
+    // The towers this print lays, for the path conflict check: the plate's, or one per object that has its own.
+    std::vector<ConflictTower> conflict_towers() const;
 
     //BBS: plate's origin related functions
     void set_plate_origin(Vec3d origin) { m_origin = origin; }
@@ -2295,7 +2354,7 @@ private:
     // - inst != nullptr: a tower for that printed copy alone (per-object prime towers). It plans from the copy's ordering
     //   in the by-object plan, keeps its tower-only layers in data.virtual_support_layers, and leaves the plate's fake
     //   tower and final purge alone. Nothing calls it this way yet.
-    void                _make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos);
+    void                _make_wipe_tower(WipeTowerData &data, FakeWipeTower &walls, const PrintInstance *inst, const Vec2d &pos);
     // Per-object prime towers: generate one tower per towered copy of the plan into m_object_wipe_towers (psWipeTower), and
     // raise the copies printed without a tower as a warning of the active step.
     void                make_object_wipe_towers();
@@ -2366,6 +2425,8 @@ private:
     // objects' walls and infill and the prime tower's place keep off each nozzle.
     std::vector<unsigned int>                              m_tool_ordering_reach;
     std::vector<std::set<int>>                             m_planned_unprintable_filaments;
+    // prime_into_model_signature() the parts that prime the tools were chosen with ("": none were).
+    std::string                                            m_prime_into_model_signature;
     // Ultra (Phase 10): AMS-aware grouping inputs kept out of the print config (see accessors).
     std::vector<std::string>                              m_ultra_ams_count;
     bool                                                  m_ultra_force_match_mode = false;
@@ -2382,8 +2443,8 @@ private:
     PrintModeState                                        m_print_mode;
     std::vector<double>                                   m_plate_bed_slab_nozzles;
     // filament_volume_type as the config last handed it to apply(). On a dual-nozzle printer with High Flow
-    // support the slice rewrites m_config.filament_volume_type from the final filament_map (ToolOrdering,
-    // BambuFlowSupport::apply_filament_volume_types_from_map); same keep rule as m_filament_map_input.
+    // support, or one with a nozzle rack, the slice rewrites m_config.filament_volume_type for the nozzles the grouping took
+    // (follow_nozzle_flow_types); same keep rule as m_filament_map_input.
     std::vector<int>                                      m_filament_volume_type_input;
     // Flow variants PR 1: the unresolved per-variant printer values (every slot, before
     // resolve_printer_extruder_variants) of the last apply() on a mixed-drive grouping machine (X2D), else null.
@@ -2538,7 +2599,7 @@ double compacted_tower_footprint_padding(const PrintConfig &config, double brim_
 // filaments: the plate's 0-based filaments. The Z shrinkage compensation is theirs when they all agree, else none, as
 // Print::update_shrinkage_compensation() decides it (Print also counts the tower's own filament: a plate whose filaments
 // disagree only through that one is planned without compensation, a fraction of a percent off in Z).
-// Several instances of one object share one set of slicing parameters in Print too (max_z() is the first instance's).
+// It is the plan of the first instance; copies of another size get slicing parameters of their own in Print.
 struct PlannedObjectLayering
 {
     std::vector<double> layer_zs;

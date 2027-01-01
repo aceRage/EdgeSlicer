@@ -151,6 +151,8 @@ OptionsGroup::OptionsGroup(wxWindow *_parent, const wxString &title, const wxStr
 {
 }
 
+wxString OptionsGroup::shown_title() const { return own_title || title.empty() ? title : _(title); }
+
 wxWindow* OptionsGroup::ctrl_parent() const
 {
 	// BBS: new layout
@@ -280,6 +282,11 @@ std::vector<std::string> line_option_ids(const Line& line)
     for (const Option& opt : line.get_options())
         ids.push_back(opt.opt_id);
     return ids;
+}
+
+std::string line_view_key(const Line& line)
+{
+    return line.view_key.empty() ? SettingsViewKeys::base_key(line.get_first_option_key()) : line.view_key;
 }
 
 const t_config_option_key* line_first_option_id(const Line& line)
@@ -526,7 +533,7 @@ bool OptionsGroup::activate(std::function<void()> throw_if_canceled/* = [](){}*/
 		}
 		else {
 			// BBS: new layout
-			::StaticLine* stl = new ::StaticLine(m_parent, false, _(title), icon);
+			::StaticLine* stl = new ::StaticLine(m_parent, false, shown_title(), icon);
             stl->SetFont(Label::Head_14);
             stl->SetForegroundColour("#363636"); // ORCA Match Parameters title color with tab title color 
             sizer = new wxBoxSizer(wxVERTICAL);
@@ -534,9 +541,16 @@ bool OptionsGroup::activate(std::function<void()> throw_if_canceled/* = [](){}*/
                 stl->Hide();
             } else {
 			    sizer->Add(stl, 0, wxEXPAND);
-			    sizer->AddSpacer(8);
+			    sizer->AddSpacer(split_multi_line ? m_parent->FromDIP(3) : 8); // split_multi_line: the sidebar
             }
 			this->stb = stl;
+            if (m_on_view_menu)
+                stl->Bind(wxEVT_RIGHT_UP, [this, stl](wxMouseEvent& event) {
+                    if (!m_on_view_menu(nullptr, stl))
+                        event.Skip();
+                });
+            if (m_is_folded)
+                stl->SetFoldable(m_on_fold_click);
 		}
 
 		auto num_columns = 1U;
@@ -589,6 +603,7 @@ void OptionsGroup::clear(bool destroy_custom_ctrl)
 	m_grid_sizer = nullptr;
 	sizer = nullptr;
     stb = nullptr; // BBS: fix pointer
+    m_hidden_by_view = false;
 
 	for (Line& line : m_lines) {
         if (line.near_label_widget_win)
@@ -667,6 +682,28 @@ Option ConfigOptionsGroup::get_option(const std::string& opt_key, int opt_index 
 	    wxGetApp().sidebar().get_searcher().add_key(opt_id, static_cast<Preset::Type>(this->config_type()), title, this->config_category());
 
 	return Option(*m_config->def()->get(opt_key), opt_id);
+}
+
+bool ConfigOptionsGroup::can_copy_line(const Line& line) const
+{
+    return !line.is_separator() && !line.get_options().empty() && !line_is_legend(line) && line.widget == nullptr &&
+           line.get_extra_widgets().empty() && label_width != 0;
+}
+
+void ConfigOptionsGroup::append_copy(const ConfigOptionsGroup& from, const Line& line)
+{
+    Line copy = line;
+    // Not the controls and the state of the row on its own page.
+    static_cast<UndoValueUIManager&>(copy) = UndoValueUIManager();
+    copy.near_label_widget_win = copy.extra_widget_win = nullptr;
+    copy.label_widget          = nullptr;
+    copy.widget_sizer = copy.extra_widget_sizer = nullptr;
+    copy.toggle_visible        = true;
+    copy.grey_note.clear();
+    for (const Option& option : copy.get_options())
+        if (const auto it = from.m_opt_map.find(option.opt_id); it != from.m_opt_map.end())
+            m_opt_map.insert(*it);
+    append_line(copy);
 }
 
 bool ConfigOptionsGroup::set_option_index(const std::string& opt_key, int opt_index)
@@ -810,37 +847,88 @@ void ConfigOptionsGroup::Hide()
 
 void ConfigOptionsGroup::Show(const bool show)
 {
+    if (show && is_folded()) {
+        stb->Show();
+        apply_fold();
+        return;
+    }
     sizer->ShowItems(show);
+    update_fold_title();
 #if 0//#ifdef __WXGTK__
     m_panel->Show(show);
     m_grid_sizer->Show(show);
 #endif /* __WXGTK__ */
 }
 
+void ConfigOptionsGroup::apply_fold()
+{
+    if (sizer == nullptr || stb == nullptr || !m_is_folded)
+        return;
+    // A section the view hides has no title on the page either.
+    if (is_folded() && stb->IsShown())
+        for (wxSizerItem* item : sizer->GetChildren())
+            if (item->GetWindow() != stb)
+                item->Show(false);
+    update_fold_title();
+}
+
+void ConfigOptionsGroup::update_fold_title()
+{
+    if (!m_is_folded)
+        return;
+    if (auto* line = dynamic_cast<::StaticLine*>(stb)) {
+        const bool folded = m_is_folded();
+        line->SetFolded(folded, folded && m_changed_count ? m_changed_count() : 0, wxGetApp().get_label_clr_modified());
+    }
+}
+
 bool ConfigOptionsGroup::is_visible(const ViewFilter& filter)
 {
-    if (!filter.bambu())
+    if (!filter.keyed())
         // Basic / Advanced / Developer: today's rule over the modes stored when the lines were added
         // (empty group visible, otherwise visible when any line's mode <= level).
         return group_visible(filter, m_options_mode, {});
     if (m_options_mode.empty())
-        return true;
-    // Bambu view: needs each line's keys, so it reads the group's current lines (TabPrintModel::build
+        return !filter.container_hidden;
+    // Bambu and Custom view: needs each line's keys, so it reads the group's current lines (TabPrintModel::build
     // drops lines after they were added; m_options_mode keeps their modes).
     std::vector<ConfigOptionMode>         modes;
     std::vector<std::vector<std::string>> ids;
+    std::vector<std::string>              rows;
     for (const Line& line : m_lines)
         if (!line.is_separator() && !line.get_options().empty()) {
+            // A hidden section does not come back for a row this printer does not have.
+            if (filter.container_hidden && !line.toggle_visible)
+                continue;
             modes.push_back(line_mode(line));
             ids.push_back(line_option_ids(line));
+            rows.push_back(line_view_key(line));
         }
-    return group_visible(filter, modes, ids);
+    return group_visible(filter, modes, ids, rows);
+}
+
+std::vector<const Line*> ConfigOptionsGroup::lines_hidden_by_user(const ViewFilter& filter) const
+{
+    std::vector<const Line*> lines;
+    if (filter.custom != nullptr)
+        for (const Line& line : m_lines)
+            if (!line.is_separator() && !line.get_options().empty() && line.toggle_visible &&
+                line_hidden_by_user(filter, line_option_ids(line), line_mode(line), line_view_key(line)))
+                lines.push_back(&line);
+    return lines;
 }
 
 bool ConfigOptionsGroup::update_visibility(const ViewFilter& filter)
 {
-	if (m_options_mode.empty() || !m_grid_sizer)
-		return true;
+	if (m_options_mode.empty() || !m_grid_sizer) {
+        // A section of notes and buttons only: the user can hide it as a whole.
+        if (sizer != nullptr && m_hidden_by_view != filter.container_hidden) {
+            m_hidden_by_view = filter.container_hidden;
+            this->Show(!m_hidden_by_view);
+        }
+        apply_fold();
+        return !filter.container_hidden;
+    }
 
     if (custom_ctrl) {
         bool show = custom_ctrl->update_visibility(filter);
@@ -850,13 +938,15 @@ bool ConfigOptionsGroup::update_visibility(const ViewFilter& filter)
 
     // Basic / Advanced / Developer: `opt_mode <= level`, exactly as before (SettingsView line_show).
     auto line_shown = [&filter](const Line& line, ConfigOptionMode opt_mode) {
-        return Slic3r::shown(line_show(filter, line_option_ids(line), opt_mode));
+        return Slic3r::shown(line_show(filter, line_option_ids(line), opt_mode, line_view_key(line)));
     };
 
 	int opt_mode_size = m_options_mode.size();
 	if (m_grid_sizer->GetEffectiveRowsCount() != opt_mode_size &&
-		opt_mode_size == 1)
+		opt_mode_size == 1) {
+		apply_fold();
 		return line_shown(m_lines.front(), m_options_mode[0]);
+	}
 
 	Show(true);
 
@@ -883,6 +973,7 @@ bool ConfigOptionsGroup::update_visibility(const ViewFilter& filter)
         sizer->ShowItems(false);
         return false;
     }
+    apply_fold();
     return true;
 }
 
@@ -945,6 +1036,13 @@ void ConfigOptionsGroup::sys_color_changed()
     if (custom_ctrl)
         wxGetApp().UpdateDarkUI(custom_ctrl);
 #endif
+
+    // The arrow of a title that folds has a colour of its own per theme, and so has the count.
+    if (auto* line = dynamic_cast<::StaticLine*>(stb); line != nullptr && m_is_folded) {
+        line->Rescale();
+        update_fold_title();
+        line->Refresh();
+    }
 
     auto update = [](wxSizer* sizer) {
         for (wxSizerItem* item : sizer->GetChildren())

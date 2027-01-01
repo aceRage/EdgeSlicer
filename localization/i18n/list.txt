@@ -239,8 +239,11 @@ src/slic3r/plugin/PluginAuditManager.cpp
 src/slic3r/plugin/PluginTrust.cpp
 src/slic3r/plugin/PluginLoader.cpp
 src/slic3r/plugin/PluginHooks.cpp
+src/slic3r/plugin/ipc/PluginHostClient.cpp
+src/slic3r/plugin/ipc/PluginSandbox.cpp
 src/slic3r/GUI/PluginWarnings.cpp
 src/slic3r/GUI/HomePlugins.cpp
+src/slic3r/GUI/PluginSandboxDialog.cpp
 src/slic3r/GUI/SkipObjectsDialog.cpp
 src/Snapmaker_Orca.cpp
 src/libslic3r/CurveModel.cpp
@@ -430,6 +433,7 @@ src/slic3r/GUI/Widgets/NewTempInput.cpp
 src/slic3r/GUI/Widgets/NozzleStrip.cpp
 src/slic3r/GUI/Widgets/ProgressDialog.cpp
 src/slic3r/GUI/Widgets/ProgressDialog.hpp
+src/slic3r/GUI/Widgets/StaticLine.cpp
 src/slic3r/GUI/Widgets/TempInput.cpp
 src/slic3r/GUI/filamentsync/FilamentColorMapBoxGroup.cpp
 src/slic3r/GUI/filamentsync/PlaterPreview.cpp
@@ -444,7 +448,6 @@ src/slic3r/plugin/PluginDependencyLock.cpp
 src/slic3r/plugin/PluginFsUtils.cpp
 src/slic3r/plugin/PluginManager.cpp
 src/slic3r/plugin/PythonPluginBridge.cpp
-src/slic3r/plugin/ipc/PluginSandbox.cpp
 src/libslic3r/Barcode.cpp
 src/libslic3r/CodeEmboss.cpp
 src/libslic3r/CutRecipe.cpp
@@ -473,3 +476,10 @@ src/slic3r/Utils/PrinterStorage.cpp
 src/slic3r/Utils/ThemePack.cpp
 src/slic3r/Utils/VaultProvider.cpp
 src/slic3r/Utils/VendorConnector.cpp
+src/slic3r/GUI/TabCustomView.cpp
+src/slic3r/GUI/CustomViewDialog.cpp
+src/libslic3r/BambuDualNozzleSync.cpp
+src/slic3r/GUI/SettingsPageTabs.cpp
+src/libslic3r/PrimeIntoModel.cpp
+src/slic3r/GUI/PluginPageTabs.cpp
+src/slic3r/plugin/host/PluginHostUi.cpp

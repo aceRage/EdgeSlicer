@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -6304,6 +6304,13 @@ msgstr ""
 "Strigčių ataskaitos įjungtos. Išjungti jas galima „Parinktys“ > „Bendras“ > "
 "„Privatumas“."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Savo nustatymų rodinio išdėstymo failo nepavyko perskaityti, todėl jokie "
+"nustatymai nepaslėpti."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6381,6 +6388,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "\"WebView2\" paleidimo terpė"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6733,6 +6744,26 @@ msgstr "EdgeSlicer – kalbos perjungimas nepavyko"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Nepavyko įrašyti savo nustatymų rodinio išdėstymo. Jis išliks, kol "
+"uždarysite „EdgeSlicer“."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Savo nustatymų rodinio išdėstymo failas buvo sugadintas. Jis paliktas "
+"konfigūracijos aplanke pavadinimu %s, o vietoj jo pradėtas naujas."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s yra ankstesnis išdėstymas: jį galima importuoti lange „Pritaikyti rodinį“."
 
 msgid "Change Region"
 msgstr "Pakeisti regioną"
@@ -11948,6 +11979,12 @@ msgid "Abnormal print file data. Please slice again"
 msgstr ""
 "Nenormalūs spausdinimo failo duomenys. Atlikite sluoksniavimą dar kartą"
 
+msgid "The job is not sent to these printers:"
+msgstr "Užduotis nesiunčiama į šiuos spausdintuvus:"
+
+msgid "Do you want to continue?"
+msgstr "Ar norite tęsti?"
+
 msgid "There is no device available to send printing."
 msgstr "Nėra įrenginio, kuriam būtų galima siųsti spausdinti."
 
@@ -13794,6 +13831,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Išlygiuoti pagal Y ašį"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Pasuka ilgus objektus taip, kad ilgoji jų kraštinė eitų išilgai Y ašies, jei "
+"taip jie telpa. Kol patys nenustatote, tai įjungta tik spausdintuvams su "
+"judančiu pagrindu (i3), spausdinant pagal sluoksnį, ir tada objektas "
+"pasukamas tik ten, kur taip geriau išnaudojama vieta."
+
 msgid "X-Ray"
 msgstr "Rentgeno vaizdas"
 
@@ -14005,6 +14052,9 @@ msgstr "Kalibruojama"
 
 msgid "No step selected"
 msgstr "Nepasirinktas žingsnis"
+
+msgid "The printer is printing."
+msgstr "Spausdintuvas spausdina."
 
 msgid "Auto-record Monitoring"
 msgstr "Automatinio įrašymo stebėjimas"
@@ -14597,6 +14647,9 @@ msgstr "Atstatyti lango išdėstymą"
 
 msgid "Reset to default window layout"
 msgstr "Atstatyti į pradinį lango išdėstymą"
+
+msgid "Sidebar sections"
+msgstr "Šoninės juostos skyriai"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "Rodyti 3Dconnexion nustatymus"
@@ -15907,6 +15960,9 @@ msgstr "ATŠAUKTA"
 msgid "Cancel upload"
 msgstr "Atšaukti įkėlimą"
 
+msgid "Extruder settings"
+msgstr "Ekstruderio nustatymai"
+
 msgid "Jump to"
 msgstr "Peršokti į"
 
@@ -16044,6 +16100,23 @@ msgstr ""
 "Bambu Studio nerodoma. Rodoma, nes skiriasi nuo sisteminio profilio, "
 "objektas ją perrašo arba atvėrėte ją per paiešką."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Šį nustatymą paslėpėte. Jis rodomas, nes jo reikšmė skiriasi nuo sistemos "
+"profilio arba ją pakeičia objektas."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "Šį nustatymą paslėpėte. Jis rodomas, nes jo reikšmė dar neįrašyta."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Šį nustatymą paslėpėte. Jis rodomas, nes jį atvėrėte."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Paslėpta"
+
 msgid "Not in Bambu Studio"
 msgstr "Nėra Bambu Studio"
 
@@ -16115,6 +16188,10 @@ msgstr "Medžiagos nustatymai"
 msgid "Basic"
 msgstr "Paprastas"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Savas"
+
 msgid "The most used settings."
 msgstr "Dažniausiai naudojami nustatymai."
 
@@ -16128,8 +16205,19 @@ msgstr ""
 "Nustatymai, kuriuos rodo Bambu Studio, EdgeSlicer išdėstyme. Jūsų pakeisti "
 "nustatymai lieka matomi."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Jūsų pasirinkimas: dešiniuoju pelės klavišu spustelėkite nustatymą, skyriaus "
+"antraštę arba puslapį, kad paslėptumėte, arba naudokite krumpliaratį. Jūsų "
+"pakeisti nustatymai lieka matomi."
+
 msgid "Settings view"
 msgstr "Nustatymų rodinys"
+
+msgid "Customize view"
+msgstr "Pritaikyti rodinį"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Pašalinti dabartinę plokštę (jei ji ne paskutinė)"
@@ -16467,14 +16555,8 @@ msgstr "Įrenginys prijungtas ir šiuo metu veikia"
 msgid "Bed type"
 msgstr "Pagrindo tipas"
 
-msgid "Filament Management"
-msgstr "Gijų valdymas"
-
 msgid "Flushing volumes"
 msgstr "Valymo tūriai"
-
-msgid "Color Mixing Match"
-msgstr "Spalvų maišymo parinkimas"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16493,6 +16575,9 @@ msgstr ""
 "2. Spalvų susiejimo sąrašo tvarka gali skirtis nuo spalvų maišymo sąrašo "
 "tvarkos."
 
+msgid "Color Mixing Match"
+msgstr "Spalvų maišymo parinkimas"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "Modelio neaptikta. Norėdami tęsti, importuokite daugiaspalvį modelį."
 
@@ -16509,14 +16594,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Atnaujinamas gijų ir spalvų maišymo sąrašas..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Sinchronizuoti gijų sąrašą iš AMS"
+msgid "Click to edit preset"
+msgstr "Spustelėkite norėdami redaguoti išankstinį nustatymą"
 
 msgid "Manage filament presets"
 msgstr "Tvarkyti gijų profilius"
-
-msgid "Click to edit preset"
-msgstr "Spustelėkite norėdami redaguoti išankstinį nustatymą"
 
 msgid "Spool Manager"
 msgstr "Ričių tvarkytuvė"
@@ -16569,6 +16651,18 @@ msgstr "Nepavyko sukurti spalvos atitikmens iš dabartinių fizinių gijų spalv
 
 msgid "Search plate, object and part."
 msgstr "Plokštės, objekto ir dalies paieška."
+
+msgid "Move to its own window"
+msgstr "Perkelti į atskirą langą"
+
+msgid "Own column on the left"
+msgstr "Atskiras stulpelis kairėje"
+
+msgid "Own column on the right"
+msgstr "Atskiras stulpelis dešinėje"
+
+msgid "Back to the sidebar"
+msgstr "Grąžinti į šoninę juostą"
 
 msgid "Pellet Configuration"
 msgstr "Granulių konfigūracija"
@@ -16673,21 +16767,21 @@ msgstr "Ekstruderio %d stovas: %s mm (lizdai stovo tvarka)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Purkštukų dydžiai šiame projekte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Šiam purkštuko dydžiui netinka joks procesas"
+
+msgid "Nozzles"
+msgstr "Purkštukai"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Šios plokštės gijos, spausdinamos čia: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Šiam purkštuko dydžiui netinka joks procesas"
 
 msgid "Click to change the nozzle."
 msgstr "Spustelėkite, kad pakeistumėte purkštuką."
 
 msgid "Empty slot"
 msgstr "Tuščias lizdas"
-
-msgid "Extruder settings"
-msgstr "Ekstruderio nustatymai"
 
 msgid "Sync from printer"
 msgstr "Sinchronizuoti iš spausdintuvo"
@@ -16909,6 +17003,13 @@ msgstr ""
 "Atnaujinkite EdgeSlicer arba paleiskite EdgeSlicer iš naujo, kad patikrintų, "
 "ar yra sistemos išankstinių nustatymų atnaujinimas."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Šiems lizdams nerasta jų medžiagos nustatymų. Prieš sluoksniuodami parinkite "
+"jiems tinkamą giją:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -16928,6 +17029,9 @@ msgid ""
 msgstr ""
 "Neprijungtas joks spausdintuvas. Ar naudoti spausdintuvo %s AMS? Nuo tada ji "
 "galėjo pasikeisti; vėliau galėsite pakeisti bet kurią sąrašo giją."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Sinchronizuoti gijų sąrašą iš AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Sinchronizuoti gijas iš CANVAS"
@@ -18304,9 +18408,6 @@ msgstr "Išlenkti viršūs su nepatikrinta spausdinimo galvute"
 msgid "I understand the risk, continue"
 msgstr "Suprantu riziką, tęsti"
 
-msgid "Do you want to continue?"
-msgstr "Ar norite tęsti?"
-
 msgid "Confirm slicing"
 msgstr "Patvirtinkite sluoksniavimą"
 
@@ -18351,6 +18452,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Pakeista: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Sluoksniavimas dar vyksta. Bandykite dar kartą, kai jis baigsis."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Plokštė %1% pasikeitė po sluoksniavimo. Susluoksniuokite ją iš naujo, tada "
+"spausdinkite arba eksportuokite."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Plokštės %1% pasikeitė po sluoksniavimo. Susluoksniuokite jas iš naujo, tada "
+"spausdinkite arba eksportuokite."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18448,6 +18570,20 @@ msgstr "Nepavyko pritaikyti vaizdo."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Užpildymas vaizdu pritaikytas: briaunainių paviršių – %1%, gijų – %2%."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"%s%% teksto dydis bus matomas paleidus iš naujo: paleisti EdgeSlicer iš "
+"naujo dabar?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Jei projekte yra neišsaugotų pakeitimų, pirmiausia būsite paprašyti jį "
+"išsaugoti."
+
+msgid "Restart now"
+msgstr "Paleisti iš naujo dabar"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Kalbos keitimas reikalauja programos paleidimo iš naujo.\n"
@@ -18807,6 +18943,19 @@ msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "Šviesų ar tamsų režimą lemia dabartinė tema (pagrindinis meniu > Temos...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (numatytasis)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Sumažina arba padidina EdgeSlicer tekstą. Eilutės ir mygtukai su tekstu "
+"prisitaiko, piktogramų dydis nesikeičia. Taikoma kartu su sistemos ekrano "
+"masteliu ir matoma paleidus iš naujo."
+
 msgid "Color set"
 msgstr "Spalvų rinkinys"
 
@@ -18837,6 +18986,33 @@ msgstr "Daltonikams (silpnas raudonos matymas)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Daltonikams (silpnas mėlynos matymas)"
+
+msgid "Settings pages"
+msgstr "Nustatymų puslapiai"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Kaip šoninė juosta rodo proceso, objektų ir plokštės nustatymų puslapius "
+"(Kokybė, Stiprumas, Greitis...).\n"
+"Tekstinės kortelės: kortelės su pavadinimais virš nustatymų.\n"
+"Piktogramos šalia šoninės juostos: mažos piktogramos, išsikišančios iš "
+"šoninės juostos į 3D vaizdą, todėl nustatymams lieka daugiau vietos. "
+"Užveskite žymeklį ant piktogramos, kad pamatytumėte jos pavadinimą. Kai "
+"skyrius „Procesas“ plūduriuoja arba nesiliečia su 3D vaizdu, rodomos "
+"kortelės su pavadinimais."
+
+msgid "Text tabs"
+msgstr "Tekstinės kortelės"
+
+msgid "Icons beside the sidebar"
+msgstr "Piktogramos šalia šoninės juostos"
 
 msgid "Privacy"
 msgstr "Privatumas"
@@ -20085,6 +20261,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Trikčių šalinimas"
 
@@ -20670,6 +20857,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Nė vienas ritės laikiklis nenustatytas gijos %s medžiagai. Spustelėkite giją "
+"viršuje ir pasirinkite laikiklį, ant kurio yra jos ritė."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20786,6 +20981,21 @@ msgstr ""
 "pasirinkto spausdintuvo. Rekomenduojame sluoksniavimui naudoti tą patį "
 "spausdintuvo tipą."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Gijos %s visos spausdinamos iš ritės laikiklio %s. Spausdintuvas pats "
+"nesustoja ritei pakeisti."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Spausdintuve yra %s ant ritės laikiklio %s, bet gija %s buvo susluoksniuota "
+"kaip %s."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20794,34 +21004,6 @@ msgstr ""
 "AMS sistemoje yra nežinomų gijų. Prašome patikrinti, ar tai yra reikalingos "
 "gijos. Jei viskas tvarkoje, spausdinimą galite pradėti paspaudę "
 "„Patvirtinti“."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Ši užduotis susluoksniuota purkštukų dydžiams, kurių spausdintuvas tame "
-"ekstruderyje neturi: %s. Pakeiskite purkštukų dydžius šoninėje juostoje "
-"rodinyje „Paruošimas“ (arba sinchronizuokite juos iš spausdintuvo) ir "
-"susluoksniuokite iš naujo."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "purkštukas profilyje: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "įsimintas purkštukas: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Purkštuko skersmuo susluoksniuotame faile neatitinka išsaugoto purkštuko "
-"skersmens. Jei pastaruoju metu pakeitėte purkštuką, eikite į Įrenginys > "
-"Spausdintuvo dalys ir pakeiskite nustatymus."
 
 #, c-format
 msgid ""
@@ -20864,6 +21046,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Klausiama spausdintuvo, kaip jis gijas susieja su purkštukais..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Prieš sluoksniavimą pasirinktas AMS lizdas nebetinka, todėl lizdai priskirti "
+"iš naujo. Patikrinkite juos."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21507,6 +21696,9 @@ msgstr "pilnas profilio pavadinimas"
 msgid "symbolic profile name"
 msgstr "simbolinis profilio pavadinimas"
 
+msgid "Frequent"
+msgstr "Dažnai"
+
 msgid "Line width"
 msgstr "Linijos plotis"
 
@@ -21964,9 +22156,6 @@ msgstr ""
 "Klasikinės sienos: šie nustatymai skirti Arachne; įjunkite „Smulkios "
 "detalės“ arba „Aptikti plonas sieneles“, kad būtų spausdinamos plonos dalys."
 
-msgid "Frequent"
-msgstr "Dažnai"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -22044,14 +22233,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Šalta plokštė"
 
+msgid "Smooth Cool Plate"
+msgstr "Glotni vėsi plokštė"
+
 msgid "Textured Cool Plate"
 msgstr "Tekstūruota vėsi plokštė"
 
 msgid "Engineering Plate"
 msgstr "Inžinerinė plokštė"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Lygi PEI plokštė / aukštos temperatūros plokštė"
+msgid "Smooth PEI Plate"
+msgstr "Glotni PEI plokštė"
+
+msgid "Smooth High Temp Plate"
+msgstr "Lygi aukštos temperatūros plokštė"
 
 msgid "Textured PEI Plate"
 msgstr "Tekstūruota PEI plokštė"
@@ -22264,9 +22459,6 @@ msgstr "Nenaudojama"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Pagalbinis dalies aušinimo ventiliatorius (dešinysis)"
-
-msgid "Smooth PEI Plate"
-msgstr "Glotni PEI plokštė"
 
 #, c-format
 msgid "Tool %d"
@@ -22706,14 +22898,21 @@ msgstr ""
 "Spustelėkite , jei norite atsisakyti dabartinio pakeitimo ir atstatyti "
 "išsaugotą reikšmę."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu rodinio paslėpti nustatymai"
+msgid "Settings hidden by the settings view"
+msgstr "Nustatymų rodinio paslėpti nustatymai"
 
 msgid "Show all"
 msgstr "Rodyti visus"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Perjungti nustatymų rodinį į „Išplėstinis“: visi nustatymai."
+msgid "You hid every page here, so all of them show."
+msgstr "Paslėpėte visus puslapius, todėl rodomi visi."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d paslėptas nustatymas šiame puslapyje"
+msgstr[1] "%d paslėpti nustatymai šiame puslapyje"
+msgstr[2] "%d paslėptų nustatymų šiame puslapyje"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -22721,6 +22920,16 @@ msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Šiame puslapyje dar %d EdgeSlicer nustatymas"
 msgstr[1] "Šiame puslapyje dar %d EdgeSlicer nustatymai"
 msgstr[2] "Šiame puslapyje dar %d EdgeSlicer nustatymų"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Rodyti, kol pakeisite nustatymų rodinį. Dešiniuoju pelės klavišu "
+"spustelėkite nustatymą, kad jis vėl būtų rodomas visam laikui."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Perjungti nustatymų rodinį į „Išplėstinis“: visi nustatymai."
 
 msgid "Process Settings"
 msgstr "Proceso nustatymai"
@@ -24685,6 +24894,10 @@ msgid " and %1% more"
 msgstr " ir dar %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% kraštas sutrumpintas ties jo įrankio pasiekiamumo riba."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% kraštas sutrumpintas ties kiekvieno purkštuko pasiekiamumo riba."
 
@@ -24695,6 +24908,15 @@ msgstr "%1% kraštas sutrumpintas ties kairiojo purkštuko pasiekiamumo riba."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% kraštas sutrumpintas ties dešiniojo purkštuko pasiekiamumo riba."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Apvadas sutrumpintas ties srities, kurią režimai „Kopijuoti“ ir „Atspindys“ "
+"palieka laisvą, riba."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Apvadas sutrumpintas ties jo įrankio pasiekiamumo riba."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Apvadas sutrumpintas ties kiekvieno purkštuko pasiekiamumo riba."
@@ -24762,6 +24984,28 @@ msgstr ""
 "Pirmojo sluoksnio bandymo eilutės turi būti spausdinamos nuo aukščiausios "
 "iki žemiausios."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%1% iš %2% įrankių keitimų prasideda be pakankamo paruošimo, iš jų %3% "
+"todėl, kad įjungta „Išskirti objektus“: tada įrankis paruošiamas tik tame "
+"objekte, kurį spausdina toliau. Išjunkite šią parinktį, kad būtų paruošta "
+"daugiau keitimų, arba įjunkite valymo bokštą, kad būtų paruošti visi."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%1% iš %2% įrankių keitimų prasideda be pakankamo paruošimo, nes jų "
+"sluoksniuose tam per mažai užpildo arba atramų. Kad būtų paruoštas "
+"kiekvienas keitimas, įjunkite valymo bokštą."
+
 msgid "Honeycomb"
 msgstr "Korys"
 
@@ -24808,13 +25052,11 @@ msgstr "purkštukas %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Gija %1% priskirta %2% purkštukui, bet dalis to, kas spausdinama (%3%), yra "
-"už šio purkštuko pasiekiamos srities (%4%): iki %5$.1f mm, ties X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f."
+"Gijos %1% įrankis pasiekia tik %2%, bet dalis spaudinio (%3%) yra už šios "
+"srities: iki %4$.1f mm, ties X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24822,6 +25064,26 @@ msgid ""
 msgstr ""
 "Perkelkite objektus arčiau plokštės vidurio, nustatykite apvado tipą "
 "„Objektui“ arba išjunkite apvadą."
+
+msgid "Move the object into that area."
+msgstr "Perkelkite objektą į tą sritį."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Perkelkite objektą į tą sritį arba spausdinkite jį gija, kurios įrankis jį "
+"pasiekia."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Gija %1% priskirta %2% purkštukui, bet dalis to, kas spausdinama (%3%), yra "
+"už šio purkštuko pasiekiamos srities (%4%): iki %5$.1f mm, ties X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25041,6 +25303,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Valymo bokštas yra už srities, kurią pasiekia gijos %1% įrankis (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Patraukite valymo bokštą arčiau plokštės vidurio."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25077,6 +25348,21 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " yra per arti uždraustosios zonos, todėl įvyks susidūrimai.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Spausdinant pagal objektą, galvutė atsitrenktų į plokštę juosiantį apvadą "
+"arba apsauginį kokoną: pradedant kitą objektą jo aukštis yra %1% mm, o po "
+"galvute telpa tik %2% mm. Nustatykite Apvado tipas į Objektui, sumažinkite "
+"apvado aukštį arba išjunkite apsauginį kokoną, arba spausdinkite pagal "
+"sluoksnį."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25102,6 +25388,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "viskas, ką ji spausdina, arba valymo bokštas"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% yra už srities, kurią pasiekia gijos %2% įrankis (%3%)."
 
 #, boost-format
 msgid ""
@@ -25560,18 +25850,6 @@ msgstr ""
 "pagrindo arba tiesiai virš jo, todėl pirmojo sluoksnio aukštis nesikeičia. "
 "Spausdinkite modelio apačią vieno dydžio purkštukais arba pakeiskite "
 "sluoksnio ar pirmojo sluoksnio aukštį."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Spausdinimas po objektą su storesniu pirmuoju sluoksniu didesniam "
-"purkštukui: objekto, kuris pagrindą liečia tik su tuo purkštuku, kraštą jis "
-"spausdina plokštės pirmojo sluoksnio aukštyje – per plonai, kad gerai "
-"laikytų. Spausdinkite sluoksnis po sluoksnio arba išjunkite to objekto "
-"kraštą."
 
 #, boost-format
 msgid ""
@@ -26109,6 +26387,14 @@ msgstr ""
 "vietos krašto pelekams: perkelkite objektą arba išjunkite jo krašto pelekus."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Keli objektai arba kopijos spausdinami pagal objektą: tam tikrame aukštyje "
+"nustatytos pauzės, gijos keitimai ir pasirinktinis G-kodas praleidžiami. "
+"Norėdami juos naudoti, spausdinkite pagal sluoksnį."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26164,6 +26450,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% spausdinamas be valymo bokšto: apvadas aplink bokštą išeitų už plokštės "
+"ribų. Patraukite objektą toliau nuo krašto arba išjunkite apvadą."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26189,6 +26483,23 @@ msgid ""
 msgstr ""
 "%1% spausdinamas be valymo bokšto: bokštas išėjo didesnis, nei planuota, ir "
 "būtų per arti kitų objektų."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% spausdinamas be valymo bokšto: jo vietoje yra atramos arba platforma. "
+"Nutempkite bokštą toliau nuo objekto."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"„Nėra retų sluoksnių“ netaikoma kartu su „Valymo bokštas kiekvienam "
+"objektui“: bokštai spausdinami kiekviename sluoksnyje. Prie žemesnio bokšto "
+"spausdinimo galvutė atsitrenktų į šalia esantį objektą."
 
 #, boost-format
 msgid ""
@@ -26536,12 +26847,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Spausdintuvo palaikomi pagrindo tipai"
-
-msgid "Smooth Cool Plate"
-msgstr "Glotni vėsi plokštė"
-
-msgid "Smooth High Temp Plate"
-msgstr "Lygi aukštos temperatūros plokštė"
 
 msgid "Default bed type"
 msgstr "Numatytasis pagrindo tipas"
@@ -35701,6 +36006,20 @@ msgstr ""
 "pati laukti temperatūros. Kai išjungta, temperatūros laukimo komanda duodama "
 "iškart po įrankio keitimo komandos."
 
+msgid "Prime in the model without a prime tower"
+msgstr "Paruošti modelyje be valymo bokšto"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"Kai valymo bokštas išjungtas, „Nuvalyti į objektų užpildą“ paruošia "
+"kiekvieną įrankį jo sluoksnio užpilde, prieš jam spausdinant sieneles. Kai "
+"įjungta ir „Nuvalyti į objekto atramas“, naudojamos ir atramos. Tik įrankių "
+"keitikliams, kurių keitimo G-kodas laukia, kol naujas įrankis įkais."
+
 msgid "Ramming line width ratio"
 msgstr "Tankinimo linijos pločio santykis"
 
@@ -35732,14 +36051,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Jei įjungta, valymo bokštas nespausdinamas sluoksniuose be įrankio keitimų. "
 "Sluoksniuose su įrankio keitimu ekstruderis nusileidžia žemyn atspausdinti "
 "valymo bokšto, todėl bokštas lieka žemiau modelio ir spausdinimo galvutei "
 "reikia iki jo nusileisti. Išdėstymai, kuriuose tai susidurtų su jau "
 "atspausdintu objektu, atmetami. Neveikia su glotniuoju pakadriniu filmavimu, "
-"kuriam reikia bokšto kiekviename sluoksnyje."
+"kuriam reikia bokšto kiekviename sluoksnyje. „Valymo bokštas kiekvienam "
+"objektui“ jos taip pat nenaudoja."
 
 msgid "Combine sparse layers"
 msgstr "Sujungti retus sluoksnius"
@@ -38468,25 +38789,90 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "Pakeitus giją, valymas bus atliekamas objektų užpildų viduje. Tai gali "
 "sumažinti atliekų kiekį ir sutrumpinti spausdinimo laiką. Jei sienos "
 "atspausdintos iš skaidraus filamento, mišrios spalvos užpildas bus matomas "
-"išorėje. Jis nebus taikomas, nebent įjungtas pirminis bokštas."
+"išorėje. Jis nebus taikomas, nebent įjungtas pirminis bokštas. Snapmaker U1 "
+"tai gali naudoti ir be valymo bokšto: pakeitus įrankį, naujasis pirmiausia "
+"paruošiamas užpilde ir tik tada spausdina sieneles. Tereikia išjungti valymo "
+"bokštą ir įjungti šią parinktį: spausdintuvo parinktis ten jau įjungta. Kai "
+"įjungta „Išskirti objektus“, jis paruošiamas tik tame objekte, kurį "
+"spausdina toliau. Tai neveikia, kai spausdinama pagal objektą."
+
+msgid "Protect light walls"
+msgstr "Apsaugoti šviesias sieneles"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Neleidžia tamsioms spalvoms, kurios nuvalomos į užpildą, persišviesti pro "
+"šviesias, pavyzdžiui, baltas ar geltonas, sieneles. Už šviesių sienelių "
+"spausdinama vientisa juosta sienelių spalva, ir į ją niekas nenuvaloma. "
+"Giliau esantis užpildas ir toliau priima valymą. Tam reikia daugiau gijos ir "
+"laiko, o tai, kas nebetelpa į užpildą, patenka į valymo bokštą arba išmetimo "
+"lataką. Veikia tik kartu su \"Nuvalyti į objektų užpildą\" ir neveikia "
+"srityse, kuriose retas užpildymas yra 0%."
+
+msgid "Protection depth"
+msgstr "Apsaugos gylis"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"Vientisos juostos už šviesių sienelių storis, matuojant nuo vidinės sienelių "
+"pusės. Storesnė juosta geriau paslepia, bet palieka mažiau užpildo valymui. "
+"Kur detalės vidus siauresnis nei dvi juostos, jis užpildomas visiškai ir "
+"valymo nepriima."
+
+msgid "Light from brightness"
+msgstr "Šviesu nuo ryškumo"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"Sienelės laikomos šviesiomis, kai jų gijos spalvos ryškumas yra ne mažesnis "
+"už šią reikšmę: juoda yra 0%, balta yra 100%. Geltona yra apie 93%, šviesiai "
+"pilka apie 80%. Sumažinkite reikšmę, jei norite apsaugoti ir tamsesnes "
+"spalvas. Mišri spalva vertinama pagal gaunamą spalvą. Gija be spalvos "
+"niekada neapsaugoma."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "Valymas po gijos keitimo atliekamas objektų atramų viduje. Tai gali "
 "sumažinti atliekas ir sutrumpinti spausdinimą. Neveikia, jei neįjungtas "
 "valymo bokštas. Nepaisoma objektui, kurio „Atramų sąsajos gijos šaltinis“ "
 "nustatytas į „Artimiausia siena“ – jo atramos išlaiko jau joms priderintą "
-"spalvą, o ne naudojamos valymui."
+"spalvą, o ne naudojamos valymui. Snapmaker U1 tai gali naudoti ir be valymo "
+"bokšto, bet tik kartu su „Nuvalyti į objektų užpildą“: pakeitus įrankį, "
+"naujasis tada paruošiamas ir atramose."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -39980,10 +40366,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Jei įjungta, išdėstymas pasuka kiekvieną ilgą objektą taip, kad ilgoji jo "
+"kraštinė eitų išilgai Y ašies, jei taip jis telpa. Jei nenurodyta, i3 "
+"spausdintuvai, spausdindami pagal sluoksnį, pasuka objektą tik ten, kur taip "
+"geriau išnaudojama vieta, o kitais atvejais niekas nesukama, kaip ir "
+"grafinėje sąsajoje. Su --allow-rotations neveikia."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Išdėstant vengti išspaudimo kalibravimo ploto"
@@ -40654,6 +41046,19 @@ msgstr ""
 "Objektas %1%: gija %2% prasideda tiesiai virš pagrindo, didesnio purkštuko "
 "pirmojo sluoksnio viduje. Žemiausius jos sluoksnius ten atspausdina tas "
 "pirmasis sluoksnis. Pradėkite dalį nuo pagrindo arba virš to sluoksnio."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objektas %1%: gijos %2% sienelės spausdinamos %3% mm sluoksniais, kurie per "
+"ploni jos %4% mm purkštukui. Gija %5% kitas tos pačios dalies linijas "
+"spausdina %6% mm purkštuku, kuris storesnių sluoksnių kloti negali. "
+"Spausdinkite tą dalį vieno dydžio purkštuku arba padidinkite sluoksnio "
+"aukštį."
 
 #, boost-format
 msgid ""
@@ -42708,6 +43113,10 @@ msgstr ""
 "nepradedamas; failą vis tiek galima įkelti."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42859,6 +43268,68 @@ msgstr ""
 "Tik įkelkite failą, pabandykite dar kartą nuskaityti spausdintuvą arba vis "
 "tiek spausdinkite su dabartiniu spausdintuvo lizdų priskyrimu."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Atgal"
+
 msgid "Checking printer..."
 msgstr "Tikrinamas spausdintuvas..."
 
@@ -42898,6 +43369,9 @@ msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr ""
 "Gija %1% susluoksniuota %2% mm purkštukui, bet %3% yra %4% mm purkštukas."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Naudoti QIDI Box"
@@ -43834,6 +44308,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "purkštukas parametre: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "įsimintas purkštukas: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -44968,6 +45446,11 @@ msgstr "Ryšys su „ElegooLink“ veikia tinkamai."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Nepavyko prisijungti prie „ElegooLink“"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nepavyko apskaičiuoti įkeliamo failo kontrolinės sumos."
@@ -46353,6 +46836,35 @@ msgstr ""
 "Įveskite mazgo pavadinimą arba IP adresą, jei reikia, su prievadu, arba visą "
 "http:// ar https:// URL."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Netinkama leidimų išsaugojimo užklausa."
 
@@ -46695,6 +47207,7 @@ msgstr ""
 "Šis papildinys nepatikimas. Patvirtinkite jį diegdami iš vietinio failo arba "
 "įdiekite patikimo leidėjo pasirašytą paketą."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Pasirašė %1%"
@@ -46720,6 +47233,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Papildinio paketas turi būti .py arba .whl failas, gauta: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -46846,6 +47364,121 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Sluoksniavimo konvejerio papildinio „%1%“ klaida: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"Nepavyko pritaikyti operacinės sistemos izoliuotos aplinkos („sandbox“) "
+"papildiniui „%1%“.\n"
+"\n"
+"Be jos papildinys veikia turėdamas šios paskyros prieigą prie failų sistemos "
+"ir tinklo. Pagal numatytuosius nustatymus jis nepaleidžiamas.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"„%1%“ nori bendrauti su jūsų vietinio tinklo įrenginiais.\n"
+"\n"
+"Leiskite tik tada, jei šiam papildiniui patikite savo spausdintuvus ir kitus "
+"įrenginius namuose ar darbe. Vėliau tai galite pakeisti skiltyje „Pradžia > "
+"Papildiniai“."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"„%1%“ nori bendrauti su šio kompiuterio paslaugomis: %2%\n"
+"\n"
+"EdgeSlicer perduoda jo žiniatinklio užklausas tik į šiuos prievadus, "
+"pavyzdžiui, vietinei Spoolman, Moonraker ar OctoPrint. Leiskite tik tada, "
+"jei šiam papildiniui patikite tas paslaugas. Vėliau tai galite pakeisti "
+"skiltyje „Pradžia > Papildiniai“."
+
+msgid "Localhost access"
+msgstr "Localhost prieiga"
+
+msgid "Local network access"
+msgstr "Vietinio tinklo prieiga"
+
+msgid "Don't allow"
+msgstr "Neleisti"
+
+msgid "Allow"
+msgstr "Leisti"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Papildinių izoliuota aplinka nepasiekiama"
+
+msgid "Don't run"
+msgstr "Nepaleisti"
+
+msgid "Run anyway"
+msgstr "Vis tiek paleisti"
+
 msgid "Missing plugin"
 msgstr "Trūkstamas papildinys"
 
@@ -46918,18 +47551,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Kai kurių papildinio failų nepavyko ištrinti."
-
-msgid "Localhost access"
-msgstr "Localhost prieiga"
-
-msgid "Local network access"
-msgstr "Vietinio tinklo prieiga"
-
-msgid "Don't allow"
-msgstr "Neleisti"
-
-msgid "Allow"
-msgstr "Leisti"
 
 msgid "The localhost setting could not be saved."
 msgstr "Nepavyko įrašyti localhost nustatymo."
@@ -47037,6 +47658,49 @@ msgstr ""
 
 msgid "The script could not be started."
 msgstr "Nepavyko paleisti scenarijaus."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Niekas nespausdinama."
@@ -47527,6 +48191,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"jo lenktas viršutinis paviršius yra taip arti spausdinimo pagrindo, kad virš "
+"pirmojo sluoksnio (Z %1% mm) netelpa joks lenktas sluoksnis."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47607,20 +48279,13 @@ msgstr "nepavyko sudaryti lenkto sluoksnio %1% užpildo."
 msgid "no curved path could be built on its top surface."
 msgstr "ant jo viršutinio paviršiaus nepavyko sudaryti lenkto kelio."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"lenktas judesys gautų netinkamą aukštį (kūrėjo perrašymai to pakeisti "
-"negali)."
+msgid "a curved move would get an invalid height."
+msgstr "lenktas judesys gautų netinkamą aukštį."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"lenktas judesys pasiektų Z %1% mm, žemiau pirmojo sluoksnio (Z %2% mm) "
-"(kūrėjo perrašymai to pakeisti negali)."
+"lenktas judesys pasiektų Z %1% mm, žemiau pirmojo sluoksnio (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -47650,6 +48315,13 @@ msgstr ""
 "Išlenkta iš dalies: žemiau Z %1% mm objekto dalys šalia lenkto paviršiaus "
 "stovi ten, kur praeitų spausdinimo galvutė, todėl lenkti sluoksniai "
 "prasideda virš jų."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Išlenkta iš dalies: lenktas paviršius nusileidžia per arti spausdinimo "
+"pagrindo lenktiems sluoksniams, kurie turi likti virš pirmojo sluoksnio."
 
 #, boost-format
 msgid ""
@@ -47821,10 +48493,10 @@ msgstr "ne ant horizontalaus viršaus: %1%"
 msgid "%1% in a pocket"
 msgstr "įduboje: %1%"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "išspausdinta vientisai: %1% (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "uždaryta viršuje: %1% (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47836,7 +48508,7 @@ msgstr "per maža: %1%"
 msgid "%1% in other solid layers"
 msgstr "kituose vientisuose sluoksniuose: %1%"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Be viršutinių sluoksnių: %1%."
@@ -48612,6 +49284,24 @@ msgstr ""
 msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Temperatūra neturi viršyti gijos šiluminio deformavimo temperatūros"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Lizde %1% yra %2%, kurią galima kaitinti ne daugiau kaip iki %3%. "
+"Sumažinkite temperatūrą arba pirmiausia išimkite ją iš AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Lizde %1% esančios gijos (%2%) džiovinimo temperatūra nežinoma, todėl "
+"taikoma PLA riba: %3%. Nustatykite lizdo giją arba pirmiausia išimkite ją iš "
+"AMS."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "Mažiausia laiko reikšmė negali būti mažesnė nei 1."
@@ -49754,9 +50444,6 @@ msgstr "nėra AMS"
 msgid "external spool (%s)"
 msgstr "išorinė ritė (%s)"
 
-msgid "no usable nozzle"
-msgstr "nėra tinkamo purkštuko"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49813,8 +50500,28 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Gija %d: lizdas %s nebėra įkeltas."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Ši užduotis susluoksniuota purkštukų dydžiams, kurių spausdintuvas tame "
+"ekstruderyje neturi: %s. Pakeiskite purkštukų dydžius šoninėje juostoje "
+"rodinyje „Paruošimas“ (arba sinchronizuokite juos iš spausdintuvo) ir "
+"susluoksniuokite iš naujo."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Purkštuko skersmuo susluoksniuotame faile neatitinka išsaugoto purkštuko "
+"skersmens. Jei pastaruoju metu pakeitėte purkštuką, eikite į Įrenginys > "
+"Spausdintuvo dalys ir pakeiskite nustatymus."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "purkštukas profilyje: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -51823,7 +52530,15 @@ msgstr "Katalogas"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -54109,9 +54824,6 @@ msgstr "Paskirstyti spalvas tolygiai"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Atgal į „Paskutiniai“, „Biblioteka“ ir kitus „Pradžia“ skyrius"
 
-msgid "Go back"
-msgstr "Atgal"
-
 msgid "Forward"
 msgstr "Pirmyn"
 
@@ -55046,9 +55758,6 @@ msgstr "Šio failo dabar iš čia paleisti negalima."
 
 msgid "The printer has a paused print."
 msgstr "Spausdintuve yra pristabdytas spaudinys."
-
-msgid "The printer is printing."
-msgstr "Spausdintuvas spausdina."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Prieš pradėdami kitą užduotį, užbaikite arba atšaukite šią."
@@ -56908,14 +57617,6 @@ msgstr ""
 "Tema „%s“ pritaikyta. Jos šriftai pasirodys paleidus iš naujo: ar paleisti "
 "EdgeSlicer iš naujo dabar?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Jei projekte yra neišsaugotų pakeitimų, pirmiausia būsite paprašyti jį "
-"išsaugoti."
-
-msgid "Restart now"
-msgstr "Paleisti iš naujo dabar"
-
 msgid "Choose a theme"
 msgstr "Pasirinkite temą"
 
@@ -57136,6 +57837,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Numeskite susluoksniuotus failus (.gcode, .gcode.3mf), kad pridėtumėte juos "
 "į darbų sąrašą"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "Pridėti susluoksniuotus failus į darbų sąrašą"
@@ -59963,9 +60667,6 @@ msgstr "Asmeninė medžiagų statistika"
 msgid "IP-Address"
 msgstr "IP adresas"
 
-msgid "Nozzles"
-msgstr "Purkštukai"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -60033,6 +60734,17 @@ msgstr "Sėkmingai prisijungta prie „CrealityPrint“!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "Nepavyko prisijungti prie „CrealityPrint“"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "Ryšys su ESP3D veikia tinkamai."
@@ -60291,6 +61003,14 @@ msgstr "Papildinio paketas jau įkeltas: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "Galimybių kolizija tipui %1% ir pavadinimui „%2%“"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "Aptiktas pasikartojantis papildinio raktas: %1%"
@@ -60384,60 +61104,6 @@ msgstr "Papildinių sistema išjungiama."
 
 msgid "Plugin permission request denied"
 msgstr "Papildinio leidimo užklausa atmesta"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"Nepavyko pritaikyti operacinės sistemos izoliuotos aplinkos („sandbox“) "
-"papildiniui „%1%“.\n"
-"\n"
-"Be jos papildinys veikia turėdamas šios paskyros prieigą prie failų sistemos "
-"ir tinklo. Pagal numatytuosius nustatymus jis nepaleidžiamas.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"„%1%“ nori bendrauti su jūsų vietinio tinklo įrenginiais.\n"
-"\n"
-"Leiskite tik tada, jei šiam papildiniui patikite savo spausdintuvus ir kitus "
-"įrenginius namuose ar darbe. Vėliau tai galite pakeisti skiltyje „Pradžia > "
-"Papildiniai“."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"„%1%“ nori bendrauti su šio kompiuterio paslaugomis: %2%\n"
-"\n"
-"EdgeSlicer perduoda jo žiniatinklio užklausas tik į šiuos prievadus, "
-"pavyzdžiui, vietinei Spoolman, Moonraker ar OctoPrint. Leiskite tik tada, "
-"jei šiam papildiniui patikite tas paslaugas. Vėliau tai galite pakeisti "
-"skiltyje „Pradžia > Papildiniai“."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Papildinių izoliuota aplinka nepasiekiama"
-
-msgid "Don't run"
-msgstr "Nepaleisti"
-
-msgid "Run anyway"
-msgstr "Vis tiek paleisti"
 
 msgid "Text for QR code is empty."
 msgstr "QR kodo tekstas tuščias."
@@ -61111,6 +61777,10 @@ msgstr ""
 "susluoksniuokite plokštę"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Purkštukas „%1%“ negali spausdinti gijos %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "„%1%“: tai ne purkštuko skersmuo milimetrais"
 
@@ -61187,10 +61857,6 @@ msgstr ""
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "Gija %1% nustatyta spausdinti su %2%, bet tame stove purkštukų: %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Purkštukas „%1%“ negali spausdinti gijos %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -61560,6 +62226,11 @@ msgstr ""
 "CFS nepraneša apie įdėtus lizdus, todėl nėra ką susieti. Plokštė siunčiama "
 "tiksliai taip, kaip buvo susluoksniuota."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "šis įrenginys neturi adreso"
 
@@ -61713,6 +62384,229 @@ msgstr "Nuorodos į šį kompiuterį ar vietinį tinklą nepriimamos."
 
 msgid "The link redirects too many times."
 msgstr "Nuoroda peradresuoja per daug kartų."
+
+msgid "Fold all on this page"
+msgstr "Suskleisti viską šiame puslapyje"
+
+msgid "Unfold all on this page"
+msgstr "Išskleisti viską šiame puslapyje"
+
+msgid "New section"
+msgstr "Naujas skyrius"
+
+msgid "Rename section"
+msgstr "Pervardyti skyrių"
+
+msgid "Remove section from Frequent"
+msgstr "Pašalinti skyrių iš „Dažnai“"
+
+msgid "Add section to Frequent"
+msgstr "Pridėti skyrių prie „Dažnai“"
+
+msgid "Hide the extruder pages"
+msgstr "Slėpti ekstruderių puslapius"
+
+msgid "Show the extruder pages"
+msgstr "Rodyti ekstruderių puslapius"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Slėpti puslapį „%s“"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Rodyti puslapį „%s“"
+
+msgid "Hide this section"
+msgstr "Slėpti šį skyrių"
+
+msgid "Show this section"
+msgstr "Rodyti šį skyrių"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Slėpti skyrių „%s“"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Rodyti skyrių „%s“"
+
+msgid "Move to section"
+msgstr "Perkelti į skyrių"
+
+msgid "Add to Frequent"
+msgstr "Pridėti prie „Dažnai“"
+
+msgid "Remove from Frequent"
+msgstr "Pašalinti iš „Dažnai“"
+
+msgid "Show this setting again"
+msgstr "Vėl rodyti šį nustatymą"
+
+msgid "Hide this setting"
+msgstr "Slėpti šį nustatymą"
+
+msgid "No section"
+msgstr "Be skyriaus"
+
+msgid "Name of the section:"
+msgstr "Skyriaus pavadinimas:"
+
+msgid "empty, not shown"
+msgstr "tuščias, nerodomas"
+
+msgid "changed: stays visible"
+msgstr "pakeista: lieka matoma"
+
+msgid "on objects and parts"
+msgstr "objektams ir dalims"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d paslėptas"
+msgstr[1] "%d paslėpti"
+msgstr[2] "%d paslėptų"
+
+msgid "Start from"
+msgstr "Pradėti nuo"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Rodinys, kuriuo pagrįstas šis. Tai, ką paslepiate ir pridedate, išlieka "
+"pasirinkus kitą."
+
+msgid "Filter settings"
+msgstr "Filtruoti nustatymus"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Įkelia išdėstymą iš failo. Jis naudojamas spustelėjus „Gerai“ arba „Taikyti“."
+
+msgid "Save the layout shown here to a file."
+msgstr "Įrašo čia rodomą išdėstymą į failą."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"„Dažnai“ yra pirmasis proceso nustatymų puslapis. Į jį pridėtas nustatymas "
+"lieka ir savo puslapyje."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Jūsų skyrius puslapyje „Dažnai“."
+
+msgid "Reset this page"
+msgstr "Atkurti šį puslapį"
+
+msgid "Reset all"
+msgstr "Atkurti viską"
+
+msgid "One page has to stay visible."
+msgstr "Vienas puslapis turi likti matomas."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Vėl rodyti viską, ką paslėpėte proceso, gijos ir spausdintuvo nustatymuose?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Puslapyje „Dažnai“ vėl bus numatytieji nustatymai."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "„Gerai“ ir „Taikyti“ taip pat perjungia nustatymus į savą rodinį."
+
+msgid "Settings view layout"
+msgstr "Nustatymų rodinio išdėstymas"
+
+msgid "Import a settings view layout"
+msgstr "Importuoti nustatymų rodinio išdėstymą"
+
+msgid "The file cannot be read."
+msgstr "Failo nepavyko perskaityti."
+
+msgid "The file holds no settings view layout."
+msgstr "Faile nėra nustatymų rodinio išdėstymo."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Išdėstymas sukurtas naujesne „EdgeSlicer“ versija. Tai, ko ši versija "
+"nepažįsta, praleidžiama."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Išdėstymas įkeltas. Spustelėkite „Gerai“ arba „Taikyti“, kad jį naudotumėte, "
+"arba „Anuliuoti“, kad atsisakytumėte."
+
+msgid "Export the settings view layout"
+msgstr "Eksportuoti nustatymų rodinio išdėstymą"
+
+msgid "The file could not be saved."
+msgstr "Failo nepavyko įrašyti."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Ekstruderyje (%1%) nėra tinkamo purkštuko. Patikrinkite jį prieš "
+"spausdindami."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Ekstruderyje (%1%) ir jo stove nėra tinkamo %2% mm purkštuko, kurį naudoja "
+"šis projektas. Pridėkite jį prieš spausdindami."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Spausdintuvas nepraneša ekstruderio (%1%) purkštuko dydžio. Šis projektas "
+"naudoja %2% mm: patikrinkite purkštuką prieš spausdindami."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Ekstruderyje (%1%) yra %2% mm purkštukas, o šis projektas naudoja %3% mm. "
+"Pakeiskite jį prieš spausdindami."
+
+msgid "no usable nozzle"
+msgstr "nėra tinkamo purkštuko"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "yra %1% mm, reikia %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Spausdinant pagal objektą įrankių keitimai neparuošiami užpilde. "
+"Spausdinkite pagal sluoksnį arba įjunkite valymo bokštą."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"Spiralinės vazos režimu įrankių keitimai neparuošiami užpilde, nes jis "
+"nespausdinamas."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"Naudojant sklandų pakadrinį vaizdo įrašą įrankių keitimai neparuošiami "
+"užpilde, nes jam reikia valymo bokšto."
 
 #. hint:Precise wall
 msgid ""
@@ -62099,6 +62993,106 @@ msgstr ""
 "Ar žinojote, kad spausdinant medžiagas, kurios linkusios deformuotis, "
 "pavyzdžiui, ABS, tinkamai padidinus kaitinimo pagrindo temperatūrą galima "
 "sumažinti deformavimosi tikimybę."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "Pakeitus giją, valymas bus atliekamas objektų užpildų viduje. Tai gali "
+#~ "sumažinti atliekų kiekį ir sutrumpinti spausdinimo laiką. Jei sienos "
+#~ "atspausdintos iš skaidraus filamento, mišrios spalvos užpildas bus "
+#~ "matomas išorėje. Jis nebus taikomas, nebent įjungtas pirminis bokštas."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "Valymas po gijos keitimo atliekamas objektų atramų viduje. Tai gali "
+#~ "sumažinti atliekas ir sutrumpinti spausdinimą. Neveikia, jei neįjungtas "
+#~ "valymo bokštas. Nepaisoma objektui, kurio „Atramų sąsajos gijos šaltinis“ "
+#~ "nustatytas į „Artimiausia siena“ – jo atramos išlaiko jau joms priderintą "
+#~ "spalvą, o ne naudojamos valymui."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Kaip šoninė juosta rodo proceso, objektų ir plokštės nustatymų puslapius "
+#~ "(Kokybė, Stiprumas, Greitis...).\n"
+#~ "Tekstinės kortelės: kortelės su pavadinimais virš nustatymų.\n"
+#~ "Piktogramos šalia šoninės juostos: mažos piktogramos, išsikišančios iš "
+#~ "šoninės juostos į 3D vaizdą, todėl nustatymams lieka daugiau vietos. "
+#~ "Užveskite žymeklį ant piktogramos, kad pamatytumėte jos pavadinimą. Kai "
+#~ "šoninė juosta plūduriuoja, rodomos kortelės su pavadinimais."
+
+#~ msgid "Filament Management"
+#~ msgstr "Gijų valdymas"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu rodinio paslėpti nustatymai"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "Ekstruderyje „%s“ nėra tinkamo šio projekto skersmens purkštuko."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Spausdinimas po objektą su storesniu pirmuoju sluoksniu didesniam "
+#~ "purkštukui: objekto, kuris pagrindą liečia tik su tuo purkštuku, kraštą "
+#~ "jis spausdina plokštės pirmojo sluoksnio aukštyje – per plonai, kad gerai "
+#~ "laikytų. Spausdinkite sluoksnis po sluoksnio arba išjunkite to objekto "
+#~ "kraštą."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Jei įjungta, valymo bokštas nespausdinamas sluoksniuose be įrankio "
+#~ "keitimų. Sluoksniuose su įrankio keitimu ekstruderis nusileidžia žemyn "
+#~ "atspausdinti valymo bokšto, todėl bokštas lieka žemiau modelio ir "
+#~ "spausdinimo galvutei reikia iki jo nusileisti. Išdėstymai, kuriuose tai "
+#~ "susidurtų su jau atspausdintu objektu, atmetami. Neveikia su glotniuoju "
+#~ "pakadriniu filmavimu, kuriam reikia bokšto kiekviename sluoksnyje."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "lenktas judesys gautų netinkamą aukštį (kūrėjo perrašymai to pakeisti "
+#~ "negali)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "lenktas judesys pasiektų Z %1% mm, žemiau pirmojo sluoksnio (Z %2% mm) "
+#~ "(kūrėjo perrašymai to pakeisti negali)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "išspausdinta vientisai: %1% (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Lygi PEI plokštė / aukštos temperatūros plokštė"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6355,6 +6355,13 @@ msgstr ""
 "Els informes de fallada estan activats. A Preferències > General > Privadesa "
 "els podeu tornar a desactivar."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"No es pot llegir el fitxer de disposició de la vista personalitzada de la "
+"configuració, per això no s'amaga cap ajust."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6434,6 +6441,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6793,6 +6804,27 @@ msgstr "EdgeSlicer - El canvi d'idioma ha fallat"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"La disposició de la vista personalitzada de la configuració no s'ha pogut "
+"desar. Es conserva fins que tanqueu EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"El fitxer de disposició de la vista personalitzada de la configuració estava "
+"malmès. Es conserva com a %s a la carpeta de configuració i se n'ha començat "
+"un de nou."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s conté una disposició anterior: «Personalitza la vista» la pot importar."
 
 msgid "Change Region"
 msgstr "Canviar la regió"
@@ -12049,6 +12081,12 @@ msgstr "Preparant el treball d'impressió"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Dades anormals del fitxer d'impressió. Si us plau, torneu a laminar"
 
+msgid "The job is not sent to these printers:"
+msgstr "El treball no s'envia a aquestes impressores:"
+
+msgid "Do you want to continue?"
+msgstr "Voleu continuar?"
+
 msgid "There is no device available to send printing."
 msgstr "No hi ha cap dispositiu disponible per enviar la impressió."
 
@@ -13905,6 +13943,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Alinear a l'eix Y"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Gira els objectes llargs perquè el costat llarg quedi al llarg de l'eix Y, "
+"si hi caben així. Mentre no ho canvieu, només està activat a les impressores "
+"amb llit mòbil (i3) que imprimeixen per capa, i llavors només gira un "
+"objecte si així s'aprofita millor l'espai."
+
 msgid "X-Ray"
 msgstr "Raigs X"
 
@@ -14119,6 +14167,9 @@ msgstr "Calibrant"
 
 msgid "No step selected"
 msgstr "No hi ha pas seleccionat"
+
+msgid "The printer is printing."
+msgstr "La impressora està imprimint."
 
 msgid "Auto-record Monitoring"
 msgstr "Monitorització de gravació automàtica"
@@ -14717,6 +14768,9 @@ msgstr "Restableix el disseny de la finestra"
 
 msgid "Reset to default window layout"
 msgstr "Restableix el disseny predeterminat de la finestra"
+
+msgid "Sidebar sections"
+msgstr "Seccions de la barra lateral"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "Mostrar la configuració de 3Dconnexion"
@@ -16039,6 +16093,9 @@ msgstr "CANCEL·LAT"
 msgid "Cancel upload"
 msgstr "Cancel·lar càrrega"
 
+msgid "Extruder settings"
+msgstr "Configuració de l'extrusor"
+
 msgid "Jump to"
 msgstr "Saltar a"
 
@@ -16181,6 +16238,24 @@ msgstr ""
 "No es mostra a Bambu Studio. Es mostra perquè difereix del perfil del "
 "sistema, l'objecte el substitueix o l'heu obert des de la cerca."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Heu amagat aquest ajust. Es mostra perquè el seu valor és diferent del "
+"perfil del sistema o perquè l'objecte el substitueix."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Heu amagat aquest ajust. Es mostra perquè el seu valor encara no s'ha desat."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Heu amagat aquest ajust. Es mostra perquè l'heu obert."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Amagat"
+
 msgid "Not in Bambu Studio"
 msgstr "No és a Bambu Studio"
 
@@ -16254,6 +16329,10 @@ msgstr "Configuració del Material"
 msgid "Basic"
 msgstr "Bàsic"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Personalitzada"
+
 msgid "The most used settings."
 msgstr "Els ajustos més usats."
 
@@ -16267,8 +16346,19 @@ msgstr ""
 "Els ajustos que mostra Bambu Studio, amb la disposició d'EdgeSlicer. Els "
 "ajustos que heu canviat es continuen veient."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"La vostra selecció: feu clic amb el botó dret en un ajust, un títol de "
+"secció o una pàgina per amagar-los o useu l'engranatge. Els ajustos que heu "
+"canviat es continuen veient."
+
 msgid "Settings view"
 msgstr "Vista de la configuració"
+
+msgid "Customize view"
+msgstr "Personalitza la vista"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Treure la placa actual ( si no és l'última )"
@@ -16608,14 +16698,8 @@ msgstr "La màquina s'ha connectat i ara és en mode de treball"
 msgid "Bed type"
 msgstr "Tipus de llit"
 
-msgid "Filament Management"
-msgstr "Gestió de filaments"
-
 msgid "Flushing volumes"
 msgstr "Volums de purga"
-
-msgid "Color Mixing Match"
-msgstr "Coincidència de barreja de colors"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16634,6 +16718,9 @@ msgstr ""
 "2. L'ordre de la llista de Mapatge de colors pot ser diferent del de la "
 "llista de Barreja de colors."
 
+msgid "Color Mixing Match"
+msgstr "Coincidència de barreja de colors"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
 "No s'ha detectat cap model. Importeu un model multicolor per continuar."
@@ -16651,14 +16738,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Actualitzant la llista de Filaments i Barreja de colors..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Sincronitzar la llista de filaments des d'AMS"
+msgid "Click to edit preset"
+msgstr "Feu clic per editar el perfil"
 
 msgid "Manage filament presets"
 msgstr "Gestionar els perfils de filament"
-
-msgid "Click to edit preset"
-msgstr "Feu clic per editar el perfil"
 
 msgid "Spool Manager"
 msgstr "Gestor de bobines"
@@ -16713,6 +16797,18 @@ msgstr ""
 
 msgid "Search plate, object and part."
 msgstr "Cercar placa, objecte i peça."
+
+msgid "Move to its own window"
+msgstr "Mou a una finestra pròpia"
+
+msgid "Own column on the left"
+msgstr "Columna pròpia a l'esquerra"
+
+msgid "Own column on the right"
+msgstr "Columna pròpia a la dreta"
+
+msgid "Back to the sidebar"
+msgstr "Torna a la barra lateral"
 
 msgid "Pellet Configuration"
 msgstr "Configuració de pèl·lets"
@@ -16821,21 +16917,21 @@ msgstr "Rack de l'extrusor %d: %s mm (ranures en l'ordre del rack)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Mides de broquet en aquest projecte: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Cap procés no encaixa amb aquesta mida de broquet"
+
+msgid "Nozzles"
+msgstr "Broquets"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filaments d'aquesta placa que s'imprimeixen aquí: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Cap procés no encaixa amb aquesta mida de broquet"
 
 msgid "Click to change the nozzle."
 msgstr "Feu clic per canviar el broquet."
 
 msgid "Empty slot"
 msgstr "Ranura buida"
-
-msgid "Extruder settings"
-msgstr "Configuració de l'extrusor"
 
 msgid "Sync from printer"
 msgstr "Sincronitzar des de la impressora"
@@ -17059,6 +17155,13 @@ msgstr ""
 "EdgeSlicer o reinicieu EdgeSlicer per comprovar si hi ha una actualització "
 "dels perfils del sistema."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"No s'ha trobat cap perfil del seu material per a aquestes ranures. Trieu-ne "
+"el filament correcte abans de laminar:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -17079,6 +17182,9 @@ msgstr ""
 "No hi ha cap impressora connectada. Voleu fer servir l'AMS de %s? Pot haver "
 "canviat des de llavors; després podeu canviar qualsevol filament de la "
 "llista."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Sincronitzar la llista de filaments des d'AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Sincronitzar els filaments des de CANVAS"
@@ -18471,9 +18577,6 @@ msgstr "Capes superiors corbes en un capçal d'impressió no verificat"
 msgid "I understand the risk, continue"
 msgstr "Entenc el risc, continuar"
 
-msgid "Do you want to continue?"
-msgstr "Voleu continuar?"
-
 msgid "Confirm slicing"
 msgstr "Confirmeu el laminat"
 
@@ -18520,6 +18623,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Canviat: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "El laminador encara treballa. Torneu-ho a provar quan hagi acabat."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"La placa %1% ha canviat des que es va laminar. Torneu-la a laminar i després "
+"imprimiu-la o exporteu-la."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Les plaques %1% han canviat des que es van laminar. Torneu-les a laminar i "
+"després imprimiu-les o exporteu-les."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18621,6 +18745,19 @@ msgstr "No s'ha pogut aplicar la imatge."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Emplenament amb imatge aplicat: %1% facetes, %2% filaments."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Una mida del text del %s%% es mostra després de reiniciar: voleu reiniciar "
+"EdgeSlicer ara?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Si el projecte té canvis sense desar, primer se us demanarà que el deseu."
+
+msgid "Restart now"
+msgstr "Reiniciar ara"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Per canviar d'idioma cal reiniciar l'aplicació.\n"
@@ -18980,6 +19117,19 @@ msgstr "Activar el mode fosc"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "El tema actual tria clar o fosc (menú principal > Temes...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (per defecte)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Fa el text d'EdgeSlicer més petit o més gran. Les files i els botons amb "
+"text s'hi adapten, les icones mantenen la mida. S'afegeix a l'escala de "
+"pantalla del sistema i es mostra després de reiniciar."
+
 msgid "Color set"
 msgstr "Conjunt de colors"
 
@@ -19011,6 +19161,32 @@ msgstr "Apte per a daltònics (dèbil al vermell)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Apte per a daltònics (dèbil al blau)"
+
+msgid "Settings pages"
+msgstr "Pàgines de la configuració"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Com mostra la barra lateral les pàgines de la configuració del procés, dels "
+"objectes i de la placa (Qualitat, Força, Velocitat...).\n"
+"Pestanyes de text: pestanyes amb noms a sobre de la configuració.\n"
+"Icones al costat de la barra lateral: icones petites que surten de la barra "
+"lateral cap a la vista 3D, cosa que deixa més espai per a la configuració. "
+"Assenyaleu una icona per veure'n el nom. Mentre la secció Procés flota o no "
+"toca la vista 3D, es mostren les pestanyes amb noms."
+
+msgid "Text tabs"
+msgstr "Pestanyes de text"
+
+msgid "Icons beside the sidebar"
+msgstr "Icones al costat de la barra lateral"
 
 msgid "Privacy"
 msgstr "Privadesa"
@@ -20279,6 +20455,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Resolució de problemes"
 
@@ -20865,6 +21052,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Cap portabobines està configurat amb el material del filament %s. Feu clic "
+"al filament de dalt i trieu el portabobines on hi ha la seva bobina."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20983,6 +21178,21 @@ msgstr ""
 "impressora seleccionada actualment. Es recomana utilitzar el mateix tipus "
 "d'impressora per laminar."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Els filaments %s s’imprimeixen tots des del portabobines %s. La impressora "
+"no s’atura per si sola per canviar la bobina."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"La impressora té %s al portabobines %s, però el filament %s s’ha laminat com "
+"a %s."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20991,33 +21201,6 @@ msgstr ""
 "Hi ha alguns filaments desconeguts en els mapejats AMS. Comproveu si són els "
 "filaments requerits. Si estan bé, premeu \"Confirmar\" per començar a "
 "imprimir."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Aquest treball s'ha laminat per a mides de broquet que la impressora no té "
-"en aquell extrusor: %s. Canvieu les mides de broquet a la barra lateral de "
-"Preparació (o sincronitzeu-les des de la impressora) i torneu a laminar."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "broquet al perfil: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "broquet memoritzat: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"El diàmetre del broquet del perfil no és coherent amb el diàmetre del "
-"broquet memoritzat. Si heu canviat el broquet darrerament, aneu a Dispositiu "
-"> Parts de la impressora per canviar la configuració."
 
 #, c-format
 msgid ""
@@ -21063,6 +21246,13 @@ msgstr ""
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr ""
 "Preguntant a la impressora com assigna els filaments als seus broquets..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Una ranura AMS triada abans de laminar ja no encaixa, així que les ranures "
+"s'han tornat a assignar. Comproveu-les."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21704,6 +21894,9 @@ msgstr "nom complet del perfil"
 msgid "symbolic profile name"
 msgstr "nom simbòlic del perfil"
 
+msgid "Frequent"
+msgstr "Freqüent"
+
 msgid "Line width"
 msgstr "Amplada de línia"
 
@@ -22168,9 +22361,6 @@ msgstr ""
 "Perímetres clàssics: aquests ajustos són per a Arachne; activeu Detall fi o "
 "Detectar perímetres prims per imprimir les parts primes."
 
-msgid "Frequent"
-msgstr "Freqüent"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -22244,14 +22434,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Base Freda"
 
+msgid "Smooth Cool Plate"
+msgstr "Placa Freda Llisa"
+
 msgid "Textured Cool Plate"
 msgstr "Placa Freda Texturitzada"
 
 msgid "Engineering Plate"
 msgstr "Base d'Enginyeria"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Base PEI Llisa / Base d'Alta Temperatura"
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI llisa"
+
+msgid "Smooth High Temp Plate"
+msgstr "Placa Llisa d'Alta Temperatura"
 
 msgid "Textured PEI Plate"
 msgstr "Base PEI amb Textura"
@@ -22466,9 +22662,6 @@ msgstr "No utilitzat"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Ventilador auxiliar de refrigeració de peces (dret)"
-
-msgid "Smooth PEI Plate"
-msgstr "Placa PEI llisa"
 
 #, c-format
 msgid "Tool %d"
@@ -22914,20 +23107,36 @@ msgstr "Feu clic per esborrar el valor actual i agafar el valor global."
 msgid "Click to drop current modify and reset to saved value."
 msgstr "Feu clic per ignorar la modificació actual i restablir el valor desat."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Configuració amagada per la vista Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Ajustos amagats per la vista de la configuració"
 
 msgid "Show all"
 msgstr "Mostrar-ho tot"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Canviar la vista de configuració a Avançat: tots els ajustos."
+msgid "You hid every page here, so all of them show."
+msgstr "Heu amagat totes les pàgines, per això es mostren totes."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d ajust amagat en aquesta pàgina"
+msgstr[1] "%d ajustos amagats en aquesta pàgina"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d ajust més d'EdgeSlicer en aquesta pàgina"
 msgstr[1] "%d ajustos més d'EdgeSlicer en aquesta pàgina"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Mostra'ls fins que canvieu la vista de la configuració. Feu clic amb el botó "
+"dret en un ajust per tornar-lo a mostrar definitivament."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Canviar la vista de configuració a Avançat: tots els ajustos."
 
 msgid "Process Settings"
 msgstr "Configuració del procés"
@@ -24908,6 +25117,12 @@ msgid " and %1% more"
 msgstr " i %1% més"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr ""
+"La vora d'adherència de %1% s'ha escurçat al límit de l'abast de la seva "
+"eina."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr ""
 "La vora d'adherència de %1% s'ha escurçat al límit de l'abast de cada "
@@ -24924,6 +25139,15 @@ msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr ""
 "La vora d'adherència de %1% s'ha escurçat al límit de l'abast del broquet "
 "dret."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"La faldilla s'ha escurçat al límit de l'àrea que els modes Copiar i Mirall "
+"deixen lliure."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "La faldilla s'ha escurçat al límit de l'abast de la seva eina."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "La faldilla s'ha escurçat al límit de l'abast de cada broquet."
@@ -24992,6 +25216,28 @@ msgstr ""
 "Les files de la prova de primera capa s'han d'imprimir de la més alta a la "
 "més baixa."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%1% de %2% canvis d'eina comencen sense prou encebament, %3% dels quals "
+"perquè «Excloure objectes» està activat: aleshores una eina només s'enceba a "
+"l'objecte que imprimeix a continuació. Desactiveu-ho per encebar-ne més, o "
+"activeu la torre de purga per encebar-los tots."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%1% de %2% canvis d'eina comencen sense prou encebament, perquè les seves "
+"capes tenen massa poc farciment o suport. Per encebar tots els canvis, "
+"activeu la torre de purga."
+
 msgid "Honeycomb"
 msgstr "Panal d'abella"
 
@@ -25038,13 +25284,11 @@ msgstr "broquet %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"El filament %1% està assignat al broquet %2%, però una part de %3% és fora "
-"del que aquest broquet pot abastar (%4%): fins a %5$.1f mm, a X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f."
+"L'eina del filament %1% només pot abastar %2%, però una part de %3% en queda "
+"fora: fins a %4$.1f mm, a X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25052,6 +25296,26 @@ msgid ""
 msgstr ""
 "Moveu els objectes cap al centre de la placa, definiu el tipus de faldilla a "
 "Per objecte, o desactiveu la faldilla."
+
+msgid "Move the object into that area."
+msgstr "Moveu l'objecte dins d'aquesta àrea."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Moveu l'objecte dins d'aquesta àrea o imprimiu-lo amb un filament l'eina del "
+"qual hi arribi."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"El filament %1% està assignat al broquet %2%, però una part de %3% és fora "
+"del que aquest broquet pot abastar (%4%): fins a %5$.1f mm, a X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25276,6 +25540,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"La torre de purga és fora del que pot abastar l'eina del filament %1% (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Moveu la torre de purga cap al centre de la "
+"placa."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25315,6 +25589,21 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " està massa a prop de la zona d'exclusió, i es provocaran col·lisions.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"En imprimir per objecte, el capçal xocaria amb la faldilla o l'escut contra "
+"corrents d'aire que envolta la placa: fa %1% mm d'alçada quan comença "
+"l'objecte següent i sota el capçal només caben %2% mm. Definiu Tipus de "
+"faldilla a Per objecte, abaixeu la faldilla o desactiveu l'escut contra "
+"corrents d'aire, o imprimiu per capa."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25340,6 +25629,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "tot el que imprimeix, o la torre de purga"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% és fora del que pot abastar l'eina del filament %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -25806,18 +26099,6 @@ msgstr ""
 "El broquet de %4% mm imprimeix sobre el llit o just per sobre, així que la "
 "primera capa es queda a la seva alçada. Imprimiu la base del model amb una "
 "sola mida de broquet, o canvieu l'alçada de capa o de la primera capa."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Imprimint per objecte amb una primera base més gruixuda per a un broquet més "
-"gros: la vora d'adherència d'un objecte que només toca el llit amb aquell "
-"broquet la imprimeix aquell broquet a l'alçada de primera capa de la placa, "
-"massa prima per aguantar bé. Imprimiu per capes, o desactiveu la vora "
-"d'adherència per a aquell objecte."
 
 #, boost-format
 msgid ""
@@ -26352,6 +26633,14 @@ msgstr ""
 "seves aletes de la vora."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"S'imprimeixen diversos objectes o còpies per objecte: les pauses, els canvis "
+"de filament i el codi-G personalitzat definits a una alçada s'ometen. "
+"Imprimiu per capa per utilitzar-los."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26407,6 +26696,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% s'imprimeix sense torre de purga: la faldilla al voltant de la torre "
+"sortiria de la placa. Allunyeu l'objecte de la vora o desactiveu la faldilla."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26433,6 +26730,23 @@ msgid ""
 msgstr ""
 "%1% s'imprimeix sense torre de purga: la torre ha quedat més gran del "
 "previst i quedaria massa a prop d'altres objectes."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% s'imprimeix sense torre de purga: hi ha suports o un rai al seu lloc. "
+"Arrossegueu la torre més lluny de l'objecte."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"Sense capes poc denses\" no s'aplica amb \"Torre de purga per objecte\": "
+"les torres s'imprimeixen a cada capa. El capçal xocaria amb l'objecte del "
+"costat d'una torre més baixa."
 
 #, boost-format
 msgid ""
@@ -26786,12 +27100,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Tipus de llit suportats per la impressora"
-
-msgid "Smooth Cool Plate"
-msgstr "Placa Freda Llisa"
-
-msgid "Smooth High Temp Plate"
-msgstr "Placa Llisa d'Alta Temperatura"
 
 msgid "Default bed type"
 msgstr "Tipus de llit predeterminat"
@@ -36148,6 +36456,21 @@ msgstr ""
 "temperatura pel seu compte. Quan està desactivat, l'espera de temperatura "
 "s'emet just després de l'ordre de canvi d'eina."
 
+msgid "Prime in the model without a prime tower"
+msgstr "Encebar dins del model sense torre de purga"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"Amb la torre de purga desactivada, «Purgar al farciment dels objectes» "
+"enceba cada eina al farciment de la seva capa, abans que imprimeixi parets. "
+"Amb «Purgar al suport dels objectes» també activat, fa servir a més els "
+"suports. Només per a canviadors d'eines el G-code de canvi dels quals espera "
+"que la nova eina estigui calenta."
+
 msgid "Ramming line width ratio"
 msgstr "Relació d'amplada de línia del moldejat"
 
@@ -36184,14 +36507,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Si s'activa, la torre de purga no s'imprimirà a les capes sense canvis "
 "d'eina. A les capes amb un canvi d'eina, l'extrusor baixarà per imprimir la "
 "torre de purga, de manera que la torre queda per sota del model i el capçal "
 "ha de baixar fins a ella. Es rebutgen les disposicions en què això xocaria "
 "amb un objecte ja imprès. No té cap efecte amb el timelapse suau, que "
-"necessita una torre a cada capa."
+"necessita una torre a cada capa. \"Torre de purga per objecte\" tampoc no "
+"l'utilitza."
 
 msgid "Combine sparse layers"
 msgstr "Combinar capes poc denses"
@@ -38983,27 +39308,93 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "La purga després del canvi de filament es farà dins dels farciments dels "
 "objectes. Això pot reduir la quantitat de residus i disminuir el temps "
 "d'impressió. Si els perímetres estan impresos amb filament transparent, el "
 "farciment de color mixt es veurà a l'exterior. No tindrà cap efecte, tret "
-"que s'habiliti la Torre de Purga."
+"que s'habiliti la Torre de Purga. La Snapmaker U1 també ho pot fer servir "
+"sense torre de purga: després d'un canvi d'eina, la nova eina s'enceba al "
+"farciment abans d'imprimir parets. Només cal desactivar la torre de purga i "
+"activar aquesta opció: l'opció de la impressora ja hi està activada. Amb "
+"«Excloure objectes» activat, només s'enceba a l'objecte que imprimeix a "
+"continuació. No funciona en imprimir per objecte."
+
+msgid "Protect light walls"
+msgstr "Protegir les parets clares"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Evita que els colors foscos purgats al farciment es transparentin a través "
+"de parets clares, com ara blanques o grogues. Darrere de les parets clares "
+"s'imprimeix una banda sòlida del color de les parets, i no s'hi purga res. "
+"El farciment de més endins continua rebent la purga. Això consumeix més "
+"filament i temps, i el que ja no cap al farciment va a la torre de purga o "
+"al conducte de purga. Només funciona juntament amb \"Purgar al farciment "
+"dels objectes\", i no a les zones amb un 0% de farciment poc dens."
+
+msgid "Protection depth"
+msgstr "Profunditat de protecció"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"Gruix de la banda sòlida darrere de les parets clares, mesurat des de "
+"l'interior de les parets. Una banda més gruixuda amaga més, però deixa menys "
+"farciment on purgar. On l'interior d'una peça és més estret que dues bandes, "
+"s'omple del tot i no rep cap purga."
+
+msgid "Light from brightness"
+msgstr "Clar a partir de la brillantor"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"Les parets es consideren clares quan la brillantor del color del seu "
+"filament és com a mínim aquest valor: el negre és 0%, el blanc és 100%. El "
+"groc és aproximadament 93%, el gris clar aproximadament 80%. Reduïu el valor "
+"per protegir també colors més foscos. Un color barrejat compta pel color que "
+"en resulta. Un filament sense color no es protegeix mai."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "La purga després d'un canvi de filament es farà dins dels suports dels "
 "objectes. Això pot reduir la quantitat de residus i el temps d'impressió. No "
 "tindrà efecte si la torre de purga no està activada. S'ignora per a un "
 "objecte amb l'Origen del filament d'interfície de suport definit a Perímetre "
 "més proper: el seu suport manté el color que ja se li ha fet coincidir en "
-"lloc d'utilitzar-se per purgar."
+"lloc d'utilitzar-se per purgar. La Snapmaker U1 també ho pot fer servir "
+"sense torre de purga, però només juntament amb «Purgar al farciment dels "
+"objectes»: després d'un canvi d'eina, la nova eina s'enceba també als "
+"suports."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -40545,10 +40936,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Si està activat, l'arranjament gira cada objecte llarg perquè el costat "
+"llarg quedi al llarg de l'eix Y, si hi cap així. Si no s'indica, les "
+"impressores i3 que imprimeixen per capa només giren un objecte si així "
+"s'aprofita millor l'espai, i en la resta de casos no es gira res, com a la "
+"interfície gràfica. No té efecte amb --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Evitar la regió de calibratge d'extrusió en fer l'arranjament"
@@ -41230,6 +41627,19 @@ msgstr ""
 "primera base d'un broquet més gros. Allà les seves capes més baixes les "
 "imprimeix aquella base. Comenceu la peça sobre el llit o per sobre de la "
 "base."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objecte %1%: les parets del filament %2% s'imprimeixen en capes de %3% mm, "
+"massa primes per al seu broquet de %4% mm. El filament %5% imprimeix altres "
+"línies de la mateixa peça amb un broquet de %6% mm, que no pot fer capes més "
+"gruixudes. Imprimiu aquesta peça amb una sola mida de broquet o augmenteu "
+"l'alçada de capa."
 
 #, boost-format
 msgid ""
@@ -43304,6 +43714,10 @@ msgstr ""
 "impressió no s'inicia; encara es pot pujar el fitxer."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43457,6 +43871,68 @@ msgstr ""
 "Pugeu només el fitxer, torneu a provar de llegir la impressora o imprimiu "
 "igualment amb l'assignació de ranures actual de la impressora."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Enrere"
+
 msgid "Checking printer..."
 msgstr "Comprovant la impressora..."
 
@@ -43499,6 +43975,9 @@ msgid ""
 msgstr ""
 "El filament %1% s'ha laminat per a un broquet de %2% mm, però %3% té un "
 "broquet de %4% mm."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Usar QIDI Box"
@@ -44448,6 +44927,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "broquet del perfil: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "broquet memoritzat: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -45615,6 +46098,11 @@ msgstr "La connexió amb ElegooLink funciona correctament."
 
 msgid "Could not connect to ElegooLink"
 msgstr "No s'ha pogut connectar amb ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "No s'ha pogut calcular la suma de verificació del fitxer pujat."
@@ -46996,6 +47484,35 @@ msgstr ""
 "Introduïu un nom d'amfitrió o una adreça IP, opcionalment amb un port, o un "
 "URL complet http:// o https://."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "La sol·licitud per desar els permisos no és vàlida."
 
@@ -47313,6 +47830,7 @@ msgstr ""
 "Aquest plugin no és de confiança. Aproveu-lo en instal·lar-lo des d'un "
 "fitxer local, o instal·leu un paquet signat per un editor de confiança."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Signat per %1%"
@@ -47338,6 +47856,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "El paquet del plugin ha de ser un fitxer .py o .whl, i s'ha rebut: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -47464,6 +47987,121 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Error del plugin '%1%' del flux de laminat: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"No s'ha pogut aplicar l'entorn aïllat del sistema operatiu a \"%1%\".\n"
+"\n"
+"Sense un entorn aïllat del sistema operatiu, el plugin s'executa amb l'accés "
+"d'aquest compte al sistema de fitxers i a la xarxa. El predeterminat és no "
+"executar-lo.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" vol comunicar-se amb dispositius de la vostra xarxa local.\n"
+"\n"
+"Permeteu-ho només si confieu en aquest plugin amb les vostres impressores i "
+"altres dispositius de casa o de la feina. Ho podeu canviar més tard a Inici "
+"> Plugins."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" vol comunicar-se amb serveis d'aquest ordinador: %2%\n"
+"\n"
+"L'EdgeSlicer només passa les seves peticions web a aquests ports, per "
+"exemple un Spoolman, Moonraker o OctoPrint locals. Permeteu-ho només si "
+"confieu en aquest plugin amb aquests serveis. Ho podeu canviar més tard a "
+"Inici > Plugins."
+
+msgid "Localhost access"
+msgstr "Accés a localhost"
+
+msgid "Local network access"
+msgstr "Accés a la xarxa local"
+
+msgid "Don't allow"
+msgstr "No permetre"
+
+msgid "Allow"
+msgstr "Permetre"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "L'entorn aïllat del plugin no està disponible"
+
+msgid "Don't run"
+msgstr "No executar"
+
+msgid "Run anyway"
+msgstr "Executar igualment"
+
 msgid "Missing plugin"
 msgstr "Falta un plugin"
 
@@ -47537,18 +48175,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Alguns fitxers del plugin no s'han pogut suprimir."
-
-msgid "Localhost access"
-msgstr "Accés a localhost"
-
-msgid "Local network access"
-msgstr "Accés a la xarxa local"
-
-msgid "Don't allow"
-msgstr "No permetre"
-
-msgid "Allow"
-msgstr "Permetre"
 
 msgid "The localhost setting could not be saved."
 msgstr "No s'ha pogut desar l'ajust de localhost."
@@ -47656,6 +48282,49 @@ msgstr "Aquest plugin no té cap capacitat d'script per executar."
 
 msgid "The script could not be started."
 msgstr "No s'ha pogut iniciar l'script."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "No s'està imprimint res."
@@ -48155,6 +48824,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"la seva superfície superior corba és tan a prop del llit d'impressió que no "
+"hi cap cap capa corba per sobre de la primera capa (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48236,20 +48913,14 @@ msgstr "no s'ha pogut construir el farciment de la capa corba %1%."
 msgid "no curved path could be built on its top surface."
 msgstr "no s'ha pogut construir cap camí corb a la seva superfície superior."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"un moviment corb tindria una alçada no vàlida (les anul·lacions de "
-"desenvolupador no ho poden canviar)."
+msgid "a curved move would get an invalid height."
+msgstr "un moviment corb tindria una alçada no vàlida."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
 "un moviment corb arribaria a Z %1% mm, per sota de la primera capa (Z %2% "
-"mm) (les anul·lacions de desenvolupador no ho poden canviar)."
+"mm)."
 
 #, boost-format
 msgid ""
@@ -48278,6 +48949,14 @@ msgstr ""
 "Parcialment corb: per sota de Z %1% mm, parts de l'objecte al costat de la "
 "superfície corba són on passaria el capçal d'impressió, així que les capes "
 "corbes comencen per sobre d'elles."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Parcialment corb: la superfície corba baixa massa a prop del llit "
+"d'impressió per a les capes corbes, que han de quedar per sobre de la "
+"primera capa."
 
 #, boost-format
 msgid ""
@@ -48449,10 +49128,10 @@ msgstr "%1% que no és una cara superior horitzontal"
 msgid "%1% in a pocket"
 msgstr "%1% en una cavitat"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% en sòlid (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% amb la part superior tancada (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -48464,7 +49143,7 @@ msgstr "%1% massa petites"
 msgid "%1% in other solid layers"
 msgstr "%1% en altres capes sòlides"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Sense capes superiors: %1%."
@@ -49258,6 +49937,24 @@ msgid ""
 msgstr ""
 "La temperatura no ha de superar la temperatura de distorsió tèrmica del "
 "filament"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"La ranura %1% conté %2%, que es pot escalfar a %3% com a màxim. Abaixeu la "
+"temperatura o traieu-lo primer de l'AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"No es coneix cap temperatura d'assecatge per al filament de la ranura %1% "
+"(%2%), de manera que el límit és el del PLA: %3%. Definiu el filament de la "
+"ranura o traieu-lo primer de l'AMS."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "El valor de temps mínim no pot ser inferior a 1."
@@ -50403,9 +51100,6 @@ msgstr "sense AMS"
 msgid "external spool (%s)"
 msgstr "bobina externa (%s)"
 
-msgid "no usable nozzle"
-msgstr "cap broquet utilitzable"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50461,9 +51155,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: la ranura %s ja no està carregada."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest projecte."
+"Aquest treball s'ha laminat per a mides de broquet que la impressora no té "
+"en aquell extrusor: %s. Canvieu les mides de broquet a la barra lateral de "
+"Preparació (o sincronitzeu-les des de la impressora) i torneu a laminar."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"El diàmetre del broquet del perfil no és coherent amb el diàmetre del "
+"broquet memoritzat. Si heu canviat el broquet darrerament, aneu a Dispositiu "
+"> Parts de la impressora per canviar la configuració."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "broquet al perfil: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -52500,7 +53212,15 @@ msgstr "Catàleg"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -54838,9 +55558,6 @@ msgstr "Repartir els colors uniformement"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Tornar a Recents, Biblioteca i les altres seccions d'Inici"
 
-msgid "Go back"
-msgstr "Enrere"
-
 msgid "Forward"
 msgstr "Endavant"
 
@@ -55779,9 +56496,6 @@ msgstr "Ara aquest fitxer no es pot iniciar des d'aquí."
 
 msgid "The printer has a paused print."
 msgstr "La impressora té una impressió en pausa."
-
-msgid "The printer is printing."
-msgstr "La impressora està imprimint."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Acabeu o cancel·leu aquest treball abans d'iniciar-ne un altre."
@@ -57668,13 +58382,6 @@ msgstr ""
 "S'ha aplicat el tema \"%s\". Els seus tipus de lletra es veuran després de "
 "reiniciar: voleu reiniciar l'EdgeSlicer ara?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Si el projecte té canvis sense desar, primer se us demanarà que el deseu."
-
-msgid "Restart now"
-msgstr "Reiniciar ara"
-
 msgid "Choose a theme"
 msgstr "Trieu un tema"
 
@@ -57895,6 +58602,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Deixeu anar fitxers laminats (.gcode, .gcode.3mf) per afegir-los a la Llista "
 "de treball"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "Afegir fitxers laminats a la Llista de treball"
@@ -60757,9 +61467,6 @@ msgstr "Estadístiques de material privat"
 msgid "IP-Address"
 msgstr "Adreça IP"
 
-msgid "Nozzles"
-msgstr "Broquets"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -60830,6 +61537,17 @@ msgstr "S'ha connectat correctament amb CrealityPrint!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "No s'ha pogut connectar amb CrealityPrint"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "La connexió amb ESP3D funciona correctament."
@@ -61096,6 +61814,14 @@ msgstr "El paquet del plugin ja està carregat: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "Col·lisió de capacitats per al tipus %1% i el nom '%2%'"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "S'ha detectat una clau de plugin duplicada: %1%"
@@ -61193,60 +61919,6 @@ msgstr "El sistema de plugins s'està tancant."
 
 msgid "Plugin permission request denied"
 msgstr "S'ha denegat la sol·licitud de permís del plugin"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"No s'ha pogut aplicar l'entorn aïllat del sistema operatiu a \"%1%\".\n"
-"\n"
-"Sense un entorn aïllat del sistema operatiu, el plugin s'executa amb l'accés "
-"d'aquest compte al sistema de fitxers i a la xarxa. El predeterminat és no "
-"executar-lo.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" vol comunicar-se amb dispositius de la vostra xarxa local.\n"
-"\n"
-"Permeteu-ho només si confieu en aquest plugin amb les vostres impressores i "
-"altres dispositius de casa o de la feina. Ho podeu canviar més tard a Inici "
-"> Plugins."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" vol comunicar-se amb serveis d'aquest ordinador: %2%\n"
-"\n"
-"L'EdgeSlicer només passa les seves peticions web a aquests ports, per "
-"exemple un Spoolman, Moonraker o OctoPrint locals. Permeteu-ho només si "
-"confieu en aquest plugin amb aquests serveis. Ho podeu canviar més tard a "
-"Inici > Plugins."
-
-msgid "Plugin sandbox unavailable"
-msgstr "L'entorn aïllat del plugin no està disponible"
-
-msgid "Don't run"
-msgstr "No executar"
-
-msgid "Run anyway"
-msgstr "Executar igualment"
 
 msgid "Text for QR code is empty."
 msgstr "El text del codi QR és buit."
@@ -61936,6 +62608,10 @@ msgstr ""
 "l'objecte no té cap perímetre exterior per fixar - lamineu primer la placa"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "El broquet %1% no pot imprimir el filament %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": no és un diàmetre de broquet en mm"
 
@@ -62016,10 +62692,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "El filament %1% està configurat per imprimir a %2%, però aquest rack té %3% "
 "broquets."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "El broquet %1% no pot imprimir el filament %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62396,6 +63068,11 @@ msgstr ""
 "El CFS no informa de cap ranura carregada, de manera que no hi ha res a "
 "mapar. La placa s'envia exactament tal com es va laminar."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "aquest dispositiu no té adreça"
 
@@ -62556,6 +63233,230 @@ msgstr "No s'accepten enllaços a aquest ordinador ni a una xarxa local."
 
 msgid "The link redirects too many times."
 msgstr "L'enllaç redirigeix massa vegades."
+
+msgid "Fold all on this page"
+msgstr "Replega-ho tot en aquesta pàgina"
+
+msgid "Unfold all on this page"
+msgstr "Desplega-ho tot en aquesta pàgina"
+
+msgid "New section"
+msgstr "Secció nova"
+
+msgid "Rename section"
+msgstr "Canvia el nom de la secció"
+
+msgid "Remove section from Frequent"
+msgstr "Elimina la secció de «Freqüent»"
+
+msgid "Add section to Frequent"
+msgstr "Afegeix la secció a «Freqüent»"
+
+msgid "Hide the extruder pages"
+msgstr "Amaga les pàgines d'extrusor"
+
+msgid "Show the extruder pages"
+msgstr "Mostra les pàgines d'extrusor"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Amaga la pàgina «%s»"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Mostra la pàgina «%s»"
+
+msgid "Hide this section"
+msgstr "Amaga aquesta secció"
+
+msgid "Show this section"
+msgstr "Mostra aquesta secció"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Amaga la secció «%s»"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Mostra la secció «%s»"
+
+msgid "Move to section"
+msgstr "Mou a una secció"
+
+msgid "Add to Frequent"
+msgstr "Afegeix a «Freqüent»"
+
+msgid "Remove from Frequent"
+msgstr "Elimina de «Freqüent»"
+
+msgid "Show this setting again"
+msgstr "Torna a mostrar aquest ajust"
+
+msgid "Hide this setting"
+msgstr "Amaga aquest ajust"
+
+msgid "No section"
+msgstr "Sense secció"
+
+msgid "Name of the section:"
+msgstr "Nom de la secció:"
+
+msgid "empty, not shown"
+msgstr "buida, no es mostra"
+
+msgid "changed: stays visible"
+msgstr "canviat: es continua veient"
+
+msgid "on objects and parts"
+msgstr "en objectes i peces"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d amagat"
+msgstr[1] "%d amagats"
+
+msgid "Start from"
+msgstr "Parteix de"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"La vista de la qual parteix aquesta. El que amagueu i afegiu es conserva "
+"quan en trieu una altra."
+
+msgid "Filter settings"
+msgstr "Filtra els ajustos"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Carrega una disposició des d'un fitxer. S'utilitza quan feu clic a D'acord o "
+"Aplica."
+
+msgid "Save the layout shown here to a file."
+msgstr "Desa en un fitxer la disposició que es mostra aquí."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"«Freqüent» és la primera pàgina dels ajustos de procés. Un ajust que hi "
+"afegiu també es queda a la seva pàgina."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Una secció pròpia a la pàgina «Freqüent»."
+
+msgid "Reset this page"
+msgstr "Restableix aquesta pàgina"
+
+msgid "Reset all"
+msgstr "Restableix-ho tot"
+
+msgid "One page has to stay visible."
+msgstr "Una pàgina ha de quedar visible."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Voleu tornar a mostrar tot el que heu amagat als ajustos de procés, filament "
+"i impressora?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "La pàgina «Freqüent» recupera els seus ajustos per defecte."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "D'acord i Aplica també canvien els ajustos a la vista personalitzada."
+
+msgid "Settings view layout"
+msgstr "Disposició de la vista de la configuració"
+
+msgid "Import a settings view layout"
+msgstr "Importa una disposició de la vista de la configuració"
+
+msgid "The file cannot be read."
+msgstr "No es pot llegir el fitxer."
+
+msgid "The file holds no settings view layout."
+msgstr "El fitxer no conté cap disposició de la vista de la configuració."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"La disposició prové d'un EdgeSlicer més nou. S'omet el que aquesta versió no "
+"coneix."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"La disposició s'ha carregat. Feu clic a D'acord o Aplica per usar-la, o a "
+"Desfer per descartar-la."
+
+msgid "Export the settings view layout"
+msgstr "Exporta la disposició de la vista de la configuració"
+
+msgid "The file could not be saved."
+msgstr "No s'ha pogut desar el fitxer."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"L'extrusor (%1%) no té cap broquet utilitzable. Comproveu-lo abans "
+"d'imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"L'extrusor (%1%) i el seu bastidor no tenen cap broquet utilitzable de %2% "
+"mm, que és el que fa servir aquest projecte. Afegiu-ne un abans d'imprimir."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"La impressora no informa de la mida del broquet de l'extrusor (%1%). Aquest "
+"projecte fa servir %2% mm: comproveu el broquet abans d'imprimir."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"L'extrusor (%1%) té un broquet de %2% mm, i aquest projecte fa servir %3% "
+"mm. Canvieu-lo abans d'imprimir."
+
+msgid "no usable nozzle"
+msgstr "cap broquet utilitzable"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "té %1% mm, cal %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Els canvis d'eina no s'enceben al farciment en imprimir per objecte. "
+"Imprimiu per capa o activeu la torre de purga."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"Els canvis d'eina no s'enceben al farciment en el mode de gerro en espiral, "
+"que no n'imprimeix."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"Els canvis d'eina no s'enceben al farciment amb un timelapse suau, que "
+"necessita la torre de purga."
 
 #. hint:Precise wall
 msgid ""
@@ -62943,6 +63844,110 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "La purga després del canvi de filament es farà dins dels farciments dels "
+#~ "objectes. Això pot reduir la quantitat de residus i disminuir el temps "
+#~ "d'impressió. Si els perímetres estan impresos amb filament transparent, "
+#~ "el farciment de color mixt es veurà a l'exterior. No tindrà cap efecte, "
+#~ "tret que s'habiliti la Torre de Purga."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "La purga després d'un canvi de filament es farà dins dels suports dels "
+#~ "objectes. Això pot reduir la quantitat de residus i el temps d'impressió. "
+#~ "No tindrà efecte si la torre de purga no està activada. S'ignora per a un "
+#~ "objecte amb l'Origen del filament d'interfície de suport definit a "
+#~ "Perímetre més proper: el seu suport manté el color que ja se li ha fet "
+#~ "coincidir en lloc d'utilitzar-se per purgar."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Com mostra la barra lateral les pàgines de la configuració del procés, "
+#~ "dels objectes i de la placa (Qualitat, Força, Velocitat...).\n"
+#~ "Pestanyes de text: pestanyes amb noms a sobre de la configuració.\n"
+#~ "Icones al costat de la barra lateral: icones petites que surten de la "
+#~ "barra lateral cap a la vista 3D, cosa que deixa més espai per a la "
+#~ "configuració. Assenyaleu una icona per veure'n el nom. Mentre la barra "
+#~ "lateral flota, es mostren les pestanyes amb noms."
+
+#~ msgid "Filament Management"
+#~ msgstr "Gestió de filaments"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Configuració amagada per la vista Bambu"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "L'extrusor %s no té cap broquet utilitzable del diàmetre d'aquest "
+#~ "projecte."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Imprimint per objecte amb una primera base més gruixuda per a un broquet "
+#~ "més gros: la vora d'adherència d'un objecte que només toca el llit amb "
+#~ "aquell broquet la imprimeix aquell broquet a l'alçada de primera capa de "
+#~ "la placa, massa prima per aguantar bé. Imprimiu per capes, o desactiveu "
+#~ "la vora d'adherència per a aquell objecte."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Si s'activa, la torre de purga no s'imprimirà a les capes sense canvis "
+#~ "d'eina. A les capes amb un canvi d'eina, l'extrusor baixarà per imprimir "
+#~ "la torre de purga, de manera que la torre queda per sota del model i el "
+#~ "capçal ha de baixar fins a ella. Es rebutgen les disposicions en què això "
+#~ "xocaria amb un objecte ja imprès. No té cap efecte amb el timelapse suau, "
+#~ "que necessita una torre a cada capa."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "un moviment corb tindria una alçada no vàlida (les anul·lacions de "
+#~ "desenvolupador no ho poden canviar)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "un moviment corb arribaria a Z %1% mm, per sota de la primera capa (Z %2% "
+#~ "mm) (les anul·lacions de desenvolupador no ho poden canviar)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% en sòlid (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Base PEI Llisa / Base d'Alta Temperatura"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

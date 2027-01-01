@@ -57,6 +57,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpPickerRules.hpp
     Mcp/McpProtocol.cpp
     Mcp/McpProtocol.hpp
+    Mcp/McpCustomView.cpp
+    Mcp/McpCustomView.hpp
     Mcp/McpReach.cpp
     Mcp/McpReach.hpp
     Mcp/McpReplay.cpp

@@ -1,4 +1,5 @@
 #include "MsgDialog.hpp"
+#include "Widgets/TextSize.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "RemoteAccess.hpp"
 #include <boost/log/trivial.hpp>
@@ -312,7 +313,10 @@ static void add_msg_content(wxWindow* parent, wxBoxSizer* content_sizer, wxStrin
         msg_lines++;
     }
 
-    wxFont      font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
+    wxFont      font = Label::ScaledFont(wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT));
+    // The HTML window takes whole points: measure the text below with the same.
+    if (!text_size_is_default())
+        font.SetPointSize(font.GetPointSize());
     wxFont      monospace = wxGetApp().code_font();
     wxColour    text_clr = wxGetApp().get_label_clr_default();
     wxColour    bgr_clr = parent->GetBackgroundColour();
@@ -368,6 +372,8 @@ static void add_msg_content(wxWindow* parent, wxBoxSizer* content_sizer, wxStrin
         msg = wrapped_text->GetLabel();
         wrapped_text->Destroy();
         wxClientDC dc(parent);
+        if (!text_size_is_default())
+            dc.SetFont(font);
         wxSize msg_sz = dc.GetMultiLineTextExtent(msg);
 
         page_size = wxSize(std::min(msg_sz.GetX(), 68 * em),

@@ -7,6 +7,11 @@
 
 #include <boost/log/trivial.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
 namespace Slic3r {
 
 BuildVolume::BuildVolume(const std::vector<Vec2d> &printable_area, const double printable_height) : m_bed_shape(printable_area), m_max_print_height(printable_height)
@@ -277,7 +282,108 @@ BuildVolume::ObjectState object_state_templ(const indexed_triangle_set &its, con
     return inside ? (outside ? BuildVolume::ObjectState::Colliding : BuildVolume::ObjectState::Inside) : BuildVolume::ObjectState::Outside;
 }
 
+// Whether the convex polygon `poly` (a triangle or a cut one, seen from above, maybe seen edge-on) overlaps the convex
+// `bed` shrunk by `shrink`: no edge of either separates the two.
+static bool overlaps_convex_bed(const std::vector<Vec2d> &poly, const std::vector<Vec2d> &bed, double shrink)
+{
+    const auto separated_by_an_edge_of = [&](const std::vector<Vec2d> &edges) {
+        for (size_t i = 0, prev = edges.size() - 1; i < edges.size(); prev = i++) {
+            const Vec2d  along  = edges[i] - edges[prev];
+            const double length = along.norm();
+            if (length < EPSILON)
+                continue;
+            const Vec2d axis(-along.y() / length, along.x() / length);
+            const auto  range = [&axis](const std::vector<Vec2d> &pts) {
+                double lo = std::numeric_limits<double>::max(), hi = std::numeric_limits<double>::lowest();
+                for (const Vec2d &p : pts) {
+                    const double d = axis.dot(p);
+                    lo = std::min(lo, d);
+                    hi = std::max(hi, d);
+                }
+                return std::make_pair(lo, hi);
+            };
+            const auto [poly_lo, poly_hi] = range(poly);
+            const auto [bed_lo, bed_hi]   = range(bed);
+            if (poly_hi <= bed_lo + shrink || poly_lo >= bed_hi - shrink)
+                return true;
+        }
+        return false;
+    };
+    return !separated_by_an_edge_of(bed) && !separated_by_an_edge_of(poly);
+}
+
+// Distance of `center` to the convex polygon, 0 inside.
+static double distance_to_convex(const std::vector<Vec2d> &poly, const Vec2d &center)
+{
+    bool   left = false, right = false;
+    double nearest = std::numeric_limits<double>::max();
+    for (size_t i = 0, prev = poly.size() - 1; i < poly.size(); prev = i++) {
+        const Vec2d  along = poly[i] - poly[prev], to = center - poly[prev];
+        const double side  = cross2(along, to), len2 = along.squaredNorm();
+        left  |= side > 0.;
+        right |= side < 0.;
+        const double t = len2 > 0. ? std::clamp(along.dot(to) / len2, 0., 1.) : 0.;
+        nearest = std::min(nearest, (to - t * along).norm());
+    }
+    return left != right ? 0. : nearest;
+}
+
+bool BuildVolume::crosses_bed(const indexed_triangle_set &its, const Transform3f &trafo) const
+{
+    // Touching the edge of the bed is not crossing it.
+    constexpr double shrink = 0.01;
+
+    std::vector<Vec3d> vertices;
+    vertices.reserve(its.vertices.size());
+    double min_z = std::numeric_limits<double>::max();
+    for (const stl_vertex &v : its.vertices) {
+        vertices.emplace_back((trafo * v).cast<double>());
+        min_z = std::min(min_z, vertices.back().z());
+    }
+    // Wholly above what the printer reaches: the vertices already say all there is.
+    if (vertices.empty() || (m_max_print_height > 0. && min_z >= m_max_print_height))
+        return false;
+
+    std::vector<Vec2d> bed;
+    if (m_type != BuildVolume_Type::Circle)
+        for (const Point &p : m_convex_hull.points)
+            bed.emplace_back(unscaled<double>(p.cast<double>().eval()));
+    const Vec2d  center = unscaled<double>(m_circle.center);
+    const double radius = unscaled<double>(m_circle.radius);
+    const Vec2d  bed_min = m_bboxf.min.head<2>(), bed_max = m_bboxf.max.head<2>();
+
+    std::vector<Vec2d> above;
+    for (const stl_triangle_vertex_indices &tri : its.indices) {
+        const Vec3d *pts[3] = { &vertices[tri(0)], &vertices[tri(1)], &vertices[tri(2)] };
+        if (std::max({ pts[0]->x(), pts[1]->x(), pts[2]->x() }) <= bed_min.x() || std::min({ pts[0]->x(), pts[1]->x(), pts[2]->x() }) >= bed_max.x() ||
+            std::max({ pts[0]->y(), pts[1]->y(), pts[2]->y() }) <= bed_min.y() || std::min({ pts[0]->y(), pts[1]->y(), pts[2]->y() }) >= bed_max.y())
+            continue;
+        // The part above the bed.
+        above.clear();
+        for (int i = 0, prev = 2; i < 3; prev = i++) {
+            const Vec3d &a = *pts[prev], &b = *pts[i];
+            const bool   a_above = a.z() > SceneEpsilon, b_above = b.z() > SceneEpsilon;
+            if (a_above != b_above)
+                above.emplace_back((a + (b - a) * ((SceneEpsilon - a.z()) / (b.z() - a.z()))).head<2>());
+            if (b_above)
+                above.emplace_back(b.head<2>());
+        }
+        if (above.empty())
+            continue;
+        if (m_type == BuildVolume_Type::Circle ? distance_to_convex(above, center) < radius - shrink : overlaps_convex_bed(above, bed, shrink))
+            return true;
+    }
+    return false;
+}
+
 BuildVolume::ObjectState BuildVolume::object_state(const indexed_triangle_set& its, const Transform3f& trafo, bool may_be_below_bed, bool ignore_bottom) const
+{
+    const ObjectState state = this->object_state_by_vertices(its, trafo, may_be_below_bed, ignore_bottom);
+    // Not one vertex over the bed: a bar right across it, a sheet larger than it, a cross on its corner.
+    return state == ObjectState::Outside && this->crosses_bed(its, trafo) ? ObjectState::Colliding : state;
+}
+
+BuildVolume::ObjectState BuildVolume::object_state_by_vertices(const indexed_triangle_set& its, const Transform3f& trafo, bool may_be_below_bed, bool ignore_bottom) const
 {
     switch (m_type) {
     case BuildVolume_Type::Rectangle:

@@ -1250,6 +1250,49 @@ TEST_CASE("Klipper RESTORE_GCODE_STATE MOVE=1 travels back to the saved position
     CHECK_THAT(extrusion.feedrate, Catch::Matchers::WithinAbs(50., 1e-3));
 }
 
+// Ported from OrcaSlicer #18714 (Klipper half only). Edge has no process_VG1; virtual flush
+// stays on process_virtual_flush_move / ;VG1. Edge has no initialize_result_moves().
+TEST_CASE("Remaining time runs down to the end when arcs follow a move that is not a G1 line", "[GCodeProcessor][ArcFitting][Regression]")
+{
+    // The M73 lines are placed by counting moves, and an arc counts once per chord. A move the estimate makes
+    // up for another command has no G1 line, so counting it would shift every arc after it.
+    const auto [flavor, not_g1] = GENERATE(table<GCodeFlavor, std::string>({
+        { gcfKlipper, "" },
+        { gcfKlipper, "SAVE_GCODE_STATE NAME=park\nG1 X50 Y50 F3000\nRESTORE_GCODE_STATE NAME=park MOVE=1\n" },
+    }));
+    CAPTURE(not_g1);
+
+    // Half circles with a varying number of straight moves between them, ending with an arc.
+    const std::string arc   = "G2 X20 Y0 I10 J0 E1 F1200\n";
+    std::string       gcode = "G90\nM83\nG1 X10 Y10 Z0.2 F3000\n" + not_g1 + "G91\n";
+    for (int i = 0; i < 60; ++i) {
+        gcode += arc;
+        for (int line = 0; line < i % 7; ++line)
+            gcode += "G1 X-10 E0.5\n";
+    }
+    gcode += arc;
+
+    const boost::filesystem::path temp = Test::scratch_path();
+    const ScopeGuard              remove_temp([&temp] { boost::filesystem::remove(temp); });
+    save_string_file(temp, gcode);
+    FullPrintConfig config;
+    config.gcode_flavor.value = flavor;
+    Print           print;
+    GCodeProcessor  processor;
+    processor.set_print(&print);
+    processor.apply_config(config);
+    processor.initialize(temp.string());
+    processor.process_buffer(gcode);
+    processor.finalize(true);
+
+    std::string out;
+    load_string_file(temp, out);
+    const size_t last = out.rfind("M73 P");
+    REQUIRE(last != std::string::npos);
+    // The last arc ends the print. The percentage is rounded down.
+    CHECK(std::stoi(out.substr(last + 5)) >= 99);
+}
+
 // Ported from OrcaSlicer #18391. Nozzle temperatures of the extrusions of Marlin G-code,
 // streamed with `filaments` filaments. Edge has no is_imex; T is read as a filament except on Bambu.
 namespace {

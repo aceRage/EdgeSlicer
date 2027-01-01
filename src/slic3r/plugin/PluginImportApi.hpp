@@ -118,6 +118,9 @@ struct ImportCall
     bool                  may_block_on_ui = true;  // false in a slicing step
     bool                  during_load     = false; // the plugin is being imported
     std::function<bool()> cancelled;
+    // The plugin runs without the sandbox by the user's choice (design 2.5): its consent is treated as
+    // given; an explicit "turned off" on its card is still honoured, and every content check stays.
+    bool                  unconfined      = false;
 };
 
 struct ImportOutcome

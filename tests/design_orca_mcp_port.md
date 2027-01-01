@@ -1200,6 +1200,7 @@ extension, all in agent test mode only, on our GUI-thread handlers; of upstream'
 | `plate_list`, `plate_select {plate}` | plates, slice state, time and filament, `gcode_file` | `no_such_plate` |
 | `plate_slice {plates, timeout_s}` | slices and waits; `done` or `superseded`, per plate `ok`, `error`, `skipped` | `plate_empty`, `slicing`, `timeout` |
 | `view_set {tab}` | Prepare or Preview | `not_sliced` (the Preview tab would slice by itself) |
+| `view_set {settings_view, custom_view}` | the settings view (basic, advanced, bambu, custom) and what the Custom view hides: `base`, `reset`, `show` and `hide` with pages, sections and settings | `no_such_page`, `no_such_section`, `no_such_setting`, `last_page` |
 | `preset_list {type, query, limit}` | the presets the selectors offer, and the selection | |
 | `preset_select {type, name, slot, unsaved}` | selects without asking; `unsaved` is refuse, discard or keep | `unsaved_changes`, `no_such_preset`, `incompatible`, `slicing` |
 | `settings_get {scope, keys}` | values of the edited printer, process or filament preset | secrets are not read |

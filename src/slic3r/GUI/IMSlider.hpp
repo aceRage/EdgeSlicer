@@ -99,6 +99,8 @@ public:
 
     void SetDrawMode(bool is_sequential_print);
     void SetDrawMode(DrawMode mode) { m_draw_mode = mode; }
+    // Not while several copies are printed by object: none of what is set at a height is printed then.
+    bool can_add_to_layer() const { return m_draw_mode != dmSequentialFffPrint; }
     //BBS
     void SetExtraStyle(long style) { m_extra_style = style; }
     void SetManipulationMode(Mode mode) { m_mode = mode; }
@@ -127,7 +129,8 @@ public:
     bool switch_one_layer_mode();
     void show_go_to_layer(bool show) { m_show_go_to_layer_dialog = show; }
 
-    bool render(int canvas_width, int canvas_height);
+    // Edge: top_inset: of canvas_height, what a vertical slider keeps free at the top.
+    bool render(int canvas_width, int canvas_height, float top_inset = 0.f);
 
     //BBS update scroll value changed
     bool is_dirty() { return m_dirty; }
@@ -163,7 +166,6 @@ public:
     static const std::string& custom_gcode_to_store(const std::string& in_field, const std::string& of_layer);
 
 protected:
-    bool can_add_to_layer() const { return m_draw_mode != dmSequentialFffPrint; }
     void add_custom_gcode(std::string custom_gcode);
     void add_code_as_tick(Type type, int selected_extruder = -1);
     void delete_tick(const TickCode& tick);

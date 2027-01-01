@@ -16,6 +16,7 @@
 #include "PrintConfig.hpp"
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -56,6 +57,7 @@ struct PrinterNozzle
     int              wear{ -1 };             // -1 = not reported
     std::string      fila_id;                // filament last used in the nozzle ("fila_id"), may be empty
     std::string      color;                  // its colour ("color_m"), may be empty
+    bool             size_reported{ true };  // false: the report named no size and `diameter` is a stand-in
     int              addr{ -1 };             // rack position the printer names (H3C "addr_id"), -1 = not reported;
                                              // a rack with these is positional: a missing position is an empty slot
 
@@ -115,6 +117,27 @@ std::vector<std::map<NozzleVolumeType, int>> extruder_nozzle_stats(const Printer
 std::vector<std::string> extruder_nozzle_stats_strings(const PrinterState &state, size_t extruder_count,
                                                        const std::vector<double> &preset_diameters = {});
 
+// What the project keeps of the reported nozzles: as above, but an extruder without a rack always counts its one nozzle, also
+// while another size is mounted (or none is reported). The plate is sliced for the project's size, which has to be mounted before
+// the print; a count of 0 would tell Bambu Studio that the extruder has no nozzle at all.
+std::vector<std::string> project_nozzle_stats_strings(const PrinterState &state, size_t extruder_count,
+                                                      const std::vector<double> &preset_diameters);
+
+// An extruder without a usable nozzle of the project's size.
+struct NozzleShortfall
+{
+    int                 extruder{ -1 }; // logical 0/1
+    double              wanted{ 0. };   // the project's size; 0 = not known
+    std::vector<double> sizes;          // what it has instead, each size once; empty = no size reported
+    bool                rack{ false };  // it takes its nozzles from a rack
+};
+// Empty when the extruder has such a nozzle, or when the printer reports no nozzles at all (nothing to compare, as at send time).
+std::optional<NozzleShortfall> nozzle_shortfall(const PrinterState &state, int extruder, const std::vector<double> &preset_diameters);
+// The warning for the arrangement window: names both sizes and says what to do before the print.
+std::string nozzle_shortfall_text(const NozzleShortfall &shortfall);
+// The short form for a headline: "has 0.4 mm, needs 0.2 mm".
+std::string nozzle_shortfall_label(const NozzleShortfall &shortfall);
+
 // Stable fingerprint of the parts of the printer state that matter for an arrangement: which
 // printer, the AMS layout per extruder, what is loaded in each tray (colour + type) and the
 // usable nozzles. Report noise (humidity, temperatures, remaining %) is not part of it.
@@ -167,9 +190,12 @@ double color_distance(const std::string &a, const std::string &b);
 // keep_off: per logical extruder, the filaments (0-based) its nozzle does not reach on this plate
 // (filaments_to_keep_off(), FilamentMapDecision.hpp). Such a filament goes to the other extruder, on that one's
 // closest tray, or on none when it has none. One kept off both extruders goes where it would without the list.
+// preset_diameters: the project's nozzle sizes. While only one extruder has a nozzle of its size, a filament goes there when
+// that extruder has a spool that matches about as well.
 Arrangement propose_arrangement(const PrinterState &state, const std::vector<ProjectFilament> &used,
                                 size_t filament_count, const std::vector<int> &prior_map,
-                                const std::vector<std::set<int>> &keep_off = {});
+                                const std::vector<std::set<int>> &keep_off = {},
+                                const std::vector<double> &preset_diameters = {});
 
 // True when every used filament sits on one extruder although the printer has loaded trays
 // feeding both - worth a hint in the dialog (Bambu's own auto grouping did exactly this on the
@@ -182,18 +208,22 @@ bool all_on_one_side_with_trays_on_both(const Arrangement &arr, const PrinterSta
 // choose it, as in BambuStudio's tray picker).
 std::vector<Tray> trays_for_extruder(const PrinterState &state, int logical_extruder);
 
-// Problems that make an arrangement unusable as confirmed (empty = fine). The GUI words them.
+// Problems of an arrangement (empty = fine). Only TrayOnOtherExtruder stops the slice.
 struct Issue
 {
     enum class Kind {
         TrayOnOtherExtruder, // a filament's tray feeds the other extruder (the printer would re-arrange or refuse)
         TrayMissing,         // the chosen tray is no longer loaded (checked only with a report)
-        NoNozzleOnExtruder,  // an extruder gets filaments but has no usable nozzle (checked only when nozzles are reported)
+        NoNozzleOnExtruder,  // an extruder gets filaments but has no nozzle of the project's size now. A warning: it can be
+                             // changed before the print, and the send step checks it again
     };
     Kind    kind;
     int     filament{ -1 }; // 0-based, for the tray issues
     TrayRef tray;
     int     extruder{ -1 }; // logical 0/1
+    NozzleShortfall nozzle; // for NoNozzleOnExtruder
+
+    bool blocking() const { return kind == Kind::TrayOnOtherExtruder; }
 };
 std::vector<Issue> validate_arrangement(const Arrangement &arr, const PrinterState &state,
                                         const std::vector<ProjectFilament> &used, size_t extruder_count,
@@ -217,6 +247,10 @@ struct Confirmation
     static Confirmation deserialize(const std::string &s); // empty on error
 };
 
+// Whether a tray confirmed before slicing is still the one to print a filament from: the send dialog can stand on another
+// printer, and a tray can hold another spool by now. Colours may differ, as when the tray was confirmed.
+bool confirmed_tray_fits(const Confirmation &stored, const std::string &dev_id, const std::string &filament_type, const std::string &tray_type);
+
 // Fingerprint of what the plate prints with: used filament indices + colour + type.
 std::string filaments_fingerprint(const std::vector<ProjectFilament> &used);
 
@@ -231,10 +265,15 @@ enum class ConfirmReason {
     UserRequested,    // opened from the Slice menu to change the arrangement
 };
 
+// Whether all that changed since `old_fp` (state_fingerprint()) is that an extruder without a rack got a nozzle of the project's
+// size, of the same type: what the arrangement window asked for. Nothing about the arrangement or the slice is outdated then.
+bool only_project_nozzles_mounted(const std::string &old_fp, const PrinterState &state, const std::vector<double> &preset_diameters);
+
 // Whether the pre-slice confirmation must be shown for this plate. current_map is the plate's
-// current 1-based map (empty = not manual).
+// current 1-based map (empty = not manual). preset_diameters: the project's nozzle sizes (only_project_nozzles_mounted()).
 ConfirmReason needs_confirmation(const Confirmation &stored, const PrinterState &state,
-                                 const std::vector<ProjectFilament> &used, const std::vector<int> &current_map);
+                                 const std::vector<ProjectFilament> &used, const std::vector<int> &current_map,
+                                 const std::vector<double> &preset_diameters = {});
 
 // Who is starting a slice of a plate whose arrangement may be unconfirmed.
 enum class SliceTrigger {
@@ -257,7 +296,8 @@ SliceGate slice_gate(ConfirmReason reason, SliceTrigger trigger);
 
 // Whether a plate sliced against sliced_dev/sliced_fp must be invalidated now that the selected
 // printer is state. Going offline (no report) never invalidates; a different printer, a changed
-// state fingerprint, or a printer appearing after an unsynced slice does.
-bool slice_invalidated_by(const std::string &sliced_dev, const std::string &sliced_fp, const PrinterState &state);
+// state fingerprint, or a printer appearing after an unsynced slice does. Mounting the nozzles the slice is for does not.
+bool slice_invalidated_by(const std::string &sliced_dev, const std::string &sliced_fp, const PrinterState &state,
+                          const std::vector<double> &preset_diameters = {});
 
 }} // namespace Slic3r::DualNozzleSync

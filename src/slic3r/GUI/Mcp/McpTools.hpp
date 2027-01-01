@@ -59,7 +59,8 @@ void register_painting_tools(CommandCatalog& catalog); // Painting (Y1): paint_f
 // multi-material paint, is refused; clearing never is (owner D3, 2026-12-18). For tests.
 std::string paint_depth_refusal(bool depth_bounded, bool object_mm_painted, bool multi_material_kind, bool clearing);
 void register_preset_tools(CommandCatalog& catalog);  // Presets: vendor_list, preset_add_system, preset_list, preset_select, settings_get, settings_set
-// Edge, settings reach (2026-12-12): settings_list_pages, settings_page_select, project_get_settings, project_set_settings.
+// Edge, settings reach (2026-12-12): settings_list_pages, settings_page_select, settings_groups,
+// settings_group_fold, project_get_settings, project_set_settings.
 void register_reach_tools(CommandCatalog& catalog);
 // Edge: windows that only open next to a live printer, opened on sample data: skip_objects_sample.
 void register_sample_tools(CommandCatalog& catalog);

@@ -341,6 +341,8 @@ public:
     // Bambu tags) for Bambu Lab printers; false for a non-Bambu printer set to wipe_tower_type
     // Type 1, whose export reads the compatible tags.
     void set_bbl_gcode_tags(bool bbl) { m_bbl_gcode_tags = bbl; }
+    // A tower of "Prime tower per object": see wipe_tower_sparse_layers_skipped().
+    void set_object_tower(const PrintConfig &config);
     // Edge (consistent layer time PR 4, tests/design_consistent_layer_time.md 6.4): the time tower. The tower is printed
     // on every layer at its full depth; a layer with no tool change prints the wall and `loops` loops inside it, all but
     // the last between CLT_PACE tags (the G-code stage slows them down to spend the time a layer lacks), the last at
@@ -477,7 +479,7 @@ public:
     const Polygon &get_first_layer_wall() const { return m_first_layer_wall; }
     // Extruded outer walls (and brim loops) per print_z, in the tower frame (rib wall only).
     const std::map<float, Polylines> &get_outer_wall() const { return m_outer_wall; }
-    // The same for a wall without ribs, without its brim. The conflict checker reads it; the object brim does not.
+    // The same for a wall without ribs. The conflict checker reads it; the object brim does not.
     const std::map<float, Polylines> &get_plain_wall() const { return m_plain_wall; }
     // The outermost line on the bed, in the tower frame: the last brim loop, or the wall without a brim, of the lowest
     // layer that is printed. What the object brims keep to.
@@ -617,7 +619,8 @@ public:
         float               cooling_final_speed = 0.f;
         float               ramming_line_width_multiplicator = 1.f;
         float               ramming_step_multiplicator = 1.f;
-        float               max_e_speed = std::numeric_limits<float>::max();
+        float               max_e_speed = std::numeric_limits<float>::max(); // the largest float = no limit
+        bool                has_flow_limit() const { return max_e_speed < std::numeric_limits<float>::max(); }
         // Edge: the filament's flow by layer height (empty = none), and max_e_speed held to it.
         AdaptiveFlowTable   flow_table;
         float               max_e_speed_at(float layer_height) const
@@ -643,7 +646,7 @@ public:
         float               max_layer_height      = 0.f;
         // Bambu Studio 2.9.1 nozzle-change ramming; .first an extruder change, .second a hotend change.
         std::pair<float, float> change_length        { 0.f, 0.f }; // filament_change_length(_nc), mm of filament
-        std::pair<float, float> max_e_ramming_speed  { 0.f, 0.f }; // mm/s of filament
+        std::pair<float, float> max_e_ramming_speed  { 0.f, 0.f }; // mm/s of filament, 0 = no limit (rams at the tower's speed)
         std::pair<float, float> ramming_travel_time  { 0.f, 0.f }; // s
         std::pair<int, int>     precool_target_temp  { 0, 0 };     // 0 = no pre-cooling
         // Seconds the nozzle needs to cool to the pre-cool target, per logical extruder (hotend_cooling_rate).
@@ -1285,6 +1288,9 @@ private:
 // Bambu Studio 2.9.1: how far the side scrape takes the nozzle outside the tower wall (wall gap + scrape length),
 // 0 with the scrape off. The tower collision checks grow the tower by it.
 double prime_tower_side_scrape_margin(const PrintConfig &config);
+// How far (mm) an object's supports and raft reach past its outline on the bed, from the settings alone: what a prime tower
+// beside it keeps clear of before anything is sliced. support_expansion: of normal supports, 0 for tree supports.
+double object_support_reach(bool supports, bool raft, double support_expansion, double raft_expansion, double first_layer_expansion);
 
 // Bambu Studio 2.9.1 apply_wipe_tower_tail_slowdown(): the last tail_volume mm3 (<= 0: all) of a tower visit's G-code at
 // speed_factor of its feedrate, splitting the move the tail starts in. Exposed for the tests.
@@ -1300,10 +1306,17 @@ void wipe_tower_tail_slowdown(std::string &gcode, float tail_volume, float speed
 // timelapse puts a tower on every layer, so no layer is ever dropped and the tower keeps following
 // the object even though the option is on. Tower planning, G-code emission and the clearance
 // validator all ask this single question, so none of them can compact on its own.
-bool wipe_tower_sparse_layers_skipped(const PrintConfig &config);
+// object_tower: a tower of "Prime tower per object" prints every layer too. It stands a few mm from its own object, which
+// is taller than the nozzle tip is long at almost every filament change, so the head could not come down to a lower tower.
+bool wipe_tower_sparse_layers_skipped(const PrintConfig &config, bool object_tower = false);
 
 // A planned layer prints no tower at all when its only toolchange keeps the same filament.
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);
+
+// Whether a printed tower layer would drop a change to new_tool without a word: the layer was planned as if new_tool were
+// already loaded, and such a result holds no place for the change's G-code. A plan without new_tool at all is another
+// fault, which the export reports itself.
+bool wipe_tower_layer_drops_change(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes, int new_tool);
 
 // Print z the compacted tower reaches on every planned layer. Sparse layers carry over the
 // previous value, so the tower falls one layer height behind the object for each of them. base_z is
@@ -1325,7 +1338,7 @@ float last_emitted_wipe_tower_z_nonbbl(const std::vector<std::vector<WipeTower::
 // Whether sparse layers are really combined. Skipping them outright is the stronger answer to the
 // same problem and wins over this; smooth timelapse and wrapping detection need a tower on every
 // layer, so they rule it out too.
-bool wipe_tower_sparse_layers_combined(const PrintConfig &config);
+bool wipe_tower_sparse_layers_combined(const PrintConfig &config, bool object_tower = false);
 
 // A planned layer folded into a later, thicker one prints nothing at all.
 bool wipe_tower_layer_is_combined_away(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes);

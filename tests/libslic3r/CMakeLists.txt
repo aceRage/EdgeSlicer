@@ -4,6 +4,7 @@ add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_3mf.cpp
 	test_auto_drop.cpp
+	test_build_volume_crossing.cpp
 	test_3mf_metadata.cpp
 	test_model_rotate_center.cpp
 	test_apply_transform.cpp
@@ -25,6 +26,9 @@ add_executable(${_TEST_NAME}_tests
 	test_max_flow_test.cpp
 	test_bambu_parity_overhang_overrides.cpp
 	test_bambu_ui_keys.cpp
+	test_custom_view.cpp
+	test_custom_view_edit.cpp
+	test_settings_folds.cpp
 	test_settings_view.cpp
 	test_bambu_nil_override.cpp
 	test_object_filament_overrides.cpp
@@ -44,6 +48,7 @@ add_executable(${_TEST_NAME}_tests
 	test_reload_from_disk_match.cpp
 	test_arrange_support_clearance.cpp
 	test_arrange_seq_print.cpp
+	test_arrange_align_y.cpp
 	test_arrange_scoring.cpp
 	test_arrange_compacted_tower.cpp
 	test_arrange_results.cpp
@@ -216,6 +221,9 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_rack_slots.cpp
 	test_h2c_rack_group_id.cpp
 	test_nozzle_strip_model.cpp
+	test_printer_section_layout.cpp
+	test_sidebar_layout.cpp
+	test_sidebar_sections.cpp
 	test_nozzle_rack_memory.cpp
 	test_mixed_filament_color_golden.cpp
 	test_triangle_selector.cpp

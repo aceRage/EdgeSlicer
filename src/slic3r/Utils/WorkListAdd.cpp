@@ -77,8 +77,12 @@ Plan plan(const PlateJob& plate, const Choice& choice)
     for (double d : plate.nozzles)
         if (std::isfinite(d) && d > 0) nozzles.push_back(d);
     json fil = json::array();
-    for (const Filament& f : plate.filaments)
+    for (const Filament& f : plate.filaments) {
         fil.push_back({ { "index", f.index }, { "type", f.type }, { "colour", f.colour }, { "grams", std::isfinite(f.grams) ? f.grams : 0.0 } });
+        if (f.tool >= 0) fil.back()["tool"] = f.tool;
+        if (std::isfinite(f.nozzle) && f.nozzle > 0) fil.back()["nozzle"] = f.nozzle;
+        if (!f.flow.empty()) fil.back()["flow"] = f.flow;
+    }
 
     std::string title = trim(plate.plate_name);
     if (title.empty()) title = trim(plate.project_title);
@@ -121,6 +125,21 @@ long long read_rev(const Call& call)
     return j.is_object() && j.contains("rev") && j["rev"].is_number_integer() ? j["rev"].get<long long>() : -1;
 }
 
+std::string pool_problem(const Call& call, const std::string& job_id)
+{
+    if (job_id.empty()) return std::string();
+    std::pair<int, std::string> res { 503, "" };
+    try { res = call("GET", "", ""); } catch (...) {}
+    const json j = res.first == 200 ? parse(res.second) : json();
+    if (!j.is_object() || !j.contains("jobs") || !j["jobs"].is_array()) return std::string();
+    for (const json& row : j["jobs"]) {
+        if (!row.is_object() || !row.contains("id") || row["id"] != job_id || !row.contains("compat") || !row["compat"].is_object()) continue;
+        const json& c = row["compat"];
+        if (c.contains("state") && c["state"] == "none" && c.contains("text") && c["text"].is_string()) return c["text"].get<std::string>();
+    }
+    return std::string();
+}
+
 std::pair<int, std::string> post_job(const Call& call, const std::function<json(long long)>& make_body, long long& rev)
 {
     if (rev < 0) rev = read_rev(call);
@@ -138,6 +157,43 @@ std::pair<int, std::string> post_job(const Call& call, const std::function<json(
         break;
     }
     return res;
+}
+
+bool printer_refused(int status, const std::string& reply_body)
+{
+    if (status < 400) return false;
+    const json        j    = parse(reply_body);
+    const std::string code = j.is_object() && j.contains("code") && j["code"].is_string() ? j["code"].get<std::string>() : std::string();
+    return code == "unknown_printer" || code == "not_a_target" || code == "model_mismatch";
+}
+
+std::string all_plates_sentence(int added, size_t count, const std::string& where, const std::string& first_error)
+{
+    if (added <= 0) return first_error.empty() ? std::string("Not added to the Work List.") : first_error;
+    std::string s = std::to_string(added);
+    if ((size_t) added < count) s += " of " + std::to_string(count);
+    s += count == 1 ? " sliced plate" : " sliced plates";
+    s += " added to the Work List" + (where.empty() ? std::string() : " (" + where + ")") + ".";
+    if (!first_error.empty()) {
+        // The rest was not: only the reason, the sentence above already says what happened.
+        static const std::string lead = "Not added to the Work List: ";
+        std::string              why  = first_error.compare(0, lead.size(), lead) == 0 ? first_error.substr(lead.size()) : first_error;
+        if (!why.empty()) why[0] = (char) std::toupper((unsigned char) why[0]);
+        s += " " + why;
+    }
+    return s;
+}
+
+std::string toolheads_wire(const std::map<int, int>& chosen, const std::vector<int>& used_filaments, int toolheads)
+{
+    std::string wire;
+    for (int f : used_filaments) {
+        const auto it = chosen.find(f);
+        if (f < 0 || it == chosen.end() || it->second < 0 || it->second >= toolheads) continue;
+        if (!wire.empty()) wire += ",";
+        wire += std::to_string(f) + ":" + std::to_string(it->second);
+    }
+    return wire;
 }
 
 std::string where_text(const Plan& plan, const std::string& printer_name)

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6202,6 +6202,13 @@ msgstr ""
 "Kraschrapporter är på. Inställningar > Allmän > Integritet stänger av dem "
 "igen."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Layoutfilen för den egna inställningsvyn kan inte läsas, så inga "
+"inställningar är dolda."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6278,6 +6285,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6628,6 +6639,25 @@ msgstr "EdgeSlicer – språkbytet misslyckades"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Layouten för den egna inställningsvyn kunde inte sparas. Den behålls tills "
+"du stänger EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Layoutfilen för den egna inställningsvyn var skadad. Den finns kvar som %s i "
+"konfigurationsmappen, och en ny har påbörjats."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s innehåller en tidigare layout: ”Anpassa vyn” kan importera den."
 
 msgid "Change Region"
 msgstr "Byt region"
@@ -11798,6 +11828,12 @@ msgstr "Förbereder utskriftsjobb"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Onormal utskrifts fil data. Vänligen bered igen"
 
+msgid "The job is not sent to these printers:"
+msgstr "Jobbet skickas inte till dessa skrivare:"
+
+msgid "Do you want to continue?"
+msgstr "Fortsätta?"
+
 msgid "There is no device available to send printing."
 msgstr "Det finns ingen enhet tillgänglig att skicka utskriften till."
 
@@ -13623,6 +13659,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Justera mot Y-axeln"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Vrider långa objekt så att långsidan ligger längs Y-axeln, om de får plats "
+"så. Tills du själv ställer in detta är det bara på för skrivare med rörlig "
+"byggplatta (i3) som skriver ut per lager, och vrider då ett objekt bara där "
+"det ger en bättre placering."
+
 msgid "X-Ray"
 msgstr "Röntgen"
 
@@ -13834,6 +13880,9 @@ msgstr "Kalibrerar"
 
 msgid "No step selected"
 msgstr "Inget steg valt"
+
+msgid "The printer is printing."
+msgstr "Skrivaren skriver ut."
 
 msgid "Auto-record Monitoring"
 msgstr "Automatisk inspelning av övervakning"
@@ -14426,6 +14475,9 @@ msgstr "Återställ fönsterlayout"
 
 msgid "Reset to default window layout"
 msgstr "Återställ till standardfönsterlayouten"
+
+msgid "Sidebar sections"
+msgstr "Sidofältets sektioner"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "Visa 3Dconnexion-inställningar"
@@ -15721,6 +15773,9 @@ msgstr "Avbruten"
 msgid "Cancel upload"
 msgstr "Avbryt uppladdning"
 
+msgid "Extruder settings"
+msgstr "Extruderinställningar"
+
 msgid "Jump to"
 msgstr "Hoppa till"
 
@@ -15860,6 +15915,25 @@ msgstr ""
 "systemförinställningen, objektet åsidosätter den eller du öppnade den från "
 "sökningen."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Du har dolt den här inställningen. Den visas eftersom värdet skiljer sig "
+"från systemprofilen eller för att objektet åsidosätter det."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Du har dolt den här inställningen. Den visas eftersom värdet inte är sparat "
+"ännu."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Du har dolt den här inställningen. Den visas eftersom du öppnade den."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Dold"
+
 msgid "Not in Bambu Studio"
 msgstr "Finns inte i Bambu Studio"
 
@@ -15933,6 +16007,10 @@ msgstr "Materialinställningar"
 msgid "Basic"
 msgstr "Grundläggande"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Egen"
+
 msgid "The most used settings."
 msgstr "De mest använda inställningarna."
 
@@ -15946,8 +16024,19 @@ msgstr ""
 "De inställningar som Bambu Studio visar, i EdgeSlicers layout. Inställningar "
 "som du har ändrat visas fortfarande."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Ditt eget val: högerklicka på en inställning, en sektionsrubrik eller en "
+"sida för att dölja den, eller använd kugghjulet. Inställningar som du har "
+"ändrat visas fortfarande."
+
 msgid "Settings view"
 msgstr "Inställningsvy"
+
+msgid "Customize view"
+msgstr "Anpassa vyn"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Ta bort aktuell platta (om den inte är den sista)"
@@ -16286,14 +16375,8 @@ msgstr "Maskinen har anslutits och är för närvarande i arbetsläge"
 msgid "Bed type"
 msgstr "Typ av byggplatta"
 
-msgid "Filament Management"
-msgstr "Filamenthantering"
-
 msgid "Flushing volumes"
 msgstr "Rensnings volymer"
-
-msgid "Color Mixing Match"
-msgstr "Matchning med färgblandning"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16312,6 +16395,9 @@ msgstr ""
 "2. Ordningen i listan Färgmappning kan skilja sig från den i listan "
 "Färgblandning."
 
+msgid "Color Mixing Match"
+msgstr "Matchning med färgblandning"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
 "Ingen modell upptäcktes. Importera en flerfärgsmodell för att fortsätta."
@@ -16329,14 +16415,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Uppdaterar listan över filament och färgblandningar..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Synkronisera filament listan från AMS"
+msgid "Click to edit preset"
+msgstr "Tryck för att redigera inställningar"
 
 msgid "Manage filament presets"
 msgstr "Hantera filamentförinställningar"
-
-msgid "Click to edit preset"
-msgstr "Tryck för att redigera inställningar"
 
 msgid "Spool Manager"
 msgstr "Spolhanterare"
@@ -16391,6 +16474,18 @@ msgstr ""
 
 msgid "Search plate, object and part."
 msgstr "Sök platta, objekt och del."
+
+msgid "Move to its own window"
+msgstr "Flytta till ett eget fönster"
+
+msgid "Own column on the left"
+msgstr "Egen kolumn till vänster"
+
+msgid "Own column on the right"
+msgstr "Egen kolumn till höger"
+
+msgid "Back to the sidebar"
+msgstr "Tillbaka till sidofältet"
 
 msgid "Pellet Configuration"
 msgstr "Pelletskonfiguration"
@@ -16496,21 +16591,21 @@ msgstr "Ställ på extruder %d: %s mm (platserna i ställets ordning)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Nozzelstorlekar i detta projekt: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Ingen process passar denna nozzelstorlek"
+
+msgid "Nozzles"
+msgstr "Nozzlar"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filament på denna platta som skrivs ut här: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Ingen process passar denna nozzelstorlek"
 
 msgid "Click to change the nozzle."
 msgstr "Klicka för att byta nozzel."
 
 msgid "Empty slot"
 msgstr "Tom plats"
-
-msgid "Extruder settings"
-msgstr "Extruderinställningar"
 
 msgid "Sync from printer"
 msgstr "Synkronisera från skrivaren"
@@ -16732,6 +16827,13 @@ msgstr ""
 "EdgeSlicer eller starta om EdgeSlicer för att se om det finns en uppdatering "
 "av systemförinställningarna."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Ingen förinställning för deras material hittades för dessa fack. Välj rätt "
+"filament för dem innan du bereder:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -16751,6 +16853,9 @@ msgid ""
 msgstr ""
 "Ingen skrivare är ansluten. Använda AMS på %s? Den kan ha ändrats sedan "
 "dess; du kan ändra vilket filament som helst i listan efteråt."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Synkronisera filament listan från AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Synkronisera filament från CANVAS"
@@ -18128,9 +18233,6 @@ msgstr "Krökta ovansidor på ett overifierat skrivhuvud"
 msgid "I understand the risk, continue"
 msgstr "Jag förstår risken, fortsätt"
 
-msgid "Do you want to continue?"
-msgstr "Fortsätta?"
-
 msgid "Confirm slicing"
 msgstr "Bekräfta beredning"
 
@@ -18174,6 +18276,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Ändrat: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Beredningen pågår fortfarande. Försök igen när den är klar."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Platta %1% har ändrats sedan den bereddes. Bered den igen och skriv sedan ut "
+"eller exportera den."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Plattorna %1% har ändrats sedan de bereddes. Bered dem igen och skriv sedan "
+"ut eller exportera dem."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18270,6 +18393,17 @@ msgstr "Bilden kunde inte tillämpas."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Bildfyllningen tillämpades: %1% facetter, %2% filament."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr "Textstorleken %s%% visas efter en omstart: starta om EdgeSlicer nu?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Om projektet har osparade ändringar blir du först ombedd att spara det."
+
+msgid "Restart now"
+msgstr "Starta om nu"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Byte av språk krävs för omstart.\n"
@@ -18627,6 +18761,19 @@ msgstr "Aktivera mörkt läge"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Det aktuella temat väljer ljust eller mörkt (huvudmenyn > Teman...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (standard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Gör texten i EdgeSlicer mindre eller större. Rader och knappar med text "
+"följer med, ikoner behåller sin storlek. Läggs till systemets skärmskalning "
+"och visas efter en omstart."
+
 msgid "Color set"
 msgstr "Färguppsättning"
 
@@ -18657,6 +18804,32 @@ msgstr "Färgblindvänlig (rödsvag)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Färgblindvänlig (blåsvag)"
+
+msgid "Settings pages"
+msgstr "Inställningssidor"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Hur sidofältet visar sidorna med process-, objekt- och plattinställningar "
+"(Kvalitet, Styrka, Hastighet...).\n"
+"Textflikar: flikar med namn ovanför inställningarna.\n"
+"Ikoner bredvid sidofältet: små ikoner som sticker ut från sidofältet i 3D-"
+"vyn, vilket ger mer plats åt inställningarna. Peka på en ikon för att se "
+"dess namn. När sektionen Process är flytande eller inte nuddar 3D-vyn visas "
+"flikarna med namn."
+
+msgid "Text tabs"
+msgstr "Textflikar"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikoner bredvid sidofältet"
 
 msgid "Privacy"
 msgstr "Integritet"
@@ -19890,6 +20063,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Felsökning"
 
@@ -20467,6 +20651,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Ingen spolhållare är inställd på materialet för filament %s. Klicka på "
+"filamentet ovan och välj hållaren där dess spole sitter."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20581,6 +20773,19 @@ msgstr ""
 "den för tillfället valda skrivaren. Vi rekommenderar att du använder samma "
 "skrivartyp för beredning."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamenten %s skrivs alla ut från spolhållare %s. Skrivaren stannar inte av "
+"sig själv för att byta spole."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr "Skrivaren har %s på spolhållare %s, men filament %s bereddes som %s."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20589,33 +20794,6 @@ msgstr ""
 "Det finns några okända filament i AMS-mappningen. Kontrollera om det är de "
 "filament som krävs. Om de är okej, klicka du på \"Confirm\" för att börja "
 "skriva ut."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Detta jobb bereddes för nozzelstorlekar som skrivaren inte har på den "
-"extrudern: %s. Ändra nozzelstorlekarna i sidofältet i Förbered (eller "
-"synkronisera dem från skrivaren) och bered igen."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "nozzel i förinställningen: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "nozzel memorerat: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Nozzeldiametern i den beredda filen stämmer inte med den sparade nozzeln. Om "
-"du nyligen har bytt nozzel, gå till Enhet > Skrivardelar för att ändra "
-"inställningarna."
 
 #, c-format
 msgid ""
@@ -20657,6 +20835,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Frågar skrivaren hur den mappar filamenten till sina nozzlar..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Ett AMS-fack som valdes före beredningen passar inte längre, så facken har "
+"tilldelats på nytt. Kontrollera dem."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21288,6 +21473,9 @@ msgstr "fullständigt profilnamn"
 msgid "symbolic profile name"
 msgstr "symboliskt profilnamn"
 
+msgid "Frequent"
+msgstr "Återkommande"
+
 msgid "Line width"
 msgstr "Linjebredd"
 
@@ -21745,9 +21933,6 @@ msgstr ""
 "Klassiska väggar: dessa inställningar gäller Arachne; slå på Fina detaljer "
 "eller Upptäck tunna väggar för att skriva ut tunna delar."
 
-msgid "Frequent"
-msgstr "Återkommande"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -21821,14 +22006,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Kall platta"
 
+msgid "Smooth Cool Plate"
+msgstr "Slät kall platta"
+
 msgid "Textured Cool Plate"
 msgstr "Texturerad kall platta"
 
 msgid "Engineering Plate"
 msgstr "Teknisk platta"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Slät PEI platta / Högtemperaturs platta"
+msgid "Smooth PEI Plate"
+msgstr "Slät PEI-platta"
+
+msgid "Smooth High Temp Plate"
+msgstr "Slät högtemperaturplatta"
 
 msgid "Textured PEI Plate"
 msgstr "Texturerad PEI-platta"
@@ -22038,9 +22229,6 @@ msgstr "Används inte"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Extra detaljkylfläkt (höger)"
-
-msgid "Smooth PEI Plate"
-msgstr "Slät PEI-platta"
 
 #, c-format
 msgid "Tool %d"
@@ -22471,20 +22659,36 @@ msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 "Klicka för att släppa aktuell modifiering och återställa till sparat värde."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Inställningar som döljs av Bambu-vyn"
+msgid "Settings hidden by the settings view"
+msgstr "Inställningar som inställningsvyn döljer"
 
 msgid "Show all"
 msgstr "Visa alla"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Växla inställningsvyn till Avancerat: alla inställningar."
+msgid "You hid every page here, so all of them show."
+msgstr "Du har dolt alla sidor här, därför visas alla."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d dold inställning på den här sidan"
+msgstr[1] "%d dolda inställningar på den här sidan"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d EdgeSlicer-inställning till på denna sida"
 msgstr[1] "%d EdgeSlicer-inställningar till på denna sida"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Visa dem tills du byter inställningsvy. Högerklicka på en för att visa den "
+"igen för gott."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Växla inställningsvyn till Avancerat: alla inställningar."
 
 msgid "Process Settings"
 msgstr "Processinställningar"
@@ -24427,6 +24631,10 @@ msgid " and %1% more"
 msgstr " och %1% till"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Brim för %1% kortades vid gränsen för sitt verktygs räckvidd."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Brim för %1% kortades vid gränsen för varje nozzels räckvidd."
 
@@ -24437,6 +24645,15 @@ msgstr "Brim för %1% kortades vid gränsen för den vänstra nozzelns räckvidd
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Brim för %1% kortades vid gränsen för den högra nozzelns räckvidd."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Skirt kortades vid gränsen för området som lägena Kopiera och Spegelvänd "
+"håller fritt."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Skirt kortades vid gränsen för sitt verktygs räckvidd."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Skirt kortades vid gränsen för varje nozzels räckvidd."
@@ -24502,6 +24719,28 @@ msgstr ""
 "Raderna i testet av första lagret måste skrivas ut från den högsta till den "
 "lägsta."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%1% av %2% verktygsbyten börjar utan tillräcklig förberedelse, %3% av dem "
+"eftersom \"Exkludera objekt\" är på: ett verktyg förbereds då bara i det "
+"objekt som det skriver härnäst. Stäng av det för att förbereda fler, eller "
+"slå på prime tornet för att förbereda alla."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%1% av %2% verktygsbyten börjar utan tillräcklig förberedelse, eftersom "
+"deras lager har för lite ifyllnad eller support för det. Slå på prime tornet "
+"för att förbereda varje byte."
+
 msgid "Honeycomb"
 msgstr "Honeycomb"
 
@@ -24548,12 +24787,11 @@ msgstr "nozzel %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Filament %1% är tilldelat nozzeln %2%, men en del av %3% ligger utanför vad "
-"den nozzeln når (%4%): upp till %5$.1f mm, vid X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"Verktyget för filament %1% når bara %2%, men en del av utskriften (%3%) "
+"ligger utanför: upp till %4$.1f mm, vid X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24561,6 +24799,25 @@ msgid ""
 msgstr ""
 "Flytta objekten mot mitten av plattan, ställ in skirt-typen på Per objekt "
 "eller stäng av skirt."
+
+msgid "Move the object into that area."
+msgstr "Flytta objektet till det området."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Flytta objektet till det området, eller skriv ut det med ett filament vars "
+"verktyg når det."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Filament %1% är tilldelat nozzeln %2%, men en del av %3% ligger utanför vad "
+"den nozzeln når (%4%): upp till %5$.1f mm, vid X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -24780,6 +25037,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Prime tornet ligger utanför vad verktyget för filament %1% når (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Flytta prime tornet mot mitten av plattan."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24817,6 +25083,20 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " är för nära uteslutningsområdet, och kollisioner kommer att orsakas.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Vid utskrift per objekt skulle huvudet köra in i skirten eller dragskyddet "
+"runt plattan: det är %1% mm högt när nästa objekt börjar och bara %2% mm får "
+"plats under huvudet. Ställ in Skirt-typ på Per objekt, gör skirten lägre "
+"eller stäng av dragskyddet, eller skriv ut per lager."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -24841,6 +25121,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "allt som det skriver ut, eller prime tornet"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% ligger utanför vad verktyget för filament %2% når (%3%)."
 
 #, boost-format
 msgid ""
@@ -25289,17 +25573,6 @@ msgstr ""
 "%4% mm skriver ut på eller strax ovanför byggplattan, så första lagret "
 "behåller sin höjd. Skriv ut modellens undersida med en och samma "
 "nozzelstorlek, eller ändra lagerhöjden eller första lagrets höjd."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Utskrift objekt för objekt med ett tjockare första skikt för en större "
-"nozzel: brimet för ett objekt som rör byggplattan endast med den nozzeln "
-"skrivs ut av den med plattans höjd för första lagret, för tunt för att hålla "
-"bra. Skriv ut per lager, eller stäng av brim för det objektet."
 
 #, boost-format
 msgid ""
@@ -25815,6 +26088,14 @@ msgstr ""
 "brim-fenor: flytta objektet, eller stäng av dess brim-fenor."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Flera objekt eller kopior skrivs ut per objekt: pauser, filamentbyten och "
+"anpassad G-kod som har angetts på en viss höjd utelämnas. Skriv ut per lager "
+"för att använda dem."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25867,6 +26148,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% skrivs ut utan prime torn: skirten runt tornet skulle hamna utanför "
+"plattan. Flytta objektet längre från kanten eller stäng av skirten."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25892,6 +26181,23 @@ msgid ""
 msgstr ""
 "%1% skrivs ut utan prime torn: tornet blev större än planerat och skulle "
 "hamna för nära andra objekt."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% skrivs ut utan prime torn: stöd eller en raft står på dess plats. Dra "
+"tornet längre bort från objektet."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"Inga glesa lager\" används inte med \"Prime torn per objekt\": tornen "
+"skrivs ut på varje lager. Vid ett lägre torn skulle verktygshuvudet stöta i "
+"objektet bredvid."
 
 #, boost-format
 msgid ""
@@ -26235,12 +26541,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Byggplattans typ stöds av skrivaren"
-
-msgid "Smooth Cool Plate"
-msgstr "Slät kall platta"
-
-msgid "Smooth High Temp Plate"
-msgstr "Slät högtemperaturplatta"
 
 msgid "Default bed type"
 msgstr "Standardtyp för byggplatta"
@@ -35323,6 +35623,21 @@ msgstr ""
 "inte själv vänta på temperaturen. När detta är inaktiverat skickas "
 "temperaturväntan direkt efter verktygsbyteskommandot."
 
+msgid "Prime in the model without a prime tower"
+msgstr "Förbered i modellen utan prime torn"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"När prime tornet är avstängt förbereder \"Rensa in i föremålens ifyllnad\" "
+"varje verktyg i lagrets ifyllnad, innan det skriver väggar. Om även \"Rensa "
+"in i objektets support\" är på används också supporten. Endast för "
+"verktygsväxlare vars G-kod för verktygsbyte väntar tills det nya verktyget "
+"är varmt."
+
 msgid "Ramming line width ratio"
 msgstr "Förhållande för linjebredd vid ramming"
 
@@ -35354,14 +35669,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Om aktiverad skrivs prime tornet inte ut på lager utan verktygsbyten. På "
 "lager med ett verktygsbyte förflyttar sig extrudern nedåt för att skriva ut "
 "prime tornet, så att tornet hamnar under modellen och verktygshuvudet måste "
 "sträcka sig ned till det. Placeringar där detta skulle kollidera med ett "
 "redan utskrivet objekt avvisas. Har ingen effekt med jämn timelapse, som "
-"kräver ett torn på varje lager."
+"kräver ett torn på varje lager. \"Prime torn per objekt\" använder det inte "
+"heller."
 
 msgid "Combine sparse layers"
 msgstr "Kombinera glesa lager"
@@ -38085,25 +38402,90 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "Rensning efter filamentbyte kommer att göras inuti objektens fyllningar. "
 "Detta kan minska mängden avfall och minska utskriftstiden. Om väggarna är "
 "tryckta med transparent filament kommer den blandade färgfyllningen att "
-"synas. Det träder inte i kraft om inte prime tower är aktiverat."
+"synas. Det träder inte i kraft om inte prime tower är aktiverat. Snapmaker "
+"U1 kan också använda detta utan prime torn: efter ett verktygsbyte förbereds "
+"det nya verktyget i ifyllnaden innan det skriver väggar. Stäng bara av prime "
+"torn och slå på detta: skrivarens inställning för det är redan på där. När "
+"\"Exkludera objekt\" är på förbereds det bara i det objekt som det skriver "
+"härnäst. Det fungerar inte vid utskrift per objekt."
+
+msgid "Protect light walls"
+msgstr "Skydda ljusa väggar"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Hindrar mörka färger som rensas in i ifyllnaden från att synas genom ljusa "
+"väggar, till exempel vita eller gula. Bakom ljusa väggar skrivs ett solitt "
+"band ut i väggarnas färg, och inget rensas in i det. Ifyllnaden längre in "
+"tar fortfarande emot rensningen. Det kräver mer filament och tid, och det "
+"som inte längre får plats i ifyllnaden hamnar i prime tornet eller "
+"avfallsrännan. Det fungerar bara tillsammans med \"Rensa in i föremålens "
+"ifyllnad\", och inte i områden med 0% sparsam ifyllnad."
+
+msgid "Protection depth"
+msgstr "Skyddsdjup"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"Hur tjockt det solida bandet bakom ljusa väggar är, mätt från väggarnas "
+"insida. Ett tjockare band döljer mer men lämnar mindre ifyllnad att rensa in "
+"i. Där insidan av en del är smalare än två band fylls den helt och tar inte "
+"emot någon rensning."
+
+msgid "Light from brightness"
+msgstr "Ljus från ljusstyrka"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"Väggar räknas som ljusa när ljusstyrkan hos deras filamentfärg är minst "
+"detta värde: svart är 0%, vitt är 100%. Gult är cirka 93%, ljusgrått cirka "
+"80%. Sänk värdet för att även skydda mörkare färger. En blandad färg räknas "
+"efter den färg den ger. Ett filament utan färg skyddas aldrig."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "Rensningen efter filamentbyte görs inuti objektets support. Det kan minska "
 "spillet och korta utskriftstiden. Det får ingen effekt om inte prime tornet "
 "är aktiverat. Ignoreras för ett objekt vars källa för supportkontaktytans "
 "filament är satt till Närmaste vägg - dess support behåller den färg som "
-"redan matchats till den i stället för att användas för rensning."
+"redan matchats till den i stället för att användas för rensning. Snapmaker "
+"U1 kan också använda detta utan prime torn, men bara tillsammans med \"Rensa "
+"in i föremålens ifyllnad\": efter ett verktygsbyte förbereds det nya "
+"verktyget då även i supporten."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -39593,10 +39975,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Om aktiverat vrider arrangeringen varje långt objekt så att långsidan ligger "
+"längs Y-axeln, om det får plats så. Om det inte anges vrider i3-skrivare som "
+"skriver ut per lager ett objekt bara där det ger en bättre placering, och "
+"annars vrids ingenting, precis som i det grafiska gränssnittet. Har ingen "
+"effekt tillsammans med --allow-rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -40261,6 +40649,18 @@ msgstr ""
 "Objekt %1%: filament %2% börjar strax ovanför byggplattan, inuti det första "
 "skiktet för en större nozzel. Dess lägsta lager där skrivs ut av det "
 "skiktet. Börja delen på byggplattan eller ovanför skiktet."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objekt %1%: väggarna för filament %2% skrivs ut i lager på %3% mm, för tunna "
+"för dess nozzel på %4% mm. Filament %5% skriver ut andra linjer i samma del "
+"med en nozzel på %6% mm, som inte kan lägga tjockare lager. Skriv ut den "
+"delen med en enda nozzelstorlek eller öka lagerhöjden."
 
 #, boost-format
 msgid ""
@@ -42282,6 +42682,10 @@ msgstr ""
 "startas inte; filen kan fortfarande laddas upp."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42433,6 +42837,68 @@ msgstr ""
 "Ladda bara upp filen, försök läsa skrivaren igen, eller skriv ut ändå med "
 "skrivarens nuvarande facktilldelning."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Gå bakåt"
+
 msgid "Checking printer..."
 msgstr "Kontrollerar skrivaren..."
 
@@ -42472,6 +42938,9 @@ msgid ""
 msgstr ""
 "Filament %1% bereddes för en nozzel på %2% mm, men %3% har en nozzel på %4% "
 "mm."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Använd QIDI Box"
@@ -43386,6 +43855,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "nozzel i inställning: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "nozzel memorerat: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -44509,6 +44982,11 @@ msgstr "Anslutningen till ElegooLink fungerar korrekt."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Det gick inte att ansluta till ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Det gick inte att beräkna kontrollsumman för uppladdningsfilen."
@@ -45867,6 +46345,35 @@ msgstr ""
 "Ange ett värdnamn eller en IP-adress, eventuellt med port, eller en "
 "fullständig URL med http:// eller https://."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Ogiltig begäran om att spara behörigheter."
 
@@ -46178,6 +46685,7 @@ msgstr ""
 "Detta plugin är inte betrott. Godkänn det när du installerar från en lokal "
 "fil, eller installera ett paket som signerats av en betrodd utgivare."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Signerat av %1%"
@@ -46203,6 +46711,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Pluginpaketet måste vara en .py- eller .whl-fil, fick: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -46329,6 +46842,120 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Fel i beredningskedjans plugin '%1%': %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"Operativsystemets sandlåda kunde inte tillämpas för \"%1%\".\n"
+"\n"
+"Utan en sandlåda från operativsystemet körs pluginet med detta kontos "
+"åtkomst till filsystem och nätverk. Standard är att inte köra det.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" vill kommunicera med enheter på ditt lokala nätverk.\n"
+"\n"
+"Tillåt det endast om du litar tillräckligt på detta plugin för att ge det "
+"tillgång till dina skrivare och andra enheter hemma eller på jobbet. Du kan "
+"ändra detta senare under Hem > Plugin."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" vill kommunicera med tjänster på denna dator: %2%\n"
+"\n"
+"EdgeSlicer skickar pluginets webbförfrågningar vidare endast till dessa "
+"portar, till exempel en lokal Spoolman, Moonraker eller OctoPrint. Tillåt "
+"det endast om du litar tillräckligt på detta plugin för att ge det tillgång "
+"till de tjänsterna. Du kan ändra detta senare under Hem > Plugin."
+
+msgid "Localhost access"
+msgstr "Åtkomst till localhost"
+
+msgid "Local network access"
+msgstr "Åtkomst till lokalt nätverk"
+
+msgid "Don't allow"
+msgstr "Tillåt inte"
+
+msgid "Allow"
+msgstr "Tillåt"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Sandlådan för plugin är inte tillgänglig"
+
+msgid "Don't run"
+msgstr "Kör inte"
+
+msgid "Run anyway"
+msgstr "Kör ändå"
+
 msgid "Missing plugin"
 msgstr "Plugin saknas"
 
@@ -46399,18 +47026,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Vissa av pluginets filer kunde inte raderas."
-
-msgid "Localhost access"
-msgstr "Åtkomst till localhost"
-
-msgid "Local network access"
-msgstr "Åtkomst till lokalt nätverk"
-
-msgid "Don't allow"
-msgstr "Tillåt inte"
-
-msgid "Allow"
-msgstr "Tillåt"
 
 msgid "The localhost setting could not be saved."
 msgstr "Inställningen för localhost kunde inte sparas."
@@ -46516,6 +47131,49 @@ msgstr "Detta plugin har ingen skriptförmåga att köra."
 
 msgid "The script could not be started."
 msgstr "Skriptet kunde inte startas."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Ingenting skrivs ut."
@@ -47006,6 +47664,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"dess krökta toppyta ligger så nära byggplattan att inget krökt lager får "
+"plats ovanför första lagret (Z %1% mm)."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47083,20 +47749,12 @@ msgstr "ifyllnaden för krökt lager %1% kunde inte skapas."
 msgid "no curved path could be built on its top surface."
 msgstr "ingen krökt bana kunde skapas på dess toppyta."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"en krökt rörelse skulle få en ogiltig höjd (åsidosättningar för utvecklare "
-"kan inte ändra detta)."
+msgid "a curved move would get an invalid height."
+msgstr "en krökt rörelse skulle få en ogiltig höjd."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"en krökt rörelse skulle nå Z %1% mm, under första lagret (Z %2% mm) "
-"(åsidosättningar för utvecklare kan inte ändra detta)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "en krökt rörelse skulle nå Z %1% mm, under första lagret (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -47124,6 +47782,13 @@ msgid ""
 msgstr ""
 "Delvis krökt: under Z %1% mm står delar av objektet intill den krökta ytan "
 "där skrivhuvudet skulle passera, så de krökta lagren börjar ovanför dem."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Delvis krökt: den krökta ytan går ner för nära byggplattan för krökta lager, "
+"som måste ligga ovanför första lagret."
 
 #, boost-format
 msgid ""
@@ -47295,10 +47960,10 @@ msgstr "%1% inte på en vågrät ovansida"
 msgid "%1% in a pocket"
 msgstr "%1% i en ficka"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% solitt utskrivna (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% stängda upptill (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47310,7 +47975,7 @@ msgstr "%1% för små"
 msgid "%1% in other solid layers"
 msgstr "%1% i andra solida lager"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Utan topplager: %1%."
@@ -48084,6 +48749,23 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr ""
 "Temperaturen får inte överstiga filamentets värmedeformationstemperatur"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Fack %1% innehåller %2%, som får värmas till högst %3%. Sänk temperaturen "
+"eller ta först ut det ur AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Ingen torktemperatur är känd för filamentet i fack %1% (%2%), så gränsen är "
+"den för PLA: %3%. Ange fackets filament eller ta först ut det ur AMS."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minsta tidsvärde kan inte vara mindre än 1."
@@ -49203,9 +49885,6 @@ msgstr "ingen AMS"
 msgid "external spool (%s)"
 msgstr "extern spole (%s)"
 
-msgid "no usable nozzle"
-msgstr "ingen användbar nozzel"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49260,9 +49939,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: fack %s är inte längre laddat."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"För %s extruder finns ingen användbar nozzel med detta projekts diameter."
+"Detta jobb bereddes för nozzelstorlekar som skrivaren inte har på den "
+"extrudern: %s. Ändra nozzelstorlekarna i sidofältet i Förbered (eller "
+"synkronisera dem från skrivaren) och bered igen."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Nozzeldiametern i den beredda filen stämmer inte med den sparade nozzeln. Om "
+"du nyligen har bytt nozzel, gå till Enhet > Skrivardelar för att ändra "
+"inställningarna."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "nozzel i förinställningen: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -51258,7 +51955,15 @@ msgstr "Katalog"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -53544,9 +54249,6 @@ msgstr "Fördela färgerna jämnt"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Tillbaka till Senaste, Bibliotek och de andra Hem-avdelningarna"
 
-msgid "Go back"
-msgstr "Gå bakåt"
-
 msgid "Forward"
 msgstr "Framåt"
 
@@ -54469,9 +55171,6 @@ msgstr "Denna fil kan inte startas härifrån just nu."
 
 msgid "The printer has a paused print."
 msgstr "Skrivaren har en pausad utskrift."
-
-msgid "The printer is printing."
-msgstr "Skrivaren skriver ut."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Slutför eller avbryt det jobbet innan du startar ett annat."
@@ -56326,13 +57025,6 @@ msgstr ""
 "Temat \"%s\" har tillämpats. Dess typsnitt visas efter en omstart: starta om "
 "EdgeSlicer nu?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Om projektet har osparade ändringar blir du först ombedd att spara det."
-
-msgid "Restart now"
-msgstr "Starta om nu"
-
 msgid "Choose a theme"
 msgstr "Välj ett tema"
 
@@ -56551,6 +57243,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Släpp beredda filer (.gcode, .gcode.3mf) för att lägga till dem i "
 "Arbetslistan"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "Lägg till beredda filer i Arbetslistan"
@@ -59354,9 +60049,6 @@ msgstr "Privat materialstatistik"
 msgid "IP-Address"
 msgstr "IP-adress"
 
-msgid "Nozzles"
-msgstr "Nozzlar"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -59426,6 +60118,17 @@ msgstr "Anslutningen till CrealityPrint lyckades!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "Det gick inte att ansluta till CrealityPrint"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "Anslutningen till ESP3D fungerar korrekt."
@@ -59688,6 +60391,14 @@ msgstr "Pluginpaketet är redan inläst: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "Förmågekollision för typen %1% och namnet '%2%'"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "En dubblerad pluginnyckel hittades: %1%"
@@ -59780,59 +60491,6 @@ msgstr "Pluginsystemet avslutas."
 
 msgid "Plugin permission request denied"
 msgstr "Behörighetsbegäran från plugin nekades"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"Operativsystemets sandlåda kunde inte tillämpas för \"%1%\".\n"
-"\n"
-"Utan en sandlåda från operativsystemet körs pluginet med detta kontos "
-"åtkomst till filsystem och nätverk. Standard är att inte köra det.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" vill kommunicera med enheter på ditt lokala nätverk.\n"
-"\n"
-"Tillåt det endast om du litar tillräckligt på detta plugin för att ge det "
-"tillgång till dina skrivare och andra enheter hemma eller på jobbet. Du kan "
-"ändra detta senare under Hem > Plugin."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" vill kommunicera med tjänster på denna dator: %2%\n"
-"\n"
-"EdgeSlicer skickar pluginets webbförfrågningar vidare endast till dessa "
-"portar, till exempel en lokal Spoolman, Moonraker eller OctoPrint. Tillåt "
-"det endast om du litar tillräckligt på detta plugin för att ge det tillgång "
-"till de tjänsterna. Du kan ändra detta senare under Hem > Plugin."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Sandlådan för plugin är inte tillgänglig"
-
-msgid "Don't run"
-msgstr "Kör inte"
-
-msgid "Run anyway"
-msgstr "Kör ändå"
 
 msgid "Text for QR code is empty."
 msgstr "Texten för QR-koden är tom."
@@ -60499,6 +61157,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "objektet har ingen yttervägg att baka in - bered plattan först"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Nozzeln %1% kan inte skriva ut filament %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": inte en nozzeldiameter i mm"
 
@@ -60579,10 +61241,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% är inställt på att skrivas ut på %2%, men det stället har "
 "nozzlar på %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Nozzeln %1% kan inte skriva ut filament %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -60942,6 +61600,11 @@ msgstr ""
 "CFS rapporterar inga laddade fack, så det finns inget att mappa. Plattan "
 "skickas exakt som den bereddes."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "denna enhet har ingen adress"
 
@@ -61093,6 +61756,230 @@ msgstr "Länkar till denna dator eller ett lokalt nätverk godtas inte."
 
 msgid "The link redirects too many times."
 msgstr "Länken omdirigerar för många gånger."
+
+msgid "Fold all on this page"
+msgstr "Fäll ihop alla på den här sidan"
+
+msgid "Unfold all on this page"
+msgstr "Expandera alla på den här sidan"
+
+msgid "New section"
+msgstr "Ny sektion"
+
+msgid "Rename section"
+msgstr "Döp om sektionen"
+
+msgid "Remove section from Frequent"
+msgstr "Ta bort sektionen från ”Återkommande”"
+
+msgid "Add section to Frequent"
+msgstr "Lägg till sektionen på ”Återkommande”"
+
+msgid "Hide the extruder pages"
+msgstr "Dölj extrudersidorna"
+
+msgid "Show the extruder pages"
+msgstr "Visa extrudersidorna"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Dölj sidan ”%s”"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Visa sidan ”%s”"
+
+msgid "Hide this section"
+msgstr "Dölj den här sektionen"
+
+msgid "Show this section"
+msgstr "Visa den här sektionen"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Dölj sektionen ”%s”"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Visa sektionen ”%s”"
+
+msgid "Move to section"
+msgstr "Flytta till sektion"
+
+msgid "Add to Frequent"
+msgstr "Lägg till på ”Återkommande”"
+
+msgid "Remove from Frequent"
+msgstr "Ta bort från ”Återkommande”"
+
+msgid "Show this setting again"
+msgstr "Visa den här inställningen igen"
+
+msgid "Hide this setting"
+msgstr "Dölj den här inställningen"
+
+msgid "No section"
+msgstr "Ingen sektion"
+
+msgid "Name of the section:"
+msgstr "Sektionens namn:"
+
+msgid "empty, not shown"
+msgstr "tom, visas inte"
+
+msgid "changed: stays visible"
+msgstr "ändrad: visas fortfarande"
+
+msgid "on objects and parts"
+msgstr "på objekt och delar"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d dold"
+msgstr[1] "%d dolda"
+
+msgid "Start from"
+msgstr "Utgå från"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Vyn som den här bygger på. Det du döljer och lägger till finns kvar när du "
+"väljer en annan."
+
+msgid "Filter settings"
+msgstr "Filtrera inställningar"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Läser in en layout från en fil. Den används när du klickar på OK eller "
+"Applicera."
+
+msgid "Save the layout shown here to a file."
+msgstr "Sparar layouten som visas här i en fil."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"”Återkommande” är den första sidan i processinställningarna. En inställning "
+"som du lägger till där finns också kvar på sin egen sida."
+
+msgid "A section of your own on the Frequent page."
+msgstr "En egen sektion på sidan ”Återkommande”."
+
+msgid "Reset this page"
+msgstr "Återställ den här sidan"
+
+msgid "Reset all"
+msgstr "Återställ allt"
+
+msgid "One page has to stay visible."
+msgstr "En sida måste vara synlig."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Visa allt igen som du har dolt i process-, filament- och "
+"skrivarinställningarna?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Sidan ”Återkommande” får tillbaka sina standardinställningar."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK och Applicera växlar också inställningarna till den egna vyn."
+
+msgid "Settings view layout"
+msgstr "Layout för inställningsvyn"
+
+msgid "Import a settings view layout"
+msgstr "Importera en layout för inställningsvyn"
+
+msgid "The file cannot be read."
+msgstr "Filen kan inte läsas."
+
+msgid "The file holds no settings view layout."
+msgstr "Filen innehåller ingen layout för inställningsvyn."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Layouten kommer från ett nyare EdgeSlicer. Det som den här versionen inte "
+"känner till utelämnas."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Layouten är inläst. Klicka på OK eller Applicera för att använda den, eller "
+"Ångra för att ta tillbaka den."
+
+msgid "Export the settings view layout"
+msgstr "Exportera layouten för inställningsvyn"
+
+msgid "The file could not be saved."
+msgstr "Filen kunde inte sparas."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Extrudern (%1%) har ingen användbar nozzel. Kontrollera den innan du skriver "
+"ut."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Extrudern (%1%) och dess ställ har ingen användbar nozzel på %2% mm, som det "
+"här projektet använder. Lägg till en innan du skriver ut."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Skrivaren anger ingen nozzelstorlek för extrudern (%1%). Det här projektet "
+"använder %2% mm: kontrollera nozzeln innan du skriver ut."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Extrudern (%1%) har en nozzel på %2% mm, det här projektet använder %3% mm. "
+"Byt den innan du skriver ut."
+
+msgid "no usable nozzle"
+msgstr "ingen användbar nozzel"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "har %1% mm, behöver %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Verktygsbyten förbereds inte i ifyllnaden vid utskrift per objekt. Skriv ut "
+"per lager eller slå på prime tornet."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"Verktygsbyten förbereds inte i ifyllnaden i spiralvasläge, som inte skriver "
+"ut någon."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"Verktygsbyten förbereds inte i ifyllnaden med en mjuk timelapse, som behöver "
+"prime tornet."
 
 #. hint:Precise wall
 msgid ""
@@ -61474,6 +62361,106 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "Rensning efter filamentbyte kommer att göras inuti objektens fyllningar. "
+#~ "Detta kan minska mängden avfall och minska utskriftstiden. Om väggarna är "
+#~ "tryckta med transparent filament kommer den blandade färgfyllningen att "
+#~ "synas. Det träder inte i kraft om inte prime tower är aktiverat."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "Rensningen efter filamentbyte görs inuti objektets support. Det kan "
+#~ "minska spillet och korta utskriftstiden. Det får ingen effekt om inte "
+#~ "prime tornet är aktiverat. Ignoreras för ett objekt vars källa för "
+#~ "supportkontaktytans filament är satt till Närmaste vägg - dess support "
+#~ "behåller den färg som redan matchats till den i stället för att användas "
+#~ "för rensning."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Hur sidofältet visar sidorna med process-, objekt- och plattinställningar "
+#~ "(Kvalitet, Styrka, Hastighet...).\n"
+#~ "Textflikar: flikar med namn ovanför inställningarna.\n"
+#~ "Ikoner bredvid sidofältet: små ikoner som sticker ut från sidofältet i 3D-"
+#~ "vyn, vilket ger mer plats åt inställningarna. Peka på en ikon för att se "
+#~ "dess namn. När sidofältet är flytande visas flikarna med namn."
+
+#~ msgid "Filament Management"
+#~ msgstr "Filamenthantering"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Inställningar som döljs av Bambu-vyn"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "För %s extruder finns ingen användbar nozzel med detta projekts diameter."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Utskrift objekt för objekt med ett tjockare första skikt för en större "
+#~ "nozzel: brimet för ett objekt som rör byggplattan endast med den nozzeln "
+#~ "skrivs ut av den med plattans höjd för första lagret, för tunt för att "
+#~ "hålla bra. Skriv ut per lager, eller stäng av brim för det objektet."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Om aktiverad skrivs prime tornet inte ut på lager utan verktygsbyten. På "
+#~ "lager med ett verktygsbyte förflyttar sig extrudern nedåt för att skriva "
+#~ "ut prime tornet, så att tornet hamnar under modellen och verktygshuvudet "
+#~ "måste sträcka sig ned till det. Placeringar där detta skulle kollidera "
+#~ "med ett redan utskrivet objekt avvisas. Har ingen effekt med jämn "
+#~ "timelapse, som kräver ett torn på varje lager."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "en krökt rörelse skulle få en ogiltig höjd (åsidosättningar för "
+#~ "utvecklare kan inte ändra detta)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "en krökt rörelse skulle nå Z %1% mm, under första lagret (Z %2% mm) "
+#~ "(åsidosättningar för utvecklare kan inte ändra detta)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% solitt utskrivna (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Slät PEI platta / Högtemperaturs platta"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

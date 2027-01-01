@@ -1102,7 +1102,12 @@ U1LanDeps make_app_u1_lan_deps()
     d.is_that_printer = [](const std::string& ip, const std::string& sn) {
         SnapmakerLan::Device found;
         std::string          error;
-        return SnapmakerLan::identify_at(ip, 80, found, error) && found.id == sn;
+        if (!SnapmakerLan::identify_at(ip, 80, found, error) || found.id != sn)
+            return false;
+        // Its own address on this network, just confirmed: the printer's LAN card (a U1 connected through
+        // the account has no other source for it when mDNS does not reach this PC).
+        SnapmakerLan::remember(found, "device_tab");
+        return true;
     };
     d.probe   = [](const std::string& ip) { return http_answers(ip); };
     d.pairing = [](const std::string& ip, const std::string& code, const std::string& method, const json& params) {

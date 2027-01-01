@@ -12,6 +12,7 @@
 #include "ShortestPath.hpp"
 #include "SupportCommon.hpp"
 #include "SupportInterlock.hpp"
+#include "Stabilizers.hpp"
 #include "SupportMergePlan.hpp"
 #include "SVG.hpp"
 #include "TreeSupportCommon.hpp"
@@ -1421,6 +1422,12 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
             raft_areas.push_back(expoly);
         for (const ExPolygon& expoly : ts_layer->base_areas)
             raft_areas.push_back(expoly);
+    }
+
+    // The side stabilizers' pillars stand on the raft too, as in generate_raft_base().
+    if (Polygons feet = stabilizer_raft_feet(*m_object); ! feet.empty()) {
+        append(raft_areas, union_ex(feet));
+        raft_areas = union_ex(raft_areas);
     }
 
     // Orca: these styles size every raft layer by the first layer expansion, see ConfigManipulation.

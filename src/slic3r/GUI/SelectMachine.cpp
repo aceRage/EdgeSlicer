@@ -14,7 +14,6 @@
 #include "libslic3r/BambuExtruderMap.hpp"
 #include "libslic3r/BambuNozzleMappingRequest.hpp"
 #include "DualNozzleState.hpp"
-#include "NozzleInfo.hpp"
 #include "BambuSendMapping.hpp"
 #include "BambuSendDiagnosis.hpp"
 #include <chrono>
@@ -504,9 +503,12 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
     m_sizer_options->Add(select_bed, 0, wxLEFT | wxRIGHT, WRAP_GAP);
     m_sizer_options->Add(select_flow, 0, wxLEFT | wxRIGHT, WRAP_GAP);
-    m_sizer_options->Add(select_nozzle_offset_cali, 0, wxLEFT | wxRIGHT, WRAP_GAP);
     m_sizer_options->Add(select_timelapse, 0, wxLEFT | wxRIGHT, WRAP_GAP);
     m_sizer_options->Add(select_use_ams, 0, wxLEFT | wxRIGHT, WRAP_GAP);
+    // Shown for two-nozzle printers only, and in a row of its own: a fifth option in the first row
+    // pushed "Enable AMS" past the edge of the window.
+    m_sizer_options_nozzles = new wxBoxSizer(wxHORIZONTAL);
+    m_sizer_options_nozzles->Add(select_nozzle_offset_cali, 0, wxLEFT | wxRIGHT, WRAP_GAP);
 
     select_bed->Show(false);
     select_flow->Show(false);
@@ -688,6 +690,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(16));
     m_sizer_main->Add(sizer_split_options, 1, wxEXPAND|wxLEFT|wxRIGHT, FromDIP(15));
     m_sizer_main->Add(m_sizer_options, 0, wxLEFT|wxRIGHT, FromDIP(15));
+    m_sizer_main->Add(m_sizer_options_nozzles, 0, wxLEFT|wxRIGHT, FromDIP(15));
     m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(10));
     m_sizer_main->Add(m_simplebook, 0, wxALIGN_CENTER_HORIZONTAL, 0);
     m_sizer_main->Add(m_sw_print_failed_info, 0, wxALIGN_CENTER, 0);
@@ -1581,6 +1584,7 @@ void SelectMachineDialog::on_change_arrangement()
 
 void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
 {
+    m_confirmed_tray_dropped = false;
     if (!obj_ || m_print_type != PrintFromType::FROM_NORMAL || !m_plater)
         return;
     PartPlate* plate = m_plater->get_partplate_list().get_curr_plate();
@@ -1592,6 +1596,13 @@ void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
     const std::vector<int> fil_map = sliced_filament_map();
     const std::vector<int> pem     = printer_physical_extruder_map();
     int applied = 0;
+    auto fits = [&](const FilamentInfo& r, const std::string& tray_type) {
+        const auto fil = std::find_if(m_filaments.begin(), m_filaments.end(), [&r](const FilamentInfo& f) { return f.id == r.id; });
+        if (fil != m_filaments.end() && DualNozzleSync::confirmed_tray_fits(conf, obj_->dev_id, fil->type, tray_type))
+            return true;
+        m_confirmed_tray_dropped = true; // the slot matched automatically stays
+        return false;
+    };
     for (FilamentInfo& r : m_ams_mapping_result) {
         auto it = conf.trays.find(r.id);
         if (it == conf.trays.end() || !it->second.valid())
@@ -1604,6 +1615,8 @@ void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
             if (r.id >= 0 && r.id < (int) fil_map.size() && BambuExtruderMap::physical_to_logical(pem, physical) != fil_map[r.id] - 1)
                 continue;
             if (!obj_->external_spool_mapping_info(it->second.ams_id, ext))
+                continue;
+            if (!fits(r, ext.type))
                 continue;
             r.tray_id        = ext.tray_id;
             r.ams_id         = ext.ams_id;
@@ -1629,6 +1642,8 @@ void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
         if (tray_it == ams_it->second->trayList.end() || !tray_it->second || !tray_it->second->is_exists)
             continue;
         AmsTray* t = tray_it->second;
+        if (!fits(r, t->get_filament_type()))
+            continue;
         r.tray_id        = obj_->tray_index_of(it->second.ams_id, it->second.slot_id); // 28 + slot on the AMS 3H
         r.ams_id         = std::to_string(it->second.ams_id);
         r.slot_id        = std::to_string(it->second.slot_id);
@@ -1650,6 +1665,8 @@ void SelectMachineDialog::apply_confirmed_trays(MachineObject* obj_)
 void SelectMachineDialog::prepare(int print_plate_idx)
 {
     m_print_plate_idx = print_plate_idx;
+    m_outdated_slice  = {};
+    m_maps_spool_holders = false;
 }
 
 void SelectMachineDialog::update_ams_status_msg(wxString msg, bool is_warning)
@@ -1772,7 +1789,8 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     m_nm_note_active = !m_nm_note.empty() &&
                        (status == PrintDialogStatus::PrintStatusAmsMappingSuccess || status == PrintDialogStatus::PrintStatusAmsMappingValid ||
                         status == PrintDialogStatus::PrintStatusAmsMappingByOrder || status == PrintDialogStatus::PrintStatusTimelapseWarning ||
-                        status == PrintDialogStatus::PrintStatusTimelapseNoSdcard);
+                        status == PrintDialogStatus::PrintStatusTimelapseNoSdcard ||
+                        (m_maps_spool_holders && status == PrintDialogStatus::PrintStatusReadingFinished));
 
     // m_comboBox_printer
     if (status == PrintDialogStatus::PrintStatusRefreshingMachineList)
@@ -1848,6 +1866,8 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         Enable_Refresh_Button(true);
     } else if (status == PrintDialogStatus::PrintStatusAmsMappingInvalid) {
         wxString msg_text = _L("Please click each filament above to specify its mapping AMS slot before sending the print job");
+        if (!params.empty()) // a job without the AMS, on a printer whose nozzles each have a spool holder
+            msg_text = wxString::Format(_L("No spool holder is set to the material of filament %s. Click the filament above and pick the holder its spool is on."), params[0]);
         update_print_status_msg(msg_text, true, false);
         Enable_Send_Button(false);
         Enable_Refresh_Button(true);
@@ -1975,6 +1995,10 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         update_print_status_msg(msg_text, true, true);
         Enable_Send_Button(false);
         Enable_Refresh_Button(true);
+    } else if (status == PrintDialogStatus::PrintStatusSliceOutdated) {
+        update_print_status_msg(Plater::sliced_plates_message(m_outdated_slice), true, true);
+        Enable_Send_Button(false);
+        Enable_Refresh_Button(true);
     } else if (status == PrintDialogStatus::PrintStatusNotSupportedPrintAll) {
         wxString msg_text = _L("This printer does not support printing all plates");
         update_print_status_msg(msg_text, true, true);
@@ -2052,65 +2076,6 @@ bool SelectMachineDialog::is_blocking_printing(MachineObject* obj_)
     return !device_matches_profile_model(source_model, target_model, dev->get_compatible_machine(target_model));
 }
 
-
-/**************************************************************//*
- * @param tag_nozzle_type -- return the mismatch nozzle type
- * @param tag_nozzle_diameter -- return the target nozzle_diameter but mismatch
- * @return is same or not
-/*************************************************************/
-bool SelectMachineDialog::is_same_nozzle_diameters(float &tag_nozzle_diameter, float &printer_nozzle_diameter) const
-{
-    DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
-    if (!dev) return false;
-
-    MachineObject* obj_ = dev->get_selected_machine();
-    if (obj_ == nullptr) return false;
-
-    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    auto opt_nozzle_diameters = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (!opt_nozzle_diameters)
-    {
-        return false;
-    }
-    // Per-nozzle process P7: compare the sizes the job was sliced for (the project's), not the printer preset's.
-    ConfigOptionFloats effective_diameters(preset_bundle->effective_nozzle_diameters());
-    opt_nozzle_diameters = &effective_diameters;
-
-    const std::vector<Extder>& extders = obj_->m_extder_data.extders;
-    if (extders.empty())
-        return true; // nothing reported: unknown, assume it matches (Orca #12814)
-
-    try
-    {
-        auto extruders = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders();
-        for (auto i = 0; i < extruders.size(); i++) {
-            auto extruder = extruders[i] - 1;
-            tag_nozzle_diameter = float(opt_nozzle_diameters->get_at(extruder));
-            // Orca #12814 (upstream compares the used nozzle, not always the first): on a
-            // two-extruder printer each used extruder is checked against its own nozzle.
-            const Extder* used = &extders.front();
-            if (extders.size() > 1 && opt_nozzle_diameters->size() > 1) {
-                const int physical = BambuExtruderMap::logical_to_physical(printer_physical_extruder_map(), extruder);
-                for (const Extder& e : extders)
-                    if (e.id == physical)
-                        used = &e;
-            }
-            printer_nozzle_diameter = used->current_nozzle_diameter;
-            // Orca #12814: assume matching if the printer has not reported its diameter.
-            if (!NozzleInfo::diameter_known(printer_nozzle_diameter))
-                continue;
-            if (tag_nozzle_diameter != printer_nozzle_diameter) {
-                return false;
-            }
-        }
-    }
-    catch (const std::exception&)
-    {
-        return false;
-    }
-
-    return true;
-}
 
 bool SelectMachineDialog::is_same_nozzle_type(const Extder& extruder, std::string& filament_type) const
 {
@@ -2208,7 +2173,7 @@ void SelectMachineDialog::on_worklist_btn(wxCommandEvent&)
     wl.choice.options = opts;
     // The AMS slot per filament the dialog had matched ("<filament>:<ams_id>-<slot_id>"); empty when
     // the AMS is not used, which leaves the mapping automatic.
-    const bool use_ams = m_checkbox_list.count("use_ams") && m_checkbox_list["use_ams"] && m_checkbox_list["use_ams"]->GetValue();
+    const bool use_ams = !m_maps_spool_holders && m_checkbox_list.count("use_ams") && m_checkbox_list["use_ams"] && m_checkbox_list["use_ams"]->GetValue();
     std::string wire;
     if (use_ams)
         for (const FilamentInfo& f : m_ams_mapping_result) {
@@ -2269,6 +2234,10 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
         std::string info;
 
         DeviceManager::check_filaments_in_blacklist(filament_brand, filament_type, in_blacklist, action, info);
+
+        // The list is about feeding through an AMS, which this job does not do.
+        if (m_maps_spool_holders)
+            in_blacklist = false;
 
         if (in_blacklist && action == "warning") {
             wxString prohibited_error = wxString::FromUTF8(info);
@@ -2365,6 +2334,26 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
         return;
     }
 
+    // A job without the AMS: every filament prints from the spool holder of its nozzle. Tell when that
+    // cannot give what was sliced (BambuStudio on_ok_btn).
+    if (m_maps_spool_holders) {
+        const bool rack_printer = obj_->is_rack_printer();
+        for (const BambuSendMapping::HolderNotice& n :
+             BambuSendMapping::holder_notices(m_ams_mapping_result, m_filaments, BambuSendMapping::spool_holder_types(obj_))) {
+            wxString ids;
+            for (int id : n.filaments)
+                ids += (ids.empty() ? "" : ", ") + wxString::Format("%d", id + 1);
+            const wxString holder = wxGetApp().transition_tridid(n.holder, rack_printer);
+            has_slice_warnings    = true;
+            if (n.kind == BambuSendMapping::HolderNotice::SharedHolder)
+                confirm_text.push_back(ConfirmBeforeSendInfo(wxString::Format(
+                    _L("Filaments %s all print from spool holder %s. The printer does not stop by itself to change the spool."), ids, holder)));
+            else
+                confirm_text.push_back(ConfirmBeforeSendInfo(wxString::Format(
+                    _L("The printer has %s on spool holder %s, but filament %s was sliced as %s."), from_u8(n.held_type), holder, ids, from_u8(n.sliced_type))));
+        }
+    }
+
     if (has_unknown_filament) {
         has_slice_warnings = true;
         confirm_text.push_back(ConfirmBeforeSendInfo(_L("There are some unknown filaments in the AMS mappings. Please check whether they are the required filaments. If they are okay, press \"Confirm\" to start printing.")));
@@ -2375,64 +2364,23 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
     // the intent. With type==ntUndefine the hardness compare used HRC 0 and flagged/blocked
     // essentially every filament ("nozzle mismatch" on every send). Run the checks only when
     // the printer actually reported a usable nozzle type.
+    // The size check knows itself which nozzles were not reported, so the first one's missing type does not turn it off: the
+    // filament arrangement only warns about another size and leaves it to this step.
+    if (m_print_type == PrintFromType::FROM_NORMAL)
+    {
+        // Per-nozzle process P7 / P9: a printer with a nozzle rack (H2C) swaps nozzles itself, so the mounted nozzle being another
+        // size is no mismatch - a size or slot the printer has no nozzle for is, and refuses the send. Elsewhere another size
+        // only warns (nozzle overrides, non-standard nozzles). The phone and hub sends ask the same function.
+        const SendNozzleCheck nozzles = DualNozzle::check_send_nozzles(obj_, wxGetApp().plater()->get_partplate_list().get_curr_plate());
+        if (nozzles.level != SendNozzleCheck::Level::Ok)
+            has_slice_warnings = true;
+        if (nozzles.level == SendNozzleCheck::Level::Refuse)
+            is_printing_block = true;
+        for (const wxString& text : DualNozzle::send_nozzle_texts(nozzles, obj_->has_nozzle_rack()))
+            confirm_text.push_back(ConfirmBeforeSendInfo(text, ConfirmBeforeSendInfo::InfoLevel::Warning));
+    }
     if (obj_->m_extder_data.extders[0].current_nozzle_type != ntUndefine && (m_print_type == PrintFromType::FROM_NORMAL))
     {
-        float nozzle_diameter = 0;
-        float printer_nozzle_diameter = 0;
-        // Per-nozzle process P7: a printer with a nozzle rack (H2C) swaps nozzles itself, so the mounted nozzle being
-        // another size is no mismatch - a size the printer has on none of the extruder's nozzles is, and refuses the
-        // send, as a slice for a size its rack lacks is refused (P4).
-        const bool rack_printer = obj_->has_nozzle_rack();
-        if (rack_printer) {
-            const std::vector<double> sliced = wxGetApp().preset_bundle->effective_nozzle_diameters();
-            std::vector<size_t>       used;
-            for (int e : wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders())
-                if (e >= 1)
-                    used.push_back(size_t(e - 1));
-            const auto missing = rack_nozzle_size_mismatches(sliced, reported_available_nozzle_sizes(DualNozzle::printer_state(obj_), sliced.size()), used);
-            if (!missing.empty()) {
-                has_slice_warnings = true;
-                is_printing_block  = true;
-                confirm_text.push_back(ConfirmBeforeSendInfo(
-                    wxString::Format(_L("This job was sliced for nozzle sizes the printer does not have on that extruder: %s. "
-                                        "Change the nozzle sizes in the Prepare sidebar (or sync them from the printer) and slice again."),
-                                     from_u8(describe_nozzle_size_mismatches(missing))),
-                    ConfirmBeforeSendInfo::InfoLevel::Warning));
-            }
-            // Per-nozzle process P9: the rack slots the job prints with, named, against the nozzles the printer reports (read from
-            // the device state the Device page holds; nothing is requested). A slot whose size the rack lacks, or more pinned slots
-            // of a size than the rack has nozzles of it, refuses the send.
-            const DynamicPrintConfig  full = wxGetApp().preset_bundle->full_config();
-            std::vector<unsigned int> used_filaments;
-            for (int f : wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_used_extruders())
-                if (f >= 1)
-                    used_filaments.push_back(unsigned(f - 1));
-            const std::vector<RackSlotUse> uses = rack_slots_in_use(full, used_filaments);
-            if (!uses.empty()) {
-                const std::vector<std::string> problems =
-                    rack_slot_send_problems(full, uses, reported_available_nozzle_sizes(DualNozzle::printer_state(obj_), sliced.size()));
-                for (const std::string &problem : problems) {
-                    BOOST_LOG_TRIVIAL(warning) << "per-nozzle process P9: send refused: " << problem;
-                    has_slice_warnings = true;
-                    is_printing_block  = true;
-                    confirm_text.push_back(ConfirmBeforeSendInfo(from_u8(problem), ConfirmBeforeSendInfo::InfoLevel::Warning));
-                }
-            }
-        }
-        if (!rack_printer && !is_same_nozzle_diameters(nozzle_diameter, printer_nozzle_diameter))
-        {
-            has_slice_warnings = true;
-            // is_printing_block  = true;  # Removed to allow nozzle overrides (to support non-standard nozzles)
-
-            wxString nozzle_in_preset = wxString::Format(_L("nozzle in preset: %.1f %s"),nozzle_diameter, "");
-            wxString nozzle_in_printer = wxString::Format(_L("nozzle memorized: %.1f %s"), printer_nozzle_diameter, "");
-
-            confirm_text.push_back(ConfirmBeforeSendInfo(_L("Your nozzle diameter in sliced file is not consistent with memorized nozzle. If you changed your nozzle lately, please go to Device > Printer Parts to change settings.") 
-                + "\n    " + nozzle_in_preset 
-                + "\n    " + nozzle_in_printer
-                + "\n",  ConfirmBeforeSendInfo::InfoLevel::Warning));
-        }
-        
         std::string filament_type;
         if (!is_same_nozzle_type(obj_->m_extder_data.extders[0], filament_type))
         {
@@ -2565,6 +2513,11 @@ void SelectMachineDialog::on_send_print()
     if (m_print_type == PrintFromType::FROM_NORMAL && m_is_in_sending_mode)
         return;
 
+    if (m_print_type == PrintFromType::FROM_NORMAL && !m_plater->confirm_sliced_plates_current(m_print_plate_idx, this)) {
+        update_show_status(); // says it in the dialog too
+        return;
+    }
+
     int result = 0;
     if (m_printer_last_select.empty()) {
         return;
@@ -2612,7 +2565,7 @@ void SelectMachineDialog::on_send_print()
     std::string ams_mapping_array;
     std::string ams_mapping_array2;
     std::string ams_mapping_info;
-    if (m_checkbox_list["use_ams"]->GetValue())
+    if (m_checkbox_list["use_ams"]->GetValue() || m_maps_spool_holders)
         get_ams_mapping_result(ams_mapping_array,ams_mapping_array2, ams_mapping_info);
     else {
         json mapping_info_json = json::array();
@@ -2774,6 +2727,8 @@ void SelectMachineDialog::on_send_print()
     } else {
         m_print_job->task_use_ams = false;
     }
+    if (m_maps_spool_holders)
+        m_print_job->task_use_ams = BambuSendMapping::spool_holders_use_ams(obj_->has_ams(), m_ams_mapping_result);
 
     BOOST_LOG_TRIVIAL(info) << "print_job: timelapse_option = " << timelapse_option;
     BOOST_LOG_TRIVIAL(info) << "print_job: use_ams = " << m_print_job->task_use_ams;
@@ -3214,6 +3169,7 @@ void SelectMachineDialog::on_selection_changed(wxCommandEvent &event)
     m_ams_mapping_res  = false;
     m_ams_mapping_valid  = false;
     m_ams_mapping_result.clear();
+    m_maps_spool_holders = false;
 
     auto selection = m_comboBox_printer->GetSelection();
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
@@ -3316,6 +3272,44 @@ void SelectMachineDialog::update_ams_check(MachineObject* obj)
     }
 }
 
+void SelectMachineDialog::update_spool_holder_mapping(MachineObject* obj_, bool without_ams)
+{
+    const std::vector<int> fil_map = sliced_filament_map();
+    const bool maps = without_ams && m_print_type == PrintFromType::FROM_NORMAL &&
+                      BambuSendMapping::spool_holders_feed_nozzles(obj_, m_filaments, fil_map);
+    if (maps != m_maps_spool_holders) { // the AMS was switched on or off: the other mapping starts afresh
+        m_maps_spool_holders = maps;
+        m_ams_mapping_result.clear();
+    }
+    if (!maps)
+        return;
+    m_confirmed_tray_dropped = false;
+    // With a nozzle rack the person may have picked a holder: keep that while the printer still has it.
+    // As long as nothing is mapped, look again: the printer may have reported its nozzles or a spool since.
+    if (obj_->is_rack_printer()) {
+        auto mapped_count = [this]() {
+            return std::count_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(), [](const FilamentInfo& f) { return f.tray_id >= 0; });
+        };
+        const auto before = mapped_count();
+        obj_->is_valid_mapping_result(m_ams_mapping_result);
+        const auto after = mapped_count();
+        if (after != before)
+            sync_ams_mapping_result(m_ams_mapping_result);
+        if (after > 0)
+            return;
+    }
+    std::vector<FilamentInfo> mapped;
+    BambuSendMapping::map_to_spool_holders(obj_, m_filaments, fil_map, printer_physical_extruder_map(), mapped);
+    const bool same = mapped.size() == m_ams_mapping_result.size() &&
+                      std::equal(mapped.begin(), mapped.end(), m_ams_mapping_result.begin(), [](const FilamentInfo& a, const FilamentInfo& b) {
+                          return a.id == b.id && a.tray_id == b.tray_id && a.type == b.type && a.color == b.color && a.colors == b.colors;
+                      });
+    if (same)
+        return;
+    m_ams_mapping_result = mapped;
+    sync_ams_mapping_result(m_ams_mapping_result);
+}
+
 void SelectMachineDialog::update_show_status()
 {
     // refreshing return
@@ -3331,6 +3325,17 @@ void SelectMachineDialog::update_show_status()
     // Set again below when this pass reaches the nozzle mapping query.
     m_nm_note.clear();
     m_nm_note_warn = false;
+
+    // The plate was sliced when the dialog opened. An edit from the phone, or DualNozzle::Watcher after a change at the
+    // printer, can have taken the slice away since.
+    if (m_print_type == PrintFromType::FROM_NORMAL) {
+        if (m_outdated_slice.ready())
+            m_outdated_slice = m_plater->outdated_since_opened(m_print_plate_idx);
+        if (!m_outdated_slice.ready()) {
+            show_status(PrintDialogStatus::PrintStatusSliceOutdated);
+            return;
+        }
+    }
 
     NetworkAgent* agent = Slic3r::GUI::wxGetApp().getAgent();
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
@@ -3405,9 +3410,14 @@ void SelectMachineDialog::update_show_status()
     }
 
 
+    // Without the AMS (none, or "Enable AMS" off) a printer whose spool holders each feed their own
+    // nozzle still needs a mapping: the holder of every filament.
+    const bool ams_in_use = obj_->has_ams() && m_checkbox_list["use_ams"]->GetValue();
+    update_spool_holder_mapping(obj_, !ams_in_use);
+
     // do ams mapping if no ams result
     bool clean_ams_mapping = false;
-    if (m_ams_mapping_result.empty()) {
+    if (m_ams_mapping_result.empty() && !m_maps_spool_holders) {
         if (m_checkbox_list["use_ams"]->GetValue()) {
             do_ams_mapping(obj_);
         } else {
@@ -3415,7 +3425,7 @@ void SelectMachineDialog::update_show_status()
         }
     }
 
-    if (!obj_->has_ams() || !m_checkbox_list["use_ams"]->GetValue()) {
+    if (!ams_in_use && !m_maps_spool_holders) {
         clean_ams_mapping = true;
     }
 
@@ -3469,7 +3479,7 @@ void SelectMachineDialog::update_show_status()
     }
 
     // no ams
-    if (!obj_->has_ams() || !m_checkbox_list["use_ams"]->GetValue()) {
+    if (!ams_in_use && !m_maps_spool_holders) {
         if (!has_tips(obj_)) {
             if (has_timelapse_warning()) {
                 show_status(PrintDialogStatus::PrintStatusTimelapseWarning);
@@ -3481,7 +3491,7 @@ void SelectMachineDialog::update_show_status()
         return;
     }
 
-    if (!m_checkbox_list["use_ams"]->GetValue()) {
+    if (!m_checkbox_list["use_ams"]->GetValue() && !m_maps_spool_holders) {
         m_ams_mapping_result.clear();
         sync_ams_mapping_result(m_ams_mapping_result);
 
@@ -3545,6 +3555,23 @@ void SelectMachineDialog::update_show_status()
         } else if (gate.note) {
             m_nm_note = _L("Asking the printer how it maps the filaments to its nozzles...");
         }
+        if (m_confirmed_tray_dropped) {
+            const wxString rematched = _L("An AMS slot chosen before slicing no longer fits, so the slots were matched again. Please check them.");
+            m_nm_note      = m_nm_note.empty() ? rematched : rematched + " " + m_nm_note;
+            m_nm_note_warn = true;
+        }
+    }
+
+    if (m_maps_spool_holders) {
+        wxString missing;
+        for (const FilamentInfo& r : m_ams_mapping_result)
+            if (r.tray_id < 0)
+                missing += (missing.empty() ? "" : ", ") + wxString::Format("%d", r.id + 1);
+        if (!missing.empty())
+            show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid, { missing });
+        else if (!has_tips(obj_))
+            show_status(has_timelapse_warning() ? PrintDialogStatus::PrintStatusTimelapseWarning : PrintDialogStatus::PrintStatusReadingFinished);
+        return;
     }
 
     if (!obj_->is_support_ams_mapping()) {
@@ -3988,11 +4015,15 @@ void SelectMachineDialog::reset_and_sync_ams_list()
                 pos.y += item->GetRect().height;
                 m_mapping_popup.Move(pos);
 
-                if (obj_ && obj_->has_ams() && m_checkbox_list["use_ams"]->GetValue() && obj_->dev_id == m_printer_last_select) {
+                const bool ams_in_use = obj_->has_ams() && m_checkbox_list["use_ams"]->GetValue();
+                // Without the AMS there is only a choice on a nozzle rack: a two-extruder printer has one holder per nozzle.
+                const bool pick_holder = m_maps_spool_holders && obj_->is_rack_printer();
+                if ((ams_in_use || pick_holder) && obj_->dev_id == m_printer_last_select) {
                     m_mapping_popup.set_parent_item(item);
                     m_mapping_popup.set_current_filament_id(extruder);
                     m_mapping_popup.set_tag_texture(materials[extruder]);
-                    m_mapping_popup.update_ams_data(obj_->amsList, mapping_spools(obj_), filament_physical_extruder(extruder), obj_->rack_bound_slots(),
+                    m_mapping_popup.update_ams_data(ams_in_use ? obj_->amsList : std::map<std::string, Ams*>(), mapping_spools(obj_),
+                                                    filament_physical_extruder(extruder), obj_->rack_bound_slots(),
                                                     obj_->is_multi_extruders());
                     m_mapping_popup.Popup();
                 }
@@ -4616,6 +4647,7 @@ std::string SelectMachineDialog::get_print_status_info(PrintDialogStatus status)
     case PrintStatusNotSupportedPrintAll: return "PrintStatusNotSupportedPrintAll";
     case PrintStatusNozzleMappingWaiting: return "PrintStatusNozzleMappingWaiting";
     case PrintStatusNozzleMappingFailed: return "PrintStatusNozzleMappingFailed";
+    case PrintStatusSliceOutdated: return "PrintStatusSliceOutdated";
     }
     return "unknown";
 }

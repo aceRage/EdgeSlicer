@@ -2418,8 +2418,8 @@ void PartPlate::generate_plate_name_texture()
 	auto text = m_name.empty()? _L("Untitled") : from_u8(m_name);
 
     // ORCA also scale font size to prevent low res texture
-    int size = wxGetApp().em_unit() * PARTPLATE_EDIT_PLATE_NAME_ICON_SIZE;
-    auto l = Label::sysFont(size, true);
+    int size = wxGetApp().display_em_unit() * PARTPLATE_EDIT_PLATE_NAME_ICON_SIZE;
+    auto l = Label::fixedFont(size, true);
     wxFont* font = &l;
 
 	wxColour foreground(0xf2, 0x75, 0x4e, 0xff);
@@ -4335,8 +4335,8 @@ void PartPlateList::generate_icon_textures()
 
 	std::string text_str = "01";
     // ORCA also scale font size to prevent low res texture
-    int size = wxGetApp().em_unit() * PARTPLATE_ICON_SIZE;
-    auto l = Label::sysFont(int(size), true);
+    int size = wxGetApp().display_em_unit() * PARTPLATE_ICON_SIZE;
+    auto l = Label::fixedFont(int(size), true);
     wxFont* font = &l;
 
 	for (int i = 0; i < MAX_PLATE_COUNT; i++) {
@@ -5117,6 +5117,18 @@ int PartPlateList::select_plate(int index)
         ctx.index = index;);
 
 	return 0;
+}
+
+// What Print::apply() reads of the current plate: the list's index, the model's (custom G-code) and the bed's place.
+void PartPlateList::set_current_plate_only(int index)
+{
+	m_current_plate = index;
+	if (m_model)
+		m_model->curr_plate_index = index;
+	if (m_intialized && m_plater) {
+		Vec2d pos = compute_shape_position(index, m_plate_cols);
+		m_plater->set_bed_position(pos);
+	}
 }
 
 void PartPlateList::set_hover_id(int id)

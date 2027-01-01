@@ -59,6 +59,7 @@
 #include "HomePanel.hpp"
 #include "LayerlingPanel.hpp"
 #include "WorkListPanel.hpp"
+#include "WorkListAddPlate.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginPageTabs.hpp"
 #endif
@@ -3161,6 +3162,25 @@ wxBoxSizer* MainFrame::create_side_tools()
             });
             p->append_button(btn);
         }
+        // The Work List (PR 11), last and in the same place for every printer. Like "Filament arrangement..."
+        // in the slice drop-down these act at once: they never become the button's action or the remembered
+        // default. What cannot be queued is said in one notification.
+        if (WorkListPlate::offered()) {
+            SideButton* add_btn = new SideButton(p, _L("Add to Work List"), "");
+            add_btn->SetCornerRadius(0);
+            add_btn->Bind(wxEVT_BUTTON, [p](wxCommandEvent&) {
+                p->Dismiss();
+                WorkListPlate::add_to_selected(-1);
+            });
+            p->append_button(add_btn);
+            SideButton* add_all_btn = new SideButton(p, _L("Add all sliced plates to Work List"), "");
+            add_all_btn->SetCornerRadius(0);
+            add_all_btn->Bind(wxEVT_BUTTON, [p](wxCommandEvent&) {
+                p->Dismiss();
+                WorkListPlate::add_sliced_plates();
+            });
+            p->append_button(add_all_btn);
+        }
         p->Popup(m_print_btn);
          }
     );
@@ -4374,6 +4394,23 @@ void MainFrame::init_menubar_as_editor()
                        m_plater->is_sidebar_enabled();
             },
             this);
+
+        // What the right-click menu of each section's title has: a section whose title is out of sight comes back from here.
+        auto *     sections_menu = new wxMenu();
+        const auto sidebar_shown = [this]() {
+            return (m_tabpanel->GetSelection() == TabPosition::tp3DEditor || m_tabpanel->GetSelection() == TabPosition::tpPreview) &&
+                   m_plater->is_sidebar_enabled();
+        };
+        for (const SidebarSections::Section section : SidebarSections::ALL) {
+            auto *section_menu = new wxMenu();
+            for (const SidebarSections::Move move : SidebarSections::MOVES)
+                append_menu_item(
+                    section_menu, wxID_ANY, Sidebar::section_move_label(move), wxEmptyString,
+                    [this, section, move](wxCommandEvent &) { m_plater->move_sidebar_section(section, move); }, "", this,
+                    [this, section, move, sidebar_shown]() { return sidebar_shown() && m_plater->can_move_sidebar_section(section, move); }, this);
+            append_submenu(sections_menu, section_menu, wxID_ANY, Sidebar::section_title(section), wxEmptyString, "", sidebar_shown, this);
+        }
+        append_submenu(viewMenu, sections_menu, wxID_ANY, _L("Sidebar sections"), wxEmptyString, "", sidebar_shown, this);
 
         // Window size presets and the aspect-ratio lock, for screen recording.
         append_window_size_menu(viewMenu);
@@ -6213,7 +6250,7 @@ SettingsDialog::SettingsDialog(MainFrame* mainframe)
     // ys_FIXME! temporary workaround for correct font scaling
     // Because of from wxWidgets 3.1.3 auto rescaling is implemented for the Fonts,
     // From the very beginning set dialog font to the wxSYS_DEFAULT_GUI_FONT
-    this->SetFont(wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT));
+    this->SetFont(::Label::ScaledFont(wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT)));
 #else
     this->SetFont(wxGetApp().normal_font());
     this->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));

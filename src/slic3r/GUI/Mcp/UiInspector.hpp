@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 
+class DropDown;
 class wxAuiToolBar;
 class wxMenu;
 class wxMenuItem;
@@ -94,6 +95,24 @@ struct SentInput
 {
     bool           done = false;
     nlohmann::json result = nlohmann::json::object();
+};
+
+// A place for UiInspector::drag(): a point in an element (0 to 1 across and down it), or, without a ref, a pixel of the main
+// window, counted as widget_list counts.
+struct DragPlace
+{
+    std::string ref;
+    double      across = 0.5, down = 0.5;
+    int         x = 0, y = 0;
+};
+
+struct DragCall
+{
+    std::optional<DragPlace> from; // nothing: go on with the drag that `hold` left
+    DragPlace                to;
+    int                      steps = 8;
+    bool                     shift = false, ctrl = false, alt = false;
+    bool                     hold  = false; // leave the button down
 };
 
 struct SnapshotOptions
@@ -170,6 +189,11 @@ public:
     // that opens over it comes between the two and takes the release. Our own Button and SideButton only (unsupported).
     // Queued, with its answer in `sent`: `pressed`, then `released` and `acted` (its click was raised). Throws as click() does.
     nlohmann::json press_then_release(const std::string& ref, const std::shared_ptr<SentInput>& sent);
+    // Presses the left button at a place, moves in steps to another and lets go there: the window under the first place gets
+    // the events, or the one that takes the mouse meanwhile. Only in this process: the real pointer and the real button do
+    // not change, so code that asks the system for them does not see the drag. Queued, with its answer in `sent`. Throws as
+    // click() does; the 3D view and web pages have tools of their own (unsupported).
+    nlohmann::json drag(const DragCall& call, const std::shared_ptr<SentInput>& sent);
     // The canvas and the ImGui id of an item in the 3D view, or nothing for a ref of any other kind or a stale one.
     std::optional<std::pair<GLCanvas3D*, unsigned>> imgui_target(const std::string& ref) const;
 
@@ -196,6 +220,9 @@ private:
     ModalTracker&             m_modals;
     std::function<uint64_t()> m_ui_generation;
     RefTable<UiTarget>        m_refs;
+    // drag() with `hold`: the window that gets the next events, and where the pointer is on the screen.
+    wxWeakRef<wxWindow>       m_drag_window;
+    wxPoint                   m_drag_at;
 };
 
 // The top-level window a window belongs to; for one in a popup, the window the popup opened from.
@@ -225,6 +252,10 @@ bool scroll_into_view(wxWindow* w, const wxRect& part);
 // What a ref to a part of a self-painted window keeps of it: with the setting it belongs to, for two rows of one page can
 // have one label.
 std::string region_name(const AgentRegion& region);
+// The parts of an open drop-down list, for widget_list and widget_click: each row it has now (`row`, checked when it is the
+// picked one; `heading` for a group's title), then the favourite star of a row that has one (`favorite_star`, checked when it
+// is a favourite). A row scrolled out of the list has its click point outside the window.
+std::vector<AgentRegion> drop_down_regions(const ::DropDown& list);
 // Picks a row of a combo box, choice or list as a person does by a click on it in the open list. Nothing for a row it
 // does not have.
 void pick_row(wxWindow* w, int index);

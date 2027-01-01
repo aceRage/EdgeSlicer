@@ -45,13 +45,13 @@ std::chrono::steady_clock::time_point deadline_from_timeout(int timeout_ms)
 #ifdef _WIN32
 // M6: CancelIoEx only requests the cancel. Wait until the I/O has really finished before the
 // caller's OVERLAPPED (on its stack) and buffer go away; otherwise a slow helper decides when
-// the kernel writes into reused memory.
-void cancel_and_wait(HANDLE handle, OVERLAPPED& ov)
+// the kernel writes into reused memory. Returns the bytes moved: the I/O can finish just before
+// the cancel, and those bytes are then gone from the pipe.
+DWORD cancel_and_wait(HANDLE handle, OVERLAPPED& ov)
 {
-    if (::CancelIoEx(handle, &ov) || ::GetLastError() != ERROR_NOT_FOUND) {
-        DWORD ignored = 0;
-        (void) ::GetOverlappedResult(handle, &ov, &ignored, TRUE);
-    }
+    (void) ::CancelIoEx(handle, &ov);
+    DWORD moved = 0;
+    return ::GetOverlappedResult(handle, &ov, &moved, TRUE) ? moved : 0;
 }
 #endif
 
@@ -76,6 +76,10 @@ Channel& Channel::operator=(Channel&& other) noexcept
 #endif
     m_peer_closed       = other.m_peer_closed;
     other.m_peer_closed = false;
+    m_rx                = std::move(other.m_rx);
+    m_rx_got            = other.m_rx_got;
+    other.m_rx.clear();
+    other.m_rx_got = 0;
     return *this;
 }
 
@@ -150,8 +154,10 @@ bool Channel::write_all(const uint8_t* data, size_t size, int timeout_ms, std::s
             }
             const DWORD wait = ::WaitForSingleObject(ov.hEvent, wait_ms < 0 ? INFINITE : static_cast<DWORD>(wait_ms));
             if (wait != WAIT_OBJECT_0) {
-                cancel_and_wait(static_cast<HANDLE>(m_handle), ov);
+                offset += cancel_and_wait(static_cast<HANDLE>(m_handle), ov);
                 ::CloseHandle(ov.hEvent);
+                if (offset == size)
+                    return true;
                 error = wait == WAIT_TIMEOUT ? "IPC write timed out" : "IPC write failed";
                 return false;
             }
@@ -173,14 +179,13 @@ bool Channel::write_all(const uint8_t* data, size_t size, int timeout_ms, std::s
     return true;
 }
 
-bool Channel::read_all(uint8_t* data, size_t size, int timeout_ms, std::string& error)
+bool Channel::read_all(uint8_t* data, size_t size, size_t& offset, int timeout_ms, std::string& error)
 {
     if (!valid()) {
         error = "closed pipe";
         return false;
     }
     const auto deadline = deadline_from_timeout(timeout_ms);
-    size_t     offset   = 0;
     while (offset < size) {
         const int wait_ms = remaining_ms(deadline);
         if (timeout_ms >= 0 && wait_ms == 0) {
@@ -210,8 +215,10 @@ bool Channel::read_all(uint8_t* data, size_t size, int timeout_ms, std::string& 
             }
             const DWORD wait = ::WaitForSingleObject(ov.hEvent, wait_ms < 0 ? INFINITE : static_cast<DWORD>(wait_ms));
             if (wait != WAIT_OBJECT_0) {
-                cancel_and_wait(static_cast<HANDLE>(m_handle), ov);
+                offset += cancel_and_wait(static_cast<HANDLE>(m_handle), ov);
                 ::CloseHandle(ov.hEvent);
+                if (offset == size)
+                    return true;
                 error = wait == WAIT_TIMEOUT ? "truncated IPC message" : "IPC read failed";
                 return false;
             }
@@ -352,14 +359,13 @@ bool Channel::write_all(const uint8_t* data, size_t size, int timeout_ms, std::s
     return true;
 }
 
-bool Channel::read_all(uint8_t* data, size_t size, int timeout_ms, std::string& error)
+bool Channel::read_all(uint8_t* data, size_t size, size_t& offset, int timeout_ms, std::string& error)
 {
     if (!valid()) {
         error = "closed pipe";
         return false;
     }
     const auto deadline = deadline_from_timeout(timeout_ms);
-    size_t     offset   = 0;
     while (offset < size) {
         const int wait_ms = remaining_ms(deadline);
         if (timeout_ms >= 0 && wait_ms == 0) {
@@ -405,22 +411,24 @@ bool Channel::write_json(const nlohmann::json& message, int timeout_ms, std::str
 
 bool Channel::read_json(nlohmann::json& message, int timeout_ms, std::string& error)
 {
-    uint8_t header[4];
-    if (!read_all(header, 4, timeout_ms, error))
+    if (m_rx.size() < 4)
+        m_rx.resize(4);
+    if (m_rx_got < 4 && !read_all(m_rx.data(), 4, m_rx_got, timeout_ms, error))
         return false;
-    const uint32_t size = read_le32(header);
-    if (size > k_max_payload_bytes) {
-        error = "oversized IPC payload";
+    const uint32_t size = read_le32(m_rx.data());
+    if (size > k_max_payload_bytes || size == 0) {
+        error = size == 0 ? "empty IPC payload" : "oversized IPC payload";
+        m_rx.clear();
+        m_rx_got = 0;
         return false;
     }
-    if (size == 0) {
-        error = "empty IPC payload";
+    m_rx.resize(4 + static_cast<size_t>(size));
+    if (!read_all(m_rx.data(), m_rx.size(), m_rx_got, timeout_ms, error))
         return false;
-    }
-    std::vector<uint8_t> body(size);
-    if (!read_all(body.data(), size, timeout_ms, error))
-        return false;
-    return decode_payload(body.data(), size, message, error);
+    const std::vector<uint8_t> frame = std::move(m_rx);
+    m_rx.clear();
+    m_rx_got = 0;
+    return decode_payload(frame.data() + 4, size, message, error);
 }
 
 } // namespace Slic3r::plugin_ipc

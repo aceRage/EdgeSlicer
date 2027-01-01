@@ -5,7 +5,8 @@
 // (tests/design_bambu29_mixed_nozzle_compare.md section 4). Both are painted whole, size from the DIP constants below through
 // FromDIP and the Label fonts, wrap onto another row instead of clipping or scrolling, and take their colours from
 // StateColor::darkModeColorFor, so the light and dark themes and every DPI work alike. The tile layout and the hotend icon
-// follow Bambu Studio's NozzleSlotTile (AGPL-3.0, commit 464f4b8db), at 52 DIP tiles with a 17 x 40 DIP icon (owner hand test 2026-11-04).
+// follow Bambu Studio's NozzleSlotTile (AGPL-3.0, commit 464f4b8db), at 52 DIP tiles. Since the printer section was made compact
+// the icon stands beside the label and the size; the sizes and the layout are in libslic3r/PrinterSectionLayout.hpp.
 
 #include <functional>
 #include <vector>
@@ -19,6 +20,7 @@
 
 #include "slic3r/GUI/AgentRegions.hpp"
 
+class wxBoxSizer;
 class wxStaticText;
 class wxDC;
 class ScalableButton;
@@ -73,6 +75,8 @@ public:
     std::function<void(int)> on_click;
     // The row needs another height (the owner lays the sidebar out again).
     std::function<void()>    on_height_changed;
+    // Lays the tiles out for `width` pixels before the row itself is sized (it was hidden), so it is shown at its final height.
+    void                     fit_width(int width) { layout_tiles(width); }
     void                     sys_color_changed();
     void                     msw_rescale();
 
@@ -103,23 +107,52 @@ private:
     wxBitmap                    m_icon_faded;
 };
 
-// The strip: a header ("Nozzles", sync, "Settings") above the tile row.
+// The nozzle section: a header line ("Nozzles", sync, "Settings") above the tile row, or above the owner's own controls on a
+// printer without tiles (one nozzle: Diameter / Flow). A click on the header folds the section to that line, which then
+// carries a summary of the nozzles.
 class NozzleStrip : public wxPanel
 {
 public:
     explicit NozzleStrip(wxWindow *parent);
     NozzleTileRow *tiles() { return m_row; }
+    // The controls shown instead of the tiles; made with this window as their parent.
+    void           set_controls(wxWindow *controls);
+    // Tiles or the controls. Not IsShown(): the row is hidden too while the section is folded.
+    void           use_tiles(bool tiles);
+    bool           tiles_active() const { return m_tiles_active; }
     void           show_sync(bool show);
+    void           set_title(const wxString &title);
+    // The header's text while folded, and its tooltip. `warning`: a nozzle needs attention, the summary turns red.
+    void           set_summary(const wxString &summary, const wxString &tooltip, bool warning);
+    void           set_collapsed(bool collapsed);
+    bool           is_collapsed() const { return m_collapsed; }
+    // Before the section is shown again: its width, so the tiles come up at their final height.
+    void           fit_width(int width) { m_row->fit_width(width); }
     std::function<void()> on_settings;
     std::function<void()> on_sync;
+    std::function<void()> on_toggle; // the header was clicked
     void           sys_color_changed();
     void           msw_rescale();
 
 private:
+    void           update_body();
+    void           update_summary();
+    void           apply_sizes();
+
+    wxBoxSizer     *m_header{ nullptr };
+    ScalableButton *m_chevron{ nullptr };
     wxStaticText   *m_title{ nullptr };
+    wxStaticText   *m_summary{ nullptr };
     wxStaticText   *m_settings{ nullptr };
     ScalableButton *m_sync{ nullptr };
     NozzleTileRow  *m_row{ nullptr };
+    wxWindow       *m_controls{ nullptr };
+    wxString        m_summary_text;
+    wxString        m_summary_tooltip;
+    bool            m_summary_warning{ false };
+    bool            m_tiles_active{ false };
+    bool            m_sync_wanted{ true };
+    bool            m_collapsed{ false };
 };
 
 // What one chip of the Process tab shows.
@@ -143,6 +176,7 @@ public:
     const std::vector<NozzleChipView> &chips() const { return m_chips; }
     std::function<void(int)> on_pick;
     std::function<void()>    on_height_changed;
+    int                      one_row_width() const; // of all chips beside each other
     void                     sys_color_changed() { Refresh(); }
     void                     msw_rescale();
 
@@ -151,6 +185,7 @@ protected:
 
 private:
     void layout_chips(int width);
+    int  chip_height() const;
     int  hit(const wxPoint &pt) const;
     void on_paint(wxPaintEvent &evt);
     void on_size(wxSizeEvent &evt);

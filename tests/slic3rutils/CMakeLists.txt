@@ -50,6 +50,10 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_slicing_pipeline_phase6.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_ipc.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_sandbox.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_unconfined_um0.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_unconfined.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_unconfined_um2.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_unconfined_packages.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h1.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h2.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h3.cpp>
@@ -208,6 +212,8 @@ add_executable(${_TEST_NAME}_tests
     bambu_rack_temps_tests.cpp
     bambu_fans_tests.cpp
     bambu_ams_report_tests.cpp
+    bambu_spool_holder_mapping_tests.cpp
+    calibration_button_tests.cpp
     printer_timelapse_tests.cpp
     skip_objects_tests.cpp
     skip_objects_desk_tests.cpp
@@ -232,7 +238,10 @@ add_executable(${_TEST_NAME}_tests
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
+    settings_page_strip_tests.cpp
     tab_wrap_tests.cpp
+    text_size_tests.cpp
+    tab_rail_tests.cpp
     bambu_send_diagnosis_tests.cpp
     birdseye_camera_tests.cpp
     ams_match_tests.cpp
@@ -254,6 +263,14 @@ add_executable(${_TEST_NAME}_tests
     worklist_store_tests.cpp
     worklist_page_tests.cpp
     worklist_add_tests.cpp
+    worklist_dispatch_tests.cpp
+    worklist_compat_tests.cpp
+    worklist_auto_tests.cpp
+    worklist_cc1_tests.cpp
+    worklist_bambu_tests.cpp
+    worklist_phone_tests.cpp
+    worklist_dispatcher_tests.cpp
+    snapmaker_cloud_route_tests.cpp
     moonraker_progress_tests.cpp
     printer_storage_tests.cpp
     elegoo_sdcp_files_tests.cpp

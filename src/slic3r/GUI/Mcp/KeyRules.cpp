@@ -145,6 +145,9 @@ std::string widget_key_refusal(const std::string& kind, const KeyPress& key, std
     } else if (kind == "text") {
         takes = page || key.name == "up" || key.name == "down" || key.name == "escape";
         keys  = "up, down, pageup, pagedown and escape (widget_set types text and commits it with enter)";
+    } else if (kind == "check_tree") {
+        takes = arrow || page || one_of(key.name, {"home", "end", "space"});
+        keys  = "the arrows, home, end, pageup, pagedown and space";
     } else if (kind == "list" || kind == "object_list") {
         const bool objects = kind == "object_list";
         takes = arrow || page || one_of(key.name, {"home", "end", "escape"}) ||

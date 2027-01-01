@@ -6,6 +6,7 @@ add_executable(${_TEST_NAME}_tests
 	test_extrusion_entity.cpp
 	test_extrusion_processor.cpp
 	test_height_slowdown.cpp
+	test_sliced_plate_check.cpp
 	test_infill_retraction_mode.cpp
 	test_infill_vibration.cpp
 	test_overhang_overrides.cpp
@@ -58,6 +59,8 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode_file_header.cpp
 	test_tower_labels_and_order.cpp
 	test_tool_change_skip_block.cpp
+	test_tool_change_after_gap.cpp
+	test_cold_tool_extrusion.cpp
 	test_toolchange_restart_extra.cpp
 	test_small_print_options.cpp
 	test_locked_zag_width_validation.cpp
@@ -67,10 +70,14 @@ add_executable(${_TEST_NAME}_tests
 	test_h2c_tower_wait_pos.cpp
 	test_flush_by_nozzle_held.cpp
 	test_extruder_reach_gcode.cpp
+	test_fixed_tool_reach.cpp
 	test_tower_only_flush.cpp
 	test_wipe_tower_data.cpp
+	test_light_wall_protection.cpp
+	test_prime_into_model.cpp
 	test_object_prime_towers.cpp
 	test_u1_multiace.cpp
+	test_creality_k3_slice.cpp
 	test_u1_tower_precool.cpp
 	test_nozzle_process_gcode.cpp
 	test_tool_slots_gcode.cpp
@@ -82,6 +89,7 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_tool_process_gcode.cpp
 	test_nozzle_rack_slots_gcode.cpp
 	test_h2c_rack_pins_by_object.cpp
+	test_rack_nozzle_flow_type.cpp
 	test_nozzle_layer_height_gcode.cpp
 	test_mixed_width_tower.cpp
 	test_bbs_tower_ramming.cpp
@@ -101,6 +109,7 @@ add_executable(${_TEST_NAME}_tests
 	test_skirt_brim.cpp
 	test_brim_skirt_reach.cpp
 	test_brim_filament.cpp
+	test_by_object_gcode.cpp
 	test_object_filament_overrides.cpp
 	test_object_filament_overrides_skip.cpp
 	test_painted_vase.cpp
@@ -172,6 +181,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bridge_controls.cpp
 	test_bridge_anchor.cpp
 	test_bridge_pattern.cpp
+	test_bridge.cpp
 	test_first_filament_toolchange.cpp
 	test_start_gcode_nozzle_wait.cpp
 	test_bed_leveling_tool_gcode.cpp
@@ -185,6 +195,7 @@ add_executable(${_TEST_NAME}_tests
 	test_zero_nozzle_temperature.cpp
 	test_object_temperature_by_object.cpp
 	test_mixed_layer_height_tower.cpp
+	test_tower_estimate_footprint.cpp
 	test_wipe_tower2_blocks.cpp
 	test_region_print_order.cpp
 	test_adaptive_pa.cpp
@@ -207,6 +218,8 @@ add_executable(${_TEST_NAME}_tests
 	test_consistent_layer_time_wait_only.cpp
 	test_convex_hull_cache.cpp
 	test_consistent_layer_time_dip.cpp
+	test_mix_pattern_any_support.cpp
+	test_pattern_fallback.cpp
 	)
 # libslic3r_cgal links CGAL privately, so the GMP/MPFR libraries are needed at link time.
 # They are not propagated to this test target; find them under the deps prefix or the

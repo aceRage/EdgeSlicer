@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -5791,6 +5791,11 @@ msgid ""
 "Crash reports are on. Preferences > General > Privacy turns them off again."
 msgstr "當機報告已開啟。可在「偏好設定 > 一般 > 隱私權」中再次關閉。"
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr "無法讀取自訂設定檢視的版面檔案，因此沒有隱藏任何設定。"
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -5862,6 +5867,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6178,6 +6187,23 @@ msgstr "EdgeSlicer：無法切換語言"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr "無法儲存自訂設定檢視的版面。在您關閉 EdgeSlicer 之前會一直保留。"
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"自訂設定檢視的版面檔案已損毀。它以 %s 的名稱保留在設定資料夾中，並已建立新檔"
+"案。"
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr "%s 包含較早的版面：可以在「自訂檢視」中匯入。"
 
 msgid "Change Region"
 msgstr "變更地區"
@@ -11047,6 +11073,12 @@ msgstr "正在準備列印作業"
 msgid "Abnormal print file data. Please slice again"
 msgstr "列印檔案資料異常，請重新切片"
 
+msgid "The job is not sent to these printers:"
+msgstr "該工作不會傳送至以下印表機："
+
+msgid "Do you want to continue?"
+msgstr "是否繼續？"
+
 msgid "There is no device available to send printing."
 msgstr "沒有可用的機臺可以傳送列印。"
 
@@ -12789,6 +12821,15 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "與 Y 軸對齊"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"如果長條形物件轉向後放得下，則旋轉它，使其長邊沿 Y 軸方向。在您自行設定之前，"
+"僅對熱床移動式（i3）印表機的逐層列印啟用，並且只有在能擺放得更好時才旋轉物"
+"件。"
+
 msgid "X-Ray"
 msgstr "X 光"
 
@@ -12990,6 +13031,9 @@ msgstr "校正中"
 
 msgid "No step selected"
 msgstr "未選擇任何步驟"
+
+msgid "The printer is printing."
+msgstr "列印設備正在列印。"
 
 msgid "Auto-record Monitoring"
 msgstr "監控錄影"
@@ -13556,6 +13600,9 @@ msgstr "重設視窗配置"
 
 msgid "Reset to default window layout"
 msgstr "恢復預設視窗配置"
+
+msgid "Sidebar sections"
+msgstr "側邊欄區段"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "顯示 3Dconnexion 設定"
@@ -14784,6 +14831,9 @@ msgstr "已取消"
 msgid "Cancel upload"
 msgstr "取消上傳"
 
+msgid "Extruder settings"
+msgstr "擠出機設定"
+
 msgid "Jump to"
 msgstr "跳至"
 
@@ -14914,6 +14964,21 @@ msgstr ""
 "Bambu Studio 中不顯示此項。因它與系統預設不同、被物件覆蓋，或您從搜尋中開啟而"
 "顯示。"
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr "您隱藏了此設定。因其值與系統預設不同或被物件覆寫而顯示。"
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "您隱藏了此設定。因其值尚未儲存而顯示。"
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "您隱藏了此設定。因您開啟了它而顯示。"
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "已隱藏"
+
 msgid "Not in Bambu Studio"
 msgstr "不在 Bambu Studio 中"
 
@@ -14983,6 +15048,10 @@ msgstr "材料設定"
 msgid "Basic"
 msgstr "基本"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "自訂"
+
 msgid "The most used settings."
 msgstr "最常用的設定。"
 
@@ -14995,8 +15064,18 @@ msgid ""
 msgstr ""
 "Bambu Studio 顯示的設定，以 EdgeSlicer 的版面呈現。您變更過的設定保持可見。"
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"您自己的選擇：在設定、區段標題或頁面上按右鍵即可將其隱藏，也可以使用齒輪按"
+"鈕。您變更過的設定保持可見。"
+
 msgid "Settings view"
 msgstr "設定檢視"
+
+msgid "Customize view"
+msgstr "自訂檢視"
 
 msgid "Remove current plate (if not last one)"
 msgstr "刪除目前列印板（如果不是最後一個）"
@@ -15311,14 +15390,8 @@ msgstr "機器已連線，目前處於工作模式"
 msgid "Bed type"
 msgstr "列印板類型"
 
-msgid "Filament Management"
-msgstr "線材管理"
-
 msgid "Flushing volumes"
 msgstr "廢料體積"
-
-msgid "Color Mixing Match"
-msgstr "混色匹配"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -15334,6 +15407,9 @@ msgstr ""
 "1. 混色匹配以官方推薦線材為基礎。匹配出的顏色可能與原始模型不同。\n"
 "2. 「顏色對應」清單的順序可能與「混色」清單不同。"
 
+msgid "Color Mixing Match"
+msgstr "混色匹配"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "未偵測到模型。請匯入多色模型以繼續。"
 
@@ -15348,14 +15424,11 @@ msgstr "「線材管理」中只新增一種線材時，無法使用混色匹配
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "正在更新「線材」和「混色」清單..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "從 AMS 同步線材清單"
+msgid "Click to edit preset"
+msgstr "點擊編輯預設檔設定"
 
 msgid "Manage filament presets"
 msgstr "管理線材預設"
-
-msgid "Click to edit preset"
-msgstr "點擊編輯預設檔設定"
 
 msgid "Spool Manager"
 msgstr "料盤管理器"
@@ -15404,6 +15477,18 @@ msgstr "無法以目前的實體線材顏色建立顏色匹配。"
 
 msgid "Search plate, object and part."
 msgstr "搜尋列印板、物件和零件。"
+
+msgid "Move to its own window"
+msgstr "移到獨立視窗"
+
+msgid "Own column on the left"
+msgstr "在左側單獨成欄"
+
+msgid "Own column on the right"
+msgstr "在右側單獨成欄"
+
+msgid "Back to the sidebar"
+msgstr "移回側邊欄"
 
 msgid "Pellet Configuration"
 msgstr "顆粒料配置"
@@ -15506,21 +15591,21 @@ msgstr "擠出機 %d 的噴嘴架：%s mm（槽位依噴嘴架順序）。"
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "此專案中的噴嘴尺寸：%s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "沒有適合此噴嘴尺寸的列印參數"
+
+msgid "Nozzles"
+msgstr "噴嘴"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "此列印板上在此列印的線材：%s"
-
-msgid "No process fits this nozzle size"
-msgstr "沒有適合此噴嘴尺寸的列印參數"
 
 msgid "Click to change the nozzle."
 msgstr "點擊以更換噴嘴。"
 
 msgid "Empty slot"
 msgstr "空槽位"
-
-msgid "Extruder settings"
-msgstr "擠出機設定"
 
 msgid "Sync from printer"
 msgstr "從列印設備同步"
@@ -15721,6 +15806,11 @@ msgstr ""
 "有一些未知型號的線材套用於通用預設上。請更新或者重啟 EdgeSlicer，以檢查系統預"
 "設檔有無更新。"
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr "找不到與下列槽位材料相符的預設。請在切片前為它們選擇正確的線材:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -15738,6 +15828,9 @@ msgid ""
 msgstr ""
 "未連線列印設備。是否使用 %s 的 AMS？它之後可能已變動；之後可變更清單中的任何"
 "線材。"
+
+msgid "Synchronize filament list from AMS"
+msgstr "從 AMS 同步線材清單"
 
 msgid "Sync filaments from CANVAS"
 msgstr "從 CANVAS 同步線材"
@@ -16966,9 +17059,6 @@ msgstr "未經驗證的列印頭上的曲面頂層"
 msgid "I understand the risk, continue"
 msgstr "我了解風險，繼續"
 
-msgid "Do you want to continue?"
-msgstr "是否繼續？"
-
 msgid "Confirm slicing"
 msgstr "確認切片"
 
@@ -17008,6 +17098,23 @@ msgstr "切片後的列印板與目前設定已不相符，列印或匯出前必
 #, boost-format
 msgid "Changed: %1%."
 msgstr "已變更：%1%。"
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "切片仍在進行中，請在完成後再試一次。"
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr "列印板 %1% 在切片後有變更。請重新切片，再列印或匯出。"
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr "列印板 %1% 在切片後有變更。請將它們重新切片，再列印或匯出。"
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -17103,6 +17210,16 @@ msgstr "無法套用圖片。"
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "已套用圖片填色：%1% 個面片，%2% 個線材。"
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr "文字大小 %s%% 將在重新啟動後生效:現在重新啟動 EdgeSlicer 嗎?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "如果專案有未儲存的變更，會先詢問您是否儲存。"
+
+msgid "Restart now"
+msgstr "立即重新啟動"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "切換語言要求重啟應用程式。\n"
@@ -17446,6 +17563,18 @@ msgstr "啟用深色模式"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "目前的佈景主題決定淺色或深色（主選單 > 佈景主題...）。"
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%%(預設)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"將 EdgeSlicer 的文字變小或變大。含文字的列和按鈕隨之調整,圖示大小不變。在系統"
+"顯示縮放的基礎上生效,重新啟動後可見。"
+
 msgid "Color set"
 msgstr "色彩組"
 
@@ -17474,6 +17603,29 @@ msgstr "色盲友善（紅色弱）"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "色盲友善（藍色弱）"
+
+msgid "Settings pages"
+msgstr "設定頁面"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"側邊欄如何顯示列印參數、物件和列印板設定的頁面（品質、強度、速度等）。\n"
+"文字分頁：在設定上方顯示帶名稱的分頁。\n"
+"側邊欄旁的圖示：從側邊欄伸入 3D 檢視的小圖示，為設定留出更多空間。將滑鼠指向"
+"圖示即可查看名稱。「列印參數」區段浮動或未緊貼 3D 檢視時，顯示帶名稱的分頁。"
+
+msgid "Text tabs"
+msgstr "文字分頁"
+
+msgid "Icons beside the sidebar"
+msgstr "側邊欄旁的圖示"
 
 msgid "Privacy"
 msgstr "隱私權"
@@ -18588,6 +18740,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "疑難排解"
 
@@ -19142,6 +19305,12 @@ msgstr "請在傳送列印前點擊上方各個線材，指定其所對應的 AM
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr "沒有料架設定為線材 %s 的材料。請點擊上方的線材，選擇其線盤所在的料架。"
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -19244,6 +19413,17 @@ msgstr ""
 "產生 G-code 時選擇的列印設備類型與目前選擇的列印設備不一致。建議您使用相同的"
 "列印設備類型進行切片。"
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr "線材 %s 都從料架 %s 列印。印表機不會自動停下來更換線盤。"
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr "印表機的 %s 位於料架 %s，但線材 %s 是以 %s 切片的。"
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -19251,31 +19431,6 @@ msgid ""
 msgstr ""
 "AMS 設定中存在一些未知的線材。請檢查是否符合所需的線材。如果符合，按『確定』"
 "以開始列印作業。"
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"此作業切片所用的噴嘴尺寸是該擠出機上列印設備沒有的：%s。請在「準備」側邊欄變"
-"更噴嘴尺寸（或從列印設備同步）後重新切片。"
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "預設中的噴嘴：%.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "記錄的噴嘴：%.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"切片檔案中的噴嘴直徑與記憶中的噴嘴不一致。如果您最近更換了噴嘴，請前往「設備 "
-"> 列印機部件」更新設定。"
 
 #, c-format
 msgid ""
@@ -19312,6 +19467,11 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "正在詢問列印設備如何將線材對應到噴嘴..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr "切片前選擇的 AMS 槽位已不適用，因此已重新配對槽位。請檢查。"
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -19884,6 +20044,9 @@ msgstr "完整設定檔名稱"
 msgid "symbolic profile name"
 msgstr "簡易設定檔名稱"
 
+msgid "Frequent"
+msgstr "常用"
+
 msgid "Line width"
 msgstr "線寬"
 
@@ -20314,9 +20477,6 @@ msgstr ""
 "經典牆：這些設定適用於 Arachne；要列印細小部分，請開啟「精細細節」或「檢查薄"
 "壁」。"
 
-msgid "Frequent"
-msgstr "常用"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -20379,14 +20539,20 @@ msgstr "安裝此列印板時的熱床溫度。值為 0 表示該線材不支援
 msgid "Cool Plate"
 msgstr "低溫列印板"
 
+msgid "Smooth Cool Plate"
+msgstr "低溫平滑列印板"
+
 msgid "Textured Cool Plate"
 msgstr "低溫紋理列印板"
 
 msgid "Engineering Plate"
 msgstr "工程列印板"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "平滑 PEI 列印板 / 高溫列印板"
+msgid "Smooth PEI Plate"
+msgstr "光滑 PEI 板"
+
+msgid "Smooth High Temp Plate"
+msgstr "高溫平滑列印板"
 
 msgid "Textured PEI Plate"
 msgstr "紋理 PEI 列印板"
@@ -20584,9 +20750,6 @@ msgstr "未使用"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "輔助冷卻風扇（右）"
-
-msgid "Smooth PEI Plate"
-msgstr "光滑 PEI 板"
 
 #, c-format
 msgid "Tool %d"
@@ -20988,19 +21151,32 @@ msgstr "點擊該圖示，恢復到全域的設定數值，並與全域設定同
 msgid "Click to drop current modify and reset to saved value."
 msgstr "放棄目前的修改，恢復到上次儲存的數值。"
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu 檢視隱藏的設定"
+msgid "Settings hidden by the settings view"
+msgstr "被設定檢視隱藏的設定"
 
 msgid "Show all"
 msgstr "全部顯示"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "將設定檢視切換為「進階」：所有設定。"
+msgid "You hid every page here, so all of them show."
+msgstr "您隱藏了所有頁面，因此全部顯示。"
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "此頁面有 %d 個隱藏的設定"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "此頁面還有 %d 個 EdgeSlicer 設定"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr "顯示它們，直到您切換設定檢視。在設定上按右鍵可永久恢復顯示。"
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "將設定檢視切換為「進階」：所有設定。"
 
 msgid "Process Settings"
 msgstr "列印參數設定"
@@ -22806,6 +22982,10 @@ msgid " and %1% more"
 msgstr " 另有 %1% 項"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% 的 Brim 在其工具可及範圍邊緣處縮短。"
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% 的 Brim 在各噴嘴可及範圍邊緣處縮短。"
 
@@ -22816,6 +22996,13 @@ msgstr "%1% 的 Brim 在左噴嘴可及範圍邊緣處縮短。"
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% 的 Brim 在右噴嘴可及範圍邊緣處縮短。"
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr "Skirt 在複製與鏡像模式留空區域的邊緣處縮短。"
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Skirt 在其工具可及範圍邊緣處縮短。"
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Skirt 在各噴嘴可及範圍邊緣處縮短。"
@@ -22877,6 +23064,26 @@ msgid ""
 "The rows of the first layer test must print from the highest to the lowest."
 msgstr "首層測試的各列必須依最高到最低的順序列印。"
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%2% 次換刀中有 %1% 次開始時預擠出不足，其中 %3% 次是因為開啟了「物件排除」："
+"此時工具頭只會在接下來要列印的物件中預擠出。關閉該選項可讓更多換刀預擠出；若"
+"要每次換刀都預擠出，請開啟換料塔。"
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%2% 次換刀中有 %1% 次開始時預擠出不足，因為所在層的填充或支撐太少。若要每次換"
+"刀都預擠出，請開啟換料塔。"
+
 msgid "Honeycomb"
 msgstr "蜂窩"
 
@@ -22922,17 +23129,33 @@ msgstr "噴嘴 %1%"
 
 #, boost-format
 msgid ""
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
+msgstr ""
+"線材 %1% 的工具只能到達 %2%，但%3%有一部分在此範圍之外：最多 %4$.1f mm，位於 "
+"X:%5$.1f, Y:%6$.1f, Z:%7$.1f。"
+
+msgid ""
+"Move the objects toward the middle of the plate, set the skirt type to Per "
+"object, or turn the skirt off."
+msgstr "請將物件移向列印板中央、將 Skirt 類型設為「逐件」，或關閉 Skirt。"
+
+msgid "Move the object into that area."
+msgstr "請將物件移到該區域內。"
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr "請將物件移到該區域內，或使用工具可到達的線材列印。"
+
+#, boost-format
+msgid ""
 "Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
 "that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
 "%8$.1f."
 msgstr ""
 "線材 %1% 指派給 %2% 噴嘴，但 %3% 有一部分超出該噴嘴可及範圍（%4%）：最多 "
 "%5$.1f mm，位置 X:%6$.1f、Y:%7$.1f、Z:%8$.1f。"
-
-msgid ""
-"Move the objects toward the middle of the plate, set the skirt type to Per "
-"object, or turn the skirt off."
-msgstr "請將物件移向列印板中央、將 Skirt 類型設為「逐件」，或關閉 Skirt。"
 
 #, boost-format
 msgid ""
@@ -23135,6 +23358,15 @@ msgstr "各擠出機可列印區域沒有共同區域，因此無法列印換料
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"換料塔超出線材 %1% 的工具可及範圍（X:%2$.0f-%3$.0f、Y:%4$.0f-%5$.0f）。請將換"
+"料塔移向列印板中央。"
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -23167,6 +23399,19 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " 離淨空區域太近，會發生碰撞。\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"逐件列印時，列印頭會撞上圍繞列印板的 Skirt 或防風罩：開始列印下一個物件時其高"
+"度為 %1% mm，而列印頭下方只能通過 %2% mm。請將「Skirt 類型」設為「逐件」，降"
+"低 Skirt 高度或關閉防風罩，或者改為逐層列印。"
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -23189,6 +23434,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "用該線材列印的所有內容，或換料塔"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% 超出線材 %2% 的工具可及範圍（%3%）。"
 
 #, boost-format
 msgid ""
@@ -23583,16 +23832,6 @@ msgstr ""
 "線材 %2% 以 %3% mm 噴嘴列印 %1% mm 首層，對該噴嘴太薄而難以良好黏附，且從熱床"
 "起的整數層無法形成落在其範圍內的第一層板。%4% mm 噴嘴在熱床上或緊鄰其上列印，"
 "因此首層維持其高度。請以單一噴嘴尺寸列印模型底部，或變更層高或首層層高。"
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"逐件列印且為較大噴嘴使用較厚第一層板：僅以該噴嘴接觸熱床的物件，其 Brim 由該"
-"噴嘴以列印板首層層高列印，太薄而難以牢固。請改為逐層列印，或關閉該物件的 "
-"Brim。"
 
 #, boost-format
 msgid ""
@@ -24050,6 +24289,13 @@ msgstr ""
 "動物件，或關閉其 Brim 鰭片。"
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"多個物件或副本逐件列印時，在指定高度設定的暫停、更換線材和自訂 G-code 不會輸"
+"出。如需使用，請改為逐層列印。"
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr "逐物件換料塔不支援局部 Z 遞色。物件列印時不使用換料塔。"
@@ -24093,6 +24339,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% 列印時不使用換料塔：環繞塔的 Skirt 會超出列印板。請將物件移離邊緣，或關"
+"閉 Skirt。"
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -24115,6 +24369,21 @@ msgid ""
 "%1% prints without a prime tower: the tower came out larger than planned and "
 "would be too close to other objects."
 msgstr "%1% 列印時不使用換料塔：塔比預計的大，會太靠近其他物件。"
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% 列印時不使用換料塔：該位置有支撐或筏層。請將塔拖到離物件更遠的位置。"
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"「取消稀疏層」不適用於「逐物件換料塔」：換料塔在每一層都會列印。如果塔較低，"
+"工具頭會撞到旁邊的物件。"
 
 #, boost-format
 msgid ""
@@ -24421,12 +24690,6 @@ msgstr "首層的熱床溫度。值為 0 表示該線材不支援在此列印板
 
 msgid "Bed types supported by the printer."
 msgstr "列印設備所支援的列印板類型"
-
-msgid "Smooth Cool Plate"
-msgstr "低溫平滑列印板"
-
-msgid "Smooth High Temp Plate"
-msgstr "高溫平滑列印板"
 
 msgid "Default bed type"
 msgstr "預設列印板類型"
@@ -32472,6 +32735,19 @@ msgstr ""
 "的多擠出機（多工具頭）列印設備。韌體或換工具巨集本身不得等待溫度。停用時，換"
 "工具指令後立即發出等待溫度指令。"
 
+msgid "Prime in the model without a prime tower"
+msgstr "無換料塔時在模型內預擠出"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"關閉換料塔時，「將換料的廢料使用在物件的填充」會讓每個工具頭在列印牆之前，先"
+"在所在層的填充中預擠出。如果同時開啟「將換料的廢料使用在物件的支撐」，也會使"
+"用支撐。僅適用於換刀 G-code 會等待新工具頭加熱完成的多工具頭印表機。"
+
 msgid "Ramming line width ratio"
 msgstr "尖端成型線寬比例"
 
@@ -32502,11 +32778,13 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "啟用後，換料塔不會在沒有換工具的層上列印。在有換工具的層上，擠出機會向下移動"
 "列印換料塔，因此塔會低於模型，工具頭必須向下伸到該處。會因此與已列印物件碰撞"
-"的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。"
+"的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。「逐物件換料塔」也不使用"
+"此選項。"
 
 msgid "Combine sparse layers"
 msgstr "合併稀疏層"
@@ -34894,22 +35172,76 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "更換線材後的沖洗動作將在物件的填充區域內進行，可減少材料浪費並縮短列印時間。"
 "然而，如果牆體使用透明線材，混合色的填充可能會透過牆體被看到。此功能需啟用換"
-"料塔後才會生效。"
+"料塔後才會生效。Snapmaker U1 無需換料塔也能使用：換刀後，新工具頭會先在填充中"
+"預擠出，再列印牆。只需關閉換料塔並開啟此選項：印表機選項在該機型上已預設開"
+"啟。開啟「物件排除」時，只會在接下來要列印的物件中預擠出。逐件列印時無效。"
+
+msgid "Protect light walls"
+msgstr "保護淺色牆"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"防止沖刷到填充中的深色從白色、黃色等淺色牆中透出來。在淺色牆內側列印一圈與牆"
+"顏色相同的實心帶，不會將廢料沖刷到其中。更靠內的填充仍會用於沖刷。這會消耗更"
+"多線材和時間，填充容納不下的部分會進入換料塔或廢料槽。僅在同時啟用「將換料的"
+"廢料使用在物件的填充」時有效，對稀疏填充為 0% 的區域無效。"
+
+msgid "Protection depth"
+msgstr "保護深度"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"淺色牆內側實心帶的厚度，從牆的內側開始計算。帶越厚，遮擋效果越好，但可用於沖"
+"刷的填充越少。如果零件內部比兩條帶還窄，則會完全填滿，不用於沖刷。"
+
+msgid "Light from brightness"
+msgstr "淺色的最低亮度"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"當牆所用線材顏色的亮度不低於此值時，視為淺色牆：黑色為 0%，白色為 100%。黃色"
+"約為 93%，淺灰色約為 80%。降低此值也可以保護更深的顏色。混合顏色按混合後的顏"
+"色判斷。沒有顏色的線材不會受到保護。"
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "換料後的沖刷會在物件的支撐內進行。這可能減少廢料並縮短列印時間。需啟用換料塔"
 "才生效。「支撐面線材來源」設為「最近的牆」的物件忽略此項，其支撐保留已匹配的"
-"顏色，不用於沖刷。"
+"顏色，不用於沖刷。Snapmaker U1 無需換料塔也能使用，但必須同時開啟「將換料的廢"
+"料使用在物件的填充」：換刀後，新工具頭也會在支撐中預擠出。"
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -36257,10 +36589,14 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"啟用後，自動擺放會旋轉每個長條形物件，使其長邊沿 Y 軸方向（前提是這樣放得"
+"下）。未指定時，i3 印表機逐層列印時只有在能擺放得更好的情況下才旋轉物件，其他"
+"情況下不旋轉任何物件，與圖形介面一致。與 --allow-rotations 同時使用時無效。"
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "在排列物件時避開擠出校正區域"
@@ -36884,6 +37220,17 @@ msgid ""
 msgstr ""
 "物件 %1%：線材 %2% 從熱床上方不遠處、較大噴嘴的第一層板內開始。其最底層由該板"
 "列印。請讓零件從熱床或板的上方開始。"
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"物件 %1%：線材 %2% 的牆以 %3% mm 層高列印，對其 %4% mm 噴嘴太薄。線材 %5% 以 "
+"%6% mm 噴嘴列印同一零件的其他線條，該噴嘴無法列印更厚的層。請只用一種噴嘴尺寸"
+"列印該零件，或增加層高。"
 
 #, boost-format
 msgid ""
@@ -38736,6 +39083,10 @@ msgstr ""
 "QIDI Box 的回應對不起來，因此未挑選任何槽位，也不開始列印；仍可上傳檔案。"
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -38866,6 +39217,68 @@ msgid ""
 "printer's current slot assignment."
 msgstr "僅上傳檔案、重試讀取列印設備，或仍以列印設備目前的槽位指派列印。"
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "返回"
+
 msgid "Checking printer..."
 msgstr "正在檢查列印設備..."
 
@@ -38900,6 +39313,9 @@ msgstr "線材 %1% 是為 T%2% 切片的，但「依切片」會在 T%3% 上列�
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr "線材 %1% 是為 %2% mm 噴嘴切片的，但 %3% 裝的是 %4% mm 噴嘴。"
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "使用 QIDI Box"
@@ -39752,6 +40168,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "預設中的噴嘴：%s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "記錄的噴嘴：%.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -40772,6 +41192,11 @@ msgstr "與 ElegooLink 的連線運作正常。"
 
 msgid "Could not connect to ElegooLink"
 msgstr "無法連線至 ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "無法計算上傳檔案的核對和。"
@@ -41995,6 +42420,35 @@ msgid ""
 msgstr ""
 "請輸入主機名稱或 IP 位址（可附加連接埠），或完整的 http:// 或 https:// URL。"
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "無效的權限儲存請求。"
 
@@ -42259,6 +42713,7 @@ msgid ""
 msgstr ""
 "此外掛未受信任。從本機檔案安裝時請核准它，或安裝由受信任發行者簽署的套件。"
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "由 %1% 簽署"
@@ -42283,6 +42738,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "外掛套件必須是 .py 或 .whl 檔案，實際為：%1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -42408,6 +42868,118 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "切片管線外掛「%1%」發生錯誤：%2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"無法為「%1%」套用作業系統沙箱。\n"
+"\n"
+"沒有作業系統沙箱時，外掛會以此帳戶的檔案系統與網路存取權執行。預設是不執"
+"行。\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"「%1%」想要與您區域網路上的裝置通訊。\n"
+"\n"
+"僅在您信任此外掛可接觸您家中或工作場所的列印設備和其他裝置時允許。之後可在"
+"「首頁 > 外掛」中變更。"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"「%1%」想要與這台電腦上的服務通訊：%2%\n"
+"\n"
+"EdgeSlicer 僅將其網頁請求轉送到這些連接埠，例如本機的 Spoolman、Moonraker 或 "
+"OctoPrint。僅在您信任此外掛可使用這些服務時允許。之後可在「首頁 > 外掛」中變"
+"更。"
+
+msgid "Localhost access"
+msgstr "本機主機存取"
+
+msgid "Local network access"
+msgstr "區域網路存取"
+
+msgid "Don't allow"
+msgstr "不允許"
+
+msgid "Allow"
+msgstr "允許"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "外掛沙箱無法使用"
+
+msgid "Don't run"
+msgstr "不執行"
+
+msgid "Run anyway"
+msgstr "仍要執行"
+
 msgid "Missing plugin"
 msgstr "缺少外掛"
 
@@ -42476,18 +43048,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "部分外掛檔案無法刪除。"
-
-msgid "Localhost access"
-msgstr "本機主機存取"
-
-msgid "Local network access"
-msgstr "區域網路存取"
-
-msgid "Don't allow"
-msgstr "不允許"
-
-msgid "Allow"
-msgstr "允許"
 
 msgid "The localhost setting could not be saved."
 msgstr "無法儲存本機主機設定。"
@@ -42587,6 +43147,49 @@ msgstr "此外掛沒有可執行的指令碼功能。"
 
 msgid "The script could not be started."
 msgstr "無法啟動指令碼。"
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "目前沒有列印中的工作。"
@@ -43000,6 +43603,12 @@ msgstr "它沒有彎曲（至少升高一層）且夠大的頂面。"
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr "其曲面頂面離列印床太近，首層（Z %1% mm）上方放不下任何曲面層。"
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -43071,18 +43680,12 @@ msgstr "無法建立第 %1% 曲面層的填充。"
 msgid "no curved path could be built on its top surface."
 msgstr "無法在其頂面上建立曲面路徑。"
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr "某個曲面移動會得到無效高度（開發者覆蓋無法改變這一點）。"
+msgid "a curved move would get an invalid height."
+msgstr "某個曲面移動會得到無效高度。"
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）（開發者覆蓋無法改變這一"
-"點）。"
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）。"
 
 #, boost-format
 msgid ""
@@ -43108,6 +43711,11 @@ msgid ""
 msgstr ""
 "部分曲面：在 Z %1% mm 以下，曲面旁的物件部分位於列印頭會經過之處，因此曲面層"
 "從它們上方開始。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr "部分曲面：曲面向下延伸得離列印床太近，而曲面層必須保持在首層上方。"
 
 #, boost-format
 msgid ""
@@ -43268,10 +43876,10 @@ msgstr "%1% 處不是水平頂面"
 msgid "%1% in a pocket"
 msgstr "%1% 處位於凹槽內"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% 處列印為實心（%2%）"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% 處頂部封閉（%2%）"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -43283,7 +43891,7 @@ msgstr "%1% 處太小"
 msgid "%1% in other solid layers"
 msgstr "%1% 處位於其他實心層內"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "無頂部層：%1%。"
@@ -43978,6 +44586,22 @@ msgstr "此 AMS 目前正在列印。為確保列印品質，烘乾溫度不得�
 msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "溫度不得超過線材的熱變形溫度"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"槽位 %1% 中裝有 %2%,最高只能加熱到 %3%。請降低溫度,或先將其從 AMS 中取出。"
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"槽位 %1% 中的線材(%2%)沒有已知的烘乾溫度,因此以 PLA 的上限 %3% 處理。請設定該"
+"槽位的線材,或先將其從 AMS 中取出。"
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "最短時間值不得小於 1。"
@@ -45012,9 +45636,6 @@ msgstr "無 AMS"
 msgid "external spool (%s)"
 msgstr "外部料盤（%s）"
 
-msgid "no usable nozzle"
-msgstr "無可用噴嘴"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -45063,8 +45684,25 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "線材 %d：槽位 %s 已無線材。"
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"此作業切片所用的噴嘴尺寸是該擠出機上列印設備沒有的：%s。請在「準備」側邊欄變"
+"更噴嘴尺寸（或從列印設備同步）後重新切片。"
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"切片檔案中的噴嘴直徑與記憶中的噴嘴不一致。如果您最近更換了噴嘴，請前往「設備 "
+"> 列印機部件」更新設定。"
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "預設中的噴嘴：%.1f %s"
 
 #, boost-format
 msgid ""
@@ -46920,7 +47558,15 @@ msgstr "目錄"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -49029,9 +49675,6 @@ msgstr "平均分布顏色"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "返回「最近」、「圖庫」和首頁的其他區段"
 
-msgid "Go back"
-msgstr "返回"
-
 msgid "Forward"
 msgstr "前進"
 
@@ -49906,9 +50549,6 @@ msgstr "目前無法從這裡開始列印此檔案。"
 
 msgid "The printer has a paused print."
 msgstr "列印設備有暫停中的列印作業。"
-
-msgid "The printer is printing."
-msgstr "列印設備正在列印。"
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "請先完成或取消該作業，再開始另一個。"
@@ -51601,12 +52241,6 @@ msgid ""
 msgstr ""
 "已套用「%s」佈景主題。其字型在重新啟動後顯示：現在重新啟動 EdgeSlicer 嗎？"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "如果專案有未儲存的變更，會先詢問您是否儲存。"
-
-msgid "Restart now"
-msgstr "立即重新啟動"
-
 msgid "Choose a theme"
 msgstr "選擇佈景主題"
 
@@ -51813,6 +52447,9 @@ msgstr "中樞拒絕了（%1%）。"
 
 msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr "拖放已切片的檔案（.gcode、.gcode.3mf）以加到工作清單"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "將已切片的檔案加到工作清單"
@@ -54461,9 +55098,6 @@ msgstr "私人材料統計"
 msgid "IP-Address"
 msgstr "IP 位址"
 
-msgid "Nozzles"
-msgstr "噴嘴"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -54525,6 +55159,17 @@ msgstr "已成功連線至 CrealityPrint！"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "無法連線至 CrealityPrint"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "與 ESP3D 的連線運作正常。"
@@ -54769,6 +55414,14 @@ msgstr "外掛套件已載入：%1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "類型 %1% 與名稱「%2%」的功能發生衝突"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "發現重複的外掛金鑰：%1%"
@@ -54857,57 +55510,6 @@ msgstr "外掛系統正在關閉。"
 
 msgid "Plugin permission request denied"
 msgstr "外掛權限請求被拒絕"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"無法為「%1%」套用作業系統沙箱。\n"
-"\n"
-"沒有作業系統沙箱時，外掛會以此帳戶的檔案系統與網路存取權執行。預設是不執"
-"行。\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"「%1%」想要與您區域網路上的裝置通訊。\n"
-"\n"
-"僅在您信任此外掛可接觸您家中或工作場所的列印設備和其他裝置時允許。之後可在"
-"「首頁 > 外掛」中變更。"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"「%1%」想要與這台電腦上的服務通訊：%2%\n"
-"\n"
-"EdgeSlicer 僅將其網頁請求轉送到這些連接埠，例如本機的 Spoolman、Moonraker 或 "
-"OctoPrint。僅在您信任此外掛可使用這些服務時允許。之後可在「首頁 > 外掛」中變"
-"更。"
-
-msgid "Plugin sandbox unavailable"
-msgstr "外掛沙箱無法使用"
-
-msgid "Don't run"
-msgstr "不執行"
-
-msgid "Run anyway"
-msgstr "仍要執行"
 
 msgid "Text for QR code is empty."
 msgstr "QR 碼的文字為空。"
@@ -55505,6 +56107,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "物件沒有可烘焙的外牆 - 請先切片列印板"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1%噴嘴無法列印線材 %2%（%3% mm %4%）。"
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "「%1%」：不是以 mm 表示的噴嘴直徑"
 
@@ -55570,10 +56176,6 @@ msgstr "線材 %1% 要求 %2% mm 噴嘴架噴嘴，但擠出機 %3% 的噴嘴架
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "線材 %1% 設定在 %2% 上列印，但該噴嘴架有 %3% 個噴嘴。"
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1%噴嘴無法列印線材 %2%（%3% mm %4%）。"
 
 #, boost-format
 msgid ""
@@ -55914,6 +56516,11 @@ msgstr ""
 "CFS 回報沒有已裝料的槽位，因此沒有可對應的項目。列印板會完全依照切片結果傳"
 "送。"
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "此設備沒有位址"
 
@@ -56061,6 +56668,204 @@ msgstr "不接受指向這台電腦或區域網路的連結。"
 
 msgid "The link redirects too many times."
 msgstr "連結重新導向次數過多。"
+
+msgid "Fold all on this page"
+msgstr "摺疊此頁面的所有區段"
+
+msgid "Unfold all on this page"
+msgstr "展開此頁面的所有區段"
+
+msgid "New section"
+msgstr "新增區段"
+
+msgid "Rename section"
+msgstr "重新命名區段"
+
+msgid "Remove section from Frequent"
+msgstr "從「常用」移除區段"
+
+msgid "Add section to Frequent"
+msgstr "將區段加入「常用」"
+
+msgid "Hide the extruder pages"
+msgstr "隱藏擠出機頁面"
+
+msgid "Show the extruder pages"
+msgstr "顯示擠出機頁面"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "隱藏頁面「%s」"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "顯示頁面「%s」"
+
+msgid "Hide this section"
+msgstr "隱藏此區段"
+
+msgid "Show this section"
+msgstr "顯示此區段"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "隱藏區段「%s」"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "顯示區段「%s」"
+
+msgid "Move to section"
+msgstr "移動到區段"
+
+msgid "Add to Frequent"
+msgstr "加入「常用」"
+
+msgid "Remove from Frequent"
+msgstr "從「常用」移除"
+
+msgid "Show this setting again"
+msgstr "重新顯示此設定"
+
+msgid "Hide this setting"
+msgstr "隱藏此設定"
+
+msgid "No section"
+msgstr "無區段"
+
+msgid "Name of the section:"
+msgstr "區段名稱："
+
+msgid "empty, not shown"
+msgstr "空白，不顯示"
+
+msgid "changed: stays visible"
+msgstr "已變更：保持可見"
+
+msgid "on objects and parts"
+msgstr "用於物件和零件"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d 個已隱藏"
+
+msgid "Start from"
+msgstr "基於"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr "此檢視所依據的檢視。選擇其他檢視時，您隱藏和新增的內容會保留。"
+
+msgid "Filter settings"
+msgstr "篩選設定"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "從檔案載入版面。按「確定」或「套用」後生效。"
+
+msgid "Save the layout shown here to a file."
+msgstr "將此處顯示的版面儲存到檔案。"
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr "「常用」是列印參數設定的第一頁。加入這裡的設定仍會保留在原本的頁面上。"
+
+msgid "A section of your own on the Frequent page."
+msgstr "「常用」頁面上您自己的區段。"
+
+msgid "Reset this page"
+msgstr "重設此頁面"
+
+msgid "Reset all"
+msgstr "全部重設"
+
+msgid "One page has to stay visible."
+msgstr "必須保留一個可見頁面。"
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "要重新顯示您在列印參數、線材和印表機設定中隱藏的所有內容嗎？"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "「常用」頁面將恢復為預設設定。"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "按「確定」或「套用」也會將設定切換到自訂檢視。"
+
+msgid "Settings view layout"
+msgstr "設定檢視版面"
+
+msgid "Import a settings view layout"
+msgstr "匯入設定檢視版面"
+
+msgid "The file cannot be read."
+msgstr "無法讀取該檔案。"
+
+msgid "The file holds no settings view layout."
+msgstr "該檔案不包含設定檢視版面。"
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr "該版面來自較新版本的 EdgeSlicer。此版本無法識別的內容已略去。"
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr "版面已載入。按「確定」或「套用」以使用，按「復原」以還原。"
+
+msgid "Export the settings view layout"
+msgstr "匯出設定檢視版面"
+
+msgid "The file could not be saved."
+msgstr "無法儲存該檔案。"
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "%1%擠出機沒有可用噴嘴。請在列印前檢查。"
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr "%1%擠出機及其噴嘴架沒有此專案使用的 %2% mm 可用噴嘴。請在列印前加入。"
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"印表機未回報%1%擠出機的噴嘴尺寸。此專案使用 %2% mm：請在列印前檢查噴嘴。"
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr "%1%擠出機的噴嘴為 %2% mm，此專案使用 %3% mm。請在列印前更換。"
+
+msgid "no usable nozzle"
+msgstr "無可用噴嘴"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "現有 %1% mm，需要 %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr "逐件列印時，換刀後不會在填充中預擠出。請改為逐層列印，或開啟換料塔。"
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr "螺旋花瓶模式不列印填充，因此換刀後不會在填充中預擠出。"
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr "平滑縮時攝影需要換料塔，因此換刀後不會在填充中預擠出。"
 
 #. hint:Precise wall
 msgid ""
@@ -56419,6 +57224,93 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？列印 ABS 等容易翹曲的材料時，適當提高熱床溫度可降低翹曲的機率。"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "更換線材後的沖洗動作將在物件的填充區域內進行，可減少材料浪費並縮短列印時"
+#~ "間。然而，如果牆體使用透明線材，混合色的填充可能會透過牆體被看到。此功能需"
+#~ "啟用換料塔後才會生效。"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "換料後的沖刷會在物件的支撐內進行。這可能減少廢料並縮短列印時間。需啟用換料"
+#~ "塔才生效。「支撐面線材來源」設為「最近的牆」的物件忽略此項，其支撐保留已匹"
+#~ "配的顏色，不用於沖刷。"
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "側邊欄如何顯示列印參數、物件和列印板設定的頁面（品質、強度、速度等）。\n"
+#~ "文字分頁：在設定上方顯示帶名稱的分頁。\n"
+#~ "側邊欄旁的圖示：從側邊欄伸入 3D 檢視的小圖示，為設定留出更多空間。將滑鼠指"
+#~ "向圖示即可查看名稱。側邊欄浮動時顯示帶名稱的分頁。"
+
+#~ msgid "Filament Management"
+#~ msgstr "線材管理"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu 檢視隱藏的設定"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s擠出機沒有符合此專案直徑的可用噴嘴。"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "逐件列印且為較大噴嘴使用較厚第一層板：僅以該噴嘴接觸熱床的物件，其 Brim 由"
+#~ "該噴嘴以列印板首層層高列印，太薄而難以牢固。請改為逐層列印，或關閉該物件"
+#~ "的 Brim。"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "啟用後，換料塔不會在沒有換工具的層上列印。在有換工具的層上，擠出機會向下移"
+#~ "動列印換料塔，因此塔會低於模型，工具頭必須向下伸到該處。會因此與已列印物件"
+#~ "碰撞的配置將被拒絕。對需要每層都有塔的平滑縮時錄影無效。"
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr "某個曲面移動會得到無效高度（開發者覆蓋無法改變這一點）。"
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "某個曲面移動會到達 Z %1% mm，低於首層（Z %2% mm）（開發者覆蓋無法改變這一"
+#~ "點）。"
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% 處列印為實心（%2%）"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "平滑 PEI 列印板 / 高溫列印板"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

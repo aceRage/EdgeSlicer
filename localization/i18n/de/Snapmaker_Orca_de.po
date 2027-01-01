@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -6423,6 +6423,13 @@ msgstr ""
 "Absturzberichte sind eingeschaltet. Unter Einstellungen > Allgemein > "
 "Datenschutz schalten Sie sie wieder aus."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Die Layoutdatei der eigenen Einstellungsansicht kann nicht gelesen werden, "
+"deshalb sind keine Einstellungen ausgeblendet."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6501,6 +6508,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2-Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6859,6 +6870,26 @@ msgstr "EdgeSlicer – Sprachumschaltung fehlgeschlagen"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Das Layout der eigenen Einstellungsansicht konnte nicht gespeichert werden. "
+"Es bleibt erhalten, bis Sie EdgeSlicer schließen."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Die Layoutdatei der eigenen Einstellungsansicht war beschädigt. Sie bleibt "
+"als %s im Konfigurationsordner erhalten, und eine neue wurde begonnen."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s enthält ein früheres Layout: „Ansicht anpassen“ kann es importieren."
 
 msgid "Change Region"
 msgstr "Region ändern"
@@ -12161,6 +12192,12 @@ msgstr "Druckauftrag vorbereiten"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Fehlerhafte Daten in der Druckdatei. Bitte slicen Sie erneut"
 
+msgid "The job is not sent to these printers:"
+msgstr "Der Auftrag wird nicht an diese Drucker gesendet:"
+
+msgid "Do you want to continue?"
+msgstr "Möchten Sie fortfahren?"
+
 msgid "There is no device available to send printing."
 msgstr "Es ist kein Gerät verfügbar, um den Druck zu senden."
 
@@ -14031,6 +14068,17 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "An Y-Achse ausrichten"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Dreht lange Objekte so, dass ihre lange Seite entlang der Y-Achse liegt, "
+"wenn sie so auf die Platte passen. Solange Sie nichts einstellen, ist dies "
+"nur bei Druckern mit bewegtem Druckbett (i3) und Druck nach Ebene "
+"eingeschaltet und dreht ein Objekt nur, wenn es sich dadurch besser anordnen "
+"lässt."
+
 msgid "X-Ray"
 msgstr "Röntgenansicht"
 
@@ -14244,6 +14292,9 @@ msgstr "Kalibrieren"
 
 msgid "No step selected"
 msgstr "Kein Schritt ausgewählt"
+
+msgid "The printer is printing."
+msgstr "Der Drucker druckt."
 
 msgid "Auto-record Monitoring"
 msgstr "Überwachung automatisch aufzeichnen"
@@ -14849,6 +14900,9 @@ msgstr "Window-Layout zurücksetzen"
 
 msgid "Reset to default window layout"
 msgstr "Reset auf Standard-Layout"
+
+msgid "Sidebar sections"
+msgstr "Bereiche der Seitenleiste"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "3Dconnexion-Einstellungen anzeigen"
@@ -16186,6 +16240,9 @@ msgstr "ABGEBROCHEN"
 msgid "Cancel upload"
 msgstr "Upload abbrechen"
 
+msgid "Extruder settings"
+msgstr "Extrudereinstellungen"
+
 msgid "Jump to"
 msgstr "Wechsle zu"
 
@@ -16332,6 +16389,27 @@ msgstr ""
 "Systemprofil abweicht, das Objekt es überschreibt oder Sie es über die Suche "
 "geöffnet haben."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil ihr Wert "
+"vom Systemprofil abweicht oder das Objekt sie überschreibt."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil ihr Wert "
+"noch nicht gespeichert ist."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr ""
+"Sie haben diese Einstellung ausgeblendet. Sie wird angezeigt, weil Sie sie "
+"geöffnet haben."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Ausgeblendet"
+
 msgid "Not in Bambu Studio"
 msgstr "Nicht in Bambu Studio"
 
@@ -16405,6 +16483,10 @@ msgstr "Material-Einstellungen"
 msgid "Basic"
 msgstr "Einfach"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Eigene"
+
 msgid "The most used settings."
 msgstr "Die am häufigsten verwendeten Einstellungen."
 
@@ -16418,8 +16500,20 @@ msgstr ""
 "Die Einstellungen, die Bambu Studio anzeigt, im Layout von EdgeSlicer. Von "
 "Ihnen geänderte Einstellungen bleiben sichtbar."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Ihre eigene Auswahl: Klicken Sie mit der rechten Maustaste auf eine "
+"Einstellung, eine Abschnittsüberschrift oder eine Seite, um sie "
+"auszublenden, oder benutzen Sie das Zahnrad. Von Ihnen geänderte "
+"Einstellungen bleiben sichtbar."
+
 msgid "Settings view"
 msgstr "Einstellungsansicht"
+
+msgid "Customize view"
+msgstr "Ansicht anpassen"
 
 msgid "Remove current plate (if not last one)"
 msgstr "entferne aktuelle Platte (wenn nicht die letzte)"
@@ -16765,14 +16859,8 @@ msgstr "Die Maschine wurde verbunden und befindet sich derzeit im Arbeitsmodus"
 msgid "Bed type"
 msgstr "Druckbetttyp"
 
-msgid "Filament Management"
-msgstr "Filamentverwaltung"
-
 msgid "Flushing volumes"
 msgstr "Reinigungsvolumen"
-
-msgid "Color Mixing Match"
-msgstr "Farbmischungs-Abgleich"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16790,6 +16878,9 @@ msgstr ""
 "Filamenten. Die abgeglichenen Farben können vom Originalmodell abweichen.\n"
 "2. Die Reihenfolge der Liste „Farbzuordnung“ kann von der der Liste "
 "„Farbmischung“ abweichen."
+
+msgid "Color Mixing Match"
+msgstr "Farbmischungs-Abgleich"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
@@ -16809,14 +16900,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Die Listen „Filamente“ und „Farbmischung“ werden aktualisiert..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Filamentliste von AMS synchronisieren"
+msgid "Click to edit preset"
+msgstr "Klicken Sie hier, um das Profil zu bearbeiten"
 
 msgid "Manage filament presets"
 msgstr "Filamentprofile verwalten"
-
-msgid "Click to edit preset"
-msgstr "Klicken Sie hier, um das Profil zu bearbeiten"
 
 msgid "Spool Manager"
 msgstr "Spulenverwaltung"
@@ -16871,6 +16959,18 @@ msgstr ""
 
 msgid "Search plate, object and part."
 msgstr "Suche Platte, Objekt und Teil."
+
+msgid "Move to its own window"
+msgstr "In ein eigenes Fenster verschieben"
+
+msgid "Own column on the left"
+msgstr "Eigene Spalte links"
+
+msgid "Own column on the right"
+msgstr "Eigene Spalte rechts"
+
+msgid "Back to the sidebar"
+msgstr "Zurück in die Seitenleiste"
 
 msgid "Pellet Configuration"
 msgstr "Pelletkonfiguration"
@@ -16979,21 +17079,21 @@ msgstr "Magazin des Extruders %d: %s mm (Slots in Magazinreihenfolge)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Düsengrößen in diesem Projekt: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Kein Prozess passt zu dieser Düsengröße"
+
+msgid "Nozzles"
+msgstr "Düsen"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamente dieser Platte, die hier drucken: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Kein Prozess passt zu dieser Düsengröße"
 
 msgid "Click to change the nozzle."
 msgstr "Klicken, um die Düse zu wechseln."
 
 msgid "Empty slot"
 msgstr "Leerer Slot"
-
-msgid "Extruder settings"
-msgstr "Extrudereinstellungen"
 
 msgid "Sync from printer"
 msgstr "Vom Drucker synchronisieren"
@@ -17224,6 +17324,13 @@ msgstr ""
 "EdgeSlicer neu, um zu überprüfen, ob es ein Update für "
 "Systemvoreinstellungen gibt."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Für diese Steckplätze wurde kein Profil ihres Materials gefunden. Wählen Sie "
+"vor dem Slicen das richtige Filament für sie:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -17243,6 +17350,9 @@ msgid ""
 msgstr ""
 "Es ist kein Drucker verbunden. Das AMS von %s verwenden? Es kann sich "
 "seitdem geändert haben; Sie können danach jedes Filament in der Liste ändern."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Filamentliste von AMS synchronisieren"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamente von CANVAS synchronisieren"
@@ -18661,9 +18771,6 @@ msgstr "Gekrümmte Oberseiten bei einem ungeprüften Druckkopf"
 msgid "I understand the risk, continue"
 msgstr "Ich verstehe das Risiko, fortfahren"
 
-msgid "Do you want to continue?"
-msgstr "Möchten Sie fortfahren?"
-
 msgid "Confirm slicing"
 msgstr "Slicen bestätigen"
 
@@ -18711,6 +18818,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Geändert: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Der Slicer arbeitet noch. Versuchen Sie es erneut, wenn er fertig ist."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Platte %1% hat sich seit dem Slicen geändert. Slicen Sie sie erneut und "
+"drucken oder exportieren Sie sie dann."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Die Platten %1% haben sich seit dem Slicen geändert. Slicen Sie sie erneut "
+"und drucken oder exportieren Sie sie dann."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18813,6 +18941,20 @@ msgstr "Das Bild konnte nicht angewendet werden."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Bildfüllung angewendet: %1% Facetten, %2% Filamente."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Eine Textgröße von %s%% wird erst nach einem Neustart sichtbar: EdgeSlicer "
+"jetzt neu starten?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Wenn das Projekt nicht gespeicherte Änderungen hat, werden Sie zuerst "
+"gefragt, ob Sie es speichern möchten."
+
+msgid "Restart now"
+msgstr "Jetzt neu starten"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Der Wechsel der Sprache erfordert einen Neustart der Anwendung.\n"
@@ -19175,6 +19317,19 @@ msgstr ""
 "Das aktuelle Farbschema bestimmt hell oder dunkel (Hauptmenü > "
 "Farbschemas...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (Standard)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Macht den Text von EdgeSlicer kleiner oder größer. Zeilen und Schaltflächen "
+"mit Text passen sich an, Symbole behalten ihre Größe. Wirkt zusätzlich zur "
+"Anzeigeskalierung des Systems und wird nach einem Neustart sichtbar."
+
 msgid "Color set"
 msgstr "Farbsatz"
 
@@ -19206,6 +19361,32 @@ msgstr "Farbenblindfreundlich (Rotschwäche)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Farbenblindfreundlich (Blauschwäche)"
+
+msgid "Settings pages"
+msgstr "Einstellungsseiten"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Wie die Seitenleiste die Seiten der Prozess-, Objekt- und "
+"Platteneinstellungen zeigt (Qualität, Stärke, Geschwindigkeit...).\n"
+"Text-Tabs: Tabs mit Namen über den Einstellungen.\n"
+"Symbole neben der Seitenleiste: kleine Symbole, die aus der Seitenleiste in "
+"die 3D-Ansicht ragen, sodass mehr Platz für die Einstellungen bleibt. Zeigen "
+"Sie auf ein Symbol, um seinen Namen zu sehen. Solange der Bereich Prozess "
+"schwebt oder die 3D-Ansicht nicht berührt, werden die Tabs mit Namen gezeigt."
+
+msgid "Text tabs"
+msgstr "Text-Tabs"
+
+msgid "Icons beside the sidebar"
+msgstr "Symbole neben der Seitenleiste"
 
 msgid "Privacy"
 msgstr "Datenschutz"
@@ -20470,6 +20651,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Fehlerbehebung"
 
@@ -21056,6 +21248,15 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Kein Spulenhalter ist auf das Material von Filament %s eingestellt. Klicken "
+"Sie oben auf das Filament und wählen Sie den Halter, auf dem seine Spule "
+"sitzt."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -21178,6 +21379,21 @@ msgstr ""
 "derzeit ausgewählten Drucker überein. Es wird empfohlen, für das Slicing "
 "denselben Druckertyp zu verwenden."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Die Filamente %s werden alle vom Spulenhalter %s gedruckt. Der Drucker hält "
+"nicht von selbst an, um die Spule zu wechseln."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Der Drucker hat %s auf Spulenhalter %s, aber Filament %s wurde als %s "
+"geslict."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -21186,34 +21402,6 @@ msgstr ""
 "Es gibt einige unbekannte Filamente in den AMS-Zuordnungen. Bitte prüfen "
 "Sie, ob es sich um die erforderlichen Filamente handelt. Wenn diese in "
 "Ordnung sind, klicken Sie auf \"Bestätigen\", um den Druck zu starten."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Dieser Auftrag wurde für Düsengrößen geslict, die der Drucker an diesem "
-"Extruder nicht hat: %s. Ändern Sie die Düsengrößen in der Seitenleiste "
-"„Vorbereiten“ (oder synchronisieren Sie sie vom Drucker) und slicen Sie "
-"erneut."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "Düse im Preset: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "Düse gemerkt: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Ihr Düsendurchmesser in der gesliceten Datei stimmt nicht mit der gemerkten "
-"Düse überein. Wenn Sie Ihre Düse kürzlich gewechselt haben, gehen Sie zu "
-"Gerät > Drucker-Teile, um die Einstellungen zu ändern."
 
 #, c-format
 msgid ""
@@ -21260,6 +21448,13 @@ msgstr ""
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr ""
 "Der Drucker wird gefragt, wie er die Filamente seinen Düsen zuordnet..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Ein vor dem Slicen gewählter AMS-Slot passt nicht mehr, daher wurden die "
+"Slots neu zugeordnet. Bitte prüfen Sie sie."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21911,6 +22106,9 @@ msgstr "vollständiger Profilname"
 msgid "symbolic profile name"
 msgstr "symbolischer Profilname"
 
+msgid "Frequent"
+msgstr "Häufig"
+
 msgid "Line width"
 msgstr "Breite der Linie"
 
@@ -22378,9 +22576,6 @@ msgstr ""
 "Klassische Wände: Diese Einstellungen gelten für Arachne; aktivieren Sie "
 "„Feine Details“ oder „Dünne Wand erkennen“, um dünne Teile zu drucken."
 
-msgid "Frequent"
-msgstr "Häufig"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -22454,14 +22649,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Kalte Druckplatte"
 
+msgid "Smooth Cool Plate"
+msgstr "Glatte kalte Druckplatte"
+
 msgid "Textured Cool Plate"
 msgstr "Strukturierte kalte Druckplatte"
 
 msgid "Engineering Plate"
 msgstr "Technische Druckplatte"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Glatte PEI-Platte / Hochtemperaturplatte"
+msgid "Smooth PEI Plate"
+msgstr "Glatte PEI-Platte"
+
+msgid "Smooth High Temp Plate"
+msgstr "Glatte Hochtemperatur-Druckplatte"
 
 msgid "Textured PEI Plate"
 msgstr "Texturierte PEI-Platte"
@@ -22677,9 +22878,6 @@ msgstr "Nicht verwendet"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Hilfs-Bauteillüfter (rechts)"
-
-msgid "Smooth PEI Plate"
-msgstr "Glatte PEI-Platte"
 
 #, c-format
 msgid "Tool %d"
@@ -23126,21 +23324,38 @@ msgstr ""
 "Klicken Sie hier, um die aktuellen Änderungen zu verwerfen und auf den "
 "gespeicherten Wert zurückzusetzen."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Von der Bambu-Ansicht ausgeblendete Einstellungen"
+msgid "Settings hidden by the settings view"
+msgstr "Von der Einstellungsansicht ausgeblendete Einstellungen"
 
 msgid "Show all"
 msgstr "Alle anzeigen"
 
-msgid "Switch the settings view to Advanced: every setting."
+msgid "You hid every page here, so all of them show."
 msgstr ""
-"Die Einstellungsansicht auf „Erweitert“ umschalten: alle Einstellungen."
+"Sie haben hier alle Seiten ausgeblendet, deshalb werden alle angezeigt."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d ausgeblendete Einstellung auf dieser Seite"
+msgstr[1] "%d ausgeblendete Einstellungen auf dieser Seite"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "%d weitere EdgeSlicer-Einstellung auf dieser Seite"
 msgstr[1] "%d weitere EdgeSlicer-Einstellungen auf dieser Seite"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Zeigt sie an, bis Sie die Einstellungsansicht wechseln. Klicken Sie mit der "
+"rechten Maustaste auf eine, um sie dauerhaft wieder anzuzeigen."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr ""
+"Die Einstellungsansicht auf „Erweitert“ umschalten: alle Einstellungen."
 
 msgid "Process Settings"
 msgstr "Prozesseinstellungen"
@@ -25131,6 +25346,10 @@ msgid " and %1% more"
 msgstr " und %1% weitere"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Rand von %1% am Rand der Reichweite seines Werkzeugs gekürzt."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Rand von %1% am Rand der Reichweite jeder Düse gekürzt."
 
@@ -25141,6 +25360,15 @@ msgstr "Rand von %1% am Rand der Reichweite der linken Düse gekürzt."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Rand von %1% am Rand der Reichweite der rechten Düse gekürzt."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Umrandung am Rand des Bereichs gekürzt, den die Modi Kopieren und Spiegeln "
+"freihalten."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Umrandung am Rand der Reichweite ihres Werkzeugs gekürzt."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Umrandung am Rand der Reichweite jeder Düse gekürzt."
@@ -25213,6 +25441,29 @@ msgstr ""
 "Die Zeilen des Tests der ersten Schicht müssen von der höchsten zur "
 "niedrigsten gedruckt werden."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%1% von %2% Werkzeugwechseln beginnen ohne ausreichende Vorbereitung, %3% "
+"davon, weil „Objekte ausschließen“ eingeschaltet ist: Ein Werkzeug wird dann "
+"nur in dem Objekt vorbereitet, das es als Nächstes druckt. Schalten Sie es "
+"aus, um mehr davon vorzubereiten, oder schalten Sie den Reinigungsturm ein, "
+"um alle vorzubereiten."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%1% von %2% Werkzeugwechseln beginnen ohne ausreichende Vorbereitung, weil "
+"ihre Schichten zu wenig Füllung oder Stützstruktur dafür haben. Um jeden "
+"Wechsel vorzubereiten, schalten Sie den Reinigungsturm ein."
+
 msgid "Honeycomb"
 msgstr "Bienenwabe"
 
@@ -25259,13 +25510,11 @@ msgstr "Düse %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Filament %1% ist der Düse %2% zugewiesen, aber teilweise außerhalb ihrer "
-"Reichweite (%4%) liegt: %3%, um bis zu %5$.1f mm, bei X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"Das Werkzeug von Filament %1% erreicht nur %2%, aber ein Teil des Drucks "
+"(%3%) liegt außerhalb: bis zu %4$.1f mm, bei X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -25273,6 +25522,26 @@ msgid ""
 msgstr ""
 "Verschieben Sie die Objekte zur Mitte der Platte, stellen Sie den "
 "Umrandungstyp auf „Pro Objekt“ oder schalten Sie die Umrandung aus."
+
+msgid "Move the object into that area."
+msgstr "Verschieben Sie das Objekt in diesen Bereich."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Verschieben Sie das Objekt in diesen Bereich oder drucken Sie es mit einem "
+"Filament, dessen Werkzeug es erreicht."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Filament %1% ist der Düse %2% zugewiesen, aber teilweise außerhalb ihrer "
+"Reichweite (%4%) liegt: %3%, um bis zu %5$.1f mm, bei X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25502,6 +25771,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Der Reinigungsturm liegt außerhalb dessen, was das Werkzeug von Filament %1% "
+"erreichen kann (X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Verschieben Sie den "
+"Reinigungsturm zur Mitte der Platte."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25541,6 +25820,21 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " ist zu nahe am Sperrbereich und es werden Kollisionen verursacht.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Beim Drucken nach Objekt würde der Druckkopf gegen die Umrandung oder den "
+"Luftzug-Schutz um die Platte stoßen: Sie ist %1% mm hoch, wenn das nächste "
+"Objekt beginnt, und unter den Druckkopf passen nur %2% mm. Stellen Sie „Art "
+"der Umrandung“ auf „Pro Objekt“, machen Sie die Umrandung niedriger oder "
+"schalten Sie den Luftzug-Schutz aus, oder drucken Sie nach Ebene."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25566,6 +25860,12 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "alles, was es druckt, oder den Reinigungsturm"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"%1% liegt außerhalb dessen, was das Werkzeug von Filament %2% erreichen kann "
+"(%3%)."
 
 #, boost-format
 msgid ""
@@ -26039,18 +26339,6 @@ msgstr ""
 "behält die erste Schicht ihre Höhe. Drucken Sie die Unterseite des Modells "
 "mit einer Düsengröße oder ändern Sie die Schichthöhe oder die Höhe der "
 "ersten Schicht."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Objektweises Drucken mit einem dickeren ersten Block für eine größere Düse: "
-"Der Rand eines Objekts, das das Druckbett nur mit dieser Düse berührt, wird "
-"von ihr mit der Höhe der ersten Schicht der Platte gedruckt, die zu dünn "
-"ist, um gut zu halten. Drucken Sie schichtweise oder schalten Sie den Rand "
-"für dieses Objekt aus."
 
 #, boost-format
 msgid ""
@@ -26593,6 +26881,14 @@ msgstr ""
 "seine Randfinnen aus."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Mehrere Objekte oder Kopien werden nach Objekt gedruckt: Die auf einer Höhe "
+"gesetzten Pausen, Filamentwechsel und benutzerdefinierten G-Codes werden "
+"weggelassen. Drucken Sie nach Ebene, um sie zu verwenden."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26649,6 +26945,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% wird ohne Reinigungsturm gedruckt: Die Umrandung um den Turm würde über "
+"die Druckplatte hinausragen. Verschieben Sie das Objekt weiter vom Rand weg "
+"oder schalten Sie die Umrandung aus."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26676,6 +26981,23 @@ msgid ""
 msgstr ""
 "%1% wird ohne Reinigungsturm gedruckt: Der Turm wurde größer als geplant und "
 "stünde zu nah an anderen Objekten."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% wird ohne Reinigungsturm gedruckt: An seiner Stelle stehen Stützen oder "
+"eine Druckbasis (Raft). Ziehen Sie den Turm weiter vom Objekt weg."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"„Keine dünnen Schichten“ wird mit „Reinigungsturm pro Objekt“ nicht "
+"verwendet: Die Türme werden auf jeder Schicht gedruckt. Neben einem "
+"niedrigeren Turm würde der Werkzeugkopf das Objekt treffen."
 
 #, boost-format
 msgid ""
@@ -27033,12 +27355,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Vom Drucker unterstützte Druckbettypen"
-
-msgid "Smooth Cool Plate"
-msgstr "Glatte kalte Druckplatte"
-
-msgid "Smooth High Temp Plate"
-msgstr "Glatte Hochtemperatur-Druckplatte"
 
 msgid "Default bed type"
 msgstr "Standard Druckbett-Typ"
@@ -36419,6 +36735,22 @@ msgstr ""
 "das Warten auf die Temperatur direkt nach dem Werkzeugwechselbefehl "
 "ausgegeben."
 
+msgid "Prime in the model without a prime tower"
+msgstr "Ohne Reinigungsturm im Modell vorbereiten"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"Bei ausgeschaltetem Reinigungsturm bereitet „Düse in der Füllung des Objekts "
+"reinigen“ jedes Werkzeug in der Füllung seiner Schicht vor, bevor es Wände "
+"druckt. Ist auch „Düse in der Stützstruktur des Objekts reinigen“ "
+"eingeschaltet, wird zusätzlich die Stützstruktur genutzt. Nur für "
+"Werkzeugwechsler, deren Werkzeugwechsel-G-Code wartet, bis das neue Werkzeug "
+"heiß ist."
+
 msgid "Ramming line width ratio"
 msgstr "Linienbreitenverhältnis beim Ramming"
 
@@ -36451,7 +36783,8 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Wenn aktiviert, wird der Reinigungsturm auf Schichten ohne Werkzeugwechsel "
 "nicht gedruckt. Auf Schichten mit Werkzeugwechsel fährt der Extruder nach "
@@ -36459,7 +36792,8 @@ msgstr ""
 "Modells endet und der Werkzeugkopf zu ihm hinunterreichen muss. Anordnungen, "
 "bei denen das mit einem bereits gedruckten Objekt kollidieren würde, werden "
 "abgelehnt. Hat keine Wirkung beim Smooth-Zeitraffer, der auf jeder Schicht "
-"einen Turm benötigt."
+"einen Turm benötigt. „Reinigungsturm pro Objekt“ verwendet die Option "
+"ebenfalls nicht."
 
 msgid "Combine sparse layers"
 msgstr "Dünne Schichten zusammenfassen"
@@ -39278,27 +39612,95 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "Die Reinigung nach dem Filamentwechsel erfolgt innerhalb der Objektfüllung. "
 "Dies kann die Abfallmenge verringern und die Druckzeit verkürzen. Wenn die "
 "Wände mit transparentem Filament gedruckt werden, sind die unterschiedlichen "
 "Farben der Füllung sichtbar. Die Funktion ist nur dann wirksam, wenn der "
-"Reinigungsturm aktiviert ist."
+"Reinigungsturm aktiviert ist. Der Snapmaker U1 kann dies auch ohne "
+"Reinigungsturm nutzen: Nach einem Werkzeugwechsel fördert das neue Werkzeug "
+"zuerst in die Füllung, bevor es Wände druckt. Es genügt, den Reinigungsturm "
+"aus- und diese Option einzuschalten: Die Druckeroption dafür ist dort "
+"bereits eingeschaltet. Ist „Objekte ausschließen“ eingeschaltet, fördert es "
+"nur in das Objekt, das es als Nächstes druckt. Beim Drucken nach Objekt "
+"funktioniert das nicht."
+
+msgid "Protect light walls"
+msgstr "Helle Wände schützen"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Verhindert, dass dunkle Farben, die in die Füllung gereinigt werden, durch "
+"helle Wände scheinen, zum Beispiel durch weiße oder gelbe. Hinter hellen "
+"Wänden wird ein massives Band in der Farbe der Wände gedruckt, in das nichts "
+"gereinigt wird. Die Füllung weiter innen nimmt die Reinigung weiterhin auf. "
+"Das braucht mehr Filament und Zeit, und was nicht mehr in die Füllung passt, "
+"geht in den Reinigungsturm oder in den Auswurfschacht. Es wirkt nur zusammen "
+"mit \"Düse in der Füllung des Objekts reinigen\" und nicht in Bereichen mit "
+"0% Füllung."
+
+msgid "Protection depth"
+msgstr "Schutztiefe"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"Wie dick das massive Band hinter hellen Wänden ist, gemessen ab der "
+"Innenseite der Wände. Ein dickeres Band verdeckt mehr, lässt aber weniger "
+"Füllung zum Reinigen übrig. Wo das Innere eines Teils schmaler als zwei "
+"Bänder ist, wird es ganz gefüllt und nimmt keine Reinigung auf."
+
+msgid "Light from brightness"
+msgstr "Hell ab Helligkeit"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"Wände gelten als hell, wenn die Helligkeit ihrer Filamentfarbe mindestens "
+"diesen Wert hat: Schwarz ist 0%, Weiß ist 100%. Gelb hat etwa 93%, Hellgrau "
+"etwa 80%. Ein kleinerer Wert schützt auch dunklere Farben. Eine gemischte "
+"Farbe zählt nach der Farbe, die sie ergibt. Ein Filament ohne Farbe wird nie "
+"geschützt."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "Die Reinigung nach einem Filamentwechsel erfolgt in den Stützen der Objekte. "
 "Das kann die Abfallmenge verringern und die Druckzeit verkürzen. Es wirkt "
 "nur, wenn der Reinigungsturm aktiviert ist. Wird für ein Objekt ignoriert, "
 "dessen „Filamentquelle der Stützschnittstelle“ auf „Nächste Wand“ gesetzt "
 "ist - seine Stützen behalten die bereits angepasste Farbe, statt zum "
-"Reinigen verwendet zu werden."
+"Reinigen verwendet zu werden. Der Snapmaker U1 kann dies auch ohne "
+"Reinigungsturm nutzen, aber nur zusammen mit „Düse in der Füllung des "
+"Objekts reinigen“: Nach einem Werkzeugwechsel fördert das neue Werkzeug dann "
+"auch in die Stützstruktur."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -40837,10 +41239,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Wenn aktiviert, dreht die Anordnung jedes lange Objekt so, dass seine lange "
+"Seite entlang der Y-Achse liegt, wenn es so passt. Ohne Angabe drehen i3-"
+"Drucker beim Druck nach Ebene ein Objekt nur, wenn es sich dadurch besser "
+"anordnen lässt; sonst wird nichts gedreht, wie in der grafischen Oberfläche. "
+"Zusammen mit --allow-rotations ohne Wirkung."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Vermeiden Sie den Extrusionskalibrierungsbereich beim Anordnen"
@@ -41518,6 +41926,19 @@ msgstr ""
 "ersten Blocks einer größeren Düse. Seine untersten Schichten dort werden von "
 "diesem Block gedruckt. Beginnen Sie das Teil auf dem Druckbett oder oberhalb "
 "dieses Blocks."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objekt %1%: Die Wände von Filament %2% werden in %3%-mm-Schichten gedruckt, "
+"zu dünn für seine %4%-mm-Düse. Filament %5% druckt andere Linien desselben "
+"Teils mit einer %6%-mm-Düse, die keine dickeren Schichten legen kann. "
+"Drucken Sie dieses Teil mit nur einer Düsengröße oder erhöhen Sie die "
+"Schichthöhe."
 
 #, boost-format
 msgid ""
@@ -43608,6 +44029,10 @@ msgstr ""
 "hochgeladen werden."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -43761,6 +44186,68 @@ msgstr ""
 "Laden Sie nur die Datei hoch, versuchen Sie erneut, den Drucker zu lesen, "
 "oder drucken Sie trotzdem mit der aktuellen Slot-Zuordnung des Druckers."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Zurück"
+
 msgid "Checking printer..."
 msgstr "Drucker wird geprüft..."
 
@@ -43801,6 +44288,9 @@ msgid ""
 msgstr ""
 "Filament %1% wurde für eine %2%-mm-Düse geslict, aber %3% hat eine %4%-mm-"
 "Düse."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box verwenden"
@@ -44757,6 +45247,10 @@ msgstr "Großer Verkehr"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "Düse im Profil: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "Düse gemerkt: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -45919,6 +46413,11 @@ msgstr "Verbindung zu ElegooLink funktioniert korrekt."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Konnte keine Verbindung zu ElegooLink herstellen"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Die Prüfsumme der hochzuladenden Datei konnte nicht berechnet werden."
@@ -47335,6 +47834,35 @@ msgstr ""
 "Geben Sie einen Hostnamen oder eine IP-Adresse ein, optional mit Port, oder "
 "eine vollständige URL mit http:// oder https://."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Ungültige Anfrage zum Speichern der Berechtigungen."
 
@@ -47652,6 +48180,7 @@ msgstr ""
 "Installieren aus einer lokalen Datei oder installieren Sie ein Paket, das "
 "von einem vertrauenswürdigen Herausgeber signiert ist."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Signiert von %1%"
@@ -47678,6 +48207,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Das Plugin-Paket muss eine .py- oder .whl-Datei sein, erhalten: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -47804,6 +48338,120 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Fehler im Slicing-Pipeline-Plugin „%1%“: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"Die Sandbox des Betriebssystems konnte für \"%1%\" nicht angewendet werden.\n"
+"\n"
+"Ohne Betriebssystem-Sandbox läuft das Plugin mit dem Dateisystem- und "
+"Netzwerkzugriff dieses Kontos. Standardmäßig wird es nicht ausgeführt.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" möchte mit Geräten in Ihrem lokalen Netzwerk kommunizieren.\n"
+"\n"
+"Erlauben Sie dies nur, wenn Sie diesem Plugin Ihre Drucker und andere Geräte "
+"zu Hause oder bei der Arbeit anvertrauen. Sie können dies später unter "
+"„Startseite“ > „Plugins“ ändern."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" möchte mit Diensten auf diesem Computer kommunizieren: %2%\n"
+"\n"
+"EdgeSlicer leitet seine Web-Anfragen nur an diese Ports weiter, zum Beispiel "
+"an ein lokales Spoolman, Moonraker oder OctoPrint. Erlauben Sie dies nur, "
+"wenn Sie diesem Plugin diese Dienste anvertrauen. Sie können dies später "
+"unter „Startseite“ > „Plugins“ ändern."
+
+msgid "Localhost access"
+msgstr "Localhost-Zugriff"
+
+msgid "Local network access"
+msgstr "Zugriff auf das lokale Netzwerk"
+
+msgid "Don't allow"
+msgstr "Nicht erlauben"
+
+msgid "Allow"
+msgstr "Erlauben"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Plugin-Sandbox nicht verfügbar"
+
+msgid "Don't run"
+msgstr "Nicht ausführen"
+
+msgid "Run anyway"
+msgstr "Trotzdem ausführen"
+
 msgid "Missing plugin"
 msgstr "Fehlendes Plugin"
 
@@ -47879,18 +48527,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Einige Dateien des Plugins konnten nicht gelöscht werden."
-
-msgid "Localhost access"
-msgstr "Localhost-Zugriff"
-
-msgid "Local network access"
-msgstr "Zugriff auf das lokale Netzwerk"
-
-msgid "Don't allow"
-msgstr "Nicht erlauben"
-
-msgid "Allow"
-msgstr "Erlauben"
 
 msgid "The localhost setting could not be saved."
 msgstr "Die Localhost-Einstellung konnte nicht gespeichert werden."
@@ -48000,6 +48636,49 @@ msgstr "Dieses Plugin hat keine Skript-Fähigkeit zum Ausführen."
 
 msgid "The script could not be started."
 msgstr "Das Skript konnte nicht gestartet werden."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Es wird nichts gedruckt."
@@ -48502,6 +49181,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"seine gekrümmte Oberseite liegt so dicht am Druckbett, dass über der ersten "
+"Schicht (Z %1% mm) keine gekrümmte Schicht Platz hat."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -48584,20 +49271,14 @@ msgstr "die Füllung der gekrümmten Schicht %1% konnte nicht erzeugt werden."
 msgid "no curved path could be built on its top surface."
 msgstr "auf seiner Oberseite konnte kein gekrümmter Pfad erzeugt werden."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"eine gekrümmte Bewegung bekäme eine ungültige Höhe (Entwickler-"
-"Überschreibungen können das nicht ändern)."
+msgid "a curved move would get an invalid height."
+msgstr "eine gekrümmte Bewegung bekäme eine ungültige Höhe."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
 "eine gekrümmte Bewegung würde Z %1% mm erreichen, unterhalb der ersten "
-"Schicht (Z %2% mm) (Entwickler-Überschreibungen können das nicht ändern)."
+"Schicht (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -48626,6 +49307,14 @@ msgstr ""
 "Teilweise gekrümmt: Unterhalb von Z %1% mm stehen Teile des Objekts neben "
 "der gekrümmten Oberfläche dort, wo der Druckkopf vorbeifahren würde, daher "
 "beginnen die gekrümmten Schichten darüber."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Teilweise gekrümmt: Die gekrümmte Oberfläche reicht zu dicht an das "
+"Druckbett heran für gekrümmte Schichten, die über der ersten Schicht bleiben "
+"müssen."
 
 #, boost-format
 msgid ""
@@ -48799,10 +49488,10 @@ msgstr "%1% nicht auf einer waagerechten Oberseite"
 msgid "%1% in a pocket"
 msgstr "%1% in einer Vertiefung"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% massiv gedruckt (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% oben geschlossen (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -48814,7 +49503,7 @@ msgstr "%1% zu klein"
 msgid "%1% in other solid layers"
 msgstr "%1% in anderen massiven Schichten"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Ohne obere Schichten: %1%."
@@ -49626,6 +50315,24 @@ msgid ""
 msgstr ""
 "Die Temperatur darf die Wärmeformbeständigkeitstemperatur des Filaments "
 "nicht überschreiten"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Steckplatz %1% enthält %2%, das höchstens auf %3% erwärmt werden darf. "
+"Senken Sie die Temperatur oder nehmen Sie es zuerst aus dem AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Für das Filament in Steckplatz %1% (%2%) ist keine Trocknungstemperatur "
+"bekannt, daher gilt der Grenzwert von PLA: %3%. Legen Sie das Filament des "
+"Steckplatzes fest oder nehmen Sie es zuerst aus dem AMS."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "Der Mindestzeitwert darf nicht kleiner als 1 sein."
@@ -50776,9 +51483,6 @@ msgstr "kein AMS"
 msgid "external spool (%s)"
 msgstr "externe Spule (%s)"
 
-msgid "no usable nozzle"
-msgstr "keine nutzbare Düse"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -50834,10 +51538,28 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: Slot %s ist nicht mehr geladen."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"Der Extruder „%s“ hat keine nutzbare Düse mit dem Durchmesser dieses "
-"Projekts."
+"Dieser Auftrag wurde für Düsengrößen geslict, die der Drucker an diesem "
+"Extruder nicht hat: %s. Ändern Sie die Düsengrößen in der Seitenleiste "
+"„Vorbereiten“ (oder synchronisieren Sie sie vom Drucker) und slicen Sie "
+"erneut."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Ihr Düsendurchmesser in der gesliceten Datei stimmt nicht mit der gemerkten "
+"Düse überein. Wenn Sie Ihre Düse kürzlich gewechselt haben, gehen Sie zu "
+"Gerät > Drucker-Teile, um die Einstellungen zu ändern."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "Düse im Preset: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -52891,7 +53613,15 @@ msgstr "Katalog"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -55249,9 +55979,6 @@ msgstr ""
 "Zurück zu Zuletzt verwendet, Bibliothek und den anderen Bereichen der "
 "Startseite"
 
-msgid "Go back"
-msgstr "Zurück"
-
 msgid "Forward"
 msgstr "Vorwärts"
 
@@ -56193,9 +56920,6 @@ msgstr "Diese Datei kann jetzt nicht von hier aus gestartet werden."
 
 msgid "The printer has a paused print."
 msgstr "Der Drucker hat einen pausierten Druck."
-
-msgid "The printer is printing."
-msgstr "Der Drucker druckt."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr ""
@@ -58098,14 +58822,6 @@ msgstr ""
 "Das Farbschema \"%s\" ist angewendet. Seine Schriftarten werden nach einem "
 "Neustart angezeigt: EdgeSlicer jetzt neu starten?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Wenn das Projekt nicht gespeicherte Änderungen hat, werden Sie zuerst "
-"gefragt, ob Sie es speichern möchten."
-
-msgid "Restart now"
-msgstr "Jetzt neu starten"
-
 msgid "Choose a theme"
 msgstr "Farbschema wählen"
 
@@ -58330,6 +59046,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Geslicte Dateien (.gcode, .gcode.3mf) ablegen, um sie zur Arbeitsliste "
 "hinzuzufügen"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "Geslicte Dateien zur Arbeitsliste hinzufügen"
@@ -61220,9 +61939,6 @@ msgstr "Private Materialstatistik"
 msgid "IP-Address"
 msgstr "IP-Adresse"
 
-msgid "Nozzles"
-msgstr "Düsen"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -61292,6 +62008,17 @@ msgstr "Erfolgreich mit CrealityPrint verbunden!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "Konnte keine Verbindung zu CrealityPrint herstellen"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "Verbindung zu ESP3D funktioniert korrekt."
@@ -61565,6 +62292,14 @@ msgstr "Das Plugin-Paket ist bereits geladen: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "Konflikt bei Fähigkeiten für Typ %1% und Namen „%2%“"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "Doppelter Plugin-Schlüssel gefunden: %1%"
@@ -61663,59 +62398,6 @@ msgstr "Das Plugin-System wird beendet."
 
 msgid "Plugin permission request denied"
 msgstr "Plugin-Berechtigungsanfrage abgelehnt"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"Die Sandbox des Betriebssystems konnte für \"%1%\" nicht angewendet werden.\n"
-"\n"
-"Ohne Betriebssystem-Sandbox läuft das Plugin mit dem Dateisystem- und "
-"Netzwerkzugriff dieses Kontos. Standardmäßig wird es nicht ausgeführt.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" möchte mit Geräten in Ihrem lokalen Netzwerk kommunizieren.\n"
-"\n"
-"Erlauben Sie dies nur, wenn Sie diesem Plugin Ihre Drucker und andere Geräte "
-"zu Hause oder bei der Arbeit anvertrauen. Sie können dies später unter "
-"„Startseite“ > „Plugins“ ändern."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" möchte mit Diensten auf diesem Computer kommunizieren: %2%\n"
-"\n"
-"EdgeSlicer leitet seine Web-Anfragen nur an diese Ports weiter, zum Beispiel "
-"an ein lokales Spoolman, Moonraker oder OctoPrint. Erlauben Sie dies nur, "
-"wenn Sie diesem Plugin diese Dienste anvertrauen. Sie können dies später "
-"unter „Startseite“ > „Plugins“ ändern."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Plugin-Sandbox nicht verfügbar"
-
-msgid "Don't run"
-msgstr "Nicht ausführen"
-
-msgid "Run anyway"
-msgstr "Trotzdem ausführen"
 
 msgid "Text for QR code is empty."
 msgstr "Der Text für den QR-Code ist leer."
@@ -62405,6 +63087,10 @@ msgstr ""
 "das Objekt hat keine Außenwand zum Einbrennen - slicen Sie zuerst die Platte"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Die Düse „%1%“ kann Filament %2% nicht drucken (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": kein Düsendurchmesser in mm"
 
@@ -62483,10 +63169,6 @@ msgstr ""
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% soll auf %2% gedruckt werden, aber dieses Magazin hat %3% Düsen."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Die Düse „%1%“ kann Filament %2% nicht drucken (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -62863,6 +63545,11 @@ msgstr ""
 "Die CFS meldet keine geladenen Slots, daher gibt es nichts zuzuordnen. Die "
 "Platte wird genau so gesendet, wie sie geslict wurde."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "dieses Gerät hat keine Adresse"
 
@@ -63020,6 +63707,231 @@ msgstr ""
 
 msgid "The link redirects too many times."
 msgstr "Der Link leitet zu oft weiter."
+
+msgid "Fold all on this page"
+msgstr "Alle auf dieser Seite einklappen"
+
+msgid "Unfold all on this page"
+msgstr "Alle auf dieser Seite ausklappen"
+
+msgid "New section"
+msgstr "Neuer Abschnitt"
+
+msgid "Rename section"
+msgstr "Abschnitt umbenennen"
+
+msgid "Remove section from Frequent"
+msgstr "Abschnitt aus „Häufig“ entfernen"
+
+msgid "Add section to Frequent"
+msgstr "Abschnitt zu „Häufig“ hinzufügen"
+
+msgid "Hide the extruder pages"
+msgstr "Extruderseiten ausblenden"
+
+msgid "Show the extruder pages"
+msgstr "Extruderseiten anzeigen"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Seite „%s“ ausblenden"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Seite „%s“ anzeigen"
+
+msgid "Hide this section"
+msgstr "Diesen Abschnitt ausblenden"
+
+msgid "Show this section"
+msgstr "Diesen Abschnitt anzeigen"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Abschnitt „%s“ ausblenden"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Abschnitt „%s“ anzeigen"
+
+msgid "Move to section"
+msgstr "In Abschnitt verschieben"
+
+msgid "Add to Frequent"
+msgstr "Zu „Häufig“ hinzufügen"
+
+msgid "Remove from Frequent"
+msgstr "Aus „Häufig“ entfernen"
+
+msgid "Show this setting again"
+msgstr "Diese Einstellung wieder anzeigen"
+
+msgid "Hide this setting"
+msgstr "Diese Einstellung ausblenden"
+
+msgid "No section"
+msgstr "Kein Abschnitt"
+
+msgid "Name of the section:"
+msgstr "Name des Abschnitts:"
+
+msgid "empty, not shown"
+msgstr "leer, nicht angezeigt"
+
+msgid "changed: stays visible"
+msgstr "geändert: bleibt sichtbar"
+
+msgid "on objects and parts"
+msgstr "bei Objekten und Teilen"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d ausgeblendet"
+msgstr[1] "%d ausgeblendet"
+
+msgid "Start from"
+msgstr "Ausgehen von"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Die Ansicht, von der diese ausgeht. Was Sie ausblenden und hinzufügen, "
+"bleibt, wenn Sie eine andere wählen."
+
+msgid "Filter settings"
+msgstr "Einstellungen filtern"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Lädt ein Layout aus einer Datei. Es wird verwendet, wenn Sie auf OK oder "
+"Anwenden klicken."
+
+msgid "Save the layout shown here to a file."
+msgstr "Speichert das hier gezeigte Layout in einer Datei."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"„Häufig“ ist die erste Seite der Prozesseinstellungen. Eine Einstellung, die "
+"Sie dort hinzufügen, bleibt auch auf ihrer eigenen Seite."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Ein eigener Abschnitt auf der Seite „Häufig“."
+
+msgid "Reset this page"
+msgstr "Diese Seite zurücksetzen"
+
+msgid "Reset all"
+msgstr "Alles zurücksetzen"
+
+msgid "One page has to stay visible."
+msgstr "Eine Seite muss sichtbar bleiben."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Alles wieder anzeigen, was Sie in den Prozess-, Filament- und "
+"Druckereinstellungen ausgeblendet haben?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Die Seite „Häufig“ erhält wieder ihre Standardeinstellungen."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr ""
+"OK und Anwenden schalten die Einstellungen auch auf die eigene Ansicht um."
+
+msgid "Settings view layout"
+msgstr "Layout der Einstellungsansicht"
+
+msgid "Import a settings view layout"
+msgstr "Layout der Einstellungsansicht importieren"
+
+msgid "The file cannot be read."
+msgstr "Die Datei kann nicht gelesen werden."
+
+msgid "The file holds no settings view layout."
+msgstr "Die Datei enthält kein Layout der Einstellungsansicht."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Das Layout stammt von einem neueren EdgeSlicer. Was diese Version nicht "
+"kennt, wird weggelassen."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Das Layout ist geladen. Klicken Sie auf OK oder Anwenden, um es zu "
+"verwenden, oder auf Rückgängig, um es zu verwerfen."
+
+msgid "Export the settings view layout"
+msgstr "Layout der Einstellungsansicht exportieren"
+
+msgid "The file could not be saved."
+msgstr "Die Datei konnte nicht gespeichert werden."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Der Extruder (%1%) hat keine nutzbare Düse. Prüfen Sie sie vor dem Druck."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Der Extruder (%1%) und sein Magazin haben keine nutzbare %2%-mm-Düse, die "
+"dieses Projekt verwendet. Fügen Sie vor dem Druck eine hinzu."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Der Drucker meldet für den Extruder (%1%) keine Düsengröße. Dieses Projekt "
+"verwendet %2% mm: Prüfen Sie die Düse vor dem Druck."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Der Extruder (%1%) hat eine %2%-mm-Düse, dieses Projekt verwendet %3% mm. "
+"Wechseln Sie sie vor dem Druck."
+
+msgid "no usable nozzle"
+msgstr "keine nutzbare Düse"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "hat %1% mm, braucht %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Beim Drucken nach Objekt werden Werkzeugwechsel nicht in der Füllung "
+"vorbereitet. Drucken Sie nach Schicht oder schalten Sie den Reinigungsturm "
+"ein."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"Im Vasenmodus werden Werkzeugwechsel nicht in der Füllung vorbereitet, weil "
+"keine gedruckt wird."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"Mit einem gleichmäßigen Zeitraffer werden Werkzeugwechsel nicht in der "
+"Füllung vorbereitet, weil er den Reinigungsturm braucht."
 
 #. hint:Precise wall
 msgid ""
@@ -63410,6 +64322,111 @@ msgstr ""
 "Wussten Sie, dass beim Drucken von Materialien, die zum Verziehen neigen, "
 "wie z. B. ABS, eine entsprechende Erhöhung der Heizbetttemperatur die "
 "Wahrscheinlichkeit des Verziehens verringern kann?"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "Die Reinigung nach dem Filamentwechsel erfolgt innerhalb der "
+#~ "Objektfüllung. Dies kann die Abfallmenge verringern und die Druckzeit "
+#~ "verkürzen. Wenn die Wände mit transparentem Filament gedruckt werden, "
+#~ "sind die unterschiedlichen Farben der Füllung sichtbar. Die Funktion ist "
+#~ "nur dann wirksam, wenn der Reinigungsturm aktiviert ist."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "Die Reinigung nach einem Filamentwechsel erfolgt in den Stützen der "
+#~ "Objekte. Das kann die Abfallmenge verringern und die Druckzeit verkürzen. "
+#~ "Es wirkt nur, wenn der Reinigungsturm aktiviert ist. Wird für ein Objekt "
+#~ "ignoriert, dessen „Filamentquelle der Stützschnittstelle“ auf „Nächste "
+#~ "Wand“ gesetzt ist - seine Stützen behalten die bereits angepasste Farbe, "
+#~ "statt zum Reinigen verwendet zu werden."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Wie die Seitenleiste die Seiten der Prozess-, Objekt- und "
+#~ "Platteneinstellungen zeigt (Qualität, Stärke, Geschwindigkeit...).\n"
+#~ "Text-Tabs: Tabs mit Namen über den Einstellungen.\n"
+#~ "Symbole neben der Seitenleiste: kleine Symbole, die aus der Seitenleiste "
+#~ "in die 3D-Ansicht ragen, sodass mehr Platz für die Einstellungen bleibt. "
+#~ "Zeigen Sie auf ein Symbol, um seinen Namen zu sehen. Solange die "
+#~ "Seitenleiste schwebt, werden die Tabs mit Namen gezeigt."
+
+#~ msgid "Filament Management"
+#~ msgstr "Filamentverwaltung"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Von der Bambu-Ansicht ausgeblendete Einstellungen"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "Der Extruder „%s“ hat keine nutzbare Düse mit dem Durchmesser dieses "
+#~ "Projekts."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Objektweises Drucken mit einem dickeren ersten Block für eine größere "
+#~ "Düse: Der Rand eines Objekts, das das Druckbett nur mit dieser Düse "
+#~ "berührt, wird von ihr mit der Höhe der ersten Schicht der Platte "
+#~ "gedruckt, die zu dünn ist, um gut zu halten. Drucken Sie schichtweise "
+#~ "oder schalten Sie den Rand für dieses Objekt aus."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Wenn aktiviert, wird der Reinigungsturm auf Schichten ohne "
+#~ "Werkzeugwechsel nicht gedruckt. Auf Schichten mit Werkzeugwechsel fährt "
+#~ "der Extruder nach unten, um den Reinigungsturm zu drucken, sodass der "
+#~ "Turm unterhalb des Modells endet und der Werkzeugkopf zu ihm "
+#~ "hinunterreichen muss. Anordnungen, bei denen das mit einem bereits "
+#~ "gedruckten Objekt kollidieren würde, werden abgelehnt. Hat keine Wirkung "
+#~ "beim Smooth-Zeitraffer, der auf jeder Schicht einen Turm benötigt."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "eine gekrümmte Bewegung bekäme eine ungültige Höhe (Entwickler-"
+#~ "Überschreibungen können das nicht ändern)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "eine gekrümmte Bewegung würde Z %1% mm erreichen, unterhalb der ersten "
+#~ "Schicht (Z %2% mm) (Entwickler-Überschreibungen können das nicht ändern)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% massiv gedruckt (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Glatte PEI-Platte / Hochtemperaturplatte"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

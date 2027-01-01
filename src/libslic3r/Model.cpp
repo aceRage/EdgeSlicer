@@ -31,6 +31,8 @@
 #include <float.h>
 #include <memory>
 #include <mutex>
+#include <tuple>
+#include <utility>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
@@ -985,6 +987,19 @@ unsigned int Model::update_print_volume_state(const BuildVolume &build_volume)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", print_volume {%1%, %2%, %3%} to {%4%, %5%, %6%}, got %7% printable istances")\
         %print_volume.min.x() %print_volume.min.y() %print_volume.min.z()%print_volume.max.x() %print_volume.max.y() %print_volume.max.z() %num_printable;
     return num_printable;
+}
+
+std::vector<const ModelInstance*> Model::printable_instances_outside(const std::vector<BuildVolume> &build_volumes) const
+{
+    std::vector<const ModelInstance*> out;
+    for (const ModelObject *object : this->objects)
+        for (const ModelInstance *instance : object->instances)
+            if (object->printable && instance->printable &&
+                std::all_of(build_volumes.begin(), build_volumes.end(), [instance](const BuildVolume &volume) {
+                    return instance->calc_print_volume_state(volume) == ModelInstancePVS_Fully_Outside;
+                }))
+                out.push_back(instance);
+    return out;
 }
 
 bool Model::center_instances_around_point(const Vec2d &point)
@@ -1971,29 +1986,33 @@ void ModelObject::update_min_max_z()
     assert(! this->instances.empty());
     if (! m_min_max_z_valid && ! this->instances.empty()) {
         m_min_max_z_valid = true;
-        const Transform3d mat_instance = this->instances.front()->get_transformation().get_matrix();
-        double global_min_z = std::numeric_limits<double>::max();
-        double global_max_z = - std::numeric_limits<double>::max();
-        for (const ModelVolume *v : this->volumes)
-            if (v->is_model_part()) {
-                const Transform3d m = mat_instance * v->get_matrix();
-                const Vec3d  row_z   = m.linear().row(2).cast<double>();
-                const double shift_z = m.translation().z();
-                double this_min_z = std::numeric_limits<double>::max();
-                double this_max_z = - std::numeric_limits<double>::max();
-                for (const Vec3f &p : v->mesh().its.vertices) {
-                    double z = row_z.dot(p.cast<double>());
-                    this_min_z = std::min(this_min_z, z);
-                    this_max_z = std::max(this_max_z, z);
-                }
-                this_min_z += shift_z;
-                this_max_z += shift_z;
-                global_min_z = std::min(global_min_z, this_min_z);
-                global_max_z = std::max(global_max_z, this_max_z);
-            }
-        m_bounding_box_exact.min.z() = global_min_z;
-        m_bounding_box_exact.max.z() = global_max_z;
+        std::tie(m_bounding_box_exact.min.z(), m_bounding_box_exact.max.z()) = this->instance_min_max_z(*this->instances.front());
     }
+}
+
+std::pair<double, double> ModelObject::instance_min_max_z(const ModelInstance &instance) const
+{
+    const Transform3d mat_instance = instance.get_transformation().get_matrix();
+    double global_min_z = std::numeric_limits<double>::max();
+    double global_max_z = - std::numeric_limits<double>::max();
+    for (const ModelVolume *v : this->volumes)
+        if (v->is_model_part()) {
+            const Transform3d m = mat_instance * v->get_matrix();
+            const Vec3d  row_z   = m.linear().row(2).cast<double>();
+            const double shift_z = m.translation().z();
+            double this_min_z = std::numeric_limits<double>::max();
+            double this_max_z = - std::numeric_limits<double>::max();
+            for (const Vec3f &p : v->mesh().its.vertices) {
+                double z = row_z.dot(p.cast<double>());
+                this_min_z = std::min(this_min_z, z);
+                this_max_z = std::max(this_max_z, z);
+            }
+            this_min_z += shift_z;
+            this_max_z += shift_z;
+            global_min_z = std::min(global_min_z, this_min_z);
+            global_max_z = std::max(global_max_z, this_max_z);
+        }
+    return { global_min_z, global_max_z };
 }
 
 // A mesh containing all transformed instances of this object.

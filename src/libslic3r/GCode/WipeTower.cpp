@@ -35,14 +35,26 @@
 namespace Slic3r
 {
 
-bool wipe_tower_sparse_layers_skipped(const PrintConfig &config)
+bool wipe_tower_sparse_layers_skipped(const PrintConfig &config, bool object_tower)
 {
-    return config.wipe_tower_no_sparse_layers.value && config.timelapse_type.value != TimelapseType::tlSmooth;
+    return ! object_tower && config.wipe_tower_no_sparse_layers.value && config.timelapse_type.value != TimelapseType::tlSmooth;
 }
 
 bool wipe_tower_layer_is_sparse(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes)
 {
     return layer_tool_changes.size() == 1 && layer_tool_changes.front().initial_tool == layer_tool_changes.front().new_tool;
+}
+
+bool wipe_tower_layer_drops_change(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes, int new_tool)
+{
+    bool kept = false;
+    for (const WipeTower::ToolChangeResult &tcr : layer_tool_changes)
+        if (tcr.new_tool == new_tool) {
+            if (tcr.initial_tool != new_tool)
+                return false;
+            kept = true;
+        }
+    return kept;
 }
 
 std::vector<float> compute_compacted_wipe_tower_z(const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes,
@@ -72,11 +84,11 @@ float last_emitted_wipe_tower_z_nonbbl(const std::vector<std::vector<WipeTower::
     return last;
 }
 
-bool wipe_tower_sparse_layers_combined(const PrintConfig &config)
+bool wipe_tower_sparse_layers_combined(const PrintConfig &config, bool object_tower)
 {
     // Edge: no wrapping (clumping) detection option in this tree, so smooth timelapse is the only
     // other feature that needs a tower on every layer.
-    return config.wipe_tower_sparse_layers_combination.value && ! wipe_tower_sparse_layers_skipped(config) &&
+    return config.wipe_tower_sparse_layers_combination.value && ! wipe_tower_sparse_layers_skipped(config, object_tower) &&
            config.timelapse_type.value != TimelapseType::tlSmooth;
 }
 
@@ -144,6 +156,16 @@ std::vector<char> combine_sparse_wipe_tower_layers(std::vector<float>       &lay
 }
 
 static const double wipe_tower_wall_infill_overlap = 0.0;
+
+double object_support_reach(bool supports, bool raft, double support_expansion, double raft_expansion, double first_layer_expansion)
+{
+    if (!supports && !raft)
+        return 0.;
+    // The margin normal supports keep round an overhang and the grid they are laid on; tree branches lean out about as far.
+    constexpr double support_margin = 2.;
+    return std::max(0., first_layer_expansion) +
+           std::max(supports ? std::max(0., support_expansion) + support_margin : 0., raft ? std::max(0., raft_expansion) : 0.);
+}
 
 double prime_tower_side_scrape_margin(const PrintConfig &config)
 {
@@ -1949,10 +1971,20 @@ float WipeTower::calc_tower_feedrate(size_t tool, bool first_layer, float extrus
     // tower-wide flow (m_extrusion_flow), as it did before; a merged slab (PR-C) passes the flow it is laid with.
     if (first_layer)
         return std::min(m_first_layer_speed * 60.f, m_max_speed);
+    // A filament without a flow limit leaves only the tower's own speed. On the H3C the machine's XY limit is not a
+    // speed to purge at (84000 mm/min).
+    if (! m_filpar[tool].has_flow_limit())
+        return m_handle_hotend_as_extruder ? std::min(m_max_speed, m_machine_max_speed) : m_max_speed;
     const float volumetric = 60.0f * m_filpar[tool].max_e_speed / extrusion_flow;
     if (m_handle_hotend_as_extruder)
         return std::min(volumetric * m_filpar[tool].feedrate_factor, m_machine_max_speed);
     return std::min(volumetric, m_max_speed);
+}
+
+void WipeTower::set_object_tower(const PrintConfig &config)
+{
+    m_sparse_layers_skipped  = wipe_tower_sparse_layers_skipped(config, true);
+    m_sparse_layers_combined = wipe_tower_sparse_layers_combined(config, true);
 }
 
 WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, const float prime_volume, size_t initial_tool, const float wipe_tower_height) :
@@ -2156,7 +2188,7 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     m_filpar[idx].max_layer_height = filament_max_layer_height(config, idx);
 
     float max_vol_speed = float(get_value_at(config, config.filament_max_volumetric_speed, ConfigFlowDomain::Filament, idx));
-    if (max_vol_speed!= 0.f)
+    if (max_vol_speed > 0.f) // 0 = no limit
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
     m_filpar[idx].flow_table         = ResolvedFilamentFlow::uncached_adaptive_table(config, (unsigned int) idx);
     m_filpar[idx].max_print_feedrate = float(60. * ResolvedFilamentFlow::uncached_max_print_speed(config, (unsigned int) idx));
@@ -2231,7 +2263,7 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
             float vol = variant(opt, -1.f);
             if (is_approx(vol, -1.f) || vol <= 0.f)
                 vol = max_vol_speed;
-            return vol > 0.f && area > 0.f ? vol / area : fp.max_e_speed;
+            return vol > 0.f && area > 0.f ? vol / area : 0.f;
         };
         fp.max_e_ramming_speed = { ram_speed(config.filament_ramming_volumetric_speed), ram_speed(config.filament_ramming_volumetric_speed_nc) };
         fp.ramming_travel_time = { std::max(0.f, variant(config.filament_ramming_travel_time, 0.f)),
@@ -2653,11 +2685,13 @@ WipeTower::NozzleChangeResult WipeTower::ramming(size_t old_tool, size_t new_too
     NozzleChangeResult result;
     if (line_count > 0) {
         const float max_e_ramming_speed = extruder_change ? fp.max_e_ramming_speed.first : fp.max_e_ramming_speed.second;
-        float       nozzle_change_speed = 60.0f * max_e_ramming_speed / nz_extrusion_flow;
+        // A filament without a flow limit rams at the tower's speed: an endless speed came out as F-2147483648.
+        const bool  ramming_limited     = max_e_ramming_speed > 0.f;
+        float       nozzle_change_speed = ramming_limited ? 60.0f * max_e_ramming_speed / nz_extrusion_flow : m_max_speed;
         // Orca #10780: a contact layer rams at no more than 40 mm/s.
         if (solid_nozzlechange)
             nozzle_change_speed = std::min(40.f * 60.f, nozzle_change_speed);
-        float bridge_speed = std::min(60.0f * max_e_ramming_speed / flow_for(0.2f), nozzle_change_speed);
+        float bridge_speed = ramming_limited ? std::min(60.0f * max_e_ramming_speed / flow_for(0.2f), nozzle_change_speed) : nozzle_change_speed;
 
         const float xl = cleaning_box.ld.x();
         const float xr = cleaning_box.rd.x();
@@ -3886,7 +3920,7 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
             else
                 print_loop(generate_rectange_polygon(box.ld, box.ru), false);
             const Polygon loop = generate_rectange_polygon(box.ld, box.ru);
-            record_bed_outline(loop);
+            record_outer_wall(loop);
             if (m_enable_side_scrape)
                 record_scrape_wall(loop);
         }
@@ -7464,11 +7498,11 @@ void WipeTower::interface_before_wipe(WipeTowerWriter &writer, const WipeTowerIn
         else
             writer.append(GCodeWriter::set_temperature(fp.interface_temperature, m_gcode_flavor, true, fp.physical_extruder, "tower interface temperature"));
         // Orca #12266: the normal temperature goes back on now, without a wait, so the nozzle cools during the purge.
-        if (m_interface.cooldown_during_tower) {
-            const bool heating = fp.nozzle_temperature > fp.interface_temperature;
+        // Edge: only from an interface temperature above it; heating up needs the wait of interface_after_wipe().
+        if (m_interface.cooldown_during_tower && fp.interface_temperature > fp.nozzle_temperature) {
             if (m_handle_hotend_as_extruder)
-                writer.append(std::string(heating ? "" : "M400\n") + "M104 I" + std::to_string(tool_change.new_tool) + " S" +
-                              std::to_string(fp.nozzle_temperature) + " N0" + (heating ? " W" : " C") + " ;tower interface cool down during tower\n");
+                writer.append("M400\nM104 I" + std::to_string(tool_change.new_tool) + " S" + std::to_string(fp.nozzle_temperature) +
+                              " N0 C ;tower interface cool down during tower\n");
             else
                 writer.append(GCodeWriter::set_temperature(fp.nozzle_temperature, m_gcode_flavor, false, fp.physical_extruder,
                                                            "tower interface cool down during tower"));
@@ -7628,9 +7662,9 @@ void WipeTower::interface_after_wipe(WipeTowerWriter &writer, const WipeTowerInf
 {
     const FilamentParameters &fp = m_filpar[tool_change.new_tool];
     // Back to the normal temperature; wait only if that means heating up. With the cool-down during the tower
-    // (Orca #12266) that happened before the purge.
-    if (m_interface.temp && fp.interface_temperature != fp.nozzle_temperature && !m_interface.cooldown_during_tower) {
-        const bool heating = fp.nozzle_temperature > fp.interface_temperature;
+    // (Orca #12266) a hotter nozzle went back before the purge.
+    const bool heating = fp.nozzle_temperature > fp.interface_temperature;
+    if (m_interface.temp && fp.interface_temperature != fp.nozzle_temperature && (heating || !m_interface.cooldown_during_tower)) {
         // Bambu Studio 2.9.1 format_line_M104() / format_line_M109() on a hotend_as_extruder printer (H3C): the
         // filament names the nozzle (I), N0 marks a slicer line, a cooling M104 waits for the moves and carries C.
         if (m_handle_hotend_as_extruder) {

@@ -20,6 +20,7 @@
 #include "GUI_ObjectLayers.hpp"
 #include "GLSelectionRectangle.hpp"
 #include "MeshUtils.hpp"
+#include "libslic3r/Arrange.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/ConnectedBodies.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -28,6 +29,7 @@
 #include "Camera.hpp"
 #include "SceneRaycaster.hpp"
 #include "IMToolbar.hpp"
+#include "SettingsPageTabs.hpp"
 #include "slic3r/GUI/3DBed.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/RealisticRenderSettings.hpp"
@@ -568,8 +570,8 @@ public:
         // EdgeSlicer: keep objects out of the strips only one nozzle reaches (H2D / H2C / X2D).
         bool  avoid_nozzle_reach_zones = false;
         //BBS: add more arrangeSettings
+        // "Align to Y axis" is not here: it depends on the printer, see GLCanvas3D::align_to_y_axis().
         bool is_seq_print        = false;
-        bool  align_to_y_axis    = false;
     };
 
     struct OrientSettings
@@ -685,6 +687,9 @@ private:
     mutable GLToolbar m_assemble_view_toolbar;
     mutable IMReturnToolbar m_return_toolbar;
     mutable float m_paint_toolbar_width;
+    // Edge: the sidebar's settings pages as icons at the edge the sidebar is at.
+    SettingsPageTabs m_page_tabs;
+    float            m_toolbars_top{ 0.f };
 
     //BBS: add canvas type for assemble view usage
     ECanvasType m_canvas_type;
@@ -829,6 +834,10 @@ public:
 
     void load_arrange_settings();
     ArrangeSettings& get_arrange_settings();
+    // EdgeSlicer: "Align to Y axis" for the selected printer, printing by layer or by object: the
+    // remembered choice, else the default. Read where it is used, so it always fits the printer.
+    arrangement::AlignToY align_to_y_axis(bool by_object, bool auto_rotate) const;
+    std::string           align_to_y_axis_key(bool by_object) const;
 
     class SequentialPrintClearance
     {
@@ -1125,7 +1134,7 @@ public:
     // ORCA the top toolbar row: main toolbar, separator, gizmo bar and assemble view toolbar (not the collapse toolbar)
     float get_top_toolbar_width() const;
     float get_top_toolbar_height() const;
-    int get_main_toolbar_height() const { return m_main_toolbar.get_height(); }
+    int get_main_toolbar_height() const { return m_main_toolbar.get_height(); } // Edge: from get_toolbars_top()
     int get_main_toolbar_width() const { return m_main_toolbar.get_width(); }
     float get_assemble_view_toolbar_width() const { return m_assemble_view_toolbar.get_width(); }
     float get_assemble_view_toolbar_height() const { return m_assemble_view_toolbar.get_height(); }
@@ -1135,6 +1144,19 @@ public:
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
+    // Edge: what the sidebar's columns over the view take of its width, those that reach further down than `below`.
+    float get_covered_left(float below = 0.f) const;
+    float get_covered_right(float below = 0.f) const;
+    // Edge: the left and right end of the width that is free for the view's own panels (below a height): all of it, or beside
+    // the sidebar's columns and the settings pages' icons (SettingsPageTabs) where those stick into the view.
+    float get_free_left(float below = 0.f) const { return m_page_tabs.inset(SettingsPageTabs::Side::Left) + get_covered_left(below); }
+    float get_free_right(float below = 0.f) const { return float(get_canvas_size().get_width()) - m_page_tabs.inset(SettingsPageTabs::Side::Right) - get_covered_right(below); }
+    const SettingsPageTabs& get_page_tabs() const { return m_page_tabs; }
+    // Edge: the height where the toolbars at the top start: 0, or below the sidebar's columns over the view when those leave
+    // too little of its width. As of the last frame.
+    float get_toolbars_top() const { return m_toolbars_top; }
+    // Edge: as get_free_right(), for what opens below the toolbars.
+    float get_panels_right() const { return get_free_right(m_toolbars_top); }
 
     void update_volumes_colors_by_extruder();
 
@@ -1616,6 +1638,8 @@ private:
     void _render_selection_center();
 #endif // ENABLE_RENDER_SELECTION_CENTER
     void _check_and_update_toolbar_icon_scale();
+    // Edge: m_toolbars_top, for toolbars that want `enough` of the width (at a display scaling of 100 %).
+    void _place_toolbars(float enough);
     void _render_overlays();
     void _render_style_editor();
     void _render_volumes_for_picking(const Camera& camera) const;
@@ -1664,6 +1688,8 @@ private:
     };
     std::vector<ViewOption> _view_options() const;
     void _render_view_options();
+    void _place_page_tabs();
+    void _render_page_tabs();
     // Edge: the streamer mode toggle (camera button) right of the eye; see NotificationManager::set_streamer_mode().
     void _render_streamer_mode_button(float left, float top, float button_size);
     // render thumbnail using the default framebuffer

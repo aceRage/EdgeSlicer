@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -6297,6 +6297,13 @@ msgstr ""
 "Az összeomlási jelentések be vannak kapcsolva. A Beállítások > Általános > "
 "Adatvédelem alatt kapcsolhatod ki őket."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Az egyéni beállításnézet elrendezésfájlja nem olvasható, ezért egy beállítás "
+"sincs elrejtve."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6374,6 +6381,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6730,6 +6741,27 @@ msgstr "EdgeSlicer – A nyelvváltás sikertelen"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Az egyéni beállításnézet elrendezését nem sikerült menteni. Az EdgeSlicer "
+"bezárásáig megmarad."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Az egyéni beállításnézet elrendezésfájlja sérült volt. %s néven megmaradt a "
+"konfigurációs mappában, és új fájl készült."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"A(z) %s egy korábbi elrendezést tartalmaz: a „Nézet testreszabása” "
+"importálni tudja."
 
 msgid "Change Region"
 msgstr "Régió váltása"
@@ -11963,6 +11995,12 @@ msgstr "Nyomtatási feladat előkészítése"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Rendellenes nyomtatási fájladatok. Kérjük, szeleteld újra"
 
+msgid "The job is not sent to these printers:"
+msgstr "A feladat nem kerül elküldésre ezekre a nyomtatókra:"
+
+msgid "Do you want to continue?"
+msgstr "Szeretnéd folytatni?"
+
 msgid "There is no device available to send printing."
 msgstr "Nincs elérhető eszköz a nyomtatás elküldéséhez."
 
@@ -13799,6 +13837,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Igazítás az Y-tengelyhez"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"A hosszú objektumokat úgy forgatja el, hogy a hosszú oldaluk az Y tengely "
+"mentén legyen, ha így elférnek. Amíg nem állítod be magad, csak a mozgó "
+"asztalú (i3) nyomtatókon, rétegenkénti nyomtatásnál van bekapcsolva, és "
+"akkor is csak ott forgat el egy objektumot, ahol az így jobban elhelyezhető."
+
 msgid "X-Ray"
 msgstr "Röntgen"
 
@@ -14012,6 +14060,9 @@ msgstr "Kalibrálás"
 
 msgid "No step selected"
 msgstr "Nincs kiválasztva lépés"
+
+msgid "The printer is printing."
+msgstr "A nyomtató nyomtat."
 
 msgid "Auto-record Monitoring"
 msgstr "Automatikus felügyelet"
@@ -14605,6 +14656,9 @@ msgstr "Ablakelrendezés visszaállítása"
 
 msgid "Reset to default window layout"
 msgstr "Visszaállítás az alapértelmezett ablakelrendezésre"
+
+msgid "Sidebar sections"
+msgstr "Az oldalsáv szakaszai"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "3Dconnexion beállítások megjelenítése"
@@ -15899,6 +15953,9 @@ msgstr "MEGSZAKÍTVA"
 msgid "Cancel upload"
 msgstr "Feltöltés megszakítása"
 
+msgid "Extruder settings"
+msgstr "Extruderbeállítások"
+
 msgid "Jump to"
 msgstr "Ugrás ide:"
 
@@ -16040,6 +16097,24 @@ msgstr ""
 "rendszerbeállítástól, az objektum felülbírálja, vagy keresésből nyitottad "
 "meg."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Ezt a beállítást elrejtette. Azért látható, mert az értéke eltér a "
+"rendszerbeállítástól, vagy az objektum felülírja."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Ezt a beállítást elrejtette. Azért látható, mert az értéke még nincs mentve."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Ezt a beállítást elrejtette. Azért látható, mert megnyitotta."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Rejtett"
+
 msgid "Not in Bambu Studio"
 msgstr "Nincs a Bambu Studióban"
 
@@ -16113,6 +16188,10 @@ msgstr "Anyagbeállítások"
 msgid "Basic"
 msgstr "Alap"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Egyéni"
+
 msgid "The most used settings."
 msgstr "A leggyakrabban használt beállítások."
 
@@ -16126,8 +16205,19 @@ msgstr ""
 "A Bambu Studio által mutatott beállítások, az EdgeSlicer elrendezésében. A "
 "módosított beállítások láthatók maradnak."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Saját választás: kattintson a jobb gombbal egy beállításra, szakaszcímre "
+"vagy oldalra az elrejtéséhez, vagy használja a fogaskereket. A módosított "
+"beállítások láthatók maradnak."
+
 msgid "Settings view"
 msgstr "Beállításnézet"
+
+msgid "Customize view"
+msgstr "Nézet testreszabása"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Aktuális tálca eltávolítása (ha nem az utolsó)"
@@ -16468,14 +16558,8 @@ msgstr "A gép csatlakoztatva van, és jelenleg munkamódban van"
 msgid "Bed type"
 msgstr "Asztaltípus"
 
-msgid "Filament Management"
-msgstr "Filamentkezelés"
-
 msgid "Flushing volumes"
 msgstr "Öblítési mennyiségek"
-
-msgid "Color Mixing Match"
-msgstr "Színkeverés-egyeztetés"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16494,6 +16578,9 @@ msgstr ""
 "2. A Színhozzárendelés listájának sorrendje eltérhet a Színkeverés "
 "listájáétól."
 
+msgid "Color Mixing Match"
+msgstr "Színkeverés-egyeztetés"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "Nem észlelhető modell. A folytatáshoz importálj egy többszínű modellt."
 
@@ -16510,14 +16597,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "A Filamentek és a Színkeverés lista frissítése..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Filamentlista szinkronizálása az AMS-ből"
+msgid "Click to edit preset"
+msgstr "Kattints a beállítás szerkesztéséhez"
 
 msgid "Manage filament presets"
 msgstr "Filamentbeállítások kezelése"
-
-msgid "Click to edit preset"
-msgstr "Kattints a beállítás szerkesztéséhez"
 
 msgid "Spool Manager"
 msgstr "Tekercskezelő"
@@ -16570,6 +16654,18 @@ msgstr "A jelenlegi fizikai filamentszínekből nem hozható létre színegyezé
 
 msgid "Search plate, object and part."
 msgstr "Tálca, objektum és tárgy keresése."
+
+msgid "Move to its own window"
+msgstr "Áthelyezés saját ablakba"
+
+msgid "Own column on the left"
+msgstr "Saját oszlop a bal oldalon"
+
+msgid "Own column on the right"
+msgstr "Saját oszlop a jobb oldalon"
+
+msgid "Back to the sidebar"
+msgstr "Vissza az oldalsávba"
 
 msgid "Pellet Configuration"
 msgstr "Pellet-konfiguráció"
@@ -16676,21 +16772,21 @@ msgstr "A(z) %d. extruder tartója: %s mm (férőhelyek a tartó sorrendjében).
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Fúvókaméretek ebben a projektben: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Ehhez a fúvókamérethez nincs megfelelő folyamat"
+
+msgid "Nozzles"
+msgstr "Fúvókák"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Az ezen a tálcán itt nyomtatódó filamentek: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Ehhez a fúvókamérethez nincs megfelelő folyamat"
 
 msgid "Click to change the nozzle."
 msgstr "Kattints a fúvóka cseréjéhez."
 
 msgid "Empty slot"
 msgstr "Üres férőhely"
-
-msgid "Extruder settings"
-msgstr "Extruderbeállítások"
 
 msgid "Sync from printer"
 msgstr "Szinkronizálás a nyomtatóról"
@@ -16914,6 +17010,13 @@ msgstr ""
 "frissítsd az EdgeSlicert, vagy indítsd újra, hogy ellenőrizd a "
 "rendszerbeállítások frissítését."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Ezekhez a férőhelyekhez nem található az anyaguknak megfelelő beállítás. "
+"Szeletelés előtt válaszd ki hozzájuk a megfelelő filamentet:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -16933,6 +17036,9 @@ msgid ""
 msgstr ""
 "Nincs csatlakoztatott nyomtató. Használjuk a(z) %s AMS-ét? Azóta "
 "változhatott; utána bármelyik filamentet módosíthatod a listában."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Filamentlista szinkronizálása az AMS-ből"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamentek szinkronizálása a CANVAS egységről"
@@ -18328,9 +18434,6 @@ msgstr "Ívelt tetőrétegek nem ellenőrzött nyomtatófejen"
 msgid "I understand the risk, continue"
 msgstr "Megértettem a kockázatot, folytatás"
 
-msgid "Do you want to continue?"
-msgstr "Szeretnéd folytatni?"
-
 msgid "Confirm slicing"
 msgstr "Szeletelés megerősítése"
 
@@ -18376,6 +18479,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Módosítva: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "A szeletelő még dolgozik. Próbáld újra, ha befejezte."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"A(z) %1%. tálca megváltozott a szeletelés óta. Szeleteld újra, majd nyomtasd "
+"ki vagy exportáld."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"A következő tálcák megváltoztak a szeletelés óta: %1%. Szeleteld újra őket, "
+"majd nyomtasd ki vagy exportáld."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18472,6 +18596,20 @@ msgstr "A képet nem sikerült alkalmazni."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Képkitöltés alkalmazva: %1% lap, %2% filament."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"A(z) %s%% szövegméret újraindítás után jelenik meg: újraindítod most az "
+"EdgeSlicert?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Ha a projektben nem mentett módosítások vannak, először a mentésüket kéri "
+"majd."
+
+msgid "Restart now"
+msgstr "Újraindítás most"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "A nyelvváltáshoz az alkalmazás újraindítása szükséges.\n"
@@ -18834,6 +18972,19 @@ msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr ""
 "A jelenlegi téma választ a világos és a sötét között (főmenü > Témák...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (alapértelmezett)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Kisebbé vagy nagyobbá teszi az EdgeSlicer szövegét. A szöveget tartalmazó "
+"sorok és gombok igazodnak, az ikonok mérete nem változik. A rendszer "
+"kijelzőméretezéséhez adódik hozzá, és újraindítás után jelenik meg."
+
 msgid "Color set"
 msgstr "Színkészlet"
 
@@ -18865,6 +19016,32 @@ msgstr "Színtévesztőbarát (piros-gyenge)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Színtévesztőbarát (kék-gyenge)"
+
+msgid "Settings pages"
+msgstr "Beállítási oldalak"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Hogyan mutassa az oldalsáv a folyamat, az objektumok és a tálca "
+"beállításainak oldalait (Minőség, Erősség, Sebesség...).\n"
+"Szöveges fülek: fülek nevekkel a beállítások felett.\n"
+"Ikonok az oldalsáv mellett: kis ikonok, amelyek az oldalsávból a 3D nézetbe "
+"nyúlnak, így több hely marad a beállításoknak. Mutasson egy ikonra a neve "
+"megtekintéséhez. Amíg a Folyamat szakasz lebeg vagy nem ér a 3D nézethez, a "
+"neves fülek láthatók."
+
+msgid "Text tabs"
+msgstr "Szöveges fülek"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikonok az oldalsáv mellett"
 
 msgid "Privacy"
 msgstr "Adatvédelem"
@@ -20113,6 +20290,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Hibaelhárítás"
 
@@ -20695,6 +20883,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Egyik tekercstartó sincs a(z) %s. filament anyagára beállítva. Kattints fent "
+"a filamentre, és válaszd ki azt a tartót, amelyiken a tekercse van."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20811,6 +21007,21 @@ msgstr ""
 "kiválasztott nyomtatóval. Javasolt ugyanazt a nyomtatótípust használni a "
 "szeleteléshez."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"A(z) %s. filamentek mind a(z) %s tekercstartóról nyomtatnak. A nyomtató nem "
+"áll meg magától tekercset cserélni."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"A nyomtatóban %s van a(z) %s tekercstartón, de a(z) %s. filament %s "
+"anyagként lett szeletelve."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20819,33 +21030,6 @@ msgstr ""
 "Van néhány ismeretlen filament az AMS kiosztásban. Győződj meg róla, hogy "
 "ezek a szükséges filamentek. Ha igen, kattints a „Megerősítés” gombra a "
 "nyomtatás megkezdéséhez."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Ezt a feladatot olyan fúvókaméretekhez szeletelték, amelyek a nyomtató adott "
-"extruderén nincsenek meg: %s. Módosítsd a fúvókaméreteket az Előkészítés "
-"oldalsávban (vagy szinkronizáld őket a nyomtatóról), majd szeletelj újra."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "fúvóka a beállításban: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "eltárolt fúvóka: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"A szeletelt fájlban lévő fúvókaátmérő nem egyezik a megjegyzett fúvókával. "
-"Ha nemrég cserélted a fúvókát, lépj a Nyomtató > Printer Parts menüpontba a "
-"beállítások módosításához."
 
 #, c-format
 msgid ""
@@ -20891,6 +21075,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "A nyomtató lekérdezése, hogyan rendeli a filamenteket a fúvókáihoz..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Egy szeletelés előtt kiválasztott AMS-hely már nem megfelelő, ezért a helyek "
+"újra lettek rendelve. Ellenőrizd őket."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21527,6 +21718,9 @@ msgstr "teljes profil név"
 msgid "symbolic profile name"
 msgstr "szimbolikus profil név"
 
+msgid "Frequent"
+msgstr "Gyakori"
+
 msgid "Line width"
 msgstr "Nyomtatott vonal szélessége"
 
@@ -21987,9 +22181,6 @@ msgstr ""
 "nyomtatásához kapcsold be a Finom részleteket vagy a Vékony fal érzékelése "
 "opciót."
 
-msgid "Frequent"
-msgstr "Gyakori"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -22063,14 +22254,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Hűvös tálca"
 
+msgid "Smooth Cool Plate"
+msgstr "Sima hűvös tálca"
+
 msgid "Textured Cool Plate"
 msgstr "Texturált hűvös tálca"
 
 msgid "Engineering Plate"
 msgstr "Műszaki tálca"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Sima PEI tálca / magas hőmérsékletű tálca"
+msgid "Smooth PEI Plate"
+msgstr "Sima PEI tálca"
+
+msgid "Smooth High Temp Plate"
+msgstr "Sima magas hőmérsékletű tálca"
 
 msgid "Textured PEI Plate"
 msgstr "Texturált PEI tálca"
@@ -22283,9 +22480,6 @@ msgstr "Nem használt"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Kiegészítő tárgyhűtő ventilátor (jobb)"
-
-msgid "Smooth PEI Plate"
-msgstr "Sima PEI tálca"
 
 #, c-format
 msgid "Tool %d"
@@ -22718,20 +22912,36 @@ msgstr ""
 "Kattints a gombra az aktuális módosítás elvetéséhez és a mentett értékre "
 "való visszaállításhoz."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "A Bambu nézet által elrejtett beállítások"
+msgid "Settings hidden by the settings view"
+msgstr "A beállításnézet által elrejtett beállítások"
 
 msgid "Show all"
 msgstr "Összes megjelenítése"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "A beállításnézet átváltása Haladóra: minden beállítás."
+msgid "You hid every page here, so all of them show."
+msgstr "Itt minden oldalt elrejtett, ezért mind látható."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d rejtett beállítás ezen az oldalon"
+msgstr[1] "%d rejtett beállítás ezen az oldalon"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Még %d EdgeSlicer-beállítás ezen az oldalon"
 msgstr[1] "Még %d EdgeSlicer-beállítás ezen az oldalon"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Megjelenítés a beállításnézet váltásáig. Kattintson egyre a jobb gombbal, "
+"hogy végleg újra látható legyen."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "A beállításnézet átváltása Haladóra: minden beállítás."
 
 msgid "Process Settings"
 msgstr "Folyamatbeállítások"
@@ -24687,6 +24897,10 @@ msgid " and %1% more"
 msgstr " és még %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "A(z) %1% pereme le lett rövidítve a szerszáma elérési határánál."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "A(z) %1% pereme le lett rövidítve az egyes fúvókák elérési határánál."
 
@@ -24697,6 +24911,15 @@ msgstr "A(z) %1% pereme le lett rövidítve a bal fúvóka elérési határáná
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "A(z) %1% pereme le lett rövidítve a jobb fúvóka elérési határánál."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"A szoknya le lett rövidítve annak a területnek a határánál, amelyet a "
+"Másolás és a Tükrözés mód szabadon hagy."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "A szoknya le lett rövidítve a szerszáma elérési határánál."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "A szoknya le lett rövidítve az egyes fúvókák elérési határánál."
@@ -24761,6 +24984,29 @@ msgid ""
 msgstr ""
 "Az elsőréteg-teszt sorait a legmagasabbtól a legalacsonyabbig kell nyomtatni."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%2% szerszámváltásból %1% elegendő előkészítés nélkül kezdődik, ebből %3% "
+"azért, mert a(z) „Objektumok kizárása” be van kapcsolva: ekkor egy szerszám "
+"csak abban az objektumban készül elő, amelyet következőként nyomtat. "
+"Kapcsold ki, ha többet szeretnél előkészíteni, vagy kapcsold be a törlő "
+"tornyot, ha mindet."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%2% szerszámváltásból %1% elegendő előkészítés nélkül kezdődik, mert a "
+"rétegeikben túl kevés ehhez a kitöltés vagy a támasz. Ha minden váltást elő "
+"szeretnél készíteni, kapcsold be a törlő tornyot."
+
 msgid "Honeycomb"
 msgstr "Méhsejt"
 
@@ -24807,13 +25053,12 @@ msgstr "%1% fúvóka"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"A(z) %1%. filament a(z) %2% fúvókához van rendelve, de a következő egy része "
-"kívül esik azon, amit az a fúvóka elér: %3% (%4%): legfeljebb %5$.1f mm-rel, "
-"itt: X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"A(z) %1%. filament szerszáma csak ezt a területet éri el: %2%, de egy rész "
+"(%3%) ezen kívül esik: legfeljebb %4$.1f mm-rel, itt: X:%5$.1f, Y:%6$.1f, Z:"
+"%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24821,6 +25066,26 @@ msgid ""
 msgstr ""
 "Mozgasd az objektumokat a tálca közepe felé, állítsd a szoknya típusát "
 "Objektumonkéntre, vagy kapcsold ki a szoknyát."
+
+msgid "Move the object into that area."
+msgstr "Helyezd az objektumot erre a területre."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Helyezd az objektumot erre a területre, vagy nyomtasd olyan filamenttel, "
+"amelynek a szerszáma eléri."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"A(z) %1%. filament a(z) %2% fúvókához van rendelve, de a következő egy része "
+"kívül esik azon, amit az a fúvóka elér: %3% (%4%): legfeljebb %5$.1f mm-rel, "
+"itt: X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25049,6 +25314,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"A törlőtorony kívül esik azon, amit a(z) %1%. filament szerszáma elér (X:"
+"%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Helyezd a törlőtornyot a tálca közepe felé."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25091,6 +25365,21 @@ msgstr ""
 " túl közel van a tiltott területhez, a nyomtatás során előfordulhatnak "
 "ütközések.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Objektumonkénti nyomtatáskor a fej nekiütközne a tálcát körülvevő szoknyának "
+"vagy huzatvédőnek: a következő objektum kezdetekor %1% mm magas, a fej alatt "
+"pedig csak %2% mm fér el. Állítsa a Szoknya típusa beállítást Objektumonként "
+"értékre, csökkentse a szoknya magasságát vagy kapcsolja ki a huzatvédőt, "
+"vagy nyomtasson rétegenként."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25116,6 +25405,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "minden, amit nyomtat, vagy a törlőtorony"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"A(z) %1% kívül esik azon, amit a(z) %2%. filament szerszáma elér (%3%)."
 
 #, boost-format
 msgid ""
@@ -25581,17 +25875,6 @@ msgstr ""
 "mm-es fúvóka az asztalon vagy közvetlenül felette nyomtat, ezért az első "
 "réteg a saját magasságán marad. Nyomtasd a modell alját egyetlen "
 "fúvókamérettel, vagy módosítsd a réteg- vagy első rétegmagasságot."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Objektumonkénti nyomtatás vastagabb első réteggel a nagyobb fúvókához: annak "
-"az objektumnak a pereme, amely csak azzal a fúvókával érinti az asztalt, a "
-"tálca első rétegmagasságán nyomtatódik vele, ami túl vékony a jó tapadáshoz. "
-"Nyomtass rétegenként, vagy kapcsold ki a peremet annál az objektumnál."
 
 #, boost-format
 msgid ""
@@ -26112,6 +26395,14 @@ msgstr ""
 "peremlamelláit."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Több objektum vagy másolat nyomtatása objektumonként: az adott magasságban "
+"beállított szünetek, filamentcserék és egyedi G-kódok kimaradnak. A "
+"használatukhoz nyomtasson rétegenként."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26167,6 +26458,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% törlőtorony nélkül nyomtatódik: a torony körüli szoknya lelógna a "
+"tálcáról. Vigye az objektumot távolabb a szélétől, vagy kapcsolja ki a "
+"szoknyát."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26193,6 +26493,23 @@ msgid ""
 msgstr ""
 "%1% törlőtorony nélkül nyomtatódik: a torony nagyobb lett a tervezettnél, és "
 "túl közel lenne más objektumokhoz."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% törlőtorony nélkül nyomtatódik: a helyén támaszok vagy tutaj áll. Húzza "
+"a tornyot távolabb az objektumtól."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"A „Nincsenek ritka rétegek” nem érvényesül a „Törlőtorony objektumonként” "
+"mellett: a tornyok minden rétegen nyomtatódnak. Alacsonyabb toronynál a "
+"nyomtatófej nekiütközne a mellette álló objektumnak."
 
 #, boost-format
 msgid ""
@@ -26544,12 +26861,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Nyomtató által támogatott asztaltípusok"
-
-msgid "Smooth Cool Plate"
-msgstr "Sima hűvös tálca"
-
-msgid "Smooth High Temp Plate"
-msgstr "Sima magas hőmérsékletű tálca"
 
 msgid "Default bed type"
 msgstr "Alapértelmezett asztaltípus"
@@ -35756,6 +36067,21 @@ msgstr ""
 "várhat magától a hőmérsékletre. Ha ki van kapcsolva, a hőmérsékletre "
 "várakozás közvetlenül a szerszámváltó parancs után kerül kiadásra."
 
+msgid "Prime in the model without a prime tower"
+msgstr "Előkészítés a modellben törlő torony nélkül"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"Kikapcsolt törlő torony mellett a(z) „Öblítés az objektumok kitöltésébe” "
+"minden szerszámot a rétegének kitöltésében készít elő, mielőtt falat "
+"nyomtatna. Ha a(z) „Öblítés az objektumok támaszába” is be van kapcsolva, a "
+"támaszt is felhasználja. Csak olyan szerszámváltókhoz, amelyek váltási G-"
+"kódja megvárja, amíg az új szerszám felmelegszik."
+
 msgid "Ramming line width ratio"
 msgstr "Tömörítési vonalszélesség aránya"
 
@@ -35787,14 +36113,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Ha engedélyezve van, a törlőtorony nem nyomtatódik azokon a rétegeken, ahol "
 "nincs szerszámváltás. A szerszámváltást tartalmazó rétegeken az extruder "
 "lefelé mozdul, hogy kinyomtassa a törlőtornyot, így a torony a modell alá "
 "kerül, és a nyomtatófejnek le kell nyúlnia hozzá. Azok az elrendezések, ahol "
 "ez ütközne egy már kinyomtatott objektummal, elutasításra kerülnek. Sima "
-"timelapse mellett nincs hatása, mert ahhoz minden rétegen torony kell."
+"timelapse mellett nincs hatása, mert ahhoz minden rétegen torony kell. A "
+"„Törlőtorony objektumonként” sem használja."
 
 msgid "Combine sparse layers"
 msgstr "Ritka rétegek összevonása"
@@ -38541,26 +38869,92 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "A filamentcsere utáni tisztítás az objektumok kitöltésén belül történik. Ez "
 "csökkentheti a hulladék mennyiségét és a nyomtatási időt. Ha a falakat "
 "átlátszó filamenttel nyomtatod, a vegyes színű kitöltés látható lesz. Ez az "
-"opció csak akkor működik, ha a törlőtorony engedélyezve van."
+"opció csak akkor működik, ha a törlőtorony engedélyezve van. A Snapmaker U1 "
+"törlő torony nélkül is használhatja: szerszámváltás után az új szerszám "
+"előbb a kitöltésben készül elő, és csak utána nyomtat falat. Elég "
+"kikapcsolni a törlőtornyot és bekapcsolni ezt: a nyomtató ehhez tartozó "
+"beállítása ott már be van kapcsolva. Ha a(z) „Objektumok kizárása” be van "
+"kapcsolva, csak abban az objektumban készül elő, amelyet következőként "
+"nyomtat. Objektumonkénti nyomtatáskor nem működik."
+
+msgid "Protect light walls"
+msgstr "Világos falak védelme"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Megakadályozza, hogy a kitöltésbe öblített sötét színek átlátszódjanak a "
+"világos, például fehér vagy sárga falakon. A világos falak mögé tömör sáv "
+"kerül a falak színében, és ebbe semmi sem öblítődik. A beljebb lévő kitöltés "
+"továbbra is felveszi az öblítést. Ez több filamentet és időt igényel, és ami "
+"már nem fér a kitöltésbe, az a törlő toronyba vagy az ürítő csúszdába kerül. "
+"Csak a következővel együtt működik: \"Öblítés az objektumok kitöltésébe\", "
+"és nem hat a 0%-os kitöltésű részeken."
+
+msgid "Protection depth"
+msgstr "Védelem mélysége"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"A világos falak mögötti tömör sáv vastagsága, a falak belső oldalától mérve. "
+"A vastagabb sáv többet takar, de kevesebb kitöltést hagy az öblítésnek. Ahol "
+"az alkatrész belseje két sávnál keskenyebb, ott teljesen tömör lesz, és nem "
+"vesz fel öblítést."
+
+msgid "Light from brightness"
+msgstr "Világos ettől a fényerőtől"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"A falak akkor számítanak világosnak, ha a filamentjük színének fényereje "
+"legalább ekkora: a fekete 0%, a fehér 100%. A sárga körülbelül 93%, a "
+"világosszürke körülbelül 80%. Csökkentsd az értéket, ha sötétebb színeket is "
+"védeni szeretnél. A kevert szín a belőle adódó szín szerint számít. A szín "
+"nélküli filament soha nem kap védelmet."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "A filamentcsere utáni öblítés az objektumok támaszain belül történik. Ez "
 "csökkentheti a hulladék mennyiségét és a nyomtatási időt. Csak bekapcsolt "
 "törlőtorony esetén érvényesül. Figyelmen kívül marad annál az objektumnál, "
 "amelynek Támasz érintkezőfelület filamentjének forrása Legközelebbi falra "
 "van állítva – annak a támasza megtartja a már hozzá egyeztetett színt, és "
-"nem használatos öblítésre."
+"nem használatos öblítésre. A Snapmaker U1 törlő torony nélkül is "
+"használhatja, de csak a(z) „Öblítés az objektumok kitöltésébe” beállítással "
+"együtt: szerszámváltás után az új szerszám ekkor a támaszban is előkészül."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -40071,10 +40465,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Ha engedélyezve van, az elrendezés minden hosszú objektumot úgy forgat el, "
+"hogy a hosszú oldala az Y tengely mentén legyen, ha így elfér. Ha nincs "
+"megadva, az i3 nyomtatók rétegenkénti nyomtatásnál csak akkor forgatnak el "
+"egy objektumot, ha az így jobban elhelyezhető, egyébként semmi sem fordul "
+"el, ahogy a grafikus felületen. Az --allow-rotations mellett nincs hatása."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -40744,6 +41144,19 @@ msgstr ""
 "%1% objektum: a(z) %2%. filament közvetlenül az asztal felett kezdődik, egy "
 "nagyobb fúvóka első rétegén belül. A legalsó rétegeit ott az az első réteg "
 "nyomtatja. Kezdd a tárgyat az asztalon vagy az első réteg felett."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"%1% objektum: a(z) %2%. filament falai %3% mm-es rétegekben készülnek, ami "
+"túl vékony a %4% mm-es fúvókájához. A(z) %5%. filament ugyanannak a tárgynak "
+"más vonalait %6% mm-es fúvókával nyomtatja, amely nem tud vastagabb réteget "
+"lerakni. Nyomtasd azt a tárgyat egyetlen fúvókamérettel, vagy növeld a "
+"rétegmagasságot."
 
 #, boost-format
 msgid ""
@@ -42794,6 +43207,10 @@ msgstr ""
 "nyomtatás nem indul el; a fájl továbbra is feltölthető."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42946,6 +43363,68 @@ msgstr ""
 "Csak töltsd fel a fájlt, próbáld újra beolvasni a nyomtatót, vagy nyomtass "
 "mindenképp a nyomtató jelenlegi férőhely-hozzárendelésével."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Vissza"
+
 msgid "Checking printer..."
 msgstr "Nyomtató ellenőrzése..."
 
@@ -42987,6 +43466,9 @@ msgid ""
 msgstr ""
 "A(z) %1%. filament %2% mm-es fúvókához lett szeletelve, de a következőn: "
 "%3%, %4% mm-es fúvóka van."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box használata"
@@ -43907,6 +44389,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "fúvóka a beállításban: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "eltárolt fúvóka: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -45052,6 +45538,11 @@ msgstr "Az ElegooLink kapcsolat megfelelően működik."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Nem sikerült csatlakozni az ElegooLinkhez"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nem sikerült kiszámítani a feltöltendő fájl ellenőrzőösszegét."
@@ -46434,6 +46925,35 @@ msgstr ""
 "Adj meg egy gazdagépnevet vagy IP-címet, opcionálisan porttal, vagy egy "
 "teljes http:// vagy https:// URL-t."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Érvénytelen engedélymentési kérés."
 
@@ -46758,6 +47278,7 @@ msgstr ""
 "Ez a bővítmény nem megbízható. Hagyd jóvá helyi fájlból való telepítéskor, "
 "vagy telepíts megbízható kiadó által aláírt csomagot."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Aláíró: %1%"
@@ -46784,6 +47305,11 @@ msgstr ""
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr ""
 "A bővítménycsomagnak .py vagy .whl fájlnak kell lennie, de ez érkezett: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -46911,6 +47437,122 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "A(z) '%1%' szeletelési folyamat bővítményének hibája: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"Az operációs rendszer homokozója nem alkalmazható erre: \"%1%\".\n"
+"\n"
+"Operációs rendszer homokozó nélkül a bővítmény ennek a fióknak a "
+"fájlrendszer- és hálózati hozzáférésével fut. Alapértelmezés szerint nem "
+"futtatjuk.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" a helyi hálózatod eszközeivel szeretne kommunikálni.\n"
+"\n"
+"Csak akkor engedélyezd, ha megbízol ebben a bővítményben a nyomtatóiddal és "
+"a többi otthoni vagy munkahelyi eszközöddel kapcsolatban. Ezt később "
+"módosíthatod a Kezdőlap > Bővítmények oldalon."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" az ezen a számítógépen futó szolgáltatásokkal szeretne kommunikálni: "
+"%2%\n"
+"\n"
+"Az EdgeSlicer csak ezekre a portokra továbbítja a webes kéréseit, például "
+"egy helyi Spoolman, Moonraker vagy OctoPrint esetén. Csak akkor engedélyezd, "
+"ha megbízol ebben a bővítményben ezekkel a szolgáltatásokkal kapcsolatban. "
+"Ezt később módosíthatod a Kezdőlap > Bővítmények oldalon."
+
+msgid "Localhost access"
+msgstr "Localhost-hozzáférés"
+
+msgid "Local network access"
+msgstr "Helyi hálózati hozzáférés"
+
+msgid "Don't allow"
+msgstr "Nem engedélyezem"
+
+msgid "Allow"
+msgstr "Engedélyezés"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "A bővítmény-homokozó nem érhető el"
+
+msgid "Don't run"
+msgstr "Ne fusson"
+
+msgid "Run anyway"
+msgstr "Futtatás mindenképp"
+
 msgid "Missing plugin"
 msgstr "Hiányzó bővítmény"
 
@@ -46982,18 +47624,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "A bővítmény néhány fájlját nem sikerült törölni."
-
-msgid "Localhost access"
-msgstr "Localhost-hozzáférés"
-
-msgid "Local network access"
-msgstr "Helyi hálózati hozzáférés"
-
-msgid "Don't allow"
-msgstr "Nem engedélyezem"
-
-msgid "Allow"
-msgstr "Engedélyezés"
 
 msgid "The localhost setting could not be saved."
 msgstr "A localhost-beállítást nem sikerült menteni."
@@ -47105,6 +47735,49 @@ msgstr "Ennek a bővítménynek nincs futtatható szkript képessége."
 
 msgid "The script could not be started."
 msgstr "A szkriptet nem sikerült elindítani."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Semmi sincs nyomtatás alatt."
@@ -47595,6 +48268,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"az ívelt felső felülete olyan közel van a tárgyasztalhoz, hogy az első réteg "
+"fölé (Z %1% mm) egyetlen ívelt réteg sem fér el."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47675,20 +48356,12 @@ msgstr "a(z) %1%. ívelt réteg kitöltését nem sikerült felépíteni."
 msgid "no curved path could be built on its top surface."
 msgstr "a felső felületén nem sikerült ívelt útvonalat felépíteni."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"egy ívelt mozgás érvénytelen magasságot kapna (a fejlesztői felülbírálások "
-"ezen nem változtathatnak)."
+msgid "a curved move would get an invalid height."
+msgstr "egy ívelt mozgás érvénytelen magasságot kapna."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"egy ívelt mozgás elérné a Z %1% mm-t, az első réteg alatt (Z %2% mm) (a "
-"fejlesztői felülbírálások ezen nem változtathatnak)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "egy ívelt mozgás elérné a Z %1% mm-t, az első réteg alatt (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -47717,6 +48390,13 @@ msgstr ""
 "Részben ívelt: Z %1% mm alatt az objektum ívelt felület melletti részei ott "
 "állnak, ahol a nyomtatófej elhaladna, ezért az ívelt rétegek felettük "
 "kezdődnek."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Részben ívelt: az ívelt felület túl közel ér le a tárgyasztalhoz az ívelt "
+"rétegekhez, amelyeknek az első réteg felett kell maradniuk."
 
 #, boost-format
 msgid ""
@@ -47888,10 +48568,10 @@ msgstr "%1% nem vízszintes felső lapon"
 msgid "%1% in a pocket"
 msgstr "%1% mélyedésben"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% tömören nyomtatva (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% felül lezárva (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47903,7 +48583,7 @@ msgstr "%1% túl kicsi"
 msgid "%1% in other solid layers"
 msgstr "%1% más tömör rétegekben"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Felső rétegek nélkül: %1%."
@@ -48705,6 +49385,24 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr ""
 "A hőmérséklet nem haladhatja meg a filament hőalaktartási hőmérsékletét"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"A(z) %1% férőhelyen %2% van, amely legfeljebb %3%-ra melegíthető. Csökkentsd "
+"a hőmérsékletet, vagy előbb vedd ki az AMS-ből."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"A(z) %1% férőhelyen lévő filamenthez (%2%) nem ismert szárítási hőmérséklet, "
+"ezért a PLA határértéke érvényes: %3%. Állítsd be a férőhely filamentjét, "
+"vagy előbb vedd ki az AMS-ből."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "A minimális időérték nem lehet kisebb 1-nél."
@@ -49838,9 +50536,6 @@ msgstr "nincs AMS"
 msgid "external spool (%s)"
 msgstr "külső tekercs (%s)"
 
-msgid "no usable nozzle"
-msgstr "nincs használható fúvóka"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49896,9 +50591,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "%d. filament: a(z) %s férőhely már nincs befűzve."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"A(z) %s extruderen nincs a projekt átmérőjének megfelelő használható fúvóka."
+"Ezt a feladatot olyan fúvókaméretekhez szeletelték, amelyek a nyomtató adott "
+"extruderén nincsenek meg: %s. Módosítsd a fúvókaméreteket az Előkészítés "
+"oldalsávban (vagy szinkronizáld őket a nyomtatóról), majd szeletelj újra."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"A szeletelt fájlban lévő fúvókaátmérő nem egyezik a megjegyzett fúvókával. "
+"Ha nemrég cserélted a fúvókát, lépj a Nyomtató > Printer Parts menüpontba a "
+"beállítások módosításához."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "fúvóka a beállításban: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -51908,7 +52621,15 @@ msgstr "Katalógus"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -54222,9 +54943,6 @@ msgstr "Színek egyenletes elosztása"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Vissza a Legutóbbiak, a Könyvtár és a Kezdőlap többi szakaszához"
 
-msgid "Go back"
-msgstr "Vissza"
-
 msgid "Forward"
 msgstr "Előre"
 
@@ -55167,9 +55885,6 @@ msgstr "Ez a fájl most innen nem indítható el."
 
 msgid "The printer has a paused print."
 msgstr "A nyomtatón van egy szüneteltetett nyomtatás."
-
-msgid "The printer is printing."
-msgstr "A nyomtató nyomtat."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Fejezd be vagy szakítsd meg azt a feladatot, mielőtt másikat indítasz."
@@ -57033,14 +57748,6 @@ msgstr ""
 "A(z) \"%s\" téma alkalmazva. A betűtípusai újraindítás után jelennek meg: "
 "újraindítod most az EdgeSlicert?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Ha a projektben nem mentett módosítások vannak, először a mentésüket kéri "
-"majd."
-
-msgid "Restart now"
-msgstr "Újraindítás most"
-
 msgid "Choose a theme"
 msgstr "Válassz témát"
 
@@ -57262,6 +57969,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Húzz ide szeletelt fájlokat (.gcode, .gcode.3mf) a Munkalistához való "
 "hozzáadáshoz"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "Szeletelt fájlok hozzáadása a Munkalistához"
@@ -60101,9 +60811,6 @@ msgstr "Saját anyagstatisztika"
 msgid "IP-Address"
 msgstr "IP-cím"
 
-msgid "Nozzles"
-msgstr "Fúvókák"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -60172,6 +60879,17 @@ msgstr "Sikeres csatlakozás a CrealityPrinthez!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "Nem sikerült csatlakozni a CrealityPrinthez"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "Az ESP3D kapcsolata megfelelően működik."
@@ -60436,6 +61154,14 @@ msgstr "A bővítménycsomag már be van töltve: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "Képességütközés a(z) %1% típusnál és a(z) '%2%' névnél"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "Duplikált bővítménykulcs található: %1%"
@@ -60531,61 +61257,6 @@ msgstr "A bővítményrendszer leáll."
 
 msgid "Plugin permission request denied"
 msgstr "A bővítmény engedélykérése elutasítva"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"Az operációs rendszer homokozója nem alkalmazható erre: \"%1%\".\n"
-"\n"
-"Operációs rendszer homokozó nélkül a bővítmény ennek a fióknak a "
-"fájlrendszer- és hálózati hozzáférésével fut. Alapértelmezés szerint nem "
-"futtatjuk.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" a helyi hálózatod eszközeivel szeretne kommunikálni.\n"
-"\n"
-"Csak akkor engedélyezd, ha megbízol ebben a bővítményben a nyomtatóiddal és "
-"a többi otthoni vagy munkahelyi eszközöddel kapcsolatban. Ezt később "
-"módosíthatod a Kezdőlap > Bővítmények oldalon."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" az ezen a számítógépen futó szolgáltatásokkal szeretne kommunikálni: "
-"%2%\n"
-"\n"
-"Az EdgeSlicer csak ezekre a portokra továbbítja a webes kéréseit, például "
-"egy helyi Spoolman, Moonraker vagy OctoPrint esetén. Csak akkor engedélyezd, "
-"ha megbízol ebben a bővítményben ezekkel a szolgáltatásokkal kapcsolatban. "
-"Ezt később módosíthatod a Kezdőlap > Bővítmények oldalon."
-
-msgid "Plugin sandbox unavailable"
-msgstr "A bővítmény-homokozó nem érhető el"
-
-msgid "Don't run"
-msgstr "Ne fusson"
-
-msgid "Run anyway"
-msgstr "Futtatás mindenképp"
 
 msgid "Text for QR code is empty."
 msgstr "A QR-kód szövege üres."
@@ -61265,6 +61936,11 @@ msgstr ""
 "az objektumnak nincs beégethető külső fala - először szeleteld le a tálcát"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr ""
+"A(z) %1% fúvóka nem tudja kinyomtatni a(z) %2%. filamentet (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": nem mm-ben megadott fúvókaátmérő"
 
@@ -61346,11 +62022,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "A(z) %1%. filament ezen való nyomtatásra van beállítva: %2%, de abban a "
 "tartóban %3% fúvókák vannak."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr ""
-"A(z) %1% fúvóka nem tudja kinyomtatni a(z) %2%. filamentet (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -61725,6 +62396,11 @@ msgstr ""
 "A CFS nem jelent betöltött férőhelyet, ezért nincs mit hozzárendelni. A "
 "tálca pontosan úgy kerül elküldésre, ahogy szeletelték."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "ennek az eszköznek nincs címe"
 
@@ -61882,6 +62558,229 @@ msgstr ""
 
 msgid "The link redirects too many times."
 msgstr "A hivatkozás túl sokszor irányít át."
+
+msgid "Fold all on this page"
+msgstr "Összes összecsukása ezen az oldalon"
+
+msgid "Unfold all on this page"
+msgstr "Összes kibontása ezen az oldalon"
+
+msgid "New section"
+msgstr "Új szakasz"
+
+msgid "Rename section"
+msgstr "Szakasz átnevezése"
+
+msgid "Remove section from Frequent"
+msgstr "Szakasz eltávolítása a „Gyakori” oldalról"
+
+msgid "Add section to Frequent"
+msgstr "Szakasz hozzáadása a „Gyakori” oldalhoz"
+
+msgid "Hide the extruder pages"
+msgstr "Az extruderoldalak elrejtése"
+
+msgid "Show the extruder pages"
+msgstr "Az extruderoldalak megjelenítése"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "A(z) „%s” oldal elrejtése"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "A(z) „%s” oldal megjelenítése"
+
+msgid "Hide this section"
+msgstr "A szakasz elrejtése"
+
+msgid "Show this section"
+msgstr "A szakasz megjelenítése"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "A(z) „%s” szakasz elrejtése"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "A(z) „%s” szakasz megjelenítése"
+
+msgid "Move to section"
+msgstr "Áthelyezés szakaszba"
+
+msgid "Add to Frequent"
+msgstr "Hozzáadás a „Gyakori” oldalhoz"
+
+msgid "Remove from Frequent"
+msgstr "Eltávolítás a „Gyakori” oldalról"
+
+msgid "Show this setting again"
+msgstr "A beállítás megjelenítése újra"
+
+msgid "Hide this setting"
+msgstr "A beállítás elrejtése"
+
+msgid "No section"
+msgstr "Nincs szakasz"
+
+msgid "Name of the section:"
+msgstr "A szakasz neve:"
+
+msgid "empty, not shown"
+msgstr "üres, nem látható"
+
+msgid "changed: stays visible"
+msgstr "módosítva: látható marad"
+
+msgid "on objects and parts"
+msgstr "objektumoknál és alkatrészeknél"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d rejtett"
+msgstr[1] "%d rejtett"
+
+msgid "Start from"
+msgstr "Kiindulás"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"A nézet, amelyre ez épül. Amit elrejt és hozzáad, megmarad, ha másikat "
+"választ."
+
+msgid "Filter settings"
+msgstr "Beállítások szűrése"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Elrendezés betöltése fájlból. Az OK vagy az Alkalmaz gombra kattintva lép "
+"érvénybe."
+
+msgid "Save the layout shown here to a file."
+msgstr "Az itt látható elrendezés mentése fájlba."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"A „Gyakori” a folyamatbeállítások első oldala. Az oda felvett beállítás a "
+"saját oldalán is megmarad."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Saját szakasz a „Gyakori” oldalon."
+
+msgid "Reset this page"
+msgstr "Oldal visszaállítása"
+
+msgid "Reset all"
+msgstr "Összes visszaállítása"
+
+msgid "One page has to stay visible."
+msgstr "Egy oldalnak láthatónak kell maradnia."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Újra megjeleníti mindazt, amit a folyamat-, filament- és "
+"nyomtatóbeállításokban elrejtett?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "A „Gyakori” oldal visszakapja az alapértelmezett beállításait."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "Az OK és az Alkalmaz a beállításokat is az egyéni nézetre váltja."
+
+msgid "Settings view layout"
+msgstr "Beállításnézet elrendezése"
+
+msgid "Import a settings view layout"
+msgstr "Beállításnézet elrendezésének importálása"
+
+msgid "The file cannot be read."
+msgstr "A fájl nem olvasható."
+
+msgid "The file holds no settings view layout."
+msgstr "A fájl nem tartalmaz beállításnézet-elrendezést."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Az elrendezés egy újabb EdgeSlicerből származik. Amit ez a verzió nem ismer, "
+"kimarad."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Az elrendezés betöltve. Az OK vagy az Alkalmaz gombbal használhatja, a "
+"Visszavonással elvetheti."
+
+msgid "Export the settings view layout"
+msgstr "Beállításnézet elrendezésének exportálása"
+
+msgid "The file could not be saved."
+msgstr "A fájlt nem sikerült menteni."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Az extruderen (%1%) nincs használható fúvóka. Ellenőrizze nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Az extruderen (%1%) és a tárolójában nincs használható %2% mm-es fúvóka, "
+"amelyet ez a projekt használ. Tegyen be egyet nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"A nyomtató nem közli az extruder (%1%) fúvókaméretét. Ez a projekt %2% mm-t "
+"használ: ellenőrizze a fúvókát nyomtatás előtt."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Az extruderen (%1%) %2% mm-es fúvóka van, ez a projekt %3% mm-t használ. "
+"Cserélje ki nyomtatás előtt."
+
+msgid "no usable nozzle"
+msgstr "nincs használható fúvóka"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "%1% mm van, %2% mm kell"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Objektumonkénti nyomtatáskor a szerszámváltások nem a kitöltésben készülnek "
+"elő. Nyomtass rétegenként, vagy kapcsold be a törlő tornyot."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"Spirálváza módban a szerszámváltások nem a kitöltésben készülnek elő, mert "
+"az nem nyomtat kitöltést."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"Sima timelapse mellett a szerszámváltások nem a kitöltésben készülnek elő, "
+"mert ahhoz törlő torony kell."
 
 #. hint:Precise wall
 msgid ""
@@ -62264,6 +63163,110 @@ msgstr ""
 "Tudtad, hogy a vetemedésre hajlamos anyagok (például ABS) nyomtatásakor az "
 "asztal hőmérsékletének megfelelő növelése csökkentheti a vetemedés "
 "valószínűségét?"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "A filamentcsere utáni tisztítás az objektumok kitöltésén belül történik. "
+#~ "Ez csökkentheti a hulladék mennyiségét és a nyomtatási időt. Ha a falakat "
+#~ "átlátszó filamenttel nyomtatod, a vegyes színű kitöltés látható lesz. Ez "
+#~ "az opció csak akkor működik, ha a törlőtorony engedélyezve van."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "A filamentcsere utáni öblítés az objektumok támaszain belül történik. Ez "
+#~ "csökkentheti a hulladék mennyiségét és a nyomtatási időt. Csak bekapcsolt "
+#~ "törlőtorony esetén érvényesül. Figyelmen kívül marad annál az "
+#~ "objektumnál, amelynek Támasz érintkezőfelület filamentjének forrása "
+#~ "Legközelebbi falra van állítva – annak a támasza megtartja a már hozzá "
+#~ "egyeztetett színt, és nem használatos öblítésre."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Hogyan mutassa az oldalsáv a folyamat, az objektumok és a tálca "
+#~ "beállításainak oldalait (Minőség, Erősség, Sebesség...).\n"
+#~ "Szöveges fülek: fülek nevekkel a beállítások felett.\n"
+#~ "Ikonok az oldalsáv mellett: kis ikonok, amelyek az oldalsávból a 3D "
+#~ "nézetbe nyúlnak, így több hely marad a beállításoknak. Mutasson egy "
+#~ "ikonra a neve megtekintéséhez. Amíg az oldalsáv lebeg, a neves fülek "
+#~ "láthatók."
+
+#~ msgid "Filament Management"
+#~ msgstr "Filamentkezelés"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "A Bambu nézet által elrejtett beállítások"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "A(z) %s extruderen nincs a projekt átmérőjének megfelelő használható "
+#~ "fúvóka."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Objektumonkénti nyomtatás vastagabb első réteggel a nagyobb fúvókához: "
+#~ "annak az objektumnak a pereme, amely csak azzal a fúvókával érinti az "
+#~ "asztalt, a tálca első rétegmagasságán nyomtatódik vele, ami túl vékony a "
+#~ "jó tapadáshoz. Nyomtass rétegenként, vagy kapcsold ki a peremet annál az "
+#~ "objektumnál."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Ha engedélyezve van, a törlőtorony nem nyomtatódik azokon a rétegeken, "
+#~ "ahol nincs szerszámváltás. A szerszámváltást tartalmazó rétegeken az "
+#~ "extruder lefelé mozdul, hogy kinyomtassa a törlőtornyot, így a torony a "
+#~ "modell alá kerül, és a nyomtatófejnek le kell nyúlnia hozzá. Azok az "
+#~ "elrendezések, ahol ez ütközne egy már kinyomtatott objektummal, "
+#~ "elutasításra kerülnek. Sima timelapse mellett nincs hatása, mert ahhoz "
+#~ "minden rétegen torony kell."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "egy ívelt mozgás érvénytelen magasságot kapna (a fejlesztői "
+#~ "felülbírálások ezen nem változtathatnak)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "egy ívelt mozgás elérné a Z %1% mm-t, az első réteg alatt (Z %2% mm) (a "
+#~ "fejlesztői felülbírálások ezen nem változtathatnak)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% tömören nyomtatva (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Sima PEI tálca / magas hőmérsékletű tálca"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

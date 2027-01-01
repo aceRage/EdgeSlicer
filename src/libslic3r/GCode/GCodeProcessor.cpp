@@ -4382,6 +4382,8 @@ void GCodeProcessor::process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& l
             // No usable MOVE_SPEED: keep the restored speed.
         }
         m_global_positioning_type = EPositioningType::Absolute;
+        // Decrement the G1 count, as process_G1() increments it and this travel is not a G1 line.
+        --m_g1_line_id;
         // Edge's process_G1 axes overload needs the discretization origin (Orca's two-arg call).
         process_G1({ state.position[X] - m_origin[X], state.position[Y] - m_origin[Y],
                      state.position[Z] - m_origin[Z], std::nullopt },

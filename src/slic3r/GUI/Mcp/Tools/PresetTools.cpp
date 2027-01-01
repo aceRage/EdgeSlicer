@@ -946,7 +946,7 @@ void register_preset_tools(CommandCatalog& catalog)
         "extruder, its filament from 1, 0 for the default). null removes an override (a height range keeps its "
         "layer_height). One undo step (undo reverts it); the object list shows the object's settings row. Refused "
         "with unknown_key: a key the target does not take. The project's own keys (wipe_tower_x / wipe_tower_y, "
-        "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type) are set with project_set_settings, and refused here "
+        "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type, filament_colour) are set with project_set_settings, and refused here "
         "with code project_key.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 100}, {"description", "Setting name to value; null removes an object's override."}}},

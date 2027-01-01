@@ -18,10 +18,6 @@
 #include <boost/log/trivial.hpp>
 #include <GCode/GCodeProcessor.hpp>
 
-#ifdef __APPLE__
-    #include <boost/spirit/include/karma.hpp>
-#endif
-
 #define FLAVOR_IS(val) this->config.gcode_flavor == val
 #define FLAVOR_IS_NOT(val) this->config.gcode_flavor != val
 
@@ -157,6 +153,8 @@ void GCodeWriter::apply_print_config(const PrintConfig &print_config)
 const Polygon *GCodeWriter::active_printable_area() const
 {
     if (const Extruder *e = this->extruder()) {
+        if (e->id() < m_filament_printable_areas.size() && m_filament_printable_areas[e->id()].points.size() >= 3)
+            return &m_filament_printable_areas[e->id()];
         // Edge: our Extruder is a filament slot and has no extruder_id(); the extruder a filament
         // prints from is filament_map (1-based), as in GCode::logical_extruder_for_filament() and
         // find_reach_violations(). Printers without extruder_printable_area use the bed below.
@@ -910,6 +908,11 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     // Snapmaker #993 (Edge): where the head physically is in Z. It differs from m_pos.z() between a layer
     // change and its travel; the Z speed cap measures from here, the lift geometry still from m_pos.
     const double head_z = this->physical_z();
+    // Edge: with the position unclear the travel goes XY first, for a head that custom G-code (a filament change, a
+    // timelapse photo) left above the layer. Left below the target it would cross the plate low, so it rises first.
+    // Not while the Z isn't known yet (after the start G-code), nor for the Z step of a layer change without a move.
+    const bool rise_first = !this->is_current_position_clear() && !m_has_deferred_z && m_pos.z() > EPSILON &&
+        m_pos.z() < point.z() - EPSILON;
     //BBS: a z_hop need to be handle when travel
     if (std::abs(m_to_lift) > EPSILON) {
         assert(std::abs(m_lifted) < EPSILON);
@@ -975,6 +978,10 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
             }
         }
 
+        // A slope or spiral lift writes nothing while the position is unclear.
+        if (rise_first && slop_move.empty())
+            slop_move = _travel_to_z(target.z(), "rise before travel Z");
+
         std::string xy_z_move;
         {
             GCodeG1Formatter w0;
@@ -1027,6 +1034,8 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     GCodeG1Formatter w;
     if (!this->is_current_position_clear() || descend_after_xy)
     {
+        if (rise_first)
+            out_string = _travel_to_z(point_on_plate.z(), "rise before travel Z");
         //force to move xy first then z after filament change, or when coming down from a lift
         w.emit_xy(Vec2d(point_on_plate.x(), point_on_plate.y()));
         this->seed_formatter_guard(w);
@@ -1034,7 +1043,7 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
         w.emit_comment(GCodeWriter::full_gcode_comment, comment);
         // The Z move happens at the target, so it is emitted and timed from there.
         m_pos = Vec3d(dest_point.x(), dest_point.y(), m_pos(2));
-        out_string = w.string() + _travel_to_z(point_on_plate.z(), comment) + this->restore_uncapped_z_feedrate();
+        out_string += w.string() + _travel_to_z(point_on_plate.z(), comment) + this->restore_uncapped_z_feedrate();
     } else {
         GCodeG1Formatter w;
         w.emit_xyz(point_on_plate);
@@ -1315,6 +1324,8 @@ std::string GCodeWriter::retract_for_toolchange(bool before_wipe, double retract
 
 std::string GCodeWriter::_retract(double length, double restart_extra, const std::string &comment, bool toolchange)
 {
+    if (m_hold_retraction)
+        return {};
     /*  If firmware retraction is enabled, we use a fake value of 1
     since we ignore the actual configured retract_length which
     might be 0, in which case the retraction logic gets skipped. */
@@ -1755,14 +1766,8 @@ void GCodeFormatter::emit_axis(const char axis, const double v_in, size_t digits
 
     char *base_ptr = this->ptr_err.ptr;
     auto  v_int    = int64_t(std::round(v * pow_10[digits]));
-    // Older stdlib on macOS doesn't support std::from_chars at all, so it is used boost::spirit::karma::generate instead of it.
-    // That is a little bit slower than std::to_chars but not much.
-#ifdef __APPLE__
-    boost::spirit::karma::generate(this->ptr_err.ptr, boost::spirit::karma::int_generator<int64_t>(), v_int);
-#else
     // this->buf_end minus 1 because we need space for adding the extra decimal point.
     this->ptr_err = std::to_chars(this->ptr_err.ptr, this->buf_end - 1, v_int);
-#endif
     size_t writen_digits = (this->ptr_err.ptr - base_ptr) - (v_int < 0 ? 1 : 0);
     if (writen_digits < digits) {
         // Number is smaller than 10^digits, so that we will pad it with zeros.

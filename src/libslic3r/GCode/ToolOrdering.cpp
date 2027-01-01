@@ -4,7 +4,6 @@
 #include "Layer.hpp"
 #include "ClipperUtils.hpp"
 #include "ParameterUtils.hpp"
-#include "../BambuFlowSupport.hpp"
 #include "../BrimFilament.hpp"
 #include "../BrimSkirtReach.hpp"
 // Ultra (dual-nozzle): filament->nozzle grouping compute.
@@ -216,6 +215,16 @@ unsigned int grouped_manual_pattern_infill_filament_1based(const LayerTools&  la
                                                     float(layer_tools.layer_height),
                                                     false,
                                                     layer_tools.current_object);
+}
+
+// 0 = "any filament" (a support without a filament of its own) prints with whichever filament the layer has. Each object
+// adds its own, so on a layer that keeps its order the 0 can stand anywhere. A layer of nothing else keeps one 0.
+void drop_any_filament(std::vector<unsigned int> &extruders)
+{
+    if (std::any_of(extruders.begin(), extruders.end(), [](unsigned int extruder) { return extruder > 0; }))
+        extruders.erase(std::remove(extruders.begin(), extruders.end(), 0u), extruders.end());
+    else if (extruders.size() > 1)
+        extruders.resize(1);
 }
 
 void remove_duplicates_preserve_order(std::vector<unsigned int> &values)
@@ -475,6 +484,9 @@ unsigned int LayerTools::extruder(const ExtrusionEntityCollection &extrusions, c
     // collection that never prints with it.
     if (extrusions.image_row_extruder_1based != 0)
         return resolve_mixed_1based(extrusions.image_row_extruder_1based) - 1;
+    // EdgeSlicer, light wall protection: the band prints with the walls' filament.
+    if (extrusions.light_wall_band)
+        return wall_filament(region);
     if (extrusions.has_infill()) {
         const ExtrusionRole role = extrusions.entities.empty() ? erNone : extrusions.entities.front()->role();
         if (internal_solid_infill_uses_sparse_filament(region, role))
@@ -498,6 +510,22 @@ static double calc_max_layer_height(const PrintConfig &config, double max_object
 static double calc_min_layer_height(const PrintConfig &config)
 {
     return tower_min_layer_height(config);
+}
+
+// The filament changes at a height set in the preview (Model::plates_custom_gcodes): from each Z on, the filament that
+// prints the objects. Only on a plate whose objects print with one filament, on a printer with more than one.
+static std::vector<std::pair<double, unsigned int>> plate_filament_switches(const Print &print)
+{
+    const size_t num_physical = print.config().filament_diameter.size();
+    // BBS: replace model custom gcode with current plate custom gcode
+    const CustomGCode::Info custom_gcodes = print.model().get_curr_plate_custom_gcodes();
+    if (num_physical > 1 && print.object_extruders().size() == 1 && // the current Print's configuration is CustomGCode::MultiAsSingle
+        ! print.print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror never change the tool
+        custom_gcodes.mode == CustomGCode::MultiAsSingle && print.custom_gcodes_at_height_apply())
+        // Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
+        // There may be custom per-layer tool changes available at the model.
+        return custom_tool_changes(custom_gcodes, print.mixed_filament_manager().total_filaments(num_physical));
+    return {};
 }
 
 // For the use case when each object is printed separately
@@ -530,8 +558,9 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
     }
     double max_layer_height = calc_max_layer_height(object.print()->config(), object.config().layer_height);
 
-    // Collect extruders reuqired to print the layers.
-    this->collect_extruders(object, std::vector<std::pair<double, unsigned int>>());
+    // Collect extruders reuqired to print the layers. The only copy on the plate changes filament at a height as it does
+    // by layer.
+    this->collect_extruders(object, plate_filament_switches(*object.print()));
 
     // BBS
     // Reorder the extruders to minimize tool switches.
@@ -870,19 +899,7 @@ void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool p
 
 	// Use the extruder switches from Model::custom_gcode_per_print_z to override the extruder to print the object.
 	// Do it only if all the objects were configured to be printed with a single extruder.
-	std::vector<std::pair<double, unsigned int>> per_layer_extruder_switches;
-
-    // BBS
-	if (auto num_physical = unsigned(print.config().filament_diameter.size());
-		num_physical > 1 && print.object_extruders().size() == 1 && // the current Print's configuration is CustomGCode::MultiAsSingle
-		! print.print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror never change the tool
-        //BBS: replace model custom gcode with current plate custom gcode
-        print.model().get_curr_plate_custom_gcodes().mode == CustomGCode::MultiAsSingle) {
-		// Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
-		// There may be custom per-layer tool changes available at the model.
-        const size_t num_filaments = (m_mixed_mgr == nullptr) ? num_physical : m_mixed_mgr->total_filaments(num_physical);
-        per_layer_extruder_switches = custom_tool_changes(print.model().get_curr_plate_custom_gcodes(), num_filaments);
-	}
+	const std::vector<std::pair<double, unsigned int>> per_layer_extruder_switches = plate_filament_switches(print);
 
     // Collect extruders reuqired to print the layers.
     // The shared tool pass plans by what each object really prints: the filaments its collect_extruders() call adds.
@@ -1434,6 +1451,14 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                     continue;
                 }
 
+                // EdgeSlicer, light wall protection: the band needs the walls' filament on this layer even where flushing
+                // into objects leaves the walls to other filaments. The G-code asks the same LayerTools::wall_filament().
+                if (fill->light_wall_band) {
+                    layer_tools.extruders.emplace_back(layer_tools.wall_filament(region) + 1);
+                    layer_tools.has_object = true;
+                    continue;
+                }
+
                 // Wave A fix-wave / I-3 (.superpowers/sdd/2026-08-31-paint-depth/wave-a-review.md):
                 // bucket through the SAME fill_filament_source resolution GCode.cpp's emission
                 // uses (single source of truth), instead of a second, independently-drifted copy
@@ -1546,12 +1571,11 @@ void ToolOrdering::reorder_extruders(unsigned int last_extruder_id)
     for (LayerTools &lt : m_layer_tools) {
         if (lt.extruders.empty())
             continue;
-        if (lt.extruders.size() == 1 && lt.extruders.front() == 0)
+        // Drop the "don't care" extruder, the "don't care" region will be merged with the next one.
+        drop_any_filament(lt.extruders);
+        if (lt.extruders.front() == 0)
             lt.extruders.front() = last_extruder_id;
         else {
-            if (lt.extruders.front() == 0)
-                // Pop the "don't care" extruder, the "don't care" region will be merged with the next one.
-                lt.extruders.erase(lt.extruders.begin());
             if (lt.preserve_extruder_order) {
                 last_extruder_id = lt.extruders.back();
                 continue;
@@ -1626,7 +1650,8 @@ void ToolOrdering::reorder_extruders(std::vector<unsigned int> tool_order_layer0
             if (lt.extruders.empty()) {
                 lt.extruders.push_back(first_layer_wall_filament(tool_order_layer0[0]));
             }
-        }
+        } else
+            drop_any_filament(lt.extruders); // the order is kept (a mixed filament with a pattern per wall)
     }
 
     int last_extruder_id = m_layer_tools[0].extruders.back();
@@ -1635,12 +1660,11 @@ void ToolOrdering::reorder_extruders(std::vector<unsigned int> tool_order_layer0
 
         if (lt.extruders.empty())
             continue;
-        if (lt.extruders.size() == 1 && lt.extruders.front() == 0)
+        // Drop the "don't care" extruder, the "don't care" region will be merged with the next one.
+        drop_any_filament(lt.extruders);
+        if (lt.extruders.front() == 0)
             lt.extruders.front() = last_extruder_id;
         else {
-            if (lt.extruders.front() == 0)
-                // Pop the "don't care" extruder, the "don't care" region will be merged with the next one.
-                lt.extruders.erase(lt.extruders.begin());
             if (lt.preserve_extruder_order) {
                 last_extruder_id = lt.extruders.back();
                 continue;
@@ -1739,11 +1763,19 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // and maybe other problems. We will therefore go through layer_tools and detect and fix this.
     // So, if there is a non-object layer starting with different extruder than the last one ended with (or containing more than one extruder),
     // we'll mark it with has_wipe tower.
-    for (unsigned int i=0; i+1<m_layer_tools.size(); ++i) {
-        LayerTools& lt = m_layer_tools[i];
-        LayerTools& lt_next = m_layer_tools[i+1];
-        if (lt.extruders.empty() || lt_next.extruders.empty())
-            break;
+    // Only the layers that print are walked: a layer without a tool (the support's Z gap below a part, or between two
+    // slabs of a coarser support nozzle, where nothing else prints) keeps the tool of the layer before it. Such a layer
+    // used to end this pass, so above it a layer of support alone could change tools without a tower layer. The tower was
+    // then planned from a tool that was no longer loaded, and the object above printed with the support's tool.
+    // Nor does a layer without a tool get a tower layer here: the G-code skips it, and the tower would miss that layer.
+    std::vector<size_t> printing;
+    printing.reserve(m_layer_tools.size());
+    for (size_t i = 0; i < m_layer_tools.size(); ++ i)
+        if (! m_layer_tools[i].extruders.empty())
+            printing.push_back(i);
+    for (size_t i = 0; i + 1 < printing.size(); ++ i) {
+        const LayerTools &lt      = m_layer_tools[printing[i]];
+        LayerTools       &lt_next = m_layer_tools[printing[i + 1]];
         if (!lt_next.has_wipe_tower && (lt_next.extruders.front() != lt.extruders.back() || lt_next.extruders.size() > 1))
             lt_next.has_wipe_tower = true;
         // We should also check that the next wipe tower layer is no further than max_layer_height:
@@ -1751,12 +1783,12 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         // downwards). Above it no tower layer follows, the tower plans nothing there, and a layer
         // marked anyway waits for tower work that never comes (an i3 Bambu printer then took no
         // timelapse photo on it).
-        unsigned int j = i+1;
+        size_t j = i + 1;
         double last_wipe_tower_print_z = lt_next.print_z;
-        while (++j < m_layer_tools.size()-1 && !m_layer_tools[j].has_wipe_tower && m_layer_tools[j].wipe_tower_partitions > 0)
-            if (m_layer_tools[j+1].print_z - last_wipe_tower_print_z > max_layer_height + EPSILON) {
-                m_layer_tools[j].has_wipe_tower = true;
-                last_wipe_tower_print_z = m_layer_tools[j].print_z;
+        while (++ j + 1 < printing.size() && !m_layer_tools[printing[j]].has_wipe_tower && m_layer_tools[printing[j]].wipe_tower_partitions > 0)
+            if (m_layer_tools[printing[j + 1]].print_z - last_wipe_tower_print_z > max_layer_height + EPSILON) {
+                m_layer_tools[printing[j]].has_wipe_tower = true;
+                last_wipe_tower_print_z = m_layer_tools[printing[j]].print_z;
             }
     }
 
@@ -2415,8 +2447,7 @@ void ToolOrdering::group_print_by_object_hotends(Print *print, const std::vector
     auto &full_config = const_cast<DynamicPrintConfig &>(print->full_print_config());
     if (auto *opt = full_config.option<ConfigOptionInts>("filament_map", true))
         opt->values = em;
-    if (BambuFlowSupport::apply_filament_volume_types_from_map(const_cast<PrintConfig &>(print->config())))
-        full_config.option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values = print->config().filament_volume_type.values;
+    print->follow_nozzle_flow_types(*stored);
     std::string map_str;
     for (int n : stored->get_nozzle_map())
         map_str += std::to_string(n) + " ";
@@ -3023,15 +3054,11 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
                         auto* opt = const_cast<DynamicPrintConfig*>(m_print_full_config)->option<ConfigOptionInts>("filament_map", true);
                         if (opt) opt->values = em;
                     }
-                    // Owner decision D2: on a dual-nozzle printer with High Flow support each filament slices
-                    // the column of the nozzle its extruder carries. The grouping above is what decides the
-                    // extruder (an auto-grouped filament may land on the High Flow nozzle), so the per-filament
-                    // flow type follows the final map here, before the wipe tower and G-code read it.
-                    if (BambuFlowSupport::apply_filament_volume_types_from_map(const_cast<PrintConfig&>(m_print->config()))) {
-                        if (m_print_full_config)
-                            const_cast<DynamicPrintConfig*>(m_print_full_config)->option<ConfigOptionEnumsGeneric>("filament_volume_type", true)->values =
-                                m_print->config().filament_volume_type.values;
-                    }
+                    // Owner decision D2: on a printer with High Flow support each filament slices the column of the
+                    // nozzle it prints on. The grouping above is what decides the nozzle (an auto-grouped filament may
+                    // land on the High Flow one, and a rack can hold both kinds), so the per-filament flow type follows
+                    // it here, before the wipe tower and G-code read it.
+                    m_print->follow_nozzle_flow_types(grouping);
                     // Flow variants PR 1: on the X2D (left Direct Drive, right Bowden) each filament retracts with the
                     // values of the extruder the grouping put it on. A no-op on every other printer.
                     m_print->realign_printer_variants_to_filament_map(em);
@@ -3501,8 +3528,8 @@ void ToolOrdering::mark_skirt_layers(const PrintConfig &config, coordf_t max_lay
 static CustomGCode::Info custom_gcode_per_print_z;
 void ToolOrdering::assign_custom_gcodes(const Print &print)
 {
-	// Only valid for non-sequential print.
-	assert(print.config().print_sequence == PrintSequence::ByLayer);
+	// Not for several copies printed one after the other.
+	assert(print.custom_gcodes_at_height_apply());
 
     custom_gcode_per_print_z = print.model().get_curr_plate_custom_gcodes();
 	if (custom_gcode_per_print_z.gcodes.empty())
@@ -3651,6 +3678,11 @@ int WipingExtrusions::last_nonsoluble_extruder_on_layer(const PrintConfig& print
 // Decides whether this entity could be overridden
 bool WipingExtrusions::is_overriddable(const ExtrusionEntityCollection& eec, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) const
 {
+    // EdgeSlicer, light wall protection: the band hides flushed colours, so it never takes one, also not when the whole
+    // object may (flush_into_objects).
+    if (eec.light_wall_band)
+        return false;
+
     if (print_config.filament_soluble.get_at(m_layer_tools->extruder(eec, region)))
         return false;
 

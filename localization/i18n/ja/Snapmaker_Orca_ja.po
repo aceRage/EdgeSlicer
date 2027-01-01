@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6135,6 +6135,13 @@ msgstr ""
 "クラッシュレポートはオンです。設定 > 一般 > プライバシーで再びオフにできま"
 "す。"
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"カスタム設定表示のレイアウトファイルを読み込めないため、非表示の設定はありま"
+"せん。"
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6210,6 +6217,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6553,6 +6564,26 @@ msgstr "EdgeSlicer - 言語の切り替えに失敗しました"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"カスタム設定表示のレイアウトを保存できませんでした。EdgeSlicerを終了するまで"
+"は保持されます。"
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"カスタム設定表示のレイアウトファイルが破損していました。設定フォルダーに%sと"
+"して残し、新しいファイルを作成しました。"
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%sに以前のレイアウトがあります。「表示をカスタマイズ」でインポートできます。"
 
 msgid "Change Region"
 msgstr "地域を変更"
@@ -11666,6 +11697,12 @@ msgstr "造形タスクを準備"
 msgid "Abnormal print file data. Please slice again"
 msgstr "ファイルに異常があります、もう一度スライスしてください"
 
+msgid "The job is not sent to these printers:"
+msgstr "次のプリンターにはジョブを送信しません："
+
+msgid "Do you want to continue?"
+msgstr "続行しますか？"
+
 msgid "There is no device available to send printing."
 msgstr "造形を送信できるデバイスがありません。"
 
@@ -13446,6 +13483,15 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Y軸に整列"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"細長いオブジェクトを、その向きで収まる場合に、長辺がY軸に沿うように回転しま"
+"す。自分で設定するまでは、ベッドが動くプリンター（i3）で積層順に造形する場合"
+"にのみ有効で、その方がうまく配置できるときだけオブジェクトを回転します。"
+
 msgid "X-Ray"
 msgstr "X線"
 
@@ -13654,6 +13700,9 @@ msgstr "キャリブレーション中"
 
 msgid "No step selected"
 msgstr "ステップが選択されていません"
+
+msgid "The printer is printing."
+msgstr "プリンターは造形中です。"
 
 msgid "Auto-record Monitoring"
 msgstr "自動録画モニタリング"
@@ -14236,6 +14285,9 @@ msgstr "ウィンドウレイアウトをリセット"
 
 msgid "Reset to default window layout"
 msgstr "デフォルトのウィンドウレイアウトにリセット"
+
+msgid "Sidebar sections"
+msgstr "サイドバーのセクション"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "3Dconnexion設定を表示"
@@ -15518,6 +15570,9 @@ msgstr "取消し済"
 msgid "Cancel upload"
 msgstr "アップロードを取消し"
 
+msgid "Extruder settings"
+msgstr "エクストルーダー設定"
+
 msgid "Jump to"
 msgstr "確認"
 
@@ -15656,6 +15711,24 @@ msgstr ""
 "Bambu Studioには表示されません。システムプリセットと異なる、オブジェクトで上"
 "書きされている、または検索から開いたため表示しています。"
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"この設定は非表示にされています。値がシステムプリセットと異なるか、オブジェク"
+"トで上書きされているため表示しています。"
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"この設定は非表示にされています。値がまだ保存されていないため表示しています。"
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "この設定は非表示にされています。開いたため表示しています。"
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "非表示"
+
 msgid "Not in Bambu Studio"
 msgstr "Bambu Studioにはない項目"
 
@@ -15725,6 +15798,10 @@ msgstr "材料設定"
 msgid "Basic"
 msgstr "基本"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "カスタム"
+
 msgid "The most used settings."
 msgstr "よく使う設定です。"
 
@@ -15738,8 +15815,19 @@ msgstr ""
 "Bambu Studioが表示する設定を、EdgeSlicerのレイアウトで表示します。変更した設"
 "定は表示されたままになります。"
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"自分で選ぶ表示です。設定、セクションの見出し、ページを右クリックすると非表示"
+"にできます（歯車からも設定できます）。変更した設定は表示されたままになりま"
+"す。"
+
 msgid "Settings view"
 msgstr "設定の表示"
+
+msgid "Customize view"
+msgstr "表示をカスタマイズ"
 
 msgid "Remove current plate (if not last one)"
 msgstr "現在のプレートを削除（最後でない場合）"
@@ -16071,14 +16159,8 @@ msgstr "装置は接続済みで、現在作動モードです"
 msgid "Bed type"
 msgstr "プレート"
 
-msgid "Filament Management"
-msgstr "フィラメント管理"
-
 msgid "Flushing volumes"
 msgstr "フラッシュ量"
-
-msgid "Color Mixing Match"
-msgstr "混色マッチ"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16096,6 +16178,9 @@ msgstr ""
 "なる場合があります。\n"
 "2. 「色の割り当て」一覧の順序は、「混色」一覧の順序と異なる場合があります。"
 
+msgid "Color Mixing Match"
+msgstr "混色マッチ"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "モデルが検出されません。続けるには多色モデルをインポートしてください。"
 
@@ -16112,14 +16197,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "フィラメントと混色の一覧を更新中..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "AMSと素材を同期"
+msgid "Click to edit preset"
+msgstr "プリセットを編集"
 
 msgid "Manage filament presets"
 msgstr "フィラメントプリセットを管理"
-
-msgid "Click to edit preset"
-msgstr "プリセットを編集"
 
 msgid "Spool Manager"
 msgstr "スプール管理"
@@ -16172,6 +16254,18 @@ msgstr "現在の物理フィラメントの色からは、色のマッチを作
 
 msgid "Search plate, object and part."
 msgstr "プレート、オブジェクト、パーツを検索。"
+
+msgid "Move to its own window"
+msgstr "独立したウィンドウに移動"
+
+msgid "Own column on the left"
+msgstr "左側に独立した列"
+
+msgid "Own column on the right"
+msgstr "右側に独立した列"
+
+msgid "Back to the sidebar"
+msgstr "サイドバーに戻す"
 
 msgid "Pellet Configuration"
 msgstr "ペレット構成"
@@ -16277,21 +16371,21 @@ msgstr "エクストルーダー%dのラック: %s mm（ラック内のスロッ
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "このプロジェクトのノズルサイズ: %s mm。"
 
+msgid "No process fits this nozzle size"
+msgstr "このノズルサイズに合うプロセスがありません"
+
+msgid "Nozzles"
+msgstr "ノズル"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "このプレートでここから造形するフィラメント: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "このノズルサイズに合うプロセスがありません"
 
 msgid "Click to change the nozzle."
 msgstr "クリックしてノズルを変更します。"
 
 msgid "Empty slot"
 msgstr "空きスロット"
-
-msgid "Extruder settings"
-msgstr "エクストルーダー設定"
 
 msgid "Sync from printer"
 msgstr "プリンターから同期"
@@ -16504,6 +16598,13 @@ msgid ""
 "presets."
 msgstr "不明なフィラメントがあります、EdgeSlicerを更新してください。"
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"次のスロットには、同じ材料のプリセットが見つかりませんでした。スライスする前"
+"に正しいフィラメントを選択してください:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -16523,6 +16624,9 @@ msgid ""
 msgstr ""
 "プリンターが接続されていません。%sのAMSを使いますか？その後変更されている可能"
 "性があります。一覧のフィラメントは後で変更できます。"
+
+msgid "Synchronize filament list from AMS"
+msgstr "AMSと素材を同期"
 
 msgid "Sync filaments from CANVAS"
 msgstr "CANVASからフィラメントを同期"
@@ -17887,9 +17991,6 @@ msgstr "未確認のプリントヘッドでの曲面トップ"
 msgid "I understand the risk, continue"
 msgstr "リスクを理解して続行"
 
-msgid "Do you want to continue?"
-msgstr "続行しますか？"
-
 msgid "Confirm slicing"
 msgstr "スライスの確認"
 
@@ -17934,6 +18035,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "変更: %1%。"
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "スライサーはまだ処理中です。終わってからもう一度お試しください。"
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"プレート%1%はスライス後に変更されました。もう一度スライスしてから、造形または"
+"エクスポートしてください。"
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"プレート%1%はスライス後に変更されました。それぞれもう一度スライスしてから、造"
+"形またはエクスポートしてください。"
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18032,6 +18154,18 @@ msgstr "画像を適用できませんでした。"
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "画像塗りつぶしを適用しました: %1%面、%2%色のフィラメント。"
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"文字の大きさ %s%% は再起動後に反映されます。今すぐ EdgeSlicer を再起動します"
+"か?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "プロジェクトに未保存の変更がある場合は、先に保存するか確認します。"
+
+msgid "Restart now"
+msgstr "今すぐ再起動"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "言語を切り替えるには、再起動が必要です。\n"
@@ -18382,6 +18516,19 @@ msgstr "ダークモードを有効化"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "現在のテーマで明暗を選びます（メインメニュー > テーマ...）。"
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%%(デフォルト)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer の文字を小さくまたは大きくします。文字を含む行とボタンも合わせて変"
+"わり、アイコンの大きさは変わりません。システムの表示スケールに加えて適用さ"
+"れ、再起動後に反映されます。"
+
 msgid "Color set"
 msgstr "カラーセット"
 
@@ -18411,6 +18558,32 @@ msgstr "色覚に配慮（赤色弱）"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "色覚に配慮（青色弱）"
+
+msgid "Settings pages"
+msgstr "設定ページ"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"サイドバーでプロセス、オブジェクト、プレートの設定ページ（品質、強度、速度な"
+"ど）をどのように表示するか。\n"
+"テキストタブ：設定の上に名前付きのタブを表示します。\n"
+"サイドバーの横にアイコン：サイドバーから3Dビューに張り出す小さなアイコンで、"
+"設定をより広く表示できます。アイコンにマウスを合わせると名前が表示されます。"
+"「プロセス」セクションがフローティングのとき、または3Dビューに接していないと"
+"きは、名前付きのタブが表示されます。"
+
+msgid "Text tabs"
+msgstr "テキストタブ"
+
+msgid "Icons beside the sidebar"
+msgstr "サイドバーの横にアイコン"
 
 msgid "Privacy"
 msgstr "プライバシー"
@@ -19609,6 +19782,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "トラブルシューティング"
 
@@ -20176,6 +20360,14 @@ msgstr "フィラメントとAMSのスロットのマッピング関係を指定
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"フィラメント %s の材料に設定されたスプールホルダーがありません。上のフィラメ"
+"ントをクリックして、そのスプールがあるホルダーを選んでください。"
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr "フィラメント %sがAMSスロット%sのフィラメントと一致していません。"
@@ -20283,6 +20475,21 @@ msgstr ""
 "G-code生成時に選択されたプリンタータイプが現在選択されているプリンターと一致"
 "しません。スライスには同じプリンタータイプの使用を推奨します。"
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"フィラメント %s はすべてスプールホルダー %s から印刷されます。プリンターはス"
+"プール交換のために自動では停止しません。"
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"プリンターには %s がスプールホルダー %s にありますが、フィラメント %s は %s "
+"としてスライスされています。"
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20290,32 +20497,6 @@ msgid ""
 msgstr ""
 "不明なフィラメントがあります、造形に必要かどうかご確認ください。引き続き造形"
 "する場合は、「確認」を押してください。"
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"このタスクは、プリンターのそのエクストルーダーにないノズルサイズでスライスさ"
-"れています: %s。準備のサイドバーでノズルサイズを変更（またはプリンターから同"
-"期）して、もう一度スライスしてください。"
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "プリセットのノズル: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "記憶されたノズル: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"スライスファイルのノズル直径が、記憶されたノズルと一致しません。最近ノズルを"
-"交換した場合は、デバイス > プリンターパーツ で設定を変更してください。"
 
 #, c-format
 msgid ""
@@ -20353,6 +20534,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "フィラメントとノズルの対応をプリンターに確認中..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"スライス前に選択したAMSスロットが合わなくなったため、スロットを割り当て直しま"
+"した。確認してください。"
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -20966,6 +21154,9 @@ msgstr "完全なプロファイル名"
 msgid "symbolic profile name"
 msgstr "シンボリック・プロファイル名"
 
+msgid "Frequent"
+msgstr "よく使う"
+
 msgid "Line width"
 msgstr "押出線幅"
 
@@ -21418,9 +21609,6 @@ msgstr ""
 "クラシック壁面生成: これらの設定はArachne用です。薄いパーツを造形するには、"
 "「微細ディテール」か「薄い壁を検出」をオンにしてください。"
 
-msgid "Frequent"
-msgstr "よく使う"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -21485,14 +21673,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "常温プレート"
 
+msgid "Smooth Cool Plate"
+msgstr "スムース常温プレート"
+
 msgid "Textured Cool Plate"
 msgstr "テクスチャー常温プレート"
 
 msgid "Engineering Plate"
 msgstr "エンジニアリングプレート"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "スムースPEIプレート / 高温プレート"
+msgid "Smooth PEI Plate"
+msgstr "平滑PEIプレート"
+
+msgid "Smooth High Temp Plate"
+msgstr "スムース高温プレート"
 
 msgid "Textured PEI Plate"
 msgstr "PEIプレート"
@@ -21696,9 +21890,6 @@ msgstr "未使用"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "補助パーツ冷却ファン（右）"
-
-msgid "Smooth PEI Plate"
-msgstr "平滑PEIプレート"
 
 #, c-format
 msgid "Tool %d"
@@ -22119,19 +22310,34 @@ msgstr "現在値をデフォルト値に戻します"
 msgid "Click to drop current modify and reset to saved value."
 msgstr "クリックして値をリセットします"
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambuビューで非表示の設定"
+msgid "Settings hidden by the settings view"
+msgstr "設定の表示によって非表示になっている設定"
 
 msgid "Show all"
 msgstr "すべて表示"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
+msgid "You hid every page here, so all of them show."
+msgstr "すべてのページが非表示にされているため、すべて表示しています。"
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "このページで%d個の設定が非表示"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "このページにはEdgeSlicerの設定がほかに%d件あります"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"設定の表示を切り替えるまで表示します。常に表示するには、設定を右クリックして"
+"ください。"
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "設定の表示を「高度な設定」に切り替えて、すべての設定を表示します。"
 
 msgid "Process Settings"
 msgstr "プロセス設定"
@@ -24031,6 +24237,10 @@ msgid " and %1% more"
 msgstr " 他%1%件"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% のブリムは、担当ツールの到達範囲の端で短くしました。"
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% のブリムは、各ノズルの到達範囲の端で短くしました。"
 
@@ -24041,6 +24251,14 @@ msgstr "%1% のブリムは、左ノズルの到達範囲の端で短くしま�
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% のブリムは、右ノズルの到達範囲の端で短くしました。"
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"スカートは、コピーモードと反転モードが空けておく領域の端で短くしました。"
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "スカートは、担当ツールの到達範囲の端で短くしました。"
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "スカートは、各ノズルの到達範囲の端で短くしました。"
@@ -24104,6 +24322,28 @@ msgid ""
 "The rows of the first layer test must print from the highest to the lowest."
 msgstr "1層目テストの行は、高い行から低い行の順に造形する必要があります。"
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%2%回のツール交換のうち%1%回は、プライムが不十分なまま始まります。そのうち%3%"
+"回は「オブジェクトの除外」がオンのためです。オンの場合、ツールは次に造形する"
+"オブジェクトの中でのみプライムします。より多くの交換でプライムするにはオフに"
+"し、すべての交換でプライムするにはプライムタワーをオンにしてください。"
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%2%回のツール交換のうち%1%回は、その層のインフィルやサポートが少なすぎるた"
+"め、プライムが不十分なまま始まります。すべての交換でプライムするには、プライ"
+"ムタワーをオンにしてください。"
+
 msgid "Honeycomb"
 msgstr "ハニカム"
 
@@ -24150,13 +24390,11 @@ msgstr "ノズル%1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"フィラメント%1%は%2%ノズルに割り当てられていますが、%3%の一部がそのノズルの到"
-"達範囲（%4%）の外にあります: 最大%5$.1f mm、位置 X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f。"
+"フィラメント%1%のツールが届くのは%2%だけですが、%3%の一部がその外にあります："
+"最大 %4$.1f mm、位置 X:%5$.1f, Y:%6$.1f, Z:%7$.1f。"
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24164,6 +24402,26 @@ msgid ""
 msgstr ""
 "オブジェクトをプレートの中央に寄せるか、スカートの種類を「オブジェクトごと」"
 "にするか、スカートをオフにしてください。"
+
+msgid "Move the object into that area."
+msgstr "オブジェクトをその範囲内に移動してください。"
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"オブジェクトをその範囲内に移動するか、ツールが届くフィラメントで造形してくだ"
+"さい。"
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"フィラメント%1%は%2%ノズルに割り当てられていますが、%3%の一部がそのノズルの到"
+"達範囲（%4%）の外にあります: 最大%5$.1f mm、位置 X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f。"
 
 #, boost-format
 msgid ""
@@ -24379,6 +24637,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"プライムタワーがフィラメント%1%のツールの到達範囲（X:%2$.0f-%3$.0f, Y:%4$.0f-"
+"%5$.0f）の外にあります。プライムタワーをプレートの中央に移動してください。"
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24415,6 +24682,21 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " 除外領域 に近すぎるので、衝突の可能性があります。\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"オブジェクト順で造形すると、プレートを囲むスカートまたは保護シールドにヘッド"
+"が衝突します。次のオブジェクトを始める時点の高さは %1% mm ですが、ヘッドの下"
+"を通れるのは %2% mm までです。「スカートのタイプ」を「オブジェクトごと」にす"
+"るか、スカートを低くするか、保護シールドをオフにするか、積層順で造形してくだ"
+"さい。"
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -24438,6 +24720,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "このフィラメントで造形するすべて、またはプライムタワー"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% はフィラメント%2%のツールの到達範囲（%3%）の外にあります。"
 
 #, boost-format
 msgid ""
@@ -24879,17 +25165,6 @@ msgstr ""
 "ん。%4% mmノズルはベッド上かそのすぐ上で造形するため、1層目の高さはそのままで"
 "す。モデルの底部を1つのノズルサイズで造形するか、積層ピッチまたは1層目の積層"
 "ピッチを変更してください。"
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"太いノズル用の厚い最初の層を使うオブジェクトごとの造形: そのノズルだけがベッ"
-"ドに接するオブジェクトのブリムは、そのノズルがプレートの1層目の積層ピッチで造"
-"形するため、薄すぎて十分に固定できません。層ごとに造形するか、そのオブジェク"
-"トのブリムをオフにしてください。"
 
 #, boost-format
 msgid ""
@@ -25401,6 +25676,14 @@ msgstr ""
 "ください。"
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"複数のオブジェクトまたはコピーをオブジェクト順で造形するため、高さを指定した"
+"一時停止、フィラメント交換、カスタム G-code は出力されません。使用するには積"
+"層順で造形してください。"
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25455,6 +25738,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% はプライムタワーなしで造形します: タワーを囲むスカートがプレートからはみ"
+"出します。オブジェクトを端から離すか、スカートをオフにしてください。"
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25481,6 +25772,23 @@ msgid ""
 msgstr ""
 "%1% はプライムタワーなしで造形します: タワーが計画より大きくなり、他のオブ"
 "ジェクトに近すぎるためです。"
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% はプライムタワーなしで造形します: その場所にサポートまたはラフトがありま"
+"す。タワーをオブジェクトからさらに離れた位置へドラッグしてください。"
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"「オブジェクトごとのプライムタワー」では「スパース層なし」は適用されず、タ"
+"ワーは全層で造形されます。タワーが低いと、ツールヘッドが隣のオブジェクトに衝"
+"突するためです。"
 
 #, boost-format
 msgid ""
@@ -25804,12 +26112,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "適応ベッド種類"
-
-msgid "Smooth Cool Plate"
-msgstr "スムース常温プレート"
-
-msgid "Smooth High Temp Plate"
-msgstr "スムース高温プレート"
 
 msgid "Default bed type"
 msgstr "デフォルトベッドタイプ"
@@ -34519,6 +34821,20 @@ msgstr ""
 "ツール交換マクロ側で温度待機を行わないようにしてください。無効の場合、温度待"
 "機はツール交換コマンドの直後に出力されます。"
 
+msgid "Prime in the model without a prime tower"
+msgstr "プライムタワーなしでモデル内でプライムする"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"プライムタワーがオフのとき、「インフィルにフラッシュ」により、各ツールは壁を"
+"造形する前に、その層のインフィルでプライムします。「サポートにフラッシュ」も"
+"オンの場合は、サポートも使用します。ツール交換G-codeが新しいツールの加熱を待"
+"つツールチェンジャー専用です。"
+
 msgid "Ramming line width ratio"
 msgstr "ラミング線幅比"
 
@@ -34552,13 +34868,15 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "有効にすると、ツール交換のない層ではワイプタワーを造形しません。ツール交換の"
 "ある層ではエクストルーダーが下降してワイプタワーを造形するため、タワーはモデ"
 "ルより下に位置し、ツールヘッドがそこまで下りる必要があります。造形済みのオブ"
 "ジェクトと衝突するような配置は拒否されます。全層にタワーが必要なスムーズタイ"
-"ムラプスでは効果がありません。"
+"ムラプスでは効果がありません。「オブジェクトごとのプライムタワー」でも使われ"
+"ません。"
 
 msgid "Combine sparse layers"
 msgstr "スパース層を結合"
@@ -37147,24 +37465,86 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "廃料をオブジェクトのインフィルに使用されます。フィラメントの廃料が減り、造形"
 "時間も短縮できます。ただ、壁面の色が透明又は薄い場合は中の色が見えてしまう可"
-"能性があります。"
+"能性があります。Snapmaker U1ではプライムタワーなしでも使用できます。ツール交"
+"換後、新しいツールは壁を造形する前にインフィルでプライムします。プライムタ"
+"ワーをオフにしてこの設定をオンにするだけです。プリンター側のオプションはすで"
+"にオンになっています。「オブジェクトの除外」がオンの場合は、次に造形するオブ"
+"ジェクトの中でのみプライムします。オブジェクト順に造形する場合は機能しませ"
+"ん。"
+
+msgid "Protect light walls"
+msgstr "明るい壁を保護"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"インフィルにフラッシュした暗い色が、白や黄色などの明るい壁から透けて見えるの"
+"を防ぎます。明るい壁の内側に、壁と同じ色のソリッドな帯を造形し、そこにはフ"
+"ラッシュしません。さらに内側のインフィルには引き続きフラッシュします。フィラ"
+"メントと時間が余分にかかり、インフィルに入りきらない分はプライムタワーまたは"
+"排出シュートに送られます。「インフィルにフラッシュ」と一緒に使う場合にのみ有"
+"効で、スパース インフィルが 0% の領域では機能しません。"
+
+msgid "Protection depth"
+msgstr "保護の深さ"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"明るい壁の内側にあるソリッドな帯の厚さです。壁の内側から測ります。厚くするほ"
+"どよく隠れますが、フラッシュできるインフィルは減ります。パーツの内部が帯 2 本"
+"分より狭い場所は完全に埋められ、フラッシュされません。"
+
+msgid "Light from brightness"
+msgstr "明るいとみなす明度"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"フィラメントの色の明るさがこの値以上の壁を、明るい壁とみなします。黒は 0%、白"
+"は 100% です。黄色は約 93%、ライトグレーは約 80% です。値を下げると、より暗い"
+"色も保護されます。混合色は、混ぜてできる色で判断します。色が設定されていない"
+"フィラメントは保護されません。"
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "フィラメント交換後のフラッシュを、オブジェクトのサポート内で行います。廃棄量"
 "が減り、造形時間が短くなることがあります。プライムタワーが有効でない限り機能"
 "しません。「サポート接触面のフィラメント」の取得元が「最も近い壁面」に設定さ"
 "れたオブジェクトでは無視され、そのサポートはフラッシュに使わず、すでに合わせ"
-"た色を保ちます。"
+"た色を保ちます。Snapmaker U1ではプライムタワーなしでも使用できますが、「イン"
+"フィルにフラッシュ」と併用する場合に限ります。ツール交換後、新しいツールはサ"
+"ポートでもプライムします。"
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -38618,10 +38998,15 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"有効にすると、自動配置は細長いオブジェクトを、その向きで収まる場合に、長辺がY"
+"軸に沿うように回転します。指定しない場合、i3プリンターで積層順に造形するとき"
+"は、その方がうまく配置できるオブジェクトだけを回転し、それ以外では何も回転し"
+"ません（GUIと同じ）。--allow-rotations と併用すると効果はありません。"
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -39285,6 +39670,18 @@ msgstr ""
 "オブジェクト%1%: フィラメント%2%は、より太いノズルの最初の層の中、ベッドのす"
 "ぐ上から始まります。その最下部の層はその層で造形されます。パーツをベッドから"
 "始めるか、その層より上から始めてください。"
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"オブジェクト%1%: フィラメント%2%の壁は%3% mmの層で造形され、%4% mmノズルには"
+"薄すぎます。フィラメント%5%が同じパーツの他のラインを%6% mmノズルで造形してお"
+"り、このノズルはこれより厚い層を造形できません。このパーツを1種類のノズルサイ"
+"ズで造形するか、積層ピッチを上げてください。"
 
 #, boost-format
 msgid ""
@@ -41271,6 +41668,10 @@ msgstr ""
 "ん。ファイルのアップロードは可能です。"
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -41423,6 +41824,68 @@ msgstr ""
 "ファイルのアップロードのみを行うか、プリンターの読み取りを再試行するか、プリ"
 "ンターの現在のスロット割り当てのまま造形してください。"
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "戻る"
+
 msgid "Checking printer..."
 msgstr "プリンターを確認中..."
 
@@ -41464,6 +41927,9 @@ msgid ""
 msgstr ""
 "フィラメント%1%は%2% mmノズル用にスライスされましたが、%3%のノズルは%4% mmで"
 "す。"
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Boxを使う"
@@ -42377,6 +42843,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "プリセットのノズル: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "記憶されたノズル: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -43473,6 +43943,11 @@ msgstr "ElegooLinkへの接続は正常に動作しています。"
 
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLinkに接続できませんでした"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "アップロードファイルのチェックサムを計算できませんでした。"
@@ -44812,6 +45287,35 @@ msgstr ""
 "ホスト名またはIPアドレス（必要に応じてポート付き）か、http:// または "
 "https:// の完全なURLを入力してください。"
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "権限の保存リクエストが無効です。"
 
@@ -45094,6 +45598,7 @@ msgstr ""
 "に承認するか、信頼できる発行元が署名したパッケージをインストールしてくださ"
 "い。"
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "署名者: %1%"
@@ -45121,6 +45626,11 @@ msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr ""
 "プラグインパッケージは.pyまたは.whlファイルでなければなりません。指定されたも"
 "の: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -45247,6 +45757,118 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "スライスパイプラインプラグイン「%1%」のエラー: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"\"%1%\"にOSのサンドボックスを適用できませんでした。\n"
+"\n"
+"OSのサンドボックスがない場合、プラグインはこのアカウントのファイルシステムと"
+"ネットワークへのアクセス権で実行されます。デフォルトでは実行しません。\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\"がローカルネットワーク上の機器との通信を求めています。\n"
+"\n"
+"自宅や職場のプリンターなどの機器についてこのプラグインを信頼する場合のみ許可"
+"してください。後で「ホーム > プラグイン」で変更できます。"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\"がこのコンピューター上のサービスとの通信を求めています: %2%\n"
+"\n"
+"EdgeSlicerは、Webリクエストをこれらのポートにのみ中継します（例: ローカルの"
+"Spoolman、Moonraker、OctoPrint）。これらのサービスについてこのプラグインを信"
+"頼する場合のみ許可してください。後で「ホーム > プラグイン」で変更できます。"
+
+msgid "Localhost access"
+msgstr "localhostアクセス"
+
+msgid "Local network access"
+msgstr "ローカルネットワークアクセス"
+
+msgid "Don't allow"
+msgstr "許可しない"
+
+msgid "Allow"
+msgstr "許可"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "プラグインのサンドボックスが利用できません"
+
+msgid "Don't run"
+msgstr "実行しない"
+
+msgid "Run anyway"
+msgstr "それでも実行"
+
 msgid "Missing plugin"
 msgstr "プラグインがありません"
 
@@ -45320,18 +45942,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "プラグインの一部のファイルを削除できませんでした。"
-
-msgid "Localhost access"
-msgstr "localhostアクセス"
-
-msgid "Local network access"
-msgstr "ローカルネットワークアクセス"
-
-msgid "Don't allow"
-msgstr "許可しない"
-
-msgid "Allow"
-msgstr "許可"
 
 msgid "The localhost setting could not be saved."
 msgstr "localhostの設定を保存できませんでした。"
@@ -45441,6 +46051,49 @@ msgstr "このプラグインには実行できるスクリプト機能があり
 
 msgid "The script could not be started."
 msgstr "スクリプトを開始できませんでした。"
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "造形中のものはありません。"
@@ -45922,6 +46575,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"曲面のトップ面がプリントベッドに近すぎるため、1層目（Z %1% mm）より上に曲面層"
+"が収まりません。"
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -45996,19 +46657,12 @@ msgstr "曲面層%1%の塗りつぶしを作成できませんでした。"
 msgid "no curved path could be built on its top surface."
 msgstr "トップ面に曲面の経路を作成できませんでした。"
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"曲面の移動の高さが無効になります（開発者向け上書きでは変更できません）。"
+msgid "a curved move would get an invalid height."
+msgstr "曲面の移動の高さが無効になります。"
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します（開発者向け上書きで"
-"は変更できません）。"
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します。"
 
 #, boost-format
 msgid ""
@@ -46035,6 +46689,13 @@ msgid ""
 msgstr ""
 "部分的に曲面: Z %1% mmより下では、曲面の隣のオブジェクト部分がプリントヘッド"
 "の通る位置にあるため、曲面層はその上から始まります。"
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"部分的に曲面: 曲面がプリントベッドの近くまで下がっています。曲面層は1層目より"
+"上に置く必要があるため、下の部分には使えません。"
 
 #, boost-format
 msgid ""
@@ -46202,10 +46863,10 @@ msgstr "水平な上面ではない %1% か所"
 msgid "%1% in a pocket"
 msgstr "くぼみの中 %1% か所"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "ソリッドで造形 %1% か所 (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "上面が閉じたまま %1% か所 (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -46217,7 +46878,7 @@ msgstr "小さすぎる %1% か所"
 msgid "%1% in other solid layers"
 msgstr "ほかのソリッド層の中 %1% か所"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "トップ面なし: %1%。"
@@ -46993,6 +47654,24 @@ msgstr ""
 msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "温度はフィラメントの熱変形温度を超えてはいけません"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"スロット %1% には %2% が入っており、加熱できるのは最高 %3% までです。温度を下"
+"げるか、先にAMSから取り出してください。"
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"スロット %1% のフィラメント (%2%) の乾燥温度が不明なため、PLAの上限 %3% が適"
+"用されます。スロットのフィラメントを設定するか、先にAMSから取り出してくださ"
+"い。"
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "最小時間の値は1未満にできません。"
@@ -48102,9 +48781,6 @@ msgstr "AMSなし"
 msgid "external spool (%s)"
 msgstr "外部スプールホルダー (%s)"
 
-msgid "no usable nozzle"
-msgstr "使用できるノズルなし"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -48159,10 +48835,26 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "フィラメント%d: スロット%sは装填されていません。"
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
 msgstr ""
-"%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありませ"
-"ん。"
+"このタスクは、プリンターのそのエクストルーダーにないノズルサイズでスライスさ"
+"れています: %s。準備のサイドバーでノズルサイズを変更（またはプリンターから同"
+"期）して、もう一度スライスしてください。"
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"スライスファイルのノズル直径が、記憶されたノズルと一致しません。最近ノズルを"
+"交換した場合は、デバイス > プリンターパーツ で設定を変更してください。"
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "プリセットのノズル: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -50154,7 +50846,15 @@ msgstr "カタログ"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -52404,9 +53104,6 @@ msgstr "色を均等に配置"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "最近使った項目、ライブラリ、その他のホームの項目に戻ります"
 
-msgid "Go back"
-msgstr "戻る"
-
 msgid "Forward"
 msgstr "進む"
 
@@ -53328,9 +54025,6 @@ msgstr "現在、このファイルはここから開始できません。"
 
 msgid "The printer has a paused print."
 msgstr "プリンターに一時停止中の造形があります。"
-
-msgid "The printer is printing."
-msgstr "プリンターは造形中です。"
 
 msgid "Finish or cancel that job before starting another one."
 msgstr ""
@@ -55157,12 +55851,6 @@ msgstr ""
 "テーマ\"%s\"を適用しました。フォントは再起動後に反映されます。今すぐ"
 "EdgeSlicerを再起動しますか？"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "プロジェクトに未保存の変更がある場合は、先に保存するか確認します。"
-
-msgid "Restart now"
-msgstr "今すぐ再起動"
-
 msgid "Choose a theme"
 msgstr "テーマを選択"
 
@@ -55381,6 +56069,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "スライス済みファイル（.gcode、.gcode.3mf）をドロップすると作業リストに追加し"
 "ます"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "スライス済みファイルを作業リストに追加"
@@ -58170,9 +58861,6 @@ msgstr "個人の材料統計"
 msgid "IP-Address"
 msgstr "IPアドレス"
 
-msgid "Nozzles"
-msgstr "ノズル"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -58242,6 +58930,17 @@ msgstr "CrealityPrintに正常に接続しました！"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "CrealityPrintに接続できませんでした"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "ESP3Dへの接続は正常に動作しています。"
@@ -58500,6 +59199,14 @@ msgstr "プラグインパッケージは既に読み込まれています: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "タイプ%1%と名前「%2%」で機能が衝突しています"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "重複するプラグインキーが見つかりました: %1%"
@@ -58594,57 +59301,6 @@ msgstr "プラグインシステムを終了しています。"
 
 msgid "Plugin permission request denied"
 msgstr "プラグインの権限リクエストが拒否されました"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"\"%1%\"にOSのサンドボックスを適用できませんでした。\n"
-"\n"
-"OSのサンドボックスがない場合、プラグインはこのアカウントのファイルシステムと"
-"ネットワークへのアクセス権で実行されます。デフォルトでは実行しません。\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\"がローカルネットワーク上の機器との通信を求めています。\n"
-"\n"
-"自宅や職場のプリンターなどの機器についてこのプラグインを信頼する場合のみ許可"
-"してください。後で「ホーム > プラグイン」で変更できます。"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\"がこのコンピューター上のサービスとの通信を求めています: %2%\n"
-"\n"
-"EdgeSlicerは、Webリクエストをこれらのポートにのみ中継します（例: ローカルの"
-"Spoolman、Moonraker、OctoPrint）。これらのサービスについてこのプラグインを信"
-"頼する場合のみ許可してください。後で「ホーム > プラグイン」で変更できます。"
-
-msgid "Plugin sandbox unavailable"
-msgstr "プラグインのサンドボックスが利用できません"
-
-msgid "Don't run"
-msgstr "実行しない"
-
-msgid "Run anyway"
-msgstr "それでも実行"
 
 msgid "Text for QR code is empty."
 msgstr "QRコードのテキストが空です。"
@@ -59302,6 +59958,10 @@ msgstr ""
 "オブジェクトに焼き付ける外壁がありません - 先にプレートをスライスしてください"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1%ノズルはフィラメント%2%（%3% mm %4%）を造形できません。"
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": mm単位のノズル直径ではありません"
 
@@ -59382,10 +60042,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "フィラメント%1%は%2%で造形するように設定されていますが、そのラックにあるの"
 "は%3%ノズルです。"
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1%ノズルはフィラメント%2%（%3% mm %4%）を造形できません。"
 
 #, boost-format
 msgid ""
@@ -59754,6 +60410,11 @@ msgstr ""
 "CFSは装填中のスロットを報告していないため、割り当てるものがありません。プレー"
 "トはスライスしたとおりに送信されます。"
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "このデバイスにはアドレスがありません"
 
@@ -59909,6 +60570,229 @@ msgstr ""
 
 msgid "The link redirects too many times."
 msgstr "リンクのリダイレクトが多すぎます。"
+
+msgid "Fold all on this page"
+msgstr "このページのすべてを折りたたむ"
+
+msgid "Unfold all on this page"
+msgstr "このページのすべてを展開"
+
+msgid "New section"
+msgstr "新しいセクション"
+
+msgid "Rename section"
+msgstr "セクション名を変更"
+
+msgid "Remove section from Frequent"
+msgstr "セクションを「よく使う」から削除"
+
+msgid "Add section to Frequent"
+msgstr "セクションを「よく使う」に追加"
+
+msgid "Hide the extruder pages"
+msgstr "押出機のページを非表示"
+
+msgid "Show the extruder pages"
+msgstr "押出機のページを表示"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "ページ「%s」を非表示"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "ページ「%s」を表示"
+
+msgid "Hide this section"
+msgstr "このセクションを非表示"
+
+msgid "Show this section"
+msgstr "このセクションを表示"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "セクション「%s」を非表示"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "セクション「%s」を表示"
+
+msgid "Move to section"
+msgstr "セクションへ移動"
+
+msgid "Add to Frequent"
+msgstr "「よく使う」に追加"
+
+msgid "Remove from Frequent"
+msgstr "「よく使う」から削除"
+
+msgid "Show this setting again"
+msgstr "この設定を再び表示"
+
+msgid "Hide this setting"
+msgstr "この設定を非表示"
+
+msgid "No section"
+msgstr "セクションなし"
+
+msgid "Name of the section:"
+msgstr "セクションの名前:"
+
+msgid "empty, not shown"
+msgstr "空のため非表示"
+
+msgid "changed: stays visible"
+msgstr "変更済み：表示されたまま"
+
+msgid "on objects and parts"
+msgstr "オブジェクトとパーツ用"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d個が非表示"
+
+msgid "Start from"
+msgstr "基にする表示"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"この表示の基になる表示です。別のものを選んでも、非表示にした項目と追加した項"
+"目は残ります。"
+
+msgid "Filter settings"
+msgstr "設定を絞り込む"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"ファイルからレイアウトを読み込みます。OKまたは適用をクリックすると使用されま"
+"す。"
+
+msgid "Save the layout shown here to a file."
+msgstr "ここに表示しているレイアウトをファイルに保存します。"
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"「よく使う」はプロセス設定の最初のページです。追加した設定は元のページにも残"
+"ります。"
+
+msgid "A section of your own on the Frequent page."
+msgstr "「よく使う」ページの自分用セクションです。"
+
+msgid "Reset this page"
+msgstr "このページをリセット"
+
+msgid "Reset all"
+msgstr "すべてリセット"
+
+msgid "One page has to stay visible."
+msgstr "少なくとも1ページは表示しておく必要があります。"
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"プロセス、フィラメント、プリンターの設定で非表示にしたものを、すべて再び表示"
+"しますか？"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "「よく使う」ページは既定の設定に戻ります。"
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OKまたは適用を押すと、設定がカスタム表示に切り替わります。"
+
+msgid "Settings view layout"
+msgstr "設定表示のレイアウト"
+
+msgid "Import a settings view layout"
+msgstr "設定表示のレイアウトをインポート"
+
+msgid "The file cannot be read."
+msgstr "ファイルを読み込めません。"
+
+msgid "The file holds no settings view layout."
+msgstr "このファイルには設定表示のレイアウトが含まれていません。"
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"このレイアウトは新しいバージョンのEdgeSlicerのものです。このバージョンで認識"
+"できない内容は省かれます。"
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"レイアウトを読み込みました。使用するにはOKまたは適用、取り消すには「元に戻"
+"す」をクリックしてください。"
+
+msgid "Export the settings view layout"
+msgstr "設定表示のレイアウトをエクスポート"
+
+msgid "The file could not be saved."
+msgstr "ファイルを保存できませんでした。"
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"%1%のエクストルーダーには使用できるノズルがありません。印刷する前に確認してく"
+"ださい。"
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1%のエクストルーダーとそのラックには、このプロジェクトで使用する%2% mmのノズ"
+"ルがありません。印刷する前に追加してください。"
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"%1%のエクストルーダーのノズルサイズがプリンターから報告されていません。このプ"
+"ロジェクトは%2% mmを使用します。印刷する前にノズルを確認してください。"
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1%のエクストルーダーのノズルは%2% mmですが、このプロジェクトは%3% mmを使用し"
+"ます。印刷する前に交換してください。"
+
+msgid "no usable nozzle"
+msgstr "使用できるノズルなし"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "現在 %1% mm、必要 %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"オブジェクト順の造形では、ツール交換時のプライムはインフィルで行われません。"
+"積層順に造形するか、プライムタワーをオンにしてください。"
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"スパイラル花瓶モードではインフィルが造形されないため、ツール交換時のプライム"
+"はインフィルで行われません。"
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"スムーズタイムラプスにはプライムタワーが必要なため、ツール交換時のプライムは"
+"インフィルで行われません。"
 
 #. hint:Precise wall
 msgid ""
@@ -60271,6 +61155,103 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "廃料をオブジェクトのインフィルに使用されます。フィラメントの廃料が減り、造"
+#~ "形時間も短縮できます。ただ、壁面の色が透明又は薄い場合は中の色が見えてしま"
+#~ "う可能性があります。"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "フィラメント交換後のフラッシュを、オブジェクトのサポート内で行います。廃棄"
+#~ "量が減り、造形時間が短くなることがあります。プライムタワーが有効でない限り"
+#~ "機能しません。「サポート接触面のフィラメント」の取得元が「最も近い壁面」に"
+#~ "設定されたオブジェクトでは無視され、そのサポートはフラッシュに使わず、すで"
+#~ "に合わせた色を保ちます。"
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "サイドバーでプロセス、オブジェクト、プレートの設定ページ（品質、強度、速度"
+#~ "など）をどのように表示するか。\n"
+#~ "テキストタブ：設定の上に名前付きのタブを表示します。\n"
+#~ "サイドバーの横にアイコン：サイドバーから3Dビューに張り出す小さなアイコン"
+#~ "で、設定をより広く表示できます。アイコンにマウスを合わせると名前が表示され"
+#~ "ます。サイドバーがフローティングのときは、名前付きのタブが表示されます。"
+
+#~ msgid "Filament Management"
+#~ msgstr "フィラメント管理"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambuビューで非表示の設定"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "%sのエクストルーダーには、このプロジェクトの直径で使用できるノズルがありま"
+#~ "せん。"
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "太いノズル用の厚い最初の層を使うオブジェクトごとの造形: そのノズルだけが"
+#~ "ベッドに接するオブジェクトのブリムは、そのノズルがプレートの1層目の積層"
+#~ "ピッチで造形するため、薄すぎて十分に固定できません。層ごとに造形するか、そ"
+#~ "のオブジェクトのブリムをオフにしてください。"
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "有効にすると、ツール交換のない層ではワイプタワーを造形しません。ツール交換"
+#~ "のある層ではエクストルーダーが下降してワイプタワーを造形するため、タワーは"
+#~ "モデルより下に位置し、ツールヘッドがそこまで下りる必要があります。造形済み"
+#~ "のオブジェクトと衝突するような配置は拒否されます。全層にタワーが必要なス"
+#~ "ムーズタイムラプスでは効果がありません。"
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "曲面の移動の高さが無効になります（開発者向け上書きでは変更できません）。"
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "曲面の移動が、1層目（Z %2% mm）より下のZ %1% mmに達します（開発者向け上書"
+#~ "きでは変更できません）。"
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "ソリッドで造形 %1% か所 (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "スムースPEIプレート / 高温プレート"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

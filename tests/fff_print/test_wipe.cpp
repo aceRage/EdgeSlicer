@@ -1285,6 +1285,7 @@ struct TowerBlockSlice
     bool  conflict = false;
     bool  with_tower = false;
     Vec2d min, max; // the tower's wall in the tower's own frame
+    double brim = 0.; // from the wall to the brim's outermost line
 };
 
 // Two filaments, a tower with its corner at (80, 80) and, unless its size is zero, a block standing with its corner at `at`.
@@ -1317,6 +1318,8 @@ TowerBlockSlice slice_block_at_tower(const std::string &type, const std::string 
         out.min = unscaled(bbox.min);
         out.max = unscaled(bbox.max);
     }
+    if (const auto &walls = print.get_fake_wipe_tower().conflict_wall; ! walls.empty())
+        out.brim = std::max(0., - unscaled(get_extents(walls.begin()->second).min.x()));
     return out;
 }
 
@@ -1343,17 +1346,26 @@ TEST_CASE("The conflict check finds an object in the prime tower whatever its wa
     CHECK(across.with_tower);
 }
 
-TEST_CASE("An object beside a Type 1 tower without ribs has no conflict with it", "[Wipe][WipeTower][Regression]")
+TEST_CASE("An object beside a Type 1 tower without ribs has a conflict with it only on its brim", "[Wipe][WipeTower][Regression]")
 {
-    const std::string wall = GENERATE(as<std::string>{}, "rectangle", "cone");
-    const double      gap  = GENERATE(0., 1.); // on the tower's 3 mm brim, as before
-    CAPTURE(wall, gap);
+    const std::string     wall  = GENERATE(as<std::string>{}, "rectangle", "cone");
     const TowerBlockSlice alone = slice_block_at_tower("type1", wall, "0", Vec2d::Zero(), Vec2d::Zero());
-    const Vec2d           size(10., 10.);
-    CHECK_FALSE(slice_block_at_tower("type1", wall, "0", Vec2d(80. - gap - size.x(), 80.), size).conflict);
-    CHECK_FALSE(slice_block_at_tower("type1", wall, "0", Vec2d(80. + alone.max.x() + gap, 80.), size).conflict);
-    CHECK_FALSE(slice_block_at_tower("type1", wall, "0", Vec2d(80., 80. - gap - size.y()), size).conflict);
-    CHECK_FALSE(slice_block_at_tower("type1", wall, "0", Vec2d(80., 80. + alone.max.y() + gap), size).conflict);
+    CHECK_FALSE(alone.conflict);
+    CHECK(alone.brim > 2.);
+    CHECK(alone.brim < 4.);
+    // Against the tower's wall, on the 3 mm brim, and less than a line clear of the brim.
+    for (const double gap : { 0., 1., alone.brim + 0.3 }) {
+        CAPTURE(wall, gap);
+        const bool  on_brim = gap < 2.;
+        const Vec2d size(10., 10.);
+        for (const Vec2d &at : { Vec2d(80. - gap - size.x(), 80.), Vec2d(80. + alone.max.x() + gap, 80.), Vec2d(80., 80. - gap - size.y()),
+                                 Vec2d(80., 80. + alone.max.y() + gap) }) {
+            CAPTURE(at);
+            const TowerBlockSlice both = slice_block_at_tower("type1", wall, "0", at, size);
+            CHECK(both.conflict == on_brim);
+            CHECK(both.with_tower == on_brim);
+        }
+    }
 }
 
 TEST_CASE("The conflict check finds a turned Type 2 tower where it prints", "[Wipe][WipeTower][Regression]")

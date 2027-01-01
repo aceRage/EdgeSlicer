@@ -69,7 +69,13 @@ public:
     // so the "last use" check stays print-wide-index-correct regardless of which object or
     // support layer we are on.
     std::string pre_toolchange(GCode &gcodegen, double print_z);
-    std::string post_toolchange(GCode &gcodegen);
+    // Heats the new tool to its print temperature and waits for it (tool_change_temprature_wait). change_gcode is the
+    // printer's own change G-code as written into the file: with standby_temperature_delta 0 nothing more is written when
+    // that already waited for the temperature. priming: the tool pushes filament right after the change, so it is waited
+    // for whatever tool_change_temprature_wait says, unless change_gcode waited.
+    // first_layer: the next extrusion is on the first layer, whatever layer was printed last (the change to the next
+    // object of a print by object).
+    std::string post_toolchange(GCode &gcodegen, const std::string &change_gcode, bool priming, bool first_layer = false);
     // Edge (U1 tower pre-cool): what fills the Type 2 tower's [tower_precool_gcode] for the current (outgoing) tool:
     // "M400" and "M104 S<max(precool target, standby)> T<tool> ;cooldown tower pre-cool" (no trailing newline), or
     // nothing. Call before the tool change, with the print_z pre_toolchange() will get.
@@ -79,7 +85,7 @@ private:
     // The temperature pre_toolchange() parks the current tool at: 0 on its last use, its idle_temperature, or its print
     // temperature + standby_temperature_delta; std::nullopt when it writes no line.
     std::optional<int> standby_temperature(GCode &gcodegen, double print_z) const;
-    int _get_temp(const GCode &gcodegen) const;
+    int _get_temp(const GCode &gcodegen, bool first_layer = false) const;
 };
 
 class Wipe {
@@ -152,8 +158,8 @@ public:
         m_is_first_print(true),
         m_last_wipe_tower_print_z(print_config.z_offset.value),
         m_z_offset(print_config.z_offset.value),
-        m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(print_config)),
-        m_sparse_layers_combined(wipe_tower_sparse_layers_combined(print_config))
+        m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(print_config, position != nullptr)),
+        m_sparse_layers_combined(wipe_tower_sparse_layers_combined(print_config, position != nullptr))
     {
         // Precomputed rather than accumulated while emitting, so that the clearance validator and
         // the emitter cannot disagree about where the compacted tower sits on any given layer.
@@ -178,6 +184,10 @@ public:
                             bool local_z_unplanned = false,
                             double local_z_nominal_layer_z = -1.);
     bool is_empty_wipe_tower_gcode(GCode &gcodegen, int extruder_id, bool finish_layer);
+    // Whether this layer needs a change to extruder_id that tool_change() would leave out without a word: the tower has
+    // ended, it prints nothing on this layer, or it planned to finish the layer with extruder_id already loaded.
+    // The caller then changes the tool itself. Any other disagreement with the plan still throws.
+    bool misses_tool_change(const GCode &gcodegen, int extruder_id) const;
     // The filament the next planned tool change of this layer starts from, or -1 when none is left.
     int planned_current_tool() const
     {
@@ -454,9 +464,15 @@ public:
     std::string     unretract(double extra = 0., double speed = 0.) { return m_writer.unlift() + m_writer.unretract(extra, speed); }
     // Orca #15144: defer_temp_wait (wait_for_temp_on_wipe_tower) raises the new filament's target ahead
     // of the tool change and leaves the blocking wait to the wipe tower.
-    std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false);
+    // priming: a change of the prime tower's priming lines (see OozePrevention::post_toolchange()).
+    std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false,
+                                 bool priming = false);
+    // Print by object, after the start G-code: M104 S0 for the tools that only later objects print with.
+    std::string     switch_off_later_objects_tools(const std::vector<unsigned int> &printed, const std::vector<unsigned int> &first_object);
+    // set_extruder() without the count of primed tool changes (PrimeIntoModel.hpp).
+    std::string     set_extruder_with_baselines(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming);
     // set_extruder() without the object pressure advance restore (object filament overrides PR 2).
-    std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait);
+    std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming);
     // Emit PA for this filament's active flow variant (Standard / High-Flow), not raw column = id.
     // reset_adaptive=false keeps the two set_extruder sites that historically skipped the reset.
     std::string     set_filament_pressure_advance(unsigned filament_id, bool reset_adaptive = true);
@@ -804,6 +820,9 @@ private:
     // reads on every path, resolved in apply_print_config (the only place the
     // filament options of m_config change during an export).
     ResolvedFilamentFlow                m_filament_flow;
+    // Per filament: the flow (mm3/s) the custom G-codes get for one without a flow limit (filament_max_volumetric_speed
+    // 0), which they would write as F0. Set by _do_export.
+    std::vector<double>                 m_no_limit_flow;
     DynamicConfig                       m_calib_config;
     // Object filament overrides (PR 1): each object's z-hop / retraction / wipe values, written into the active
     // filament's slot of m_config and m_writer.config while the object prints (one ObjectOverrideVisit per visit).
@@ -1199,6 +1218,27 @@ private:
         double safe_z  = 0.;    // of the travels, offsets included
         std::map<const PrintObject*, double> dz; // of the squares
     } m_first_layer_test;
+    // Tools primed in the model instead of on a prime tower (PrimeIntoModel.hpp): what the export measures of it. Off (and
+    // without any effect) on every other print.
+    struct PrimeIntoModelCount {
+        bool                   active    = false;
+        double                 need      = 0.;           // mm3 per tool change
+        std::set<unsigned int> used;
+        size_t                 changes   = 0;            // that need priming
+        size_t                 primed    = 0;            // of them, those that got it before the first visible line
+        size_t                 lost_to_exclude_object = 0; // of the others, those that "Exclude objects" kept from it
+        bool                   pending   = false;        // the tool in use was changed to and printed no visible line yet
+        double                 start     = 0.;           // pending: what the tool had extruded at the change, mm3
+        double                 planned   = 0.;           // pending: what was marked for it, mm3
+        bool                   limited   = false;        // pending: "Exclude objects" kept it from enough
+    } m_prime_into_model;
+    // A tool change is written (`gcode`): count it, unless the printer primes the tool at it, and wait for its first lines.
+    void prime_into_model_tool_change(unsigned int filament, const std::string &gcode);
+    // Before a line of `role`. At the first visible one after a tool change: measures what came out of the tool until then.
+    // Returns a comment for the G-code, or nothing.
+    std::string prime_into_model_measure(ExtrusionRole role);
+    // The slicing notice: the plate is refused, or how many changes got too little.
+    void prime_into_model_notice(Print &print);
     // Reads the test from the print's calibration parameters. Throws a SlicingError when the plate, the process or an offset
     // is not what the test allows. Called when m_config.z_offset holds the filament's Z offset too.
     void prepare_first_layer_test(Print &print, const std::vector<const PrintInstance*> &ordering, unsigned int first_filament);
@@ -1355,6 +1395,8 @@ private:
 };
 
 std::vector<const PrintInstance*> sort_object_instances_by_model_order(const Print& print, bool init_order = false);
+// Printed by layer: the order in which every tool visits the copies on every layer.
+std::vector<const PrintInstance*> print_object_instances_by_layer(const Print& print);
 
 // The overhang data ExtrusionQualityEstimator needs for the object layers in `layers` that process_layer() prepares it
 // for, computed ahead of the generator. `overhang_fan`: the overhang fan can switch on (Orca #14788), which

@@ -12,6 +12,8 @@
 //    filament_map_mode are that plate's own (mcp gaps 13; agent test mode only).
 //  - curr_bed_type, the plate type (mcp gaps 19): the project's through the sidebar's Bed type list, a plate's own as
 //    its Plate Settings dialog sets it (agent test mode only). It goes in a call of its own.
+//  - filament_colour, a filament slot's own colour (agent test mode only): what the slot's colour swatch in the sidebar
+//    does once its dialog is closed with OK. It goes in a call of its own.
 //
 // The rules that need no window (page names, the plate keys) are in McpReach.hpp.
 
@@ -20,30 +22,41 @@
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/FilamentColorUtils.hpp"
+#include "slic3r/GUI/FilamentColourPicker.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/ObjectDataViewModel.hpp"
+#include "slic3r/GUI/ParamsDialog.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/Tab.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/FilamentColorLibrary.hpp"
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PlateBedTypes.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/SettingsFolds.hpp"
+#include "libslic3r/SettingsView.hpp"
+
+#include <wx/button.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -126,6 +139,9 @@ json tab_json(const PanelTab& t, bool shown)
     const int                   selected = t.tab->page_strip() != nullptr ? t.tab->page_strip()->GetSelection() : -1;
     for (size_t i = 0; i < names.size(); ++i)
         pages.push_back({{"index", i}, {"title", names[i].title}, {"label", names[i].label}, {"changed", t.tab->page_strip()->GetItemChanges((unsigned int) i)}});
+    // The user hid these in the Custom settings view: the list on screen has no tab for them.
+    for (const Page* page : t.tab->pages_hidden_by_user())
+        pages.push_back({{"title", into_u8(page->title())}, {"label", into_u8(Tab::translate_category(page->title(), t.tab->type()))}, {"hidden", true}});
     out["pages"]    = std::move(pages);
     out["selected"] = selected >= 0 && selected < int(names.size()) ? json(names[size_t(selected)].title) : json(nullptr);
     return out;
@@ -147,6 +163,57 @@ json panel_json(const std::string& only)
         out["page"]                       = sel >= 0 && sel < int(names.size()) ? json(names[size_t(sel)].title) : json(nullptr);
     }
     return out;
+}
+
+// The settings tab whose sections `where` means: the Process panel's (""), or the one in the open Filament or Printer
+// settings window. With the page it shows.
+std::pair<Tab*, const Page*> sections_page(const std::string& where)
+{
+    Tab* tab = nullptr;
+    if (where.empty() || where == "process") {
+        const std::vector<PanelTab> tabs  = panel_tabs();
+        const PanelTab*             shown = shown_tab(tabs);
+        if (shown == nullptr)
+            fail("not_shown", "The Process panel shows no settings tab: settings_page_select picks one");
+        tab = shown->tab;
+    } else {
+        ParamsDialog* dialog = wxGetApp().params_dialog();
+        tab                  = dialog != nullptr && dialog->IsShown() ? dynamic_cast<Tab*>(dialog->panel()->get_current_tab()) : nullptr;
+        if (tab == nullptr || (tab->fold_kind() == SettingsFoldKind::Printer) != (where == "printer"))
+            fail("not_shown", "The " + where + " settings window is not open: widget_click opens it from the sidebar");
+    }
+    TabCtrl*  strip = tab->page_strip();
+    const int item  = strip != nullptr ? strip->GetSelection() : -1;
+    if (item >= 0)
+        for (const auto& page : tab->get_pages())
+            if (tab->page_shown(*page) && Tab::translate_category(page->title(), tab->type()) == strip->GetItemText((unsigned int) item))
+                return {tab, page.get()};
+    fail("not_shown", "No settings page is shown");
+}
+
+json sections_json(const std::string& where)
+{
+    const auto [tab, page] = sections_page(where);
+    json list              = json::array();
+    for (const ConfigOptionsGroupShp& group : page->m_optgroups) {
+        const bool shown = group->stb != nullptr && !group->title.empty() ? group->stb->IsShown() : group->sizer != nullptr;
+        list.push_back({{"title", into_u8(group->title)}, {"label", into_u8(group->shown_title())},
+                        {"can_fold", bool(group->m_is_folded)}, {"expanded", !group->is_folded()}, {"shown", shown},
+                        {"changed", tab->changed_settings_count(*group)}});
+    }
+    return {{"page", into_u8(page->title())}, {"groups", std::move(list)}};
+}
+
+// The page of `tab` that holds a setting, or nullptr.
+const Page* page_of_setting(Tab& tab, const std::string& key)
+{
+    for (const auto& page : tab.get_pages())
+        for (const ConfigOptionsGroupShp& group : page->m_optgroups)
+            for (const Line& line : group->get_lines())
+                for (const std::string& id : line_option_ids(line))
+                    if (id == key || SettingsViewKeys::base_key(id) == key)
+                        return page.get();
+    return nullptr;
 }
 
 // What settings_page_select selects in the object list, read off the call.
@@ -239,7 +306,53 @@ std::vector<std::string> default_project_keys()
     for (const std::string& key : project_config_keys())
         keys.push_back(key);
     keys.push_back("curr_bed_type");
+    keys.push_back("filament_colour");
     return keys;
+}
+
+// A filament slot's colours as project_get_settings and project_set_settings report them.
+json filament_colour_json(const DynamicPrintConfig& project, std::size_t slot)
+{
+    const auto*         swatches = project.option<ConfigOptionStrings>("filament_colour");
+    const std::string   swatch   = swatches != nullptr && slot < swatches->values.size() ? swatches->values[slot] : std::string();
+    const FilamentColor colour   = FilamentColorUtils::GetFilamentColorFromConfig(&project, slot, swatch); // no list of its own: the one colour
+    const std::string   split    = FilamentColorUtils::GetColourMakeUp(&project, slot).split;
+    return {{"slot", slot}, {"colour", swatch}, {"colours", colour.colors}, {"gradient", colour.IsGradient()}, {"split", split.empty() ? json(nullptr) : json(split)}};
+}
+
+// project_set_settings with filament_colour: the slot's swatch (PlaterPresetComboBox::ChangeExtruderColor), from its dialog's OK on.
+json set_filament_colour(const FilamentColourRequest& wanted)
+{
+    Plater& plater = ui_plater();
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: wait for it (app_wait) first");
+    const std::vector<PlaterPresetComboBox*>& lists = plater.sidebar().combos_filament();
+    if (wanted.slot >= int(lists.size()) || lists[std::size_t(wanted.slot)] == nullptr)
+        throw ToolFailure("No filament slot " + std::to_string(wanted.slot) + ": the project has " + std::to_string(lists.size()) + ", counted from 0",
+                          {{"code", "no_such_slot"}, {"slots", lists.size()}});
+    PlaterPresetComboBox& list = *lists[std::size_t(wanted.slot)];
+    if (list.clr_picker == nullptr || !list.clr_picker->IsEnabled())
+        fail("disabled", "That slot's colour swatch is disabled");
+
+    const std::size_t   slot   = std::size_t(wanted.slot);
+    const FilamentColor colour = FilamentColor::FromColors(wanted.colours, wanted.gradient ? FilamentColorMode::Gradient : FilamentColorMode::Segment);
+    const json          before = filament_colour_json(project_bundle().project_config, slot);
+    // As the dialog leaves it for newly picked colours: equal parts; the slot's rotation, twist and glow stay.
+    FilamentColorUtils::ColourMakeUp make_up = FilamentColorUtils::GetColourMakeUp(&project_bundle().project_config, slot);
+    make_up.split.clear();
+    const json requested{{"slot", slot}, {"colour", colour.PrimaryColor()}, {"colours", colour.colors}, {"gradient", colour.IsGradient()}, {"split", nullptr}};
+    const bool changes = before != requested;
+    if (changes) {
+        RememberFilamentColours(colour.colors); // the dialog's recent colours
+        list.ApplyFilamentColor(colour, &make_up);
+    }
+    const DynamicPrintConfig& now = project_bundle().project_config;
+    return {{"requested", {{"filament_colour", requested}}},
+            {"values", {{"filament_colour", now.option("filament_colour") != nullptr ? json(now.opt_serialize("filament_colour")) : json(nullptr)}}},
+            {"before", before},
+            {"now", filament_colour_json(now, slot)},
+            {"changed", changes},
+            {"recalculates_flush_volumes", changes && wxGetApp().app_config->get("auto_calculate") == "true"}};
 }
 
 // The plate types the sidebar's Bed type list offers, by its rows; none when the printer has one type (the list is grey).
@@ -389,7 +502,7 @@ void register_reach_tools(CommandCatalog& catalog)
         "Objects has nothing selected), `page` (the page picked in its page list) and `tabs`: each tab's list of pages "
         "(index, `title` as settings_page_select takes it, `label` as its tab shows it, `changed`: how many of its settings are changed, "
         "the orange number on its tab: from the saved preset for the process, an own value for an object, part, height range or plate), the page picked, whether it is "
-        "shown and, for the object tabs, `has_target` (it holds an object's, part's or range's settings). It only reads; "
+        "shown, pages the user hid in the Custom settings view (`hidden`, no index) and, for the object tabs, `has_target` (it holds an object's, part's or range's settings). It only reads; "
         "widget_list then reads the rows of the page on screen.",
         object_schema({{"type", tab_prop}}),
         [](const json& args, ToolContext& ctx) {
@@ -405,8 +518,9 @@ void register_reach_tools(CommandCatalog& catalog)
         "object_list) selects that object's row in the object list, with `part` (its index in the object; an object of "
         "one part has no part rows) a part's or modifier's row, or with `min_z` and `max_z` a height range's row; "
         "`page` then picks a page of the page list by its title or label, any case (Quality, Strength, Speed, Support, "
-        "Multimaterial, Others, Filament, ...). An object row turns the switch to Objects unless `region` says otherwise. Nothing "
-        "changes a setting. The page draws a moment later: read it with settings_list_pages and widget_list. Refused: "
+        "Multimaterial, Others, Filament, ...); `setting` instead goes to a setting by its key, as a search result does: its page opens, "
+        "a folded group that holds it opens for this visit, and its field takes the focus. An object row turns the switch to Objects unless `region` says otherwise. Nothing "
+        "changes a setting. A page hidden in the Custom settings view opens as a search result does: its settings show until the view changes (`opened_hidden`). The page draws a moment later: read it with settings_list_pages and widget_list. Refused: "
         "no_such_page (the reply lists the pages), not_shown (Objects with nothing selected has no page to pick). The "
         "sidebar shows on Prepare and Preview; from another tab this shows Prepare.",
         object_schema({{"region", enum_prop({"global", "objects"}, "The Global / Objects switch.")},
@@ -414,7 +528,8 @@ void register_reach_tools(CommandCatalog& catalog)
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "With object: select this part's row (index in the object)."}}},
                        {"min_z", {{"type", "number"}, {"minimum", 0}, {"description", "With object and max_z: select this height range's row."}}},
                        {"max_z", {{"type", "number"}, {"minimum", 0}, {"description", "With object and min_z: the range's top, mm."}}},
-                       {"page", prop("string", "The page to pick, by title or label.")}}),
+                       {"page", prop("string", "The page to pick, by title or label.")},
+                       {"setting", prop("string", "Instead of page: the key of the setting to go to, for example seam_position.")}}),
         [](const json& args, ToolContext& ctx) {
             RowArgs row;
             row.object       = args.is_object() && args.contains("object");
@@ -427,8 +542,14 @@ void register_reach_tools(CommandCatalog& catalog)
             const std::string region = arg_string(args, "region");
             const std::string page   = arg_string(args, "page");
             const bool        paged  = args.is_object() && args.contains("page");
-            if (!row.object && !paged && region.empty())
-                fail("invalid_argument", "Give region, object or page");
+            const std::string setting = arg_string(args, "setting");
+            const bool        jump    = args.is_object() && args.contains("setting");
+            if (!row.object && !paged && !jump && region.empty())
+                fail("invalid_argument", "Give region, object, page or setting");
+            if (paged && jump)
+                fail("invalid_argument", "Give page or setting, not both");
+            if (jump && setting.empty())
+                fail("invalid_argument", "setting names a setting");
             if ((row.part || row.range) && !row.object)
                 fail("invalid_argument", "part, min_z and max_z go with object");
             if (row.part && row.range)
@@ -446,6 +567,7 @@ void register_reach_tools(CommandCatalog& catalog)
                     if (sel != MainFrame::tp3DEditor && sel != MainFrame::tpPreview)
                         frame->select_tab(MainFrame::tp3DEditor);
                 }
+                plater.reveal_sidebar_section(SidebarSections::Section::Process);
                 if (row.object)
                     select_row(plater, row);
                 if (region == "global")
@@ -454,7 +576,36 @@ void register_reach_tools(CommandCatalog& catalog)
                     panel.switch_to_object(false);
                 return json();
             });
-            return ToolResult::ok(ctx.run_ui([page, paged] {
+            if (jump)
+                return ToolResult::ok(ctx.run_ui([setting] {
+                    const std::vector<PanelTab> tabs  = panel_tabs();
+                    const PanelTab*             shown = shown_tab(tabs);
+                    if (shown == nullptr)
+                        fail("not_shown", "The Process panel shows no settings tab: select an object (object) or switch to region global");
+                    if (page_of_setting(*shown->tab, setting) == nullptr)
+                        fail("no_such_setting", "No page of the " + std::string(shown->name) + " tab has the setting \"" + setting + "\"");
+                    shown->tab->activate_option(setting, wxEmptyString);
+                    json reply       = panel_json("");
+                    reply["setting"] = setting;
+                    return reply;
+                }));
+            bool opened = false;
+            if (paged)
+                opened = ctx.run_ui([page]() -> json {
+                    const std::vector<PanelTab> tabs  = panel_tabs();
+                    const PanelTab*             shown = shown_tab(tabs);
+                    if (shown == nullptr || match_settings_page(strip_pages(*shown->tab), page) >= 0)
+                        return false;
+                    const std::vector<const Page*> hidden = shown->tab->pages_hidden_by_user();
+                    std::vector<PageName>          names;
+                    for (const Page* p : hidden)
+                        names.push_back({into_u8(p->title()), into_u8(Tab::translate_category(p->title(), shown->tab->type()))});
+                    const int index = match_settings_page(names, page);
+                    if (index >= 0)
+                        shown->tab->reveal_hidden_settings(*hidden[size_t(index)]);
+                    return index >= 0;
+                }).get<bool>();
+            return ToolResult::ok(ctx.run_ui([page, paged, opened] {
                 json reply = panel_json("");
                 if (!paged)
                     return reply;
@@ -474,10 +625,71 @@ void register_reach_tools(CommandCatalog& catalog)
                 shown->tab->page_strip()->SelectItem(index);
                 reply              = panel_json("");
                 reply["requested"] = names[size_t(index)].title;
+                if (opened)
+                    reply["opened_hidden"] = true;
                 return reply;
             }));
         });
     catalog.add(select);
+
+    const json where_prop = enum_prop({"process", "filament", "printer"}, "process (default): the Process panel, whatever tab it shows; filament or printer: that settings window, which has to be open.");
+
+    NativeCommand groups = inspect_tool(
+        "settings_groups", L("List the groups of a settings page"),
+        "The groups of the settings page on screen (Layer height, Seam, Precision, ...), top to bottom: `title` (English, as "
+        "settings_group_fold takes it), `label` (as shown), `expanded` (false: folded to its title, its rows are not on screen), "
+        "`can_fold` (a group without a title cannot), `shown` (false: the settings view hides it) and `changed`, how many of its "
+        "settings are changed, which a folded title shows. It only reads.",
+        object_schema({{"where", where_prop}}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string where = arg_string(args, "where");
+            return ToolResult::ok(ctx.run_ui([where] { return sections_json(where); }));
+        });
+    groups.group = "Presets";
+    catalog.add(groups);
+
+    catalog.add(change_tool(
+        "settings_group_fold", L("Fold or unfold settings groups"), "Presets",
+        "Fold a group of the settings page on screen to its title or open it again (`expanded`), as a click on the title does: `group` by "
+        "its title or label, any case, or without it every group the page shows. It is remembered for all presets and printers, and "
+        "the object, part, height range and plate tabs share it with the process. No setting changes, and settings_get / settings_set work on a "
+        "folded group as before. The reply is settings_groups'.",
+        object_schema({{"expanded", {{"type", "boolean"}, {"description", "true opens, false folds."}}},
+                       {"group", prop("string", "The group, by title or label; default every group the page shows.")},
+                       {"where", where_prop}},
+                      {"expanded"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string where    = arg_string(args, "where");
+            const std::string group    = arg_string(args, "group");
+            const bool        one      = args.contains("group");
+            const bool        expanded = arg_bool(args, "expanded", true);
+            return ToolResult::ok(ctx.run_ui([where, group, one, expanded] {
+                const auto [tab, page] = sections_page(where);
+                std::vector<PageName>    names;
+                std::vector<std::string> keys;
+                for (const ConfigOptionsGroupShp& g : page->m_optgroups)
+                    if (g->m_is_folded) {
+                        names.push_back({into_u8(g->title), into_u8(g->shown_title())});
+                        keys.push_back(g->view_key);
+                    }
+                std::string clicked;
+                if (one) {
+                    const int index = match_settings_page(names, group);
+                    if (index < 0) {
+                        json titles = json::array();
+                        for (const PageName& n : names)
+                            titles.push_back(n.title);
+                        throw ToolFailure("The page has no group \"" + group + "\" that folds", {{"code", "no_such_group"}, {"groups", std::move(titles)}});
+                    }
+                    clicked = keys[size_t(index)];
+                    keys    = {clicked};
+                } else
+                    keys = tab->foldable_sections(*page);
+                const std::string page_key = page->view_key; // the page may be built again meanwhile
+                tab->fold_sections(page_key, keys, !expanded, clicked);
+                return sections_json(where);
+            }));
+        }));
 
     const json plate_prop = {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list; default the current plate."}};
 
@@ -492,6 +704,8 @@ void register_reach_tools(CommandCatalog& catalog)
         "- curr_bed_type: the plate type (\"Textured PEI Plate\") the sidebar's Bed type shows. `bed_type` has it as `project`, "
         "`plate_own` (the type `plate` has of its own; null: it follows the project), `plate_uses`, and the types to choose from for each "
         "(`project_choices`, `plate_choices`; empty when the printer has one type).\n"
+        "- filament_colour: the colour each filament slot's swatch shows (of several, the first). `filament_colours` has every slot's "
+        "`slot` (from 0), `colour`, `colours`, `gradient` and `split` (the parts' percentages, null for equal ones).\n"
         "`plate_filament_map`: the filament_map and filament_map_mode of `plate` itself; Manual with a map wins over the "
         "project's, Auto For Flush (map null) means it has none of its own.\n"
         "`keys` limits them; without it every key above is returned. A key that is not one of these goes to `unknown`.",
@@ -500,7 +714,7 @@ void register_reach_tools(CommandCatalog& catalog)
                         {{"type", "array"},
                          {"items", {{"type", "string"}}},
                          {"maxItems", 30},
-                         {"description", "Project keys to read; default the tower and flush/filament-map keys."}}}}),
+                         {"description", "Project keys to read; default every key above."}}}}),
         [](const json& args, ToolContext& ctx) {
             std::vector<std::string> keys;
             if (args.is_object() && args.contains("keys"))
@@ -512,7 +726,7 @@ void register_reach_tools(CommandCatalog& catalog)
                 Plater&                   plater  = ui_plater();
                 const int                 plate   = plate_or_current(args, plater.get_partplate_list());
                 const DynamicPrintConfig& project = project_bundle().project_config;
-                json                      values = json::object(), per_plate = json::object(), unknown = json::array(), bed_type;
+                json                      values = json::object(), per_plate = json::object(), unknown = json::array(), bed_type, colours;
                 for (const std::string& key : keys) {
                     if (is_plate_position_key(key)) {
                         values[key]    = tower_at(project, key, plate);
@@ -525,6 +739,11 @@ void register_reach_tools(CommandCatalog& catalog)
                     } else if (is_bed_type_key(key)) {
                         values[key] = bed_type_key_name(project_bed_type());
                         bed_type    = bed_type_json(plater, plate);
+                    } else if (is_filament_colour_key(key)) {
+                        values[key] = project.option(key) != nullptr ? json(project.opt_serialize(key)) : json(nullptr);
+                        colours     = json::array();
+                        for (std::size_t slot = 0; slot < plater.sidebar().combos_filament().size(); ++slot)
+                            colours.push_back(filament_colour_json(project, slot));
                     } else {
                         unknown.push_back(key);
                     }
@@ -534,6 +753,8 @@ void register_reach_tools(CommandCatalog& catalog)
                     out["plate_filament_map"] = plate_map_json(*plater.get_partplate_list().get_plate(plate));
                 if (!bed_type.is_null())
                     out["bed_type"] = std::move(bed_type);
+                if (!colours.is_null())
+                    out["filament_colours"] = std::move(colours);
                 if (!per_plate.empty())
                     out["per_plate"] = std::move(per_plate);
                 if (!unknown.empty())
@@ -565,6 +786,12 @@ void register_reach_tools(CommandCatalog& catalog)
         "Without `plate` it is picked in the sidebar's Bed type list, as a person does: the project's, "
         "and no undo step, as in the app. With `plate` that plate is selected and gets a type of its own, as its Plate Settings does (one "
         "undo step); null or \"Default Plate\" makes it follow the project again. Refused with one_bed_type on a printer without a choice.\n"
+        "- filament_colour, alone in its call and in agent test mode only: the colour of one filament slot, as its colour swatch in the "
+        "sidebar sets it: {slot, colours, gradient}. `slot` counts from 0; `colours` is one \"#RRGGBB\" or up to 4, side by side in equal "
+        "parts; with `gradient` true 2 to 5 that follow each other along the filament. No undo step, as in the app, and a slice made earlier is dropped. "
+        "`recalculates_flush_volumes` true: the app's automatic calculation is on and writes new flush volumes right after the "
+        "reply (project_get_settings reads them). Refused with no_such_slot. A colour of a filament's own list, unequal parts, rotation and glow are "
+        "set in the dialog the swatch opens (widget_click).\n"
         "All values are checked before any is applied: a refusal, or values that are there already (`changed` false), "
         "takes no undo step. Refused: "
         "unknown_key (another key; presets' settings change with settings_set), invalid_value, locked (a locked plate "
@@ -574,7 +801,7 @@ void register_reach_tools(CommandCatalog& catalog)
                         {{"type", "object"},
                          {"minProperties", 1},
                          {"maxProperties", 20},
-                         {"description", "wipe_tower_x/y (mm or {index,value}) and/or flush/filament-map project keys; or curr_bed_type alone."}}}},
+                         {"description", "wipe_tower_x/y (mm or {index,value}) and/or flush/filament-map project keys; or curr_bed_type alone; or filament_colour alone."}}}},
                       {"values"}),
         [](const json& args, ToolContext& ctx) {
             const json values = args.at("values");
@@ -590,6 +817,18 @@ void register_reach_tools(CommandCatalog& catalog)
                     fail("not_test_mode", "A plate's own plate type is set in agent test mode only");
                 const std::optional<std::string> wanted = type.is_string() ? std::optional<std::string>(type.get<std::string>()) : std::nullopt;
                 return ToolResult::ok(ctx.run_ui([args, wanted] { return set_bed_type(args, wanted); }));
+            }
+            if (values.contains("filament_colour")) {
+                if (values.size() != 1)
+                    fail("invalid_argument", "filament_colour goes in a call of its own");
+                if (args.contains("plate"))
+                    fail("invalid_argument", "A filament slot has one colour on every plate: leave plate out");
+                const FilamentColourRequest wanted = parse_filament_colour(values["filament_colour"]);
+                if (!wanted.why.empty())
+                    throw ToolFailure(wanted.why, {{"code", "invalid_value"}, {"key", "filament_colour"}});
+                if (!AgentTestMode::enabled())
+                    fail("not_test_mode", "A filament slot's colour is set in agent test mode only");
+                return ToolResult::ok(ctx.run_ui([wanted] { return set_filament_colour(wanted); }));
             }
             std::vector<std::pair<std::string, double>>              tower_wanted;
             std::vector<std::pair<std::string, std::string>>         config_wanted;
@@ -615,7 +854,7 @@ void register_reach_tools(CommandCatalog& catalog)
                     config_wanted.emplace_back(it.key(), project_setting_text(it.key(), it.value()));
                 } else {
                     throw ToolFailure(it.key() + " is not a project setting this command changes (wipe_tower_x/y, "
-                                                 "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type); presets' "
+                                                 "flush_volumes_matrix, flush_multiplier, filament_map*, curr_bed_type, filament_colour); presets' "
                                                  "settings change with settings_set",
                                       {{"code", "unknown_key"}, {"key", it.key()}});
                 }

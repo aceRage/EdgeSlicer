@@ -101,7 +101,7 @@ SegmentedToggle::SegmentedToggle(wxWindow* parent,
         m_pContainer = new StaticBox(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
         m_pContainer->SetCornerRadius(FromDIP(pill ? g_pillContainerRadius : g_containerRadius));
         m_pContainer->SetBorderWidth(0);
-        m_pContainer->SetMinSize(wxSize(-1, FromDIP(g_containerHeight)));
+        m_pContainer->SetMinSize(wxSize(-1, Label::TextDIP(g_containerHeight, this)));
         m_pContainer->SetBackgroundColor(
             StateColor(std::pair(wxColour(pill ? g_pillContainerBg : g_containerBg), (int)StateColor::Normal)));
         btnParent = m_pContainer;
@@ -123,7 +123,7 @@ SegmentedToggle::SegmentedToggle(wxWindow* parent,
             btn->SetPaddingSize(wxSize(0, 0));
             btn->SetCornerRadius(0);
         } else {
-            btn->SetMinSize(wxSize(FromDIP(g_buttonMinWidth), FromDIP(pill ? g_pillButtonMinHeight : g_buttonMinHeight)));
+            btn->SetMinSize(wxSize(Label::TextDIP(g_buttonMinWidth, this), Label::TextDIP(pill ? g_pillButtonMinHeight : g_buttonMinHeight, this)));
             btn->SetPaddingSize(wxSize(FromDIP(g_buttonPaddingW), FromDIP(g_buttonPaddingH)));
             btn->SetCornerRadius(FromDIP(pill ? g_pillButtonRadius : g_buttonRadius));
             btn->SetFont(Label::Body_12);
@@ -194,6 +194,27 @@ void SegmentedToggle::setButtonMinWidth(int width_dip)
             btn->SetMinSize(wxSize(FromDIP(width_dip), btn->GetMinSize().y));
     if (m_pContainer != nullptr)
         m_pContainer->InvalidateBestSize();
+    InvalidateBestSize();
+    Layout();
+    Fit();
+}
+
+void SegmentedToggle::setHeight(int height)
+{
+    if (m_pContainer == nullptr)
+        return;
+    const bool pill     = m_style == Style::Pill;
+    const int  button_h = height - 2 * FromDIP(pill ? g_pillButtonMarginV : g_buttonMarginV);
+    m_pContainer->SetMinSize(wxSize(-1, height));
+    if (pill)
+        m_pContainer->SetCornerRadius(height / 2.);
+    for (Button* btn : m_buttons) {
+        btn->SetPaddingSize(wxSize(FromDIP(g_buttonPaddingW), 0));
+        btn->SetMinSize(wxSize(btn->GetMinSize().x, button_h));
+        if (pill)
+            btn->SetCornerRadius(button_h / 2.);
+    }
+    m_pContainer->InvalidateBestSize();
     InvalidateBestSize();
     Layout();
     Fit();

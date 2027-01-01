@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -6076,6 +6076,12 @@ msgstr ""
 "충돌 보고서가 켜졌습니다. 기본 설정 > 일반 > 개인 정보 보호에서 다시 끌 수 있"
 "습니다."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"사용자 지정 설정 보기의 레이아웃 파일을 읽을 수 없어 숨겨진 설정이 없습니다."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6151,6 +6157,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 런타임"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6489,6 +6499,26 @@ msgstr "EdgeSlicer - 언어 전환 실패"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"사용자 지정 설정 보기의 레이아웃을 저장하지 못했습니다. EdgeSlicer를 닫을 때"
+"까지는 유지됩니다."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"사용자 지정 설정 보기의 레이아웃 파일이 손상되었습니다. 구성 폴더에 %s(으)로 "
+"보관하고 새 파일을 만들었습니다."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s에 이전 레이아웃이 있습니다. \"보기 사용자 지정\"에서 가져올 수 있습니다."
 
 msgid "Change Region"
 msgstr "지역 변경"
@@ -11569,6 +11599,12 @@ msgstr "출력 작업 준비 중"
 msgid "Abnormal print file data. Please slice again"
 msgstr "비정상적인 출력 파일 데이터입니다. 다시 슬라이스하세요"
 
+msgid "The job is not sent to these printers:"
+msgstr "다음 프린터에는 작업을 보내지 않습니다:"
+
+msgid "Do you want to continue?"
+msgstr "계속하시겠습니까?"
+
 msgid "There is no device available to send printing."
 msgstr "출력을 전송할 수 있는 장치가 없습니다."
 
@@ -13360,6 +13396,15 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Y축에 정렬"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"긴 객체를 그 방향으로 배치할 수 있으면 긴 변이 Y축을 따르도록 회전합니다. 직"
+"접 설정하기 전에는 베드가 움직이는 프린터(i3)에서 레이어별로 출력할 때만 켜"
+"져 있으며, 더 잘 배치되는 경우에만 객체를 회전합니다."
+
 msgid "X-Ray"
 msgstr "엑스레이"
 
@@ -13568,6 +13613,9 @@ msgstr "교정 중"
 
 msgid "No step selected"
 msgstr "선택한 단계가 없습니다"
+
+msgid "The printer is printing."
+msgstr "프린터가 출력 중입니다."
 
 msgid "Auto-record Monitoring"
 msgstr "모니터링 자동 기록"
@@ -14142,6 +14190,9 @@ msgstr "창 레이아웃 재설정"
 
 msgid "Reset to default window layout"
 msgstr "기본 창 레이아웃으로 재설정"
+
+msgid "Sidebar sections"
+msgstr "사이드바 섹션"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "3Dconnexion 설정 표시"
@@ -15405,6 +15456,9 @@ msgstr "취소됨"
 msgid "Cancel upload"
 msgstr "업로드 취소"
 
+msgid "Extruder settings"
+msgstr "압출기 설정"
+
 msgid "Jump to"
 msgstr "다음으로 이동"
 
@@ -15542,6 +15596,23 @@ msgstr ""
 "Bambu Studio에는 표시되지 않는 설정입니다. 시스템 사전 설정과 다르거나, 객체"
 "에서 재정의했거나, 검색에서 열었기 때문에 표시됩니다."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"숨긴 설정입니다. 값이 시스템 사전 설정과 다르거나 객체에서 재정의되어 표시됩"
+"니다."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "숨긴 설정입니다. 값이 아직 저장되지 않아 표시됩니다."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "숨긴 설정입니다. 직접 열었기 때문에 표시됩니다."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "숨김"
+
 msgid "Not in Bambu Studio"
 msgstr "Bambu Studio에 없음"
 
@@ -15613,6 +15684,10 @@ msgstr "재료 설정"
 msgid "Basic"
 msgstr "기본"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "사용자 지정"
+
 msgid "The most used settings."
 msgstr "가장 많이 사용하는 설정입니다."
 
@@ -15626,8 +15701,18 @@ msgstr ""
 "Bambu Studio에서 표시하는 설정을 EdgeSlicer의 배치로 보여 줍니다. 변경한 설정"
 "은 계속 표시됩니다."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"직접 고르는 보기입니다. 설정, 섹션 제목 또는 페이지를 마우스 오른쪽 버튼으로 "
+"클릭하여 숨기세요. 톱니바퀴를 사용해도 됩니다. 변경한 설정은 계속 표시됩니다."
+
 msgid "Settings view"
 msgstr "설정 보기"
+
+msgid "Customize view"
+msgstr "보기 사용자 지정"
 
 msgid "Remove current plate (if not last one)"
 msgstr "현재 플레이트 제거(마지막 플레이트가 아닌 경우)"
@@ -15958,14 +16043,8 @@ msgstr "장비가 연결되었으며 현재 작동 모드입니다"
 msgid "Bed type"
 msgstr "베드 유형"
 
-msgid "Filament Management"
-msgstr "필라멘트 관리"
-
 msgid "Flushing volumes"
 msgstr "버리기 볼륨"
-
-msgid "Color Mixing Match"
-msgstr "색상 혼합 맞춤"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -15983,6 +16062,9 @@ msgstr ""
 "델과 다를 수 있습니다.\n"
 "2. 색상 매핑 목록의 순서는 색상 혼합 목록의 순서와 다를 수 있습니다."
 
+msgid "Color Mixing Match"
+msgstr "색상 혼합 맞춤"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "모델이 감지되지 않습니다. 계속하려면 다색 모델을 가져오세요."
 
@@ -15999,14 +16081,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "필라멘트 및 색상 혼합 목록 업데이트 중..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "AMS에서 필라멘트 목록 동기화"
+msgid "Click to edit preset"
+msgstr "클릭하여 사전 설정 편집"
 
 msgid "Manage filament presets"
 msgstr "필라멘트 사전 설정 관리"
-
-msgid "Click to edit preset"
-msgstr "클릭하여 사전 설정 편집"
 
 msgid "Spool Manager"
 msgstr "스풀 관리자"
@@ -16059,6 +16138,18 @@ msgstr "현재 실제 필라멘트 색상으로는 색상을 맞출 수 없습�
 
 msgid "Search plate, object and part."
 msgstr "플레이트, 객체 및 부품을 검색합니다."
+
+msgid "Move to its own window"
+msgstr "별도 창으로 이동"
+
+msgid "Own column on the left"
+msgstr "왼쪽에 별도 열"
+
+msgid "Own column on the right"
+msgstr "오른쪽에 별도 열"
+
+msgid "Back to the sidebar"
+msgstr "사이드바로 되돌리기"
 
 msgid "Pellet Configuration"
 msgstr "펠릿 구성"
@@ -16163,21 +16254,21 @@ msgstr "압출기 %d의 랙: %smm(랙 순서의 슬롯)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "이 프로젝트의 노즐 크기: %smm."
 
+msgid "No process fits this nozzle size"
+msgstr "이 노즐 크기에 맞는 프로세스가 없습니다"
+
+msgid "Nozzles"
+msgstr "노즐"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "여기에서 출력되는 이 플레이트의 필라멘트: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "이 노즐 크기에 맞는 프로세스가 없습니다"
 
 msgid "Click to change the nozzle."
 msgstr "클릭하여 노즐을 변경합니다."
 
 msgid "Empty slot"
 msgstr "빈 슬롯"
-
-msgid "Extruder settings"
-msgstr "압출기 설정"
 
 msgid "Sync from printer"
 msgstr "프린터에서 동기화"
@@ -16398,6 +16489,13 @@ msgstr ""
 "하거나 EdgeSlicer를 다시 시작하여 시스템 사전 설정에 대한 업데이트가 있는지 "
 "확인하세요."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"다음 슬롯에는 같은 재료의 사전 설정을 찾을 수 없습니다. 슬라이스하기 전에 올"
+"바른 필라멘트를 선택하세요:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -16417,6 +16515,9 @@ msgid ""
 msgstr ""
 "연결된 프린터가 없습니다. AMS(%s)를 사용하시겠습니까? 이후 바뀌었을 수 있으"
 "며, 나중에 목록에서 어떤 필라멘트든 변경할 수 있습니다."
+
+msgid "Synchronize filament list from AMS"
+msgstr "AMS에서 필라멘트 목록 동기화"
 
 msgid "Sync filaments from CANVAS"
 msgstr "CANVAS에서 필라멘트 동기화"
@@ -17746,9 +17847,6 @@ msgstr "검증되지 않은 프린트 헤드의 곡면 상단"
 msgid "I understand the risk, continue"
 msgstr "위험을 이해했으며 계속"
 
-msgid "Do you want to continue?"
-msgstr "계속하시겠습니까?"
-
 msgid "Confirm slicing"
 msgstr "슬라이싱 확인"
 
@@ -17791,6 +17889,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "변경됨: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "슬라이서가 아직 작업 중입니다. 완료된 후 다시 시도하세요."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"플레이트 %1%이(가) 슬라이스 후 변경되었습니다. 다시 슬라이스한 다음 출력하거"
+"나 내보내세요."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"플레이트 %1%이(가) 슬라이스 후 변경되었습니다. 모두 다시 슬라이스한 다음 출력"
+"하거나 내보내세요."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -17888,6 +18007,18 @@ msgstr "이미지를 적용할 수 없습니다."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "이미지 채우기 적용됨: 면 %1%개, 필라멘트 %2%개."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"텍스트 크기 %s%%는 다시 시작한 후에 표시됩니다. 지금 EdgeSlicer를 다시 시작할"
+"까요?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "프로젝트에 저장하지 않은 변경 사항이 있으면 먼저 저장할지 묻습니다."
+
+msgid "Restart now"
+msgstr "지금 다시 시작"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "언어를 전환하려면 애플리케이션을 다시 시작해야 합니다.\n"
@@ -18239,6 +18370,19 @@ msgstr "다크 모드 사용"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "현재 테마에 따라 밝음 또는 어두움이 결정됩니다(주 메뉴 > 테마...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (기본값)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer의 텍스트를 작게 또는 크게 합니다. 텍스트가 있는 행과 버튼도 함께 "
+"바뀌며 아이콘 크기는 그대로입니다. 시스템의 디스플레이 배율에 더해 적용되며 "
+"다시 시작한 후에 표시됩니다."
+
 msgid "Color set"
 msgstr "색상 세트"
 
@@ -18268,6 +18412,31 @@ msgstr "색각 이상 친화(적색약)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "색각 이상 친화(청색약)"
+
+msgid "Settings pages"
+msgstr "설정 페이지"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"사이드바에서 프로세스, 개체, 플레이트 설정 페이지(품질, 강도, 속도 등)를 표시"
+"하는 방법입니다.\n"
+"텍스트 탭: 설정 위에 이름이 있는 탭을 표시합니다.\n"
+"사이드바 옆에 아이콘: 사이드바에서 3D 뷰로 튀어나온 작은 아이콘으로, 설정에 "
+"더 많은 공간을 남깁니다. 아이콘을 가리키면 이름이 표시됩니다. 프로세스 섹션"
+"이 떠 있거나 3D 뷰에 닿지 않는 동안에는 이름이 있는 탭이 표시됩니다."
+
+msgid "Text tabs"
+msgstr "텍스트 탭"
+
+msgid "Icons beside the sidebar"
+msgstr "사이드바 옆에 아이콘"
 
 msgid "Privacy"
 msgstr "개인 정보 보호"
@@ -19445,6 +19614,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "문제 해결"
 
@@ -20015,6 +20195,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"필라멘트 %s의 재료로 설정된 스풀 홀더가 없습니다. 위의 필라멘트를 클릭하고 해"
+"당 스풀이 있는 홀더를 선택하세요."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20123,6 +20311,21 @@ msgstr ""
 "Gcode를 생성할 때 선택한 프린터 유형이 현재 선택한 프린터와 일치하지 않습니"
 "다. 슬라이싱에 동일한 프린터 유형을 사용하는 것이 좋습니다."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"필라멘트 %s은(는) 모두 스풀 홀더 %s에서 출력됩니다. 프린터는 스풀 교체를 위"
+"해 스스로 멈추지 않습니다."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"프린터에는 %s이(가) 스풀 홀더 %s에 있지만, 필라멘트 %s은(는) %s(으)로 슬라이"
+"스되었습니다."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20130,32 +20333,6 @@ msgid ""
 msgstr ""
 "AMS 매핑에 알 수 없는 필라멘트가 있습니다. 필요한 필라멘트인지 확인해주세요. "
 "정상이면 \"확인\"을 눌러 출력을 시작하세요."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"이 작업은 해당 압출기에 프린터에 없는 노즐 크기로 슬라이스되었습니다: %s. 준"
-"비 사이드바에서 노즐 크기를 변경하거나(또는 프린터에서 동기화하고) 다시 슬라"
-"이스하세요."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "사전 설정의 노즐: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "기억된 노즐: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"슬라이스 파일의 노즐 직경이 기억된 노즐과 일치하지 않습니다. 최근에 노즐을 변"
-"경한 경우 장치 > 프린터 부품으로 이동하여 설정을 변경하세요."
 
 #, c-format
 msgid ""
@@ -20192,6 +20369,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "프린터에 필라멘트를 노즐에 어떻게 매핑하는지 요청하는 중..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"슬라이스 전에 선택한 AMS 슬롯이 더 이상 맞지 않아 슬롯을 다시 지정했습니다. "
+"확인하세요."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -20796,6 +20980,9 @@ msgstr "전체 프로필 이름"
 msgid "symbolic profile name"
 msgstr "기호 프로필 이름"
 
+msgid "Frequent"
+msgstr "빈도"
+
 msgid "Line width"
 msgstr "선 너비"
 
@@ -21247,9 +21434,6 @@ msgstr ""
 "클래식 벽: 이 설정은 Arachne용입니다. 가는 부분을 출력하려면 '미세 디테일' 또"
 "는 '얇은 벽 감지'를 켜세요."
 
-msgid "Frequent"
-msgstr "빈도"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -21315,14 +21499,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "쿨 플레이트"
 
+msgid "Smooth Cool Plate"
+msgstr "부드러운 쿨 플레이트"
+
 msgid "Textured Cool Plate"
 msgstr "텍스처 쿨 플레이트"
 
 msgid "Engineering Plate"
 msgstr "엔지니어링 플레이트"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "부드러운 PEI 플레이트 / 고온 플레이트"
+msgid "Smooth PEI Plate"
+msgstr "부드러운 PEI 플레이트"
+
+msgid "Smooth High Temp Plate"
+msgstr "부드러운 고온 플레이트"
 
 msgid "Textured PEI Plate"
 msgstr "텍스처 PEI 플레이트"
@@ -21527,9 +21717,6 @@ msgstr "사용 안 함"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "보조 출력물 냉각 팬(오른쪽)"
-
-msgid "Smooth PEI Plate"
-msgstr "부드러운 PEI 플레이트"
 
 #, c-format
 msgid "Tool %d"
@@ -21945,19 +22132,34 @@ msgstr "현재 값을 재설정하고 전역 값에 연결하려면 클릭합니
 msgid "Click to drop current modify and reset to saved value."
 msgstr "현재 수정 내용을 삭제하고 저장된 값으로 재설정하려면 클릭하세요."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu 보기에서 숨긴 설정"
+msgid "Settings hidden by the settings view"
+msgstr "설정 보기에서 숨긴 설정"
 
 msgid "Show all"
 msgstr "모두 표시"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "설정 보기를 '고급'(모든 설정)으로 전환합니다."
+msgid "You hid every page here, so all of them show."
+msgstr "모든 페이지를 숨겼기 때문에 전부 표시됩니다."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "이 페이지에 숨긴 설정 %d개"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "이 페이지에 EdgeSlicer 설정 %d개 더 있음"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"설정 보기를 바꿀 때까지 표시합니다. 계속 표시하려면 설정을 마우스 오른쪽 버튼"
+"으로 클릭하세요."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "설정 보기를 '고급'(모든 설정)으로 전환합니다."
 
 msgid "Process Settings"
 msgstr "프로세스 설정"
@@ -23854,6 +24056,10 @@ msgid " and %1% more"
 msgstr " 외 %1%개"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1%의 브림을 해당 툴의 도달 가장자리에서 줄였습니다."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1%의 브림을 각 노즐의 도달 가장자리에서 줄였습니다."
 
@@ -23864,6 +24070,13 @@ msgstr "%1%의 브림을 왼쪽 노즐의 도달 가장자리에서 줄였습니
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1%의 브림을 오른쪽 노즐의 도달 가장자리에서 줄였습니다."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr "복사 및 반전 모드가 비워 두는 영역의 가장자리에서 스커트를 줄였습니다."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "스커트를 해당 툴의 도달 가장자리에서 줄였습니다."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "스커트를 각 노즐의 도달 가장자리에서 줄였습니다."
@@ -23928,6 +24141,27 @@ msgid ""
 msgstr ""
 "첫 레이어 테스트의 행은 가장 높은 것부터 가장 낮은 것 순으로 출력해야 합니다."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"툴 교체 %2%회 중 %1%회는 충분한 프라이밍 없이 시작되며, 그중 %3%회는 \"객체 "
+"제외\" 옵션이 켜져 있기 때문입니다. 이 경우 툴은 다음에 출력하는 객체에서만 "
+"프라이밍합니다. 더 많은 교체에서 프라이밍하려면 이 옵션을 끄고, 모든 교체에"
+"서 프라이밍하려면 프라임 타워를 켜십시오."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"툴 교체 %2%회 중 %1%회는 해당 레이어의 채우기나 서포트가 너무 적어 충분한 프"
+"라이밍 없이 시작됩니다. 모든 교체에서 프라이밍하려면 프라임 타워를 켜십시오."
+
 msgid "Honeycomb"
 msgstr "벌집"
 
@@ -23973,13 +24207,11 @@ msgstr "노즐 %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"필라멘트 %1%은(는) %2% 노즐에 지정되어 있지만 %3% 중 일부가 그 노즐이 도달할 "
-"수 있는 영역(%4%)을 벗어납니다: 최대 %5$.1fmm, 위치 X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"필라멘트 %1%의 툴은 %2%에만 도달할 수 있지만 %3%의 일부가 그 밖에 있습니다: "
+"최대 %4$.1f mm, 위치 X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -23987,6 +24219,24 @@ msgid ""
 msgstr ""
 "객체를 플레이트 중앙 쪽으로 옮기거나, 스커트 유형을 '객체당'으로 설정하거나, "
 "스커트를 끄세요."
+
+msgid "Move the object into that area."
+msgstr "객체를 해당 영역 안으로 옮기세요."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr "객체를 해당 영역 안으로 옮기거나, 툴이 도달하는 필라멘트로 출력하세요."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"필라멘트 %1%은(는) %2% 노즐에 지정되어 있지만 %3% 중 일부가 그 노즐이 도달할 "
+"수 있는 영역(%4%)을 벗어납니다: 최대 %5$.1fmm, 위치 X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
 
 #, boost-format
 msgid ""
@@ -24200,6 +24450,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"프라임 타워가 필라멘트 %1%의 툴이 도달할 수 있는 영역(X:%2$.0f-%3$.0f, Y:"
+"%4$.0f-%5$.0f)을 벗어나 있습니다. 프라임 타워를 플레이트 중앙 쪽으로 옮기세"
+"요."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24237,6 +24497,20 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " 이(가) 제외 영역에 너무 가깝습니다. 출력 시 충돌이 발생 할 수 있습니다.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"객체별로 출력하면 헤드가 플레이트를 둘러싼 스커트 또는 드래프트 실드에 부딪힙"
+"니다. 다음 객체를 시작할 때 높이가 %1% mm인데 헤드 아래로는 %2% mm까지만 지나"
+"갈 수 있습니다. 스커트 유형을 객체당으로 설정하거나, 스커트를 낮추거나, 드래"
+"프트 실드를 끄거나, 레이어별로 출력하세요."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -24260,6 +24534,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "이 필라멘트로 출력하는 모든 것 또는 프라임 타워"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"%1%이(가) 필라멘트 %2%의 툴이 도달할 수 있는 영역(%3%)을 벗어나 있습니다."
 
 #, boost-format
 msgid ""
@@ -24694,16 +24973,6 @@ msgstr ""
 "을 만들 수 없습니다. %4%mm 노즐이 베드 위 또는 바로 위에서 출력하므로 첫 레이"
 "어 높이를 그대로 유지합니다. 모델의 바닥을 한 가지 노즐 크기로 출력하거나 레"
 "이어 높이 또는 첫 레이어 높이를 변경하세요."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"큰 노즐을 위한 더 두꺼운 첫 층으로 객체별 출력: 해당 노즐만 베드에 닿는 객체"
-"의 브림은 그 노즐이 플레이트의 첫 레이어 높이로 출력하는데, 너무 얇아 잘 붙"
-"지 않습니다. 레이어별로 출력하거나 해당 객체의 브림을 끄세요."
 
 #, boost-format
 msgid ""
@@ -25199,6 +25468,14 @@ msgstr ""
 "지 않으므로 객체를 옮기거나 브림 날개를 끄세요."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"여러 객체 또는 복사본을 객체별로 출력하므로 특정 높이에 설정한 일시 정지, 필"
+"라멘트 변경 및 사용자 정의 Gcode는 제외됩니다. 사용하려면 레이어별로 출력하세"
+"요."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25252,6 +25529,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1%은(는) 프라임 타워 없이 출력됩니다: 타워를 둘러싼 스커트가 플레이트를 벗어"
+"납니다. 객체를 가장자리에서 멀리 옮기거나 스커트를 끄세요."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25276,6 +25561,23 @@ msgid ""
 msgstr ""
 "%1%은(는) 프라임 타워 없이 출력됩니다. 타워가 계획보다 커져 다른 객체에 너무 "
 "가까워집니다."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1%은(는) 프라임 타워 없이 출력됩니다: 타워 자리에 서포트 또는 라프트가 있습"
+"니다. 타워를 객체에서 더 멀리 드래그하세요."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"객체별 프라임 타워\"에서는 \"드문 레이어 없음\"이 적용되지 않으며, 타워는 "
+"모든 레이어에서 출력됩니다. 타워가 더 낮으면 툴헤드가 옆에 있는 객체에 부딪힙"
+"니다."
 
 #, boost-format
 msgid ""
@@ -25607,12 +25909,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "프린터가 지원하는 베드 유형"
-
-msgid "Smooth Cool Plate"
-msgstr "부드러운 쿨 플레이트"
-
-msgid "Smooth High Temp Plate"
-msgstr "부드러운 고온 플레이트"
 
 msgid "Default bed type"
 msgstr "기본 베드 유형"
@@ -34271,6 +34567,20 @@ msgstr ""
 "직접 온도를 기다려서는 안 됩니다. 비활성화하면 툴 체인지 명령 직후에 온도 대"
 "기가 실행됩니다."
 
+msgid "Prime in the model without a prime tower"
+msgstr "프라임 타워 없이 모델 안에서 프라이밍"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"프라임 타워가 꺼져 있으면 \"객체의 채우기에서 버리기\" 옵션이 각 툴을 벽 출"
+"력 전에 해당 레이어의 채우기에서 프라이밍합니다. \"객체의 서포트에서 버리기"
+"\" 옵션도 켜져 있으면 서포트도 사용합니다. 툴 교체 G-code가 새 툴이 가열될 때"
+"까지 기다리는 툴체인저에만 사용하십시오."
+
 msgid "Ramming line width ratio"
 msgstr "채워넣기 선 너비 비율"
 
@@ -34303,13 +34613,15 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "활성화하면 툴 체인지가 없는 레이어에서는 프라임 타워를 출력하지 않습니다. 툴 "
 "체인지가 있는 레이어에서는 압출기가 아래로 이동해 프라임 타워를 출력하므로, "
 "타워가 모델보다 아래에 놓이고 툴헤드가 거기까지 내려가야 합니다. 이미 출력된 "
 "객체와 충돌하게 되는 배치는 거부됩니다. 모든 레이어에 타워가 필요한 부드러운 "
-"타임랩스에서는 효과가 없습니다."
+"타임랩스에서는 효과가 없습니다. \"객체별 프라임 타워\"에서도 사용되지 않습니"
+"다."
 
 msgid "Combine sparse layers"
 msgstr "드문 레이어 결합"
@@ -36884,24 +37196,86 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "필라멘트 교체 후 버리기는 객체의 채우기 내부에서 수행됩니다. 이렇게 하면 낭비"
 "되는 양이 줄어들고 출력 시간이 단축될 수 있습니다. 벽이 투명 필라멘트로 출력"
 "된 경우 혼합 색상 충전재가 외부에 보입니다. 프라임 타워가 활성화되지 않으면 "
-"적용되지 않습니다."
+"적용되지 않습니다. Snapmaker U1은 프라임 타워 없이도 사용할 수 있습니다. 툴 "
+"교체 후 새 툴은 벽을 출력하기 전에 채우기에서 프라이밍합니다. 프라임 타워를 "
+"끄고 이 옵션을 켜기만 하면 됩니다. 프린터 옵션은 이미 켜져 있습니다. \"객체 "
+"제외\" 옵션이 켜져 있으면 다음에 출력하는 객체에서만 프라이밍합니다. 객체별"
+"로 출력할 때는 작동하지 않습니다."
+
+msgid "Protect light walls"
+msgstr "밝은 벽 보호"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"채우기에 버려진 어두운 색상이 흰색이나 노란색 같은 밝은 벽을 통해 비쳐 보이"
+"지 않게 합니다. 밝은 벽 뒤에 벽과 같은 색상의 꽉 찬 띠를 출력하며, 이 띠에는 "
+"아무것도 버리지 않습니다. 더 안쪽의 채우기에는 계속 버립니다. 필라멘트와 시간"
+"이 더 들고, 채우기에 더 이상 들어가지 않는 양은 프라임 타워나 배출구로 갑니"
+"다. \"객체의 채우기에서 버리기\" 옵션과 함께일 때만 작동하며, 드문 채우기가 "
+"0%인 영역에서는 작동하지 않습니다."
+
+msgid "Protection depth"
+msgstr "보호 깊이"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"밝은 벽 뒤에 있는 꽉 찬 띠의 두께이며, 벽의 안쪽부터 측정합니다. 띠가 두꺼울"
+"수록 더 잘 가려지지만 버릴 수 있는 채우기는 줄어듭니다. 부품 내부가 띠 두 개"
+"보다 좁은 곳은 완전히 채워지며 버리기에 쓰이지 않습니다."
+
+msgid "Light from brightness"
+msgstr "밝은 색 기준 밝기"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"필라멘트 색상의 밝기가 이 값 이상이면 밝은 벽으로 봅니다. 검은색은 0%, 흰색"
+"은 100%입니다. 노란색은 약 93%, 밝은 회색은 약 80%입니다. 값을 낮추면 더 어두"
+"운 색상도 보호합니다. 혼합 색상은 섞어서 나온 색상으로 판단합니다. 색상이 없"
+"는 필라멘트는 보호하지 않습니다."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "필라멘트 교체 후 버리기를 객체의 서포트 안에서 수행합니다. 낭비를 줄이고 출"
 "력 시간을 단축할 수 있습니다. 프라임 타워를 활성화하지 않으면 적용되지 않습니"
 "다. '서포트 접점 필라멘트' 원본이 '가장 가까운 벽'으로 설정된 객체에는 무시되"
-"며, 해당 서포트는 버리기에 사용하지 않고 이미 맞춰진 색을 유지합니다."
+"며, 해당 서포트는 버리기에 사용하지 않고 이미 맞춰진 색을 유지합니다. "
+"Snapmaker U1은 프라임 타워 없이도 사용할 수 있지만 \"객체의 채우기에서 버리기"
+"\" 옵션과 함께 사용할 때만 가능합니다. 툴 교체 후 새 툴은 서포트에서도 프라이"
+"밍합니다."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -38340,10 +38714,15 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"활성화하면 정렬 시 긴 객체를 그 방향으로 배치할 수 있을 때 긴 변이 Y축을 따르"
+"도록 회전합니다. 지정하지 않으면 i3 프린터에서 레이어별로 출력할 때 더 잘 배"
+"치되는 경우에만 객체를 회전하고, 그 외에는 GUI와 마찬가지로 아무것도 회전하"
+"지 않습니다. --allow-rotations와 함께 사용하면 효과가 없습니다."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "정렬 시 돌출 보정 영역을 피하십시오."
@@ -38990,6 +39369,18 @@ msgstr ""
 "객체 %1%: 필라멘트 %2%이(가) 더 큰 노즐의 첫 층 안, 베드 바로 위에서 시작합니"
 "다. 그곳의 가장 낮은 레이어는 그 층이 출력합니다. 부품을 베드 위 또는 그 층 "
 "위에서 시작하게 하세요."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"객체 %1%: 필라멘트 %2%의 벽이 %3%mm 레이어로 출력되는데, %4%mm 노즐에는 너무 "
+"얇습니다. 필라멘트 %5%이(가) 같은 부품의 다른 선을 %6%mm 노즐로 출력하며, 이 "
+"노즐은 더 두꺼운 레이어를 출력할 수 없습니다. 이 부품을 한 가지 노즐 크기로 "
+"출력하거나 레이어 높이를 높이세요."
 
 #, boost-format
 msgid ""
@@ -40956,6 +41347,10 @@ msgstr ""
 "일은 업로드할 수 있습니다."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -41104,6 +41499,68 @@ msgstr ""
 "파일만 업로드하거나, 프린터 읽기를 다시 시도하거나, 프린터의 현재 슬롯 지정으"
 "로 그래도 출력하세요."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "뒤로 가기"
+
 msgid "Checking printer..."
 msgstr "프린터 확인 중..."
 
@@ -41144,6 +41601,9 @@ msgid ""
 msgstr ""
 "필라멘트 %1%은(는) %2%mm 노즐용으로 슬라이스되었지만 %3%의 노즐은 %4%mm입니"
 "다."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box 사용"
@@ -42046,6 +42506,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "미리 설정된 노즐: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "기억된 노즐: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -43120,6 +43584,11 @@ msgstr "ElegooLink 연결이 정상적으로 작동합니다."
 
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLink에 연결할 수 없습니다"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "업로드 파일의 체크섬을 계산하지 못했습니다."
@@ -44431,6 +44900,35 @@ msgstr ""
 "호스트 이름이나 IP 주소(포트는 선택 사항) 또는 전체 http:// 또는 https:// URL"
 "을 입력하세요."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "잘못된 권한 저장 요청입니다."
 
@@ -44713,6 +45211,7 @@ msgstr ""
 "이 플러그인은 신뢰되지 않습니다. 로컬 파일에서 설치할 때 승인하거나, 신뢰할 "
 "수 있는 게시자가 서명한 패키지를 설치하세요."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "%1% 서명"
@@ -44738,6 +45237,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "플러그인 패키지는 .py 또는 .whl 파일이어야 합니다. 받은 값: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -44864,6 +45368,118 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "슬라이싱 파이프라인 플러그인 '%1%' 오류: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"\"%1%\"에 OS 샌드박스를 적용할 수 없습니다.\n"
+"\n"
+"OS 샌드박스가 없으면 플러그인이 이 계정의 파일 시스템 및 네트워크 접근 권한으"
+"로 실행됩니다. 기본값은 실행하지 않는 것입니다.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\"이(가) 로컬 네트워크의 장치와 통신하려고 합니다.\n"
+"\n"
+"집이나 직장의 프린터 및 기타 장치를 이 플러그인에 맡겨도 된다고 신뢰하는 경우"
+"에만 허용하세요. 나중에 '홈 > 플러그인'에서 변경할 수 있습니다."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\"이(가) 이 컴퓨터의 서비스와 통신하려고 합니다: %2%\n"
+"\n"
+"EdgeSlicer는 해당 웹 요청을 이 포트로만 전달합니다(예: 로컬 Spoolman, "
+"Moonraker 또는 OctoPrint). 이 서비스를 이 플러그인에 맡겨도 된다고 신뢰하는 "
+"경우에만 허용하세요. 나중에 '홈 > 플러그인'에서 변경할 수 있습니다."
+
+msgid "Localhost access"
+msgstr "localhost 접근"
+
+msgid "Local network access"
+msgstr "로컬 네트워크 접근"
+
+msgid "Don't allow"
+msgstr "허용 안 함"
+
+msgid "Allow"
+msgstr "허용"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "플러그인 샌드박스를 사용할 수 없음"
+
+msgid "Don't run"
+msgstr "실행 안 함"
+
+msgid "Run anyway"
+msgstr "그래도 실행"
+
 msgid "Missing plugin"
 msgstr "플러그인 없음"
 
@@ -44935,18 +45551,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "플러그인의 일부 파일을 삭제할 수 없습니다."
-
-msgid "Localhost access"
-msgstr "localhost 접근"
-
-msgid "Local network access"
-msgstr "로컬 네트워크 접근"
-
-msgid "Don't allow"
-msgstr "허용 안 함"
-
-msgid "Allow"
-msgstr "허용"
 
 msgid "The localhost setting could not be saved."
 msgstr "localhost 설정을 저장할 수 없습니다."
@@ -45050,6 +45654,49 @@ msgstr "이 플러그인에는 실행할 스크립트 기능이 없습니다."
 
 msgid "The script could not be started."
 msgstr "스크립트를 시작할 수 없습니다."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "출력 중인 작업이 없습니다."
@@ -45506,6 +46153,14 @@ msgstr "곡면이며(레이어 한 개 이상 올라감) 충분히 큰 상단 �
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"곡면 상단 표면이 프린트 베드에 너무 가까워 첫 레이어(Z %1%mm) 위에 곡면 레이"
+"어가 들어갈 수 없습니다."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -45579,19 +46234,12 @@ msgstr "곡면 레이어 %1%의 채우기를 만들 수 없습니다."
 msgid "no curved path could be built on its top surface."
 msgstr "상단 표면에 곡면 경로를 만들 수 없습니다."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"곡면 이동의 높이가 유효하지 않게 됩니다(개발자 재정의로 변경할 수 없음)."
+msgid "a curved move would get an invalid height."
+msgstr "곡면 이동의 높이가 유효하지 않게 됩니다."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다(개발자 재정"
-"의로 변경할 수 없음)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다."
 
 #, boost-format
 msgid ""
@@ -45617,6 +46265,13 @@ msgid ""
 msgstr ""
 "부분 곡면: Z %1%mm 아래에서는 곡면 옆의 객체 일부가 프린트 헤드가 지날 위치"
 "에 있으므로 곡면 레이어는 그 위에서 시작합니다."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"부분 곡면: 곡면이 프린트 베드에 너무 가까이 내려옵니다. 곡면 레이어는 첫 레이"
+"어보다 위에 있어야 합니다."
 
 #, boost-format
 msgid ""
@@ -45783,10 +46438,10 @@ msgstr "수평 윗면이 아님 %1%개"
 msgid "%1% in a pocket"
 msgstr "오목한 곳 안 %1%개"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "솔리드로 출력 %1%개 (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "윗면이 막힌 곳 %1%개 (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -45798,7 +46453,7 @@ msgstr "너무 작음 %1%개"
 msgid "%1% in other solid layers"
 msgstr "다른 솔리드 레이어 안 %1%개"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "상단 레이어 없음: %1%."
@@ -46550,6 +47205,23 @@ msgstr ""
 msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "온도는 필라멘트의 열변형 온도를 초과해서는 안 됩니다"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"슬롯 %1%에는 최대 %3%까지만 가열할 수 있는 %2%이(가) 들어 있습니다. 온도를 낮"
+"추거나 먼저 AMS에서 꺼내세요."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"슬롯 %1%의 필라멘트(%2%)는 건조 온도를 알 수 없으므로 PLA의 한계인 %3%이(가) "
+"적용됩니다. 슬롯의 필라멘트를 설정하거나 먼저 AMS에서 꺼내세요."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "최소 시간 값은 1보다 작을 수 없습니다."
@@ -47644,9 +48316,6 @@ msgstr "AMS 없음"
 msgid "external spool (%s)"
 msgstr "외부 스풀(%s)"
 
-msgid "no usable nozzle"
-msgstr "사용할 수 있는 노즐 없음"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -47701,8 +48370,26 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "필라멘트 %d: %s 슬롯에 더 이상 필라멘트가 장착되어 있지 않습니다."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s 압출기에는 이 프로젝트의 직경에 맞는 사용 가능한 노즐이 없습니다."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"이 작업은 해당 압출기에 프린터에 없는 노즐 크기로 슬라이스되었습니다: %s. 준"
+"비 사이드바에서 노즐 크기를 변경하거나(또는 프린터에서 동기화하고) 다시 슬라"
+"이스하세요."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"슬라이스 파일의 노즐 직경이 기억된 노즐과 일치하지 않습니다. 최근에 노즐을 변"
+"경한 경우 장치 > 프린터 부품으로 이동하여 설정을 변경하세요."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "사전 설정의 노즐: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -49650,7 +50337,15 @@ msgstr "카탈로그"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -51887,9 +52582,6 @@ msgstr "색상 균등 배분"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "최근, 라이브러리 및 기타 홈 섹션으로 돌아가기"
 
-msgid "Go back"
-msgstr "뒤로 가기"
-
 msgid "Forward"
 msgstr "앞으로"
 
@@ -52800,9 +53492,6 @@ msgstr "지금은 여기에서 이 파일을 시작할 수 없습니다."
 
 msgid "The printer has a paused print."
 msgstr "프린터에 일시정지된 출력이 있습니다."
-
-msgid "The printer is printing."
-msgstr "프린터가 출력 중입니다."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "다른 작업을 시작하기 전에 해당 작업을 완료하거나 취소하세요."
@@ -54598,12 +55287,6 @@ msgstr ""
 "\"%s\" 테마를 적용했습니다. 글꼴은 다시 시작한 후 표시됩니다: 지금 EdgeSlicer"
 "를 다시 시작하시겠습니까?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "프로젝트에 저장하지 않은 변경 사항이 있으면 먼저 저장할지 묻습니다."
-
-msgid "Restart now"
-msgstr "지금 다시 시작"
-
 msgid "Choose a theme"
 msgstr "테마 선택"
 
@@ -54817,6 +55500,9 @@ msgstr "허브에서 거부했습니다(%1%)."
 msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "슬라이스한 파일(.gcode, .gcode.3mf)을 끌어다 놓아 작업 목록에 추가하세요"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "슬라이스한 파일을 작업 목록에 추가"
@@ -57574,9 +58260,6 @@ msgstr "개인 재료 통계"
 msgid "IP-Address"
 msgstr "IP 주소"
 
-msgid "Nozzles"
-msgstr "노즐"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -57642,6 +58325,17 @@ msgstr "CrealityPrint에 성공적으로 연결했습니다!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "CrealityPrint에 연결할 수 없습니다"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "ESP3D에 대한 연결이 올바르게 작동합니다."
@@ -57893,6 +58587,14 @@ msgstr "플러그인 패키지가 이미 로드되었습니다: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "유형 %1% 및 이름 '%2%'의 기능 충돌"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "중복된 플러그인 키가 발견되었습니다: %1%"
@@ -57985,57 +58687,6 @@ msgstr "플러그인 시스템을 종료하는 중입니다."
 
 msgid "Plugin permission request denied"
 msgstr "플러그인 권한 요청이 거부되었습니다"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"\"%1%\"에 OS 샌드박스를 적용할 수 없습니다.\n"
-"\n"
-"OS 샌드박스가 없으면 플러그인이 이 계정의 파일 시스템 및 네트워크 접근 권한으"
-"로 실행됩니다. 기본값은 실행하지 않는 것입니다.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\"이(가) 로컬 네트워크의 장치와 통신하려고 합니다.\n"
-"\n"
-"집이나 직장의 프린터 및 기타 장치를 이 플러그인에 맡겨도 된다고 신뢰하는 경우"
-"에만 허용하세요. 나중에 '홈 > 플러그인'에서 변경할 수 있습니다."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\"이(가) 이 컴퓨터의 서비스와 통신하려고 합니다: %2%\n"
-"\n"
-"EdgeSlicer는 해당 웹 요청을 이 포트로만 전달합니다(예: 로컬 Spoolman, "
-"Moonraker 또는 OctoPrint). 이 서비스를 이 플러그인에 맡겨도 된다고 신뢰하는 "
-"경우에만 허용하세요. 나중에 '홈 > 플러그인'에서 변경할 수 있습니다."
-
-msgid "Plugin sandbox unavailable"
-msgstr "플러그인 샌드박스를 사용할 수 없음"
-
-msgid "Don't run"
-msgstr "실행 안 함"
-
-msgid "Run anyway"
-msgstr "그래도 실행"
 
 msgid "Text for QR code is empty."
 msgstr "QR 코드의 텍스트가 비어 있습니다."
@@ -58686,6 +59337,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "객체에 구울 외벽이 없습니다 - 먼저 플레이트를 슬라이스하세요"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1% 노즐은 필라멘트 %2%(%3% mm %4%)을(를) 출력할 수 없습니다."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": mm 단위의 노즐 직경이 아닙니다"
 
@@ -58762,10 +59417,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "필라멘트 %1%은(는) %2%에서 출력하도록 설정되어 있지만, 해당 랙의 노즐은 %3%개"
 "입니다."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1% 노즐은 필라멘트 %2%(%3% mm %4%)을(를) 출력할 수 없습니다."
 
 #, boost-format
 msgid ""
@@ -59117,6 +59768,11 @@ msgstr ""
 "CFS가 장착된 슬롯이 없다고 보고하여 매핑할 것이 없습니다. 플레이트는 슬라이스"
 "한 그대로 전송됩니다."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "이 장치에는 주소가 없습니다"
 
@@ -59268,6 +59924,223 @@ msgstr "이 컴퓨터나 로컬 네트워크로의 링크는 허용되지 않습
 
 msgid "The link redirects too many times."
 msgstr "링크가 너무 여러 번 리디렉션됩니다."
+
+msgid "Fold all on this page"
+msgstr "이 페이지 모두 접기"
+
+msgid "Unfold all on this page"
+msgstr "이 페이지 모두 펼치기"
+
+msgid "New section"
+msgstr "새 섹션"
+
+msgid "Rename section"
+msgstr "섹션 이름 변경"
+
+msgid "Remove section from Frequent"
+msgstr "섹션을 \"빈도\"에서 제거"
+
+msgid "Add section to Frequent"
+msgstr "섹션을 \"빈도\"에 추가"
+
+msgid "Hide the extruder pages"
+msgstr "압출기 페이지 숨기기"
+
+msgid "Show the extruder pages"
+msgstr "압출기 페이지 표시"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "\"%s\" 페이지 숨기기"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "\"%s\" 페이지 표시"
+
+msgid "Hide this section"
+msgstr "이 섹션 숨기기"
+
+msgid "Show this section"
+msgstr "이 섹션 표시"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "\"%s\" 섹션 숨기기"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "\"%s\" 섹션 표시"
+
+msgid "Move to section"
+msgstr "섹션으로 이동"
+
+msgid "Add to Frequent"
+msgstr "\"빈도\"에 추가"
+
+msgid "Remove from Frequent"
+msgstr "\"빈도\"에서 제거"
+
+msgid "Show this setting again"
+msgstr "이 설정 다시 표시"
+
+msgid "Hide this setting"
+msgstr "이 설정 숨기기"
+
+msgid "No section"
+msgstr "섹션 없음"
+
+msgid "Name of the section:"
+msgstr "섹션 이름:"
+
+msgid "empty, not shown"
+msgstr "비어 있음, 표시되지 않음"
+
+msgid "changed: stays visible"
+msgstr "변경됨: 계속 표시"
+
+msgid "on objects and parts"
+msgstr "객체 및 부품용"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d개 숨김"
+
+msgid "Start from"
+msgstr "기준 보기"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"이 보기의 바탕이 되는 보기입니다. 다른 보기를 선택해도 숨기거나 추가한 항목"
+"은 유지됩니다."
+
+msgid "Filter settings"
+msgstr "설정 필터"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr "파일에서 레이아웃을 불러옵니다. 확인 또는 적용을 클릭하면 사용됩니다."
+
+msgid "Save the layout shown here to a file."
+msgstr "여기에 표시된 레이아웃을 파일로 저장합니다."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"\"빈도\"는 프로세스 설정의 첫 번째 페이지입니다. 여기에 추가한 설정은 원래 페"
+"이지에도 그대로 남습니다."
+
+msgid "A section of your own on the Frequent page."
+msgstr "\"빈도\" 페이지에 만드는 나만의 섹션입니다."
+
+msgid "Reset this page"
+msgstr "이 페이지 초기화"
+
+msgid "Reset all"
+msgstr "모두 초기화"
+
+msgid "One page has to stay visible."
+msgstr "한 페이지는 표시되어 있어야 합니다."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr "프로세스, 필라멘트, 프린터 설정에서 숨긴 항목을 모두 다시 표시할까요?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "\"빈도\" 페이지가 기본 설정으로 돌아갑니다."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "확인 및 적용을 누르면 설정이 사용자 지정 보기로 전환됩니다."
+
+msgid "Settings view layout"
+msgstr "설정 보기 레이아웃"
+
+msgid "Import a settings view layout"
+msgstr "설정 보기 레이아웃 가져오기"
+
+msgid "The file cannot be read."
+msgstr "파일을 읽을 수 없습니다."
+
+msgid "The file holds no settings view layout."
+msgstr "파일에 설정 보기 레이아웃이 없습니다."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"더 새로운 EdgeSlicer에서 만든 레이아웃입니다. 이 버전이 알지 못하는 내용은 제"
+"외됩니다."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"레이아웃을 불러왔습니다. 사용하려면 확인 또는 적용을, 되돌리려면 실행 취소를 "
+"클릭하세요."
+
+msgid "Export the settings view layout"
+msgstr "설정 보기 레이아웃 내보내기"
+
+msgid "The file could not be saved."
+msgstr "파일을 저장하지 못했습니다."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "%1% 압출기에 사용할 수 있는 노즐이 없습니다. 출력하기 전에 확인하세요."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1% 압출기와 랙에 이 프로젝트에서 사용하는 %2% mm 노즐이 없습니다. 출력하기 "
+"전에 추가하세요."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"프린터가 %1% 압출기의 노즐 크기를 보고하지 않습니다. 이 프로젝트는 %2% mm를 "
+"사용합니다. 출력하기 전에 노즐을 확인하세요."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1% 압출기의 노즐은 %2% mm인데 이 프로젝트는 %3% mm를 사용합니다. 출력하기 전"
+"에 교체하세요."
+
+msgid "no usable nozzle"
+msgstr "사용할 수 있는 노즐 없음"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "현재 %1% mm, 필요 %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"객체별 출력에서는 툴 교체 시 채우기에서 프라이밍하지 않습니다. 레이어별로 출"
+"력하거나 프라임 타워를 켜십시오."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"나선형 꽃병 모드에서는 채우기를 출력하지 않으므로 툴 교체 시 채우기에서 프라"
+"이밍하지 않습니다."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"부드러운 타임랩스에는 프라임 타워가 필요하므로 툴 교체 시 채우기에서 프라이밍"
+"하지 않습니다."
 
 #. hint:Precise wall
 msgid ""
@@ -59644,6 +60517,102 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "필라멘트 교체 후 버리기는 객체의 채우기 내부에서 수행됩니다. 이렇게 하면 "
+#~ "낭비되는 양이 줄어들고 출력 시간이 단축될 수 있습니다. 벽이 투명 필라멘트"
+#~ "로 출력된 경우 혼합 색상 충전재가 외부에 보입니다. 프라임 타워가 활성화되"
+#~ "지 않으면 적용되지 않습니다."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "필라멘트 교체 후 버리기를 객체의 서포트 안에서 수행합니다. 낭비를 줄이고 "
+#~ "출력 시간을 단축할 수 있습니다. 프라임 타워를 활성화하지 않으면 적용되지 "
+#~ "않습니다. '서포트 접점 필라멘트' 원본이 '가장 가까운 벽'으로 설정된 객체에"
+#~ "는 무시되며, 해당 서포트는 버리기에 사용하지 않고 이미 맞춰진 색을 유지합"
+#~ "니다."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "사이드바에서 프로세스, 개체, 플레이트 설정 페이지(품질, 강도, 속도 등)를 "
+#~ "표시하는 방법입니다.\n"
+#~ "텍스트 탭: 설정 위에 이름이 있는 탭을 표시합니다.\n"
+#~ "사이드바 옆에 아이콘: 사이드바에서 3D 뷰로 튀어나온 작은 아이콘으로, 설정"
+#~ "에 더 많은 공간을 남깁니다. 아이콘을 가리키면 이름이 표시됩니다. 사이드바"
+#~ "가 떠 있는 동안에는 이름이 있는 탭이 표시됩니다."
+
+#~ msgid "Filament Management"
+#~ msgstr "필라멘트 관리"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu 보기에서 숨긴 설정"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "%s 압출기에는 이 프로젝트의 직경에 맞는 사용 가능한 노즐이 없습니다."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "큰 노즐을 위한 더 두꺼운 첫 층으로 객체별 출력: 해당 노즐만 베드에 닿는 객"
+#~ "체의 브림은 그 노즐이 플레이트의 첫 레이어 높이로 출력하는데, 너무 얇아 "
+#~ "잘 붙지 않습니다. 레이어별로 출력하거나 해당 객체의 브림을 끄세요."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "활성화하면 툴 체인지가 없는 레이어에서는 프라임 타워를 출력하지 않습니다. "
+#~ "툴 체인지가 있는 레이어에서는 압출기가 아래로 이동해 프라임 타워를 출력하"
+#~ "므로, 타워가 모델보다 아래에 놓이고 툴헤드가 거기까지 내려가야 합니다. 이"
+#~ "미 출력된 객체와 충돌하게 되는 배치는 거부됩니다. 모든 레이어에 타워가 필"
+#~ "요한 부드러운 타임랩스에서는 효과가 없습니다."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "곡면 이동의 높이가 유효하지 않게 됩니다(개발자 재정의로 변경할 수 없음)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "곡면 이동이 첫 레이어(Z %2%mm)보다 낮은 Z %1%mm에 도달하게 됩니다(개발자 "
+#~ "재정의로 변경할 수 없음)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "솔리드로 출력 %1%개 (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "부드러운 PEI 플레이트 / 고온 플레이트"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

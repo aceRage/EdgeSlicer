@@ -33,6 +33,7 @@
 #include "Widgets/SpinInput.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/TextCtrl.h"
+#include "Widgets/TextSize.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginPickerDialog.hpp"
 #include "PluginsConfigDialog.hpp"
@@ -337,7 +338,7 @@ void Field::PostInitialize()
 
 // Values of width to alignments of fields
 int Field::def_width()			{ return 8; }
-int Field::def_width_wider()	{ return 12; }
+int Field::def_width_wider()	{ return TextSize::field_width_em(12, TextSize::percent()); }
 int Field::def_width_thinner()	{ return 4; }
 
 void Field::on_kill_focus()
@@ -996,6 +997,12 @@ void TextCtrl::BUILD() {
         : builder2.build(m_parent, "", "", "", wxDefaultPosition, size, wxTE_PROCESS_ENTER);
     temp->SetLabel(_L(m_opt.sidetext));
 	auto text_ctrl = m_opt.multiline ? (wxTextCtrl *)temp : ((TextInput *) temp)->GetTextCtrl();
+    if (m_opt.multiline) {
+        // A box used again has the height of the setting it was for: start as a new one does.
+        text_ctrl->ChangeValue(wxEmptyString);
+        temp->InvalidateBestSize();
+        temp->SetInitialSize(size);
+    }
     text_ctrl->SetLabel(text_value);
     temp->SetSize(size);
     m_combine_side_text = !m_opt.multiline;
@@ -2168,7 +2175,7 @@ void ColourPicker::draw_bmp_btn(wxColourPickerCtrl* field, wxColour color)
             dc2.DrawRectangle(wxRect(padding, padding, btn_sz.x - 2 * padding, btn_sz.y - 2 * padding));
         } else { // Draw Pick text
             // Label::Body_14 rendered much bolder with wxGCDC
-            dc2.SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
+            dc2.SetFont(Label::ScaledFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL)));
             wxString text    = _L("Pick") + " " + dots;
             wxSize   text_sz = dc2.GetTextExtent(text);
             dc2.SetTextForeground(StateColor::darkModeColorFor(wxColour("#262E30")));

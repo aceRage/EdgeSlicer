@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -6283,6 +6283,13 @@ msgstr ""
 "Звіти про збої увімкнено. Знову вимкнути їх можна в «Налаштування > Загальні "
 "> Приватність»."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Не вдається прочитати файл компонування власного вигляду налаштувань, тому "
+"жодне налаштування не приховане."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6358,6 +6365,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "Середовище виконання WebView2"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6710,6 +6721,27 @@ msgstr "EdgeSlicer - Не вдалося перемкнути мову"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Не вдалося зберегти компонування власного вигляду налаштувань. Воно діє до "
+"закриття EdgeSlicer."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Файл компонування власного вигляду налаштувань був пошкоджений. Його "
+"збережено як %s у теці конфігурації, і створено новий."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s містить попереднє компонування: його можна імпортувати у вікні "
+"«Налаштувати вигляд»."
 
 msgid "Change Region"
 msgstr "Змінити регіон"
@@ -11912,6 +11944,12 @@ msgstr "Підготовка завдання для друку"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Неправильні дані файлу друку. Будь ласка, наріжте знову"
 
+msgid "The job is not sent to these printers:"
+msgstr "Завдання не надсилається на ці принтери:"
+
+msgid "Do you want to continue?"
+msgstr "Ви хочете продовжувати?"
+
 msgid "There is no device available to send printing."
 msgstr "Немає пристрою для надсилання друку."
 
@@ -13748,6 +13786,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Розташувати вздовж осі Y"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Повертати довгі об'єкти так, щоб їхня довга сторона йшла вздовж осі Y, якщо "
+"вони так вміщуються. Доки ви не зміните цей параметр, його ввімкнено лише "
+"для принтерів із рухомим столом (i3) під час пошарового друку, і тоді об'єкт "
+"повертається лише там, де це покращує розміщення."
+
 msgid "X-Ray"
 msgstr "Рентген"
 
@@ -13960,6 +14008,9 @@ msgstr "Калібрування"
 
 msgid "No step selected"
 msgstr "Не вибрано крок"
+
+msgid "The printer is printing."
+msgstr "Принтер друкує."
 
 msgid "Auto-record Monitoring"
 msgstr "Автозапис Моніторингу"
@@ -14551,6 +14602,9 @@ msgstr "Скинути розташування вікон"
 
 msgid "Reset to default window layout"
 msgstr "Скидання до стандартного вигляду вікна"
+
+msgid "Sidebar sections"
+msgstr "Розділи бічної панелі"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "Показати налаштування 3Dconnexion"
@@ -15891,6 +15945,9 @@ msgstr "Скасовано"
 msgid "Cancel upload"
 msgstr "Скасувати завантаження"
 
+msgid "Extruder settings"
+msgstr "Налаштування екструдера"
+
 msgid "Jump to"
 msgstr "Перейти до"
 
@@ -16030,6 +16087,25 @@ msgstr ""
 "Не показується в Bambu Studio. Показано, бо відрізняється від системного "
 "пресета, його перевизначає об'єкт або ви відкрили його з пошуку."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Ви приховали це налаштування. Воно показане, бо його значення відрізняється "
+"від системного профілю або його перевизначає об'єкт."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Ви приховали це налаштування. Воно показане, бо його значення ще не "
+"збережено."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Ви приховали це налаштування. Воно показане, бо ви його відкрили."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Приховано"
+
 msgid "Not in Bambu Studio"
 msgstr "Немає в Bambu Studio"
 
@@ -16102,6 +16178,10 @@ msgstr "Налаштування матеріалу"
 msgid "Basic"
 msgstr "Базовий"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Власний"
+
 msgid "The most used settings."
 msgstr "Найуживаніші налаштування."
 
@@ -16115,8 +16195,19 @@ msgstr ""
 "Налаштування, які показує Bambu Studio, у компонуванні EdgeSlicer. Змінені "
 "вами налаштування залишаються видимими."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Ваш власний вибір: клацніть правою кнопкою налаштування, заголовок розділу "
+"або сторінку, щоб приховати їх, або скористайтеся шестернею. Змінені вами "
+"налаштування залишаються видимими."
+
 msgid "Settings view"
 msgstr "Вигляд налаштувань"
+
+msgid "Customize view"
+msgstr "Налаштувати вигляд"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Видалити поточну пластину (якщо вона не остання)"
@@ -16454,14 +16545,8 @@ msgstr "Машину підключено, і зараз вона в робоч�
 msgid "Bed type"
 msgstr "Тип столу"
 
-msgid "Filament Management"
-msgstr "Керування філаментом"
-
 msgid "Flushing volumes"
 msgstr "Об'єми промивки"
-
-msgid "Color Mixing Match"
-msgstr "Підбір змішування кольорів"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16480,6 +16565,9 @@ msgstr ""
 "2. Порядок у списку зіставлення кольорів може відрізнятися від порядку в "
 "списку змішування кольорів."
 
+msgid "Color Mixing Match"
+msgstr "Підбір змішування кольорів"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "Модель не виявлено. Імпортуйте багатоколірну модель, щоб продовжити."
 
@@ -16496,14 +16584,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Оновлення списків філаментів і змішування кольорів..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Синхронізувати список філаментів з AMS"
+msgid "Click to edit preset"
+msgstr "Натисніть, щоб редагувати профіль"
 
 msgid "Manage filament presets"
 msgstr "Керування пресетами філаменту"
-
-msgid "Click to edit preset"
-msgstr "Натисніть, щоб редагувати профіль"
 
 msgid "Spool Manager"
 msgstr "Менеджер котушок"
@@ -16556,6 +16641,18 @@ msgstr "Неможливо підібрати колір із поточних �
 
 msgid "Search plate, object and part."
 msgstr "Пошук пластини, об’єкта і деталі."
+
+msgid "Move to its own window"
+msgstr "Перемістити в окреме вікно"
+
+msgid "Own column on the left"
+msgstr "Окрема колонка ліворуч"
+
+msgid "Own column on the right"
+msgstr "Окрема колонка праворуч"
+
+msgid "Back to the sidebar"
+msgstr "Повернути на бічну панель"
 
 msgid "Pellet Configuration"
 msgstr "Конфігурація гранул"
@@ -16661,21 +16758,21 @@ msgstr "Стійка екструдера %d: %s мм (слоти в поряд�
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Розміри сопел у цьому проєкті: %s мм."
 
+msgid "No process fits this nozzle size"
+msgstr "Жоден процес не підходить для цього розміру сопла"
+
+msgid "Nozzles"
+msgstr "Сопла"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Філаменти на цій пластині, що друкуються тут: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Жоден процес не підходить для цього розміру сопла"
 
 msgid "Click to change the nozzle."
 msgstr "Натисніть, щоб змінити сопло."
 
 msgid "Empty slot"
 msgstr "Порожній слот"
-
-msgid "Extruder settings"
-msgstr "Налаштування екструдера"
 
 msgid "Sync from printer"
 msgstr "Синхронізувати з принтером"
@@ -16897,6 +16994,13 @@ msgstr ""
 "ласка, оновіть EdgeSlicer або перезапустіть EdgeSlicer, щоб перевірити, чи є "
 "оновлення системних пресетів."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Для цих слотів не знайдено профілю їхнього матеріалу. Перед нарізанням "
+"виберіть для них правильний філамент:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -16916,6 +17020,9 @@ msgid ""
 msgstr ""
 "Жоден принтер не підключений. Використати AMS принтера %s? Відтоді вона "
 "могла змінитися; після цього можна змінити будь-який філамент у списку."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Синхронізувати список філаментів з AMS"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Синхронізувати філаменти з CANVAS"
@@ -18287,9 +18394,6 @@ msgstr "Вигнуті верхні шари на неперевіреній д�
 msgid "I understand the risk, continue"
 msgstr "Я розумію ризик, продовжити"
 
-msgid "Do you want to continue?"
-msgstr "Ви хочете продовжувати?"
-
 msgid "Confirm slicing"
 msgstr "Підтвердіть нарізку"
 
@@ -18334,6 +18438,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Змінено: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Нарізання ще триває. Спробуйте знову, коли воно завершиться."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Пластина %1% змінилася після нарізання. Наріжте її знову, а потім друкуйте "
+"чи експортуйте."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Пластини %1% змінилися після нарізання. Наріжте їх знову, а потім друкуйте "
+"чи експортуйте."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18435,6 +18560,19 @@ msgstr "Не вдалося застосувати зображення."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Заливку зображенням застосовано: граней: %1%, філаментів: %2%."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Розмір тексту %s%% з'явиться після перезапуску: перезапустити EdgeSlicer "
+"зараз?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Якщо в проєкті є незбережені зміни, спочатку вас попросять зберегти його."
+
+msgid "Restart now"
+msgstr "Перезапустити зараз"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Для перемикання мови потрібно перезапустити програму.\n"
@@ -18794,6 +18932,19 @@ msgstr "Увімкнути темний режим"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Поточна тема вибирає світлий чи темний режим (головне меню > Теми...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (типово)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Робить текст EdgeSlicer меншим або більшим. Рядки й кнопки з текстом "
+"підлаштовуються, значки зберігають розмір. Діє разом із масштабом екрана в "
+"системі та з'являється після перезапуску."
+
 msgid "Color set"
 msgstr "Набір кольорів"
 
@@ -18824,6 +18975,32 @@ msgstr "Для дальтоніків (слабкий червоний)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Для дальтоніків (слабкий синій)"
+
+msgid "Settings pages"
+msgstr "Сторінки налаштувань"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Як бічна панель показує сторінки налаштувань процесу, об'єктів і пластини "
+"(Якість, Сила, Швидкість...).\n"
+"Текстові вкладки: вкладки з назвами над налаштуваннями.\n"
+"Значки поруч із бічною панеллю: маленькі значки, що виступають із бічної "
+"панелі в 3D-вигляд, тож для налаштувань лишається більше місця. Наведіть "
+"вказівник на значок, щоб побачити його назву. Поки розділ «Процес» плаває "
+"або не торкається 3D-вигляду, показуються вкладки з назвами."
+
+msgid "Text tabs"
+msgstr "Текстові вкладки"
+
+msgid "Icons beside the sidebar"
+msgstr "Значки поруч із бічною панеллю"
 
 msgid "Privacy"
 msgstr "Конфіденційність"
@@ -20070,6 +20247,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Усунення несправностей"
 
@@ -20649,6 +20837,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Жоден тримач котушки не налаштований на матеріал філаменту %s. Натисніть на "
+"філамент вище й виберіть тримач, на якому стоїть його котушка."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20763,6 +20959,20 @@ msgstr ""
 "Вибраному принтеру. Рекомендується використовувати той самий тип принтера "
 "для нарізки."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Філаменти %s друкуються з одного тримача котушки %s. Принтер сам не "
+"зупиниться для заміни котушки."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"У принтері %s на тримачі котушки %s, але філамент %s було нарізано як %s."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20771,33 +20981,6 @@ msgstr ""
 "У зіставленні AMS є невідомі філаменти. Будь ласка, перевірте, чи це "
 "потрібні філаменти. Якщо все гаразд, натисніть «Підтвердити», щоб почати "
 "друк."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Це завдання нарізано для розмірів сопел, яких принтер не має на цьому "
-"екструдері: %s. Змініть розміри сопел на бічній панелі «Підготовки» (або "
-"синхронізуйте їх із принтера) і наріжте знову."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "сопло в пресеті: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "запам’ятоване сопло: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Ваш діаметр сопла в розрізаному файлі не відповідає запам’ятаному діаметру "
-"сопла. Якщо ви недавно змінили сопло, будь ласка, перейдіть до “Пристрій > "
-"Частини принтера”, щоб змінити налаштування."
 
 #, c-format
 msgid ""
@@ -20838,6 +21021,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Запитуємо принтер, як він зіставляє філаменти зі своїми соплами..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Слот AMS, вибраний перед нарізанням, більше не підходить, тому слоти "
+"призначено заново. Перевірте їх."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21475,6 +21665,9 @@ msgstr "повне ім'я профілю"
 msgid "symbolic profile name"
 msgstr "символічне ім'я профілю"
 
+msgid "Frequent"
+msgstr "Частий"
+
 msgid "Line width"
 msgstr "Ширина лінії"
 
@@ -21931,9 +22124,6 @@ msgstr ""
 "Класичні стінки: ці налаштування призначені для Arachne; увімкніть «Дрібні "
 "деталі» або «Виявлення тонкої стінки», щоб друкувати тонкі частини."
 
-msgid "Frequent"
-msgstr "Частий"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -22015,14 +22205,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Холодна пластина"
 
+msgid "Smooth Cool Plate"
+msgstr "Гладка Холодна Пластина"
+
 msgid "Textured Cool Plate"
 msgstr "Текстурована Холодна Пластина"
 
 msgid "Engineering Plate"
 msgstr "Інженерна Пластина"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Гладка ПЕІ пластина / Високотемпературна пластина"
+msgid "Smooth PEI Plate"
+msgstr "Гладка PEI пластина"
+
+msgid "Smooth High Temp Plate"
+msgstr "Гладка Високотемпературна Пластина"
 
 msgid "Textured PEI Plate"
 msgstr "Текстурована PEI пластина"
@@ -22232,9 +22428,6 @@ msgstr "Не використовується"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Допоміжний вентилятор охолодження деталі (правий)"
-
-msgid "Smooth PEI Plate"
-msgstr "Гладка PEI пластина"
 
 #, c-format
 msgid "Tool %d"
@@ -22669,14 +22862,22 @@ msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 "Натисніть, щоб скасувати поточну зміну та повернутися до збереженоїзначення."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Налаштування, приховані режимом Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Налаштування, приховані виглядом налаштувань"
 
 msgid "Show all"
 msgstr "Показати все"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Перемкнути вигляд налаштувань на «Розширений»: усі налаштування."
+msgid "You hid every page here, so all of them show."
+msgstr "Ви приховали всі сторінки, тому показано всі."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d приховане налаштування на цій сторінці"
+msgstr[1] "%d приховані налаштування на цій сторінці"
+msgstr[2] "%d прихованих налаштувань на цій сторінці"
+msgstr[3] "%d прихованого налаштування на цій сторінці"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -22685,6 +22886,16 @@ msgstr[0] "Ще %d налаштування EdgeSlicer на цій сторін�
 msgstr[1] "Ще %d налаштування EdgeSlicer на цій сторінці"
 msgstr[2] "Ще %d налаштувань EdgeSlicer на цій сторінці"
 msgstr[3] "Ще %d налаштувань EdgeSlicer на цій сторінці"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Показати їх, доки ви не зміните вигляд налаштувань. Клацніть налаштування "
+"правою кнопкою, щоб повернути його назавжди."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Перемкнути вигляд налаштувань на «Розширений»: усі налаштування."
 
 msgid "Process Settings"
 msgstr "Налаштування процесу"
@@ -24654,6 +24865,10 @@ msgid " and %1% more"
 msgstr " і ще %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Кайму %1% вкорочено на межі досяжності її інструмента."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Кайму %1% вкорочено на межі досяжності кожного сопла."
 
@@ -24664,6 +24879,15 @@ msgstr "Кайму %1% вкорочено на межі досяжності л�
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Кайму %1% вкорочено на межі досяжності правого сопла."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Спідницю вкорочено на межі ділянки, яку режими «Копіювати» та «Дзеркально» "
+"залишають вільною."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Спідницю вкорочено на межі досяжності її інструмента."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Спідницю вкорочено на межі досяжності кожного сопла."
@@ -24727,6 +24951,28 @@ msgid ""
 "The rows of the first layer test must print from the highest to the lowest."
 msgstr "Ряди тесту першого шару мають друкуватися від найвищого до найнижчого."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"Зміни інструмента без достатньої підготовки: %1% із %2%, з них через "
+"увімкнений параметр «Виключити об'єкт»: %3%. Із ним інструмент готується "
+"лише в тому об'єкті, який друкує наступним. Вимкніть його, щоб готувати "
+"більше змін, або ввімкніть підготовчу вежу, щоб готувати всі."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"Зміни інструмента без достатньої підготовки: %1% із %2%. У їхніх шарах "
+"замало заповнення або підтримки. Щоб готувати кожну зміну, увімкніть "
+"підготовчу вежу."
+
 msgid "Honeycomb"
 msgstr "Медові стільники"
 
@@ -24773,13 +25019,11 @@ msgstr "сопло %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Філамент %1% призначено соплу %2%, але частина того, що тут друкується "
-"(%3%), лежить поза досяжністю цього сопла (%4%): до %5$.1f мм, у точці X:"
-"%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"Інструмент філаменту %1% дістає лише до %2%, але частина друку (%3%) лежить "
+"поза цією ділянкою: до %4$.1f мм, у точці X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24787,6 +25031,26 @@ msgid ""
 msgstr ""
 "Перемістіть об'єкти ближче до середини пластини, задайте тип спідниці "
 "«Роздільна» або вимкніть спідницю."
+
+msgid "Move the object into that area."
+msgstr "Перемістіть об’єкт у цю ділянку."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Перемістіть об’єкт у цю ділянку або друкуйте його філаментом, інструмент "
+"якого туди дістає."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Філамент %1% призначено соплу %2%, але частина того, що тут друкується "
+"(%3%), лежить поза досяжністю цього сопла (%4%): до %5$.1f мм, у точці X:"
+"%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -25010,6 +25274,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Підготовча вежа лежить поза досяжністю інструмента філаменту %1% (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Перемістіть підготовчу вежу ближче до середини "
+"пластини."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -25049,6 +25323,21 @@ msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr ""
 " знаходиться надто близько до зони відчуження, що призведе до зіткнень.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Під час друку кожного об'єкта окремо голова зачепить спідницю або захисний "
+"екран навколо пластини: на початку наступного об'єкта їхня висота становить "
+"%1% мм, а під головою проходить лише %2% мм. Встановіть для параметра «Тип "
+"спідниці» значення «Роздільна», зменште висоту спідниці або вимкніть "
+"захисний екран чи друкуйте пошарово."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -25073,6 +25362,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "усе, що друкується цим філаментом, або підготовча вежа"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% лежить поза досяжністю інструмента філаменту %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -25521,17 +25814,6 @@ msgstr ""
 "утворює першої плити в межах його діапазону. Сопло %4% мм друкує на столі "
 "або трохи над ним, тому перший шар залишається на своїй висоті. Друкуйте низ "
 "моделі одним розміром сопла або змініть висоту шару чи першого шару."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Друк по об'єктах із товстішою першою плитою для більшого сопла: кайму "
-"об'єкта, що торкається столу лише цим соплом, воно друкує з висотою першого "
-"шару пластини, занадто тонкою, щоб добре триматися. Друкуйте пошарово або "
-"вимкніть кайму для цього об'єкта."
 
 #, boost-format
 msgid ""
@@ -26055,6 +26337,14 @@ msgstr ""
 "для ребер кайми: перемістіть об'єкт або вимкніть його ребра кайми."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Кілька об'єктів або копій друкуються по одному: паузи, зміни філаменту та G-"
+"код користувача, задані на певній висоті, пропускаються. Щоб використовувати "
+"їх, друкуйте пошарово."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -26110,6 +26400,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% друкується без підготовчої вежі: спідниця навколо вежі вийшла б за межі "
+"пластини. Відсуньте об'єкт від краю або вимкніть спідницю."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -26135,6 +26433,23 @@ msgid ""
 msgstr ""
 "%1% друкується без підготовчої вежі: вежа вийшла більшою за заплановану й "
 "була б занадто близько до інших об'єктів."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% друкується без підготовчої вежі: на її місці стоять підтримки або "
+"підкладка. Перетягніть вежу далі від об'єкта."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"«Без розріджених шарів» не застосовується разом із «Підготовча вежа для "
+"кожного об'єкта»: вежі друкуються на кожному шарі. Біля нижчої вежі головка "
+"зачепила б сусідній об'єкт."
 
 #, boost-format
 msgid ""
@@ -26479,12 +26794,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Типи столу, які підтримує принтер."
-
-msgid "Smooth Cool Plate"
-msgstr "Гладка Холодна Пластина"
-
-msgid "Smooth High Temp Plate"
-msgstr "Гладка Високотемпературна Пластина"
 
 msgid "Default bed type"
 msgstr "Типовий тип столу"
@@ -35657,6 +35966,21 @@ msgstr ""
 "температуру. Коли вимкнено, команда очікування температури видається одразу "
 "після команди зміни інструменту."
 
+msgid "Prime in the model without a prime tower"
+msgstr "Підготовка в моделі без підготовчої вежі"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"Коли підготовчу вежу вимкнено, «Промивати у заповнення об'єкта» готує кожен "
+"інструмент у заповненні його шару, перш ніж він друкуватиме стінки. Якщо "
+"ввімкнено й «Промивати у підтримки об'єкта», використовується також "
+"підтримка. Лише для принтерів зі зміною інструмента, у яких G-код зміни "
+"чекає, доки новий інструмент нагріється."
+
 msgid "Ramming line width ratio"
 msgstr "Коефіцієнт ширини лінії рамінгу"
 
@@ -35688,14 +36012,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Якщо увімкнено, вежа протирання не друкуватиметься на шарах без зміни "
 "інструменту. На шарах зі зміною інструменту екструдер опуститься вниз, щоб "
 "надрукувати вежу протирання, тож вежа опиняється нижче моделі, і головці "
 "доводиться тягнутися до неї вниз. Компонування, за яких це призвело б до "
 "зіткнення з уже надрукованим об'єктом, відхиляються. Не діє з плавним "
-"таймлапсом, якому потрібна вежа на кожному шарі."
+"таймлапсом, якому потрібна вежа на кожному шарі. «Підготовча вежа для "
+"кожного об'єкта» її також не використовує."
 
 msgid "Combine sparse layers"
 msgstr "Об'єднувати розріджені шари"
@@ -38428,27 +38754,92 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "Очищення після зміни філаменту буде виконуватися всередині заповнень "
 "об’єктів. Це може зменшити кількість відходів і скоротити час друку. Якщо "
 "стінки друкуються прозорим філаментом, заповнення зі змішаним кольором буде "
 "видимим. Це не буде мати впливу, якщо не ввімкнено вежу для підготовки "
-"філаменту."
+"філаменту. Snapmaker U1 може використовувати це й без підготовчої вежі: "
+"після зміни інструмента новий інструмент спершу готується в заповненні й "
+"лише потім друкує стінки. Достатньо вимкнути підготовчу вежу й увімкнути цей "
+"параметр: параметр принтера там уже ввімкнено. Якщо ввімкнено «Виключити "
+"об'єкт», він готується лише в тому об'єкті, який друкує наступним. Під час "
+"друку по об'єктах це не працює."
+
+msgid "Protect light walls"
+msgstr "Захист світлих стінок"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Не дає темним кольорам, які промиваються в заповнення, просвічувати крізь "
+"світлі стінки, наприклад білі або жовті. За світлими стінками друкується "
+"суцільна смуга кольору стінок, і в неї нічого не промивається. Заповнення, "
+"розташоване глибше, і далі приймає промивку. Це потребує більше філаменту та "
+"часу, а те, що вже не вміщується в заповнення, йде в підготовчу вежу або в "
+"лоток для відходів. Працює лише разом із параметром \"Промивати у заповнення "
+"об'єкта\" і не діє на ділянках із заповненням 0%."
+
+msgid "Protection depth"
+msgstr "Глибина захисту"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"Товщина суцільної смуги за світлими стінками, виміряна від внутрішнього боку "
+"стінок. Товстіша смуга краще приховує, але залишає менше заповнення для "
+"промивки. Там, де внутрішня частина деталі вужча за дві смуги, вона "
+"заповнюється повністю і промивку не приймає."
+
+msgid "Light from brightness"
+msgstr "Світлий від яскравості"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"Стінки вважаються світлими, якщо яскравість кольору їхнього філаменту не "
+"менша за це значення: чорний — 0%, білий — 100%. Жовтий — близько 93%, "
+"світло-сірий — близько 80%. Зменште значення, щоб захищати й темніші "
+"кольори. Змішаний колір оцінюється за кольором, який виходить. Філамент без "
+"кольору ніколи не захищається."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "Очищення після зміни філаменту виконуватиметься всередині підтримок "
 "об'єктів. Це може зменшити кількість відходів і час друку. Не діє, якщо не "
 "увімкнено підготовчу вежу. Ігнорується для об'єкта, у якого «Джерело "
 "філаменту інтерфейсу підтримки» має значення «Найближча стінка»: його "
 "підтримка зберігає вже зіставлений із нею колір і не використовується для "
-"очищення."
+"очищення. Snapmaker U1 може використовувати це й без підготовчої вежі, але "
+"лише разом із «Промивати у заповнення об'єкта»: після зміни інструмента "
+"новий інструмент готується й у підтримці."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -39948,10 +40339,17 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Якщо ввімкнено, під час розставлення кожен довгий об'єкт повертається так, "
+"щоб його довга сторона йшла вздовж осі Y, якщо він так вміщується. Якщо "
+"параметр не вказано, на принтерах i3 під час пошарового друку об'єкт "
+"повертається лише там, де це покращує розміщення, а в інших випадках нічого "
+"не повертається, як і в графічному інтерфейсі. Не діє разом із --allow-"
+"rotations."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Уникати області калібрування екструзії під час розташування моделей"
@@ -40621,6 +41019,18 @@ msgstr ""
 "Об'єкт %1%: філамент %2% починається трохи вище столу, всередині першої "
 "плити більшого сопла. Його найнижчі шари там друкуються цією плитою. Почніть "
 "деталь на столі або вище плити."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Об'єкт %1%: стінки філаменту %2% друкуються шарами %3% мм, занадто тонкими "
+"для його сопла %4% мм. Філамент %5% друкує інші лінії тієї самої деталі "
+"соплом %6% мм, яке не може класти товщі шари. Надрукуйте цю деталь соплами "
+"одного розміру або збільште висоту шару."
 
 #, boost-format
 msgid ""
@@ -42661,6 +43071,10 @@ msgstr ""
 "починається; файл усе одно можна відвантажити."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42812,6 +43226,68 @@ msgstr ""
 "Лише відвантажте файл, спробуйте прочитати принтер ще раз або все одно "
 "друкуйте з поточним призначенням слотів принтера."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Назад"
+
 msgid "Checking printer..."
 msgstr "Перевірка принтера..."
 
@@ -42848,6 +43324,9 @@ msgstr "Філамент %1% нарізано для T%2%, але «Як нар�
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr "Філамент %1% нарізано для сопла %2% мм, але %3% має сопло %4% мм."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Використовувати QIDI Box"
@@ -43789,6 +44268,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "сопло в налаштуваннях: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "запам’ятоване сопло: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -44911,6 +45394,11 @@ msgstr "З'єднання з ElegooLink працює коректно."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Неможливо під'єднатися до ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Не вдалося обчислити контрольну суму файлу для відвантаження."
@@ -46299,6 +46787,35 @@ msgstr ""
 "Введіть назву хоста або IP-адресу, за потреби з портом, або повну URL-адресу "
 "http:// чи https://."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Недійсний запит на збереження дозволів."
 
@@ -46671,6 +47188,7 @@ msgstr ""
 "Цей плагін не є довіреним. Схваліть його під час встановлення з локального "
 "файлу або встановіть пакет, підписаний довіреним видавцем."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Підписано: %1%"
@@ -46696,6 +47214,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Пакет плагіна має бути файлом .py або .whl, отримано: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -46822,6 +47345,118 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Помилка плагіна конвеєра нарізки '%1%': %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"Не вдалося застосувати пісочницю ОС для «%1%».\n"
+"\n"
+"Без пісочниці ОС плагін працює з доступом цього облікового запису до "
+"файлової системи та мережі. За замовчуванням він не запускається.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"«%1%» хоче спілкуватися з пристроями у вашій локальній мережі.\n"
+"\n"
+"Дозволяйте, лише якщо довіряєте цьому плагіну свої принтери та інші пристрої "
+"вдома чи на роботі. Пізніше це можна змінити в «Домашня» > «Плагіни»."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"«%1%» хоче спілкуватися зі службами на цьому комп'ютері: %2%\n"
+"\n"
+"EdgeSlicer передає його вебзапити лише на ці порти, наприклад локальним "
+"Spoolman, Moonraker або OctoPrint. Дозволяйте, лише якщо довіряєте цьому "
+"плагіну ці служби. Пізніше це можна змінити в «Домашня» > «Плагіни»."
+
+msgid "Localhost access"
+msgstr "Доступ до localhost"
+
+msgid "Local network access"
+msgstr "Доступ до локальної мережі"
+
+msgid "Don't allow"
+msgstr "Не дозволяти"
+
+msgid "Allow"
+msgstr "Дозволити"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Пісочниця плагінів недоступна"
+
+msgid "Don't run"
+msgstr "Не запускати"
+
+msgid "Run anyway"
+msgstr "Усе одно запустити"
+
 msgid "Missing plugin"
 msgstr "Відсутній плагін"
 
@@ -46893,18 +47528,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Деякі файли плагіна не вдалося видалити."
-
-msgid "Localhost access"
-msgstr "Доступ до localhost"
-
-msgid "Local network access"
-msgstr "Доступ до локальної мережі"
-
-msgid "Don't allow"
-msgstr "Не дозволяти"
-
-msgid "Allow"
-msgstr "Дозволити"
 
 msgid "The localhost setting could not be saved."
 msgstr "Не вдалося зберегти налаштування localhost."
@@ -47008,6 +47631,49 @@ msgstr "Цей плагін не має можливості скрипту дл
 
 msgid "The script could not be started."
 msgstr "Не вдалося запустити скрипт."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Нічого не друкується."
@@ -47495,6 +48161,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"його криволінійна верхня поверхня лежить так близько до друкарського столу, "
+"що над першим шаром (Z %1% мм) не вміщується жоден вигнутий шар."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47576,20 +48250,13 @@ msgid "no curved path could be built on its top surface."
 msgstr ""
 "на його верхній поверхні не вдалося побудувати жодного криволінійного шляху."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"криволінійне переміщення отримало б недійсну висоту (перевизначення "
-"розробника не можуть це змінити)."
+msgid "a curved move would get an invalid height."
+msgstr "криволінійне переміщення отримало б недійсну висоту."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
 msgstr ""
-"криволінійне переміщення досягло б Z %1% мм, нижче першого шару (Z %2% мм) "
-"(перевизначення розробника не можуть це змінити)."
+"криволінійне переміщення досягло б Z %1% мм, нижче першого шару (Z %2% мм)."
 
 #, boost-format
 msgid ""
@@ -47618,6 +48285,14 @@ msgstr ""
 "Частково вигнуто: нижче Z %1% мм частини об'єкта біля криволінійної поверхні "
 "стоять там, де проходила б друкувальна головка, тому вигнуті шари "
 "починаються вище за них."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Частково вигнуто: криволінійна поверхня опускається надто близько до "
+"друкарського столу для вигнутих шарів, які мають залишатися вище першого "
+"шару."
 
 #, boost-format
 msgid ""
@@ -47789,10 +48464,10 @@ msgstr "не на горизонтальній верхній грані: %1%"
 msgid "%1% in a pocket"
 msgstr "у заглибині: %1%"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "надруковано суцільним: %1% (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "закрито зверху: %1% (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47804,7 +48479,7 @@ msgstr "замало: %1%"
 msgid "%1% in other solid layers"
 msgstr "в інших суцільних шарах: %1%"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Без верхніх шарів: %1%."
@@ -48585,6 +49260,23 @@ msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr ""
 "Температура не повинна перевищувати температуру теплової деформації філаменту"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"У слоті %1% міститься %2%, який можна нагрівати щонайбільше до %3%. Знизьте "
+"температуру або спершу вийміть його з AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Для філаменту в слоті %1% (%2%) температура сушіння невідома, тому діє межа "
+"для PLA: %3%. Укажіть філамент слота або спершу вийміть його з AMS."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "Мінімальне значення часу не може бути меншим за 1."
@@ -49711,9 +50403,6 @@ msgstr "без AMS"
 msgid "external spool (%s)"
 msgstr "зовнішня котушка (%s)"
 
-msgid "no usable nozzle"
-msgstr "немає придатного сопла"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49768,8 +50457,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Філамент %d: слот %s більше не заправлений."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s екструдер не має придатного сопла діаметра цього проєкту."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Це завдання нарізано для розмірів сопел, яких принтер не має на цьому "
+"екструдері: %s. Змініть розміри сопел на бічній панелі «Підготовки» (або "
+"синхронізуйте їх із принтера) і наріжте знову."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Ваш діаметр сопла в розрізаному файлі не відповідає запам’ятаному діаметру "
+"сопла. Якщо ви недавно змінили сопло, будь ласка, перейдіть до “Пристрій > "
+"Частини принтера”, щоб змінити налаштування."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "сопло в пресеті: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -51765,7 +52473,15 @@ msgstr "Каталог"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -54062,9 +54778,6 @@ msgstr "Розподілити кольори рівномірно"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Назад до «Нещодавніх», «Бібліотеки» та інших розділів «Домашньої»"
 
-msgid "Go back"
-msgstr "Назад"
-
 msgid "Forward"
 msgstr "Уперед"
 
@@ -54988,9 +55701,6 @@ msgstr "Зараз цей файл неможливо запустити зві�
 
 msgid "The printer has a paused print."
 msgstr "На принтері є призупинений друк."
-
-msgid "The printer is printing."
-msgstr "Принтер друкує."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Завершіть або скасуйте це завдання, перш ніж запускати інше."
@@ -56850,13 +57560,6 @@ msgstr ""
 "Тему «%s» застосовано. Її шрифти з'являться після перезапуску: перезапустити "
 "EdgeSlicer зараз?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Якщо в проєкті є незбережені зміни, спочатку вас попросять зберегти його."
-
-msgid "Restart now"
-msgstr "Перезапустити зараз"
-
 msgid "Choose a theme"
 msgstr "Виберіть тему"
 
@@ -57076,6 +57779,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Перетягніть нарізані файли (.gcode, .gcode.3mf), щоб додати їх до Списку "
 "завдань"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "Додати нарізані файли до Списку завдань"
@@ -59883,9 +60589,6 @@ msgstr "Власна статистика матеріалів"
 msgid "IP-Address"
 msgstr "IP-адреса"
 
-msgid "Nozzles"
-msgstr "Сопла"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -59953,6 +60656,17 @@ msgstr "Успішно під'єднано до CrealityPrint!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "Не вдалося під'єднатися до CrealityPrint"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "Підключення до ESP3D працює коректно."
@@ -60205,6 +60919,14 @@ msgstr "Пакет плагіна вже завантажено: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "Колізія можливостей для типу %1% та назви '%2%'"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "Виявлено дубльований ключ плагіна: %1%"
@@ -60296,57 +61018,6 @@ msgstr "Система плагінів завершує роботу."
 
 msgid "Plugin permission request denied"
 msgstr "Запит дозволу плагіна відхилено"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"Не вдалося застосувати пісочницю ОС для «%1%».\n"
-"\n"
-"Без пісочниці ОС плагін працює з доступом цього облікового запису до "
-"файлової системи та мережі. За замовчуванням він не запускається.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"«%1%» хоче спілкуватися з пристроями у вашій локальній мережі.\n"
-"\n"
-"Дозволяйте, лише якщо довіряєте цьому плагіну свої принтери та інші пристрої "
-"вдома чи на роботі. Пізніше це можна змінити в «Домашня» > «Плагіни»."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"«%1%» хоче спілкуватися зі службами на цьому комп'ютері: %2%\n"
-"\n"
-"EdgeSlicer передає його вебзапити лише на ці порти, наприклад локальним "
-"Spoolman, Moonraker або OctoPrint. Дозволяйте, лише якщо довіряєте цьому "
-"плагіну ці служби. Пізніше це можна змінити в «Домашня» > «Плагіни»."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Пісочниця плагінів недоступна"
-
-msgid "Don't run"
-msgstr "Не запускати"
-
-msgid "Run anyway"
-msgstr "Усе одно запустити"
 
 msgid "Text for QR code is empty."
 msgstr "Текст для QR-коду порожній."
@@ -61014,6 +61685,10 @@ msgstr ""
 "об'єкт не має зовнішньої стінки для запікання - спершу наріжте пластину"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Сопло %1% не може друкувати філамент %2% (%3% мм %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "«%1%»: це не діаметр сопла в мм"
 
@@ -61090,10 +61765,6 @@ msgstr ""
 #, boost-format
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr "Філамент %1% задано друкувати на %2%, але в тій стійці сопел: %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Сопло %1% не може друкувати філамент %2% (%3% мм %4%)."
 
 #, boost-format
 msgid ""
@@ -61457,6 +62128,11 @@ msgstr ""
 "CFS не повідомляє про заправлені слоти, тому зіставляти нічого. Пластину "
 "надіслано точно так, як її нарізано."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "цей пристрій не має адреси"
 
@@ -61609,6 +62285,231 @@ msgstr "Посилання на цей комп'ютер або локальну
 
 msgid "The link redirects too many times."
 msgstr "Посилання перенаправляє забагато разів."
+
+msgid "Fold all on this page"
+msgstr "Згорнути все на цій сторінці"
+
+msgid "Unfold all on this page"
+msgstr "Розгорнути все на цій сторінці"
+
+msgid "New section"
+msgstr "Новий розділ"
+
+msgid "Rename section"
+msgstr "Перейменувати розділ"
+
+msgid "Remove section from Frequent"
+msgstr "Вилучити розділ з «Частий»"
+
+msgid "Add section to Frequent"
+msgstr "Додати розділ до «Частий»"
+
+msgid "Hide the extruder pages"
+msgstr "Приховати сторінки екструдерів"
+
+msgid "Show the extruder pages"
+msgstr "Показати сторінки екструдерів"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Приховати сторінку «%s»"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Показати сторінку «%s»"
+
+msgid "Hide this section"
+msgstr "Приховати цей розділ"
+
+msgid "Show this section"
+msgstr "Показати цей розділ"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Приховати розділ «%s»"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Показати розділ «%s»"
+
+msgid "Move to section"
+msgstr "Перемістити до розділу"
+
+msgid "Add to Frequent"
+msgstr "Додати до «Частий»"
+
+msgid "Remove from Frequent"
+msgstr "Вилучити з «Частий»"
+
+msgid "Show this setting again"
+msgstr "Знову показувати це налаштування"
+
+msgid "Hide this setting"
+msgstr "Приховати це налаштування"
+
+msgid "No section"
+msgstr "Без розділу"
+
+msgid "Name of the section:"
+msgstr "Назва розділу:"
+
+msgid "empty, not shown"
+msgstr "порожній, не показується"
+
+msgid "changed: stays visible"
+msgstr "змінено: залишається видимим"
+
+msgid "on objects and parts"
+msgstr "для об'єктів і частин"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d приховане"
+msgstr[1] "%d приховані"
+msgstr[2] "%d прихованих"
+msgstr[3] "%d прихованого"
+
+msgid "Start from"
+msgstr "Почати з"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Вигляд, на якому заснований цей. Приховане й додане вами зберігається, якщо "
+"вибрати інший."
+
+msgid "Filter settings"
+msgstr "Фільтр налаштувань"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Завантажує компонування з файлу. Воно почне діяти, коли ви натиснете «OK» "
+"або «Застосувати»."
+
+msgid "Save the layout shown here to a file."
+msgstr "Зберігає показане тут компонування у файл."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"«Частий» — перша сторінка налаштувань процесу. Додане туди налаштування "
+"залишається й на своїй сторінці."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Власний розділ на сторінці «Частий»."
+
+msgid "Reset this page"
+msgstr "Скинути цю сторінку"
+
+msgid "Reset all"
+msgstr "Скинути все"
+
+msgid "One page has to stay visible."
+msgstr "Одна сторінка має залишатися видимою."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Знову показати все, що ви приховали в налаштуваннях процесу, філаменту та "
+"принтера?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "На сторінці «Частий» знову будуть типові налаштування."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr ""
+"Кнопки «OK» і «Застосувати» також перемикають налаштування на власний вигляд."
+
+msgid "Settings view layout"
+msgstr "Компонування вигляду налаштувань"
+
+msgid "Import a settings view layout"
+msgstr "Імпортувати компонування вигляду налаштувань"
+
+msgid "The file cannot be read."
+msgstr "Не вдається прочитати файл."
+
+msgid "The file holds no settings view layout."
+msgstr "Файл не містить компонування вигляду налаштувань."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Компонування походить з новішої версії EdgeSlicer. Те, чого ця версія не "
+"знає, пропущено."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Компонування завантажено. Натисніть «OK» або «Застосувати», щоб використати "
+"його, або «Скасувати», щоб повернути попереднє."
+
+msgid "Export the settings view layout"
+msgstr "Експортувати компонування вигляду налаштувань"
+
+msgid "The file could not be saved."
+msgstr "Не вдалося зберегти файл."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr "Екструдер (%1%) не має придатного сопла. Перевірте його перед друком."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Екструдер (%1%) і його магазин не мають придатного сопла %2% мм, яке "
+"використовує цей проєкт. Додайте його перед друком."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Принтер не повідомляє розмір сопла екструдера (%1%). Цей проєкт використовує "
+"%2% мм: перевірте сопло перед друком."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Екструдер (%1%) має сопло %2% мм, а цей проєкт використовує %3% мм. Замініть "
+"його перед друком."
+
+msgid "no usable nozzle"
+msgstr "немає придатного сопла"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "є %1% мм, потрібно %2% мм"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Під час друку по об'єктах зміни інструмента не готуються в заповненні. "
+"Друкуйте по шарах або ввімкніть підготовчу вежу."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"У режимі спіральної вази зміни інструмента не готуються в заповненні, бо "
+"воно не друкується."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"З плавним таймлапсом зміни інструмента не готуються в заповненні: йому "
+"потрібна підготовча вежа."
 
 #. hint:Precise wall
 msgid ""
@@ -61992,6 +62893,107 @@ msgstr ""
 "Чи знаєте ви, що під час друку матеріалами, схильними до деформації, такими "
 "як ABS, відповідне підвищення температури нагрівального столу може зменшити "
 "ймовірність деформації?"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "Очищення після зміни філаменту буде виконуватися всередині заповнень "
+#~ "об’єктів. Це може зменшити кількість відходів і скоротити час друку. Якщо "
+#~ "стінки друкуються прозорим філаментом, заповнення зі змішаним кольором "
+#~ "буде видимим. Це не буде мати впливу, якщо не ввімкнено вежу для "
+#~ "підготовки філаменту."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "Очищення після зміни філаменту виконуватиметься всередині підтримок "
+#~ "об'єктів. Це може зменшити кількість відходів і час друку. Не діє, якщо "
+#~ "не увімкнено підготовчу вежу. Ігнорується для об'єкта, у якого «Джерело "
+#~ "філаменту інтерфейсу підтримки» має значення «Найближча стінка»: його "
+#~ "підтримка зберігає вже зіставлений із нею колір і не використовується для "
+#~ "очищення."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Як бічна панель показує сторінки налаштувань процесу, об'єктів і пластини "
+#~ "(Якість, Сила, Швидкість...).\n"
+#~ "Текстові вкладки: вкладки з назвами над налаштуваннями.\n"
+#~ "Значки поруч із бічною панеллю: маленькі значки, що виступають із бічної "
+#~ "панелі в 3D-вигляд, тож для налаштувань лишається більше місця. Наведіть "
+#~ "вказівник на значок, щоб побачити його назву. Поки панель плаває, "
+#~ "показуються вкладки з назвами."
+
+#~ msgid "Filament Management"
+#~ msgstr "Керування філаментом"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Налаштування, приховані режимом Bambu"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s екструдер не має придатного сопла діаметра цього проєкту."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Друк по об'єктах із товстішою першою плитою для більшого сопла: кайму "
+#~ "об'єкта, що торкається столу лише цим соплом, воно друкує з висотою "
+#~ "першого шару пластини, занадто тонкою, щоб добре триматися. Друкуйте "
+#~ "пошарово або вимкніть кайму для цього об'єкта."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Якщо увімкнено, вежа протирання не друкуватиметься на шарах без зміни "
+#~ "інструменту. На шарах зі зміною інструменту екструдер опуститься вниз, "
+#~ "щоб надрукувати вежу протирання, тож вежа опиняється нижче моделі, і "
+#~ "головці доводиться тягнутися до неї вниз. Компонування, за яких це "
+#~ "призвело б до зіткнення з уже надрукованим об'єктом, відхиляються. Не діє "
+#~ "з плавним таймлапсом, якому потрібна вежа на кожному шарі."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "криволінійне переміщення отримало б недійсну висоту (перевизначення "
+#~ "розробника не можуть це змінити)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "криволінійне переміщення досягло б Z %1% мм, нижче першого шару (Z %2% "
+#~ "мм) (перевизначення розробника не можуть це змінити)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "надруковано суцільним: %1% (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Гладка ПЕІ пластина / Високотемпературна пластина"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

@@ -1420,6 +1420,11 @@ PrintConfigDef::PrintConfigDef()
     // then clamped every extruder index >= filament_diameter.size() back to 0, so only
     // extruder 0 was ever reported as used.
     this->init_filament_option_keys();
+    // Every pattern option offers a part of InfillPattern. The others crash or print something else there, so a project or
+    // preset that names one gets the default pattern and the notice of replaced values.
+    for (auto &kvp : this->options)
+        if (kvp.second.enum_keys_map == &ConfigOptionEnum<InfillPattern>::get_enum_values())
+            kvp.second.enum_values_only = true;
     assign_printer_technology_to_unknown(this->options, ptFFF);
     this->init_sla_params();
     assign_printer_technology_to_unknown(this->options, ptSLA);
@@ -10061,6 +10066,15 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // EdgeSlicer (PrimeIntoModel.hpp). A capability of the printer, set by its profile.
+    def = this->add("toolchange_prime_in_model", coBool);
+    def->label = L("Prime in the model without a prime tower");
+    def->tooltip = L("With the prime tower off, \"Flush into objects' infill\" primes each tool in the infill of its layer, before it "
+                     "prints walls. With \"Flush into objects' support\" on as well, it also uses the support. "
+                     "Only for tool changers whose tool change G-code waits until the new tool is hot.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("ramming_line_width_ratio", coFloat);
     def->label = L("Ramming line width ratio");
     def->tooltip = L(
@@ -10086,7 +10100,8 @@ void PrintConfigDef::init_fff_params()
                     "On layers with a tool change, extruder will travel downward to print the wipe tower, "
                     "so the tower ends up below the model and the toolhead has to reach down to it. "
                     "Layouts where that would collide with an already printed object are rejected. "
-                    "Has no effect with smooth timelapse, which needs a tower on every layer.");
+                    "Has no effect with smooth timelapse, which needs a tower on every layer. "
+                    "\"Prime tower per object\" does not use it either.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -12484,8 +12499,47 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Purging after filament change will be done inside objects' infills. "
         "This may lower the amount of waste and decrease the print time. "
         "If the walls are printed with transparent filament, the mixed color infill will be seen outside. "
-        "It will not take effect, unless the prime tower is enabled.");
+        "It will not take effect, unless the prime tower is enabled. "
+        "The Snapmaker U1 can also use it without a prime tower: after a tool change, the new tool then primes in the infill before it prints walls. "
+        "Just turn the prime tower off and this on: the printer option for it is already on there. "
+        "With \"Exclude objects\" on, it primes only in the object that it prints next. This does not work when printing by object.");
     def->set_default_value(new ConfigOptionBool(false));
+
+    // EdgeSlicer, light wall protection (LightWallProtection.hpp).
+    def = this->add("flush_light_wall_protection", coBool);
+    def->category = L("Flush options");
+    def->label = L("Protect light walls");
+    def->tooltip = L("Keeps dark colors that are flushed into the infill from showing through light walls, such as white or yellow ones. "
+        "Behind light walls, a solid band is printed in the color of the walls, and nothing is flushed into it. "
+        "The infill further inside still takes the flush. "
+        "This uses more filament and time, and what no longer fits into the infill goes to the prime tower or the purge chute. "
+        "It only works together with \"Flush into objects' infill\", and not in areas with 0% sparse infill.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("flush_light_wall_depth", coFloat);
+    def->category = L("Flush options");
+    def->label = L("Protection depth");
+    def->tooltip = L("How thick the solid band behind light walls is, measured from the inside of the walls. "
+        "A thicker band hides more, but leaves less infill to flush into. "
+        "Where the inside of a part is narrower than two bands, it is filled completely and takes no flush.");
+    def->sidetext = "mm";	// milimeters, don't need translation
+    def->min = 0.2;
+    def->max = 10;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.8));
+
+    def = this->add("flush_light_wall_brightness", coPercent);
+    def->category = L("Flush options");
+    def->label = L("Light from brightness");
+    def->tooltip = L("Walls count as light when the brightness of their filament color is at least this value: black is 0%, white is 100%. "
+        "Yellow is about 93%, light gray about 80%. Lower the value to protect darker colors as well. "
+        "A mixed color counts by the color it mixes to. A filament without a color is never protected.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(85));
 
     def = this->add("flush_into_support", coBool);
     def->category = L("Flush options");
@@ -12495,7 +12549,9 @@ void PrintConfigDef::init_fff_params()
         "It will not take effect, unless the prime tower is enabled. "
         "Ignored for an object whose Support interface filament source is set to "
         "Nearest wall - its support keeps the color already matched to it instead "
-        "of being used for purging.");
+        "of being used for purging. "
+        "The Snapmaker U1 can also use it without a prime tower, but only together with \"Flush into objects' infill\": "
+        "after a tool change, the new tool then primes in the support too.");
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("flush_into_objects", coBool);
@@ -15619,6 +15675,31 @@ double min_object_distance(const ConfigBase &cfg)
     return ret;
 }
 
+// What vase mode needs of every region. Its values are also taken out of what each nozzle's own process sets
+// (nozzle_region_values), which would put normal walls and infill back on the parts printed with another nozzle size.
+static void apply_vase_mode_region_values(DynamicPrintConfig &config)
+{
+    config.opt<ConfigOptionInt>("wall_loops", true)->value                = 1;
+    config.opt<ConfigOptionBool>("alternate_extra_wall", true)->value     = false;
+    config.opt<ConfigOptionInt>("top_shell_layers", true)->value          = 0;
+    config.opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
+
+    auto *per_nozzle = config.option<ConfigOptionStrings>("nozzle_region_values");
+    if (per_nozzle == nullptr)
+        return;
+    for (std::string &entry : per_nozzle->values) { // lines of "key = value"
+        std::istringstream lines(entry);
+        std::string        kept;
+        for (std::string line; std::getline(lines, line);) {
+            const std::string key = line.substr(0, line.find(" = "));
+            if (key == "wall_loops" || key == "alternate_extra_wall" || key == "top_shell_layers" || key == "sparse_infill_density")
+                continue;
+            kept += (kept.empty() ? "" : "\n") + line;
+        }
+        entry = std::move(kept);
+    }
+}
+
 void DynamicPrintConfig::normalize_fdm(int used_filaments)
 {
     if (this->has("extruder")) {
@@ -15664,12 +15745,7 @@ void DynamicPrintConfig::normalize_fdm(int used_filaments)
             auto* opt_n = this->opt<ConfigOptionBoolsNullable>("filament_retract_when_changing_layer", true);
             opt_n->values.assign(opt_n->values.size(), false);  // Set all values to false.
         }
-        {
-            this->opt<ConfigOptionInt>("wall_loops", true)->value       = 1;
-            this->opt<ConfigOptionBool>("alternate_extra_wall", true)->value = false;
-            this->opt<ConfigOptionInt>("top_shell_layers", true)->value = 0;
-            this->opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
-        }
+        apply_vase_mode_region_values(*this);
     }
 
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
@@ -15740,12 +15816,7 @@ void DynamicPrintConfig::normalize_fdm_1()
             auto* opt_n = this->opt<ConfigOptionBoolsNullable>("filament_retract_when_changing_layer", true);
             opt_n->values.assign(opt_n->values.size(), false);  // Set all values to false.
         }
-        {
-            this->opt<ConfigOptionInt>("wall_loops", true)->value       = 1;
-            this->opt<ConfigOptionBool>("alternate_extra_wall", true)->value = false;
-            this->opt<ConfigOptionInt>("top_shell_layers", true)->value = 0;
-            this->opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
-        }
+        apply_vase_mode_region_values(*this);
     }
 
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
@@ -16121,6 +16192,16 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
     // --soild-fill-pattern
     if (!print_config_def.get("internal_solid_infill_pattern")->has_enum_value(cfg.internal_solid_infill_pattern.serialize())) {
         error_message.emplace("internal_solid_infill_pattern", L("invalid value ") + cfg.internal_solid_infill_pattern.serialize());
+    }
+
+    if (! print_config_def.get("ironing_pattern")->has_enum_value(cfg.ironing_pattern.serialize())) {
+        error_message.emplace("ironing_pattern", L("invalid value ") + cfg.ironing_pattern.serialize());
+    }
+    if (! print_config_def.get("support_ironing_pattern")->has_enum_value(cfg.support_ironing_pattern.serialize())) {
+        error_message.emplace("support_ironing_pattern", L("invalid value ") + cfg.support_ironing_pattern.serialize());
+    }
+    if (! print_config_def.get("stabilizer_infill_pattern")->has_enum_value(cfg.stabilizer_infill_pattern.serialize())) {
+        error_message.emplace("stabilizer_infill_pattern", L("invalid value ") + cfg.stabilizer_infill_pattern.serialize());
     }
 
     // --skirt-height
@@ -16917,8 +16998,9 @@ CLIMiscConfigDef::CLIMiscConfigDef()
 
     def = this->add("align_to_y_axis", coBool);
     def->label = L("Align to Y axis when arranging");
-    def->tooltip = L("If enabled, Arrange will turn each object so its long side runs along the Y axis before placing it. "
-                     "When not given, it is on for i3 printers and off for the others, as in the GUI.");
+    def->tooltip = L("If enabled, Arrange will turn each long object so its long side runs along the Y axis, if it fits that way. "
+                     "When not given, i3 printers printing by layer turn an object only where that packs better, "
+                     "and nothing is turned otherwise, as in the GUI. It has no effect with --allow-rotations.");
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("avoid_extrusion_cali_region", coBool);

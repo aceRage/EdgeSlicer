@@ -2,6 +2,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ToolSlots.hpp"
+#include "libslic3r/NozzleStripModel.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 // cut_target_label() - how "Copy cut to..." names an object in its submenu.
@@ -133,7 +134,7 @@ static SettingsFactory::Bundle FREQ_SETTINGS_BUNDLE_FFF =
                                     "support_remove_small_overhang",
                                     "support_base_pattern_spacing", "support_expansion"}},
     //BBS
-    { L("Flush options")         , { "flush_into_infill", "flush_into_objects", "flush_into_support"} }
+    { L("Flush options")         , { "flush_into_infill", "flush_into_objects", "flush_into_support", "flush_light_wall_protection", "flush_light_wall_depth", "flush_light_wall_brightness"} }
 };
 
 // pt_SLA
@@ -2809,20 +2810,26 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
         PresetBundle *bundle   = wxGetApp().preset_bundle;
         const int     filament = active_filament_menu_id;
         if (filament >= 0 && size_t(filament) < bundle->filament_presets.size()) {
-            const DynamicPrintConfig  full    = bundle->full_config();
+            // The side the filament is set to, not the last sliced map's.
+            const DynamicPrintConfig  full    = bundle->full_config_for_hand_set_sides(Sidebar::current_plate_manual_map());
             const std::vector<double> choices = filament_rack_pin_choices(full, unsigned(filament + 1));
             if (!choices.empty()) {
                 wxMenu *rack_menu = new wxMenu();
                 auto    pinned    = [filament]() {
-                    return filament_rack_pin(wxGetApp().preset_bundle->project_config, unsigned(filament + 1));
+                    return wxGetApp().preset_bundle->filament_rack_size_choice(size_t(filament));
                 };
                 append_menu_check_item(rack_menu, wxID_ANY, _L("The extruder's nozzle size"), "",
                     [filament](wxCommandEvent &) { plater()->sidebar().set_filament_rack_pin(size_t(filament), 0.); }, rack_menu,
                     []() { return true; }, [pinned]() { return !(pinned() > 0.); }, m_parent);
-                for (double d : choices)
+                const auto   racks    = extruder_rack_nozzles(full);
+                const size_t extruder = nozzle_for_filament(full, unsigned(filament + 1));
+                for (double d : choices) {
+                    // Greyed when no nozzle of the size takes the filament's thickness (2.85 mm: only a TPU285 nozzle).
+                    const bool fits = extruder >= racks.size() || rack_size_fits_filament(full, racks[extruder], d, unsigned(filament + 1));
                     append_menu_check_item(rack_menu, wxID_ANY, from_u8(format_nozzle_diameter_word(d)) + " mm", "",
                         [filament, d](wxCommandEvent &) { plater()->sidebar().set_filament_rack_pin(size_t(filament), d); }, rack_menu,
-                        []() { return true; }, [pinned, d]() { return same_nozzle_diameter(pinned(), d); }, m_parent);
+                        [fits]() { return fits; }, [pinned, d]() { return same_nozzle_diameter(pinned(), d); }, m_parent);
+                }
                 append_submenu(menu, rack_menu, wxID_ANY, _L("Rack nozzle size"),
                                _L("Experimental. The size of the rack nozzle this filament prints with. It slices with that size, "
                                   "and the slicer puts it on a rack nozzle of that size on every layer."),
@@ -2855,7 +2862,7 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
         PresetBundle *bundle   = wxGetApp().preset_bundle;
         const int     filament = active_filament_menu_id;
         if (filament >= 0 && size_t(filament) < bundle->filament_presets.size()) {
-            const DynamicPrintConfig full     = bundle->full_config();
+            const DynamicPrintConfig full     = bundle->full_config_for_hand_set_sides(Sidebar::current_plate_manual_map());
             const size_t             extruder = nozzle_for_filament(full, unsigned(filament + 1));
             const size_t             slots    = rack_slot_count(full, extruder);
             if (slots > 0) {
@@ -2866,11 +2873,15 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
                     [filament](wxCommandEvent &) { plater()->sidebar().set_filament_rack_slot(size_t(filament), 0); }, slot_menu,
                     []() { return true; }, [pinned]() { return pinned() <= 0; }, m_parent);
                 for (size_t k = 1; k <= slots && extruder < racks.size() && k <= racks[extruder].size(); ++k) {
-                    const wxString label = from_u8(rack_slot_name(full, extruder, int(k))) + " (" +
-                                           from_u8(format_nozzle_diameter_word(racks[extruder][k - 1].diameter)) + " mm)";
+                    const RackNozzle &nozzle = racks[extruder][k - 1];
+                    const wxString    label  = from_u8(rack_slot_name(full, extruder, int(k))) + " (" +
+                                           from_u8(format_nozzle_diameter_word(nozzle.diameter)) + " mm " +
+                                           from_u8(nozzle_flow_short(nozzle.volume_type)) + ")";
+                    // Greyed when the nozzle does not take the filament's thickness (2.85 mm: only a TPU285 nozzle).
+                    const bool fits = nozzle_type_fits_filament(full, nozzle.volume_type, unsigned(filament + 1));
                     append_menu_check_item(slot_menu, wxID_ANY, label, "",
                         [filament, k](wxCommandEvent &) { plater()->sidebar().set_filament_rack_slot(size_t(filament), int(k)); }, slot_menu,
-                        []() { return true; }, [pinned, k]() { return pinned() == int(k); }, m_parent);
+                        [fits]() { return fits; }, [pinned, k]() { return pinned() == int(k); }, m_parent);
                 }
                 append_submenu(menu, slot_menu, wxID_ANY, _L("Rack slot"),
                                _L("Experimental. The rack slot this filament prints with: that slot's nozzle size and process (Process tab), "
@@ -3613,12 +3624,12 @@ void MenuFactory::append_menu_items_worklist(wxMenu* menu)
     auto sliced = [](PartPlate* p) {
         return p != nullptr && p->is_slice_result_valid() && p->get_slice_result() != nullptr && p->is_slice_result_ready_for_print();
     };
-    // To the pool of the model the plate was sliced for ("Any <model>"), mapping automatic.
+    // The same as the print button's drop-down (MainFrame): to the selected printer, else the model's pool.
     append_menu_item(menu, wxID_ANY, names[0], _L("Queue this sliced plate in the Work List. Nothing is sent or started."),
         [](wxCommandEvent&) {
             PartPlate* plate = plater()->get_partplate_list().get_selected_plate();
             if (plate != nullptr)
-                WorkListPlate::add_plate(plate->get_index(), WorkListPlate::Options());
+                WorkListPlate::add_to_selected(plate->get_index());
         }, "", nullptr,
         [sliced]() { return sliced(plater()->get_partplate_list().get_selected_plate()); }, m_parent);
     append_menu_item(menu, wxID_ANY, names[1], _L("Queue every sliced plate of the project in the Work List. Nothing is sent or started."),

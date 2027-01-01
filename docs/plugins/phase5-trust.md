@@ -78,7 +78,8 @@ sidecar.
 
 Enable / load re-hashes the plugin root immediately before the trust check. After that check
 passes, load discards `__whl_extracted__`, `__pycache__`, and loose `.pyc`/`.pyo`, re-extracts
-sibling wheels to a fresh directory, and unlinks importlib cache files (including those under
+sibling wheels to a fresh directory (for an import in EdgeSlicer itself, one that no sandboxed helper
+can write to: phase8-os-sandbox.md, "Python packages"), and unlinks importlib cache files (including those under
 `sys.pycache_prefix`) so the bytes imported are the hashed `.py` / `.whl` bytes. Plugin interpreter
 init sets `PyConfig.write_bytecode = 0` and `sys.dont_write_bytecode`; existing cache files are
 still deleted because turning off writes does not stop CPython from reading a planted `.pyc`.

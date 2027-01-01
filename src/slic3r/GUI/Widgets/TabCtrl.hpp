@@ -3,6 +3,9 @@
 
 #include "Button.hpp"
 
+#include <string>
+#include <vector>
+
 wxDECLARE_EVENT( wxEVT_TAB_SEL_CHANGING, wxCommandEvent );
 wxDECLARE_EVENT( wxEVT_TAB_SEL_CHANGED, wxCommandEvent );
 
@@ -10,6 +13,7 @@ class TabCtrl : public StaticBox
 {
     std::vector<Button*> btns;
     std::vector<int> changes; // how many settings are changed on each item's page
+    std::vector<std::string> icons; // each item's icon beside the sidebar
     wxImageList* images = nullptr;
 
     int sel = -1;
@@ -60,6 +64,10 @@ public:
     // the plain strip does not show it (TabWrap does).
     void SetItemChanges(unsigned int item, int count);
     int  GetItemChanges(unsigned int item) const;
+
+    // Edge: the icon (resources/images) that stands for the item where icons show the pages (SettingsPageTabs); empty for none.
+    void        SetItemIcon(unsigned int item, const std::string &icon);
+    std::string GetItemIcon(unsigned int item) const;
 
     /* fakes */
     int GetFirstVisibleItem() const;

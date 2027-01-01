@@ -1841,7 +1841,7 @@ void GCodeViewer::reset()
 }
 
 //BBS: GUI refactor: add canvas width and height
-void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
+void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset, float top_inset)
 {
     // EDGE (Showcase S5): Preview always draws with its own settings.
     if (m_showcase.active)
@@ -1880,7 +1880,8 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
 
     float legend_height = 0.0f;
     if (!OpenGLManager::gl_skip("imgui_legend"))
-        render_legend(legend_height, canvas_width, canvas_height, right_margin);
+        render_legend(legend_height, canvas_width - right_inset, canvas_height, right_margin, top_inset);
+    legend_height += top_inset;
 
     if (m_user_mode != wxGetApp().get_mode()) {
         update_by_mode(wxGetApp().get_mode());
@@ -1897,7 +1898,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
     m_sequential_view.marker.set_z_offset(m_z_offset + 0.5f);
     // BBS fixed buttom margin. m_moves_slider.pos_y
     if (!OpenGLManager::gl_skip("marker"))
-        m_sequential_view.render(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, canvas_height - bottom_margin * m_scale, right_margin * m_scale, m_viewer.get_view_type());
+        m_sequential_view.render(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, canvas_height - bottom_margin * m_scale, right_margin * m_scale + right_inset, m_viewer.get_view_type());
 
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     if (is_legend_shown()) {
@@ -1936,7 +1937,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
 
     //BBS render slider
     if (!OpenGLManager::gl_skip("slider"))
-        render_slider(canvas_width, canvas_height);
+        render_slider(canvas_width - right_inset, canvas_height, top_inset);
 }
 
 // EDGE (phone / remote preview): the toolpaths alone, with the camera the caller put on the Plater.
@@ -3869,7 +3870,7 @@ const LayerTimeSpread &GCodeViewer::layer_time_spread_cached()
     return m_layer_time_spread;
 }
 
-void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin)
+void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin, float top_inset)
 {
     if (!is_legend_shown())
         return;
@@ -3879,7 +3880,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
     //BBS: GUI refactor: move to the right
-    imgui.set_next_window_pos(float(canvas_width - right_margin * m_scale), 4.0f * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap to top to create seperation with main toolbar
+    imgui.set_next_window_pos(float(canvas_width - right_margin * m_scale), top_inset + 4.0f * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap to top to create seperation with main toolbar
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0,0.0));
     ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(1.0f,1.0f,1.0f,0.6f));
@@ -3891,7 +3892,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     //ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.f, 1.f, 1.f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, {1, 0, 0, 0});
     ImGui::SetNextWindowBgAlpha(0.8f);
-    const float max_height = 0.75f * static_cast<float>(cnv_size.get_height());
+    const float max_height = 0.75f * (static_cast<float>(cnv_size.get_height()) - top_inset);
     const float child_height = 0.3333f * max_height;
     ImGui::SetNextWindowSizeConstraints({ 0.0f, 0.0f }, { -1.0f, max_height });
     imgui.begin(std::string("Legend"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
@@ -5468,6 +5469,9 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     std::vector<CustomGCode::Item> custom_gcode_per_print_z = wxGetApp().is_editor() ?
                                                                   wxGetApp().plater()->model().get_curr_plate_custom_gcodes().gcodes :
                                                                   m_custom_gcode_per_print_z;
+    // Several copies printed by object: the plate keeps them, but the slider shows none and the G-code has none.
+    if (wxGetApp().is_editor() && !m_layers_slider->can_add_to_layer())
+        custom_gcode_per_print_z.clear();
     if (custom_gcode_per_print_z.size() != 0) {
         float max_len = window_padding + 2 * ImGui::GetStyle().ItemSpacing.x;
         ImGui::Spacing();
@@ -5694,13 +5698,13 @@ void GCodeViewer::pop_combo_style()
     ImGui::PopStyleColor(8);
 }
 
-void GCodeViewer::render_slider(int canvas_width, int canvas_height) {
+void GCodeViewer::render_slider(int canvas_width, int canvas_height, float top_inset) {
     m_moves_slider->render(canvas_width, canvas_height);
     // EDGE (consistent layer time PR 6): the layer-time strip beside the layer slider, in the Layer Time views only.
     const libvgcode::EViewType view_type = m_viewer.get_view_type();
     const bool layer_time_view = view_type == libvgcode::EViewType::LayerTimeLinear || view_type == libvgcode::EViewType::LayerTimeLogarithmic;
     m_layers_slider->set_layer_time_states(layer_time_view && !m_clt_states.empty() ? &m_clt_states : nullptr);
-    m_layers_slider->render(canvas_width, canvas_height);
+    m_layers_slider->render(canvas_width, canvas_height, top_inset);
 }
 
 } // namespace GUI

@@ -24,8 +24,10 @@
 namespace Slic3r {
 Polylines reconnect_polylines(const Polylines &polylines, double limit_distance);
 std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over_overhangs(ExPolygons               infill_area,
+                                                                                           const ExPolygon         &island,
                                                                                            const Polygons          &lower_slices_polygons,
                                                                                            int                      perimeter_count,
+                                                                                           float                    walls_width,
                                                                                            const Flow              &overhang_flow,
                                                                                            double                   scaled_resolution,
                                                                                            const PrintObjectConfig &object_config,
@@ -74,7 +76,9 @@ TEST_CASE("A closed extra perimeter over its anchor stays closed and starts furt
     const Flow    flow(0.45f, 0.2f, 0.4f);
 
     const FullPrintConfig &config = FullPrintConfig::defaults();
-    auto [regions, filled] = generate_extra_perimeters_over_overhangs({ExPolygon(infill)}, {lower}, 2, flow, scaled<double>(0.0125), config,
+    const ExPolygon island(infill);
+    const float     walls_width = 2.f * float(flow.scaled_width());
+    auto [regions, filled] = generate_extra_perimeters_over_overhangs({island}, island, {lower}, 2, walls_width, flow, scaled<double>(0.0125), config,
                                                                       config);
     REQUIRE(regions.size() == 1);
     const ExtrusionPaths &paths = regions.front();

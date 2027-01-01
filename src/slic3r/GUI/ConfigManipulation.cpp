@@ -1527,16 +1527,35 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("toolchange_cyclic_order", use_cyclic_ordering);
     toggle_line("toolchange_cyclic_first_layer", use_cyclic_ordering);
 
-    toggle_line("prime_volume",have_prime_tower && (!purge_in_primetower || !bSEMM));
+    // A tool changer that primes in the infill (and support) without a tower (PrimeIntoModel.hpp).
+    const bool primes_in_model = !have_prime_tower && !bSEMM && have_multiple_filaments &&
+                                 preset_bundle->printers.get_edited_preset().config.has("toolchange_prime_in_model") &&
+                                 preset_bundle->printers.get_edited_preset().config.opt_bool("toolchange_prime_in_model");
+
+    toggle_line("prime_volume", (have_prime_tower && (!purge_in_primetower || !bSEMM)) || primes_in_model);
     // Review S2 (#1052): a Bambu Lab tower primes filament_prime_volume instead (Print::_make_wipe_tower and
     // WipeTower::bambu_prime_volume() on the same is_bbl_vendor() flag); the field stays visible, greyed out.
-    toggle_field("prime_volume", have_prime_tower && !is_BBL_Printer);
+    toggle_field("prime_volume", (have_prime_tower && !is_BBL_Printer) || primes_in_model);
     // Bambu Studio's purge mode (PurgeModeDialog there): Bambu Lab printers only, as the Bambu Lab prime rule above.
     // Fast also changes the filament-change flush, so the row stays without a tower too.
     toggle_line("prime_volume_mode", is_BBL_Printer);
 
-    for (auto el : {"flush_into_infill", "flush_into_support", "flush_into_objects"})
-        toggle_field(el, have_prime_tower);
+    toggle_field("flush_into_infill", have_prime_tower || primes_in_model);
+    // Without a tower, the infill option switches the priming on and support only adds to it.
+    toggle_field("flush_into_support", have_prime_tower || (primes_in_model && config->opt_bool("flush_into_infill")));
+    toggle_field("flush_into_objects", have_prime_tower);
+
+    // Light wall protection only works on what is flushed into the infill: with a second filament, a prime tower and tool
+    // changes that flush (light_wall_band_depths()). Greyed out otherwise; its values show once it is on.
+    const bool light_wall_protection     = config->opt_bool("flush_light_wall_protection");
+    const bool can_protect_light_walls   = config->opt_bool("flush_into_infill") &&
+                                           (primes_in_model || (have_prime_tower && have_multiple_filaments &&
+                                                                (!supports_wipe_tower_2 || (purge_in_primetower && bSEMM))));
+    toggle_field("flush_light_wall_protection", can_protect_light_walls);
+    for (auto el : {"flush_light_wall_depth", "flush_light_wall_brightness"}) {
+        toggle_line(el, light_wall_protection);
+        toggle_field(el, light_wall_protection && can_protect_light_walls);
+    }
 
     bool have_avoid_crossing_perimeters = config->opt_bool("reduce_crossing_wall");
     toggle_line("max_travel_detour_distance", have_avoid_crossing_perimeters);

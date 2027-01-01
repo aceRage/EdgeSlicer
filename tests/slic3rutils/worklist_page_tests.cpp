@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include "slic3r/Utils/WorkList.hpp"
 #include "slic3r/Utils/WorkListPage.hpp"
 #include "libslic3r/miniz_extension.hpp"
 
@@ -29,18 +30,27 @@ TEST_CASE("Work List page: plain messages", "[WorkList]")
     CHECK(parse_message("worklist_pause").kind == Kind::Invalid);
 }
 
-TEST_CASE("Work List page: no message starts or sends a job", "[WorkList]")
+TEST_CASE("Work List page: no message starts or sends a job without the confirm sheet", "[WorkList]")
 {
     for (const char* raw : { "worklist_start", "worklist_start:j1", "worklist_start:0:j1", "worklist_send:j1", "worklist_run:j1",
+                             // PR 5: a Start names the job and its rev and carries the person's tick.
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1}",
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":false}",
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":\"yes\"}",
+                             "worklist_start:{\"id\":\"j1\",\"plate_clear\":true}",
+                             "worklist_start:{\"id\":\"../x\",\"rev\":1,\"plate_clear\":true}",
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":true,\"printer\":\"host\"}",
+                             "worklist_start:{\"id\":\"j1\",\"rev\":1,\"plate_clear\":true,\"mapping\":\"0:1;x\"}",
                              "worklist_dispatch:j1", "worklist_print:j1", "worklist_plate_clear_and_start:sm:U1",
-                             "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"start\":\"auto\"}",
+                             // PR 7: start may be manual or auto, nothing else.
+                             "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"start\":\"always\"}",
                              "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"state\":\"ready\"}",
                              "worklist_edit:{\"id\":\"j1\",\"rev\":1,\"mapping\":[0]}" })
         CHECK(parse_message(raw).kind == Kind::Invalid);
     // An edit may carry other fields, but only the editable ones reach the hub.
     const Message m = parse_message("worklist_edit:{\"id\":\"j1\",\"rev\":3,\"hold\":true,\"start\":\"auto\",\"state\":\"ready\"}");
     REQUIRE(m.kind == Kind::Edit);
-    CHECK(m.body == json({ { "rev", 3 }, { "hold", true } }));
+    CHECK(m.body == json({ { "rev", 3 }, { "hold", true }, { "start", "auto" } })); // PR 7: the start rule is editable
 }
 
 TEST_CASE("Work List page: plate and add files take ids with colons", "[WorkList]")
@@ -118,6 +128,18 @@ TEST_CASE("Work List page: garbage is refused", "[WorkList]")
     for (const char* raw : { "", "worklist_", "worklist_getx", "printers_get", "WORKLIST_GET", "worklist_get " })
         CHECK(parse_message(raw).kind == Kind::Invalid);
     CHECK(parse_message("worklist_get" + std::string(70000, ' ')).kind == Kind::Invalid);
+}
+
+TEST_CASE("Work List page: a printer's address", "[WorkList]")
+{
+    const Message m = parse_message(R"(worklist_add_address:{"address":"192.0.2.10:7125"})");
+    CHECK(m.kind == Kind::AddAddress);
+    CHECK(m.address == "192.0.2.10:7125");
+    CHECK(parse_message(R"(worklist_add_address:{"address":"u1.local"})").kind == Kind::AddAddress);
+    for (const char* bad : { "worklist_add_address:", "worklist_add_address:192.0.2.10", R"(worklist_add_address:{"address":""})",
+                             R"(worklist_add_address:{"address":7})", R"(worklist_add_address:{"address":"http://192.0.2.10/x"})",
+                             R"(worklist_add_address:{"address":"192.0.2.10 x"})" })
+        CHECK(parse_message(bad).kind == Kind::Invalid);
 }
 
 TEST_CASE("Work List page: durations", "[WorkList]")
@@ -324,8 +346,11 @@ TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkLis
         { { "id", "host" }, { "online", true } }, { { "id", "connect" } }, 5, { { "name", "no id" } } });
     const json out = page_rows(rows, now);
     REQUIRE(out.size() == 6);
-    CHECK(out[0] == json({ { "id", "sm:U1-1" }, { "name", "U1 left" }, { "model", "Snapmaker U1" }, { "online", true },
-                           { "state", "idle" }, { "plate_offered", true } }));
+    CHECK(out[0] == json({ { "id", "sm:U1-1" }, { "name", "U1 left" }, { "model", "Snapmaker U1" }, { "kind", "" }, { "online", true },
+                           { "state", "idle" }, { "plate_offered", true }, { "can_send", false }, { "can_auto", false },
+                           { "auto_why", Slic3r::WorkList::manual_only_reason(Slic3r::WorkList::printer_from_row(rows[0], now)) },
+                           { "route", "" } })); // PR 12: route; PR 7: can_auto; PR 8: auto_why
+    CHECK_FALSE(out[0]["auto_why"].get<std::string>().empty());
     CHECK(out[1]["state"] == "printing");
     CHECK(out[1]["plate_offered"] == false);
     CHECK(out[2]["state"] == "unknown");
@@ -338,4 +363,62 @@ TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkLis
     CHECK(out[5]["state"] == "finished");
     CHECK(out[5]["plate_offered"] == false);
     CHECK(page_rows(json::object(), now).empty());
+}
+
+TEST_CASE("Work List page: PR 11 the sheet is checked again with picked toolheads", "[WorkList]")
+{
+    Message m = parse_message(R"(worklist_start_preview:{"id":"j1","printer":"sm:U1-1","mapping":"0:1,1:0"})");
+    CHECK(m.kind == Kind::StartPreview);
+    CHECK(m.printer == "sm:U1-1");
+    CHECK(m.body["mapping"] == "0:1,1:0");
+    m = parse_message(R"(worklist_start_preview:{"id":"j1","printer":"sm:U1-1"})");
+    CHECK(m.kind == Kind::StartPreview);
+    CHECK_FALSE(m.body.contains("mapping"));
+    for (const char* bad : { R"(worklist_start_preview:{"id":"j1","mapping":"M112"})", R"(worklist_start_preview:{"id":"j1","mapping":""})",
+                             R"(worklist_start_preview:{"id":"j1","mapping":{"kind":"slots"}})" })
+        CHECK(parse_message(bad).kind == Kind::Invalid);
+}
+
+TEST_CASE("Work List page: PR 5 start, hand off, export, queue again, printed", "[WorkList]")
+{
+    Message m = parse_message("worklist_start_preview:{\"id\":\"j1\"}");
+    REQUIRE(m.kind == Kind::StartPreview);
+    CHECK(m.id == "j1");
+    CHECK(m.printer.empty());
+    m = parse_message("worklist_start_preview:{\"id\":\"j1\",\"printer\":\"sm:U1-1\"}");
+    REQUIRE(m.kind == Kind::StartPreview);
+    CHECK(m.printer == "sm:U1-1");
+
+    // Only the person's tick, the printer and the mapping reach the hub; never a dry run or a force.
+    m = parse_message("worklist_start:{\"id\":\"j1\",\"rev\":4,\"plate_clear\":true,\"printer\":\"sm:U1-1\",\"mapping\":\"0:1,1:0\","
+                      "\"dry_run\":true,\"force\":true}");
+    REQUIRE(m.kind == Kind::Start);
+    CHECK(m.id == "j1");
+    CHECK(m.rev == 4);
+    CHECK(m.body == json({ { "rev", 4 }, { "confirm", true }, { "plate_clear", true }, { "printer", "sm:U1-1" }, { "mapping", "0:1,1:0" } }));
+    m = parse_message("worklist_start:{\"id\":\"j1\",\"rev\":4,\"plate_clear\":true,\"ams_mapping\":\"0:0-1\"}");
+    REQUIRE(m.kind == Kind::Start);
+    CHECK(m.body["ams_mapping"] == "0:0-1");
+    CHECK_FALSE(m.body.contains("printer"));
+
+    // The warnings ticked on the sheet go along by id; a malformed list is no Start at all.
+    m = parse_message("worklist_start:{\"id\":\"j1\",\"rev\":4,\"plate_clear\":true,\"accept_warnings\":[\"nozzle_size:0=0.4/0.6\"]}");
+    REQUIRE(m.kind == Kind::Start);
+    CHECK(m.body["accept_warnings"] == json::array({ "nozzle_size:0=0.4/0.6" }));
+    for (const char* bad : { "true", "[]", "[true]", "\"nozzle_size\"", "[\"a b\"]" })
+        CHECK(parse_message(std::string("worklist_start:{\"id\":\"j1\",\"rev\":4,\"plate_clear\":true,\"accept_warnings\":") + bad + "}").kind ==
+              Kind::Invalid);
+
+    m = parse_message("worklist_handoff:7:j1");
+    CHECK(m.kind == Kind::HandOff);
+    CHECK(m.rev == 7);
+    CHECK(m.id == "j1");
+    CHECK(parse_message("worklist_requeue:7:j1").kind == Kind::Requeue);
+    CHECK(parse_message("worklist_printed:7:j1").kind == Kind::Printed);
+    m = parse_message("worklist_export:j1");
+    CHECK(m.kind == Kind::Export);
+    CHECK(m.id == "j1");
+    for (const char* bad : { "worklist_handoff:j1", "worklist_handoff:x:j1", "worklist_requeue:1:a/b", "worklist_printed:1:",
+                             "worklist_export:", "worklist_export:a b" })
+        CHECK(parse_message(bad).kind == Kind::Invalid);
 }

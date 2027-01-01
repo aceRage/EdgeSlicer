@@ -14,6 +14,16 @@
 
 wxDEFINE_EVENT(wxCUSTOMEVT_NOTEBOOK_SEL_CHANGED, wxCommandEvent);
 
+// The least width of a tab, `width` being that at 100 %. Tabs get narrower with a smaller text size. With a larger one the
+// empty space around a short name shrinks instead (a long name still widens its own tab): in a window of 1700 pixels, which
+// they fill at 100 %, wider tabs would push the slice and print buttons out.
+static int tab_width(wxWindow *win, bool has_name, int width)
+{
+    if (!has_name)
+        return 40 * std::min(em_unit(win), display_em_unit(win)) / 10;
+    return em_unit(win) > display_em_unit(win) ? 120 * display_em_unit(win) / 10 : width * em_unit(win) / 10;
+}
+
 ButtonsListCtrl::ButtonsListCtrl(wxWindow *parent, wxBoxSizer* side_tools) :
     wxControl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE | wxTAB_TRAVERSAL)
 {
@@ -131,7 +141,7 @@ void ButtonsListCtrl::Rescale()
     int em = em_unit(this);
     for (Button* btn : m_pageButtons) {
         //BBS
-        btn->SetMinSize({(btn->GetLabel().empty() ? 40 : 132) * em / 10, 36 * em / 10});
+        btn->SetMinSize({tab_width(this, !btn->GetLabel().empty(), 132), 36 * em / 10});
         btn->Rescale();
     }
     if (m_trailing_tool) {
@@ -188,7 +198,7 @@ bool ButtonsListCtrl::InsertPage(size_t n, const wxString &text, bool bSelect /*
 
     int em = em_unit(this);
     //BBS set size for button
-    btn->SetMinSize({(text.empty() ? 40 : 136) * em / 10, 36 * em / 10});
+    btn->SetMinSize({tab_width(this, !text.empty(), 136), 36 * em / 10});
 
     StateColor bg_color = StateColor(
         std::pair{wxColour(107, 107, 108), (int) StateColor::Hovered},
@@ -285,6 +295,16 @@ void ButtonsListCtrl::SetPageText(size_t n, const wxString& strText)
 {
     Button* btn = m_pageButtons[n];
     btn->SetLabel(strText);
+}
+
+void ButtonsListCtrl::SetPageTooltip(size_t n, const wxString& tip)
+{
+    if (n >= m_pageButtons.size())
+        return;
+    if (tip.empty())
+        m_pageButtons[n]->UnsetToolTip();
+    else
+        m_pageButtons[n]->SetToolTip(tip);
 }
 
 wxString ButtonsListCtrl::GetPageText(size_t n) const

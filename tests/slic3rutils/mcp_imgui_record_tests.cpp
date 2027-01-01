@@ -4,6 +4,8 @@
 
 #include <catch2/catch.hpp>
 
+#include "plain_wx_app.hpp"
+
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/Mcp/ProblemText.hpp"
 #include "slic3r/GUI/Mcp/UiRefs.hpp"
@@ -13,9 +15,6 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #endif
 #include <imgui/imgui_internal.h>
-
-#include <wx/app.h>
-#include <wx/init.h>
 
 #include <algorithm>
 #include <string>
@@ -35,17 +34,6 @@ void begin_headless_frame()
     int            width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     ImGui::NewFrame();
-}
-
-void ensure_wx_app()
-{
-    if (wxApp::GetInstance() == nullptr) {
-        wxApp::SetInstance(new wxApp());
-        static wxChar  arg0[] = wxT("slic3rutils_tests");
-        static wxChar* argv[] = {arg0, nullptr};
-        static int     argc   = 1;
-        REQUIRE(wxEntryStart(argc, argv));
-    }
 }
 
 // One headless frame with a single named button in its own window.
@@ -136,7 +124,7 @@ TEST_CASE("Mcp: snapshot text names canvas imgui buttons menus and sliders", "[M
 
 TEST_CASE("Mcp: the imgui recorder names canvas controls and reads eye and disabled states", "[Mcp][Edge]")
 {
-    ensure_wx_app();
+    PlainWxApp wx_app;
     ImGuiWrapper imgui;
     int          owner = 0;
     imgui.set_item_recording(true);
@@ -220,7 +208,7 @@ TEST_CASE("Mcp: the imgui recorder names canvas controls and reads eye and disab
 
 TEST_CASE("Mcp: a view option keeps its untranslated name beside its translated label", "[Mcp][Edge]")
 {
-    ensure_wx_app();
+    PlainWxApp wx_app;
     ImGuiWrapper imgui;
     int          owner = 0;
     imgui.set_item_recording(true);
@@ -255,7 +243,7 @@ TEST_CASE("Mcp: a view option keeps its untranslated name beside its translated 
 
 TEST_CASE("Mcp: a frame drawn without an owner is not published under the canvas that drew last", "[Mcp][Edge]")
 {
-    ensure_wx_app();
+    PlainWxApp wx_app;
     ImGuiWrapper imgui;
     int          prepare = 0, showcase = 0;
     imgui.set_item_recording(true);
@@ -288,7 +276,7 @@ TEST_CASE("Mcp: a frame drawn without an owner is not published under the canvas
 
 TEST_CASE("Mcp: the imgui recorder tells an input and what it shows but no password", "[Mcp][Edge][McpKeys]")
 {
-    ensure_wx_app();
+    PlainWxApp wx_app;
     ImGuiWrapper imgui;
     int          owner = 0;
     imgui.set_item_recording(true);
@@ -363,7 +351,7 @@ const ImGuiWrapper::RecordedText* find_text(const std::vector<ImGuiWrapper::Reco
 
 TEST_CASE("Mcp: the texts of a panel are recorded whole with their colour and state", "[Mcp][Edge][McpPanelText]")
 {
-    ensure_wx_app();
+    PlainWxApp wx_app;
     ImGuiWrapper      imgui;
     const std::string hint  = "A hint that is much longer than the panel is wide and so takes several lines of it";
     const auto        texts = recorded_texts_of(imgui, true, [&] {
@@ -413,7 +401,7 @@ TEST_CASE("Mcp: the texts of a panel are recorded whole with their colour and st
 
 TEST_CASE("Mcp: a scrolled-out text is told apart and a collapsed panel has none", "[Mcp][Edge][McpPanelText]")
 {
-    ensure_wx_app();
+    PlainWxApp wx_app;
     ImGuiWrapper imgui;
     const auto   texts = recorded_texts_of(imgui, true, [&] {
         ImGui::SetNextWindowSize(ImVec2(120.f, 80.f));
@@ -435,7 +423,7 @@ TEST_CASE("Mcp: a scrolled-out text is told apart and a collapsed panel has none
 
 TEST_CASE("Mcp: a shown tooltip is recorded and one that a later one replaced is not", "[Mcp][Edge][McpPanelText]")
 {
-    ensure_wx_app();
+    PlainWxApp wx_app;
     ImGuiWrapper imgui;
     const auto   texts = recorded_texts_of(imgui, true, [&] {
         imgui.tooltip("How deep the inset is", 200.f);
@@ -450,7 +438,7 @@ TEST_CASE("Mcp: a shown tooltip is recorded and one that a later one replaced is
 
 TEST_CASE("Mcp: withheld texts and texts drawn without recording leave nothing behind", "[Mcp][Edge][McpPanelText]")
 {
-    ensure_wx_app();
+    PlainWxApp wx_app;
     ImGuiWrapper imgui;
     const auto   panel = [&] {
         ImGui::SetNextWindowSize(ImVec2(200.f, 200.f));

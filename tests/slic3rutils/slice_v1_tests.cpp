@@ -319,6 +319,17 @@ TEST_CASE("slice_v1 send preview: force lets an empty toolhead through, as the s
     CHECK(s.problems.empty());
 }
 
+TEST_CASE("slice_v1 send preview: the Work List's sheet says an empty toolhead stops it, and offers no way past", "[SliceV1][WorkList]")
+{
+    SliceV1::Sheet s = u1_sheet();
+    SliceV1::check_toolheads(s, false, false);
+    CHECK_FALSE(s.can_send);
+    REQUIRE(s.problems.size() == 1);
+    const std::string why = s.problems.begin()->second.front();
+    CHECK(why.find("is empty; load it or pick another toolhead") != std::string::npos);
+    CHECK(why.find("anyway") == std::string::npos);
+}
+
 TEST_CASE("slice_v1 send preview: a nozzle that does not fit is a problem, force or not", "[SliceV1][U1Nozzle]")
 {
     SliceV1::Sheet s       = u1_sheet();

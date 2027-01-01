@@ -138,19 +138,32 @@ struct Request
     std::string mode { "print" };   // print | upload
     std::string mapping;            // Choice list, "" = the automatic mapping
     int         bed_leveling { -1 }, flow_cali { -1 }, timelapse { -1 }, use_ams { -1 }, nozzle_offset_cali { -1 };
-    bool        force { false };    // send although the nozzle diameter or hardness does not match
+    bool        force { false };    // send although another nozzle size is mounted (a warning; not past a refusal)
+    bool        preview { false };  // nothing is sent: a warning goes into the sheet's "warnings", not into a refusal
+    // A Work List send or its confirm sheet. Never `force`: the sheet lists what a person may overrule in
+    // "confirm_warnings" ([{id, text}], not in "warnings"), and a send goes past such a warning only when its id is in
+    // `accepted_warnings`, the ids the person ticked on that sheet. Everything else is refused as always.
+    bool                     worklist { false };
+    std::vector<std::string> accepted_warnings;
 };
+
+// Ends a 409 the person may overrule. The app and the hub's page look for "force=1" in the message, offer "Send anyway" then
+// and repeat the request with it, so no other refusal may say it.
+inline constexpr const char* FORCE_HINT = "; send with force=1 to ignore";
 
 // Everything evaluate() worked out.
 struct Evaluation
 {
     int                       status { 200 }; // 200, or the refusal's HTTP status
     std::string               error;          // the refusal, in words the phone shows
+    bool                      needs_person { false }; // Work List: refused only for a warning nobody accepted
     nlohmann::json            preview;        // the mapping sheet's data (see RemoteAccess's manifest)
     bool                      can_send { false };
     std::vector<FilamentInfo> result;         // the final mapping, one entry per job filament
     // Options, resolved the way the send dialog resolves its checkboxes.
     bool        bed_leveling { true }, flow_cali { true }, timelapse { false }, use_ams { true };
+    bool        spool_holders { false };      // `result` was made without the AMS, from the spool holders
+    bool        holders_use_ams { false };    // the use_ams such a job carries (BambuSendMapping::spool_holders_use_ams)
     int         auto_offset_cali { 0 };       // 0 off, 2 auto (dual-nozzle only)
     bool        has_sdcard { false };
     // The strings PrintJob hands the plug-in.
@@ -173,10 +186,12 @@ struct Printer
     bool        i3 { false };                 // an A1-style printer (timelapse starts off)
     int         sdcard { 0 };                 // MachineObject::SdcardState
     std::vector<std::string>         compatible_models; // DeviceManager::get_compatible_machine(model)
-    std::vector<std::vector<double>> diameters;   // per logical extruder: the nozzles it has (rack included)
+    std::vector<std::vector<double>> diameters;   // per logical extruder: the nozzles it has, the mounted one first (rack included)
     std::vector<int>                 nozzle_hrc;  // per logical extruder: the current nozzle's hardness, 0 unknown
     std::vector<Tray>                trays;
     std::vector<DualNozzleSync::PrinterNozzle> nozzles; // for the nozzle-mapping request
+    bool                             maps_spool_holders { false }; // this job, sent without the AMS, still names a spool holder
+                                                              // per filament (BambuSendMapping::spool_holders_feed_nozzles)
     std::set<std::string>            blocked_ams_ids; // MachineObject::mapping_blocked_ams_ids (H3C AMS 3H)
 };
 
@@ -189,7 +204,8 @@ struct Env
 };
 
 // The send dialog's checks and mapping for `job` on `pr`. `automatic` is the dialog's automatic
-// mapping on that printer (BambuSendMapping::auto_map), one entry per job filament. A refusal sets
+// mapping on that printer (BambuSendMapping::auto_map, or map_to_spool_holders for a job sent
+// without the AMS on a printer that needs one), one entry per job filament. A refusal sets
 // status and error (the printer is offline, busy, of another model, has another nozzle, has no
 // storage...); mapping problems leave status 200 with can_send false and the problems in the
 // preview, so the phone can show them and let the person pick other trays.
@@ -198,8 +214,36 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
 // GUI thread: the live pieces.
 Printer    snapshot(MachineObject* obj, const Job& job);
 Env        app_env();
-// snapshot() + the automatic mapping on `obj` + app_env() + evaluate().
-Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req);
+// The mapping `job` starts from on `obj`: the send dialog's automatic one, or without the AMS (the
+// printer has none, or `req` turns it off) the spool holders' where the printer needs that. Empty
+// when the job goes without a mapping.
+std::vector<FilamentInfo> automatic_mapping(MachineObject* obj, const Job& job, const Request& req);
+// snapshot() + automatic_mapping() + app_env() + evaluate(). `snap`, when given, gets the
+// snapshot the checks ran on (the Work List's automatic-start check reads it, PR 8b).
+Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req, Printer* snap = nullptr);
+
+// ---- Work List PR 8b: an automatic start ------------------------------------------------------------
+
+// What the hub verified before it let the scheduler start the job (tests/design_work_list_queue.md,
+// 4.2 and 5): the AMS slots it sent (WorkList::verified_mapping) and each slot as it saw it.
+struct AutoStartCheck
+{
+    std::string    expected_mapping;                     // "<filament>:<ams>-<slot>,..."
+    nlohmann::json verified = nlohmann::json::array();   // [{index, wire, type, colour}]
+    bool           colour_ignore { false };              // the job's colour_match is "ignore"
+};
+
+// Why the executor must not send an automatic Bambu start, in words ("" = it may). On top of
+// evaluate() (which ran with force off and the hub's mapping), fail closed where evaluate() lets a
+// person's send pass because a person is looking at the sheet:
+//   * LAN-only mode, access code and LAN route; one extruder and a one-extruder job; no nozzle rack;
+//     no nozzle-mapping handshake;
+//   * the nozzle's diameter and hardness both reported (evaluate() skips either check when unknown);
+//   * an AMS that maps slots, in use; the evaluation sendable;
+//   * the mapping evaluated is exactly the hub's, one tray for every job filament, none on a blocked
+//     AMS; every tray still there, identified, of the type the hub saw and - unless the job ignores
+//     colour - of the colour the hub saw, and no multi-colour spool (its colour is no single fact).
+std::string auto_start_refusal(const Printer& pr, const Job& job, const Evaluation& ev, const AutoStartCheck& check);
 
 } // namespace BambuReprint
 } // namespace GUI

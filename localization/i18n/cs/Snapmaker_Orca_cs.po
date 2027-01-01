@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -6198,6 +6198,13 @@ msgid ""
 msgstr ""
 "Hlášení o pádech jsou zapnutá. Vypnete je v Nastavení > Obecné > Soukromí."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Soubor s rozvržením vlastního zobrazení nastavení nelze přečíst, proto "
+"nejsou skryta žádná nastavení."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6274,6 +6281,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Runtime"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6626,6 +6637,26 @@ msgstr "EdgeSlicer – přepnutí jazyka se nezdařilo"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Rozvržení vlastního zobrazení nastavení se nepodařilo uložit. Zůstane "
+"zachováno, dokud EdgeSlicer nezavřete."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Soubor s rozvržením vlastního zobrazení nastavení byl poškozen. Zůstal jako "
+"%s ve složce s konfigurací a byl založen nový."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s obsahuje starší rozvržení: „Přizpůsobit zobrazení“ ho může importovat."
 
 msgid "Change Region"
 msgstr "Změnit region"
@@ -11796,6 +11827,12 @@ msgstr "Příprava tiskové úlohy"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Abnormální data tiskového souboru. Prosím znovu slicovat"
 
+msgid "The job is not sent to these printers:"
+msgstr "Úloha se neodešle na tyto tiskárny:"
+
+msgid "Do you want to continue?"
+msgstr "Chcete pokračovat?"
+
 msgid "There is no device available to send printing."
 msgstr "Není k dispozici žádné zařízení pro odeslání tisku."
 
@@ -13617,6 +13654,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Zarovnat podle osy Y"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Otočí dlouhé objekty tak, aby jejich delší strana ležela podél osy Y, pokud "
+"se tak vejdou. Dokud to sami nenastavíte, je volba zapnutá jen u tiskáren s "
+"pohyblivou podložkou (i3) při tisku po vrstvách, a i tam otočí objekt jen "
+"tehdy, když se tím lépe využije místo."
+
 msgid "X-Ray"
 msgstr "Rentgen"
 
@@ -13828,6 +13875,9 @@ msgstr "Kalibruji"
 
 msgid "No step selected"
 msgstr "Není vybrán žádný krok"
+
+msgid "The printer is printing."
+msgstr "Tiskárna tiskne."
 
 msgid "Auto-record Monitoring"
 msgstr "Monitorování automatického nahrávání"
@@ -14413,6 +14463,9 @@ msgstr "Obnovit rozložení oken"
 
 msgid "Reset to default window layout"
 msgstr "Obnovit výchozí rozložení oken"
+
+msgid "Sidebar sections"
+msgstr "Sekce postranního panelu"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "Zobrazit nastavení 3Dconnexion"
@@ -15722,6 +15775,9 @@ msgstr "ZRUŠENO"
 msgid "Cancel upload"
 msgstr "Zrušit nahrávání"
 
+msgid "Extruder settings"
+msgstr "Nastavení extruderu"
+
 msgid "Jump to"
 msgstr "Přejít na"
 
@@ -15859,6 +15915,25 @@ msgstr ""
 "V Bambu Studio se nezobrazuje. Zde se zobrazuje, protože se liší od "
 "systémové předvolby, objekt ho přepisuje nebo jste ho otevřeli z vyhledávání."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Toto nastavení jste skryli. Zobrazuje se, protože se jeho hodnota liší od "
+"systémové předvolby nebo ji objekt přepisuje."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr ""
+"Toto nastavení jste skryli. Zobrazuje se, protože jeho hodnota ještě není "
+"uložena."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Toto nastavení jste skryli. Zobrazuje se, protože jste ho otevřeli."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Skryté"
+
 msgid "Not in Bambu Studio"
 msgstr "Není v Bambu Studio"
 
@@ -15932,6 +16007,10 @@ msgstr "Nastavení materiálu"
 msgid "Basic"
 msgstr "Základní"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Vlastní"
+
 msgid "The most used settings."
 msgstr "Nejpoužívanější nastavení."
 
@@ -15945,8 +16024,19 @@ msgstr ""
 "Nastavení, která zobrazuje Bambu Studio, v rozvržení aplikace EdgeSlicer. "
 "Nastavení, která jste změnili, zůstávají viditelná."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Váš vlastní výběr: kliknutím pravým tlačítkem na nastavení, nadpis sekce "
+"nebo stránku je skryjete, nebo použijte ozubené kolo. Nastavení, která jste "
+"změnili, zůstávají viditelná."
+
 msgid "Settings view"
 msgstr "Zobrazení nastavení"
+
+msgid "Customize view"
+msgstr "Přizpůsobit zobrazení"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Odebrat aktuální podložku (pokud není poslední)"
@@ -16281,14 +16371,8 @@ msgstr "Stroj je připojen a právě pracuje"
 msgid "Bed type"
 msgstr "Typ podložky"
 
-msgid "Filament Management"
-msgstr "Správa filamentů"
-
 msgid "Flushing volumes"
 msgstr "Čistící objem"
-
-msgid "Color Mixing Match"
-msgstr "Sladění míchání barev"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16306,6 +16390,9 @@ msgstr ""
 "barvy se mohou od původního modelu lišit.\n"
 "2. Pořadí v seznamu Mapování barev se může lišit od pořadí v seznamu Míchání "
 "barev."
+
+msgid "Color Mixing Match"
+msgstr "Sladění míchání barev"
 
 msgid "No model detected. Import a multi-color model to continue."
 msgstr ""
@@ -16325,14 +16412,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Aktualizuje se seznam Filamenty a Míchání barev..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Synchronizovat seznam filamentů z AM"
+msgid "Click to edit preset"
+msgstr "Klikněte pro editaci přednastavení"
 
 msgid "Manage filament presets"
 msgstr "Spravovat předvolby filamentů"
-
-msgid "Click to edit preset"
-msgstr "Klikněte pro editaci přednastavení"
 
 msgid "Spool Manager"
 msgstr "Správce cívek"
@@ -16385,6 +16469,18 @@ msgstr "Z barev současných fyzických filamentů nelze vytvořit barevnou shod
 
 msgid "Search plate, object and part."
 msgstr "Hledat podložku, objekt a díl."
+
+msgid "Move to its own window"
+msgstr "Přesunout do vlastního okna"
+
+msgid "Own column on the left"
+msgstr "Vlastní sloupec vlevo"
+
+msgid "Own column on the right"
+msgstr "Vlastní sloupec vpravo"
+
+msgid "Back to the sidebar"
+msgstr "Zpět do postranního panelu"
 
 msgid "Pellet Configuration"
 msgstr "Konfigurace pelet"
@@ -16490,21 +16586,21 @@ msgstr "Stojan extruderu %d: %s mm (sloty v pořadí stojanu)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Velikosti trysek v tomto projektu: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Této velikosti trysky neodpovídá žádný proces"
+
+msgid "Nozzles"
+msgstr "Trysky"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Filamenty na této podložce, které se tisknou zde: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Této velikosti trysky neodpovídá žádný proces"
 
 msgid "Click to change the nozzle."
 msgstr "Kliknutím změníte trysku."
 
 msgid "Empty slot"
 msgstr "Prázdný slot"
-
-msgid "Extruder settings"
-msgstr "Nastavení extruderu"
 
 msgid "Sync from printer"
 msgstr "Synchronizovat z tiskárny"
@@ -16726,6 +16822,13 @@ msgstr ""
 "Aktualizujte prosím EdgeSlicer nebo restartujte EdgeSlicer a zkontrolujte, "
 "zda existuje aktualizace systému předvolby."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Pro tyto sloty nebylo nalezeno žádné přednastavení jejich materiálu. Před "
+"slicováním pro ně vyberte správný filament:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -16745,6 +16848,9 @@ msgid ""
 msgstr ""
 "Není připojena žádná tiskárna. Použít AMS tiskárny %s? Mohlo se od té doby "
 "změnit; kterýkoli filament v seznamu můžete poté změnit."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Synchronizovat seznam filamentů z AM"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Synchronizovat filamenty z CANVAS"
@@ -18118,9 +18224,6 @@ msgstr "Zakřivené horní vrstvy na neověřené tiskové hlavě"
 msgid "I understand the risk, continue"
 msgstr "Rozumím riziku, pokračovat"
 
-msgid "Do you want to continue?"
-msgstr "Chcete pokračovat?"
-
 msgid "Confirm slicing"
 msgstr "Potvrdit slicování"
 
@@ -18165,6 +18268,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Změněno: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Slicer ještě pracuje. Zkuste to znovu, až skončí."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Podložka %1% se od slicování změnila. Znovu ji slicujte a pak ji vytiskněte "
+"nebo exportujte."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"Podložky %1% se od slicování změnily. Znovu je slicujte a pak je vytiskněte "
+"nebo exportujte."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18263,6 +18387,18 @@ msgstr "Obrázek nelze použít."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Vybarvení obrázkem použito; plošky: %1%, filamenty: %2%."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"Velikost textu %s%% se projeví po restartu: restartovat EdgeSlicer nyní?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr ""
+"Pokud má projekt neuložené změny, budete nejprve vyzváni k jeho uložení."
+
+msgid "Restart now"
+msgstr "Restartovat nyní"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Přepínání jazyků vyžaduje restartování aplikace.\n"
@@ -18618,6 +18754,19 @@ msgstr ""
 "O světlém nebo tmavém vzhledu rozhoduje aktuální motiv (hlavní nabídka > "
 "Motivy...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%d%% (výchozí)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"Zmenší nebo zvětší text v EdgeSliceru. Řádky a tlačítka s textem se "
+"přizpůsobí, ikony si velikost zachovají. Přičítá se k měřítku zobrazení "
+"systému a projeví se po restartu."
+
 msgid "Color set"
 msgstr "Sada barev"
 
@@ -18648,6 +18797,32 @@ msgstr "Pro barvoslepé (slabost na červenou)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Pro barvoslepé (slabost na modrou)"
+
+msgid "Settings pages"
+msgstr "Stránky nastavení"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Jak postranní panel zobrazuje stránky nastavení procesu, objektů a podložky "
+"(Kvalita, Síla, Rychlost...).\n"
+"Textové záložky: záložky s názvy nad nastavením.\n"
+"Ikony vedle postranního panelu: malé ikony, které vyčnívají z postranního "
+"panelu do 3D pohledu, takže na nastavení zbude více místa. Název ikony se "
+"zobrazí po najetí myší. Když je sekce Proces plovoucí nebo se nedotýká 3D "
+"pohledu, zobrazí se záložky s názvy."
+
+msgid "Text tabs"
+msgstr "Textové záložky"
+
+msgid "Icons beside the sidebar"
+msgstr "Ikony vedle postranního panelu"
 
 msgid "Privacy"
 msgstr "Soukromí"
@@ -19877,6 +20052,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Řešení potíží"
 
@@ -20452,6 +20638,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Žádný držák cívky není nastaven na materiál filamentu %s. Klikněte na "
+"filament výše a vyberte držák, na kterém je jeho cívka."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20564,6 +20758,20 @@ msgstr ""
 "Vybraný typ tiskárny při generování G-kódu není shodný s aktuálně vybranou "
 "tiskárnou. Doporučuje se použít stejný typ tiskárny pro slicování."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamenty %s se všechny tisknou z držáku cívky %s. Tiskárna se sama "
+"nezastaví kvůli výměně cívky."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Tiskárna má %s na držáku cívky %s, ale filament %s byl slicován jako %s."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20572,32 +20780,6 @@ msgstr ""
 "V mapování AMS jsou nějaké neznámé filamenty. Zkontrolujte prosím, zda jsou "
 "to požadované filamenty. Pokud jsou v pořádku, stiskněte \"Potvrdit\" pro "
 "zahájení tisku."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Tato úloha byla slicována pro velikosti trysek, které tiskárna na daném "
-"extruderu nemá: %s. Změňte velikosti trysek v postranním panelu karty "
-"Připravit (nebo je synchronizujte z tiskárny) a slicujte znovu."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "tryska v předvolbě: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "zapamatovaná tryska: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Průměr trysky ve slicovaném souboru neodpovídá zapamatované trysce. Pokud "
-"jste trysku nedávno vyměnili, změňte nastavení v Zařízení > Části tiskárny."
 
 #, c-format
 msgid ""
@@ -20636,6 +20818,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Zjišťuje se od tiskárny, jak mapuje filamenty na své trysky..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Slot AMS vybraný před slicováním už nevyhovuje, proto byly sloty přiřazeny "
+"znovu. Zkontrolujte je."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21262,6 +21451,9 @@ msgstr "celé jméno profilu"
 msgid "symbolic profile name"
 msgstr "symbolické jméno profilu"
 
+msgid "Frequent"
+msgstr "Časté"
+
 msgid "Line width"
 msgstr "Šířka Extruze"
 
@@ -21714,9 +21906,6 @@ msgstr ""
 "Klasické stěny: tato nastavení platí pro Arachne; chcete-li tisknout tenké "
 "části, zapněte Jemné detaily nebo Detekci tenkých stěn."
 
-msgid "Frequent"
-msgstr "Časté"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -21792,14 +21981,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Cool Podložka"
 
+msgid "Smooth Cool Plate"
+msgstr "Hladká Cool Podložka"
+
 msgid "Textured Cool Plate"
 msgstr "Texturovaná Cool Podložka"
 
 msgid "Engineering Plate"
 msgstr "Engineering Podložka"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Smooth PEI Podložka / High Temp Podložka"
+msgid "Smooth PEI Plate"
+msgstr "Hladká podložka PEI"
+
+msgid "Smooth High Temp Plate"
+msgstr "Hladká High Temp Podložka"
 
 msgid "Textured PEI Plate"
 msgstr "Textured PEI Podložka"
@@ -22008,9 +22203,6 @@ msgstr "Nepoužito"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Přídavný ventilátor chlazení (pravý)"
-
-msgid "Smooth PEI Plate"
-msgstr "Hladká podložka PEI"
 
 #, c-format
 msgid "Tool %d"
@@ -22440,14 +22632,21 @@ msgstr ""
 msgid "Click to drop current modify and reset to saved value."
 msgstr "Kliknutím zrušíte aktuální úpravu a obnovíte uloženou hodnotu."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Nastavení skrytá zobrazením Bambu"
+msgid "Settings hidden by the settings view"
+msgstr "Nastavení skrytá zobrazením nastavení"
 
 msgid "Show all"
 msgstr "Zobrazit vše"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Přepne zobrazení nastavení na Pokročilé: všechna nastavení."
+msgid "You hid every page here, so all of them show."
+msgstr "Skryli jste tu všechny stránky, proto se zobrazují všechny."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "%d skryté nastavení na této stránce"
+msgstr[1] "%d skrytá nastavení na této stránce"
+msgstr[2] "%d skrytých nastavení na této stránce"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
@@ -22455,6 +22654,16 @@ msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Ještě %d nastavení aplikace EdgeSlicer na této stránce"
 msgstr[1] "Ještě %d nastavení aplikace EdgeSlicer na této stránce"
 msgstr[2] "Ještě %d nastavení aplikace EdgeSlicer na této stránce"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Zobrazit je, dokud nezměníte zobrazení nastavení. Kliknutím pravým tlačítkem "
+"na nastavení ho zobrazíte natrvalo."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Přepne zobrazení nastavení na Pokročilé: všechna nastavení."
 
 msgid "Process Settings"
 msgstr "Nastavení procesu"
@@ -24395,6 +24604,10 @@ msgid " and %1% more"
 msgstr " a ještě %1%"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "Límec u %1% zkrácen na okraji dosahu jeho nástroje."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "Límec u %1% zkrácen na okraji dosahu každé trysky."
 
@@ -24405,6 +24618,15 @@ msgstr "Límec u %1% zkrácen na okraji dosahu levé trysky."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "Límec u %1% zkrácen na okraji dosahu pravé trysky."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Obrys zkrácen na okraji oblasti, kterou režimy Kopírovat a Zrcadlit "
+"nechávají volnou."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Obrys zkrácen na okraji dosahu jeho nástroje."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Obrys zkrácen na okraji dosahu každé trysky."
@@ -24468,6 +24690,28 @@ msgid ""
 "The rows of the first layer test must print from the highest to the lowest."
 msgstr "Řádky testu první vrstvy se musí tisknout od nejvyššího po nejnižší."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%1% z %2% výměn nástrojů začíná bez dostatečné přípravy, z toho %3% proto, "
+"že je zapnuto „Vynechat objekty“: nástroj se pak připraví jen v objektu, "
+"který bude tisknout jako další. Vypněte tuto volbu, aby se jich připravilo "
+"více, nebo zapněte čistící věž, aby se připravily všechny."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%1% z %2% výměn nástrojů začíná bez dostatečné přípravy, protože jejich "
+"vrstvy na ni mají málo výplně nebo podpěr. Chcete-li připravit každou "
+"výměnu, zapněte čistící věž."
+
 msgid "Honeycomb"
 msgstr "Plástev"
 
@@ -24513,12 +24757,11 @@ msgstr "tryska %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"Filament %1% je přiřazen k trysce %2%, ale část (%3%) leží mimo dosah této "
-"trysky (%4%): až o %5$.1f mm, na X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
+"Nástroj filamentu %1% dosáhne jen na %2%, ale část tisku (%3%) leží mimo: až "
+"o %4$.1f mm, na X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24526,6 +24769,25 @@ msgid ""
 msgstr ""
 "Přesuňte objekty ke středu podložky, nastavte typ obrysu na Individuální, "
 "nebo obrys vypněte."
+
+msgid "Move the object into that area."
+msgstr "Přesuňte objekt do této oblasti."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Přesuňte objekt do této oblasti, nebo jej tiskněte filamentem, jehož nástroj "
+"tam dosáhne."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"Filament %1% je přiřazen k trysce %2%, ale část (%3%) leží mimo dosah této "
+"trysky (%4%): až o %5$.1f mm, na X:%6$.1f, Y:%7$.1f, Z:%8$.1f."
 
 #, boost-format
 msgid ""
@@ -24742,6 +25004,15 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Čistící věž je mimo dosah nástroje filamentu %1% (X:%2$.0f-%3$.0f, Y:%4$.0f-"
+"%5$.0f). Posuňte čistící věž ke středu podložky."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24778,6 +25049,20 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " je příliš blízko oblasti vyloučení a dojde ke kolizi.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Při tisku podle objektu by hlava narazila do obrysu nebo ochranného štítu "
+"kolem podložky: když začíná další objekt, je vysoký %1% mm a pod hlavu se "
+"vejde jen %2% mm. Nastavte Typ obrysu na Individuální, snižte obrys nebo "
+"vypněte ochranný štít, případně tiskněte podle vrstvy."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -24802,6 +25087,10 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "vše, co se jím tiskne, nebo čistící věž"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr "%1% je mimo dosah nástroje filamentu %2% (%3%)."
 
 #, boost-format
 msgid ""
@@ -25247,17 +25536,6 @@ msgstr ""
 "nedá první vrstvu v jejím rozsahu. Tryska %4% mm tiskne na podložku nebo "
 "těsně nad ní, takže první vrstva zůstane ve své výšce. Spodek modelu "
 "tiskněte jednou velikostí trysky, nebo změňte výšku vrstvy či první vrstvy."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Tisk po objektech se silnější první vrstvou pro větší trysku: límec objektu, "
-"který se podložky dotýká jen touto tryskou, tiskne ona s výškou první vrstvy "
-"podložky, což je příliš tenké na dobré držení. Tiskněte po vrstvách, nebo "
-"pro tento objekt límec vypněte."
 
 #, boost-format
 msgid ""
@@ -25771,6 +26049,14 @@ msgstr ""
 "nenechává místo: posuňte objekt, nebo jeho žebra límce vypněte."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Tiskne se více objektů nebo kopií podle objektu: pozastavení, změny "
+"filamentu a vlastní G-kód nastavené v určité výšce se vynechají. Chcete-li "
+"je použít, tiskněte podle vrstvy."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25826,6 +26112,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% se tiskne bez čistící věže: obrys (skirt) kolem věže by přesahoval "
+"podložku. Posuňte objekt dál od okraje, nebo obrys vypněte."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25851,6 +26145,23 @@ msgid ""
 msgstr ""
 "%1% se tiskne bez čistící věže: věž vyšla větší, než se plánovalo, a byla by "
 "příliš blízko ostatních objektů."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% se tiskne bez čistící věže: na jejím místě stojí podpěry nebo raft. "
+"Přetáhněte věž dál od objektu."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"„Žádné řídké vrstvy“ se s volbou „Čistící věž pro každý objekt“ nepoužije: "
+"věže se tisknou v každé vrstvě. U nižší věže by nástrojová hlava narazila do "
+"objektu vedle ní."
 
 #, boost-format
 msgid ""
@@ -26189,12 +26500,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Typy podložek podporované tiskárnou"
-
-msgid "Smooth Cool Plate"
-msgstr "Hladká Cool Podložka"
-
-msgid "Smooth High Temp Plate"
-msgstr "Hladká High Temp Podložka"
 
 msgid "Default bed type"
 msgstr "Výchozí typ podložky"
@@ -35138,6 +35443,20 @@ msgstr ""
 "nástroje nesmí na teplotu čekat samy. Je-li vypnuto, čekání na teplotu se "
 "vloží hned po příkazu k výměně nástroje."
 
+msgid "Prime in the model without a prime tower"
+msgstr "Připravit trysku v modelu bez čistící věže"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"Když je čistící věž vypnutá, „Čištění do výplně objektů“ připraví každý "
+"nástroj ve výplni jeho vrstvy, než začne tisknout stěny. Je-li zapnuto i "
+"„Čištění do podpěr objektů“, použije také podpěry. Jen pro měniče nástrojů, "
+"jejichž G-code výměny čeká, až bude nový nástroj horký."
+
 msgid "Ramming line width ratio"
 msgstr "Poměr šířky rapidní extruze"
 
@@ -35170,13 +35489,15 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Je-li zapnuto, čistící věž se netiskne ve vrstvách bez výměny nástroje. Ve "
 "vrstvách s výměnou nástroje extruder sjede dolů, aby věž vytiskl, takže věž "
 "končí pod modelem a nástrojová hlava k ní musí dosáhnout dolů. Rozvržení, "
 "kde by to znamenalo kolizi s již vytištěným objektem, jsou odmítnuta. Nemá "
-"účinek při plynulém časosběru, který potřebuje věž v každé vrstvě."
+"účinek při plynulém časosběru, který potřebuje věž v každé vrstvě. Volba "
+"„Čistící věž pro každý objekt“ ji také nepoužívá."
 
 msgid "Combine sparse layers"
 msgstr "Kombinovat řídké vrstvy"
@@ -37852,25 +38173,87 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "Čištění po výměně filamentu bude provedeno uvnitř výplní objektů. To může "
 "snížit množství odpadu a zkrátit dobu tisku. Pokud jsou stěny potištěny "
 "průhledným filamentem, výplň smíšených barev bude vidět venku. Neprojeví se "
-"to pokud není povolena čistící věž."
+"to pokud není povolena čistící věž. Snapmaker U1 to umí použít i bez čistící "
+"věže: po výměně nástroje se nový nástroj nejprve připraví ve výplni a teprve "
+"potom tiskne stěny. Stačí vypnout čistící věž a zapnout tuto volbu: volba "
+"tiskárny je tam už zapnutá. Při zapnuté volbě „Vynechat objekty“ se připraví "
+"jen v objektu, který bude tisknout jako další. Nefunguje to při tisku po "
+"objektech."
+
+msgid "Protect light walls"
+msgstr "Chránit světlé stěny"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Zabraňuje tomu, aby tmavé barvy čištěné do výplně prosvítaly světlými "
+"stěnami, například bílými nebo žlutými. Za světlými stěnami se vytiskne plný "
+"pás v barvě stěn a nic se do něj nečistí. Výplň dále uvnitř čištění stále "
+"přijímá. Spotřebuje se tím více filamentu a času a to, co se už do výplně "
+"nevejde, jde do čistící věže nebo do odpadního skluzu. Funguje pouze "
+"společně s volbou \"Čištění do výplně objektů\" a ne v oblastech s 0% výplní."
+
+msgid "Protection depth"
+msgstr "Hloubka ochrany"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"Jak silný je plný pás za světlými stěnami, měřeno od vnitřní strany stěn. "
+"Silnější pás skryje více, ale zbude méně výplně, do které lze čistit. Kde je "
+"vnitřek dílu užší než dva pásy, vyplní se celý a žádné čištění nepřijme."
+
+msgid "Light from brightness"
+msgstr "Světlé od jasu"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"Stěny se považují za světlé, když je jas barvy jejich filamentu alespoň tato "
+"hodnota: černá je 0%, bílá je 100%. Žlutá je asi 93%, světle šedá asi 80%. "
+"Snižte hodnotu, chcete-li chránit i tmavší barvy. Míchaná barva se počítá "
+"podle výsledné barvy. Filament bez barvy se nikdy nechrání."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "Čištění po výměně filamentu se provede uvnitř podpěr objektů. To může snížit "
 "množství odpadu a zkrátit dobu tisku. Neprojeví se, pokud není povolena "
 "čistící věž. Ignoruje se u objektu, jehož Zdroj filamentu kontaktní vrstvy "
 "podpěr je nastaven na Nejbližší stěna - jeho podpěry si místo použití k "
-"čištění ponechají barvu, se kterou již byly sladěny."
+"čištění ponechají barvu, se kterou již byly sladěny. Snapmaker U1 to umí "
+"použít i bez čistící věže, ale jen společně s volbou „Čištění do výplně "
+"objektů“: po výměně nástroje se nový nástroj připraví i v podpěrách."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -39345,10 +39728,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Je-li zapnuto, uspořádání otočí každý dlouhý objekt tak, aby jeho delší "
+"strana ležela podél osy Y, pokud se tak vejde. Není-li volba zadána, "
+"tiskárny i3 při tisku po vrstvách otočí objekt jen tehdy, když se tím lépe "
+"využije místo, a jinak se nic neotáčí, stejně jako v grafickém rozhraní. S "
+"volbou --allow-rotations nemá žádný účinek."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr ""
@@ -40008,6 +40397,18 @@ msgstr ""
 "Objekt %1%: filament %2% začíná těsně nad podložkou, uvnitř první vrstvy "
 "větší trysky. Jeho nejnižší vrstvy tam tiskne tato první vrstva. Začněte díl "
 "na podložce, nebo nad touto vrstvou."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"Objekt %1%: stěny filamentu %2% se tisknou ve vrstvách %3% mm, které jsou "
+"pro jeho trysku %4% mm příliš tenké. Filament %5% tiskne jiné linie téhož "
+"dílu tryskou %6% mm, která silnější vrstvy klást nemůže. Vytiskněte tento "
+"díl jednou velikostí trysky, nebo zvyšte výšku vrstvy."
 
 #, boost-format
 msgid ""
@@ -42021,6 +42422,10 @@ msgstr ""
 "nespustí; soubor lze přesto nahrát."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42169,6 +42574,68 @@ msgstr ""
 "Nahrajte jen soubor, zkuste tiskárnu přečíst znovu, nebo přesto tiskněte s "
 "aktuálním přiřazením slotů v tiskárně."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Jít zpět"
+
 msgid "Checking printer..."
 msgstr "Kontrola tiskárny..."
 
@@ -42206,6 +42673,9 @@ msgstr ""
 msgid ""
 "Filament %1% was sliced for a %2% mm nozzle, but %3% has a %4% mm nozzle."
 msgstr "Filament %1% byl slicován pro trysku %2% mm, ale %3% má trysku %4% mm."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "Použít QIDI Box"
@@ -43113,6 +43583,10 @@ msgstr "BigTraffic"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "tryska v předvolbě: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "zapamatovaná tryska: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -44219,6 +44693,11 @@ msgstr "Připojení k ElegooLink funguje správně."
 
 msgid "Could not connect to ElegooLink"
 msgstr "Nepodařilo se připojit k ElegooLink"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Nepodařilo se vypočítat kontrolní součet nahrávaného souboru."
@@ -45570,6 +46049,35 @@ msgstr ""
 "Zadejte název hostitele nebo IP adresu, volitelně s portem, nebo úplnou "
 "adresu URL http:// nebo https://."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Neplatný požadavek na uložení oprávnění."
 
@@ -45912,6 +46420,7 @@ msgstr ""
 "Tento plugin není důvěryhodný. Schvalte ho při instalaci z místního souboru, "
 "nebo nainstalujte balíček podepsaný důvěryhodným vydavatelem."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Podepsal: %1%"
@@ -45937,6 +46446,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Balíček pluginu musí být soubor .py nebo .whl, zadáno: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -46063,6 +46577,119 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Chyba pluginu řetězce slicování '%1%': %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"Pro \"%1%\" nebylo možné použít sandbox operačního systému.\n"
+"\n"
+"Bez sandboxu operačního systému běží plugin s přístupem tohoto účtu k "
+"souborům a síti. Ve výchozím stavu se nespouští.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" chce komunikovat se zařízeními ve vaší místní síti.\n"
+"\n"
+"Povolte to, jen pokud tomuto pluginu důvěřujete ohledně tiskáren a dalších "
+"zařízení doma nebo v práci. Později to můžete změnit v Domů > Pluginy."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" chce komunikovat se službami v tomto počítači: %2%\n"
+"\n"
+"EdgeSlicer předává jeho webové požadavky jen na tyto porty, například "
+"místnímu Spoolman, Moonraker nebo OctoPrint. Povolte to, jen pokud tomuto "
+"pluginu ohledně těchto služeb důvěřujete. Později to můžete změnit v Domů > "
+"Pluginy."
+
+msgid "Localhost access"
+msgstr "Přístup k localhost"
+
+msgid "Local network access"
+msgstr "Přístup do místní sítě"
+
+msgid "Don't allow"
+msgstr "Nepovolit"
+
+msgid "Allow"
+msgstr "Povolit"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Sandbox pluginu není dostupný"
+
+msgid "Don't run"
+msgstr "Nespouštět"
+
+msgid "Run anyway"
+msgstr "Přesto spustit"
+
 msgid "Missing plugin"
 msgstr "Chybějící plugin"
 
@@ -46133,18 +46760,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Některé soubory pluginu nebylo možné smazat."
-
-msgid "Localhost access"
-msgstr "Přístup k localhost"
-
-msgid "Local network access"
-msgstr "Přístup do místní sítě"
-
-msgid "Don't allow"
-msgstr "Nepovolit"
-
-msgid "Allow"
-msgstr "Povolit"
 
 msgid "The localhost setting could not be saved."
 msgstr "Nastavení localhost nebylo možné uložit."
@@ -46249,6 +46864,49 @@ msgstr ""
 
 msgid "The script could not be started."
 msgstr "Skript se nepodařilo spustit."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Nic se netiskne."
@@ -46738,6 +47396,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"jeho zakřivená horní plocha leží tak blízko tiskové podložky, že se nad "
+"první vrstvu (Z %1% mm) žádná zakřivená vrstva nevejde."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -46817,20 +47483,12 @@ msgstr "výplň zakřivené vrstvy %1% nebylo možné sestavit."
 msgid "no curved path could be built on its top surface."
 msgstr "na jeho horní ploše nebylo možné sestavit žádnou zakřivenou dráhu."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"zakřivený pohyb by dostal neplatnou výšku (přepsání pro vývojáře to nemohou "
-"změnit)."
+msgid "a curved move would get an invalid height."
+msgstr "zakřivený pohyb by dostal neplatnou výšku."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"zakřivený pohyb by dosáhl Z %1% mm, pod první vrstvu (Z %2% mm) (přepsání "
-"pro vývojáře to nemohou změnit)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "zakřivený pohyb by dosáhl Z %1% mm, pod první vrstvu (Z %2% mm)."
 
 #, boost-format
 msgid ""
@@ -46860,6 +47518,13 @@ msgstr ""
 "Částečně zakřiveno: pod Z %1% mm stojí části objektu vedle zakřiveného "
 "povrchu tam, kudy by procházela tisková hlava, takže zakřivené vrstvy "
 "začínají nad nimi."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Částečně zakřiveno: zakřivený povrch sahá příliš blízko k tiskové podložce "
+"pro zakřivené vrstvy, které musí zůstat nad první vrstvou."
 
 #, boost-format
 msgid ""
@@ -47031,10 +47696,10 @@ msgstr "mimo vodorovnou horní plochu: %1%"
 msgid "%1% in a pocket"
 msgstr "v kapse: %1%"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "vytištěno plně: %1% (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "shora uzavřeno: %1% (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47046,7 +47711,7 @@ msgstr "příliš malé: %1%"
 msgid "%1% in other solid layers"
 msgstr "v jiných plných vrstvách: %1%"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Bez vrchních vrstev: %1%."
@@ -47818,6 +48483,23 @@ msgstr ""
 msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Teplota nesmí překročit teplotu tepelné deformace filamentu"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"Slot %1% obsahuje %2%, který lze zahřát nejvýše na %3%. Snižte teplotu, nebo "
+"jej nejprve vyjměte z AMS."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"Pro filament ve slotu %1% (%2%) není známa teplota sušení, proto platí limit "
+"pro PLA: %3%. Nastavte filament slotu, nebo jej nejprve vyjměte z AMS."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minimální hodnota času nesmí být menší než 1."
@@ -48929,9 +49611,6 @@ msgstr "bez AMS"
 msgid "external spool (%s)"
 msgstr "externí cívka (%s)"
 
-msgid "no usable nozzle"
-msgstr "žádná použitelná tryska"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -48986,8 +49665,26 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: ve slotu %s už není nic zavedeno."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "Extruder %s nemá žádnou použitelnou trysku s průměrem tohoto projektu."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Tato úloha byla slicována pro velikosti trysek, které tiskárna na daném "
+"extruderu nemá: %s. Změňte velikosti trysek v postranním panelu karty "
+"Připravit (nebo je synchronizujte z tiskárny) a slicujte znovu."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Průměr trysky ve slicovaném souboru neodpovídá zapamatované trysce. Pokud "
+"jste trysku nedávno vyměnili, změňte nastavení v Zařízení > Části tiskárny."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "tryska v předvolbě: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -50969,7 +51666,15 @@ msgstr "Katalog"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -53232,9 +53937,6 @@ msgstr "Rozložit barvy rovnoměrně"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Zpět na Nedávné, Knihovnu a další sekce karty Domů"
 
-msgid "Go back"
-msgstr "Jít zpět"
-
 msgid "Forward"
 msgstr "Vpřed"
 
@@ -54153,9 +54855,6 @@ msgstr "Tento soubor nyní odsud nelze spustit."
 
 msgid "The printer has a paused print."
 msgstr "Tiskárna má pozastavený tisk."
-
-msgid "The printer is printing."
-msgstr "Tiskárna tiskne."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Před spuštěním jiné úlohy tuto dokončete nebo zrušte."
@@ -55980,13 +56679,6 @@ msgstr ""
 "Motiv \"%s\" je použit. Jeho písma se zobrazí po restartu: restartovat "
 "EdgeSlicer nyní?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr ""
-"Pokud má projekt neuložené změny, budete nejprve vyzváni k jeho uložení."
-
-msgid "Restart now"
-msgstr "Restartovat nyní"
-
 msgid "Choose a theme"
 msgstr "Vyberte motiv"
 
@@ -56206,6 +56898,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Přetažením slicovaných souborů (.gcode, .gcode.3mf) je přidáte do Seznamu "
 "úloh"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "Přidat slicované soubory do Seznamu úloh"
@@ -59007,9 +59702,6 @@ msgstr "Statistika soukromých materiálů"
 msgid "IP-Address"
 msgstr "IP adresa"
 
-msgid "Nozzles"
-msgstr "Trysky"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -59079,6 +59771,17 @@ msgstr "Připojení k CrealityPrint proběhlo úspěšně!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "Nepodařilo se připojit k CrealityPrint"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "Připojení k ESP3D funguje správně."
@@ -59334,6 +60037,14 @@ msgstr "Balíček pluginu je již načten: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "Kolize schopností pro typ %1% a název \"%2%\""
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "Zjištěn duplicitní klíč pluginu: %1%"
@@ -59426,58 +60137,6 @@ msgstr "Systém pluginů se ukončuje."
 
 msgid "Plugin permission request denied"
 msgstr "Žádost pluginu o oprávnění byla zamítnuta"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"Pro \"%1%\" nebylo možné použít sandbox operačního systému.\n"
-"\n"
-"Bez sandboxu operačního systému běží plugin s přístupem tohoto účtu k "
-"souborům a síti. Ve výchozím stavu se nespouští.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" chce komunikovat se zařízeními ve vaší místní síti.\n"
-"\n"
-"Povolte to, jen pokud tomuto pluginu důvěřujete ohledně tiskáren a dalších "
-"zařízení doma nebo v práci. Později to můžete změnit v Domů > Pluginy."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" chce komunikovat se službami v tomto počítači: %2%\n"
-"\n"
-"EdgeSlicer předává jeho webové požadavky jen na tyto porty, například "
-"místnímu Spoolman, Moonraker nebo OctoPrint. Povolte to, jen pokud tomuto "
-"pluginu ohledně těchto služeb důvěřujete. Později to můžete změnit v Domů > "
-"Pluginy."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Sandbox pluginu není dostupný"
-
-msgid "Don't run"
-msgstr "Nespouštět"
-
-msgid "Run anyway"
-msgstr "Přesto spustit"
 
 msgid "Text for QR code is empty."
 msgstr "Text pro QR kód je prázdný."
@@ -60133,6 +60792,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "objekt nemá žádnou vnější stěnu k zapečení - nejprve slicujte podložku"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "Tryska %1% nemůže tisknout filament %2% (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": není průměr trysky v mm"
 
@@ -60211,10 +60874,6 @@ msgstr ""
 msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "Filament %1% má nastaveno tisknout na %2%, ale tento stojan má trysky %3%."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "Tryska %1% nemůže tisknout filament %2% (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -60577,6 +61236,11 @@ msgstr ""
 "CFS nehlásí žádné zavedené sloty, takže není co mapovat. Podložka se odešle "
 "přesně tak, jak byla slicována."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "toto zařízení nemá žádnou adresu"
 
@@ -60728,6 +61392,229 @@ msgstr "Odkazy na tento počítač nebo místní síť se nepřijímají."
 
 msgid "The link redirects too many times."
 msgstr "Odkaz přesměrovává příliš mnohokrát."
+
+msgid "Fold all on this page"
+msgstr "Sbalit vše na této stránce"
+
+msgid "Unfold all on this page"
+msgstr "Rozbalit vše na této stránce"
+
+msgid "New section"
+msgstr "Nová sekce"
+
+msgid "Rename section"
+msgstr "Přejmenovat sekci"
+
+msgid "Remove section from Frequent"
+msgstr "Odebrat sekci ze stránky „Časté“"
+
+msgid "Add section to Frequent"
+msgstr "Přidat sekci na stránku „Časté“"
+
+msgid "Hide the extruder pages"
+msgstr "Skrýt stránky extruderů"
+
+msgid "Show the extruder pages"
+msgstr "Zobrazit stránky extruderů"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "Skrýt stránku „%s“"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "Zobrazit stránku „%s“"
+
+msgid "Hide this section"
+msgstr "Skrýt tuto sekci"
+
+msgid "Show this section"
+msgstr "Zobrazit tuto sekci"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "Skrýt sekci „%s“"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "Zobrazit sekci „%s“"
+
+msgid "Move to section"
+msgstr "Přesunout do sekce"
+
+msgid "Add to Frequent"
+msgstr "Přidat na stránku „Časté“"
+
+msgid "Remove from Frequent"
+msgstr "Odebrat ze stránky „Časté“"
+
+msgid "Show this setting again"
+msgstr "Znovu zobrazit toto nastavení"
+
+msgid "Hide this setting"
+msgstr "Skrýt toto nastavení"
+
+msgid "No section"
+msgstr "Bez sekce"
+
+msgid "Name of the section:"
+msgstr "Název sekce:"
+
+msgid "empty, not shown"
+msgstr "prázdná, nezobrazuje se"
+
+msgid "changed: stays visible"
+msgstr "změněno: zůstává viditelné"
+
+msgid "on objects and parts"
+msgstr "u objektů a částí"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d skryté"
+msgstr[1] "%d skrytá"
+msgstr[2] "%d skrytých"
+
+msgid "Start from"
+msgstr "Vycházet z"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Zobrazení, ze kterého toto vychází. Co skryjete a přidáte, zůstane, i když "
+"zvolíte jiné."
+
+msgid "Filter settings"
+msgstr "Filtrovat nastavení"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Načte rozvržení ze souboru. Použije se, když kliknete na OK nebo Použít."
+
+msgid "Save the layout shown here to a file."
+msgstr "Uloží zde zobrazené rozvržení do souboru."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"„Časté“ je první stránka nastavení procesu. Nastavení, které na ni přidáte, "
+"zůstane i na své vlastní stránce."
+
+msgid "A section of your own on the Frequent page."
+msgstr "Vlastní sekce na stránce „Časté“."
+
+msgid "Reset this page"
+msgstr "Obnovit tuto stránku"
+
+msgid "Reset all"
+msgstr "Obnovit vše"
+
+msgid "One page has to stay visible."
+msgstr "Jedna stránka musí zůstat viditelná."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"Znovu zobrazit vše, co jste skryli v nastaveních procesu, filamentu a "
+"tiskárny?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "Na stránku „Časté“ se vrátí její výchozí nastavení."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "OK a Použít také přepnou nastavení na vlastní zobrazení."
+
+msgid "Settings view layout"
+msgstr "Rozvržení zobrazení nastavení"
+
+msgid "Import a settings view layout"
+msgstr "Importovat rozvržení zobrazení nastavení"
+
+msgid "The file cannot be read."
+msgstr "Soubor nelze přečíst."
+
+msgid "The file holds no settings view layout."
+msgstr "Soubor neobsahuje žádné rozvržení zobrazení nastavení."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Rozvržení pochází z novější verze EdgeSlicer. Co tato verze nezná, je "
+"vynecháno."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Rozvržení je načteno. Kliknutím na OK nebo Použít ho použijete, tlačítkem "
+"Zpět ho vrátíte."
+
+msgid "Export the settings view layout"
+msgstr "Exportovat rozvržení zobrazení nastavení"
+
+msgid "The file could not be saved."
+msgstr "Soubor se nepodařilo uložit."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"Extruder (%1%) nemá žádnou použitelnou trysku. Zkontrolujte ji před tiskem."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"Extruder (%1%) ani jeho zásobník nemají použitelnou trysku %2% mm, kterou "
+"tento projekt používá. Přidejte ji před tiskem."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Tiskárna nehlásí velikost trysky pro extruder (%1%). Tento projekt používá "
+"%2% mm: zkontrolujte trysku před tiskem."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"Extruder (%1%) má trysku %2% mm, tento projekt používá %3% mm. Vyměňte ji "
+"před tiskem."
+
+msgid "no usable nozzle"
+msgstr "žádná použitelná tryska"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "má %1% mm, potřebuje %2% mm"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Při tisku po objektech se výměny nástrojů nepřipravují ve výplni. Tiskněte "
+"po vrstvách, nebo zapněte čistící věž."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"V režimu spirálové vázy se výměny nástrojů nepřipravují ve výplni, protože "
+"se žádná netiskne."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"S plynulým časosběrem se výměny nástrojů nepřipravují ve výplni, protože "
+"potřebuje čistící věž."
 
 #. hint:Precise wall
 msgid ""
@@ -61113,6 +62000,106 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "Čištění po výměně filamentu bude provedeno uvnitř výplní objektů. To může "
+#~ "snížit množství odpadu a zkrátit dobu tisku. Pokud jsou stěny potištěny "
+#~ "průhledným filamentem, výplň smíšených barev bude vidět venku. Neprojeví "
+#~ "se to pokud není povolena čistící věž."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "Čištění po výměně filamentu se provede uvnitř podpěr objektů. To může "
+#~ "snížit množství odpadu a zkrátit dobu tisku. Neprojeví se, pokud není "
+#~ "povolena čistící věž. Ignoruje se u objektu, jehož Zdroj filamentu "
+#~ "kontaktní vrstvy podpěr je nastaven na Nejbližší stěna - jeho podpěry si "
+#~ "místo použití k čištění ponechají barvu, se kterou již byly sladěny."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Jak postranní panel zobrazuje stránky nastavení procesu, objektů a "
+#~ "podložky (Kvalita, Síla, Rychlost...).\n"
+#~ "Textové záložky: záložky s názvy nad nastavením.\n"
+#~ "Ikony vedle postranního panelu: malé ikony, které vyčnívají z postranního "
+#~ "panelu do 3D pohledu, takže na nastavení zbude více místa. Název ikony se "
+#~ "zobrazí po najetí myší. Když je panel plovoucí, zobrazí se záložky s "
+#~ "názvy."
+
+#~ msgid "Filament Management"
+#~ msgstr "Správa filamentů"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Nastavení skrytá zobrazením Bambu"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr ""
+#~ "Extruder %s nemá žádnou použitelnou trysku s průměrem tohoto projektu."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Tisk po objektech se silnější první vrstvou pro větší trysku: límec "
+#~ "objektu, který se podložky dotýká jen touto tryskou, tiskne ona s výškou "
+#~ "první vrstvy podložky, což je příliš tenké na dobré držení. Tiskněte po "
+#~ "vrstvách, nebo pro tento objekt límec vypněte."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Je-li zapnuto, čistící věž se netiskne ve vrstvách bez výměny nástroje. "
+#~ "Ve vrstvách s výměnou nástroje extruder sjede dolů, aby věž vytiskl, "
+#~ "takže věž končí pod modelem a nástrojová hlava k ní musí dosáhnout dolů. "
+#~ "Rozvržení, kde by to znamenalo kolizi s již vytištěným objektem, jsou "
+#~ "odmítnuta. Nemá účinek při plynulém časosběru, který potřebuje věž v "
+#~ "každé vrstvě."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "zakřivený pohyb by dostal neplatnou výšku (přepsání pro vývojáře to "
+#~ "nemohou změnit)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "zakřivený pohyb by dosáhl Z %1% mm, pod první vrstvu (Z %2% mm) (přepsání "
+#~ "pro vývojáře to nemohou změnit)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "vytištěno plně: %1% (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Smooth PEI Podložka / High Temp Podložka"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

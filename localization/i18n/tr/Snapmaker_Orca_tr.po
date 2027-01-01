@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -6254,6 +6254,13 @@ msgstr ""
 "Çökme raporları açık. Tercihler > Genel > Gizlilik bölümünden yeniden "
 "kapatabilirsiniz."
 
+msgid ""
+"The layout file of the Custom settings view cannot be read, so no settings "
+"are hidden."
+msgstr ""
+"Özel ayar görünümünün düzen dosyası okunamıyor, bu yüzden hiçbir ayar gizli "
+"değil."
+
 #, c-format
 msgid ""
 "Your settings, presets and phone-hub data were copied over from the previous "
@@ -6331,6 +6338,10 @@ msgstr ""
 
 msgid "WebView2 Runtime"
 msgstr "WebView2 Çalışma Zamanı"
+
+#, boost-format
+msgid "Unable to create the data directory %1%: %2%"
+msgstr ""
 
 msgid ""
 "Failed to install Web UI resources. Some features may not work correctly.\n"
@@ -6677,6 +6688,26 @@ msgstr "EdgeSlicer - Dil değiştirme başarısız oldu"
 
 msgid "*"
 msgstr "*"
+
+msgid ""
+"The layout of the Custom settings view could not be saved. It is kept until "
+"you close EdgeSlicer."
+msgstr ""
+"Özel ayar görünümünün düzeni kaydedilemedi. EdgeSlicer'ı kapatana kadar "
+"korunur."
+
+#, c-format
+msgid ""
+"The layout file of the Custom settings view was damaged. It is kept as %s in "
+"the configuration folder, and a new one was started."
+msgstr ""
+"Özel ayar görünümünün düzen dosyası bozuktu. Yapılandırma klasöründe %s "
+"olarak saklandı ve yenisi başlatıldı."
+
+#, c-format
+msgid "%s holds an earlier layout: \"Customize view\" can import it."
+msgstr ""
+"%s önceki bir düzeni içeriyor: \"Görünümü özelleştir\" bunu içe aktarabilir."
 
 msgid "Change Region"
 msgstr "Bölgeyi Değiştir"
@@ -11852,6 +11883,12 @@ msgstr "Yazdırma için hazırlanıyor"
 msgid "Abnormal print file data. Please slice again"
 msgstr "Anormal yazdırma dosyası verileri. Lütfen tekrar dilimleyin"
 
+msgid "The job is not sent to these printers:"
+msgstr "İş bu yazıcılara gönderilmez:"
+
+msgid "Do you want to continue?"
+msgstr "Devam etmek istiyor musun?"
+
 msgid "There is no device available to send printing."
 msgstr "Baskı göndermek için kullanılabilir bir cihaz yok."
 
@@ -13676,6 +13713,16 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr "Y eksenine hizala"
 
+msgid ""
+"Turn long objects so their long side runs along the Y axis, if they fit that "
+"way. Until you set this yourself, it is on only for bed-slingers printing by "
+"layer, and then turns an object only where that packs better."
+msgstr ""
+"Uzun nesneleri, bu şekilde sığıyorlarsa, uzun kenarları Y ekseni boyunca "
+"olacak şekilde döndürür. Siz ayarlayana kadar yalnızca tablası hareketli "
+"(i3) yazıcılarda katmana göre yazdırırken açıktır ve bir nesneyi yalnızca "
+"daha iyi yerleştiği durumda döndürür."
+
 msgid "X-Ray"
 msgstr "Röntgen"
 
@@ -13887,6 +13934,9 @@ msgstr "Kalibre ediliyor"
 
 msgid "No step selected"
 msgstr "Adım seçilmedi"
+
+msgid "The printer is printing."
+msgstr "Yazıcı baskı yapıyor."
 
 msgid "Auto-record Monitoring"
 msgstr "Otomatik Kayıt İzleme"
@@ -14478,6 +14528,9 @@ msgstr "Pencere Düzenini Sıfırla"
 
 msgid "Reset to default window layout"
 msgstr "Varsayılan pencere düzenine sıfırla"
+
+msgid "Sidebar sections"
+msgstr "Kenar çubuğu bölümleri"
 
 msgid "Show 3Dconnexion Settings"
 msgstr "3Dconnexion ayarlarını göster"
@@ -15779,6 +15832,9 @@ msgstr "İPTAL EDİLDİ"
 msgid "Cancel upload"
 msgstr "Yüklemeyi iptal et"
 
+msgid "Extruder settings"
+msgstr "Ekstruder ayarları"
+
 msgid "Jump to"
 msgstr "Git"
 
@@ -15919,6 +15975,23 @@ msgstr ""
 "Bambu Studio'da gösterilmez. Sistem ön ayarından farklı olduğu, nesne onu "
 "geçersiz kıldığı veya aramadan açtığınız için gösteriliyor."
 
+msgid ""
+"You hid this setting. It is shown because its value differs from the system "
+"preset, or the object overrides it."
+msgstr ""
+"Bu ayarı gizlediniz. Değeri sistem ön ayarından farklı olduğu veya nesne "
+"tarafından değiştirildiği için gösteriliyor."
+
+msgid "You hid this setting. It is shown because its value is not saved yet."
+msgstr "Bu ayarı gizlediniz. Değeri henüz kaydedilmediği için gösteriliyor."
+
+msgid "You hid this setting. It is shown because you opened it."
+msgstr "Bu ayarı gizlediniz. Siz açtığınız için gösteriliyor."
+
+msgctxt "Settings view"
+msgid "Hidden"
+msgstr "Gizli"
+
 msgid "Not in Bambu Studio"
 msgstr "Bambu Studio'da yok"
 
@@ -15992,6 +16065,10 @@ msgstr "Malzeme ayarları"
 msgid "Basic"
 msgstr "Temel"
 
+msgctxt "Settings view"
+msgid "Custom"
+msgstr "Özel"
+
 msgid "The most used settings."
 msgstr "En çok kullanılan ayarlar."
 
@@ -16005,8 +16082,19 @@ msgstr ""
 "Bambu Studio'nun gösterdiği ayarlar, EdgeSlicer'ın yerleşiminde. "
 "Değiştirdiğiniz ayarlar görünür kalır."
 
+msgid ""
+"Your own choice: right-click a setting, a section title or a page to hide "
+"it, or use the gear. Settings you have changed stay visible."
+msgstr ""
+"Kendi seçiminiz: gizlemek için bir ayara, bölüm başlığına veya sayfaya sağ "
+"tıklayın ya da dişli simgesini kullanın. Değiştirdiğiniz ayarlar görünür "
+"kalır."
+
 msgid "Settings view"
 msgstr "Ayar görünümü"
+
+msgid "Customize view"
+msgstr "Görünümü özelleştir"
 
 msgid "Remove current plate (if not last one)"
 msgstr "Mevcut plakayı kaldırın (eğer sonuncusu değilse)"
@@ -16344,14 +16432,8 @@ msgstr "Makine bağlandı ve şu anda çalışma modunda"
 msgid "Bed type"
 msgstr "Yatak türü"
 
-msgid "Filament Management"
-msgstr "Filament Yönetimi"
-
 msgid "Flushing volumes"
 msgstr "Yıkama hacimleri"
-
-msgid "Color Mixing Match"
-msgstr "Renk Karışımı Eşleştirme"
 
 msgid ""
 "Automatically calculate the color mixing scheme that best matches the "
@@ -16370,6 +16452,9 @@ msgstr ""
 "2. Renk Eşleme listesinin sırası Renk Karışımı listesinin sırasından farklı "
 "olabilir."
 
+msgid "Color Mixing Match"
+msgstr "Renk Karışımı Eşleştirme"
+
 msgid "No model detected. Import a multi-color model to continue."
 msgstr "Model algılanmadı. Devam etmek için çok renkli bir model içe aktarın."
 
@@ -16386,14 +16471,11 @@ msgstr ""
 msgid "Updating the Filaments and Color Mixing list..."
 msgstr "Filamentler ve Renk Karışımı listesi güncelleniyor..."
 
-msgid "Synchronize filament list from AMS"
-msgstr "Filament listesini AMS'den senkronize edin"
+msgid "Click to edit preset"
+msgstr "Ön ayarı düzenlemek için tıklayın"
 
 msgid "Manage filament presets"
 msgstr "Filament ön ayarlarını yönet"
-
-msgid "Click to edit preset"
-msgstr "Ön ayarı düzenlemek için tıklayın"
 
 msgid "Spool Manager"
 msgstr "Makara Yöneticisi"
@@ -16447,6 +16529,18 @@ msgstr ""
 
 msgid "Search plate, object and part."
 msgstr "Plaka, nesne ve parça ara."
+
+msgid "Move to its own window"
+msgstr "Kendi penceresine taşı"
+
+msgid "Own column on the left"
+msgstr "Solda ayrı sütun"
+
+msgid "Own column on the right"
+msgstr "Sağda ayrı sütun"
+
+msgid "Back to the sidebar"
+msgstr "Kenar çubuğuna geri al"
 
 msgid "Pellet Configuration"
 msgstr "Pelet Yapılandırması"
@@ -16551,21 +16645,21 @@ msgstr "%d numaralı ekstruderin rafı: %s mm (yuvalar raf sırasıyla)."
 msgid "Nozzle sizes in this project: %s mm."
 msgstr "Bu projedeki nozul boyutları: %s mm."
 
+msgid "No process fits this nozzle size"
+msgstr "Bu nozul boyutuna uyan işlem yok"
+
+msgid "Nozzles"
+msgstr "Nozullar"
+
 #, c-format
 msgid "Filaments on this plate printing here: %s"
 msgstr "Bu plakada burada basılan filamentler: %s"
-
-msgid "No process fits this nozzle size"
-msgstr "Bu nozul boyutuna uyan işlem yok"
 
 msgid "Click to change the nozzle."
 msgstr "Nozulu değiştirmek için tıklayın."
 
 msgid "Empty slot"
 msgstr "Boş yuva"
-
-msgid "Extruder settings"
-msgstr "Ekstruder ayarları"
 
 msgid "Sync from printer"
 msgstr "Yazıcıdan senkronize et"
@@ -16789,6 +16883,13 @@ msgstr ""
 "ayarlarında bir güncelleme olup olmadığını kontrol etmek için lütfen "
 "EdgeSlicer'ı güncelleyin veya EdgeSlicer'ı yeniden başlatın."
 
+msgid ""
+"No preset of their material was found for these slots. Choose the right "
+"filament for them before you slice:"
+msgstr ""
+"Bu yuvalar için malzemelerine uygun bir ön ayar bulunamadı. Dilimlemeden "
+"önce onlar için doğru filamenti seçin:"
+
 #, c-format
 msgid ""
 "Filaments synced from the AMS of %s. Change any filament in the list if the "
@@ -16808,6 +16909,9 @@ msgid ""
 msgstr ""
 "Bağlı yazıcı yok. %s AMS'si kullanılsın mı? O zamandan beri değişmiş "
 "olabilir; listedeki herhangi bir filamenti sonradan değiştirebilirsiniz."
+
+msgid "Synchronize filament list from AMS"
+msgstr "Filament listesini AMS'den senkronize edin"
 
 msgid "Sync filaments from CANVAS"
 msgstr "Filamentleri CANVAS'tan senkronize et"
@@ -18170,9 +18274,6 @@ msgstr "Doğrulanmamış bir baskı kafasında kavisli üst katmanlar"
 msgid "I understand the risk, continue"
 msgstr "Riski anlıyorum, devam et"
 
-msgid "Do you want to continue?"
-msgstr "Devam etmek istiyor musun?"
-
 msgid "Confirm slicing"
 msgstr "Dilimlemeyi onayla"
 
@@ -18215,6 +18316,27 @@ msgstr ""
 #, boost-format
 msgid "Changed: %1%."
 msgstr "Değişen: %1%."
+
+msgid "The slicer is still working. Try again when it is done."
+msgstr "Dilimleyici hâlâ çalışıyor. Bitince tekrar deneyin."
+
+#. TRN %1% is the plate number.
+#, boost-format
+msgid ""
+"Plate %1% changed since it was sliced. Slice it again, then print or export "
+"it."
+msgstr ""
+"Plaka %1% dilimlendikten sonra değişti. Yeniden dilimleyin, sonra yazdırın "
+"veya dışa aktarın."
+
+#. TRN %1% is a list of plate numbers, like "2, 3".
+#, boost-format
+msgid ""
+"Plates %1% changed since they were sliced. Slice them again, then print or "
+"export them."
+msgstr ""
+"%1% numaralı plakalar dilimlendikten sonra değişti. Yeniden dilimleyin, "
+"sonra yazdırın veya dışa aktarın."
 
 msgid ""
 "An object is laid over the boundary of plate or exceeds the height limit.\n"
@@ -18314,6 +18436,18 @@ msgstr "Görüntü uygulanamadı."
 #, boost-format
 msgid "Image fill applied: %1% facets, %2% filaments."
 msgstr "Görüntüyle doldurma uygulandı: %1% yüzey parçası, %2% filament."
+
+#, c-format
+msgid "A text size of %s%% shows after a restart: restart EdgeSlicer now?"
+msgstr ""
+"%%%s metin boyutu yeniden başlatmadan sonra görünür: EdgeSlicer şimdi "
+"yeniden başlatılsın mı?"
+
+msgid "If the project has unsaved changes you will be asked to save it first."
+msgstr "Projede kaydedilmemiş değişiklikler varsa önce kaydetmeniz istenecek."
+
+msgid "Restart now"
+msgstr "Şimdi yeniden başlat"
 
 msgid "Switching the language requires application restart.\n"
 msgstr "Dili değiştirmek uygulamanın yeniden başlatılmasını gerektirir.\n"
@@ -18669,6 +18803,19 @@ msgstr "Koyu modu etkinleştir"
 msgid "The current theme chooses light or dark (main menu > Themes...)."
 msgstr "Açık mı koyu mu olacağını geçerli tema seçer (ana menü > Temalar...)."
 
+#, c-format
+msgid "%d%% (default)"
+msgstr "%%%d (varsayılan)"
+
+msgid ""
+"Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold "
+"text follow, icons keep their size. It adds to the display scaling of the "
+"system and shows after a restart."
+msgstr ""
+"EdgeSlicer metnini küçültür veya büyütür. Metin içeren satırlar ve düğmeler "
+"uyum sağlar, simgeler boyutunu korur. Sistemin ekran ölçeklemesine eklenir "
+"ve yeniden başlatmadan sonra görünür."
+
 msgid "Color set"
 msgstr "Renk seti"
 
@@ -18699,6 +18846,32 @@ msgstr "Renk körü dostu (Kırmızı zayıflığı)"
 
 msgid "Colorblind friendly (Blue-weak)"
 msgstr "Renk körü dostu (Mavi zayıflığı)"
+
+msgid "Settings pages"
+msgstr "Ayar sayfaları"
+
+msgid ""
+"How the sidebar shows the pages of the process, object and plate settings "
+"(Quality, Strength, Speed...).\n"
+"Text tabs: tabs with names above the settings.\n"
+"Icons beside the sidebar: small icons that stick out of the sidebar into the "
+"3D view, which leaves more room for the settings. Point at an icon to see "
+"its name. While the Process section floats or does not touch the 3D view, "
+"the tabs with names are shown."
+msgstr ""
+"Kenar çubuğunun işlem, nesne ve plaka ayarlarının sayfalarını nasıl "
+"gösterdiği (Kalite, Güç, Hız...).\n"
+"Metin sekmeleri: ayarların üstünde adları olan sekmeler.\n"
+"Kenar çubuğunun yanında simgeler: kenar çubuğundan 3B görünüme çıkan küçük "
+"simgeler; ayarlara daha fazla yer kalır. Adını görmek için bir simgenin "
+"üzerine gelin. İşlem bölümü yüzerken veya 3B görünüme değmezken adları olan "
+"sekmeler gösterilir."
+
+msgid "Text tabs"
+msgstr "Metin sekmeleri"
+
+msgid "Icons beside the sidebar"
+msgstr "Kenar çubuğunun yanında simgeler"
 
 msgid "Privacy"
 msgstr "Gizlilik"
@@ -19937,6 +20110,17 @@ msgid ""
 "them."
 msgstr ""
 
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
+msgstr ""
+
 msgid "Troubleshooting"
 msgstr "Sorun Giderme"
 
@@ -20513,6 +20697,14 @@ msgstr ""
 
 #, c-format
 msgid ""
+"No spool holder is set to the material of filament %s. Click the filament "
+"above and pick the holder its spool is on."
+msgstr ""
+"Hiçbir makara tutucu, filament %s malzemesine ayarlı değil. Yukarıdaki "
+"filamente tıklayın ve makarasının takılı olduğu tutucuyu seçin."
+
+#, c-format
+msgid ""
 "Filament %s does not match the filament in AMS slot %s. Please update the "
 "printer firmware to support AMS slot assignment."
 msgstr ""
@@ -20626,6 +20818,20 @@ msgstr ""
 "G Kodu oluşturulurken seçilen yazıcı türü mevcut seçili yazıcıyla tutarlı "
 "değil. Dilimleme için aynı yazıcı tipini kullanmanız tavsiye edilir."
 
+#, c-format
+msgid ""
+"Filaments %s all print from spool holder %s. The printer does not stop by "
+"itself to change the spool."
+msgstr ""
+"Filamentlerin (%s) hepsi %s makara tutucusundan yazdırılır. Yazıcı makarayı "
+"değiştirmek için kendiliğinden durmaz."
+
+#, c-format
+msgid ""
+"The printer has %s on spool holder %s, but filament %s was sliced as %s."
+msgstr ""
+"Yazıcıda %s var (makara tutucu %s), ancak filament %s, %s olarak dilimlendi."
+
 msgid ""
 "There are some unknown filaments in the AMS mappings. Please check whether "
 "they are the required filaments. If they are okay, press \"Confirm\" to "
@@ -20634,33 +20840,6 @@ msgstr ""
 "AMS eşlemelerinde bazı bilinmeyen filamentler var. Lütfen bunların gerekli "
 "filamentler olup olmadığını kontrol edin. Sorun yoksa, yazdırmayı başlatmak "
 "için \"Onayla\"ya basın."
-
-#, c-format
-msgid ""
-"This job was sliced for nozzle sizes the printer does not have on that "
-"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
-"from the printer) and slice again."
-msgstr ""
-"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
-"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
-"yazıcıdan senkronize edin) ve yeniden dilimleyin."
-
-#, c-format
-msgid "nozzle in preset: %.1f %s"
-msgstr "ön ayardaki nozul: %.1f %s"
-
-#, c-format
-msgid "nozzle memorized: %.1f %s"
-msgstr "hafızaya alınan nozul: %.1f %s"
-
-msgid ""
-"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
-"If you changed your nozzle lately, please go to Device > Printer Parts to "
-"change settings."
-msgstr ""
-"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
-"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
-"lütfen Cihaz > Yazıcı Parçaları’na gidin."
 
 #, c-format
 msgid ""
@@ -20703,6 +20882,13 @@ msgstr ""
 
 msgid "Asking the printer how it maps the filaments to its nozzles..."
 msgstr "Yazıcıya filamentleri nozullarına nasıl eşlediği soruluyor..."
+
+msgid ""
+"An AMS slot chosen before slicing no longer fits, so the slots were matched "
+"again. Please check them."
+msgstr ""
+"Dilimlemeden önce seçilen bir AMS yuvası artık uymuyor, bu yüzden yuvalar "
+"yeniden eşleştirildi. Lütfen kontrol edin."
 
 msgid ""
 "Caution to use! Flow calibration on Textured PEI Plate may fail due to the "
@@ -21335,6 +21521,9 @@ msgstr "tam profil adı"
 msgid "symbolic profile name"
 msgstr "sembolik profil adı"
 
+msgid "Frequent"
+msgstr "Sıklıkla"
+
 msgid "Line width"
 msgstr "Çizgi genişliği"
 
@@ -21788,9 +21977,6 @@ msgstr ""
 "Klasik duvarlar: bu ayarlar Arachne içindir; ince parçaları basmak için İnce "
 "ayrıntı'yı veya İnce duvarı algıla'yı açın."
 
-msgid "Frequent"
-msgstr "Sıklıkla"
-
 #, c-format
 msgid ""
 "Following line %s contains reserved keywords.\n"
@@ -21861,14 +22047,20 @@ msgstr ""
 msgid "Cool Plate"
 msgstr "Soğuk plaka"
 
+msgid "Smooth Cool Plate"
+msgstr "Pürüzsüz soğuk plaka"
+
 msgid "Textured Cool Plate"
 msgstr "Dokulu soğuk plaka"
 
 msgid "Engineering Plate"
 msgstr "Mühendislik plakası"
 
-msgid "Smooth PEI Plate / High Temp Plate"
-msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
+msgid "Smooth PEI Plate"
+msgstr "Pürüzsüz PEI Plaka"
+
+msgid "Smooth High Temp Plate"
+msgstr "Pürüzsüz yüksek sıcaklık plakası"
 
 msgid "Textured PEI Plate"
 msgstr "Dokulu PEI plaka"
@@ -22078,9 +22270,6 @@ msgstr "Kullanılmıyor"
 
 msgid "Auxiliary part cooling fan (right)"
 msgstr "Yardımcı parça soğutma fanı (sağ)"
-
-msgid "Smooth PEI Plate"
-msgstr "Pürüzsüz PEI Plaka"
 
 #, c-format
 msgid "Tool %d"
@@ -22514,20 +22703,36 @@ msgid "Click to drop current modify and reset to saved value."
 msgstr ""
 "Geçerli değişikliği bırakmak ve kaydedilen değere sıfırlamak için tıklayın."
 
-msgid "Settings hidden by the Bambu view"
-msgstr "Bambu görünümü tarafından gizlenen ayarlar"
+msgid "Settings hidden by the settings view"
+msgstr "Ayar görünümünün gizlediği ayarlar"
 
 msgid "Show all"
 msgstr "Tümünü göster"
 
-msgid "Switch the settings view to Advanced: every setting."
-msgstr "Ayar görünümünü Gelişmiş'e geçir: tüm ayarlar."
+msgid "You hid every page here, so all of them show."
+msgstr "Buradaki tüm sayfaları gizlediniz, bu yüzden hepsi gösteriliyor."
+
+#, c-format
+msgid "%d setting hidden on this page"
+msgid_plural "%d settings hidden on this page"
+msgstr[0] "Bu sayfada %d gizli ayar"
+msgstr[1] "Bu sayfada %d gizli ayar"
 
 #, c-format
 msgid "%d more EdgeSlicer setting on this page"
 msgid_plural "%d more EdgeSlicer settings on this page"
 msgstr[0] "Bu sayfada %d EdgeSlicer ayarı daha"
 msgstr[1] "Bu sayfada %d EdgeSlicer ayarı daha"
+
+msgid ""
+"Show them until you change the settings view. Right-click one to show it "
+"again for good."
+msgstr ""
+"Ayar görünümünü değiştirene kadar göster. Kalıcı olarak yeniden göstermek "
+"için birine sağ tıklayın."
+
+msgid "Switch the settings view to Advanced: every setting."
+msgstr "Ayar görünümünü Gelişmiş'e geçir: tüm ayarlar."
 
 msgid "Process Settings"
 msgstr "İşlem Ayarları"
@@ -24464,6 +24669,10 @@ msgid " and %1% more"
 msgstr " ve %1% tane daha"
 
 #, boost-format
+msgid "Brim of %1% shortened at the edge of its tool's reach."
+msgstr "%1% kenarı (brim), takımının erişim sınırında kısaltıldı."
+
+#, boost-format
 msgid "Brim of %1% shortened at the edge of each nozzle's reach."
 msgstr "%1% kenarı (brim), her nozulun erişim sınırında kısaltıldı."
 
@@ -24474,6 +24683,14 @@ msgstr "%1% kenarı (brim), sol nozulun erişim sınırında kısaltıldı."
 #, boost-format
 msgid "Brim of %1% shortened at the edge of the right nozzle's reach."
 msgstr "%1% kenarı (brim), sağ nozulun erişim sınırında kısaltıldı."
+
+msgid ""
+"Skirt shortened at the edge of the area Copy and Mirror modes keep free."
+msgstr ""
+"Etek, Kopyala ve Ayna modlarının boş bıraktığı alanın sınırında kısaltıldı."
+
+msgid "Skirt shortened at the edge of its tool's reach."
+msgstr "Etek, takımının erişim sınırında kısaltıldı."
 
 msgid "Skirt shortened at the edge of each nozzle's reach."
 msgstr "Etek, her nozulun erişim sınırında kısaltıldı."
@@ -24538,6 +24755,29 @@ msgid ""
 msgstr ""
 "İlk katman testinin satırları en yüksekten en alçağa doğru yazdırılmalıdır."
 
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, %3% of them because "
+"\"Exclude objects\" is on: a tool then primes only in the object that it "
+"prints next. Turn it off to prime more of them, or turn on the prime tower "
+"to prime all."
+msgstr ""
+"%2% araç değişiminden %1% tanesi yeterli hazırlık olmadan başlıyor, bunların "
+"%3% tanesi \"Nesneleri hariç tut\" açık olduğu için: bu durumda bir araç "
+"yalnızca bir sonraki yazdıracağı nesnede hazırlanır. Daha fazlasını "
+"hazırlamak için bu seçeneği kapatın veya tümünü hazırlamak için prime "
+"kulesini açın."
+
+#, boost-format
+msgid ""
+"%1% of %2% tool changes start without enough priming, because their layers "
+"have too little infill or support for it. To prime every change, turn on the "
+"prime tower."
+msgstr ""
+"%2% araç değişiminden %1% tanesi yeterli hazırlık olmadan başlıyor, çünkü "
+"katmanlarında bunun için çok az dolgu veya destek var. Her değişimi "
+"hazırlamak için prime kulesini açın."
+
 msgid "Honeycomb"
 msgstr "Petek"
 
@@ -24584,13 +24824,12 @@ msgstr "nozul %1%"
 
 #, boost-format
 msgid ""
-"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
-"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
-"%8$.1f."
+"The tool of filament %1% can reach only %2%, but part of %3% is outside "
+"that: up to %4$.1f mm, at X:%5$.1f, Y:%6$.1f, Z:%7$.1f."
 msgstr ""
-"%1% numaralı filament %2% nozula atanmış, ancak %3% öğesinin bir kısmı bu "
-"nozulun erişebileceği alanın dışında (%4%): en fazla %5$.1f mm, X:%6$.1f, Y:"
-"%7$.1f, Z:%8$.1f konumunda."
+"%1% numaralı filamentin takımı yalnızca %2% alanına erişebilir, ancak "
+"baskının bir bölümü (%3%) bunun dışında: en çok %4$.1f mm, X:%5$.1f, Y:"
+"%6$.1f, Z:%7$.1f konumunda."
 
 msgid ""
 "Move the objects toward the middle of the plate, set the skirt type to Per "
@@ -24598,6 +24837,25 @@ msgid ""
 msgstr ""
 "Nesneleri plakanın ortasına doğru taşıyın, etek tipini Nesneye göre olarak "
 "ayarlayın veya eteği kapatın."
+
+msgid "Move the object into that area."
+msgstr "Nesneyi o alana taşıyın."
+
+msgid ""
+"Move the object into that area, or print it with a filament whose tool "
+"reaches it."
+msgstr ""
+"Nesneyi o alana taşıyın veya takımı oraya erişen bir filamentle yazdırın."
+
+#, boost-format
+msgid ""
+"Filament %1% is assigned to the %2% nozzle, but part of %3% is outside what "
+"that nozzle can reach (%4%): up to %5$.1f mm, at X:%6$.1f, Y:%7$.1f, Z:"
+"%8$.1f."
+msgstr ""
+"%1% numaralı filament %2% nozula atanmış, ancak %3% öğesinin bir kısmı bu "
+"nozulun erişebileceği alanın dışında (%4%): en fazla %5$.1f mm, X:%6$.1f, Y:"
+"%7$.1f, Z:%8$.1f konumunda."
 
 #, boost-format
 msgid ""
@@ -24816,6 +25074,16 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-"
+"%3$.0f, Y:%4$.0f-%5$.0f). Move the prime tower toward the middle of the "
+"plate."
+msgstr ""
+"Prime kulesi, %1% numaralı filamentin takımının erişebileceği alanın dışında "
+"(X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). Prime kulesini plakanın ortasına doğru "
+"taşıyın."
+
+#, boost-format
+msgid ""
 "The prime tower is outside what the %1% nozzle can reach (X:%2$.0f-%3$.0f, Y:"
 "%4$.0f-%5$.0f), and filament %6% (assigned to that nozzle) prints on the "
 "tower. Move the prime tower toward the middle of the plate, or change the "
@@ -24855,6 +25123,20 @@ msgstr ""
 msgid " is too close to exclusion area, and collisions will be caused.\n"
 msgstr " dışlama alanına çok yakın ve çarpışmalara neden olacak.\n"
 
+#. TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+#. "By layer" are the names of settings and of their values.
+#, boost-format
+msgid ""
+"Printing by object, the head would hit the skirt or draft shield around the "
+"plate: it is %1% mm tall when the next object starts, and only %2% mm fit "
+"under the head. Set Skirt type to Per object, lower the skirt or turn off "
+"the draft shield, or print by layer."
+msgstr ""
+"Nesneye göre yazdırırken kafa, plakanın çevresindeki eteğe veya rüzgarlığa "
+"çarpar: sonraki nesne başladığında yüksekliği %1% mm olur, kafanın altına "
+"ise yalnızca %2% mm sığar. Etek tipi ayarını Nesneye göre yapın, eteği "
+"alçaltın veya rüzgarlığı kapatın ya da katmana göre yazdırın."
+
 msgid ""
 "Cannot print multiple filaments which have large difference of temperature "
 "together. Otherwise, the extruder and nozzle may be blocked or damaged "
@@ -24879,6 +25161,11 @@ msgstr ""
 
 msgid "everything it prints, or the prime tower"
 msgstr "bu filamentle yazdırılan her şey veya prime kulesi"
+
+#, boost-format
+msgid "%1% is outside what the tool of filament %2% can reach (%3%)."
+msgstr ""
+"%1%, %2% numaralı filamentin takımının erişebileceği alanın dışında (%3%)."
 
 #, boost-format
 msgid ""
@@ -25332,17 +25619,6 @@ msgstr ""
 "hemen üstüne basar, bu yüzden ilk katman kendi yüksekliğinde kalır. Modelin "
 "altını tek nozul boyutuyla basın veya katman ya da ilk katman yüksekliğini "
 "değiştirin."
-
-msgid ""
-"Printing by object with a thicker first slab for a bigger nozzle: the brim "
-"of an object that touches the bed only with that nozzle is printed by it at "
-"the plate's first layer height, too thin to hold well. Print by layer, or "
-"turn the brim off for that object."
-msgstr ""
-"Daha büyük bir nozul için daha kalın bir ilk dilimle nesne sırasıyla "
-"yazdırma: yatağa yalnızca o nozulla değen bir nesnenin kenarı, o nozul "
-"tarafından plakanın ilk katman yüksekliğinde basılır; iyi tutunamayacak "
-"kadar incedir. Katman sırasıyla yazdırın veya o nesnenin kenarını kapatın."
 
 #, boost-format
 msgid ""
@@ -25868,6 +26144,14 @@ msgstr ""
 "kapatın."
 
 msgid ""
+"Printing several objects or copies by object: the pauses, filament changes "
+"and custom G-code set at a height are left out. Print by layer to use them."
+msgstr ""
+"Birden fazla nesne veya kopya nesneye göre yazdırılıyor: belirli bir "
+"yükseklikte ayarlanan duraklatmalar, filament değişiklikleri ve özel G kodu "
+"atlanır. Bunları kullanmak için katmana göre yazdırın."
+
+msgid ""
 "Prime tower per object does not work with Local-Z dithering. The objects "
 "print without prime towers."
 msgstr ""
@@ -25922,6 +26206,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"%1% prints without a prime tower: the skirt around the tower would leave the "
+"plate. Move the object away from the edge, or turn off the skirt."
+msgstr ""
+"%1% prime kulesi olmadan basılır: kulenin etrafındaki etek plakadan taşardı. "
+"Nesneyi kenardan uzaklaştırın veya eteği kapatın."
+
+#, boost-format
+msgid ""
 "%1% prints without a prime tower: there is no room for one beside it that "
 "keeps a print order (the object is taller than the X rod clearance, and a "
 "tower in front of or behind it would reach the other objects). Move the "
@@ -25947,6 +26239,23 @@ msgid ""
 msgstr ""
 "%1% prime kulesi olmadan basılıyor: kule planlanandan büyük çıktı ve diğer "
 "nesnelere fazla yakın olurdu."
+
+#, boost-format
+msgid ""
+"%1% prints without a prime tower: supports or a raft stand in its place. "
+"Drag the tower farther away from the object."
+msgstr ""
+"%1% prime kulesi olmadan basılır: yerinde destekler veya bir raft var. "
+"Kuleyi nesneden daha uzağa sürükleyin."
+
+#. TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+msgid ""
+"\"No sparse layers\" is not used with \"Prime tower per object\": the towers "
+"print on every layer. The toolhead would hit the object beside a lower tower."
+msgstr ""
+"\"Seyrek katman yok\", \"Nesne başına prime kulesi\" ile kullanılmaz: "
+"kuleler her katmanda yazdırılır. Kule daha alçak olsaydı baskı kafası "
+"yanındaki nesneye çarpardı."
 
 #, boost-format
 msgid ""
@@ -26296,12 +26605,6 @@ msgstr ""
 
 msgid "Bed types supported by the printer."
 msgstr "Yazıcının desteklediği yatak türleri."
-
-msgid "Smooth Cool Plate"
-msgstr "Pürüzsüz soğuk plaka"
-
-msgid "Smooth High Temp Plate"
-msgstr "Pürüzsüz yüksek sıcaklık plakası"
 
 msgid "Default bed type"
 msgstr "Varsayılan yatak türü"
@@ -35389,6 +35692,20 @@ msgstr ""
 "sıcaklığı kendisi beklememelidir. Devre dışı bırakıldığında sıcaklık bekleme "
 "komutu takım değiştirme komutundan hemen sonra verilir."
 
+msgid "Prime in the model without a prime tower"
+msgstr "Prime kulesi olmadan modelde hazırla"
+
+msgid ""
+"With the prime tower off, \"Flush into objects' infill\" primes each tool in "
+"the infill of its layer, before it prints walls. With \"Flush into objects' "
+"support\" on as well, it also uses the support. Only for tool changers whose "
+"tool change G-code waits until the new tool is hot."
+msgstr ""
+"Prime kulesi kapalıyken \"Nesnelerin dolgusuna akıt\", her aracı duvar "
+"yazdırmadan önce katmanının dolgusunda hazırlar. \"Nesnelerin desteğine akıt"
+"\" de açıksa destek de kullanılır. Yalnızca araç değiştirme G-code'u yeni "
+"araç ısınana kadar bekleyen araç değiştiriciler için."
+
 msgid "Ramming line width ratio"
 msgstr "Sıkıştırma çizgi genişliği oranı"
 
@@ -35420,14 +35737,16 @@ msgid ""
 "print the wipe tower, so the tower ends up below the model and the toolhead "
 "has to reach down to it. Layouts where that would collide with an already "
 "printed object are rejected. Has no effect with smooth timelapse, which "
-"needs a tower on every layer."
+"needs a tower on every layer. \"Prime tower per object\" does not use it "
+"either."
 msgstr ""
 "Etkinleştirilirse, silme kulesi takım değiştirme olmayan katmanlarda "
 "yazdırılmaz. Takım değiştirme olan katmanlarda ekstruder silme kulesini "
 "yazdırmak için aşağı iner; böylece kule modelin altında kalır ve baskı "
 "kafasının ona kadar inmesi gerekir. Bunun daha önce yazdırılmış bir nesneyle "
 "çarpışmaya yol açacağı yerleşimler reddedilir. Her katmanda kule gerektiren "
-"pürüzsüz timelapse ile birlikte etkisi yoktur."
+"pürüzsüz timelapse ile birlikte etkisi yoktur. \"Nesne başına prime kulesi\" "
+"de bunu kullanmaz."
 
 msgid "Combine sparse layers"
 msgstr "Seyrek katmanları birleştir"
@@ -38138,25 +38457,90 @@ msgid ""
 "Purging after filament change will be done inside objects' infills. This may "
 "lower the amount of waste and decrease the print time. If the walls are "
 "printed with transparent filament, the mixed color infill will be seen "
-"outside. It will not take effect, unless the prime tower is enabled."
+"outside. It will not take effect, unless the prime tower is enabled. The "
+"Snapmaker U1 can also use it without a prime tower: after a tool change, the "
+"new tool then primes in the infill before it prints walls. Just turn the "
+"prime tower off and this on: the printer option for it is already on there. "
+"With \"Exclude objects\" on, it primes only in the object that it prints "
+"next. This does not work when printing by object."
 msgstr ""
 "Filament değişiminden sonra temizleme, nesnelerin dolgularının içinde "
 "yapılacaktır. Bu, atık miktarını azaltabilir ve baskı süresini kısaltabilir. "
 "Duvarlar şeffaf filament ile basılmışsa, karışık renkli dolgu dışarıda "
-"görülecektir. Prime kulesi etkinleştirilmediği sürece etkili olmayacaktır."
+"görülecektir. Prime kulesi etkinleştirilmediği sürece etkili olmayacaktır. "
+"Snapmaker U1 bunu prime kulesi olmadan da kullanabilir: araç değişiminden "
+"sonra yeni araç, duvar yazdırmadan önce dolguda hazırlanır. Prime kulesini "
+"kapatıp bunu açmanız yeterlidir: yazıcı seçeneği orada zaten açıktır. "
+"\"Nesneleri hariç tut\" açıkken yalnızca bir sonraki yazdıracağı nesnede "
+"hazırlanır. Nesneye göre yazdırırken bu çalışmaz."
+
+msgid "Protect light walls"
+msgstr "Açık renkli duvarları koru"
+
+msgid ""
+"Keeps dark colors that are flushed into the infill from showing through "
+"light walls, such as white or yellow ones. Behind light walls, a solid band "
+"is printed in the color of the walls, and nothing is flushed into it. The "
+"infill further inside still takes the flush. This uses more filament and "
+"time, and what no longer fits into the infill goes to the prime tower or the "
+"purge chute. It only works together with \"Flush into objects' infill\", and "
+"not in areas with 0% sparse infill."
+msgstr ""
+"Dolguya akıtılan koyu renklerin beyaz veya sarı gibi açık renkli duvarlardan "
+"görünmesini önler. Açık renkli duvarların arkasına duvarların renginde dolu "
+"bir bant yazdırılır ve bu banda hiçbir şey akıtılmaz. Daha içerideki dolguya "
+"akıtma devam eder. Bu, daha fazla filament ve zaman harcar; dolguya artık "
+"sığmayan miktar prime kulesine veya atık kanalına gider. Yalnızca "
+"\"Nesnelerin dolgusuna akıt\" ile birlikte çalışır ve dolgunun %0 olduğu "
+"alanlarda çalışmaz."
+
+msgid "Protection depth"
+msgstr "Koruma derinliği"
+
+msgid ""
+"How thick the solid band behind light walls is, measured from the inside of "
+"the walls. A thicker band hides more, but leaves less infill to flush into. "
+"Where the inside of a part is narrower than two bands, it is filled "
+"completely and takes no flush."
+msgstr ""
+"Açık renkli duvarların arkasındaki dolu bandın, duvarların iç tarafından "
+"ölçülen kalınlığı. Daha kalın bir bant daha iyi gizler, ancak akıtma için "
+"daha az dolgu bırakır. Parçanın içinin iki banttan dar olduğu yerler tamamen "
+"doldurulur ve buralara akıtma yapılmaz."
+
+msgid "Light from brightness"
+msgstr "Açık renk için en az parlaklık"
+
+msgid ""
+"Walls count as light when the brightness of their filament color is at least "
+"this value: black is 0%, white is 100%. Yellow is about 93%, light gray "
+"about 80%. Lower the value to protect darker colors as well. A mixed color "
+"counts by the color it mixes to. A filament without a color is never "
+"protected."
+msgstr ""
+"Filament renginin parlaklığı en az bu değerdeyse duvarlar açık renkli "
+"sayılır: siyah %0, beyaz %100. Sarı yaklaşık %93, açık gri yaklaşık %80. "
+"Daha koyu renkleri de korumak için değeri düşürün. Karışık bir renk, ortaya "
+"çıkan renge göre değerlendirilir. Rengi olmayan bir filament asla korunmaz."
 
 msgid ""
 "Purging after filament change will be done inside objects' support. This may "
 "lower the amount of waste and decrease the print time. It will not take "
 "effect, unless the prime tower is enabled. Ignored for an object whose "
 "Support interface filament source is set to Nearest wall - its support keeps "
-"the color already matched to it instead of being used for purging."
+"the color already matched to it instead of being used for purging. The "
+"Snapmaker U1 can also use it without a prime tower, but only together with "
+"\"Flush into objects' infill\": after a tool change, the new tool then "
+"primes in the support too."
 msgstr ""
 "Filament değişiminden sonraki yıkama nesnelerin desteğinin içinde yapılır. "
 "Bu, atık miktarını azaltabilir ve baskı süresini kısaltabilir. Prime kulesi "
 "etkinleştirilmedikçe etkili olmaz. Destek arayüzü filament kaynağı En yakın "
 "duvar olarak ayarlanmış bir nesne için yok sayılır: desteği, yıkama için "
-"kullanılmak yerine zaten eşleştirilmiş rengini korur."
+"kullanılmak yerine zaten eşleştirilmiş rengini korur. Snapmaker U1 bunu "
+"prime kulesi olmadan da kullanabilir, ancak yalnızca \"Nesnelerin dolgusuna "
+"akıt\" ile birlikte: araç değişiminden sonra yeni araç destekte de "
+"hazırlanır."
 
 msgid ""
 "This object will be used to purge the nozzle after a filament change to save "
@@ -39653,10 +40037,16 @@ msgid "Align to Y axis when arranging"
 msgstr ""
 
 msgid ""
-"If enabled, Arrange will turn each object so its long side runs along the Y "
-"axis before placing it. When not given, it is on for i3 printers and off for "
-"the others, as in the GUI."
+"If enabled, Arrange will turn each long object so its long side runs along "
+"the Y axis, if it fits that way. When not given, i3 printers printing by "
+"layer turn an object only where that packs better, and nothing is turned "
+"otherwise, as in the GUI. It has no effect with --allow-rotations."
 msgstr ""
+"Etkinleştirilirse, yerleştirme her uzun nesneyi, bu şekilde sığıyorsa, uzun "
+"kenarı Y ekseni boyunca olacak şekilde döndürür. Belirtilmezse, katmana göre "
+"yazdıran i3 yazıcılar bir nesneyi yalnızca daha iyi yerleştiği durumda "
+"döndürür; diğer durumlarda grafik arayüzde olduğu gibi hiçbir şey "
+"döndürülmez. --allow-rotations ile birlikte etkisi yoktur."
 
 msgid "Avoid extrusion calibrate region when arranging"
 msgstr "Düzenleme yaparken ekstrüzyon kalibrasyon bölgesinden kaçının"
@@ -40331,6 +40721,19 @@ msgstr ""
 "%1% nesnesi: %2% numaralı filament yatağın hemen üzerinde, daha büyük bir "
 "nozulun ilk diliminin içinde başlıyor. Oradaki en alt katmanları o dilim "
 "basar. Parçayı yataktan veya dilimin üzerinden başlatın."
+
+#, boost-format
+msgid ""
+"Object %1%: the walls of filament %2% print in %3% mm layers, too thin for "
+"its %4% mm nozzle. Filament %5% prints other lines of the same part with a "
+"%6% mm nozzle, which cannot lay thicker layers. Print that part with one "
+"nozzle size, or raise the layer height."
+msgstr ""
+"%1% nesnesi: %2% numaralı filamentin duvarları %3% mm'lik katmanlarla "
+"basılıyor; bu, %4% mm nozulu için fazla ince. %5% numaralı filament aynı "
+"parçanın diğer çizgilerini %6% mm nozulla basıyor ve bu nozul daha kalın "
+"katman basamaz. Bu parçayı tek bir nozul boyutuyla basın veya katman "
+"yüksekliğini artırın."
 
 #, boost-format
 msgid ""
@@ -42364,6 +42767,10 @@ msgstr ""
 "başlatılmadı; dosya yine de yüklenebilir."
 
 #, boost-format
+msgid "%1%: each filament is fed from the slot picked below."
+msgstr ""
+
+#, boost-format
 msgid ""
 "%1%: each filament is fed from the slot picked below. \"As sliced\" leaves "
 "the printer on the external spool."
@@ -42512,6 +42919,68 @@ msgstr ""
 "Yalnızca dosyayı yükleyin, yazıcıyı okumayı yeniden deneyin veya yazıcının "
 "geçerli yuva atamasıyla yine de yazdırın."
 
+#, boost-format
+msgid "Filament %1% has no CFS slot."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but its CFS slot feeds a %3% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, and the printer reports no "
+"nozzle of that size."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but the printer reports a %3% "
+"mm nozzle at position %4%."
+msgstr ""
+
+#, boost-format
+msgid "The printer reports the CFS slot of filament %1% as empty."
+msgstr ""
+
+msgid "The printer reports no loaded CFS slot."
+msgstr ""
+
+#, boost-format
+msgid "%1% mm"
+msgstr ""
+
+msgid "none fitted"
+msgstr ""
+
+#, boost-format
+msgid "Nozzle %1%: %2%"
+msgstr ""
+
+msgid ""
+"The printer did not report its nozzle sizes, so they are not checked against "
+"the sliced ones."
+msgstr ""
+
+msgid "The print was not started:"
+msgstr ""
+
+msgid ""
+"Correct this and try again, or press Upload to send the file without "
+"starting it."
+msgstr ""
+
+msgid "Creality K3"
+msgstr ""
+
+msgid "Start the print anyway?"
+msgstr ""
+
+msgid "Go back"
+msgstr "Geri git"
+
 msgid "Checking printer..."
 msgstr "Yazıcı kontrol ediliyor..."
 
@@ -42553,6 +43022,9 @@ msgid ""
 msgstr ""
 "Filament %1% %2% mm nozul için dilimlendi, ancak %3% takımında %4% mm nozul "
 "var."
+
+msgid "This plate can be uploaded, but not started like this."
+msgstr ""
 
 msgid "Use QIDI Box"
 msgstr "QIDI Box kullan"
@@ -43467,6 +43939,10 @@ msgstr "Yoğun trafik"
 #, c-format
 msgid "nozzle in preset: %s %s"
 msgstr "önceden ayarlanmış nozul: %s %s"
+
+#, c-format
+msgid "nozzle memorized: %.1f %s"
+msgstr "hafızaya alınan nozul: %.1f %s"
 
 msgid ""
 "Your nozzle diameter in preset is not consistent with memorized nozzle "
@@ -44611,6 +45087,11 @@ msgstr "ElegooLink bağlantısı düzgün çalışıyor."
 
 msgid "Could not connect to ElegooLink"
 msgstr "ElegooLink'e bağlanılamadı"
+
+msgid ""
+"The printer refused the file. Make sure that the printer is idle and that "
+"its screen shows no open prompt, then try again."
+msgstr ""
 
 msgid "Failed to calculate the upload file checksum."
 msgstr "Yükleme dosyasının sağlama toplamı hesaplanamadı."
@@ -45965,6 +46446,35 @@ msgstr ""
 "Ana bilgisayar adı veya IP adresi (isteğe bağlı olarak portla birlikte) ya "
 "da tam bir http:// veya https:// URL'si girin."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Geçersiz izin kaydetme isteği."
 
@@ -46276,6 +46786,7 @@ msgstr ""
 "Bu eklenti güvenilmeyen bir eklenti. Yerel bir dosyadan kurarken onaylayın "
 "veya güvenilir bir yayıncının imzaladığı bir paket kurun."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "%1% tarafından imzalandı"
@@ -46301,6 +46812,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "Eklenti paketi bir .py veya .whl dosyası olmalıdır, alınan: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -46427,6 +46943,120 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Dilimleme hattı eklentisi '%1%' hatası: %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"\"%1%\" için işletim sistemi korumalı alanı uygulanamadı.\n"
+"\n"
+"İşletim sistemi korumalı alanı olmadan eklenti bu hesabın dosya sistemi ve "
+"ağ erişimiyle çalışır. Varsayılan, onu çalıştırmamaktır.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" yerel ağınızdaki cihazlarla konuşmak istiyor.\n"
+"\n"
+"Buna yalnızca bu eklentiye yazıcılarınız ve evdeki veya işteki diğer "
+"cihazlar konusunda güveniyorsanız izin verin. Bunu daha sonra Ana Sayfa > "
+"Eklentiler bölümünden değiştirebilirsiniz."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" bu bilgisayardaki hizmetlerle konuşmak istiyor: %2%\n"
+"\n"
+"EdgeSlicer web isteklerini yalnızca bu portlara iletir, örneğin yerel bir "
+"Spoolman, Moonraker veya OctoPrint. Buna yalnızca bu eklentiye bu hizmetler "
+"konusunda güveniyorsanız izin verin. Bunu daha sonra Ana Sayfa > Eklentiler "
+"bölümünden değiştirebilirsiniz."
+
+msgid "Localhost access"
+msgstr "Localhost erişimi"
+
+msgid "Local network access"
+msgstr "Yerel ağ erişimi"
+
+msgid "Don't allow"
+msgstr "İzin verme"
+
+msgid "Allow"
+msgstr "İzin ver"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Eklenti korumalı alanı kullanılamıyor"
+
+msgid "Don't run"
+msgstr "Çalıştırmayın"
+
+msgid "Run anyway"
+msgstr "Yine de çalıştır"
+
 msgid "Missing plugin"
 msgstr "Eksik eklenti"
 
@@ -46498,18 +47128,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "Eklentinin bazı dosyaları silinemedi."
-
-msgid "Localhost access"
-msgstr "Localhost erişimi"
-
-msgid "Local network access"
-msgstr "Yerel ağ erişimi"
-
-msgid "Don't allow"
-msgstr "İzin verme"
-
-msgid "Allow"
-msgstr "İzin ver"
 
 msgid "The localhost setting could not be saved."
 msgstr "Localhost ayarı kaydedilemedi."
@@ -46612,6 +47230,49 @@ msgstr "Bu eklentinin çalıştırılacak bir betik yeteneği yok."
 
 msgid "The script could not be started."
 msgstr "Betik başlatılamadı."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "Hiçbir şey yazdırılmıyor."
@@ -47093,6 +47754,14 @@ msgstr ""
 
 #, boost-format
 msgid ""
+"its curved top surface lies so close to the print bed that no curved layer "
+"fits above the first layer (Z %1% mm)."
+msgstr ""
+"kavisli üst yüzeyi baskı tablasına o kadar yakın ki ilk katmanın (Z %1% mm) "
+"üzerine hiçbir kavisli katman sığmıyor."
+
+#, boost-format
+msgid ""
 "part of it next to the curved surface rises into the curved layers (at Z %1% "
 "mm), and no layer leaves a curved part above it."
 msgstr ""
@@ -47171,20 +47840,12 @@ msgstr "%1% numaralı kavisli katmanın dolgusu oluşturulamadı."
 msgid "no curved path could be built on its top surface."
 msgstr "üst yüzeyinde eğri bir yol oluşturulamadı."
 
-msgid ""
-"a curved move would get an invalid height (developer overrides cannot change "
-"this)."
-msgstr ""
-"eğri bir hareket geçersiz bir yükseklik alırdı (geliştirici geçersiz "
-"kılmaları bunu değiştiremez)."
+msgid "a curved move would get an invalid height."
+msgstr "eğri bir hareket geçersiz bir yükseklik alırdı."
 
 #, boost-format
-msgid ""
-"a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
-"(developer overrides cannot change this)."
-msgstr ""
-"eğri bir hareket ilk katmanın (Z %2% mm) altına, Z %1% mm'ye ulaşırdı "
-"(geliştirici geçersiz kılmaları bunu değiştiremez)."
+msgid "a curved move would reach Z %1% mm, below the first layer (Z %2% mm)."
+msgstr "eğri bir hareket ilk katmanın (Z %2% mm) altına, Z %1% mm'ye ulaşırdı."
 
 #, boost-format
 msgid ""
@@ -47214,6 +47875,13 @@ msgstr ""
 "Kısmen kavisli: Z %1% mm altında, nesnenin eğri yüzeyin yanındaki kısımları "
 "baskı kafasının geçeceği yerde duruyor, bu yüzden kavisli katmanlar onların "
 "üzerinden başlıyor."
+
+msgid ""
+"Partly curved: the curved surface comes down too close to the print bed for "
+"curved layers, which must stay above the first layer."
+msgstr ""
+"Kısmen kavisli: eğri yüzey, ilk katmanın üzerinde kalması gereken kavisli "
+"katmanlar için baskı tablasına fazla yaklaşıyor."
 
 #, boost-format
 msgid ""
@@ -47384,10 +48052,10 @@ msgstr "%1% yatay üst yüzde değil"
 msgid "%1% in a pocket"
 msgstr "%1% bir cebin içinde"
 
-#. TRN %1% is a count of painted areas that print with solid infill all the same, %2% the reasons with their counts.
+#. TRN %1% is a count of painted areas that get a closed top all the same, %2% the reasons with their counts.
 #, boost-format
-msgid "%1% printed solid (%2%)"
-msgstr "%1% katı yazdırıldı (%2%)"
+msgid "%1% closed on top (%2%)"
+msgstr "%1% üstten kapalı (%2%)"
 
 #. TRN %1% is a count of painted areas.
 #, boost-format
@@ -47399,7 +48067,7 @@ msgstr "%1% çok küçük"
 msgid "%1% in other solid layers"
 msgstr "%1% diğer katı katmanlarda"
 
-#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 printed solid (1 too small)".
+#. TRN "No top layers" is a paint tool. %1% is e.g. "2 not made (1 not a level top, 1 in a pocket), 1 closed on top (1 too small)".
 #, boost-format
 msgid "No top layers: %1%."
 msgstr "Üst katmansız: %1%."
@@ -48168,6 +48836,24 @@ msgstr ""
 msgid ""
 "The temperature shall not exceed the filament's heat distortion temperature"
 msgstr "Sıcaklık, filamentin ısıl deformasyon sıcaklığını aşmamalıdır"
+
+#, boost-format
+msgid ""
+"Slot %1% holds %2%, which may be heated to %3% at most. Lower the "
+"temperature, or take it out of the AMS first."
+msgstr ""
+"%1% yuvasında en fazla %3% sıcaklığa ısıtılabilen %2% var. Sıcaklığı düşürün "
+"veya önce onu AMS'den çıkarın."
+
+#, boost-format
+msgid ""
+"No drying temperature is known for the filament in slot %1% (%2%), so the "
+"limit is that of PLA: %3%. Set the slot's filament, or take it out of the "
+"AMS first."
+msgstr ""
+"%1% yuvasındaki filament (%2%) için bilinen bir kurutma sıcaklığı yok, bu "
+"yüzden PLA sınırı geçerli: %3%. Yuvanın filamentini ayarlayın veya önce onu "
+"AMS'den çıkarın."
 
 msgid "Minimum time value cannot be less than 1."
 msgstr "Minimum süre değeri 1'den küçük olamaz."
@@ -49277,9 +49963,6 @@ msgstr "AMS yok"
 msgid "external spool (%s)"
 msgstr "harici makara (%s)"
 
-msgid "no usable nozzle"
-msgstr "kullanılabilir nozul yok"
-
 msgid ""
 "No printer is selected. You can slice with this arrangement, but it is not "
 "synced with a printer: check each filament's extruder by hand."
@@ -49335,8 +50018,27 @@ msgid "Filament %d: slot %s is not loaded any more."
 msgstr "Filament %d: %s yuvası artık yüklü değil."
 
 #, c-format
-msgid "The %s extruder has no usable nozzle of this project's diameter."
-msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
+msgid ""
+"This job was sliced for nozzle sizes the printer does not have on that "
+"extruder: %s. Change the nozzle sizes in the Prepare sidebar (or sync them "
+"from the printer) and slice again."
+msgstr ""
+"Bu iş, yazıcının o ekstruderde sahip olmadığı nozul boyutları için "
+"dilimlendi: %s. Hazırlık kenar çubuğunda nozul boyutlarını değiştirin (veya "
+"yazıcıdan senkronize edin) ve yeniden dilimleyin."
+
+msgid ""
+"Your nozzle diameter in sliced file is not consistent with memorized nozzle. "
+"If you changed your nozzle lately, please go to Device > Printer Parts to "
+"change settings."
+msgstr ""
+"Dilimlenmiş dosyadaki nozül çapınız hafızaya alınan nozül ile tutarlı değil. "
+"Püskürtme ucunuzu yakın zamanda değiştirdiyseniz ayarları değiştirmek için "
+"lütfen Cihaz > Yazıcı Parçaları’na gidin."
+
+#, c-format
+msgid "nozzle in preset: %.1f %s"
+msgstr "ön ayardaki nozul: %.1f %s"
 
 #, boost-format
 msgid ""
@@ -51335,7 +52037,15 @@ msgstr "Katalog"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -53626,9 +54336,6 @@ msgstr "Renkleri eşit dağıt"
 msgid "Back to Recent, Library and the other Home sections"
 msgstr "Son kullanılanlar, Kitaplık ve diğer Ana Sayfa bölümlerine dön"
 
-msgid "Go back"
-msgstr "Geri git"
-
 msgid "Forward"
 msgstr "İleri"
 
@@ -54553,9 +55260,6 @@ msgstr "Bu dosya şu anda buradan başlatılamaz."
 
 msgid "The printer has a paused print."
 msgstr "Yazıcıda duraklatılmış bir baskı var."
-
-msgid "The printer is printing."
-msgstr "Yazıcı baskı yapıyor."
 
 msgid "Finish or cancel that job before starting another one."
 msgstr "Başka bir iş başlatmadan önce o işi bitirin veya iptal edin."
@@ -56408,12 +57112,6 @@ msgstr ""
 "\"%s\" teması uygulandı. Yazı tipleri yeniden başlattıktan sonra görünür: "
 "EdgeSlicer şimdi yeniden başlatılsın mı?"
 
-msgid "If the project has unsaved changes you will be asked to save it first."
-msgstr "Projede kaydedilmemiş değişiklikler varsa önce kaydetmeniz istenecek."
-
-msgid "Restart now"
-msgstr "Şimdi yeniden başlat"
-
 msgid "Choose a theme"
 msgstr "Bir tema seçin"
 
@@ -56631,6 +57329,9 @@ msgstr "Merkez reddetti (%1%)."
 msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "Dilimlenmiş dosyaları (.gcode, .gcode.3mf) İş Listesine eklemek için bırakın"
+
+msgid "Export the job's file"
+msgstr ""
 
 msgid "Add sliced files to the Work List"
 msgstr "İş Listesine dilimlenmiş dosya ekle"
@@ -59446,9 +60147,6 @@ msgstr "Özel Malzeme İstatistikleri"
 msgid "IP-Address"
 msgstr "IP Adresi"
 
-msgid "Nozzles"
-msgstr "Nozullar"
-
 msgid ""
 "Extruder settings: the nozzle size and type of every extruder and rack slot "
 "in this project."
@@ -59516,6 +60214,17 @@ msgstr "CrealityPrint'e başarıyla bağlanıldı!"
 
 msgid "Could not connect to CrealityPrint"
 msgstr "CrealityPrint'e bağlanılamadı"
+
+msgid ""
+"The file was uploaded, but the printer did not say where it is stored, so "
+"the print was not started. Start it from the printer's screen."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The file was uploaded, but the print could not be started (%1%). Start it "
+"from the printer's screen."
+msgstr ""
 
 msgid "Connection to ESP3D is working correctly."
 msgstr "ESP3D'ye bağlantı düzgün çalışıyor."
@@ -59773,6 +60482,14 @@ msgstr "Eklenti paketi zaten yüklü: %1%"
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "%1% türü ve '%2%' adı için yetenek çakışması"
 
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
+
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"
 msgstr "Yinelenen eklenti anahtarı bulundu: %1%"
@@ -59864,59 +60581,6 @@ msgstr "Eklenti sistemi kapanıyor."
 
 msgid "Plugin permission request denied"
 msgstr "Eklenti izin isteği reddedildi"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"\"%1%\" için işletim sistemi korumalı alanı uygulanamadı.\n"
-"\n"
-"İşletim sistemi korumalı alanı olmadan eklenti bu hesabın dosya sistemi ve "
-"ağ erişimiyle çalışır. Varsayılan, onu çalıştırmamaktır.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" yerel ağınızdaki cihazlarla konuşmak istiyor.\n"
-"\n"
-"Buna yalnızca bu eklentiye yazıcılarınız ve evdeki veya işteki diğer "
-"cihazlar konusunda güveniyorsanız izin verin. Bunu daha sonra Ana Sayfa > "
-"Eklentiler bölümünden değiştirebilirsiniz."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" bu bilgisayardaki hizmetlerle konuşmak istiyor: %2%\n"
-"\n"
-"EdgeSlicer web isteklerini yalnızca bu portlara iletir, örneğin yerel bir "
-"Spoolman, Moonraker veya OctoPrint. Buna yalnızca bu eklentiye bu hizmetler "
-"konusunda güveniyorsanız izin verin. Bunu daha sonra Ana Sayfa > Eklentiler "
-"bölümünden değiştirebilirsiniz."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Eklenti korumalı alanı kullanılamıyor"
-
-msgid "Don't run"
-msgstr "Çalıştırmayın"
-
-msgid "Run anyway"
-msgstr "Yine de çalıştır"
 
 msgid "Text for QR code is empty."
 msgstr "QR kod metni boş."
@@ -60571,6 +61235,10 @@ msgid "the object has no outer wall to bake - slice the plate first"
 msgstr "nesnede pişirilecek dış duvar yok - önce plakayı dilimleyin"
 
 #, boost-format
+msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
+msgstr "%1% nozul %2% filamentini basamaz (%3% mm %4%)."
+
+#, boost-format
 msgid "\"%1%\": not a nozzle diameter in mm"
 msgstr "\"%1%\": mm cinsinden bir nozul çapı değil"
 
@@ -60650,10 +61318,6 @@ msgid "Filament %1% is set to print on %2%, but that rack has %3% nozzles."
 msgstr ""
 "%1% filamenti %2% üzerinde basılacak şekilde ayarlanmış, ancak o rafta %3% "
 "nozul var."
-
-#, boost-format
-msgid "The %1% nozzle can not print filament %2% (%3% mm %4%)."
-msgstr "%1% nozul %2% filamentini basamaz (%3% mm %4%)."
 
 #, boost-format
 msgid ""
@@ -61016,6 +61680,11 @@ msgstr ""
 "CFS yüklü yuva bildirmiyor, bu yüzden eşlenecek bir şey yok. Plaka tam "
 "olarak dilimlendiği gibi gönderilir."
 
+msgid ""
+"K3 holders are shown as the printer reports them. Mapping is set when "
+"slicing: T0-T3 go to nozzles 1-4. The send does not remap those holders."
+msgstr ""
+
 msgid "this device has no address"
 msgstr "bu cihazın adresi yok"
 
@@ -61169,6 +61838,228 @@ msgstr "Bu bilgisayara veya yerel ağa giden bağlantılar kabul edilmiyor."
 
 msgid "The link redirects too many times."
 msgstr "Bağlantı çok fazla kez yönlendiriyor."
+
+msgid "Fold all on this page"
+msgstr "Bu sayfadaki tümünü daralt"
+
+msgid "Unfold all on this page"
+msgstr "Bu sayfadaki tümünü genişlet"
+
+msgid "New section"
+msgstr "Yeni bölüm"
+
+msgid "Rename section"
+msgstr "Bölümü yeniden adlandır"
+
+msgid "Remove section from Frequent"
+msgstr "Bölümü \"Sıklıkla\" sayfasından kaldır"
+
+msgid "Add section to Frequent"
+msgstr "Bölümü \"Sıklıkla\" sayfasına ekle"
+
+msgid "Hide the extruder pages"
+msgstr "Ekstruder sayfalarını gizle"
+
+msgid "Show the extruder pages"
+msgstr "Ekstruder sayfalarını göster"
+
+#, c-format
+msgid "Hide page \"%s\""
+msgstr "\"%s\" sayfasını gizle"
+
+#, c-format
+msgid "Show page \"%s\""
+msgstr "\"%s\" sayfasını göster"
+
+msgid "Hide this section"
+msgstr "Bu bölümü gizle"
+
+msgid "Show this section"
+msgstr "Bu bölümü göster"
+
+#, c-format
+msgid "Hide section \"%s\""
+msgstr "\"%s\" bölümünü gizle"
+
+#, c-format
+msgid "Show section \"%s\""
+msgstr "\"%s\" bölümünü göster"
+
+msgid "Move to section"
+msgstr "Bölüme taşı"
+
+msgid "Add to Frequent"
+msgstr "\"Sıklıkla\" sayfasına ekle"
+
+msgid "Remove from Frequent"
+msgstr "\"Sıklıkla\" sayfasından kaldır"
+
+msgid "Show this setting again"
+msgstr "Bu ayarı yeniden göster"
+
+msgid "Hide this setting"
+msgstr "Bu ayarı gizle"
+
+msgid "No section"
+msgstr "Bölüm yok"
+
+msgid "Name of the section:"
+msgstr "Bölümün adı:"
+
+msgid "empty, not shown"
+msgstr "boş, gösterilmiyor"
+
+msgid "changed: stays visible"
+msgstr "değiştirildi: görünür kalır"
+
+msgid "on objects and parts"
+msgstr "nesneler ve parçalar için"
+
+#, c-format
+msgid "%d hidden"
+msgid_plural "%d hidden"
+msgstr[0] "%d gizli"
+msgstr[1] "%d gizli"
+
+msgid "Start from"
+msgstr "Başlangıç"
+
+msgid ""
+"The view this one is made from. What you hide and add stays when you choose "
+"another one."
+msgstr ""
+"Bu görünümün temel aldığı görünüm. Başka birini seçtiğinizde gizledikleriniz "
+"ve ekledikleriniz korunur."
+
+msgid "Filter settings"
+msgstr "Ayarları filtrele"
+
+msgid "Load a layout from a file. It is used when you click OK or Apply."
+msgstr ""
+"Bir dosyadan düzen yükler. Tamam veya Uygula'ya tıkladığınızda kullanılır."
+
+msgid "Save the layout shown here to a file."
+msgstr "Burada gösterilen düzeni bir dosyaya kaydeder."
+
+msgid ""
+"Frequent is the first page of the process settings. A setting you add there "
+"stays on its own page too."
+msgstr ""
+"\"Sıklıkla\", işlem ayarlarının ilk sayfasıdır. Oraya eklediğiniz bir ayar "
+"kendi sayfasında da kalır."
+
+msgid "A section of your own on the Frequent page."
+msgstr "\"Sıklıkla\" sayfasında size ait bir bölüm."
+
+msgid "Reset this page"
+msgstr "Bu sayfayı sıfırla"
+
+msgid "Reset all"
+msgstr "Tümünü sıfırla"
+
+msgid "One page has to stay visible."
+msgstr "Bir sayfa görünür kalmalıdır."
+
+msgid ""
+"Show everything again that you hid, in the process, filament and printer "
+"settings?"
+msgstr ""
+"İşlem, filament ve yazıcı ayarlarında gizlediğiniz her şey yeniden "
+"gösterilsin mi?"
+
+msgid "The Frequent page gets its default settings back."
+msgstr "\"Sıklıkla\" sayfası varsayılan ayarlarına geri döner."
+
+msgid "OK and Apply also switch the settings to the Custom view."
+msgstr "Tamam ve Uygula, ayarları özel görünüme de geçirir."
+
+msgid "Settings view layout"
+msgstr "Ayar görünümü düzeni"
+
+msgid "Import a settings view layout"
+msgstr "Ayar görünümü düzenini içe aktar"
+
+msgid "The file cannot be read."
+msgstr "Dosya okunamıyor."
+
+msgid "The file holds no settings view layout."
+msgstr "Dosyada ayar görünümü düzeni yok."
+
+msgid ""
+"The layout comes from a newer EdgeSlicer. What this version does not know is "
+"left out."
+msgstr ""
+"Düzen daha yeni bir EdgeSlicer sürümünden geliyor. Bu sürümün tanımadıkları "
+"atlandı."
+
+msgid ""
+"The layout is loaded. Click OK or Apply to use it, Undo to take it back."
+msgstr ""
+"Düzen yüklendi. Kullanmak için Tamam veya Uygula'ya, geri almak için Geri "
+"al'a tıklayın."
+
+msgid "Export the settings view layout"
+msgstr "Ayar görünümü düzenini dışa aktar"
+
+msgid "The file could not be saved."
+msgstr "Dosya kaydedilemedi."
+
+#, boost-format
+msgid "The %1% extruder has no usable nozzle. Check it before you print."
+msgstr ""
+"%1% ekstruderde kullanılabilir bir nozul yok. Yazdırmadan önce kontrol edin."
+
+#, boost-format
+msgid ""
+"The %1% extruder and its rack have no usable %2% mm nozzle, which this "
+"project uses. Add one before you print."
+msgstr ""
+"%1% ekstruderde ve rafında bu projenin kullandığı %2% mm nozul yok. "
+"Yazdırmadan önce bir tane ekleyin."
+
+#, boost-format
+msgid ""
+"The printer reports no nozzle size for the %1% extruder. This project uses "
+"%2% mm: check the nozzle before you print."
+msgstr ""
+"Yazıcı %1% ekstruderin nozul boyutunu bildirmiyor. Bu proje %2% mm "
+"kullanıyor: yazdırmadan önce nozulu kontrol edin."
+
+#, boost-format
+msgid ""
+"The %1% extruder has a %2% mm nozzle, this project uses %3% mm. Change it "
+"before you print."
+msgstr ""
+"%1% ekstruderde %2% mm nozul var, bu proje %3% mm kullanıyor. Yazdırmadan "
+"önce değiştirin."
+
+msgid "no usable nozzle"
+msgstr "kullanılabilir nozul yok"
+
+#, boost-format
+msgid "has %1% mm, needs %2% mm"
+msgstr "%1% mm var, %2% mm gerekli"
+
+msgid ""
+"Tool changes are not primed in the infill when printing by object. Print by "
+"layer, or turn on the prime tower."
+msgstr ""
+"Nesneye göre yazdırırken araç değişimleri dolguda hazırlanmaz. Katmana göre "
+"yazdırın veya prime kulesini açın."
+
+msgid ""
+"Tool changes are not primed in the infill in spiral vase mode, which prints "
+"none."
+msgstr ""
+"Spiral vazo modunda dolgu yazdırılmadığı için araç değişimleri dolguda "
+"hazırlanmaz."
+
+msgid ""
+"Tool changes are not primed in the infill with a smooth timelapse, which "
+"needs the prime tower."
+msgstr ""
+"Prime kulesi gerektiren pürüzsüz timelapse ile araç değişimleri dolguda "
+"hazırlanmaz."
 
 #. hint:Precise wall
 msgid ""
@@ -61553,6 +62444,106 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' infills. This "
+#~ "may lower the amount of waste and decrease the print time. If the walls "
+#~ "are printed with transparent filament, the mixed color infill will be "
+#~ "seen outside. It will not take effect, unless the prime tower is enabled."
+#~ msgstr ""
+#~ "Filament değişiminden sonra temizleme, nesnelerin dolgularının içinde "
+#~ "yapılacaktır. Bu, atık miktarını azaltabilir ve baskı süresini "
+#~ "kısaltabilir. Duvarlar şeffaf filament ile basılmışsa, karışık renkli "
+#~ "dolgu dışarıda görülecektir. Prime kulesi etkinleştirilmediği sürece "
+#~ "etkili olmayacaktır."
+
+#~ msgid ""
+#~ "Purging after filament change will be done inside objects' support. This "
+#~ "may lower the amount of waste and decrease the print time. It will not "
+#~ "take effect, unless the prime tower is enabled. Ignored for an object "
+#~ "whose Support interface filament source is set to Nearest wall - its "
+#~ "support keeps the color already matched to it instead of being used for "
+#~ "purging."
+#~ msgstr ""
+#~ "Filament değişiminden sonraki yıkama nesnelerin desteğinin içinde "
+#~ "yapılır. Bu, atık miktarını azaltabilir ve baskı süresini kısaltabilir. "
+#~ "Prime kulesi etkinleştirilmedikçe etkili olmaz. Destek arayüzü filament "
+#~ "kaynağı En yakın duvar olarak ayarlanmış bir nesne için yok sayılır: "
+#~ "desteği, yıkama için kullanılmak yerine zaten eşleştirilmiş rengini korur."
+
+#~ msgid ""
+#~ "How the sidebar shows the pages of the process, object and plate settings "
+#~ "(Quality, Strength, Speed...).\n"
+#~ "Text tabs: tabs with names above the settings.\n"
+#~ "Icons beside the sidebar: small icons that stick out of the sidebar into "
+#~ "the 3D view, which leaves more room for the settings. Point at an icon to "
+#~ "see its name. While the sidebar floats, the tabs with names are shown."
+#~ msgstr ""
+#~ "Kenar çubuğunun işlem, nesne ve plaka ayarlarının sayfalarını nasıl "
+#~ "gösterdiği (Kalite, Güç, Hız...).\n"
+#~ "Metin sekmeleri: ayarların üstünde adları olan sekmeler.\n"
+#~ "Kenar çubuğunun yanında simgeler: kenar çubuğundan 3B görünüme çıkan "
+#~ "küçük simgeler; ayarlara daha fazla yer kalır. Adını görmek için bir "
+#~ "simgenin üzerine gelin. Kenar çubuğu yüzerken adları olan sekmeler "
+#~ "gösterilir."
+
+#~ msgid "Filament Management"
+#~ msgstr "Filament Yönetimi"
+
+#~ msgid "Settings hidden by the Bambu view"
+#~ msgstr "Bambu görünümü tarafından gizlenen ayarlar"
+
+#, c-format
+#~ msgid "The %s extruder has no usable nozzle of this project's diameter."
+#~ msgstr "%s ekstruderde bu projenin çapında kullanılabilir bir nozul yok."
+
+#~ msgid ""
+#~ "Printing by object with a thicker first slab for a bigger nozzle: the "
+#~ "brim of an object that touches the bed only with that nozzle is printed "
+#~ "by it at the plate's first layer height, too thin to hold well. Print by "
+#~ "layer, or turn the brim off for that object."
+#~ msgstr ""
+#~ "Daha büyük bir nozul için daha kalın bir ilk dilimle nesne sırasıyla "
+#~ "yazdırma: yatağa yalnızca o nozulla değen bir nesnenin kenarı, o nozul "
+#~ "tarafından plakanın ilk katman yüksekliğinde basılır; iyi tutunamayacak "
+#~ "kadar incedir. Katman sırasıyla yazdırın veya o nesnenin kenarını kapatın."
+
+#~ msgid ""
+#~ "If enabled, the wipe tower will not be printed on layers with no tool "
+#~ "changes. On layers with a tool change, extruder will travel downward to "
+#~ "print the wipe tower, so the tower ends up below the model and the "
+#~ "toolhead has to reach down to it. Layouts where that would collide with "
+#~ "an already printed object are rejected. Has no effect with smooth "
+#~ "timelapse, which needs a tower on every layer."
+#~ msgstr ""
+#~ "Etkinleştirilirse, silme kulesi takım değiştirme olmayan katmanlarda "
+#~ "yazdırılmaz. Takım değiştirme olan katmanlarda ekstruder silme kulesini "
+#~ "yazdırmak için aşağı iner; böylece kule modelin altında kalır ve baskı "
+#~ "kafasının ona kadar inmesi gerekir. Bunun daha önce yazdırılmış bir "
+#~ "nesneyle çarpışmaya yol açacağı yerleşimler reddedilir. Her katmanda kule "
+#~ "gerektiren pürüzsüz timelapse ile birlikte etkisi yoktur."
+
+#~ msgid ""
+#~ "a curved move would get an invalid height (developer overrides cannot "
+#~ "change this)."
+#~ msgstr ""
+#~ "eğri bir hareket geçersiz bir yükseklik alırdı (geliştirici geçersiz "
+#~ "kılmaları bunu değiştiremez)."
+
+#, boost-format
+#~ msgid ""
+#~ "a curved move would reach Z %1% mm, below the first layer (Z %2% mm) "
+#~ "(developer overrides cannot change this)."
+#~ msgstr ""
+#~ "eğri bir hareket ilk katmanın (Z %2% mm) altına, Z %1% mm'ye ulaşırdı "
+#~ "(geliştirici geçersiz kılmaları bunu değiştiremez)."
+
+#, boost-format
+#~ msgid "%1% printed solid (%2%)"
+#~ msgstr "%1% katı yazdırıldı (%2%)"
+
+#~ msgid "Smooth PEI Plate / High Temp Plate"
+#~ msgstr "Pürüzsüz PEI plaka / yüksek sıcaklık plakası"
 
 #~ msgid ""
 #~ "This is the speed for various overhang degrees. Overhang degrees are "

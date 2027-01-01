@@ -13,12 +13,14 @@
 // Advanced user_mode (so the Process tab shows its Advanced pages without editing EdgeSlicer.conf before start).
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/Mcp/McpCustomView.hpp"
 #include "slic3r/GUI/Mcp/McpImage.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/Mcp/WindowCapture.hpp"
+#include "slic3r/GUI/CustomViewDialog.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Notebook.hpp"
@@ -156,6 +158,27 @@ static void go_to_prepare_for_assembly(ToolContext& ctx)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
 }
 
+static json custom_view_entries(const char* what)
+{
+    return {{"type", "array"},
+            {"maxItems", 200},
+            {"description", what},
+            {"items",
+             {{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"type", enum_prop({"process", "filament", "printer"}, "Which settings; default process.")},
+                {"page", prop("string", "The page's English title.")},
+                {"section", prop("string", "With page: a section's English title.")},
+                {"setting", prop("string", "Instead of page: a setting's key.")}}}}}};
+}
+
+// The Custom settings view's layout as its file holds it.
+static json custom_view_json()
+{
+    return json::parse(CustomViewFile::serialize(wxGetApp().custom_view().layout(), std::string()))["layouts"]["default"];
+}
+
 json view_state()
 {
     json       out;
@@ -167,6 +190,7 @@ json view_state()
     const bool preview   = on_screen == MainFrame::tpPreview;
     out["tab"]           = preview ? "preview" : on_screen != MainFrame::tp3DEditor ? "other" : assemble_shown(*plater) ? "assemble" : "prepare";
     out["user_mode"]     = wxGetApp().get_mode_str();
+    out["settings_view"] = settings_view_name(wxGetApp().get_view_choice());
     if (viewing_sliced_file(*plater))
         out["gcode_viewer"] = true;
     const Camera& camera  = plater->get_camera();
@@ -474,10 +498,17 @@ void register_view_tools(CommandCatalog& catalog)
         "- `user_mode` switches Simple / Advanced / Developer (the Process tab's pages), as Preferences does. develop "
         "turns Preferences > Developer mode on (from Simple it also picks Advanced, where the Developer lines show); "
         "simple and advanced turn Developer mode off. It may be given alone and reads back simple, advanced or develop.\n"
+        "- `settings_view` picks what the settings pages show, as the selector above them does: basic, advanced, bambu or custom.\n"
+        "- `custom_view` changes what the Custom view hides, as its \"Customize view\" window does, whichever view is shown: `base` (the view "
+        "it starts from), `reset` (hide nothing; comes first), `show` and `hide`, lists of {type: process (default), filament or printer, page} "
+        "for a page, with `section` for one of its sections (English titles, any case; the extruder pages are \"extruder\"; a section "
+        "without a title is \"#1\", \"#2\" ...), or {type, setting: a key} for its row. All or nothing: `no_such_page`, `no_such_section`, "
+        "`no_such_setting` and `last_page` (one page stays) change nothing. The reply has the layout. A setting that is changed or not saved "
+        "shows although it is hidden.\n"
         "- On Prepare, `gizmo` opens a tool of the 3D view on the selection as its toolbar button does (supports, seam, color, "
         "fuzzy_skin, inset and no_top_layers are the painting tools; `none` closes the open tool); refused where the button is grey. canvas_state reads its "
         "handles, canvas_drag uses it, widget_list lists its panel. The Text, SVG and Paint Split tools have no name here.\n"
-        "The reply reads the view back as app_state's `view` gives it: tab, user_mode, camera (type, zoom) and on the "
+        "The reply reads the view back as app_state's `view` gives it: tab, user_mode, settings_view, camera (type, zoom) and on the "
         "Preview view_type plus layers [first, last, count] with z [bottom, top] in mm. The 3D view draws a moment later: "
         "`app_wait {for:\"idle\"}`, then `window_screenshot {target:\"canvas\"}` pictures it.",
         object_schema({{"tab", enum_prop({"prepare", "preview", "assemble"}, "The tab or view to show; default the one on screen.")},
@@ -493,6 +524,16 @@ void register_view_tools(CommandCatalog& catalog)
                                            "Prepare only: the tool to open on the selection.")},
                        {"view_type", preview_view_type_enum_prop()},
                        {"user_mode", enum_prop({"simple", "advanced", "develop"}, "App user mode: Simple, Advanced or Developer (Process pages).")},
+                       {"settings_view", enum_prop({"basic", "advanced", "bambu", "custom"}, "What the settings pages show.")},
+                       {"custom_view",
+                        {{"type", "object"},
+                         {"description", "Change what the Custom settings view hides."},
+                         {"additionalProperties", false},
+                         {"properties",
+                          {{"base", enum_prop({"basic", "advanced", "bambu"}, "The view it starts from.")},
+                           {"reset", prop("boolean", "Hide nothing, before show and hide.")},
+                           {"show", custom_view_entries("Pages, sections and settings to show.")},
+                           {"hide", custom_view_entries("Pages, sections and settings to hide.")}}}}},
                        {"layer", {{"type", "integer"}, {"minimum", 1}, {"description", "Preview: show layers up to this one (1-based)."}}},
                        {"layer_range", {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 1}}}, {"minItems", 2}, {"maxItems", 2},
                                         {"description", "Preview: [first, last] layers, 1-based."}}},
@@ -506,6 +547,8 @@ void register_view_tools(CommandCatalog& catalog)
             const std::string fit       = arg_string(args, "fit");
             const std::string view_type = arg_string(args, "view_type");
             const std::string user_mode = arg_string(args, "user_mode");
+            const std::string settings_view = arg_string(args, "settings_view");
+            const json        custom_view   = args.is_object() && args.contains("custom_view") ? args["custom_view"] : json();
             const bool        zoomed = args.is_object() && args.contains("zoom");
             const double      zoom   = arg_double(args, "zoom", 0.0);
             // Edge: zoom toward a point of the view, as the wheel with "Zoom to mouse position" (gizmos up close on a big part).
@@ -530,9 +573,11 @@ void register_view_tools(CommandCatalog& catalog)
             }
             if (!user_mode.empty() && user_mode != "simple" && user_mode != "advanced" && user_mode != "develop")
                 fail("invalid_argument", "user_mode is simple, advanced or develop");
+            if (!settings_view.empty() && !settings_view_by_name(settings_view))
+                fail("invalid_argument", "settings_view is basic, advanced, bambu or custom");
             if (tab.empty() && gizmo.empty() && camera.empty() && fit.empty() && !zoomed && !layers && view_type.empty() &&
-                user_mode.empty())
-                fail("invalid_argument", "Give tab, or a camera, layer, view_type, user_mode or gizmo field");
+                user_mode.empty() && settings_view.empty() && custom_view.is_null())
+                fail("invalid_argument", "Give tab, or a camera, layer, view_type, user_mode, settings_view, custom_view or gizmo field");
             if (tab == "assemble" && !Slic3r::AgentTestMode::enabled())
                 fail("not_test_mode", "The Assembly View is shown in agent test mode only");
             if (!gizmo.empty() && (tab == "preview" || tab == "assemble"))
@@ -554,7 +599,7 @@ void register_view_tools(CommandCatalog& catalog)
             if (tab == "assemble")
                 go_to_prepare_for_assembly(ctx);
             json reply = ctx.run_ui([tab, gizmo, camera, fit, zoomed, zoom, zoom_at, at_x, at_y, layers, view_type, user_mode,
-                                     need_canvas] {
+                                     settings_view, custom_view, need_canvas] {
                 json out = json::object();
                 if (!user_mode.empty()) {
                     // Edge (MCP gaps-08): develop is Preferences > Developer mode on top of Advanced (save_mode(comDevelop)
@@ -575,6 +620,23 @@ void register_view_tools(CommandCatalog& catalog)
                             mf->update_worklist_tab();
                     out["user_mode"] = wxGetApp().get_mode_str();
                 }
+                if (!custom_view.is_null()) {
+                    GUI_App& app = wxGetApp();
+                    app.custom_view().refresh();
+                    CustomViewLayout before = app.custom_view().layout();
+                    before.base             = app.custom_view_base();
+                    CustomViewNames  names;
+                    CustomViewEditor editor(read_custom_view_catalogue(names), before, app.developer_mode_on(),
+                                            app.preset_bundle != nullptr && app.preset_bundle->is_bbl_vendor());
+                    if (const CustomViewRefusal refusal = edit_custom_view(editor, custom_view); !refusal.code.empty())
+                        throw ToolFailure(refusal.message, {{"code", refusal.code}, {"name", refusal.page}});
+                    app.settings_view_revealed().clear();
+                    app.change_custom_view([&editor](CustomViewLayout& layout) { layout = editor.layout(); }, true);
+                }
+                if (!settings_view.empty())
+                    wxGetApp().save_view_choice(*settings_view_by_name(settings_view));
+                if (!custom_view.is_null() || settings_view == "custom")
+                    out["custom_view"] = custom_view_json();
                 if (!need_canvas)
                     return out;
 

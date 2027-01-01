@@ -99,9 +99,9 @@ GcodeViewerRule gcode_viewer_rule(const std::string& command)
 {
     // What the app itself still offers then: its windows and controls, the presets, another project.
     static const std::set<std::string> runs{
-        "job_cancel", "app_quit", "widget_click", "widget_set", "widget_key", "dialog_answer", "menu_choose", "canvas_click", "canvas_drag",
+        "job_cancel", "app_quit", "widget_click", "widget_set", "widget_key", "widget_drag", "dialog_answer", "menu_choose", "canvas_click", "canvas_drag",
         "canvas_key", "canvas_field_set", "window_set", "view_set", "web_click", "web_set", "web_scroll", "layer_command", "plate_select",
-        "preset_add_system", "preset_select", "settings_set", "settings_page_select", "project_new", "project_open", "project_select",
+        "preset_add_system", "preset_select", "settings_set", "settings_page_select", "settings_group_fold", "project_new", "project_open", "project_select",
         "project_close", "skip_objects_sample", "pretend_printer_load", "pretend_printer_report", "pretend_printer_remove",
         "private_hub_printers", "private_hub_request"};
     static const std::set<std::string> refused{

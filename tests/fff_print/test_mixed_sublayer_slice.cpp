@@ -225,6 +225,60 @@ TEST_CASE("Mixed sublayer: Ratio G-code keeps one layer change per layer", "[Mix
     CHECK_THAT(share_b, WithinAbs(0.3, 0.05));
 }
 
+// The passes of a layer leave one of the mix's filaments loaded, and the layer goes on with that one. The skirt was kept for
+// the filament the tool ordering put first, and left out when that was another: a draft shield with gaps in it.
+TEST_CASE("Mixed sublayer: the draft shield is on every layer beside a mix printed in thinner layers", "[MixedSublayer][Slice][SkirtBrim]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const bool                  sublayers = GENERATE(true, false);
+    CAPTURE(sublayers);
+    // Three filaments; the mix of the first two is filament 4.
+    DynamicPrintConfig config = mixed_sublayer_config(sublayers, false, { 0.4, 0.4, 0.4 });
+    config.set_num_extruders(3);
+    config.set_num_filaments(3);
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4, 0.4 };
+    config.option<ConfigOptionFloats>("min_layer_height")->values  = { 0.04, 0.04, 0.04 };
+    config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75, 1.75 };
+    const std::vector<std::string> colours{ "#FF0000", "#0000FF", "#00FF00" };
+    config.option<ConfigOptionStrings>("filament_colour")->values = colours;
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, colours);
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.set_deserialize_strict({ { "dithering_local_z_whole_objects", "1" }, { "draft_shield", "enabled" }, { "skirt_loops", "1" },
+                                    { "skirt_type", "combined" }, { "brim_type", "no_brim" } });
+
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = i == 0 ? "mix" : "plain";
+        object->add_volume(TriangleMesh(its_make_cube(10., 10., 3.)));
+        object->config.set("extruder", i == 0 ? 4 : 3);
+        object->add_instance()->set_offset(Vec3d(80. + 30. * i, 100., 0.));
+        object->ensure_on_bed();
+    }
+    Print print;
+    print.apply(model, config);
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+    size_t            passes = 0;
+    for (const LocalZInterval &interval : print.objects().front()->local_z_intervals())
+        passes += local_z_interval_has_passes(interval, print.objects().front()->local_z_sublayer_plan());
+    CHECK((passes > 0) == sublayers);
+
+    const std::string layer_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    std::vector<int>  shield; // per layer: how often it is laid
+    std::istringstream in(gcode);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.rfind(layer_tag, 0) == 0)
+            shield.push_back(0);
+        else if (line == ";TYPE:Skirt" && !shield.empty())
+            ++shield.back();
+    }
+    CHECK(shield == std::vector<int>(15, 1));
+}
+
 TEST_CASE("Mixed sublayer: off path plans as before", "[MixedSublayer][Slice]")
 {
     const MixsubAutoGenerateOff auto_generate_off;
@@ -909,6 +963,7 @@ const PrintObject *apply_rack_mixed_cube(Print &print, Model &model, const std::
     const std::vector<std::string> colours { "#FF0000", "#00FF00", "#0000FF", "#FFFF00" };
     config.option<ConfigOptionStrings>("filament_colour", true)->values                = colours;
     config.option<ConfigOptionFloats>("nozzle_diameter", true)->values                  = { 0.4 };
+    config.set_key_value("extruder_max_nozzle_count", new ConfigOptionIntsNullable({ 4 }));
     config.option<ConfigOptionStrings>("extruder_rack_nozzle_diameter", true)->values = { "0.4,0.8,0.8,0.4" };
     config.option<ConfigOptionInts>("filament_rack_nozzle_slot", true)->values          = slot_pins;
     config.set_deserialize_strict({

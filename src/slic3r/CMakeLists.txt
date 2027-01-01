@@ -68,6 +68,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/calib_dlg.cpp
     GUI/calib_dlg.hpp
     GUI/Calibration.cpp
+    GUI/CalibrationButton.hpp
     GUI/Calibration.hpp
     GUI/CalibrationPanel.cpp
     GUI/CalibrationPanel.hpp
@@ -574,6 +575,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsDialog.cpp
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
+    GUI/SettingsPageIcons.hpp
+    GUI/SettingsPageTabs.cpp
+    GUI/SettingsPageTabs.hpp
+    GUI/SettingsPageStrip.hpp
     GUI/SettingsViewSelector.cpp
     GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
@@ -680,6 +685,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PaintStates.hpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp
+    GUI/PersonOnly.cpp
+    GUI/PersonOnly.hpp
     GUI/Mcp/UiRefs.cpp
     GUI/Mcp/UiRefs.hpp
     GUI/Mcp/WindowCapture.cpp
@@ -719,6 +726,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/RemoteTimelapse.hpp
     GUI/RemoteSnapmaker.cpp
     GUI/RemoteSnapmaker.hpp
+    GUI/SnapmakerCloudRoute.cpp
+    GUI/SnapmakerCloudRoute.hpp
     GUI/SnapmakerLan.cpp
     GUI/U1LanRoute.cpp
     GUI/U1LanRoute.hpp
@@ -953,6 +962,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/TabButton.hpp
     GUI/Tab.cpp
     GUI/Tab.hpp
+    GUI/TabCustomView.cpp
+    GUI/TabFolds.cpp
+    GUI/CustomViewDialog.cpp
+    GUI/CustomViewDialog.hpp
     GUI/TaskManager.cpp
     GUI/TaskManager.hpp
     GUI/TextLines.cpp
@@ -1028,6 +1041,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ScrolledWindow.hpp
     GUI/Widgets/SegmentedToggle.cpp
     GUI/Widgets/SegmentedToggle.hpp
+    GUI/Widgets/FilamentSwatches.cpp
+    GUI/Widgets/FilamentSwatches.hpp
     GUI/Widgets/NozzleStrip.cpp
     GUI/Widgets/NozzleStrip.hpp
     GUI/Widgets/SideButton.cpp
@@ -1045,6 +1060,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/StaticBox.cpp
     GUI/Widgets/StaticBox.hpp
     GUI/Widgets/SizerWindows.hpp
+    GUI/Widgets/CompactColumn.cpp
+    GUI/Widgets/CompactColumn.hpp
+    GUI/Widgets/PressDrag.cpp
+    GUI/Widgets/PressDrag.hpp
+    GUI/Widgets/SidebarColumn.cpp
+    GUI/Widgets/SidebarColumn.hpp
     GUI/Widgets/StaticLine.cpp
     GUI/Widgets/StaticLine.hpp
     GUI/Widgets/StepCtrl.cpp
@@ -1056,6 +1077,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/TabWrap.cpp
     GUI/Widgets/TabWrap.hpp
     GUI/Widgets/TabWrapLayout.hpp
+    GUI/Widgets/TabRailLayout.hpp
     GUI/Widgets/TempFinishOnce.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
@@ -1063,6 +1085,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ToolTempList.hpp
     GUI/Widgets/TextInput.cpp
     GUI/Widgets/TextInput.hpp
+    GUI/Widgets/TextSize.hpp
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp
@@ -1210,6 +1233,16 @@ set(SLIC3R_GUI_SOURCES
     Utils/WorkListStore.hpp
     Utils/WorkListPage.cpp
     Utils/WorkListPage.hpp
+    Utils/WorkListDispatch.cpp
+    Utils/WorkListDispatch.hpp
+    Utils/WorkListCompat.cpp
+    Utils/WorkListCompat.hpp
+    Utils/WorkListAuto.cpp
+    Utils/WorkListAuto.hpp
+    Utils/WorkListPhone.cpp
+    Utils/WorkListPhone.hpp
+    Utils/WorkListDispatcher.cpp
+    Utils/WorkListDispatcher.hpp
     Utils/HubHandover.hpp
     Utils/PrivateHubRules.hpp
     Utils/HubQuit.hpp
@@ -1353,6 +1386,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/MultiAceDevice.hpp
     GUI/SkipObjects.cpp
     GUI/SkipObjects.hpp
+    GUI/SlicedPlateCheck.hpp
     GUI/SkipObjectsDesk.cpp
     GUI/SkipObjectsDesk.hpp
     GUI/SkipObjectsDialog.cpp
@@ -1441,6 +1475,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginDependencyLock.cpp
         plugin/PluginDependencyLock.hpp
         plugin/PluginDescriptor.hpp
+        plugin/PluginPrivatePackages.cpp
+        plugin/PluginPrivatePackages.hpp
         plugin/PluginHooks.cpp
         plugin/PluginHooks.hpp
         plugin/PluginManager.cpp
@@ -1546,6 +1582,8 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginImportDialog.hpp
         GUI/PluginOpenDialog.cpp
         GUI/PluginPresetWriteDialog.cpp
+        GUI/PluginSandboxDialog.cpp
+        GUI/PluginSandboxDialog.hpp
         GUI/PluginImportCleanup.cpp
         GUI/PluginImportCleanup.hpp
         GUI/HomePlugins.hpp
@@ -1618,6 +1656,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/ImageToObjectDialog.cpp                   # file-local preview helpers, as ImageTraceDialog.cpp
     GUI/Gizmos/GLGizmoSVG.cpp                     # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/GLCanvas3D.cpp                            # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
+    GUI/SettingsPageTabs.cpp                      # short file-local names (themed, colours); kept apart so the batches stay as they were
     GUI/ImGuiWrapper.cpp                          # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/IMSlider.cpp                              # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     plugin/PythonInterpreter.cpp
@@ -1626,6 +1665,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginFsUtils.cpp
     plugin/PluginConfig.cpp
     plugin/PluginLoader.cpp
+    plugin/PluginPrivatePackages.cpp              # file-local helpers like PluginDependencyLock.cpp's
     plugin/PluginHooks.cpp
     plugin/PluginManager.cpp
     plugin/PluginAuditManager.cpp

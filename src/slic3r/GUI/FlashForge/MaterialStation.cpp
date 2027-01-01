@@ -3837,7 +3837,7 @@ void FFNozzle::paintEvent(wxPaintEvent& event)
     triangle.AddLineToPoint(paint_rect.width / 2 + paint_rect.x, paint_rect.height + paint_rect.y - 2);
     triangle.CloseSubpath();
     gc->DrawPath(triangle);
-    dc.SetFont(Label::sysFont(ToDIP(paint_rect.width / 5), false));
+    dc.SetFont(Label::fixedFont(ToDIP(paint_rect.width / 5), false));
     if (m_enabled) {
         auto luminance = m_material_color.GetLuminance();
         dc.SetTextForeground(luminance > 0.6 ? *wxBLACK : *wxWHITE);

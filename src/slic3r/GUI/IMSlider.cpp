@@ -1,4 +1,5 @@
 #include "IMSlider.hpp"
+#include "Widgets/TextSize.hpp"
 #include "CanvasInput.hpp"
 #include "libslic3r/GCode.hpp"
 #include "GUI_App.hpp"
@@ -258,6 +259,13 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
     const bool was_empty = m_ticks.empty();
 
     m_ticks.ticks.clear();
+    // Several copies printed by object print none of them (Print::by_object_custom_gcodes_notice()), so the slider shows
+    // none. The plate keeps them for when it is printed by layer again.
+    if (m_draw_mode == dmSequentialFffPrint) {
+        set_as_dirty();
+        return;
+    }
+
     const std::vector<CustomGCode::Item> &heights = custom_gcode_per_print_z.gcodes;
     for (auto h : heights) {
         int tick = get_tick_from_value(h.print_z, true);
@@ -270,22 +278,6 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
             m_ticks.erase_all_ticks_with_code(ToolChange);
             post_ticks_changed_event();
         }
-    }
-
-    //auto has_tick_execpt = [this](CustomGCode::Type type) {
-    //    for (const TickCode& tick : m_ticks.ticks)
-    //        if (tick.type != type) return true;
-
-    //    return false;
-    //};
-    if ((!m_ticks.empty() /*&& has_tick_execpt(PausePrint)*/) && m_draw_mode == dmSequentialFffPrint) {
-        for (auto it{ m_ticks.ticks.begin() }, end{ m_ticks.ticks.end() }; it != end;) {
-            if (true/*it->type != PausePrint*/)
-                it = m_ticks.ticks.erase(it);
-            else
-                ++it;
-        }
-        post_ticks_changed_event();
     }
 
     if (custom_gcode_per_print_z.mode && !custom_gcode_per_print_z.gcodes.empty()) m_ticks.mode = custom_gcode_per_print_z.mode;
@@ -1286,7 +1278,7 @@ bool IMSlider::vertical_slider(const char* str_id, int* higher_value, int* lower
     return value_changed;
 }
 
-bool IMSlider::render(int canvas_width, int canvas_height)
+bool IMSlider::render(int canvas_width, int canvas_height, float top_inset)
 {
     bool result = false;
     ImGuiWrapper &imgui = *wxGetApp().imgui();
@@ -1304,7 +1296,7 @@ bool IMSlider::render(int canvas_width, int canvas_height)
                        | ImGuiWindowFlags_NoScrollbar
                        | ImGuiWindowFlags_NoScrollWithMouse;
 
-    float scale = (float) wxGetApp().em_unit() / 10.0f;
+    float scale = (float) wxGetApp().display_em_unit() / 10.0f * TextSize::factor(); // room for the labels
 
     if (is_horizontal()) {
         ImVec2 size  = ImVec2(canvas_width - 2 * std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width), HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);
@@ -1320,8 +1312,8 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         imgui.record_named_item("Moves slider", "slider", at, at + size, -1, std::to_string(GetHigherValue()));
         imgui.end();
     } else {
-        ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * canvas_height);
-        imgui.set_next_window_pos(canvas_width, 0.5f * static_cast<float>(canvas_height), ImGuiCond_Always, 1.0f, 0.5f);
+        ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * (canvas_height - top_inset));
+        imgui.set_next_window_pos(canvas_width, top_inset + 0.5f * (static_cast<float>(canvas_height) - top_inset), ImGuiCond_Always, 1.0f, 0.5f);
         imgui.begin(std::string("laysers_slider"), windows_flag);
         imgui.name_window("Layers slider");
         const ImVec2 at = ImGui::GetCursorScreenPos();
