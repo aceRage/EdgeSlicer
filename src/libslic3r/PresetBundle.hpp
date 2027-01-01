@@ -72,6 +72,10 @@ namespace Slic3r {
 //
 // Round trip: the carry remembers where its values originally came from (origin_preset) and which
 // process preset was used on each printer, so A -> B -> A lands on A's original preset again.
+//
+// Each printer keeps its own printer-coupled values: the ones the user or the project changed on a printer (prime tower,
+// flushing, exclude objects ...) go to no other printer, but are put back, as unsaved changes again, when the same printer
+// (or another preset of the same printer, see print_carry_printer_key()) is selected again. They belong to the open project.
 struct PrintSettingsCarry
 {
     std::string         from_preset;      // print preset name before the switch; empty = nothing to carry
@@ -80,10 +84,15 @@ struct PrintSettingsCarry
     std::string         origin_preset;    // preset the carried values originally came from (A in A -> B -> C)
     DynamicPrintConfig  config;           // the edited (possibly modified) print config before the switch
     std::vector<double> nozzle_diameters; // nozzle_diameter of the (edited) printer before the switch
+    std::string         from_printer_key; // print_carry_printer_key() of the (edited) printer before the switch
+    DynamicPrintConfig  own_values;       // the printer-coupled values changed on that printer, which stay with it
 };
 
 // Key belongs to the machine / firmware / preset identity rather than to how the part is printed.
 bool print_carry_is_printer_coupled(const std::string &key);
+// A printer-coupled value that is put back when its printer is selected again: every printer-coupled key but the ones that
+// say which printers the preset belongs to, the layout of its per-nozzle values and the calibration's internal switch.
+bool print_carry_returns_with_printer(const std::string &key);
 // Key scales with the nozzle diameter (line widths, layer heights, Z gaps).
 bool print_carry_is_nozzle_geometry(const std::string &key);
 // Owner decision 2026-11-05 (#854): accelerations and travel speed / jerk belong to the printer model. Every key ending
@@ -254,10 +263,17 @@ public:
     bool select_print_carry_target(const PrintSettingsCarry &carry);
     // Apply a snapshot onto the edited print preset once the new printer and its process preset are
     // selected. Returns the keys that changed (now dirty / revertable); see carry_print_settings().
+    // The printer's own values (PrintSettingsCarry::own_values) from when it was last left are among them.
     std::vector<std::string> apply_print_settings_carry(const PrintSettingsCarry &carry,
                                                         std::map<std::string, std::string> *kept = nullptr);
+    // What makes two printer presets the same printer for its own values: the printer model and the diameter of every
+    // nozzle, so a user's copy of a printer counts as that printer. The generic printers ("Generic Klipper Printer") stand
+    // for any machine, so there, and without a model, it is the preset name.
+    std::string print_carry_printer_key(const Preset &printer) const;
 
 private:
+    // Printer-coupled process values changed on a printer of the open project, by print_carry_printer_key().
+    std::map<std::string, DynamicPrintConfig> m_print_carry_own_values;
     // Round-trip memory of the settings carry (this session only, see select_print_carry_target()).
     std::map<std::string, std::string> m_print_carry_last_by_printer; // printer preset -> process preset used on it
     std::string                        m_print_carry_origin;          // origin of the values currently carried ...
@@ -334,6 +350,8 @@ public:
         // What the project slices with (full_config()) when captured: after a switch, a key that differs from this is
         // what made its slice invalid (diagnostics).
         DynamicPrintConfig       full;
+        // The values the project set on the printers it is not on now (PrintSettingsCarry::own_values).
+        std::map<std::string, DynamicPrintConfig> printer_own_values;
     };
     // with_full_config: also what the project slices with (ProjectPresetState::full), for the switch's diagnostics. It
     // needs a complete bundle (printer, filament for every slot).

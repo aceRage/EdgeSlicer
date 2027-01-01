@@ -17061,8 +17061,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                     // them after the silent printer switch, like the dialog's Transfer button.
                                     deferred_print_dirty.clear();
                                     const Preset& edited_print = preset_bundle->prints.get_edited_preset();
+                                    // Not the ones that belong to the project's printer (prime tower, flushing, exclude
+                                    // objects ...): the switch keeps those for when that printer is selected again.
                                     for (const std::string& opt : preset_bundle->prints.current_dirty_options())
-                                        if (const ConfigOption* o = edited_print.config.option(opt))
+                                        if (const ConfigOption* o = edited_print.config.option(opt); o != nullptr && !print_carry_is_printer_coupled(opt))
                                             deferred_print_dirty.set_key_value(opt, o->clone());
                                 }
                             }
