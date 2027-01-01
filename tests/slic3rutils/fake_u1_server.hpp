@@ -48,7 +48,7 @@ public:
         boost::asio::io_context      ioc;
         boost::asio::ip::tcp::socket wake { ioc };
         boost::system::error_code    ec;
-        wake.connect({ boost::asio::ip::make_address("127.0.0.1"), m_port }, ec);
+        wake.connect(boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), static_cast<unsigned short>(m_port)), ec);
         if (m_thread.joinable())
             m_thread.join();
     }
