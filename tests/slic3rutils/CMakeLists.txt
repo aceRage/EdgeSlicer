@@ -259,6 +259,14 @@ add_executable(${_TEST_NAME}_tests
     worklist_store_tests.cpp
     worklist_page_tests.cpp
     worklist_add_tests.cpp
+    worklist_dispatch_tests.cpp
+    worklist_compat_tests.cpp
+    worklist_auto_tests.cpp
+    worklist_cc1_tests.cpp
+    worklist_bambu_tests.cpp
+    worklist_phone_tests.cpp
+    worklist_dispatcher_tests.cpp
+    snapmaker_cloud_route_tests.cpp
     moonraker_progress_tests.cpp
     printer_storage_tests.cpp
     elegoo_sdcp_files_tests.cpp
