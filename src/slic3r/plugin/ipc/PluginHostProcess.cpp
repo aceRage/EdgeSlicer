@@ -732,7 +732,8 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
         error = "SetInformationJobObject failed";
         return false;
     }
-    // M4: no UI side channels. The helper has no windows of its own; it may not read or write
+    // M4: no UI side channels. The helper's one window is the hidden one that takes files from the
+    // plugin itself (PluginHandoffWindow.hpp); the helper may not read or write
     // the clipboard, use global atoms, use other processes' USER handles, switch desktops,
     // change system parameters or display settings, or log the user off.
     // Unconfined: none (D7): the plugin runs like a normal program, and programs it starts (an

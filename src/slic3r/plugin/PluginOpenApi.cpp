@@ -148,7 +148,9 @@ bool is_windows_device_name(const std::string& component)
     return false;
 }
 
-std::string lexical_refusal(const std::string& s, const fs::path& p)
+} // namespace
+
+std::string path_lexical_refusal(const std::string& s, const fs::path& p)
 {
     if (s.empty())
         return "empty path";
@@ -188,6 +190,8 @@ std::string lexical_refusal(const std::string& s, const fs::path& p)
     }
     return {};
 }
+
+namespace {
 
 // No link, junction or other reparse point between `root` and `p` (both canonical-equivalent
 // spellings of the same tree): each component below root is checked without following it.
@@ -361,7 +365,7 @@ PathCheck check_path(const fs::path& storage_dir, const std::string& path, const
 {
     PathCheck r;
     const fs::path p = path_of_utf8(path);
-    if (std::string why = lexical_refusal(path, p); !why.empty()) {
+    if (std::string why = path_lexical_refusal(path, p); !why.empty()) {
         r.reason = why;
         return r;
     }
@@ -375,7 +379,7 @@ PathCheck check_path(const fs::path& storage_dir, const std::string& path, const
         r.reason = "the path cannot be resolved";
         return r;
     }
-    if (std::string why = lexical_refusal(utf8_of(resolved), resolved); !why.empty()) {
+    if (std::string why = path_lexical_refusal(utf8_of(resolved), resolved); !why.empty()) {
         r.reason = "the path leads somewhere that is not accepted (" + why + ")";
         return r;
     }

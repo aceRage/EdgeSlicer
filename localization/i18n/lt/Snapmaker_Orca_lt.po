@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 15:51-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -55481,6 +55481,10 @@ msgstr ""
 "Tada šio papildinio STL, STEP ir OBJ failai pridedami be šio klausimo. Dėl "
 "3MF ir ZIP failų visada klausiama. Leidimą galite atšaukti papildinio "
 "kortelėje."
+
+#, c-format
+msgid "The plugin \"%s\" could not add a file. %s"
+msgstr ""
 
 #, c-format
 msgid "Added %d file from the plugin \"%s\"."

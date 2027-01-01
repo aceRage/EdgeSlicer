@@ -32,10 +32,15 @@ struct ImportRequest
     std::vector<std::string> paths;
     std::string              title;  // optional, shown in the dialog
     std::string              source; // optional http(s) page URL, shown only, never fetched
+    // Set by the helper for a hand-off in OrcaSlicer's own ways, where the plugin gets no answer:
+    // "window" (a message to the helper's window) or "program" (a start of the slicer with files).
+    // Says only that a failure is shown to the user; it changes no check and no question.
+    std::string              via;
 };
 
 // {"paths": [str, ...] (1..limits().max_files), "title": str?, "source": str?}. A source that is
-// not an http(s) URL is dropped (it is display-only). False with error on a bad call.
+// not an http(s) URL is dropped (it is display-only), as is a "via" that is not one of the two words.
+// False with error on a bad call.
 bool parse_import_args(const nlohmann::json& args, ImportRequest& out, std::string& error);
 
 // How a single 3MF lands (D7). The plugin has no say; only EdgeSlicer's dialog chooses.
@@ -96,6 +101,9 @@ public:
     // True when the call runs on the UI thread (a request served while the UI thread pumps the
     // helper): then another dialog cannot close while the call waits, so it does not wait.
     virtual bool         on_ui_thread() const { return false; }
+    // A file handed over by window message or program start could not be added and the plugin cannot
+    // know: tells the user (a notification).
+    virtual void         report_failure(const std::string& /*plugin_name*/, const std::string& /*reason*/) {}
 };
 
 // The GUI's implementation (PluginImportDialog.cpp).
@@ -114,6 +122,9 @@ struct ImportCall
     std::string           plugin_name;
     std::string           plugin_version;
     boost::filesystem::path storage_dir;
+    // Files outside the storage folder the plugin may read (SourceAccess::may_read). Set by EdgeSlicer
+    // from the plugin's saved grants or its mode, never from the call. Empty: the storage folder only.
+    std::function<bool(const boost::filesystem::path&)> may_read;
     nlohmann::json        args;
     bool                  may_block_on_ui = true;  // false in a slicing step
     bool                  during_load     = false; // the plugin is being imported

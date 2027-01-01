@@ -99,6 +99,39 @@ std::vector<std::string> host_rpc_methods_for_testing()
     return out;
 }
 
+namespace {
+// The call as run_import takes it, for import_files and for a model file given to open_path. Where the
+// files may come from is decided here, from the plugin's saved grants or its mode.
+plugin_import::ImportCall import_call(const HostCall& call, const PluginDescriptor& descriptor, const nlohmann::json& args)
+{
+    plugin_import::ImportCall ic;
+    ic.plugin_key      = call.plugin_key;
+    ic.plugin_name     = descriptor.name;
+    ic.plugin_version  = descriptor.version;
+    ic.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key));
+    ic.args            = args;
+    ic.may_block_on_ui = call.may_block_on_ui;
+    ic.during_load     = call.during_load;
+    ic.cancelled       = call.cancelled;
+    ic.unconfined      = call.unconfined;
+    // Without the sandbox: what the plugin can open itself anyway, except EdgeSlicer's secret stores.
+    if (call.unconfined)
+        ic.may_read = [](const boost::filesystem::path& p) { return !PluginAuditManager::instance().is_denied_path(p); };
+    else
+        ic.may_read = [](const boost::filesystem::path& p) { return PluginAuditManager::instance().saved_grant_covers_path(p); };
+    return ic;
+}
+
+// A plugin that was switched off adds nothing more, also when its helper still has a file under way.
+bool import_allowed_now(const HostCall& call, std::string& error)
+{
+    if (call.during_load || PluginManager::instance().is_plugin_loaded(call.plugin_key))
+        return true;
+    error = std::string(plugin_import::k_refused_prefix) + "the plugin is switched off";
+    return false;
+}
+} // namespace
+
 HostResult handle_host_call(const HostCall& call)
 {
     if (call.plugin_key.empty())
@@ -178,22 +211,15 @@ HostResult handle_host_call(const HostCall& call)
             return ok;
         }
         if (call.method == plugin_import::k_method_import_files) {
-            // Files in the plugin's own storage folder onto the plate (tests/design_plugin_downloads.md):
-            // checked, copied out, asked about and loaded here; the helper only names them.
+            // Files the plugin may read onto the plate (tests/design_plugin_downloads.md): checked,
+            // copied out, asked about and loaded here; the helper only names them. Also where a file
+            // sent to the helper's window or given to "orca-slicer" ends (PluginHandoffWindow.hpp).
             PluginDescriptor descriptor;
             if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
                 return deny("plugin is not registered");
-            plugin_import::ImportCall ic;
-            ic.plugin_key      = call.plugin_key;
-            ic.plugin_name     = descriptor.name;
-            ic.plugin_version  = descriptor.version;
-            ic.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key));
-            ic.args            = call.args;
-            ic.may_block_on_ui = call.may_block_on_ui;
-            ic.during_load     = call.during_load;
-            ic.cancelled       = call.cancelled;
-            ic.unconfined      = call.unconfined;
-            const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
+            if (std::string off; !import_allowed_now(call, off))
+                return deny(off);
+            const plugin_import::ImportOutcome outcome = plugin_import::run_import(import_call(call, descriptor, call.args));
             if (!outcome.ok)
                 return deny(outcome.error);
             ok.value = outcome.value;
@@ -221,18 +247,10 @@ HostResult handle_host_call(const HostCall& call)
                 oc.grant_covers = [](const boost::filesystem::path& p) { return !PluginAuditManager::instance().is_denied_path(p); };
             else
                 oc.grant_covers = [](const boost::filesystem::path& p) { return PluginAuditManager::instance().saved_grant_covers_path(p); };
-            oc.import_files    = [&call, &descriptor, &oc](const nlohmann::json& args, nlohmann::json& value, std::string& error) {
-                plugin_import::ImportCall ic;
-                ic.plugin_key      = call.plugin_key;
-                ic.plugin_name     = descriptor.name;
-                ic.plugin_version  = descriptor.version;
-                ic.storage_dir     = oc.storage_dir;
-                ic.args            = args;
-                ic.may_block_on_ui = call.may_block_on_ui;
-                ic.during_load     = call.during_load;
-                ic.cancelled       = call.cancelled;
-                ic.unconfined      = call.unconfined;
-                const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
+            oc.import_files    = [&call, &descriptor](const nlohmann::json& args, nlohmann::json& value, std::string& error) {
+                if (!import_allowed_now(call, error))
+                    return false;
+                const plugin_import::ImportOutcome outcome = plugin_import::run_import(import_call(call, descriptor, args));
                 value = outcome.value;
                 error = outcome.error;
                 return outcome.ok;

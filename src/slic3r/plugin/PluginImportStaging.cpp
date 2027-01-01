@@ -12,6 +12,7 @@
 #include "libslic3r/AsciiCtype.hpp"
 
 #include "PluginFsUtils.hpp"
+#include "PluginOpenApi.hpp"
 
 #include <libslic3r/UntrustedInput.hpp>
 #include <libslic3r/Utils.hpp>
@@ -32,8 +33,15 @@
 
 #ifndef _WIN32
 #include <cerrno>
+#include <climits>
 #include <fcntl.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/mount.h>
+#include <sys/param.h>
+#else
+#include <sys/vfs.h>
+#endif
 #include <unistd.h>
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0
@@ -270,19 +278,12 @@ std::wstring lower_w(std::wstring s)
 }
 #endif
 
-// Opens storage_dir / rel (rel: plain components, checked lexically before) without following any
-// link on the way and checks what was opened. Returns "" or the reason it was refused.
-std::string open_no_follow(const fs::path& storage_dir, const std::vector<fs::path>& rel, OpenedSource& out)
-{
 #ifdef _WIN32
-    const std::wstring root_final = final_dir_path(storage_dir);
-    if (root_final.empty())
-        return "the plugin's storage folder could not be resolved";
-    fs::path full = storage_dir;
-    for (const fs::path& c : rel)
-        full /= c;
-    // Share read only: a writer that still holds the file makes this fail, and nobody can change
-    // it while it is copied.
+// Opens one file to copy from, without following a link in its last part, and checks that it is one.
+// Share read only: a writer that still holds the file makes this fail, and nobody can change it
+// while it is copied.
+std::string open_regular_file(const fs::path& full, OpenedSource& out)
+{
     out.handle = ::CreateFileW(full.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (out.handle == INVALID_HANDLE_VALUE) {
@@ -293,6 +294,8 @@ std::string open_no_follow(const fs::path& storage_dir, const std::vector<fs::pa
             return "the file is still open for writing";
         return "the file could not be opened (error " + std::to_string(err) + ")";
     }
+    if (::GetFileType(out.handle) != FILE_TYPE_DISK)
+        return "the path is not a regular file";
     BY_HANDLE_FILE_INFORMATION info{};
     if (!::GetFileInformationByHandle(out.handle, &info))
         return "the file could not be inspected";
@@ -304,8 +307,41 @@ std::string open_no_follow(const fs::path& storage_dir, const std::vector<fs::pa
         return "the path is not a regular file";
     if (info.nNumberOfLinks != 1)
         return "the file has more than one name (hard link)";
-    if (::GetFileType(out.handle) != FILE_TYPE_DISK)
+    out.size = (std::uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+    return {};
+}
+#else
+// The open file is a regular one with one name; then blocking reads for the copy.
+std::string check_regular_file(OpenedSource& out)
+{
+    struct stat st {};
+    if (::fstat(out.fd, &st) != 0)
+        return "the file could not be inspected";
+    if (!S_ISREG(st.st_mode))
         return "the path is not a regular file";
+    if (st.st_nlink != 1)
+        return "the file has more than one name (hard link)";
+    const int flags = ::fcntl(out.fd, F_GETFL);
+    if (flags >= 0)
+        ::fcntl(out.fd, F_SETFL, flags & ~O_NONBLOCK);
+    out.size = std::uint64_t(st.st_size);
+    return {};
+}
+#endif
+
+// Opens storage_dir / rel (rel: plain components, checked lexically before) without following any
+// link on the way and checks what was opened. Returns "" or the reason it was refused.
+std::string open_no_follow(const fs::path& storage_dir, const std::vector<fs::path>& rel, OpenedSource& out)
+{
+#ifdef _WIN32
+    const std::wstring root_final = final_dir_path(storage_dir);
+    if (root_final.empty())
+        return "the plugin's storage folder could not be resolved";
+    fs::path full = storage_dir;
+    for (const fs::path& c : rel)
+        full /= c;
+    if (std::string why = open_regular_file(full, out); !why.empty())
+        return why;
     // Where the opened file really is must be exactly where the path says: a junction or a
     // symlinked folder on the way (even one pointing back inside the storage folder) is refused.
     std::wstring expected = root_final;
@@ -317,7 +353,6 @@ std::string open_no_follow(const fs::path& storage_dir, const std::vector<fs::pa
     const std::wstring actual = final_path_of(out.handle);
     if (actual.empty() || lower_w(actual) != lower_w(expected))
         return "the path goes through a link or does not lead to where it says";
-    out.size = (std::uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
     return {};
 #else
     boost::system::error_code ec;
@@ -345,18 +380,125 @@ std::string open_no_follow(const fs::path& storage_dir, const std::vector<fs::pa
             return "the file does not exist";
         return "the file could not be opened";
     }
-    struct stat st {};
-    if (::fstat(out.fd, &st) != 0)
-        return "the file could not be inspected";
-    if (!S_ISREG(st.st_mode))
-        return "the path is not a regular file";
-    if (st.st_nlink != 1)
-        return "the file has more than one name (hard link)";
-    // Back to blocking reads for the copy.
-    const int flags = ::fcntl(out.fd, F_GETFL);
-    if (flags >= 0)
-        ::fcntl(out.fd, F_SETFL, flags & ~O_NONBLOCK);
-    out.size = std::uint64_t(st.st_size);
+    return check_regular_file(out);
+#endif
+}
+
+// ---- a file outside the storage folder ----------------------------------------------------------
+
+// One text for everything that says something about the disk outside the plugin's own folder.
+const char* const k_not_readable = "the file is missing, in use, behind a link, or not in a folder this plugin may read";
+
+#ifdef _WIN32
+// `path` (checked lexically) with its short 8.3 names written out. Looks at one part after the other
+// and stops at a symbolic link, which could lead to another computer; a junction cannot, and where
+// it leads is checked on the open file. Empty: refused.
+fs::path written_out(const fs::path& path)
+{
+    std::wstring cur = path.root_name().wstring() + L"\\";
+    for (const fs::path& part : components(path.relative_path())) {
+        if (part.wstring().find_first_of(L"*?\"<>|") != std::wstring::npos)
+            return {};
+        WIN32_FIND_DATAW found{};
+        const HANDLE     h = ::FindFirstFileW((cur + part.wstring()).c_str(), &found);
+        if (h == INVALID_HANDLE_VALUE)
+            return {};
+        ::FindClose(h);
+        if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0) &&
+            found.dwReserved0 != IO_REPARSE_TAG_MOUNT_POINT)
+            return {};
+        if (cur.back() != L'\\')
+            cur.push_back(L'\\');
+        cur += found.cFileName;
+    }
+    return fs::path(cur);
+}
+
+bool is_local_drive(const fs::path& path)
+{
+    switch (::GetDriveTypeW((path.root_name().wstring() + L"\\").c_str())) {
+    case DRIVE_FIXED:
+    case DRIVE_REMOVABLE:
+    case DRIVE_CDROM:
+    case DRIVE_RAMDISK: return true;
+    default: return false;
+    }
+}
+#else
+// Where the open file is, from the system itself; empty when it does not say.
+std::string path_of_open_file(int fd)
+{
+#ifdef __APPLE__
+    char buf[PATH_MAX] = {};
+    return ::fcntl(fd, F_GETPATH, buf) == 0 ? std::string(buf) : std::string();
+#else
+    boost::system::error_code ec;
+    const fs::path            p = fs::read_symlink("/proc/self/fd/" + std::to_string(fd), ec);
+    return ec ? std::string() : p.string();
+#endif
+}
+
+bool on_local_disk(int fd)
+{
+    struct statfs st {};
+    if (::fstatfs(fd, &st) != 0)
+        return false;
+#ifdef __APPLE__
+    return (st.f_flags & MNT_LOCAL) != 0;
+#else
+    switch (static_cast<unsigned long>(st.f_type) & 0xFFFFFFFFul) {
+    case 0x6969ul:     // NFS
+    case 0x517Bul:     // SMB
+    case 0xFF534D42ul: // CIFS
+    case 0xFE534D42ul: // SMB2
+    case 0x5346414Ful: // AFS
+    case 0x00C36400ul: // Ceph
+        return false;
+    default: return true;
+    }
+#endif
+}
+#endif
+
+// Opens a file outside the storage folder that the plugin may read (SourceAccess::may_read). The
+// caller has checked the path lexically. "" or the reason it was refused.
+std::string open_readable(const SourceAccess& access, const fs::path& path, OpenedSource& out)
+{
+#ifdef _WIN32
+    if (!is_local_drive(path))
+        return "files on a network drive are not accepted";
+    const fs::path full = written_out(path);
+    if (full.empty())
+        return k_not_readable;
+    // The plugin's own folder, spelled with short names: the strict rules for that folder.
+    if (lexical_source_refusal(access.storage_dir, full).empty()) {
+        const std::vector<fs::path> all = components(full);
+        return open_no_follow(access.storage_dir, {all.begin() + components(access.storage_dir, true).size(), all.end()}, out);
+    }
+    if (!access.may_read(full) || !open_regular_file(full, out).empty())
+        return k_not_readable;
+    // Junctions are followed: where the file that is open now really is decides, not the path. What is
+    // copied comes from this handle, so nothing that happens to the path later matters.
+    const std::wstring actual = final_path_of(out.handle);
+    if (actual.empty())
+        return "files on a network drive are not accepted";
+    if (!is_local_drive(fs::path(actual)))
+        return "files on a network drive are not accepted";
+    if (!access.may_read(fs::path(actual)) || final_path_of(out.handle) != actual)
+        return k_not_readable;
+    return {};
+#else
+    if (!access.may_read(path))
+        return k_not_readable;
+    out.fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (out.fd < 0 || !check_regular_file(out).empty())
+        return k_not_readable;
+    if (!on_local_disk(out.fd))
+        return "files on a network drive are not accepted";
+    // Links in the folders on the way are followed: where the open file really is decides.
+    const std::string actual = path_of_open_file(out.fd);
+    if (actual.empty() || !access.may_read(fs::path(actual)) || path_of_open_file(out.fd) != actual)
+        return k_not_readable;
     return {};
 #endif
 }
@@ -520,7 +662,13 @@ std::string lexical_source_refusal(const fs::path& storage_dir, const fs::path& 
 
 StageResult stage_files(const std::string& plugin_key, const fs::path& storage_dir, const std::vector<std::string>& paths)
 {
-    StageResult  r;
+    return stage_files(plugin_key, SourceAccess{storage_dir, {}}, paths);
+}
+
+StageResult stage_files(const std::string& plugin_key, const SourceAccess& access, const std::vector<std::string>& paths)
+{
+    const fs::path& storage_dir = access.storage_dir;
+    StageResult     r;
     const Limits lim = limits();
     if (!is_valid_plugin_id(plugin_key)) {
         r.error = "invalid plugin key";
@@ -566,14 +714,14 @@ StageResult stage_files(const std::string& plugin_key, const fs::path& storage_d
         auto              skip  = [&](const std::string& reason) { r.skipped.push_back({shown, reason}); };
 
         const fs::path    path    = path_of_utf8(given);
-        const std::string lexical = lexical_source_refusal(storage_dir, path);
+        std::string       lexical = lexical_source_refusal(storage_dir, path);
+        const bool        inside  = lexical.empty();
+        if (!inside && access.may_read)
+            lexical = plugin_open::path_lexical_refusal(given, path);
         if (!lexical.empty()) {
             skip(lexical);
             continue;
         }
-        const std::vector<fs::path> base = components(storage_dir, true);
-        const std::vector<fs::path> all  = components(path);
-        const std::vector<fs::path> rel(all.begin() + base.size(), all.end());
 
         FileKind kind;
         if (!file_kind_from_name(shown, kind)) {
@@ -588,7 +736,12 @@ StageResult stage_files(const std::string& plugin_key, const fs::path& storage_d
         }
 
         OpenedSource      src;
-        const std::string open_refusal = open_no_follow(storage_dir, rel, src);
+        std::string       open_refusal;
+        if (inside) {
+            const std::vector<fs::path> all = components(path);
+            open_refusal = open_no_follow(storage_dir, {all.begin() + components(storage_dir, true).size(), all.end()}, src);
+        } else
+            open_refusal = open_readable(access, path, src);
         if (!open_refusal.empty()) {
             skip(open_refusal);
             continue;

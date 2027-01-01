@@ -551,10 +551,17 @@ TEST_CASE("plugin import API: the host RPC route serves a registered plugin", "[
     const fs::path plugin_dir = fx.data.plugins_dir() / "Import_Api";
     write_bytes(plugin_dir / "Import_Api.py", "# /// script\n# requires-python = \">=3.12\"\n# requires-orca-api = \"1.0.0\"\n#\n"
                                               "# [tool.orcaslicer.plugin]\n# name = \"Import API\"\n# version = \"1.0\"\n"
-                                              "# type = \"script\"\n# ///\nprint('x')\n");
+                                              "# type = \"script\"\n# ///\nimport orca\n"
+                                              "class Cap(orca.script.ScriptPluginCapabilityBase):\n    def get_name(self):\n        return 'Cap'\n"
+                                              "    def execute(self):\n        return orca.ExecutionResult.success('')\n"
+                                              "@orca.plugin\nclass Pkg(orca.base):\n    def register_capabilities(self):\n"
+                                              "        orca.register_capability(Cap)\n");
     PluginManager::instance().discover_plugins(/*async=*/false, /*clear=*/true);
     std::string error;
     REQUIRE(approve_plugin_for_test("Import_Api", error));
+    // Only a plugin that is switched on may add files.
+    PluginManager::instance().load_plugin("Import_Api", /*skip_deps=*/true);
+    REQUIRE(PluginManager::instance().wait_for_plugin_load("Import_Api", std::chrono::seconds(150), error));
 
     plugin_ipc::HostCall call;
     call.plugin_key = "Import_Api";

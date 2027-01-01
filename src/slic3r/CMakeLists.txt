@@ -1565,6 +1565,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginLocalhostRelay.cpp
         plugin/ipc/PluginLocalhostShim.cpp
         plugin/ipc/PluginOpenShim.cpp
+        plugin/ipc/PluginHandoffWindow.hpp
+        plugin/ipc/PluginHandoffWindow.cpp
         plugin/ipc/PluginHostClient.hpp
         plugin/ipc/PluginHostClient.cpp
         plugin/ipc/PluginHostChild.hpp
@@ -1711,6 +1713,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/ipc/PluginLocalhostRelay.cpp
     plugin/ipc/PluginLocalhostShim.cpp
     plugin/ipc/PluginOpenShim.cpp
+    plugin/ipc/PluginHandoffWindow.cpp            # windows.h with its own macros, wct.h / tlhelp32.h
     plugin/ipc/PluginHostClient.cpp
     plugin/ipc/PluginHostChild.cpp
     plugin/ipc/PluginSandbox.cpp

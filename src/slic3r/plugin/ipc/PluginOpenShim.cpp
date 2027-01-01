@@ -8,10 +8,18 @@
 //     explorer x, explorer /select,x, cmd /c start "" x, open x, open -R x,
 //     xdg-open x, gio open x                                                 -> link, file, folder, reveal
 //     the slicer itself with files, open -a <the slicer> files               -> import_files
+//   os.startfile(the slicer, arguments=files)                                -> import_files
+//   shutil.which for OrcaSlicer's program                                    -> a file to "start"
+//
+// Plugins find the slicer before they start it, and check that the file is there. So a search for
+// orca-slicer / OrcaSlicer answers with a small text file of that name (handoff_program_path), which
+// cannot run; "starting" it with model files is the import above, anything else is a PermissionError.
+// Without the sandbox a real OrcaSlicer on the PATH is found as always, and that text file stands in
+// only when there is none.
 //
 // Anything else goes to the original function untouched, so the sandbox and the audit hook refuse
-// it exactly as before. In an unconfined helper (the user's choice) only the slicer-with-model-files
-// case is routed; everything else goes to the OS directly. Nothing here is trusted: EdgeSlicer checks every call again. Installed by
+// it exactly as before. In an unconfined helper (the user's choice) only the slicer (the search,
+// and a start with model files) is routed; everything else goes to the OS directly. Nothing here is trusted: EdgeSlicer checks every call again. Installed by
 // the helper itself after the sandbox (no sitecustomize, nothing on disk).
 
 #include "PluginHostChild.hpp"
@@ -26,6 +34,11 @@
 #include <slic3r/plugin/PluginJsonPy.hpp>
 #include <slic3r/plugin/PluginOpenApi.hpp>
 
+#include <boost/filesystem.hpp>
+#include <boost/nowide/convert.hpp>
+#include <boost/nowide/fstream.hpp>
+
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -60,7 +73,13 @@ py::object reveal_path(const std::string& path) { return host_open(plugin_open::
 
 py::object import_files(const std::vector<std::string>& paths)
 {
-    nlohmann::json args = {{"paths", paths}};
+    {
+        // Files the plugin sent to the window before: theirs is the first question, and EdgeSlicer
+        // takes one import of a plugin at a time.
+        py::gil_scoped_release release;
+        flush_handoff_window();
+    }
+    nlohmann::json args = {{"paths", paths}, {"via", "program"}};
     nlohmann::json value;
     try {
         value = call_host(plugin_import::k_method_import_files, args);
@@ -77,7 +96,7 @@ py::object import_files(const std::vector<std::string>& paths)
 }
 
 const char* const k_open_shim_source = R"PYSHIM(
-import os, sys, shlex, subprocess, threading, webbrowser
+import io, os, sys, shlex, shutil, subprocess, threading, webbrowser
 import _edge_open as _host
 
 _SLICER_NAMES = {"edgeslicer", "edge-slicer", "orca-slicer", "orcaslicer", "orca_slicer",
@@ -144,9 +163,56 @@ def _install_webbrowser():
         pass
     webbrowser.get = _wb_get
 
+# ---- the slicer's program --------------------------------------------------------------------
+# What plugins look for to start OrcaSlicer with a file.
+_SEARCHED = {"orca-slicer", "orcaslicer", "orca_slicer", "edgeslicer"}
+_HANDOFF_ONLY = "EdgeSlicer: this name only takes model files for the plate (STL, 3MF, STEP, OBJ, ZIP); no program is started"
+
+def _same_path(a, b):
+    try:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+    except Exception:
+        return False
+
+def _is_handoff(a):
+    p = _host.handoff_program(False)
+    return bool(p and isinstance(a, (str, bytes, os.PathLike)) and _same_path(_text(a), p))
+
+_orig_which = shutil.which
+def _which(cmd, mode=os.F_OK | os.X_OK, path=None):
+    try:
+        name = _text(cmd)
+    except TypeError:
+        return _orig_which(cmd, mode, path)
+    if path is not None or os.path.dirname(name) or _prog(name) not in _SEARCHED:
+        return _orig_which(cmd, mode, path)
+    found = _orig_which(cmd, mode) if _MODE["slicer_only"] else None
+    return found or _host.handoff_program(True) or None
+
+def _slicer_arguments(filepath, arguments):
+    """os.startfile(the slicer, arguments=...): imports the files. False when it is not that."""
+    if not _is_slicer(_text(filepath)):
+        return False
+    files = _model_files(_argv(arguments, True) or []) if arguments else None
+    if files:
+        _host.import_files(files)
+        return True
+    if _is_handoff(filepath):
+        raise PermissionError(_HANDOFF_ONLY)
+    return False
+
 # ---- os.startfile ----------------------------------------------------------------------------
+_orig_startfile = getattr(os, "startfile", None)
+def _startfile_slicer_only(filepath, *a, **kw):
+    arguments = a[1] if len(a) > 1 else kw.get("arguments", "")
+    if _slicer_arguments(filepath, arguments):
+        return None
+    return _orig_startfile(filepath, *a, **kw)
+
 def _startfile(filepath, operation=None, arguments="", cwd=None, show_cmd=1):
     op = (operation or "open").lower()
+    if op == "open" and _slicer_arguments(filepath, arguments):
+        return None
     if arguments:
         raise PermissionError("EdgeSlicer: plugins cannot pass arguments to os.startfile")
     if op == "open":
@@ -191,17 +257,14 @@ def _model_files(args):
 def _is_slicer(a):
     if not a:
         return False
-    try:
-        if os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(sys.executable)):
-            return True
-    except Exception:
-        pass
+    if _same_path(a, sys.executable):
+        return True
     p = _prog(a)
     return p in _SLICER_NAMES or p.endswith(".app") and p[:-4] in _SLICER_NAMES
 
-# Unconfined helper (the user's choice, design 2.5): only the slicer-with-model-files case is
-# routed (import), so the plugin does not start a second EdgeSlicer; every other command, link and
-# file goes to the OS directly.
+# Unconfined helper (the user's choice, design 2.5): only the slicer (searched for, or started with
+# model files: import) is routed, so the plugin does not start a second EdgeSlicer; every other
+# command, link and file goes to the OS directly.
 _MODE = {"slicer_only": False}
 
 def _plan(argv):
@@ -261,13 +324,23 @@ _orig_popen_init = subprocess.Popen.__init__
 def _popen_init(self, args, *a, **kw):
     shell = kw.get("shell", a[7] if len(a) > 7 else False)
     executable = kw.get("executable", a[1] if len(a) > 1 else None)
-    plan = None if executable else _plan(_argv(args, shell))
+    argv = _argv(args, shell)
+    plan = None if executable else _plan(argv)
     if plan is None:
+        if _is_handoff(executable) or (argv and _is_handoff(argv[0])):
+            raise PermissionError(_HANDOFF_ONLY)
         return _orig_popen_init(self, args, *a, **kw)
     ok = _do(plan)
-    # A finished process with nothing to read: run(), call(), communicate() and wait() all work.
+    # A finished process that printed nothing: run(), call(), communicate() and wait() all work.
     self.args = args
-    self.stdin = self.stdout = self.stderr = None
+    text = bool(kw.get("text") or kw.get("universal_newlines") or kw.get("encoding") or kw.get("errors") or (a[10] if len(a) > 10 else False))
+    def pipe(name, index):
+        wanted = kw.get(name, a[index] if len(a) > index else None)
+        return (io.StringIO() if text else io.BytesIO()) if wanted == subprocess.PIPE else None
+    self.stdin, self.stdout, self.stderr = pipe("stdin", 2), pipe("stdout", 3), pipe("stderr", 4)
+    nothing = "" if text else b""
+    printed = tuple(None if f is None else nothing for f in (self.stdout, self.stderr))
+    self.communicate = lambda input=None, timeout=None: printed
     self.pid = 0
     self.returncode = 0 if ok else 1
     self.text_mode = False
@@ -282,8 +355,11 @@ def _popen_init(self, args, *a, **kw):
 
 _orig_system = os.system
 def _system(command):
-    plan = _plan(_argv(command, True))
+    argv = _argv(command, True)
+    plan = _plan(argv)
     if plan is None:
+        if argv and _is_handoff(argv[0]):
+            raise PermissionError(_HANDOFF_ONLY)
         return _orig_system(command)
     return 0 if _do(plan) else 1
 
@@ -293,20 +369,92 @@ def _install(slicer_only, apply=True):
     names = []
     if not slicer_only:
         names += ["webbrowser.open", "webbrowser.open_new", "webbrowser.open_new_tab", "webbrowser.get"]
-        if hasattr(os, "startfile"):
-            names.append("os.startfile")
-    names += ["subprocess.Popen", "os.system"]
+    if hasattr(os, "startfile"):
+        names.append("os.startfile")
+    names += ["subprocess.Popen", "os.system", "shutil.which"]
     if apply:
         if not slicer_only:
             _install_webbrowser()
-            if hasattr(os, "startfile"):
-                os.startfile = _startfile
+        if hasattr(os, "startfile"):
+            os.startfile = _startfile_slicer_only if slicer_only else _startfile
+        shutil.which = _which
         subprocess.Popen.__init__ = _popen_init
         os.system = _system
     return names
 )PYSHIM";
 
+namespace fs = boost::filesystem;
+
+std::mutex& handoff_program_mutex()
+{
+    static std::mutex m;
+    return m;
+}
+
+fs::path& handoff_program_file()
+{
+    static fs::path p;
+    return p;
+}
+
+std::string utf8_path(const fs::path& p)
+{
+#ifdef _WIN32
+    return boost::nowide::narrow(p.wstring());
+#else
+    return p.string();
+#endif
+}
+
 } // namespace
+
+std::string handoff_program_path()
+{
+    std::lock_guard<std::mutex> lock(handoff_program_mutex());
+    fs::path&                   file = handoff_program_file();
+    boost::system::error_code   ec;
+    if (!file.empty() && fs::is_regular_file(file, ec))
+        return utf8_path(file);
+    file.clear();
+    const fs::path temp = fs::temp_directory_path(ec);
+    if (ec)
+        return {};
+    // A new folder each time, so nothing that lies there already can stand in for the file.
+    const fs::path dir = temp / fs::unique_path("edge-hand-off-%%%%-%%%%-%%%%", ec);
+    if (ec || !fs::create_directory(dir, ec) || ec)
+        return {};
+#ifdef _WIN32
+    const fs::path program = dir / "orca-slicer.exe";
+#else
+    const fs::path program = dir / "orca-slicer";
+#endif
+    boost::nowide::ofstream out(utf8_path(program), std::ios::binary | std::ios::trunc);
+    out << "Not a program. A plugin that looks for OrcaSlicer finds this name in EdgeSlicer; the model files it starts it with\n"
+           "go to EdgeSlicer's own import, which asks before it adds them.\n";
+    out.close();
+    if (!out)
+        return {};
+    file = program;
+    return utf8_path(file);
+}
+
+std::string existing_handoff_program()
+{
+    std::lock_guard<std::mutex> lock(handoff_program_mutex());
+    return utf8_path(handoff_program_file());
+}
+
+void remove_handoff_program()
+{
+    std::lock_guard<std::mutex> lock(handoff_program_mutex());
+    fs::path&                   file = handoff_program_file();
+    if (file.empty())
+        return;
+    boost::system::error_code ec;
+    fs::remove(file, ec);
+    fs::remove(file.parent_path(), ec); // only when empty
+    file.clear();
+}
 
 // Helper side: called once, after the sandbox is applied and before any plugin is imported.
 bool install_open_shim(std::string& error, bool slicer_only)
@@ -357,4 +505,11 @@ PYBIND11_EMBEDDED_MODULE(_edge_open, m)
     m.def("open_path", &Slic3r::plugin_ipc::open_path, py::arg("path"));
     m.def("reveal_path", &Slic3r::plugin_ipc::reveal_path, py::arg("path"));
     m.def("import_files", &Slic3r::plugin_ipc::import_files, py::arg("paths"));
+    // The path of the file that stands in for OrcaSlicer's program, None when there is none (yet).
+    m.def("handoff_program",
+          [](bool create) -> py::object {
+              const std::string path = create ? Slic3r::plugin_ipc::handoff_program_path() : Slic3r::plugin_ipc::existing_handoff_program();
+              return path.empty() ? py::object(py::none()) : py::object(py::str(path));
+          },
+          py::arg("create"));
 }

@@ -232,12 +232,13 @@ class DesktopAccess(unittest.TestCase):
     def entries(text):
         return re.findall(r"\([^)]*\)", text)
 
-    def test_the_helper_gets_one_right_and_nothing_else_changes(self):
+    def test_the_helper_gets_two_rights_and_nothing_else_changes(self):
         _, handle = self.desktop()
         before = edge_mcp.object_security(handle, self.EVERYTHING)
         edge_mcp.let_plugin_helpers_in(handle)
         after = edge_mcp.object_security(handle, self.EVERYTHING)
-        added = "(A;;LO;;;%s)" % edge_mcp.capability_sid(edge_mcp.PLUGIN_HELPER_CAPABILITY)  # LO = 0x80
+        added = "(A;;DCLO;;;%s)" % edge_mcp.capability_sid(edge_mcp.PLUGIN_HELPER_CAPABILITY)  # DC = 0x2, LO = 0x80
+        self.assertEqual(edge_mcp.DESKTOP_CREATEWINDOW, 0x2)
         self.assertEqual(edge_mcp.DESKTOP_WRITEOBJECTS, 0x80)
         self.assertEqual(self.entries(after), self.entries(before) + [added])
         self.assertEqual(re.sub(r"\([^)]*\)", "", after), re.sub(r"\([^)]*\)", "", before))
@@ -286,7 +287,7 @@ class DesktopAccess(unittest.TestCase):
             copy = edge_mcp.TestCopy(AppContainer.WHOAMI, os.path.join(scratch, "dd"), log=lines.append)  # ends at once
             copy.start()
             try:
-                self.assertIn("(A;;LO;;;%s)" % edge_mcp.capability_sid(edge_mcp.PLUGIN_HELPER_CAPABILITY),
+                self.assertIn("(A;;DCLO;;;%s)" % edge_mcp.capability_sid(edge_mcp.PLUGIN_HELPER_CAPABILITY),
                               self.entries(edge_mcp.object_security(copy.desktop)))
             finally:
                 copy.stop(5)
