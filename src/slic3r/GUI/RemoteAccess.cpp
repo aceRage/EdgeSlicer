@@ -3144,6 +3144,9 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         // PR 12: the person's sheet said that the send goes through the Snapmaker cloud. Never by itself, whatever
         // the ticket says (the hub does not hand such a job out).
         req.allow_cloud = trigger != "auto" && !dispatcher && t.value("route", std::string()) == "cloud";
+        // The warnings the person accepted on the sheet, and only a person's Start.
+        if (trigger != "auto" && !dispatcher)
+            req.accepted_warnings = WorkListDispatch::accepted_warnings(t.value("overrides", json::object()));
         if (trigger == "auto") { // PR 8b: what the hub verified, for the executor's last check
             const json ov = t.value("overrides", json::object());
             req.worklist_auto     = true;
@@ -3169,7 +3172,9 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         }
         if (prep.first != 200 || !p) {
             const std::string why = prep.first == 200 ? std::string("preparing the send failed") : prep.second;
-            report(dry_run ? "dry_run_failed" : prep.first == RemoteSend::PREPARE_ROUTE_GONE ? "returned" : "failed", why, json::object());
+            // Nothing was sent, and a person can put it right with another Start: back to Waiting.
+            const bool returned = prep.first == RemoteSend::PREPARE_ROUTE_GONE || prep.first == RemoteSend::PREPARE_NEEDS_PERSON;
+            report(dry_run ? "dry_run_failed" : returned ? "returned" : "failed", why, json::object());
             finish_job(jid, false, why, json::object());
             return;
         }

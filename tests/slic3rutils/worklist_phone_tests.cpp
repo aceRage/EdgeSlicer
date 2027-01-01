@@ -144,13 +144,15 @@ TEST_CASE("work list phone: a Start body is the phone's, never a dry run", "[Wor
     json       out;
     const json in = { { "rev", 7 },          { "confirm", true },          { "plate_clear", true }, { "printer", U1 },
                       { "mapping", "auto" }, { "ams_mapping", { 0, 1 } },  { "dry_run", true },     { "instance_pid", 4242 },
-                      { "force", true },     { "by", "desktop" },          { "file", "C:/x.gcode" } };
+                      { "force", true },     { "by", "desktop" },          { "file", "C:/x.gcode" },
+                      { "accept_warnings", { "nozzle_size:0=0.4/0.6" } } };
     const Reply r = Phone::body(Route::Kind::Start, in, out);
     CHECK(r.status == 200);
     CHECK(out.value("by", "") == "phone");
     CHECK_FALSE(out.contains("dry_run"));
     CHECK_FALSE(out.contains("instance_pid"));
     CHECK_FALSE(out.contains("force"));
+    CHECK_FALSE(out.contains("accept_warnings"));
     CHECK_FALSE(out.contains("file"));
     CHECK(out.value("rev", 0) == 7);
     CHECK(out.value("confirm", false));
@@ -286,6 +288,15 @@ TEST_CASE("work list phone: a phone Start is a real, manual start by the phone",
     REQUIRE(d.jobs.size() == 1);
     CHECK(d.jobs[0].state == State::Sending);
     CHECK(d.jobs[0].attempt.token_by == "phone");
+
+    // The live check met a warning only the PC can accept: the job waits again, and the phone's list says why.
+    const std::string why = "Not started: another nozzle. Press Start on the PC to see this warning and decide.";
+    REQUIRE(s.redeem(json{ { "ticket", st.body["ticket"] } }, NOW).status == 200);
+    CHECK_FALSE(Phone::list(s.list(NOW, rows).body, rows, NOW)["jobs"][0].contains("auto_wait"));
+    REQUIRE(s.outcome(id, json{ { "attempt", st.body["attempt"] }, { "result", "returned" }, { "error", why } }, NOW).status == 200);
+    const json j = Phone::list(s.list(NOW, rows).body, rows, NOW)["jobs"][0];
+    CHECK(j["state"] != "failed");
+    CHECK(j["auto_wait"]["text"] == why);
 }
 
 TEST_CASE("work list phone: /pair lists work_list", "[WorkList][WorkListPhone][RemoteHub]")

@@ -777,6 +777,18 @@ static std::string follow_stem(const std::string& name)
     return trim(s);
 }
 
+std::string plain_reason(std::string text)
+{
+    static const std::string hint = "force=1";
+    for (size_t at = text.find(hint); at != std::string::npos; at = text.find(hint)) {
+        const size_t sep  = at == 0 ? std::string::npos : text.find_last_of(";,", at - 1);
+        size_t       stop = text.find_first_of(";.,", at);
+        if (stop == std::string::npos) stop = text.size();
+        text.erase(sep == std::string::npos ? at : sep, stop - (sep == std::string::npos ? at : sep));
+    }
+    return text;
+}
+
 bool job_name_matches(const std::string& printer_job, const std::string& sent_file)
 {
     const std::string a = follow_stem(printer_job), b = follow_stem(sent_file);
@@ -946,7 +958,7 @@ bool job_from_json(const json& in, Job& j)
         j.attempt.file          = str_of(a, "file");
         j.attempt.seen_printing = bool_of(a, "seen_printing", false);
         j.attempt.sent_at       = int_of(a, "sent_at", 0);
-        j.attempt.error         = str_of(a, "error");
+        j.attempt.error         = plain_reason(str_of(a, "error"));
         j.attempt.trigger       = str_of(a, "trigger") == "auto" ? "auto" : "manual";
         j.attempt.token_created = int_of(a, "token_created", 0);
         j.attempt.token_by      = str_of(a, "token_by");
@@ -1034,7 +1046,7 @@ ParseResult parse_document(const std::string& text)
             rl.auto_start              = bool_of(it.value(), "auto_start", false);
             rl.start_without_slot_data = bool_of(it.value(), "start_without_slot_data", false);
             rl.lane_paused             = bool_of(it.value(), "lane_paused", false);
-            rl.lane_pause_reason       = str_of(it.value(), "lane_pause_reason");
+            rl.lane_pause_reason       = plain_reason(str_of(it.value(), "lane_pause_reason"));
             d.rules[it.key()]          = rl;
         }
     if (j.contains("plate_tokens") && j["plate_tokens"].is_object())

@@ -751,6 +751,9 @@ Reply Store::start(const std::string& id, const json& body, const json& printer_
     json ov   = json::object();
     for (const char* k : { "mapping", "ams_mapping" })
         if (body.contains(k) && body[k].is_string() && body[k].get<std::string>().size() < 2000) ov[k] = body[k];
+    // What the person accepted on the PC's sheet, for the send's own check. The phone has no such sheet.
+    if (by != "phone" && body.contains("accept_warnings") && WorkListDispatch::valid_warning_ids(body["accept_warnings"]))
+        ov["accept_warnings"] = body["accept_warnings"];
     f.overrides = ov;
     f.attempt_id = WorkListDispatch::new_ticket().substr(0, 12);
     if (!dry_run) {
@@ -831,7 +834,7 @@ Reply Store::outcome_locked(const std::string& id, const json& body, Time now)
     if (f == m_inflight.end()) return err(409, "no_dispatch", "No send of this job is waiting for an answer.");
     const bool dry = f->dry_run;
     m_inflight.erase(f);
-    std::string error = sval(body, "error");
+    std::string error = plain_reason(sval(body, "error"));
     if (error.size() > 1000) error.resize(1000);
     if (dry) {
         m_dry_runs[id] = { { "ok", result == "dry_run" }, { "error", error }, { "at", now },

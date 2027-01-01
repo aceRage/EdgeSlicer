@@ -418,6 +418,10 @@ bool apply(Job& j, Event e, const EventArgs& a = {});
 constexpr Time FOLLOW_FRESH_S  = 120;     // a printer row older than this says nothing about the job
 constexpr Time SEND_DEADLINE_S = 20 * 60; // a send with no word from its executor after this is Unknown
 
+// A send's reason without the "force=1" advice some of them end with ("...; send with force=1 to ignore"): that is for the
+// phone's own send routes. The Work List has no such switch, so it never stores or shows it.
+std::string plain_reason(std::string text);
+
 // Is `printer_job` (what the printer row names as its job) the file we sent? Folders, the
 // extensions (.gcode, .gcode.3mf, .3mf) and case are ignored, and a name the printer cut short
 // (Bambu keeps the first 100 bytes) still matches. An empty name on either side matches: the

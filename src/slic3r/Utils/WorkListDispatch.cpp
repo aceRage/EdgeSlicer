@@ -34,6 +34,27 @@ bool valid_ticket(const std::string& t)
     return true;
 }
 
+bool valid_warning_ids(const json& v)
+{
+    if (!v.is_array() || v.empty() || v.size() > 8) return false;
+    for (const json& id : v) {
+        if (!id.is_string()) return false;
+        const std::string s = id.get<std::string>();
+        if (s.empty() || s.size() > 200) return false;
+        for (char c : s)
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || std::string("_.:=/,-").find(c) != std::string::npos)) return false;
+    }
+    return true;
+}
+
+std::vector<std::string> accepted_warnings(const json& overrides)
+{
+    std::vector<std::string> out;
+    if (!overrides.is_object() || !overrides.contains("accept_warnings") || !valid_warning_ids(overrides["accept_warnings"])) return out;
+    for (const json& id : overrides["accept_warnings"]) out.push_back(id.get<std::string>());
+    return out;
+}
+
 std::string target_kind(const std::string& id)
 {
     if (id.compare(0, 3, "sm:") == 0) return "snapmaker";
