@@ -2862,7 +2862,9 @@ bool Moonraker_Mqtt::send_to_request(
     const json& params,
     bool need_response,
     std::function<void(const nlohmann::json& response)> callback,
-    std::function<void()> timeout_callback)
+    std::function<void()> timeout_callback,
+    const std::string& only_serial,
+    bool* handed_over)
 {
     auto& wcp_loger = GUI::WCP_Logger::getInstance();
     wcp_loger.add_log("sending request, method: " + method + ", need response: " + std::to_string(need_response), false, "", "Moonraker_Mqtt", "info");
@@ -2905,6 +2907,11 @@ bool Moonraker_Mqtt::send_to_request(
             delete_response_target(seq_id);
             return false;
         }
+        if (!only_serial.empty() && main_layer != only_serial) {
+            BOOST_LOG_TRIVIAL(warning) << "[Moonraker_Mqtt] " << method << " not sent: the session belongs to another printer now";
+            delete_response_target(seq_id);
+            return false;
+        }
 
         std::string topic = main_layer + m_request_topic;
         BOOST_LOG_TRIVIAL(info) << "[Moonraker_Mqtt] publishing to topic: " << topic;
@@ -2916,6 +2923,8 @@ bool Moonraker_Mqtt::send_to_request(
         }
 
         std::string pub_msg = "success";
+        if (handed_over)
+            *handed_over = true;
         bool res = mqtt_client_tls->Publish(topic, body.dump(), 1, pub_msg);
         if (!res) {
             BOOST_LOG_TRIVIAL(error) << "[Moonraker_Mqtt] failed to publish request, method: " << method;
@@ -2932,6 +2941,57 @@ bool Moonraker_Mqtt::send_to_request(
     BOOST_LOG_TRIVIAL(error) << "[Moonraker_Mqtt] MQTTS client unavailable";
     wcp_loger.add_log("MQTTS client unavailable", false, "", "Moonraker_Mqtt", "error");
     return false;
+}
+
+Moonraker_Mqtt::SerialRequest Moonraker_Mqtt::request_to_serial(const std::string& serial, const std::string& method, const json& params,
+                                                                std::function<void(const nlohmann::json&)> callback)
+{
+    if (serial.empty())
+        return SerialRequest::NotSent;
+    bool       handed_over = false;
+    const bool sent        = send_to_request(method, params, true, callback, [callback]() { if (callback) callback(json{ { "error", "timeout" } }); },
+                                             serial, &handed_over);
+    return sent ? SerialRequest::Sent : (handed_over ? SerialRequest::Failed : SerialRequest::NotSent);
+}
+
+bool Moonraker_Mqtt::session_connected()
+{
+    std::shared_ptr<MqttClient> client = get_mqtt_client_tls();
+    return client && client->IsConnected();
+}
+
+static std::mutex s_taps_mutex;
+static int        s_next_tap { 1 };
+static std::map<int, std::function<void(const std::string&, const std::string&, const nlohmann::json&)>> s_taps;
+
+int Moonraker_Mqtt::add_notification_tap(std::function<void(const std::string&, const std::string&, const nlohmann::json&)> tap)
+{
+    std::lock_guard<std::mutex> lock(s_taps_mutex);
+    const int                   id = s_next_tap++;
+    s_taps[id]                     = std::move(tap);
+    return id;
+}
+
+void Moonraker_Mqtt::remove_notification_tap(int id)
+{
+    std::lock_guard<std::mutex> lock(s_taps_mutex);
+    s_taps.erase(id);
+}
+
+static void tell_notification_taps(const std::string& serial, const std::string& payload)
+{
+    decltype(s_taps) taps;
+    {
+        std::lock_guard<std::mutex> lock(s_taps_mutex);
+        if (s_taps.empty())
+            return;
+        taps = s_taps;
+    }
+    const json body = json::parse(payload, nullptr, false);
+    if (!body.is_object() || !body.contains("method") || !body["method"].is_string())
+        return;
+    for (const auto& kv : taps)
+        kv.second(serial, body["method"].get<std::string>(), body.contains("params") ? body["params"] : json());
 }
 
 // Register callback for response to a request
@@ -3019,6 +3079,7 @@ void Moonraker_Mqtt::on_mqtt_tls_message_arrived(const std::string& topic, const
                 m_sn_mtx.lock();
                 m_sn = sn;
                 m_sn_mtx.unlock();
+                tell_notification_taps(sn, payload);
             }           
             on_notification_arrived(payload);
         }

@@ -134,7 +134,7 @@ static SettingsFactory::Bundle FREQ_SETTINGS_BUNDLE_FFF =
                                     "support_remove_small_overhang",
                                     "support_base_pattern_spacing", "support_expansion"}},
     //BBS
-    { L("Flush options")         , { "flush_into_infill", "flush_into_objects", "flush_into_support"} }
+    { L("Flush options")         , { "flush_into_infill", "flush_into_objects", "flush_into_support", "flush_light_wall_protection", "flush_light_wall_depth", "flush_light_wall_brightness"} }
 };
 
 // pt_SLA
@@ -3624,12 +3624,12 @@ void MenuFactory::append_menu_items_worklist(wxMenu* menu)
     auto sliced = [](PartPlate* p) {
         return p != nullptr && p->is_slice_result_valid() && p->get_slice_result() != nullptr && p->is_slice_result_ready_for_print();
     };
-    // To the pool of the model the plate was sliced for ("Any <model>"), mapping automatic.
+    // The same as the print button's drop-down (MainFrame): to the selected printer, else the model's pool.
     append_menu_item(menu, wxID_ANY, names[0], _L("Queue this sliced plate in the Work List. Nothing is sent or started."),
         [](wxCommandEvent&) {
             PartPlate* plate = plater()->get_partplate_list().get_selected_plate();
             if (plate != nullptr)
-                WorkListPlate::add_plate(plate->get_index(), WorkListPlate::Options());
+                WorkListPlate::add_to_selected(plate->get_index());
         }, "", nullptr,
         [sliced]() { return sliced(plater()->get_partplate_list().get_selected_plate()); }, m_parent);
     append_menu_item(menu, wxID_ANY, names[1], _L("Queue every sliced plate of the project in the Work List. Nothing is sent or started."),
