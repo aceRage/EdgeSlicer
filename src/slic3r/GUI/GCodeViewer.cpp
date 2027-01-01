@@ -1841,7 +1841,7 @@ void GCodeViewer::reset()
 }
 
 //BBS: GUI refactor: add canvas width and height
-void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset)
+void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset, float top_inset, int slider_inset)
 {
     // EDGE (Showcase S5): Preview always draws with its own settings.
     if (m_showcase.active)
@@ -1880,7 +1880,8 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
 
     float legend_height = 0.0f;
     if (!OpenGLManager::gl_skip("imgui_legend"))
-        render_legend(legend_height, canvas_width - right_inset, canvas_height, right_margin);
+        render_legend(legend_height, canvas_width - right_inset, canvas_height, right_margin, top_inset);
+    legend_height += top_inset;
 
     if (m_user_mode != wxGetApp().get_mode()) {
         update_by_mode(wxGetApp().get_mode());
@@ -1936,7 +1937,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
 
     //BBS render slider
     if (!OpenGLManager::gl_skip("slider"))
-        render_slider(canvas_width - right_inset, canvas_height);
+        render_slider(canvas_width - slider_inset, canvas_height);
 }
 
 // EDGE (phone / remote preview): the toolpaths alone, with the camera the caller put on the Plater.
@@ -3869,7 +3870,7 @@ const LayerTimeSpread &GCodeViewer::layer_time_spread_cached()
     return m_layer_time_spread;
 }
 
-void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin)
+void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin, float top_inset)
 {
     if (!is_legend_shown())
         return;
@@ -3879,7 +3880,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
     //BBS: GUI refactor: move to the right
-    imgui.set_next_window_pos(float(canvas_width - right_margin * m_scale), 4.0f * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap to top to create seperation with main toolbar
+    imgui.set_next_window_pos(float(canvas_width - right_margin * m_scale), top_inset + 4.0f * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap to top to create seperation with main toolbar
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0,0.0));
     ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(1.0f,1.0f,1.0f,0.6f));
@@ -3891,7 +3892,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     //ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.f, 1.f, 1.f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, {1, 0, 0, 0});
     ImGui::SetNextWindowBgAlpha(0.8f);
-    const float max_height = 0.75f * static_cast<float>(cnv_size.get_height());
+    const float max_height = 0.75f * (static_cast<float>(cnv_size.get_height()) - top_inset);
     const float child_height = 0.3333f * max_height;
     ImGui::SetNextWindowSizeConstraints({ 0.0f, 0.0f }, { -1.0f, max_height });
     imgui.begin(std::string("Legend"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);

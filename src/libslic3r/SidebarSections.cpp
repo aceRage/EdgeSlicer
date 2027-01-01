@@ -285,6 +285,14 @@ std::array<Rect, COUNT> column_rects(const Arrangement &arrangement, const Place
 std::array<Rect, COUNT> compact_rects(const Arrangement &arrangement, const Placements &places, const Rect &view, const Scene &scene)
 {
     std::array<Rect, COUNT> out;
+    const auto wanted = [&](size_t column) { return places[column].width > 0 ? places[column].width : scene.width; };
+    long long  total = 0, sashes = 0;
+    for (size_t column = 0; column < COUNT; ++column)
+        if (is_compact(arrangement, places, column)) {
+            total += wanted(column);
+            sashes += scene.sash;
+        }
+    const long long room = std::max<long long>(0, view.w - sashes);
     for (const Side side : {Side::Left, Side::Right}) {
         int used = 0;
         for (const size_t column : docked_columns(arrangement, places, side, true)) {
@@ -293,13 +301,40 @@ std::array<Rect, COUNT> compact_rects(const Arrangement &arrangement, const Plac
             int height = scene.frame;
             for (const Section section : arrangement.column(column))
                 height += scene.heights[size_t(section)];
-            const int width = places[column].width > 0 ? places[column].width : scene.width;
+            const int width = total > room ? int(wanted(column) * room / total) : wanted(column);
             // Higher than the view: it scrolls.
             out[column] = {side == Side::Left ? view.x + used : view.x + view.w - used - width, view.y, width, std::min(height, view.h)};
             used += width + scene.sash;
         }
     }
     return out;
+}
+
+int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int enough)
+{
+    std::vector<int> tops{0};
+    for (const std::vector<Covered> &side : covered)
+        for (const Covered &column : side)
+            if (column.height <= view_height * 2 / 3)
+                tops.push_back(column.height);
+    std::sort(tops.begin(), tops.end());
+    const auto free_at = [&](int top) {
+        int width = view_width;
+        for (const std::vector<Covered> &side : covered) {
+            int reach = 0;
+            for (const Covered &column : side)
+                if (column.height > top)
+                    reach = std::max(reach, column.width);
+            width -= reach;
+        }
+        return width;
+    };
+    // The lower, the more is free: what the lowest place has is the most there is, and a little less will do.
+    const int most = free_at(tops.back());
+    for (const int top : tops)
+        if (const int width = free_at(top); width >= enough || (width > 0 && width >= most * 0.85))
+            return top;
+    return tops.back();
 }
 
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene)

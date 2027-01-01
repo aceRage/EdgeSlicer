@@ -689,6 +689,7 @@ private:
     mutable float m_paint_toolbar_width;
     // Edge: the sidebar's settings pages as icons at the edge the sidebar is at.
     SettingsPageTabs m_page_tabs;
+    float            m_toolbars_top{ 0.f };
 
     //BBS: add canvas type for assemble view usage
     ECanvasType m_canvas_type;
@@ -1133,7 +1134,7 @@ public:
     // ORCA the top toolbar row: main toolbar, separator, gizmo bar and assemble view toolbar (not the collapse toolbar)
     float get_top_toolbar_width() const;
     float get_top_toolbar_height() const;
-    int get_main_toolbar_height() const { return m_main_toolbar.get_height(); }
+    int get_main_toolbar_height() const { return m_main_toolbar.get_height(); } // Edge: from get_toolbars_top()
     int get_main_toolbar_width() const { return m_main_toolbar.get_width(); }
     float get_assemble_view_toolbar_width() const { return m_assemble_view_toolbar.get_width(); }
     float get_assemble_view_toolbar_height() const { return m_assemble_view_toolbar.get_height(); }
@@ -1151,6 +1152,11 @@ public:
     float get_free_left(float below = 0.f) const { return m_page_tabs.inset(SettingsPageTabs::Side::Left) + get_covered_left(below); }
     float get_free_right(float below = 0.f) const { return float(get_canvas_size().get_width()) - m_page_tabs.inset(SettingsPageTabs::Side::Right) - get_covered_right(below); }
     const SettingsPageTabs& get_page_tabs() const { return m_page_tabs; }
+    // Edge: the height where the toolbars at the top start: 0, or below the sidebar's columns over the view when those leave
+    // too little of its width. As of the last frame.
+    float get_toolbars_top() const { return m_toolbars_top; }
+    // Edge: as get_free_right(), for what opens below the toolbars.
+    float get_panels_right() const { return get_free_right(m_toolbars_top); }
 
     void update_volumes_colors_by_extruder();
 
@@ -1632,6 +1638,8 @@ private:
     void _render_selection_center();
 #endif // ENABLE_RENDER_SELECTION_CENTER
     void _check_and_update_toolbar_icon_scale();
+    // Edge: m_toolbars_top, for toolbars that want `enough` of the width (at a display scaling of 100 %).
+    void _place_toolbars(float enough);
     void _render_overlays();
     void _render_style_editor();
     void _render_volumes_for_picking(const Camera& camera) const;

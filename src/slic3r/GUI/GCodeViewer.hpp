@@ -397,7 +397,8 @@ public:
     void render_all_plates_stats(const std::vector<const GCodeProcessorResult*>& gcode_result_list, bool show = true) const;
     //BBS: GUI refactor: add canvas width and height
     // Edge: right_inset: of canvas_width, what the settings pages' icons take at the right (GLCanvas3D::get_free_right()).
-    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0);
+    // top_inset: where the legend starts (GLCanvas3D::get_toolbars_top()); slider_inset: as right_inset, for the layers slider.
+    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f, int slider_inset = 0);
     bool has_data() const { return !m_viewer.get_extrusion_roles().empty(); }
     // EDGE (phone / remote preview, GLCanvas3D::render_gcode_preview_image): the toolpaths alone,
     // with whatever camera is current on the Plater; no legend, sliders or other ImGui.
@@ -565,7 +566,7 @@ private:
     void render_shells(int canvas_width, int canvas_height);
 
     //BBS: GUI refactor: add canvas size
-    void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin);
+    void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin, float top_inset);
     // EDGE (#358, #371): the one "Cost" section of every statistics view (current plate, Feature type summary, all
     // plates): the total on one line, a click on [+] unfolds filament per slot (model / support /
     // flush / tower), machine time, the fees of Costs > Project, the total cost, the markup and the

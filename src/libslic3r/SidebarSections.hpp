@@ -193,8 +193,18 @@ struct Drop
 std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placements &places, Side side, bool compact);
 // Where the docked columns are: no size for the others. From `scene` the area, the usual width and what a compact column needs.
 std::array<Rect, COUNT> column_rects(const Arrangement &arrangement, const Placements &places, const Scene &scene);
-// Only the compact ones, at the edges of `view`.
+// Only the compact ones, at the edges of `view`. Wider than the view together: all of them narrower, so that they fit beside
+// each other.
 std::array<Rect, COUNT> compact_rects(const Arrangement &arrangement, const Placements &places, const Rect &view, const Scene &scene);
+// How far down in the view its toolbars start: at the top, beside the compact columns, or below some of them when less than
+// `enough` of the width is free there. `covered`: how far each compact column reaches in from the left or the right, and down.
+// Never in the lowest third of the view.
+struct Covered
+{
+    int width{ 0 };
+    int height{ 0 };
+};
+int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int enough);
 
 // What letting go at this place does. `may_dock` false: always a window (a key is held).
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene);

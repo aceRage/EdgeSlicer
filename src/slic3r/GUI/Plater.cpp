@@ -28308,6 +28308,15 @@ int Plater::get_view_covered(bool right, int below) const
     return width;
 }
 
+int Plater::get_view_toolbars_top(const wxSize &view, int enough) const
+{
+    std::array<std::vector<SidebarSections::Covered>, 2> covered;
+    for (size_t side = 0; side < covered.size(); ++side)
+        for (const wxSize &column : p->m_view_covered[side])
+            covered[side].push_back({column.x, column.y});
+    return SidebarSections::toolbars_top(covered, view.x, view.y, enough);
+}
+
 void Plater::end_sidebar_drag() { p->m_aui_mgr.HideHint(); }
 
 void Plater::raise_sidebar_section(SidebarSections::Section section)

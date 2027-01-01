@@ -749,3 +749,41 @@ TEST_CASE("A docked column without the Process section is as high as its section
                 }
     }
 }
+
+TEST_CASE("Compact columns wider than the view share it", "[SidebarSections]")
+{
+    const Arrangement a = arranged({Process}, {Printer}, {Filaments});
+    Placements        places;
+    places[1] = docked(Side::Left, 1, 0, 400);
+    places[2] = docked(Side::Right, 1, 0, 200);
+    Scene scene;
+    scene.sash    = 4;
+    scene.heights = {100, 50, 0};
+    CHECK(compact_rects(a, places, {10, 0, 608, 600}, scene)[1] == Rect{10, 0, 400, 100});
+    CHECK(compact_rects(a, places, {10, 0, 608, 600}, scene)[2] == Rect{418, 0, 200, 50});
+    CHECK(compact_rects(a, places, {0, 0, 308, 600}, scene)[1] == Rect{0, 0, 200, 100});
+    CHECK(compact_rects(a, places, {0, 0, 308, 600}, scene)[2] == Rect{208, 0, 100, 50});
+    places[2].side = Side::Left;
+    CHECK(compact_rects(a, places, {0, 0, 308, 600}, scene)[1].w == 200);
+    CHECK(compact_rects(a, places, {0, 0, 308, 600}, scene)[2].w == 100);
+    CHECK(compact_rects(a, places, {0, 0, 0, 0}, scene)[1].w == 0);
+}
+
+TEST_CASE("The toolbars of the 3D view go below the compact columns when it is too narrow beside them", "[SidebarSections]")
+{
+    using Sides = std::array<std::vector<Covered>, 2>;
+    const Sides none, left{{{{400, 200}}, {}}}, both{{{{400, 200}}, {{300, 50}}}}, two{{{{400, 200}, {800, 50}}, {}}}, high{{{{400, 500}}, {}}};
+    CHECK(toolbars_top(none, 1000, 600, 2000) == 0);
+    CHECK(toolbars_top(left, 1000, 600, 600) == 0);
+    CHECK(toolbars_top(left, 1000, 600, 601) == 200);
+    // Hardly more room below: they stay.
+    CHECK(toolbars_top(left, 4000, 600, 5000) == 0);
+    CHECK(toolbars_top(both, 1000, 600, 300) == 0);
+    CHECK(toolbars_top(both, 1000, 600, 500) == 50);
+    CHECK(toolbars_top(both, 1000, 600, 700) == 200);
+    CHECK(toolbars_top(two, 800, 600, 400) == 50);
+    CHECK(toolbars_top(two, 800, 600, 700) == 200);
+    // Not near the lower edge.
+    CHECK(toolbars_top(high, 1000, 600, 900) == 0);
+    CHECK(toolbars_top(high, 1000, 750, 900) == 500);
+}

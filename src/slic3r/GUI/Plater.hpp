@@ -720,6 +720,8 @@ public:
     // How far the sidebar's compact columns reach into the 3D view from its left or right edge, counting those that go down
     // further than `below`. In the view's client pixels.
     int  get_view_covered(bool right, int below = 0) const;
+    // Where the 3D view's toolbars start, for views of this size: SidebarSections::toolbars_top().
+    int  get_view_toolbars_top(const wxSize &view, int enough) const;
     // A section in a window of its own comes to the front.
     void raise_sidebar_section(SidebarSections::Section section);
     // ... and a collapsed sidebar opens: something in the section is about to be shown.
