@@ -14,6 +14,7 @@
 #include "libslic3r/Utils.hpp"
 #include "I18N.hpp"
 #include "format.hpp"
+#include <slic3r/GUI/Widgets/Button.hpp>
 #include <slic3r/GUI/Widgets/Label.hpp>
 
 namespace Slic3r { namespace GUI {
@@ -84,14 +85,24 @@ int OG_CustomCtrl::width_beside_label(wxWindow* window)
 
 bool OG_CustomCtrl::update_label_width()
 {
-    const int full  = int(opt_group->label_width) * m_em_unit;
-    int       width = full;
-    if (const int room = opt_group->parent()->GetSize().x; opt_group->split_multi_line && room > 15 * m_em_unit) // else not laid out yet
-        width = SidebarLayout::label_width(room, width_beside_label(opt_group->parent()), full, 8 * m_em_unit);
-    if (width == m_label_width)
+    const int full   = int(opt_group->label_width) * m_em_unit;
+    int       width  = full;
+    bool      narrow = false;
+    if (const int room = opt_group->parent()->GetSize().x; opt_group->split_multi_line && room > 15 * m_em_unit) { // else not laid out yet
+        const int rest = width_beside_label(opt_group->parent());
+        int       text = 0; // right of the fields
+        for (const Line& line : opt_group->get_lines())
+            if (line.get_options().size() > 1)
+                for (const Option& option : line.get_options())
+                    if (!option.opt.label.empty())
+                        text = std::max(text, GetTextExtent(_(option.opt.label)).x + 8);
+        width  = SidebarLayout::label_width(room, rest, full, 8 * m_em_unit);
+        narrow = room < std::min(full + rest + text, (SidebarLayout::COLUMN_EM - 1) * m_em_unit);
+    }
+    if (width == m_label_width && narrow == m_narrow)
         return false;
     m_label_width = width;
-    m_narrow      = width < full;
+    m_narrow      = narrow;
     return true;
 }
 
@@ -795,6 +806,14 @@ void OG_CustomCtrl::correct_widgets_position(wxSizer* widget, const Line& line, 
         if (child->IsWindow()) {
             wxPoint pos = line_pos;
             wxSize  sz = child->GetWindow()->GetSize();
+            // Edge: a button in the place of a field is as wide as the sidebar leaves it, up to its text.
+            if (auto* button = dynamic_cast<Button*>(child->GetWindow()); button != nullptr && opt_group->split_multi_line && field == nullptr &&
+                                                                          line.widget_sizer == widget && line.get_options().empty()) {
+                const int full = button->GetMinSize().x;
+                const int room = opt_group->parent()->GetSize().x - width_beside_label(opt_group->parent()) - m_label_width;
+                sz.x = m_narrow ? std::min(full, int(Field::def_width_wider() * m_em_unit) + std::max(0, room)) : full;
+                button->SetSize(sz);
+            }
             pos.y += std::max(0, int(0.5 * (line_height - sz.y)));
             if (line.extra_widget_sizer && widget == line.extra_widget_sizer)
                 pos.x += m_h_gap;

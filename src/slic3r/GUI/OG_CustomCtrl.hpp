@@ -41,7 +41,7 @@ class OG_CustomCtrl :public wxPanel, public HasAgentRegions
     int     m_h_gap;
     int     m_em_unit;
     int     m_label_width{0};  // the label column
-    bool    m_narrow{false};   // it is narrower than it comes: labels wrap, a line of several options has its label above them
+    bool    m_narrow{false};   // the page is narrower than it comes: labels wrap, a line of several options has its label above them
 
     wxSize  m_bmp_mode_sz;
     wxSize  m_bmp_blinking_sz;

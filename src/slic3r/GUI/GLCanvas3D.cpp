@@ -13051,7 +13051,7 @@ bool GLCanvas3D::_is_mouse_over_top_toolbar(const Vec2d& mouse_pos) const
         if (!m_gizmos.is_enabled() || m_gizmos.get_selectable_icons_cnt() == 0)
             return false;
         // same as GLGizmosManager::do_render_overlay()
-        left   = 0.5f * (float)get_canvas_size().get_width() + 0.5f * m_paint_toolbar_width;
+        left   = m_paint_toolbar_right;
         width  = m_gizmos.get_scaled_total_width();
         height = m_gizmos.get_scaled_total_height();
     } else {
@@ -13150,15 +13150,20 @@ void GLCanvas3D::_render_paint_toolbar() const
     const float canvas_w = float(get_canvas_size().get_width());
     const ImVec2 button_size = ImVec2(64.0f, 48.0f) * f_scale * em_unit;
     const float spacing = 4.0f * em_unit * f_scale;
-    const float return_button_margin = 130.0f * em_unit * f_scale;
+    float       return_button_margin = 130.0f * em_unit * f_scale;
+    // Edge: between the sidebar's columns, with the gizmos on its right.
+    const float covered_left = get_covered_left(m_toolbars_top, get_toolbars_bottom()), covered_right = get_covered_right(m_toolbars_top, get_toolbars_bottom());
+    const float center       = 0.5f * (canvas_w + covered_left - covered_right);
+    if (covered_left + covered_right > 0.f)
+        return_button_margin = std::max(return_button_margin, m_gizmos.get_scaled_total_width() + 30.0f * em_unit * f_scale);
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(spacing, spacing));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, 0));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG); // ORCA Toolbar color
 
-    imgui.set_next_window_pos(0.5f * canvas_w, 0, ImGuiCond_Always, 0.5f, 0.0f);
-    float constraint_window_width = canvas_w - 2 * return_button_margin;
+    imgui.set_next_window_pos(center, m_toolbars_top, ImGuiCond_Always, 0.5f, 0.0f);
+    float constraint_window_width = std::max(canvas_w - covered_left - covered_right - 2 * return_button_margin, button_size.x + 2 * spacing);
     ImGui::SetNextWindowSizeConstraints({ 0, 0 }, { constraint_window_width, FLT_MAX });
     imgui.begin(_L("Paint Toolbar"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
@@ -13249,7 +13254,7 @@ void GLCanvas3D::_render_paint_toolbar() const
         ImGui::BBLRenderArrow(draw_list, right_arrow_button.GetCenter() - ImVec2(draw_list->_Data->FontSize, draw_list->_Data->FontSize) * 0.5f, arrow_color, ImGuiDir_Right, 2.0f);
     }
 
-    m_paint_toolbar_width = (ImGui::GetWindowWidth() + 50.0f * em_unit * f_scale);
+    m_paint_toolbar_right = center + 0.5f * (ImGui::GetWindowWidth() + 50.0f * em_unit * f_scale);
     imgui.end();
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor();

@@ -15907,6 +15907,9 @@ void Plater::priv::watch_columns()
         wxAuiPaneInfo &pane = m_aui_mgr.GetPane(sidebar->column_window(i));
         if (pane.IsShown() && pane.IsDocked() && pane.rect.GetWidth() > 0)
             pane.BestSize(pane.rect.GetWidth(), pane.best_size.GetHeight());
+        // A column that is placed while the view itself gets its size can keep its sections at an earlier height.
+        if (CompactColumn *host = sidebar->compact_column(i); host != nullptr && host->IsShown())
+            host->Layout();
     }
     if (m_fit_columns)
         fit_floating_columns();

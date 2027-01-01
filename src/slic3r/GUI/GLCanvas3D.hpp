@@ -686,7 +686,7 @@ private:
     mutable IMToolbar m_sel_plate_toolbar;
     mutable GLToolbar m_assemble_view_toolbar;
     mutable IMReturnToolbar m_return_toolbar;
-    mutable float m_paint_toolbar_width;
+    mutable float m_paint_toolbar_right{ 0.f }; // Edge: where the gizmos start beside it
     // Edge: the sidebar's settings pages as icons at the edge the sidebar is at.
     SettingsPageTabs m_page_tabs;
     float            m_toolbars_top{ 0.f };
@@ -1139,7 +1139,7 @@ public:
     int get_main_toolbar_width() const { return m_main_toolbar.get_width(); }
     float get_assemble_view_toolbar_width() const { return m_assemble_view_toolbar.get_width(); }
     float get_assemble_view_toolbar_height() const { return m_assemble_view_toolbar.get_height(); }
-    float get_assembly_paint_toolbar_width() const { return m_paint_toolbar_width; }
+    float get_assembly_paint_toolbar_right() const { return m_paint_toolbar_right; }
     float get_separator_toolbar_width() const { return m_separator_toolbar.get_width(); }
     float get_separator_toolbar_height() const { return m_separator_toolbar.get_height(); }
     bool  is_collapse_toolbar_on_left() const;
