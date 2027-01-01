@@ -1,5 +1,6 @@
 #include "WorkListPage.hpp"
 #include "WorkList.hpp"
+#include "WorkListDispatch.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -266,6 +267,11 @@ Message parse_message(const std::string& raw)
             }
         // PR 12: the sheet said that this send goes through the Snapmaker cloud.
         if (j.contains("route") && j["route"] == "cloud") body["route"] = "cloud";
+        // The warnings the sheet showed and the person ticked, by id.
+        if (j.contains("accept_warnings")) {
+            if (!WorkListDispatch::valid_warning_ids(j["accept_warnings"])) return m;
+            body["accept_warnings"] = j["accept_warnings"];
+        }
         m.kind    = Message::Kind::Start;
         m.id      = j["id"].get<std::string>();
         m.rev     = j["rev"].get<long long>();
