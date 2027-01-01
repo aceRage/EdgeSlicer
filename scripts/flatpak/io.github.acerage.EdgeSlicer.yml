@@ -126,7 +126,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/SoftFever/Orca-deps-wxWidgets
-        branch: master
+        # The same commit as GIT_TAG in deps/wxWidgets/wxWidgets.cmake.
+        commit: 139e4f2a62a9d1c40bdcf36523d94a517b14ca79
         path: ../
     cleanup:
       - "*.la"
