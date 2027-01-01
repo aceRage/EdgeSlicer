@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 16:26-0600\n"
+"POT-Creation-Date: 2026-12-31 17:34-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -52191,6 +52191,9 @@ msgstr "中樞拒絕了（%1%）。"
 msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr "拖放已切片的檔案（.gcode、.gcode.3mf）以加到工作清單"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "將已切片的檔案加到工作清單"
 
@@ -56451,6 +56454,12 @@ msgstr "不接受指向這台電腦或區域網路的連結。"
 
 msgid "The link redirects too many times."
 msgstr "連結重新導向次數過多。"
+
+msgid "Fold all on this page"
+msgstr "摺疊此頁面的所有區段"
+
+msgid "Unfold all on this page"
+msgstr "展開此頁面的所有區段"
 
 msgid "Hide the extruder pages"
 msgstr "隱藏擠出機頁面"

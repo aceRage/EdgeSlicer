@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 16:26-0600\n"
+"POT-Creation-Date: 2026-12-31 17:34-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -57875,6 +57875,9 @@ msgstr ""
 "Перетащите нарезанные файлы (.gcode, .gcode.3mf), чтобы добавить их в список "
 "заданий"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Добавить нарезанные файлы в список заданий"
 
@@ -62438,6 +62441,12 @@ msgstr "Ссылки на этот компьютер или локальную 
 
 msgid "The link redirects too many times."
 msgstr "Слишком много перенаправлений по ссылке."
+
+msgid "Fold all on this page"
+msgstr "Свернуть всё на этой странице"
+
+msgid "Unfold all on this page"
+msgstr "Развернуть всё на этой странице"
 
 msgid "Hide the extruder pages"
 msgstr "Скрыть страницы экструдеров"

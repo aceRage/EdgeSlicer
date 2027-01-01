@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 16:26-0600\n"
+"POT-Creation-Date: 2026-12-31 17:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -58776,6 +58776,9 @@ msgstr ""
 "Geslicte Dateien (.gcode, .gcode.3mf) ablegen, um sie zur Arbeitsliste "
 "hinzuzufügen"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Geslicte Dateien zur Arbeitsliste hinzufügen"
 
@@ -63478,6 +63481,12 @@ msgstr ""
 
 msgid "The link redirects too many times."
 msgstr "Der Link leitet zu oft weiter."
+
+msgid "Fold all on this page"
+msgstr "Alle auf dieser Seite einklappen"
+
+msgid "Unfold all on this page"
+msgstr "Alle auf dieser Seite ausklappen"
 
 msgid "Hide the extruder pages"
 msgstr "Extruderseiten ausblenden"

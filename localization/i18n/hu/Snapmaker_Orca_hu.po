@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 16:26-0600\n"
+"POT-Creation-Date: 2026-12-31 17:34-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -57698,6 +57698,9 @@ msgstr ""
 "Húzz ide szeletelt fájlokat (.gcode, .gcode.3mf) a Munkalistához való "
 "hozzáadáshoz"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "Szeletelt fájlok hozzáadása a Munkalistához"
 
@@ -62330,6 +62333,12 @@ msgstr ""
 
 msgid "The link redirects too many times."
 msgstr "A hivatkozás túl sokszor irányít át."
+
+msgid "Fold all on this page"
+msgstr "Összes összecsukása ezen az oldalon"
+
+msgid "Unfold all on this page"
+msgstr "Összes kibontása ezen az oldalon"
 
 msgid "Hide the extruder pages"
 msgstr "Az extruderoldalak elrejtése"

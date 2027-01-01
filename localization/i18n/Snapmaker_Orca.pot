@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 16:26-0600\n"
+"POT-Creation-Date: 2026-12-31 17:34-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -47235,6 +47235,9 @@ msgstr ""
 msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr ""
 
@@ -51311,6 +51314,12 @@ msgid "Links to this computer or a local network are not accepted."
 msgstr ""
 
 msgid "The link redirects too many times."
+msgstr ""
+
+msgid "Fold all on this page"
+msgstr ""
+
+msgid "Unfold all on this page"
 msgstr ""
 
 msgid "Hide the extruder pages"

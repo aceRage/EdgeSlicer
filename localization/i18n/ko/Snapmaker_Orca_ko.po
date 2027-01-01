@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 16:26-0600\n"
+"POT-Creation-Date: 2026-12-31 17:34-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -55238,6 +55238,9 @@ msgid "Drop sliced files (.gcode, .gcode.3mf) to add them to the Work List"
 msgstr ""
 "슬라이스한 파일(.gcode, .gcode.3mf)을 끌어다 놓아 작업 목록에 추가하세요"
 
+msgid "Export the job's file"
+msgstr ""
+
 msgid "Add sliced files to the Work List"
 msgstr "슬라이스한 파일을 작업 목록에 추가"
 
@@ -59701,6 +59704,12 @@ msgstr "이 컴퓨터나 로컬 네트워크로의 링크는 허용되지 않습
 
 msgid "The link redirects too many times."
 msgstr "링크가 너무 여러 번 리디렉션됩니다."
+
+msgid "Fold all on this page"
+msgstr "이 페이지 모두 접기"
+
+msgid "Unfold all on this page"
+msgstr "이 페이지 모두 펼치기"
 
 msgid "Hide the extruder pages"
 msgstr "압출기 페이지 숨기기"
