@@ -213,3 +213,34 @@ TEST_CASE("work list dispatch: outcome words", "[WorkList]")
     CHECK(WorkListDispatch::outcome_word(false, false, false) == "failed");
     CHECK(WorkListDispatch::outcome_word(false, false, true) == "lost");
 }
+
+TEST_CASE("work list dispatch: the warnings a Start accepted", "[WorkList]")
+{
+    using WorkListDispatch::accepted_warnings;
+    using WorkListDispatch::valid_warning_ids;
+    const std::string id = "nozzle_size:0=0.4/0.6,1=0.4/0.8";
+    CHECK(accepted_warnings(json{ { "accept_warnings", { id } } }) == std::vector<std::string>{ id });
+    CHECK(accepted_warnings(json::object()).empty());
+    CHECK(accepted_warnings(json()).empty());
+    for (const json& bad : { json(true), json("nozzle_size"), json::array(), json::array({ true }), json::array({ "" }), json::array({ "a b" }),
+                             json::array({ std::string(201, 'a') }), json(std::vector<std::string>(9, "a")) }) {
+        INFO(bad.dump());
+        CHECK_FALSE(valid_warning_ids(bad));
+        CHECK(accepted_warnings(json{ { "accept_warnings", bad } }).empty());
+    }
+}
+
+TEST_CASE("work list: a send's reason never keeps the force=1 advice", "[WorkList]")
+{
+    CHECK(plain_reason("X1C has 0.6 mm; change the nozzle; send with force=1 to ignore") == "X1C has 0.6 mm; change the nozzle");
+    CHECK(plain_reason("toolhead 2 is empty; load it, pick another, or send force=1") == "toolhead 2 is empty; load it, pick another");
+    CHECK(plain_reason("Not sent by itself: 0.6 mm; send with force=1 to ignore.") == "Not sent by itself: 0.6 mm.");
+    CHECK(plain_reason("force=1") == "");
+    CHECK(plain_reason("the printer is offline") == "the printer is offline");
+    // A list written before this: cleaned when it is read.
+    Job j           = printing_job(false);
+    j.attempt.error = "no; send with force=1 to ignore";
+    Job back;
+    REQUIRE(job_from_json(job_to_json(j), back));
+    CHECK(back.attempt.error == "no");
+}

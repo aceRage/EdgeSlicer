@@ -144,13 +144,15 @@ TEST_CASE("work list phone: a Start body is the phone's, never a dry run", "[Wor
     json       out;
     const json in = { { "rev", 7 },          { "confirm", true },          { "plate_clear", true }, { "printer", U1 },
                       { "mapping", "auto" }, { "ams_mapping", { 0, 1 } },  { "dry_run", true },     { "instance_pid", 4242 },
-                      { "force", true },     { "by", "desktop" },          { "file", "C:/x.gcode" } };
+                      { "force", true },     { "by", "desktop" },          { "file", "C:/x.gcode" },
+                      { "accept_warnings", { "nozzle_size:0=0.4/0.6" } } };
     const Reply r = Phone::body(Route::Kind::Start, in, out);
     CHECK(r.status == 200);
     CHECK(out.value("by", "") == "phone");
     CHECK_FALSE(out.contains("dry_run"));
     CHECK_FALSE(out.contains("instance_pid"));
     CHECK_FALSE(out.contains("force"));
+    CHECK_FALSE(out.contains("accept_warnings"));
     CHECK_FALSE(out.contains("file"));
     CHECK(out.value("rev", 0) == 7);
     CHECK(out.value("confirm", false));

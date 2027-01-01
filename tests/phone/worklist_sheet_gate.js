@@ -22,6 +22,10 @@
 // PR 10: "Start while closed" is Off by default; turning it on asks first (Turn on stays off until
 // "I understand" is ticked) and sends the acknowledgement; Cancel sends nothing; off needs no dialog.
 //
+// A nozzle warning a person may overrule (a Bambu printer, found by the live check) has a tick of its own:
+// Start needs it besides the plate's, sends exactly that warning's id, and every new sheet starts unticked.
+// Without the AMS the sheet names the spool holder and offers no slot.
+//
 // A pool job whose printer is only connected through the account says so and offers "Enter address...":
 // the dialog sends the address once, shows a refusal in place, closes on success; a pool nothing is
 // known for has no such button. SHOT_DIR=<folder> saves pictures of the message and the dialog.
@@ -59,9 +63,14 @@ const PRINTERS = [
     { id: 'sm:U1-GATE', name: 'U1 Lab', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true, can_auto: true },
     { id: '01P00AGATE01', name: 'P1S cloud', model: 'Bambu Lab P1S', kind: 'bambu', online: true, state: 'idle', can_send: false, can_auto: false,
       auto_why: 'Bambu Lab printers start only by hand in this version.' },
+    { id: '0948GATE0001', name: 'H2D Lab', model: 'Bambu Lab H2D', kind: 'bambu', online: true, state: 'idle', can_send: true, can_auto: false },
     { id: 'sm:U1-GATE2', name: 'U1 Two', model: 'Snapmaker U1', kind: 'snapmaker', online: true, state: 'idle', can_send: true, can_auto: true },
 ];
 const NOZZLE_TEXT = 'U1 Lab has a 0.6 mm nozzle; the file needs 0.4 mm.';
+const WARN_TEXT = 'This job was sliced for a 0.4 mm nozzle on the left extruder, and H2D Lab has 0.6 mm there.';
+const WARN_TEXT2 = 'This job was sliced for a 0.4 mm nozzle on the left extruder, and H2D Lab has 0.8 mm there.';
+const NEED_TEXT = 'Not started: ' + WARN_TEXT2.charAt(0).toLowerCase() + WARN_TEXT2.slice(1, -1) +
+    '; change the nozzle, or slice again for it. Press Start on the PC to see this warning and decide.';
 const FIL_NOTE = 'Filament not checked: U1 Lab does not report its loaded filament.';
 const CLOUD_TEXT = "Workshop U1 is reached through the Snapmaker cloud. The file is stored on Snapmaker's servers under the account signed in on the Device tab.";
 const BACK_TEXT = 'Not started: the Device tab is no longer connected to Workshop U1 through the Snapmaker cloud.';
@@ -71,6 +80,8 @@ const job = (id, state, printer, extra) => Object.assign({ id, title: 'Job ' + i
 const LIST = { rev: 7, paused: true, jobs: [
     job('j-u1', 'queued', 'sm:U1-GATE'),
     job('j-bbl', 'queued', '01P00AGATE01', { sliced_for: { printer_model: 'Bambu Lab P1S', nozzles: [0.4] } }),
+    job('j-h2d', 'queued', '0948GATE0001', { sliced_for: { printer_model: 'Bambu Lab H2D', nozzles: [0.4, 0.4] },
+        compat: { state: 'ok', block: '', text: '', notes: [], model: 'ok', nozzle: 'ok', filament: 'ok', colour: 'ok' } }),
     job('j-fix', 'queued', 'sm:U1-GATE', { mapping: 'fixed' }),
     job('j-fail', 'failed', 'sm:U1-GATE', { attempt: { id: 'a1', printer: 'sm:U1-GATE', error: 'the printer refused the print start' } }),
     job('j-unk', 'unknown', 'sm:U1-GATE'),
@@ -102,6 +113,16 @@ const SHIM = `(function(){
             var a = JSON.parse(m.slice(23));
             setTimeout(function() {
                 if (window.__sheetMode === 'hold') return;
+                if (a.printer === '0948GATE0001') { // a Bambu sheet (BambuReprint::evaluate for the Work List)
+                    var big = window.__sheetMode === 'nozzle2', off = window.__sheetMode === 'holders';
+                    window.__worklistSheet({ id: a.id, ok: true, printer: a.printer, sheet: {
+                        can_send: true, editable: off ? false : undefined, ams_off: off || undefined, warnings: [],
+                        trays: [{ id: '0-0', name: 'A1', type: 'PLA', ready: true }, { id: '254-0', name: 'Ext-L', type: 'PLA', ready: true }],
+                        filaments: [{ index: 0, type: 'PLA', colour: '#ff0000', tray: off ? '254-0' : '0-0', problems: [] }],
+                        confirm_warnings: off ? [] : [{ id: 'nozzle_size:0=0.4/' + (big ? '0.8' : '0.6'),
+                                                       text: big ? ${JSON.stringify(WARN_TEXT2)} : ${JSON.stringify(WARN_TEXT)} }] } });
+                    return;
+                }
                 // PR 11: a U1 is asked again with the picked toolheads. 'misfit': toolhead 1 has the wrong nozzle.
                 var head = a.mapping === '0:1' ? 't1' : 't0', bad = window.__sheetMode === 'misfit' && head === 't0';
                 window.__worklistSheet({ id: a.id, ok: true, printer: a.printer, sheet: {
@@ -253,6 +274,64 @@ async function main() {
         const cst = (await sentSince(n)).find(m => m.indexOf('worklist_start:') === 0);
         check('... and its Start says so to the hub', !!cst && JSON.parse(cst.slice(15)).route === 'cloud', cst);
         check('a job that came back says why', (await js(`document.querySelector('[data-job="j-back"]').textContent`)).indexOf(BACK_TEXT) >= 0);
+        await js(`window.__sheetMode = 'ok', 1`);
+
+        // ---- a warning a person may overrule: another nozzle size ----
+        const snap = async name => {
+            if (!process.env.SHOT_DIR) return;
+            const r = await S('Page.captureScreenshot', { format: 'png' });
+            fs.writeFileSync(path.join(process.env.SHOT_DIR, name), Buffer.from(r.result.data, 'base64'));
+        };
+        const goOff = () => js(`document.getElementById('start-go').disabled`);
+        const warnBox = () => js(`document.getElementById('start-warn').textContent`);
+        const tickWarn = () => js(`document.querySelector('#start-warn input').click(), 1`);
+        const tickPlate = () => js(`document.getElementById('start-plate').click(), 1`);
+        await js(`window.__sheetMode = 'nozzle', 1`);
+        n = (await js('window.__sent')).length;
+        await click('j-h2d', 'Start');
+        await sleep(300);
+        check('the sheet shows the nozzle warning before Start', (await warnBox()).indexOf(WARN_TEXT) >= 0);
+        check('... with its own tick, not ticked', await js(`document.querySelectorAll('#start-warn input').length === 1 && !document.querySelector('#start-warn input').checked`));
+        check('... and does not say "nozzle checked" above it', (await js(`document.getElementById('start-compat').textContent`)).indexOf('checked') < 0);
+        await snap('worklist_nozzle_warning.png');
+        await tickPlate();
+        check('the plate tick alone keeps Start off', await goOff());
+        await tickWarn(); await tickPlate();
+        check('the warning tick alone keeps Start off', await goOff());
+        await tickPlate();
+        check('both ticks put Start on', !(await goOff()));
+        await snap('worklist_nozzle_warning_accepted.png');
+        await js(`document.getElementById('start-cancel').click(), 1`);
+        check('nothing was sent by ticking', !(await sentSince(n)).some(m => m.indexOf('worklist_start:') === 0));
+        await click('j-h2d', 'Start');
+        await sleep(300);
+        check('a new sheet starts unticked', await js(`!document.querySelector('#start-warn input').checked`));
+        await tickPlate(); await tickWarn();
+        await js(`document.getElementById('start-go').click(), 1`);
+        await sleep(200);
+        const wst = (await sentSince(n)).find(m => m.indexOf('worklist_start:') === 0);
+        const wm = wst ? JSON.parse(wst.slice(15)) : {};
+        check('the Start names exactly the accepted warning', JSON.stringify(wm.accept_warnings) === '["nozzle_size:0=0.4/0.6"]' && !('force' in wm), wst);
+        // The nozzle was changed again before the send: the job is back with the reason, the next sheet shows the new warning.
+        await js(`(function(){ var l = JSON.parse(JSON.stringify(window.__list)); l.rev++; l.jobs.forEach(function(j) { if (j.id === 'j-h2d') j.attempt = { error: ${JSON.stringify(NEED_TEXT)} }; });
+            window.__list = l; window.__sheetMode = 'nozzle2'; window.__worklist({ ok: true, list: l, printers: window.__printers }); return 1; })()`);
+        check('a job refused for a new warning says why on its row', (await js(`document.querySelector('[data-job="j-h2d"]').textContent`)).indexOf(NEED_TEXT) >= 0);
+        await js(`document.querySelector('[data-job="j-h2d"]').scrollIntoView({ block: 'center' }), 1`);
+        await snap('worklist_nozzle_returned.png');
+        await click('j-h2d', 'Start');
+        await sleep(300);
+        check('... and its next sheet shows the new one, unticked', (await warnBox()).indexOf(WARN_TEXT2) >= 0 && await js(`!document.querySelector('#start-warn input').checked`));
+        await js(`document.getElementById('start-cancel').click(), 1`);
+        await js(`window.__sheetMode = 'holders', 1`);
+        await click('j-h2d', 'Start');
+        await sleep(300);
+        check('without the AMS the sheet names the spool holder', (await js(`document.getElementById('start-sheet').textContent`)).indexOf('Ext-L') >= 0);
+        check('... and offers no slot that would be ignored', await js(`!document.querySelector('#start-sheet select')`));
+        check('... and no warning tick is left over', (await warnBox()) === '');
+        await snap('worklist_spool_holder.png');
+        await js(`document.getElementById('start-cancel').click(), 1`);
+        check('a sheet without such a warning sends no acceptance', !('accept_warnings' in msg));
+        check('the page never says force=1', (await js(`document.body.textContent`)).indexOf('force=1') < 0);
         await js(`window.__sheetMode = 'ok', 1`);
 
         // ---- PR 11: toolheads chosen when the job was queued, and picking another one ----

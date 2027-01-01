@@ -112,7 +112,8 @@ Reply body(Route::Kind kind, const json& in, json& out)
         break; // the printer is in the path; who said it is the phone
     case Route::Kind::Start:
         // The confirm sheet's ticks and the mapping the person picked. Never a dry run, never a
-        // window of the phone's choosing, never forced: those keys are not copied.
+        // window of the phone's choosing, never forced, no accepted warning (accept_warnings: the phone
+        // shows none, so a send that meets one comes back with the reason): those keys are not copied.
         for (const char* k : { "rev", "printer", "confirm", "plate_clear", "mapping", "ams_mapping" }) copy_key(in, out, k);
         out["by"] = "phone";
         break;

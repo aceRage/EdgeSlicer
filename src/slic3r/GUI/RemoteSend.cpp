@@ -1243,6 +1243,8 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
     br.nozzle_offset_cali = req.nozzle_offset_cali;
     br.force              = req.force;
     br.preview            = preview != nullptr;
+    br.worklist           = !req.worklist_job.empty();
+    if (!req.worklist_auto) br.accepted_warnings = req.accepted_warnings;
 
     auto       ev         = std::make_shared<BambuReprint::Evaluation>();
     auto       p          = std::make_shared<Prepared>();
@@ -1300,6 +1302,8 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
         ev->use_ams = ev->use_ams && obj->has_ams();
     }, 20000);
     if (!ran) return { 503, "the slicer is busy" };
+    if (ev->status != 200 && ev->needs_person && !automatic)
+        return { PREPARE_NEEDS_PERSON, "Not started: " + ev->error + ". Press Start on the PC to see this warning and decide." };
     if (ev->status != 200) return { ev->status, ev->error };
     // The record's model against the target's, by name (#159): the same rule the Reprint list applies.
     if (!same_printer) {
@@ -1656,7 +1660,9 @@ static json send_sheet_of(const Request& req_in, const std::string& mode, const 
             s.nozzle = f.nozzle;
             if (h >= 0 && h < (int) p->toolheads.size()) s.misfit = SnapmakerLan::nozzle_misfit(f, p->toolheads[h]);
         }
-        SliceV1::check_toolheads(sheet, req_in.force);
+        // The Work List never sends past an empty toolhead, so its sheet says so (the preview runs with force on).
+        const bool worklist = !req_in.worklist_job.empty();
+        SliceV1::check_toolheads(sheet, req_in.force && !worklist, !worklist);
         unload = { { "supported", p->unload_supported }, { "value", p->unload_at_end } };
         if (p->cloud) {
             sheet.warnings.push_back(p->printer_name + " is reached through the Snapmaker cloud. The file is stored on Snapmaker's servers "
@@ -1988,7 +1994,8 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
                     if (!f.used || (size_t) f.index >= p->mapping.size()) continue;
                     const int h = p->mapping[f.index];
                     if (h >= 0 && h < (int) p->toolheads.size() && !p->toolheads[h].loaded)
-                        return { 409, "toolhead " + std::to_string(h + 1) + " is empty; load it, pick another, or send force=1" };
+                        return { 409, "toolhead " + std::to_string(h + 1) + " is empty; load it" +
+                                          (req.worklist_job.empty() ? ", pick another, or send force=1" : " or pick another toolhead") };
                 }
         }
         out = p;
