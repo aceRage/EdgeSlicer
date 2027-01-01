@@ -10069,8 +10069,8 @@ void PrintConfigDef::init_fff_params()
     // EdgeSlicer (PrimeIntoModel.hpp). A capability of the printer, set by its profile.
     def = this->add("toolchange_prime_in_model", coBool);
     def->label = L("Prime in the model without a prime tower");
-    def->tooltip = L("With the prime tower off, \"Flush into objects' infill\" and \"Flush into objects' support\" prime each tool in "
-                     "the infill or support of its layer, before it prints walls. "
+    def->tooltip = L("With the prime tower off, \"Flush into objects' infill\" primes each tool in the infill of its layer, before it "
+                     "prints walls. With \"Flush into objects' support\" on as well, it also uses the support. "
                      "Only for tool changers whose tool change G-code waits until the new tool is hot.");
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(false));
@@ -12501,7 +12501,7 @@ void PrintConfigDef::init_fff_params()
         "If the walls are printed with transparent filament, the mixed color infill will be seen outside. "
         "It will not take effect, unless the prime tower is enabled. "
         "The Snapmaker U1 can also use it without a prime tower: after a tool change, the new tool then primes in the infill before it prints walls. "
-        "That does not work with \"Exclude objects\" on or when printing by object.");
+        "With \"Exclude objects\" on, it primes only in the object that it prints next. This does not work when printing by object.");
     def->set_default_value(new ConfigOptionBool(false));
 
     // EdgeSlicer, light wall protection (LightWallProtection.hpp).
@@ -12549,8 +12549,8 @@ void PrintConfigDef::init_fff_params()
         "Ignored for an object whose Support interface filament source is set to "
         "Nearest wall - its support keeps the color already matched to it instead "
         "of being used for purging. "
-        "The Snapmaker U1 can also use it without a prime tower: after a tool change, the new tool then primes in the support before it prints walls. "
-        "That does not work with \"Exclude objects\" on or when printing by object.");
+        "The Snapmaker U1 can also use it without a prime tower, but only together with \"Flush into objects' infill\": "
+        "after a tool change, the new tool then primes in the support too.");
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("flush_into_objects", coBool);

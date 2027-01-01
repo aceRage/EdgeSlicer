@@ -1527,7 +1527,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("toolchange_cyclic_order", use_cyclic_ordering);
     toggle_line("toolchange_cyclic_first_layer", use_cyclic_ordering);
 
-    // A tool changer that primes in the infill or support without a tower (PrimeIntoModel.hpp).
+    // A tool changer that primes in the infill (and support) without a tower (PrimeIntoModel.hpp).
     const bool primes_in_model = !have_prime_tower && !bSEMM && have_multiple_filaments &&
                                  preset_bundle->printers.get_edited_preset().config.has("toolchange_prime_in_model") &&
                                  preset_bundle->printers.get_edited_preset().config.opt_bool("toolchange_prime_in_model");
@@ -1540,8 +1540,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // Fast also changes the filament-change flush, so the row stays without a tower too.
     toggle_line("prime_volume_mode", is_BBL_Printer);
 
-    for (auto el : {"flush_into_infill", "flush_into_support"})
-        toggle_field(el, have_prime_tower || primes_in_model);
+    toggle_field("flush_into_infill", have_prime_tower || primes_in_model);
+    // Without a tower, the infill option switches the priming on and support only adds to it.
+    toggle_field("flush_into_support", have_prime_tower || (primes_in_model && config->opt_bool("flush_into_infill")));
     toggle_field("flush_into_objects", have_prime_tower);
 
     // Light wall protection only works on what is flushed into the infill: with a second filament, a prime tower and tool

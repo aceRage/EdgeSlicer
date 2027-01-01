@@ -4511,6 +4511,16 @@ std::vector<const PrintInstance*> sort_object_instances_by_model_order(const Pri
     return instances;
 }
 
+std::vector<const PrintInstance*> print_object_instances_by_layer(const Print& print)
+{
+    // By default, order object instances using a nearest neighbor search. The first layer calibration always prints
+    // in the object list's order: the strips, then from the highest squares to the lowest.
+    return print.config().print_order == PrintOrder::Default && print.calib_mode() != CalibMode::Calib_First_Layer ?
+               chain_print_object_instances(print) :
+               // Otherwise same order as the object list
+               sort_object_instances_by_model_order(print);
+}
+
 enum BambuBedType {
     bbtUnknown              = 0,
     bbtCoolPlate            = 1,
@@ -4934,21 +4944,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         // Model::custom_gcode_per_print_z. Therefore initialize the printing extruders from there.
         // (Mixed color sublayer: ToolOrdering lists every Ratio pass filament too, see collect_extruder_statistics.)
         this->set_extruders(tool_ordering.all_extruders());
-        print_object_instances_ordering =
-            // By default, order object instances using a nearest neighbor search. The first layer calibration always prints
-            // in the object list's order: the strips, then from the highest squares to the lowest.
-            print.config().print_order == PrintOrder::Default && print.calib_mode() != CalibMode::Calib_First_Layer ?
-                                                                chain_print_object_instances(print)
-                                                                // Otherwise same order as the object list
-                                                                :
-                                                                sort_object_instances_by_model_order(print);
+        print_object_instances_ordering = print_object_instances_by_layer(print);
     }
     m_prime_into_model        = PrimeIntoModelCount();
     m_prime_into_model.active = ! has_wipe_tower && prime_into_model_state(print).active();
-    if (m_prime_into_model.active) {
-        m_prime_into_model.need             = print.config().prime_volume.value;
-        m_prime_into_model.first_use_primed = printer_primes_first_use(print.config());
-    }
+    if (m_prime_into_model.active)
+        m_prime_into_model.need = print.config().prime_volume.value;
     if (initial_extruder_id == (unsigned int) -1) {
         // Nothing to print!
         initial_extruder_id             = 0;
@@ -11493,7 +11494,8 @@ LayerResult GCode::process_layer(const Print& print,
             if (m_shared_pass_layer.active && ! gcode_toolchange.empty())
                 m_shared_pass_layer.after_change = true;
         }
-        if (changed_without_tower || !gcode_toolchange.empty()) {
+        const bool changed_tool = changed_without_tower || !gcode_toolchange.empty();
+        if (changed_tool) {
             // Disable vase mode for layers that has toolchange
             result.spiral_vase_enable = false;
             gcode_toolchange += this->object_temperature_after_change(extruder_id);
@@ -11503,6 +11505,13 @@ LayerResult GCode::process_layer(const Print& print,
         // let analyzer tag generator aware of a role type change
         if (layer_tools.has_wipe_tower && m_wipe_tower)
             m_last_processor_extrusion_role = erWipeTower;
+        if (changed_tool && m_prime_into_model.active) {
+            // The new tool may go on with the kind of line the last one ended with: name it again for the preview.
+            m_last_processor_extrusion_role = erNone;
+            const WipingExtrusions &marked  = const_cast<LayerTools &>(layer_tools).wiping_extrusions();
+            m_prime_into_model.planned      = marked.planned_priming(extruder_id);
+            m_prime_into_model.limited      = marked.priming_lost_to_exclude_object(extruder_id);
+        }
 
         emit_combined_skirts(extruder_id, true);
 
@@ -11811,12 +11820,7 @@ LayerResult GCode::process_layer(const Print& print,
         // We are almost ready to print. However, we must go through all the objects twice to print the the overridden extrusions first
         // (infill/perimeter wiping feature):
         std::vector<ObjectByExtruder::Island::Region> by_region_per_copy_cache;
-        // Before the first pass: what printed until here (matched support, chosen brims) started unprimed.
-        const double prime_start = m_prime_into_model.pending ? m_writer.extruder()->extruded_volume() : 0.;
         for (int print_wipe_extrusions = is_anything_overridden; print_wipe_extrusions >= 0; --print_wipe_extrusions) {
-            if (print_wipe_extrusions == 0 && m_prime_into_model.pending)
-                gcode += this->prime_into_model_measured(extruder_id, m_writer.extruder()->extruded_volume() - prime_start,
-                                                         const_cast<LayerTools &>(layer_tools).wiping_extrusions().planned_priming(extruder_id));
             if (is_anything_overridden && print_wipe_extrusions == 0)
                 gcode += "; PURGING FINISHED\n";
 
@@ -14020,6 +14024,8 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
 {
     // Object filament overrides PR 2: the object's flow-cap marker, before the travel to the path.
     std::string gcode = this->object_override_extrusion_state();
+    if (m_prime_into_model.pending)
+        gcode += this->prime_into_model_measure(path.role());
 
     const std::string  bridge_description = is_bridge(path.role()) ? path_description + " (bridge)" : std::string();
     const std::string &description        = bridge_description.empty() ? path_description : bridge_description;
@@ -16699,40 +16705,76 @@ std::string GCode::switch_off_later_objects_tools(const std::vector<unsigned int
     return gcode;
 }
 
-void GCode::prime_into_model_tool_change(unsigned int filament)
+void GCode::prime_into_model_tool_change(unsigned int filament, const std::string &gcode)
 {
     PrimeIntoModelCount &count     = m_prime_into_model;
     const bool           first_use = count.used.insert(filament).second;
-    // The start G-code primes the first tool of the print.
-    count.pending = m_writer.extruder() != nullptr && ! (first_use && count.first_use_primed);
+    if (count.pending)
+        // The last tool printed nothing that is seen.
+        ++ count.primed;
+    count.pending = ! (first_use && primes_first_use(gcode));
+    count.start   = m_writer.extruder()->extruded_volume();
+    count.planned = 0.;
+    count.limited = false;
     if (count.pending)
         ++ count.changes;
 }
 
-std::string GCode::prime_into_model_measured(unsigned int filament, double extruded, double planned)
+std::string GCode::prime_into_model_measure(ExtrusionRole role)
 {
-    PrimeIntoModelCount &count = m_prime_into_model;
-    count.pending     = false;
+    switch (role) {
+    case erInternalInfill:
+        // Without a top or bottom shell it is seen.
+        if (m_config.top_shell_layers.value == 0 || m_config.bottom_shell_layers.value == 0)
+            break;
+        [[fallthrough]];
+    case erSolidInfill:
+    case erSupportMaterial:
+    case erSupportMaterialInterface:
+    case erSupportTransition:
+    case erSkirt:
+    case erBrim:
+        return {};
+    default:
+        break;
+    }
+
+    PrimeIntoModelCount &count     = m_prime_into_model;
+    const unsigned int   filament  = m_writer.extruder()->id();
+    const double         extruded  = m_writer.extruder()->extruded_volume() - count.start;
+    count.pending                  = false;
     // The lines may have been simplified after they were measured for the plan.
     const bool primed = extruded > 0.99 * count.need;
     if (primed)
         ++ count.primed;
-    else if (planned > count.need - EPSILON)
-        BOOST_LOG_TRIVIAL(error) << "Prime into the model: filament " << filament + 1 << " was to extrude " << planned << " mm3 first and did "
-                                 << extruded << " mm3, layer " << m_layer_index;
+    else if (count.limited)
+        ++ count.lost_to_exclude_object;
+    if (! primed && count.planned > count.need - EPSILON)
+        BOOST_LOG_TRIVIAL(error) << "Prime into the model: filament " << filament + 1 << " was to extrude " << count.planned
+                                 << " mm3 first and did " << extruded << " mm3, layer " << m_layer_index;
     return Slic3r::format("; PRIME IN MODEL: filament %1%, %2% of %3% mm3%4%\n", filament + 1, float_to_string_decimal_point(extruded, 1),
                           float_to_string_decimal_point(count.need, 1), primed ? "" : ", not primed");
 }
 
 void GCode::prime_into_model_notice(Print &print)
 {
-    std::string text;
-    if (m_prime_into_model.active) {
-        const size_t missed = m_prime_into_model.changes - m_prime_into_model.primed;
-        if (missed > 0)
+    std::string          text;
+    PrimeIntoModelCount &count = m_prime_into_model;
+    if (count.active) {
+        if (count.pending) {
+            count.pending = false;
+            ++ count.primed;
+        }
+        const size_t missed = count.changes - count.primed;
+        if (count.lost_to_exclude_object > 0)
+            text = Slic3r::format(_(L("%1% of %2% tool changes start without enough priming, %3% of them because \"Exclude objects\" is on: a tool then "
+                                      "primes only in the object that it prints next. Turn it off to prime more of them, or turn on the prime "
+                                      "tower to prime all.")),
+                                  missed, count.changes, count.lost_to_exclude_object);
+        else if (missed > 0)
             text = Slic3r::format(_(L("%1% of %2% tool changes start without enough priming, because their layers have too little infill or "
                                       "support for it. To prime every change, turn on the prime tower.")),
-                                  missed, m_prime_into_model.changes);
+                                  missed, count.changes);
     } else
         text = prime_into_model_refusal_text(prime_into_model_state(print));
     if (! text.empty())
@@ -16743,8 +16785,20 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 {
     if (!m_writer.need_toolchange(extruder_id))
         return "";
-    if (m_prime_into_model.active)
-        this->prime_into_model_tool_change(extruder_id);
+    // The start G-code primes the first tool of the print.
+    const bool  first = m_writer.extruder() == nullptr;
+    std::string gcode = this->set_extruder_with_baselines(extruder_id, print_z, by_object, defer_temp_wait, priming);
+    if (m_prime_into_model.active) {
+        if (first)
+            m_prime_into_model.used.insert(extruder_id);
+        else
+            this->prime_into_model_tool_change(extruder_id, gcode);
+    }
+    return gcode;
+}
+
+std::string GCode::set_extruder_with_baselines(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming)
+{
     // Object filament overrides PR 2: the outgoing filament's own pressure advance before the tool change (D13), so a
     // new filament that sets none keeps what it kept before. Empty without an object's pressure advance in force.
     if (!this->object_override_change_pending())

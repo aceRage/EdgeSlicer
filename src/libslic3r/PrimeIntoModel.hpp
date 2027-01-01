@@ -7,10 +7,13 @@
 
 // Priming a tool changer's filament in the model, without a prime tower.
 //
-// With the prime tower off and "Flush into objects' infill" or "Flush into objects' support" on, a tool that was just
-// picked up first prints sparse infill or support that its layer prints anyway, until its prime volume (prime_volume, what
-// the tower would take) is through the nozzle. Its other extrusions, the visible walls among them, come after that. No
-// line is added and no density changes.
+// With the prime tower off and "Flush into objects' infill" on, a tool that was just picked up first prints sparse infill
+// that its layer prints anyway, until its prime volume (prime_volume, what the tower would take) is through the nozzle. Its
+// other extrusions, the visible walls among them, come after that. No line is added and no density changes. With "Flush into
+// objects' support" on as well, support is used too; that option is on by default, so alone it does nothing here.
+//
+// With "Exclude objects" on, a tool primes only in the copy of an object that it starts its visible lines in anyway (see
+// own_first_copy()), so skipping an object leaves every tool as it would be without the priming.
 //
 // Only on printers whose profile says so (toolchange_prime_in_model, the Snapmaker U1): their tool change waits for the
 // temperature by itself, and each tool holds one filament, so a change needs a prime, not a flush of another colour.
@@ -21,7 +24,7 @@
 // How it runs:
 //   Print::process()          plan_prime_into_model(), right after the tool ordering of a plate without a tower
 //   WipingExtrusions          mark_priming() gives the parts to the incoming tool, as a flush into infill does
-//   GCode::process_layer()    prints them first, measures what came out and counts the changes that got less
+//   GCode::process_layer()    prints them first, measures what came out before the first visible line and counts the changes that got less
 
 namespace Slic3r {
 
@@ -31,14 +34,13 @@ class ToolOrdering;
 
 struct PrimeIntoModelState
 {
-    enum class Refusal { None, ExcludeObject, ByObject, SpiralVase, SmoothTimelapse };
+    enum class Refusal { None, ByObject, SpiralVase, SmoothTimelapse };
 
-    // The printer can do it, the plate has tool changes and no tower, and a flush option asks for it.
+    // The printer can do it, the plate has tool changes and no tower, and "Flush into objects' infill" asks for it.
     bool    requested = false;
     Refusal refusal   = Refusal::None;
-    // "Flush into objects' infill" is on. The support option is on by default, so it alone is no reason for a notice when
-    // the plate is refused.
-    bool    into_infill = false;
+    // "Exclude objects" is on: a tool primes only in the copy it starts in.
+    bool    own_object_only = false;
 
     bool    active() const { return requested && refusal == Refusal::None; }
 };
@@ -53,8 +55,9 @@ std::string prime_into_model_refusal_text(const PrimeIntoModelState &state);
 // temperature of each inside the recommended range of both, and nozzles of one size.
 bool filaments_prime_each_other(const PrintConfig &config, unsigned int a, unsigned int b);
 
-// Whether the printer primes a tool by itself the first time a print uses it (the U1's change G-code asks the firmware to).
-bool printer_primes_first_use(const PrintConfig &config);
+// Whether a tool change G-code, or its template, asks the printer to prime the tool: SM_PRINT_PREEXTRUDE_FILAMENT. Snapmaker
+// U1 firmware does that over the waste bin, and only at the tool's first use in the print, however often it is asked.
+bool primes_first_use(const std::string &change_gcode);
 
 // A part of the layer that the incoming tool may print first.
 struct PrimingPart

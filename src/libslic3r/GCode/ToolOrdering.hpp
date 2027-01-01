@@ -58,12 +58,17 @@ public:
 
     // Without a prime tower: marks parts of the layer that `incoming` prints first, until `need` mm3 are through its nozzle
     // (PrimeIntoModel.hpp).
-    void   mark_priming(const Print &print, const SupportReach &reach, unsigned int incoming, double need);
+    // `order`: the layer's filaments as the export prints them. `visits`: with "Exclude objects" on, the copies in the
+    // export's order; otherwise null.
+    void   mark_priming(const Print &print, const SupportReach &reach, unsigned int incoming, double need,
+                        const std::vector<unsigned int> &order, const std::vector<const PrintInstance *> *visits);
     // The mm3 marked for it that way.
     double planned_priming(unsigned int filament) const {
         auto it = m_priming.find(filament);
         return it == m_priming.end() ? 0. : it->second;
     }
+    // Whether the layer has enough to prime it in, but not where "Exclude objects" allows it.
+    bool   priming_lost_to_exclude_object(unsigned int filament) const { return m_priming_lost_to_exclude_object.count(filament) > 0; }
 
     bool is_overriddable(const ExtrusionEntityCollection& ee, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) const;
     bool is_overriddable_and_mark(const ExtrusionEntityCollection& ee, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) {
@@ -130,6 +135,7 @@ private:
     std::map<const PrintObject*, int> support_intf_map;
     // By filament, the mm3 mark_priming() marked for it.
     std::map<unsigned int, double> m_priming;
+    std::set<unsigned int>         m_priming_lost_to_exclude_object;
     bool something_overridable = false;
     bool something_overridden = false;
     const LayerTools* m_layer_tools = nullptr;    // so we know which LayerTools object this belongs to

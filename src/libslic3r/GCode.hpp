@@ -469,6 +469,8 @@ public:
                                  bool priming = false);
     // Print by object, after the start G-code: M104 S0 for the tools that only later objects print with.
     std::string     switch_off_later_objects_tools(const std::vector<unsigned int> &printed, const std::vector<unsigned int> &first_object);
+    // set_extruder() without the count of primed tool changes (PrimeIntoModel.hpp).
+    std::string     set_extruder_with_baselines(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming);
     // set_extruder() without the object pressure advance restore (object filament overrides PR 2).
     std::string     set_extruder_impl(unsigned int extruder_id, double print_z, bool by_object, bool defer_temp_wait, bool priming);
     // Emit PA for this filament's active flow variant (Standard / High-Flow), not raw column = id.
@@ -1220,18 +1222,21 @@ private:
     // without any effect) on every other print.
     struct PrimeIntoModelCount {
         bool                   active    = false;
-        bool                   first_use_primed = false; // the printer primes a tool's first use itself: not counted
         double                 need      = 0.;           // mm3 per tool change
         std::set<unsigned int> used;
         size_t                 changes   = 0;            // that need priming
-        size_t                 primed    = 0;            // of them, those that got it before anything else was printed
-        bool                   pending   = false;        // the tool in use was changed to and has not been measured yet
+        size_t                 primed    = 0;            // of them, those that got it before the first visible line
+        size_t                 lost_to_exclude_object = 0; // of the others, those that "Exclude objects" kept from it
+        bool                   pending   = false;        // the tool in use was changed to and printed no visible line yet
+        double                 start     = 0.;           // pending: what the tool had extruded at the change, mm3
+        double                 planned   = 0.;           // pending: what was marked for it, mm3
+        bool                   limited   = false;        // pending: "Exclude objects" kept it from enough
     } m_prime_into_model;
-    // A tool change is written: count it and wait for its first extrusions.
-    void prime_into_model_tool_change(unsigned int filament);
-    // `extruded`: the mm3 that came out of the tool since the change, before the extrusions that nothing was marked for.
-    // Returns a comment for the G-code.
-    std::string prime_into_model_measured(unsigned int filament, double extruded, double planned);
+    // A tool change is written (`gcode`): count it, unless the printer primes the tool at it, and wait for its first lines.
+    void prime_into_model_tool_change(unsigned int filament, const std::string &gcode);
+    // Before a line of `role`. At the first visible one after a tool change: measures what came out of the tool until then.
+    // Returns a comment for the G-code, or nothing.
+    std::string prime_into_model_measure(ExtrusionRole role);
     // The slicing notice: the plate is refused, or how many changes got too little.
     void prime_into_model_notice(Print &print);
     // Reads the test from the print's calibration parameters. Throws a SlicingError when the plate, the process or an offset
@@ -1390,6 +1395,8 @@ private:
 };
 
 std::vector<const PrintInstance*> sort_object_instances_by_model_order(const Print& print, bool init_order = false);
+// Printed by layer: the order in which every tool visits the copies on every layer.
+std::vector<const PrintInstance*> print_object_instances_by_layer(const Print& print);
 
 // The overhang data ExtrusionQualityEstimator needs for the object layers in `layers` that process_layer() prepares it
 // for, computed ahead of the generator. `overhang_fan`: the overhang fan can switch on (Orca #14788), which
