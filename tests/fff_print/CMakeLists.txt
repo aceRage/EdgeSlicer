@@ -148,6 +148,7 @@ add_executable(${_TEST_NAME}_tests
 	test_status_callback_race.cpp
 	test_modifier_effect.cpp
 	test_tree_support_determinism.cpp
+	test_organic_interface_gcode_determinism.cpp
 	test_slicing_thread_cap.cpp
 	test_low_ram_release.cpp
 	test_export_again.cpp
