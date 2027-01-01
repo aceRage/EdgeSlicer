@@ -130,6 +130,11 @@
       </div>
       <div id="plug-error" class="notice" hidden><span id="plug-error-text"></span></div>
       <div id="plug-host-fallback" class="notice" hidden><span id="plug-host-fallback-text"></span></div>
+      <!-- Plugins that run without the sandbox (HomePluginsLogic: no_sandbox_count). -->
+      <div id="plug-nosandbox" class="notice" role="status" hidden>
+        <span id="plug-nosandbox-text"></span>
+        <button id="plug-nosandbox-review" class="btn" type="button" aria-pressed="false"></button>
+      </div>
       <div class="grid" id="plugins-grid"></div>
       <div class="empty" id="plugins-empty" hidden>
         <p id="plugins-empty-text"></p>

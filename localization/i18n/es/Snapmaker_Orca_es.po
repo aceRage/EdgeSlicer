@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 11:15-0600\n"
+"POT-Creation-Date: 2027-01-01 15:22-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -20504,6 +20504,17 @@ msgid ""
 "A plugin you approved on this computer but that no shipped publisher key "
 "signs. Only applies to signed release builds; developer builds always allow "
 "them."
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox"
+msgstr ""
+
+msgid ""
+"Adds \"Run without the sandbox\" to each plugin's menu in Home > Plugins. A "
+"plugin you switch runs like a normal program on this computer: it can read "
+"and change your files, your printers' access codes and your sign-in data, "
+"use the network, and start other programs. Off: every plugin runs in the "
+"sandbox."
 msgstr ""
 
 msgid "Troubleshooting"
@@ -47620,6 +47631,35 @@ msgstr ""
 "Introduzca un nombre de host o una dirección IP, con un puerto opcional, o "
 "una URL http:// o https:// completa."
 
+msgid "Sandbox"
+msgstr ""
+
+msgid "No sandbox"
+msgstr ""
+
+msgid "Sandbox unavailable (Run anyway)"
+msgstr ""
+
+msgid "Run without the sandbox..."
+msgstr ""
+
+msgid "Use the sandbox again"
+msgstr ""
+
+msgid "Installing its Python packages..."
+msgstr ""
+
+msgid ""
+"This plugin runs in the sandbox: it reaches only its own folder and what you "
+"allow here."
+msgstr ""
+
+msgid ""
+"This plugin runs without the sandbox. It can read and change any of your "
+"files and use the network, like any program you run. The permissions below "
+"do not limit it."
+msgstr ""
+
 msgid "Invalid permission save request."
 msgstr "Solicitud de guardado de permisos no válida."
 
@@ -47936,6 +47976,7 @@ msgstr ""
 "Este plugin no es de confianza. Apruébelo al instalarlo desde un archivo "
 "local, o instale un paquete firmado por un editor de confianza."
 
+#. TRN %1% is the publisher that signed a plugin.
 #, boost-format
 msgid "Signed by %1%"
 msgstr "Firmado por %1%"
@@ -47961,6 +48002,11 @@ msgstr ""
 #, boost-format
 msgid "Plugin package must be a .py or .whl file, got: %1%"
 msgstr "El paquete del plugin debe ser un archivo .py o .whl; se recibió: %1%"
+
+#, boost-format
+msgid ""
+"Files left over from an earlier run of the plugin could not be deleted: %1%"
+msgstr ""
 
 #. TRN %1% is the dependency file, %2% the error detail.
 #, boost-format
@@ -48087,6 +48133,122 @@ msgstr ""
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr "Error del plugin de la canalización de laminado '%1%': %2%"
 
+msgid "Python plugins are turned off in Preferences."
+msgstr ""
+
+msgid ""
+"The plugin was stopped because its sandbox setting changed. Run it again."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The OS sandbox could not be applied for \"%1%\".\n"
+"\n"
+"Without an OS sandbox the plugin runs with this account's filesystem and "
+"network access. The default is not to run it.\n"
+"\n"
+"%2%"
+msgstr ""
+"No se ha podido aplicar el aislamiento (sandbox) del sistema operativo a "
+"\"%1%\".\n"
+"\n"
+"Sin un aislamiento del sistema operativo, el plugin se ejecuta con el acceso "
+"al sistema de archivos y a la red de esta cuenta. Por defecto no se "
+"ejecuta.\n"
+"\n"
+"%2%"
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to devices on your local network.\n"
+"\n"
+"Allow it only if you trust this plugin with your printers and other devices "
+"at home or at work. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" quiere comunicarse con dispositivos de su red local.\n"
+"\n"
+"Permítalo solo si confía a este plugin sus impresoras y otros dispositivos "
+"de casa o del trabajo. Puede cambiarlo más adelante en Página de inicio > "
+"Plugins."
+
+#, boost-format
+msgid ""
+"\"%1%\" wants to talk to services on this computer: %2%\n"
+"\n"
+"EdgeSlicer passes its web requests on to these ports only, for example a "
+"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
+"plugin with those services. You can change this later in Home > Plugins."
+msgstr ""
+"\"%1%\" quiere comunicarse con servicios de este ordenador: %2%\n"
+"\n"
+"EdgeSlicer transmite sus peticiones web solo a estos puertos, por ejemplo a "
+"un Spoolman, Moonraker u OctoPrint locales. Permítalo solo si confía a este "
+"plugin esos servicios. Puede cambiarlo más adelante en Página de inicio > "
+"Plugins."
+
+msgid "Localhost access"
+msgstr "Acceso a localhost"
+
+msgid "Local network access"
+msgstr "Acceso a la red local"
+
+msgid "Don't allow"
+msgstr "No permitir"
+
+msgid "Allow"
+msgstr "Permitir"
+
+msgid ""
+"The plugin's files changed while the question was open, so it stays in the "
+"sandbox."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "Run \"%1%\" without the sandbox?"
+msgstr ""
+
+msgid ""
+"Without the sandbox this plugin gets your full user rights on this computer, "
+"like any program you run:"
+msgstr ""
+
+msgid ""
+"It can read and change any of your files, including EdgeSlicer's saved "
+"printer access codes and sign-in data. EdgeSlicer cannot keep these secrets "
+"from it."
+msgstr ""
+
+msgid "It can use the internet and your local network freely."
+msgstr ""
+
+msgid "It can start other programs."
+msgstr ""
+
+msgid "It can change EdgeSlicer's settings and your other plugins."
+msgstr ""
+
+msgid ""
+"EdgeSlicer will stop asking before it does these things, and cannot undo "
+"what it does. Only choose this for a plugin whose author you trust."
+msgstr ""
+
+msgid ""
+"This EdgeSlicer is a Flatpak: Flatpak still limits what the plugin can reach."
+msgstr ""
+
+msgid "I understand this plugin will have full access to this computer"
+msgstr ""
+
+msgid "Plugin sandbox unavailable"
+msgstr "Aislamiento de plugins no disponible"
+
+msgid "Don't run"
+msgstr "No ejecutar"
+
+msgid "Run anyway"
+msgstr "Ejecutar de todos modos"
+
 msgid "Missing plugin"
 msgstr "Falta un plugin"
 
@@ -48160,18 +48322,6 @@ msgstr ""
 
 msgid "Some of the plugin's files could not be deleted."
 msgstr "No se han podido borrar algunos de los archivos del plugin."
-
-msgid "Localhost access"
-msgstr "Acceso a localhost"
-
-msgid "Local network access"
-msgstr "Acceso a la red local"
-
-msgid "Don't allow"
-msgstr "No permitir"
-
-msgid "Allow"
-msgstr "Permitir"
 
 msgid "The localhost setting could not be saved."
 msgstr "No se ha podido guardar el ajuste de localhost."
@@ -48281,6 +48431,49 @@ msgstr "Este plugin no tiene ninguna capacidad de script que ejecutar."
 
 msgid "The script could not be started."
 msgstr "No se ha podido iniciar el script."
+
+msgid "Run without the sandbox"
+msgstr ""
+
+msgid "Keep the sandbox"
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, boost-format
+msgid "%1% was updated and runs in the sandbox again."
+msgstr ""
+
+msgid ""
+"This plugin cannot run without the sandbox: it is not approved, or the "
+"option is off in Preferences."
+msgstr ""
+
+msgid "Approved on this computer, not signed"
+msgstr ""
+
+#. TRN %1% is the reason.
+#, boost-format
+msgid ""
+"The plugin stays in the sandbox: its Python packages could not be installed "
+"for it alone: %1%"
+msgstr ""
+
+msgid "The sandbox setting could not be saved."
+msgstr ""
+
+msgid ""
+"Each plugin still runs in the sandbox until you choose \"Run without the "
+"sandbox\" for it in Home > Plugins. A plugin you switch can then read and "
+"change any of your files and use the network, like any program you run."
+msgstr ""
+
+msgid ""
+"You chose this before for these plugins, so they run without the sandbox "
+"again:"
+msgstr ""
+
+msgid "Allow plugins to run without the sandbox?"
+msgstr ""
 
 msgid "Nothing is printing."
 msgstr "No se está imprimiendo nada."
@@ -53185,7 +53378,15 @@ msgstr "Catálogo"
 msgid "Early slicing steps run unsandboxed in-process"
 msgstr ""
 
-msgid "Running unsandboxed"
+msgid "No sandbox at next use"
+msgstr ""
+
+#. TRN %s is a number.
+#, c-format
+msgid "%s plugins run without the sandbox"
+msgstr ""
+
+msgid "1 plugin runs without the sandbox"
 msgstr ""
 
 msgid "Revoke unsandboxed run"
@@ -61878,61 +62079,6 @@ msgstr "El sistema de plugins se está cerrando."
 
 msgid "Plugin permission request denied"
 msgstr "Solicitud de permiso del plugin denegada"
-
-#, boost-format
-msgid ""
-"The OS sandbox could not be applied for \"%1%\".\n"
-"\n"
-"Without an OS sandbox the plugin runs with this account's filesystem and "
-"network access. The default is not to run it.\n"
-"\n"
-"%2%"
-msgstr ""
-"No se ha podido aplicar el aislamiento (sandbox) del sistema operativo a "
-"\"%1%\".\n"
-"\n"
-"Sin un aislamiento del sistema operativo, el plugin se ejecuta con el acceso "
-"al sistema de archivos y a la red de esta cuenta. Por defecto no se "
-"ejecuta.\n"
-"\n"
-"%2%"
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to devices on your local network.\n"
-"\n"
-"Allow it only if you trust this plugin with your printers and other devices "
-"at home or at work. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" quiere comunicarse con dispositivos de su red local.\n"
-"\n"
-"Permítalo solo si confía a este plugin sus impresoras y otros dispositivos "
-"de casa o del trabajo. Puede cambiarlo más adelante en Página de inicio > "
-"Plugins."
-
-#, boost-format
-msgid ""
-"\"%1%\" wants to talk to services on this computer: %2%\n"
-"\n"
-"EdgeSlicer passes its web requests on to these ports only, for example a "
-"local Spoolman, Moonraker or OctoPrint. Allow it only if you trust this "
-"plugin with those services. You can change this later in Home > Plugins."
-msgstr ""
-"\"%1%\" quiere comunicarse con servicios de este ordenador: %2%\n"
-"\n"
-"EdgeSlicer transmite sus peticiones web solo a estos puertos, por ejemplo a "
-"un Spoolman, Moonraker u OctoPrint locales. Permítalo solo si confía a este "
-"plugin esos servicios. Puede cambiarlo más adelante en Página de inicio > "
-"Plugins."
-
-msgid "Plugin sandbox unavailable"
-msgstr "Aislamiento de plugins no disponible"
-
-msgid "Don't run"
-msgstr "No ejecutar"
-
-msgid "Run anyway"
-msgstr "Ejecutar de todos modos"
 
 msgid "Text for QR code is empty."
 msgstr "El texto del código QR está vacío."

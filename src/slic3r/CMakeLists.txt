@@ -685,6 +685,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PaintStates.hpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp
+    GUI/PersonOnly.cpp
+    GUI/PersonOnly.hpp
     GUI/Mcp/UiRefs.cpp
     GUI/Mcp/UiRefs.hpp
     GUI/Mcp/WindowCapture.cpp
@@ -1580,6 +1582,8 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginImportDialog.hpp
         GUI/PluginOpenDialog.cpp
         GUI/PluginPresetWriteDialog.cpp
+        GUI/PluginSandboxDialog.cpp
+        GUI/PluginSandboxDialog.hpp
         GUI/PluginImportCleanup.cpp
         GUI/PluginImportCleanup.hpp
         GUI/HomePlugins.hpp

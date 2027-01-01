@@ -30,6 +30,7 @@
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Monitor.hpp"
+#include "slic3r/GUI/PersonOnly.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/PretendPrinter.hpp"
 #include "slic3r/GUI/ReleaseNote.hpp"
@@ -2045,8 +2046,16 @@ PretendPrinter::ControlRefusal device_refusal(wxWindow* w)
                                            dev != nullptr ? dev->get_selected_machine() : nullptr, status != nullptr ? status->obj : nullptr);
 }
 
+// A control only the person at the computer may use (PersonOnly.hpp): nothing is queued.
+void refuse_person_only(const wxWindow* w)
+{
+    if (const std::string why = person_only_reason(w); !why.empty())
+        throw ToolFailure(why, {{"code", "person_only"}});
+}
+
 // The window of a target, for an action on it. Refused: one that is gone, hidden from automation, not shown or
-// disabled, and, but for the wheel, which only scrolls there, a control of the Device tab without the pretend printer.
+// disabled, and, but for the wheel, which only scrolls there, one for the person only and a control of the Device tab
+// without the pretend printer.
 wxWindow* usable_window(const UiTarget& t, bool wheel = false)
 {
     wxWindow* w = t.window.get();
@@ -2058,8 +2067,10 @@ wxWindow* usable_window(const UiTarget& t, bool wheel = false)
         throw ToolFailure("That element is not shown", {{"code", "not_shown"}});
     if (!w->IsEnabled())
         throw ToolFailure("That element is disabled", {{"code", "disabled"}});
-    if (!wheel)
+    if (!wheel) {
+        refuse_person_only(w);
         refuse_real_device(w);
+    }
     return w;
 }
 
@@ -2371,6 +2382,7 @@ std::pair<wxWindow*, wxTextEntry*> text_field(wxWindow* w);
 // change its value.
 void refuse_input_to(wxWindow* w)
 {
+    refuse_person_only(w);
     // An editable combo's own text hides from holds_secret(): judged by what it is called.
     const wxString tip = w->GetToolTipText().BeforeFirst(wxUniChar(10));
     if (holds_secret(w) || (dynamic_cast<wxItemContainer*>(w) != nullptr &&

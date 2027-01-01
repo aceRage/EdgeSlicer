@@ -37,6 +37,9 @@ public:
     // The notebook selected `page` (any page): a plugin tab builds its web view the first time.
     void on_page_selected(wxWindow* page);
     void sys_color_changed();
+    // "No sandbox" in front of the name on the tabs whose plugin's helper EdgeSlicer saw running without
+    // the sandbox. UI thread; called when a helper's sandbox status changes and by sync().
+    void update_sandbox_marks();
     // The hidden-tabs key of `page` when it is a plugin tab ("plugin:<plugin key>/<page name>",
     // TabVisibility.hpp), "" otherwise.
     std::string hide_key_for(const wxWindow* page) const;

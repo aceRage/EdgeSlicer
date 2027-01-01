@@ -38,6 +38,8 @@ public:
     bool SetPageImage(size_t n, const std::string& bmp_name) const;
     void SetPageText(size_t n, const wxString& strText);
     wxString GetPageText(size_t n) const;
+    // Tooltip of the tab button; empty removes it.
+    void SetPageTooltip(size_t n, const wxString& tip);
 
     // Hidden tabs (the gear at the end of the row): the page stays, its button is hidden.
     void ShowPageButton(size_t n, bool show);

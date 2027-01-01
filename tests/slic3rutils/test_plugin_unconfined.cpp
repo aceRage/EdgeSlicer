@@ -1051,7 +1051,14 @@ TEST_CASE("UM-1: an updated plugin runs in the sandbox again; forged fields from
         REQUIRE(before.value("model_downloads", "") == "ok");
         REQUIRE(client.helper_runs_without_sandbox(key));
 
+        client.stop_stale_unconfined_helpers();
+        CHECK(client.helper_runs_without_sandbox(key)); // nothing changed yet
+
         write_file(data.plugins_dir() / key / (key + ".py"), probe_source(data.dir) + "\n# 1.1\n");
+        // The old version's helper goes as soon as EdgeSlicer looks, not only at the next run.
+        client.stop_stale_unconfined_helpers();
+        CHECK_FALSE(client.helper_runs_without_sandbox(key));
+        CHECK(wait_process_gone(before.value("pid", 0LL), std::chrono::seconds(10)));
         REQUIRE(approve_plugin_for_test(key, error));
         const json after = run_probe(manager, key);
         CHECK(after.value("pid", 0) != before.value("pid", 0));

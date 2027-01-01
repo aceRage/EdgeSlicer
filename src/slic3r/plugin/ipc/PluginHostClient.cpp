@@ -181,6 +181,27 @@ int PluginHostClient::execute_timeout_ms(bool post_process, const std::string& g
     return static_cast<int>(std::min<std::uint64_t>(total, k_max_timeout_ms));
 }
 
+namespace {
+std::mutex                              g_status_listener_mutex;
+std::function<void(const std::string&)> g_status_listener;
+
+void notify_sandbox_status(const std::string& plugin_key)
+{
+    std::function<void(const std::string&)> listener;
+    {
+        std::lock_guard<std::mutex> lock(g_status_listener_mutex);
+        listener = g_status_listener;
+    }
+    if (!listener)
+        return;
+    try {
+        listener(plugin_key);
+    } catch (...) {
+        // Display only: never let it reach the worker.
+    }
+}
+} // namespace
+
 struct PluginHostClient::Impl
 {
     // state_mutex: queue, active, loaded, worker, cancel flags. Never held across pump.
@@ -345,22 +366,33 @@ struct PluginHostClient::Impl
         st.confinement     = slot.confinement;
         st.report          = report;
         st.generation      = slot.generation;
-        std::lock_guard<std::mutex> lock(status_mutex);
-        sandbox_status[slot.plugin_key] = st;
+        {
+            std::lock_guard<std::mutex> lock(status_mutex);
+            sandbox_status[slot.plugin_key] = st;
+        }
+        if (st.confinement != HostConfinement::Confined || plugin_trust::has_unconfined_entry(slot.plugin_key))
+            notify_sandbox_status(slot.plugin_key);
     }
     void clear_status_locked(const Slot& slot)
     {
         if (slot.plugin_key.empty())
             return;
-        std::lock_guard<std::mutex> lock(status_mutex);
-        const auto it = sandbox_status.find(slot.plugin_key);
-        if (it != sandbox_status.end() && it->second.generation == slot.generation)
-            sandbox_status.erase(it);
-        const auto stop = helper_stops.find(slot.plugin_key);
-        if (stop != helper_stops.end() && stop->second.generation == slot.generation) {
-            release_host_stop_handle(stop->second.handle);
-            helper_stops.erase(stop);
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lock(status_mutex);
+            const auto it = sandbox_status.find(slot.plugin_key);
+            if (it != sandbox_status.end() && it->second.generation == slot.generation) {
+                changed = it->second.confinement != HostConfinement::Confined;
+                sandbox_status.erase(it);
+            }
+            const auto stop = helper_stops.find(slot.plugin_key);
+            if (stop != helper_stops.end() && stop->second.generation == slot.generation) {
+                release_host_stop_handle(stop->second.handle);
+                helper_stops.erase(stop);
+            }
         }
+        if (changed)
+            notify_sandbox_status(slot.plugin_key);
     }
     std::unordered_map<std::string, std::unique_ptr<Slot>> slots;
     Slot                                                   idle_slot;
@@ -2571,6 +2603,12 @@ bool PluginHostClient::helper_runs_without_sandbox(const std::string& plugin_key
     return st.running && st.confinement == HostConfinement::Unconfined;
 }
 
+void PluginHostClient::set_sandbox_status_listener(std::function<void(const std::string&)> listener)
+{
+    std::lock_guard<std::mutex> lock(g_status_listener_mutex);
+    g_status_listener = std::move(listener);
+}
+
 void PluginHostClient::stop_unconfined_helpers(const std::string& plugin_key)
 {
     if (!m_impl)
@@ -2583,6 +2621,7 @@ void PluginHostClient::stop_unconfined_helpers(const std::string& plugin_key)
     for (const std::string& key : keys) {
         BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << key << " helper without the sandbox stopped (the setting or the plugin's files changed)";
         drop_helper(key);
+        notify_sandbox_status(key);
     }
 }
 
@@ -2622,6 +2661,7 @@ void PluginHostClient::stop_untrusted_helpers()
          m_impl->stop_helpers([&refused](const std::string& k, const Impl::HelperStop&) { return refused.count(k) != 0; })) {
         BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << key << " helper stopped (the plugin is not approved to run any more)";
         drop_helper(key);
+        notify_sandbox_status(key);
     }
 }
 
@@ -2634,6 +2674,7 @@ void PluginHostClient::set_turned_off(bool off)
     for (const std::string& key : i.stop_helpers([](const std::string&, const Impl::HelperStop&) { return true; })) {
         BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << key << " helper stopped (Python plugins were turned off)";
         drop_helper(key);
+        notify_sandbox_status(key);
     }
 }
 

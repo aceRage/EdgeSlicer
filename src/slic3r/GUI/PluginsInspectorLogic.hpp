@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 
+#include <slic3r/Utils/HomePluginsLogic.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 
@@ -14,6 +15,9 @@ namespace Slic3r {
 struct PluginDescriptor;
 
 namespace GUI {
+
+// The plugin's sandbox state: the running helper as EdgeSlicer saw it, and the stored choice.
+HomeTab::PluginSandboxView plugin_sandbox_view(const std::string& plugin_key);
 
 nlohmann::json build_permissions_payload(const PluginPermissions& permissions);
 
