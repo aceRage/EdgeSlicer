@@ -1841,7 +1841,7 @@ void GCodeViewer::reset()
 }
 
 //BBS: GUI refactor: add canvas width and height
-void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset, float top_inset, int slider_inset)
+void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset, float top_inset)
 {
     // EDGE (Showcase S5): Preview always draws with its own settings.
     if (m_showcase.active)
@@ -1937,7 +1937,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
 
     //BBS render slider
     if (!OpenGLManager::gl_skip("slider"))
-        render_slider(canvas_width - slider_inset, canvas_height);
+        render_slider(canvas_width - right_inset, canvas_height, top_inset);
 }
 
 // EDGE (phone / remote preview): the toolpaths alone, with the camera the caller put on the Plater.
@@ -5698,13 +5698,13 @@ void GCodeViewer::pop_combo_style()
     ImGui::PopStyleColor(8);
 }
 
-void GCodeViewer::render_slider(int canvas_width, int canvas_height) {
+void GCodeViewer::render_slider(int canvas_width, int canvas_height, float top_inset) {
     m_moves_slider->render(canvas_width, canvas_height);
     // EDGE (consistent layer time PR 6): the layer-time strip beside the layer slider, in the Layer Time views only.
     const libvgcode::EViewType view_type = m_viewer.get_view_type();
     const bool layer_time_view = view_type == libvgcode::EViewType::LayerTimeLinear || view_type == libvgcode::EViewType::LayerTimeLogarithmic;
     m_layers_slider->set_layer_time_states(layer_time_view && !m_clt_states.empty() ? &m_clt_states : nullptr);
-    m_layers_slider->render(canvas_width, canvas_height);
+    m_layers_slider->render(canvas_width, canvas_height, top_inset);
 }
 
 } // namespace GUI

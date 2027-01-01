@@ -9068,7 +9068,7 @@ void GLCanvas3D::_render_view_options()
     // Preview: if the moves slider along the bottom would reach it, stack it above the fit button.
     if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data()) {
         const IMSlider* moves = m_gcode_viewer.get_moves_slider();
-        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(get_free_right()) : display.x;
+        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(get_panels_right()) : display.x;
         if (moves != nullptr && left + button_size + gap > slider_left) {
             left = cube_right + gap;
             if (wxGetApp().show_3d_navigator())
@@ -12015,8 +12015,7 @@ void GLCanvas3D::_render_xray_volumes()
 //BBS: GUI refactor: add canvas size as parameters
 void GLCanvas3D::_render_gcode(int canvas_width, int canvas_height)
 {
-    m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE, canvas_width - int(get_panels_right()), m_toolbars_top,
-                        canvas_width - int(get_free_right() > 0.35f * canvas_width ? get_free_right() : get_panels_right()));
+    m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE, canvas_width - int(get_panels_right()), m_toolbars_top);
     IMSlider *layers_slider = m_gcode_viewer.get_layers_slider();
     IMSlider *moves_slider  = m_gcode_viewer.get_moves_slider();
 

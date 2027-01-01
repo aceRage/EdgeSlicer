@@ -397,8 +397,8 @@ public:
     void render_all_plates_stats(const std::vector<const GCodeProcessorResult*>& gcode_result_list, bool show = true) const;
     //BBS: GUI refactor: add canvas width and height
     // Edge: right_inset: of canvas_width, what the settings pages' icons take at the right (GLCanvas3D::get_free_right()).
-    // top_inset: where the legend starts (GLCanvas3D::get_toolbars_top()); slider_inset: as right_inset, for the layers slider.
-    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f, int slider_inset = 0);
+    // top_inset: where the legend and the layers slider start (GLCanvas3D::get_toolbars_top()).
+    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f);
     bool has_data() const { return !m_viewer.get_extrusion_roles().empty(); }
     // EDGE (phone / remote preview, GLCanvas3D::render_gcode_preview_image): the toolpaths alone,
     // with whatever camera is current on the Plater; no legend, sliders or other ImGui.
@@ -574,7 +574,7 @@ private:
     // fees and markup (CostPricing.hpp), display only.
     void render_cost_section(const CostBreakdown &cost, const PricedCost &priced, const std::string &label, float value_x,
                              float window_padding, bool &expanded, const char *imgui_id) const;
-    void render_slider(int canvas_width, int canvas_height);
+    void render_slider(int canvas_width, int canvas_height, float top_inset);
 };
 
 } // namespace GUI

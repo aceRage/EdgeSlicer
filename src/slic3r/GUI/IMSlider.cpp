@@ -1278,7 +1278,7 @@ bool IMSlider::vertical_slider(const char* str_id, int* higher_value, int* lower
     return value_changed;
 }
 
-bool IMSlider::render(int canvas_width, int canvas_height)
+bool IMSlider::render(int canvas_width, int canvas_height, float top_inset)
 {
     bool result = false;
     ImGuiWrapper &imgui = *wxGetApp().imgui();
@@ -1312,8 +1312,8 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         imgui.record_named_item("Moves slider", "slider", at, at + size, -1, std::to_string(GetHigherValue()));
         imgui.end();
     } else {
-        ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * canvas_height);
-        imgui.set_next_window_pos(canvas_width, 0.5f * static_cast<float>(canvas_height), ImGuiCond_Always, 1.0f, 0.5f);
+        ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * (canvas_height - top_inset));
+        imgui.set_next_window_pos(canvas_width, top_inset + 0.5f * (static_cast<float>(canvas_height) - top_inset), ImGuiCond_Always, 1.0f, 0.5f);
         imgui.begin(std::string("laysers_slider"), windows_flag);
         imgui.name_window("Layers slider");
         const ImVec2 at = ImGui::GetCursorScreenPos();
