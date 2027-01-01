@@ -29,6 +29,9 @@ Exit code 0 when every expectation holds.
 """
 import argparse, glob, json, os, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
+# No tray popups on the desktop of whoever runs this (RemoteHub.cpp, balloon()); events are stored as always.
+os.environ["SNORCA_NO_TRAY_NOTICES"] = "1"
+
 WIN = os.name == "nt"
 TOKEN = "servegatetoken01"
 ALLOWED = "allowed@example.com"

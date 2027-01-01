@@ -460,7 +460,8 @@ void AMSMaterialsSetting::enable_confirm_button(bool en)
 
     // As Bambu Studio's update_filament_editing: while printing (en false) the filament list, Confirm
     // and Reset are offered only when the firmware allows slot edits while printing.
-    const bool editable = en || obj->is_support_filament_setting_inprinting;
+    // Nor is there anything to set once the spool was taken out: an empty slot does not open this dialog either.
+    const bool editable = (en || obj->is_support_filament_setting_inprinting) && obj->slot_has_spool(ams_id, slot_id);
     m_button_confirm->Show(editable);
     m_button_reset->Show(editable);
     m_comboBox_filament->Enable(editable);
@@ -481,6 +482,23 @@ void AMSMaterialsSetting::enable_confirm_button(bool en)
         m_tip_readonly->Show(!en);
     }
     Layout();
+
+    // The text takes as many lines as its language needs, so the dialog grows (and shrinks back) with it.
+    const wxSize size = GetSize();
+    Fit();
+    if (IsShown() && GetSize() != size)
+        keep_on_screen();
+}
+
+void AMSMaterialsSetting::keep_on_screen()
+{
+    int display = wxDisplay::GetFromWindow(this);
+    if (display == wxNOT_FOUND && GetParent())
+        display = wxDisplay::GetFromWindow(GetParent());
+    const wxRect area = wxDisplay(display == wxNOT_FOUND ? 0u : unsigned(display)).GetClientArea();
+    const wxRect placed = AmsDialogPlacement::clamp_to_area(GetRect(), area);
+    if (placed.GetPosition() != GetPosition())
+        Move(placed.GetPosition());
 }
 
 void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
@@ -582,7 +600,8 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
         const FilamentInfos *selected_info = selected_filament_info();
         const std::string    filament_id   = selected_info ? selected_info->filament_id : std::string();
         for (auto it = preset_bundle->filaments.begin(); it != preset_bundle->filaments.end(); it++) {
-            if (!filament_id.empty() && it->filament_id.compare(filament_id) == 0) {
+            // The row's own preset: every printer's preset of the filament has this filament_id.
+            if (!filament_id.empty() && it->filament_id.compare(filament_id) == 0 && it->setting_id == selected_info->setting_id) {
 
 
                 //check is it in the filament blacklist
@@ -820,6 +839,11 @@ void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
         }
     }
 
+    // On Windows the popup closes on any change of the keyboard focus. A report can hide Confirm and Reset or disable
+    // the filament list while it is open (a print starts, the spool is taken out), and the one with the focus would
+    // then lose it. The swatch stays, so it gets the focus before the popup opens.
+    m_clr_picker->SetFocus();
+
     wxPoint img_pos = m_clr_picker->ClientToScreen(wxPoint(0, 0));
     wxPoint popup_pos(img_pos.x - m_color_picker_popup.GetSize().x - FromDIP(95), img_pos.y - FromDIP(65));
     m_color_picker_popup.Position(popup_pos, wxSize(0, 0));
@@ -953,6 +977,11 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
 
     m_input_k_val->GetTextCtrl()->SetValue(k);
     m_input_n_val->GetTextCtrl()->SetValue(n);
+    // The dialog is reused: start from what this slot reports, or nothing, never the range of the slot opened
+    // before. A filament found for the slot puts its own range in below.
+    // A printer sends "0" for a slot with no range.
+    m_input_nozzle_min->GetTextCtrl()->SetValue(temp_min == "0" ? wxString() : temp_min);
+    m_input_nozzle_max->GetTextCtrl()->SetValue(temp_max == "0" ? wxString() : temp_max);
 
     wxString bambu_filament_name;
     // The entry to select once the list is sorted (its position is not known until then), and what
@@ -1127,15 +1156,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
 
     // Keep the whole dialog on a screen: the caller places it by the AMS panel, with the size it had
     // the last time it was open. A dialog moved off every display opens where nobody sees it.
-    {
-        int display = wxDisplay::GetFromWindow(this);
-        if (display == wxNOT_FOUND && GetParent())
-            display = wxDisplay::GetFromWindow(GetParent());
-        const wxRect area = wxDisplay(display == wxNOT_FOUND ? 0u : unsigned(display)).GetClientArea();
-        const wxRect placed = AmsDialogPlacement::clamp_to_area(GetRect(), area);
-        if (placed.GetPosition() != GetPosition())
-            Move(placed.GetPosition());
-    }
+    keep_on_screen();
 
     const wxRect rect = GetRect();
     BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: ams " << ams_id << " slot " << slot_id << ", " << (m_is_third ? "editable" : "read-only RFID spool")
@@ -1222,7 +1243,8 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
                             break;
                         }
                     }
-                    if (!it->is_system && !has_compatible_printer) continue;
+                    // Another printer's preset of the same filament can have another temperature range.
+                    if (!has_compatible_printer) continue;
                     // ) if nozzle_temperature_range is found
                     ConfigOption* opt_min = it->config.option("nozzle_temperature_range_low");
                     if (opt_min) {
@@ -1259,13 +1281,6 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
             }
         }
     }
-    if (m_input_nozzle_min->GetTextCtrl()->GetValue().IsEmpty()) {
-         m_input_nozzle_min->GetTextCtrl()->SetValue("0");
-    }
-    if (m_input_nozzle_max->GetTextCtrl()->GetValue().IsEmpty()) {
-         m_input_nozzle_max->GetTextCtrl()->SetValue("0");
-    }
-
     m_filament_selection = evt.GetSelection();
     update_favorite_button();
     // A header row (never selectable) or no filament behaves as no selection.
@@ -1321,7 +1336,9 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
         m_input_k_val->GetTextCtrl()->SetValue(wxEmptyString);
         std::vector<PACalibResult> cali_history = this->obj->pa_calib_tab;
         for (auto cali_item : cali_history) {
-            if (cali_item.filament_id == ams_filament_id) {
+            // A record saved with 2.x can hold the old id; it is selected on the printer by the id it has there.
+            if (preset_bundle != nullptr ? preset_bundle->bambu_filament_id(cali_item.filament_id) == ams_filament_id :
+                                           cali_item.filament_id == ams_filament_id) {
                 if (obj->is_multi_extruders() && (cali_item.extruder_id != extruder_id || cali_item.nozzle_volume_type != nozzle_volume_type)) {
                     continue;
                 }
@@ -1420,6 +1437,18 @@ void ColorPicker::msw_rescale()
     m_bitmap_border_dark = create_scaled_bitmap("color_picker_border_dark", nullptr, 25);
 
     Refresh();
+}
+
+std::vector<AgentRegion> ColorPicker::agent_regions() const
+{
+    AgentRegion region;
+    region.kind    = "color_swatch";
+    region.label   = m_show_full ? "Color" : "Pick"; // the slot's own, or one offered by the popup
+    region.value   = m_is_empty ? wxString("none") : m_colour.GetAsString(wxC2S_HTML_SYNTAX);
+    region.checked = m_show_full ? -1 : (m_selected ? 1 : 0);
+    region.rect    = wxRect(GetClientSize());
+    region.at      = wxPoint(region.rect.width / 2, region.rect.height / 2);
+    return {region};
 }
 
 void ColorPicker::set_color(wxColour col)

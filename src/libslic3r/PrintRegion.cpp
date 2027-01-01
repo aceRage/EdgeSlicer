@@ -70,6 +70,9 @@ FillFilamentSource fill_filament_source(const PrintRegionConfig &config, Extrusi
 
 FillFilamentSource fill_filament_source(const PrintRegionConfig &config, const ExtrusionEntityCollection &fill)
 {
+    // EdgeSlicer, light wall protection: the band behind light walls is the walls' colour, whatever its role says.
+    if (fill.light_wall_band)
+        return FillFilamentSource::Wall;
     const ExtrusionRole role = fill.entities.empty() ? erNone : fill.entities.front()->role();
     return fill_filament_source(config, role, fill.ironed_surface);
 }
@@ -196,6 +199,15 @@ Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_he
     // second. Ported from OrcaSlicer PR #13782 (LixNix).
     auto nozzle_diameter = float(nozzle_diameter_for_filament(print_config, this->extruder(role)));
     return Flow::new_from_config_width(role, config_width, nozzle_diameter, float(layer_height));
+}
+
+double PrintRegion::sparse_infill_width(const PrintObject &object) const
+{
+    const double                      nozzle_diameter = nozzle_diameter_for_filament(object.print()->config(), this->extruder(frInfill));
+    const ConfigOptionFloatOrPercent &config_width    = m_config.sparse_infill_line_width.value == 0 ? object.config().line_width :
+                                                                                                       m_config.sparse_infill_line_width;
+    const double                      width           = config_width.get_abs_value(nozzle_diameter);
+    return width > 0. ? width : double(Flow::auto_extrusion_width(frInfill, float(nozzle_diameter)));
 }
 
 coordf_t PrintRegion::nozzle_dmr_avg(const PrintConfig &print_config) const

@@ -1,18 +1,25 @@
 #include "Preferences.hpp"
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
+#include "GUI_Colors.hpp"
+#include "GCodeViewer.hpp"
+#include "Gizmos/GLGizmoBase.hpp"
+#include "3DBed.hpp"
 #include "SelectionHighlightStyle.hpp"
 #include "CostsDialog.hpp"
 #include "MainFrame.hpp"
+#include "ParamsPanel.hpp"
 #include "Plater.hpp"
 #include "GLCanvas3D.hpp"
 #include "FreeCADBridge.hpp"
 #include "NotificationManager.hpp"
 #include "MsgDialog.hpp"
 #include "Theme.hpp"
+#include "Widgets/TextSize.hpp"
 #include "PresetMirror.hpp"
 #include "I18N.hpp"
 #include "GUI.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/InfillVibration.hpp"
 #include "libslic3r/MemoryMode.hpp"
@@ -173,10 +180,58 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxWindow *pa
     //// save config
     combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, param, config_name_index](wxCommandEvent& e) {
         app_config->set(param, config_name_index[e.GetSelection()]);
+        if (param == TextSize::CONFIG_KEY)
+            CallAfter([this]() { offer_text_size_restart(); }); // after the drop-down has closed
+        if (param == SETTING_SETTINGS_PAGES) {
+            // After the drop-down list has closed.
+            wxGetApp().CallAfter([]() {
+                if (ParamsPanel *params = wxGetApp().params_panel(); params != nullptr)
+                    params->update_page_strips();
+            });
+        }
+        if (param == "ui_color_set") {
+            set_ui_color_set(app_config->get(param));
+            sync_ui_color_legacy();
+            GLGizmoBase::load_render_colors();
+            Bed3D::load_render_colors();
+            if (Plater* plater = wxGetApp().plater()) {
+                if (GLCanvas3D* canvas = plater->get_view3D_canvas3D()) {
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+                if (GLCanvas3D* canvas = plater->get_preview_canvas3D()) {
+                    canvas->get_gcode_viewer().update_ranges_colors();
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+                if (GLCanvas3D* canvas = plater->get_assmeble_canvas3D()) {
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+            }
+        }
         e.Skip();
     });
 
     return sizer;
+}
+
+void PreferencesDialog::offer_text_size_restart()
+{
+    // Every window holds copies of the fonts and sizes it was built with, so the text size is read once at start.
+    const std::string chosen = app_config->get(TextSize::CONFIG_KEY);
+    if (chosen == std::to_string(TextSize::percent()))
+        return;
+    RichMessageDialog ask(this,
+                          wxString::Format(_L("A text size of %s%% shows after a restart: restart EdgeSlicer now?"), from_u8(chosen)) + "\n" +
+                              _L("If the project has unsaved changes you will be asked to save it first."),
+                          _L("Text size"), wxYES_NO | wxICON_QUESTION);
+    ask.SetYesNoLabels(_L("Restart now"), _L("Later"));
+    if (ask.ShowModal() != wxID_YES)
+        return;
+    // As on the Themes page: this dialog is modal, so close it first. The main window then closes the normal way.
+    Close();
+    wxGetApp().request_relaunch();
 }
 
 wxBoxSizer *PreferencesDialog::create_item_language_combobox(
@@ -304,7 +359,7 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
                 // or sometimes the application crashes into wxDialogBase() destructor
                 // so we put it into an inner scope
                 MessageDialog msg_wingow(nullptr, _L("Switching the language requires application restart.\n") + "\n" + _L("Do you want to continue?"),
-                                         L("Language selection"), wxICON_QUESTION | wxOK | wxCANCEL);
+                                         _L("Language selection"), wxICON_QUESTION | wxOK | wxCANCEL);
                 if (msg_wingow.ShowModal() == wxID_CANCEL) {
                     combobox->SetSelection(m_current_language_selected);
                     return;
@@ -385,7 +440,7 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
         auto info = wxGetApp().sm_get_userinfo();
         if (info && info->is_user_login()) {
             MessageDialog msg_wingow(this, _L("Changing the region will log out your account and restart.\n") + "\n" + _L("Do you want to continue?"),
-                                     L("Region selection"), wxICON_QUESTION | wxOK | wxCANCEL);
+                                     _L("Region selection"), wxICON_QUESTION | wxOK | wxCANCEL);
 
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
@@ -396,7 +451,7 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
         } else {
             MessageDialog msg_wingow(nullptr,
                                      _L("Switching the region requires application restart.\n") + "\n" + _L("Do you want to continue?"),
-                                     L("Region selection"), wxICON_QUESTION | wxOK | wxCANCEL);
+                                     _L("Region selection"), wxICON_QUESTION | wxOK | wxCANCEL);
             if (msg_wingow.ShowModal() == wxID_CANCEL) {
                 combobox->SetSelection(current_region);
                 return;
@@ -2126,7 +2181,7 @@ PreferencesDialog::PrefSection *PreferencesDialog::begin_section(wxWindow *page,
 
     auto *header = new wxPanel(page, wxID_ANY);
     header->SetBackgroundColour(PREF_SECTION_COLOR);
-    header->SetMinSize(wxSize(-1, FromDIP(30)));
+    header->SetMinSize(wxSize(-1, ::Label::TextDIP(30, this)));
     header->SetCursor(wxCursor(wxCURSOR_HAND));
     header->SetToolTip(_L("Click to collapse or expand this section"));
 
@@ -2190,7 +2245,7 @@ void PreferencesDialog::finish_row(PrefSection *sec, wxSizer *content, bool inde
     panel->SetSizer(outer);
     // At least 36 DIP, but never less than the content: a row with two lines (selection highlight)
     // needs both, and a fixed minimum height hides everything below the first line.
-    panel->SetMinSize(wxSize(-1, std::max(FromDIP(36), outer->CalcMin().y)));
+    panel->SetMinSize(wxSize(-1, std::max(::Label::TextDIP(36, this), outer->CalcMin().y)));
 
     pref_paint_row(panel, panel->GetBackgroundColour());
 
@@ -2569,8 +2624,8 @@ wxWindow* PreferencesDialog::create_page_general()
         add_row(sec, create_item_checkbox(_L("Auto sync user presets (Printer/Filament/Process)"), row(sec), _L("User Sync"), 50, "sync_user_preset"));
 
     //dark mode
-#ifdef _WIN32
     sec = begin_section(page, "general.appearance", _L("Appearance"));
+#ifdef _WIN32
     add_row(sec, create_item_darkmode_checkbox(_L("Enable Dark mode"), row(sec), _L("Enable dark mode"), 50, "dark_color_mode"));
     if (Theme::base_dark() >= 0 && m_dark_mode_ckeckbox != nullptr) {
         // The running theme picks light or dark itself.
@@ -2578,6 +2633,34 @@ wxWindow* PreferencesDialog::create_page_general()
         m_dark_mode_ckeckbox->SetToolTip(_L("The current theme chooses light or dark (main menu > Themes...)."));
     }
 #endif
+    std::vector<wxString>    TextSizes;
+    std::vector<std::string> TextSizeValues;
+    for (int percent : TextSize::PERCENTS) {
+        TextSizeValues.push_back(std::to_string(percent));
+        TextSizes.push_back(wxString::Format(percent == TextSize::DEFAULT_PERCENT ? _L("%d%% (default)") : wxString("%d%%"), percent));
+    }
+    add_row(sec, create_item_combobox(_L("Text size"), row(sec),
+        _L("Makes the text of EdgeSlicer smaller or larger. Rows and buttons that hold text follow, icons keep their size. "
+           "It adds to the display scaling of the system and shows after a restart."),
+        TextSize::CONFIG_KEY, TextSizes, TextSizeValues));
+    add_row(sec, create_item_combobox(_L("Color set"), row(sec),
+        _L("Colors of the color scales of the sliced preview (speed, flow, layer time, etc.), the axes, the two-color "
+           "pairs of the measure, assembly and cut tools, and the brushes and overhang highlight of the painting tools "
+           "(supports, seam, fuzzy skin, etc.).\n"
+           "The colorblind friendly sets keep these colors easier to tell apart:\n"
+           "Green-weak: deuteranopia and deuteranomaly\n"
+           "Red-weak: protanopia and protanomaly\n"
+           "Blue-weak: tritanopia and tritanomaly"),
+        "ui_color_set",
+        {_L("Default"), _L("Colorblind friendly (Green-weak)"), _L("Colorblind friendly (Red-weak)"), _L("Colorblind friendly (Blue-weak)")},
+        {"default", "deutan", "protan", "tritan"}));
+    add_row(sec, create_item_combobox(_L("Settings pages"), row(sec),
+        _L("How the sidebar shows the pages of the process, object and plate settings (Quality, Strength, Speed...).\n"
+           "Text tabs: tabs with names above the settings.\n"
+           "Icons beside the sidebar: small icons that stick out of the sidebar into the 3D view, which leaves more room for the settings. "
+           "Point at an icon to see its name. While the Process section floats or does not touch the 3D view, the tabs with names "
+           "are shown."),
+        SETTING_SETTINGS_PAGES, {_L("Text tabs"), _L("Icons beside the sidebar")}, {OPTION_SETTINGS_PAGES_TABS, OPTION_SETTINGS_PAGES_ICONS}));
 
     // The "User Experience" section ("Join Customer Experience Improvement Program", linking to
     // Snapmaker's privacy policy) is gone: EdgeSlicer runs no such program. What replaced it is
@@ -3188,7 +3271,10 @@ wxWindow* PreferencesDialog::create_page_advanced()
         _L("Lets slicing-pipeline plugins run on the slicing steps before G-code export. Those steps run inside "
            "EdgeSlicer with full access to your files, not in the sandbox. Off: such plugins only post-process "
            "the G-code, in the sandbox."),
-        50, "python_plugins_in_process_steps"), true);
+        50, "python_plugins_in_process_steps",
+        // Edge: agent test mode: no command switches the sandbox off, not even in a preference the test copy itself
+        // ignores (plugin_prefs::enabled), for its data folder may be opened by a normal start later.
+        [](bool want, bool) { return want && !AgentTestMode::refuse("letting plugins run without the sandbox"); }), true);
     add_row(sec, create_item_checkbox(
         _L("Allow plugins that are not signed by a known publisher"), row(sec),
         _L("A plugin you approved on this computer but that no shipped publisher key signs. Only applies to signed "

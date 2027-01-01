@@ -3149,6 +3149,8 @@ void ShowcaseRenderer::render_frame()
     // S3: the callouts' GL work (ID passes) for this camera, before the frame itself.
     if (m_before_frame)
         m_before_frame();
+    // Its ImGui items are this canvas's, never the Prepare or Preview canvas's (widget_list).
+    wxGetApp().imgui()->set_frame_owner(&m_canvas);
     wxGetApp().imgui()->new_frame();
 
     DrawTarget t;

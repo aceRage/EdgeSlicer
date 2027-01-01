@@ -49,6 +49,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# No tray popups on the desktop of whoever runs this (RemoteHub.cpp, balloon()); events are stored as always.
+os.environ["SNORCA_NO_TRAY_NOTICES"] = "1"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from emu_proc import REPO, EmulatorProcess, assert_loopback, free_port  # noqa: E402

@@ -9,6 +9,8 @@
 #include "OpenGLManager.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/CustomView.hpp"
+#include "libslic3r/SettingsFolds.hpp"
 #include "libslic3r/SettingsView.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/UserNotification.hpp"
@@ -316,6 +318,8 @@ private:
     int             m_em_unit; // width of a "m"-symbol in pixels for current system font
                                // Note: for 100% Scale m_em_unit = 10 -> it's a good enough coefficient for a size setting of controls
 
+    int             m_display_em_unit{ 10 }; // m_em_unit without the text size of Preferences: the display scaling alone
+
     std::unique_ptr<wxLocale> 	  m_wxLocale;
     // System language, from locales, owned by wxWidgets.
     const wxLanguageInfo		 *m_language_info_system = nullptr;
@@ -523,6 +527,10 @@ private:
 private:
     static bool s_showcase_render_mode;
     std::set<std::string> m_settings_view_revealed;
+    CustomViewStore       m_custom_view;
+    bool                  m_custom_view_open = false;
+    SettingsFolds         m_settings_folds;
+    bool                  m_settings_folds_read = false;
     // S5: runs the render job once the project is loaded, then ends the process with its code.
     void run_showcase_render_job();
 public:
@@ -633,6 +641,10 @@ public:
     void            notify_plugin_permissions_changed(const std::string& plugin_key);
     const wxFont&   link_font()             { return m_link_font; }
     int             em_unit() const         { return m_em_unit; }
+    // For sizes that have nothing to do with text (3D view, icons): 10 at 100 % display scaling whatever the text size is.
+    int             display_em_unit() const { return m_display_em_unit; }
+    // The least room for something with text, icons and margins side by side: the larger of the two.
+    int             room_em_unit() const    { return m_em_unit > m_display_em_unit ? m_em_unit : m_display_em_unit; }
     bool            tabs_as_menu() const;
     wxSize          get_min_size() const;
     float           toolbar_icon_scale(const bool is_limited = false) const;
@@ -882,14 +894,28 @@ public:
     std::string     get_mode_str();
     void            save_mode(const /*ConfigOptionMode*/int mode) ;
     void            update_mode();
-    // Settings views (Basic | Advanced | Bambu selector, libslic3r/SettingsView.hpp). The Bambu view is
+    // Settings views (Basic | Advanced | Bambu | Custom selector, libslic3r/SettingsView.hpp). The Bambu view is
     // AppConfig "settings_view" = "bambu", next to user_mode; get_mode() keeps returning the level.
+    // The rules the settings follow, Default or Bambu: in the Custom view its base's.
     SettingsView    get_settings_view();
     ViewChoice      get_view_choice();
     // Writes user_mode + settings_view for a segment and refreshes every settings view (update_mode()).
     void            save_view_choice(ViewChoice choice);
-    // Options the user jumped to from search (or a hint) while the Bambu view hid them: shown, with the
-    // "Not in Bambu Studio" chip, for the rest of the session or until the view changes.
+    // The Custom view's layout (libslic3r/CustomView.hpp), read from custom_view.json in the data folder when first asked for.
+    CustomViewStore& custom_view();
+    // The view Custom starts from: the layout's, or without one what user_mode says.
+    ViewChoice      custom_view_base();
+    // Changes the layout, writes it and refreshes the settings; tells the user when it could not be written.
+    // `backup`: what the file held goes to custom_view.bak.json (a change of many settings at once).
+    void            change_custom_view(const std::function<void(CustomViewLayout&)>& change, bool backup = false);
+    // The layout the "Customize view" window made: written, and shown (the settings switch to the Custom view).
+    void            apply_custom_view(const CustomViewLayout& layout);
+    // The sections of the settings pages folded to their title, read from the application settings when first asked for.
+    const SettingsFolds& settings_folds();
+    // Folds or opens one and keeps it there; false when it was so already. Tab::fold_sections() shows it.
+    bool            fold_settings_section(SettingsFoldKind kind, const std::string& page, const std::string& section, bool folded);
+    // Options the user jumped to from search (or a hint) while the Bambu or Custom view hid them: shown, with a
+    // chip, for the rest of the session or until the view changes.
     std::set<std::string>& settings_view_revealed() { return m_settings_view_revealed; }
     // Curved tops P3: Developer mode on and the Developer setting lines shown (the developer-override gate).
     bool            curved_tops_developer_lines_shown();
@@ -1007,8 +1033,9 @@ public:
     void                    mcp_frame_closing(bool recreate);
 
 private:
-    // Starts the runtime and opens the endpoint; called at the end of post_init() in agent test mode.
-    void                      mcp_start();
+    // Starts the runtime and opens the endpoint; called at the end of post_init() in agent test mode. `before_files`:
+    // called earlier, before post_init() opens the files of the command line; the call at the end then marks it ready.
+    void                      mcp_start(bool before_files = false);
     // Ends both for good; OnExit().
     void                      mcp_stop();
     Mcp::AutomationRuntimePtr m_automation;

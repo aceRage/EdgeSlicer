@@ -1,5 +1,6 @@
 #include "CutRecipe.hpp"
 
+#include "I18N.hpp"
 #include "Model.hpp"
 #include "ImageFill.hpp"   // image_fill_sha256_hex - the project's SHA-256 helper
 
@@ -237,7 +238,7 @@ void cut_recipe_connectors_to_model(const std::vector<CutRecipeConnector>& in, s
         c.tac_joint = r.tac_joint;
         if (c.attribs.type == CutConnectorType::TacJoint) {
             if (!c.pos.allFinite() || !c.rotation_m.matrix().allFinite() || !std::isfinite(c.z_angle))
-                throw std::invalid_argument("Invalid TAC Joint recipe pose.");
+                throw std::invalid_argument(L("Invalid TAC Joint recipe pose."));
             const TacJointValidation validation = tac_joint_validate(c.tac_joint);
             if (!validation.valid)
                 throw std::invalid_argument("Invalid TAC Joint recipe: " + validation.message);
@@ -549,13 +550,21 @@ Transform3d cut_mirror_rotation(const Transform3d& rotation_m, CutMirrorAxis axi
 // is diag(1, -1, 1) for every axis, by the column choice in cut_mirror_rotation().
 static inline Vec3d cut_mirror_local(const Vec3d& v) { return Vec3d(v.x(), -v.y(), v.z()); }
 
+// Refusals of TacJointBoolean.hpp, marked for translation here: the GUI includes that header, so it cannot include I18N.hpp.
+// The Cut gizmo shows them through _L().
+[[maybe_unused]] static void mark_tac_joint_boolean_texts()
+{
+    (void) L("Unable to unite TAC Joint object parts.");
+    (void) L("Unable to subtract a TAC Joint object socket.");
+}
+
 CutRecipe cut_recipe_mirrored(const CutRecipe& src, CutMirrorAxis axis, const Vec3d& pivot)
 {
     // A rigid rotation cannot represent reflection of this asymmetric reference mesh.
     // Refuse before changing the recipe rather than silently recutting the opposite profile.
     if (std::any_of(src.connectors.begin(), src.connectors.end(),
                     [](const CutRecipeConnector& connector) { return connector.type == int(CutConnectorType::TacJoint); }))
-        throw std::invalid_argument("Mirroring a TAC Joint cut is not supported.");
+        throw std::invalid_argument(L("Mirroring a TAC Joint cut is not supported."));
     CutRecipe r = src;
 
     // --- the cut frame ----------------------------------------------------

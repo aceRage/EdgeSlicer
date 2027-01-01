@@ -7,12 +7,15 @@
 #include <memory>
 #include <random>
 #include <regex>
+#include <tuple>
 
 #include <boost/log/trivial.hpp>
 
 #include "../BoundingBox.hpp"
+#include "../BridgeDetector.hpp"
 #include "../ClipperUtils.hpp"
 #include "../Geometry.hpp"
+#include "../Geometry/ConvexHull.hpp"
 #include "../ImageFill.hpp"
 #include "../ImageRowWalls.hpp"
 #include "../Layer.hpp"
@@ -22,6 +25,7 @@
 #include "../PrintConfig.hpp"
 #include "../Surface.hpp"
 #include "../calib.hpp"
+#include "../ConsistentLayerTimeInfill.hpp"
 
 #include "ExtrusionEntity.hpp"
 #include "Fill.hpp"
@@ -240,6 +244,12 @@ double calculate_infill_rotation_angle(const PrintObject* object,
             case 15: negvalue = _negative ? 0. : 1.; break;                 // #-joint, vertical at the end angle
             }
             angle = Geometry::deg2rad(angle_start + angle_add * negvalue);
+            // EdgeSlicer: a repeat ("*2") of a range shorter than its layer can start where it ends, which divides by zero. The
+            // layer then gets the angle at the end of the range. The fillers take the angle as a float.
+            if (!std::isfinite(float(angle))) {
+                const bool falls = fill_form == 9 || fill_form == 11; // the u- and q-joints end at the start angle
+                angle = Geometry::deg2rad(angle_start + (falls == _negative ? angle_add : 0.));
+            }
         }
     } else {
         rotate_angles.deserialize(template_string);
@@ -347,6 +357,9 @@ struct SurfaceFillParams
     // EdgeSlicer: overhang, prune and straightening angle of lightning infill, so that regions with their own trees are
     // not merged. Zero for every other pattern.
     std::array<float, 3> lightning_angles {};
+    // EdgeSlicer: the line width the octree or the lightning trees of the region are spaced for. On a layer that a mixed
+    // filament prints with a coarser component its region is not merged with one that is spaced for that nozzle.
+    float                layout_width { 0.f };
 
     // Orca: corner smoothing factor in the range [0, 1].
     double      smooth_factor { 0. };
@@ -374,6 +387,9 @@ struct SurfaceFillParams
     // are split), so it is deliberately NOT added to Layer::is_perimeter_compatible - see the
     // phase 3 doc's "why not the fourth list" note.
     int             image_row_filament_id = 0;
+
+    // EdgeSlicer: the band behind light walls (split_light_wall_bands()). False for every other fill.
+    bool            light_wall_band = false;
 
 	bool operator<(const SurfaceFillParams &rhs) const {
 #define RETURN_COMPARE_NON_EQUAL(KEY) if (this->KEY < rhs.KEY) return true; if (this->KEY > rhs.KEY) return false;
@@ -418,11 +434,13 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_interior_density);
 		RETURN_COMPARE_NON_EQUAL(adaptive_infill_gradient);
 		RETURN_COMPARE_NON_EQUAL(lightning_angles);
+		RETURN_COMPARE_NON_EQUAL(layout_width);
         RETURN_COMPARE_NON_EQUAL(smooth_factor);
         RETURN_COMPARE_NON_EQUAL(center_of_surface_pattern);
         RETURN_COMPARE_NON_EQUAL(separated_infills);
 		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, fill_order);
         RETURN_COMPARE_NON_EQUAL(global_fill);
+        RETURN_COMPARE_NON_EQUAL(light_wall_band);
 
 		return false;
 	}
@@ -461,11 +479,13 @@ struct SurfaceFillParams
                 this->adaptive_infill_interior_density == rhs.adaptive_infill_interior_density   &&
                 this->adaptive_infill_gradient == rhs.adaptive_infill_gradient &&
                 this->lightning_angles      == rhs.lightning_angles &&
+                this->layout_width          == rhs.layout_width &&
                 this->smooth_factor         == rhs.smooth_factor &&
                 this->center_of_surface_pattern == rhs.center_of_surface_pattern &&
                 this->separated_infills     == rhs.separated_infills &&
                 this->fill_order            == rhs.fill_order &&
-                this->global_fill           == rhs.global_fill;
+                this->global_fill           == rhs.global_fill &&
+                this->light_wall_band       == rhs.light_wall_band;
 	}
 };
 
@@ -1300,6 +1320,7 @@ std::vector<ExtrusionEntityCollection *> split_top_infill_by_image_row(const Ima
         if (!ctx.lands_on_top && ctx.base_filament > 0 && child->role() == role) {
             auto *solo = new ExtrusionEntityCollection();
             solo->no_sort = eec->no_sort;
+            solo->print_before_walls = eec->print_before_walls;
             solo->entities.push_back(child->clone());
             solo->image_row_extruder_1based = unsigned(ctx.base_filament);
             out.push_back(solo);
@@ -1362,6 +1383,7 @@ std::vector<ExtrusionEntityCollection *> split_top_infill_by_image_row(const Ima
             // colour the image actually chose).
             auto *solo = new ExtrusionEntityCollection();
             solo->no_sort = eec->no_sort;
+            solo->print_before_walls = eec->print_before_walls;
             solo->entities.push_back(child->clone());
             if (path != nullptr && runs.size() == 1)
                 solo->image_row_extruder_1based = unsigned(runs.front().filament_id);
@@ -1377,6 +1399,7 @@ std::vector<ExtrusionEntityCollection *> split_top_infill_by_image_row(const Ima
         for (size_t i = 0; i < pieces.size() && i < runs.size(); ++i) {
             auto *run_eec = new ExtrusionEntityCollection();
             run_eec->no_sort = eec->no_sort;
+            run_eec->print_before_walls = eec->print_before_walls;
             run_eec->entities.push_back(pieces[i]);
             run_eec->image_row_extruder_1based = unsigned(runs[i].filament_id);
             out.push_back(run_eec);
@@ -1397,6 +1420,167 @@ std::vector<ExtrusionEntityCollection *> split_top_infill_by_image_row(const Ima
 }
 
 } // namespace
+
+// Orca: what holds a bridge over the layer below.
+enum class BridgeHold { Everywhere, BothSides, OneSide };
+
+// walls: how far the bridge may be from the edge of the layer.
+static BridgeHold bridge_hold(const ExPolygon &bridge, const ExPolygons &lower_slices, float walls)
+{
+    const float      reach   = scaled<float>(0.5);
+    const Polygons   lower   = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_slices, get_extents(bridge).inflated(walls + reach));
+    const ExPolygons hanging = opening_ex(diff_ex(bridge, lower), scaled<float>(0.05));
+    if (area(hanging) < 0.05 * bridge.area())
+        return BridgeHold::Everywhere;
+
+    const Polygons touching    = expand(lower, scaled<float>(0.1));
+    const Polygons below_walls = expand(lower, walls);
+    // Out of reach of lines between two supports, and the ends in the air of lines in the best direction. The limits are
+    // those the extra perimeters on overhangs use to leave an area to the bridges.
+    double out_of_reach = 0., open_ends = 0., outline = 0.;
+    for (const ExPolygon &piece : hanging) {
+        Polylines held;
+        for (const Polyline &edge : to_polylines(piece)) {
+            const size_t before = held.size();
+            append(held, intersection_pl(edge, touching));
+            // A thin wall may end below the walls beside the bridge. Its ends do not hold the edges past them.
+            for (Polyline &part : intersection_pl(edge, below_walls)) {
+                // Clipping an empty polyline reads past its end.
+                part.clip_end(walls);
+                if (part.is_valid())
+                    part.clip_start(walls);
+                if (part.is_valid())
+                    held.emplace_back(std::move(part));
+            }
+            // The outline, or a hole, that nothing holds.
+            if (held.size() == before)
+                return BridgeHold::OneSide;
+        }
+        const Polygons polygons = to_polygons(piece);
+        const Polygons anchors  = offset(held, scaled<float>(0.1));
+        out_of_reach += area(diff(polygons, expand(Geometry::convex_hull(anchors), reach)));
+        open_ends    += std::get<1>(detect_bridging_direction(to_lines(diff_pl(to_polylines(polygons), anchors)), polygons));
+        outline      += total_length(polygons);
+    }
+    return out_of_reach >= 0.2 * area(hanging) || open_ends >= 0.2 * outline ? BridgeHold::OneSide : BridgeHold::BothSides;
+}
+
+// Orca: the pattern of an external bridge, with Auto resolved.
+static InfillPattern bridge_pattern(const ExPolygon &bridge, const LayerRegion &layerm)
+{
+    const Layer             &layer     = *layerm.layer();
+    const PrintRegionConfig &config    = layerm.region().config();
+    const bool          automatic = config.bridge_pattern == ipAuto;
+    const InfillPattern held      = automatic ? ipRectilinear : config.bridge_pattern.value;
+    InfillPattern       cantilever = automatic ? ipAuto : config.cantilever_bridge_pattern.value;
+    if (cantilever == ipAuto)
+        cantilever = layer.object()->config().enable_support ? held : ipWave;
+    else if (cantilever == ipSame)
+        cantilever = held;
+    if ((held == cantilever && ! is_wave_pattern(held)) || layer.lower_layer == nullptr)
+        return held;
+    switch (bridge_hold(bridge, layer.lower_layer->lslices, float(config.wall_loops * layerm.flow(frPerimeter).scaled_width()))) {
+    case BridgeHold::OneSide:   return cantilever;
+    case BridgeHold::BothSides: return held;
+    // Waves are too thick for a bridge that lies on another one.
+    default:                    return is_wave_pattern(held) ? ipRectilinear : held;
+    }
+}
+
+// EdgeSlicer, resin wells: whether `surface` touches `area`, the floor of a well or the solid layers below it.
+static bool touches_resin_well(const Surface &surface, const ExPolygons &area)
+{
+    return ! area.empty() &&
+           ! intersection_ex(surface.expolygon, ClipperUtils::clip_clipper_polygons_with_subject_bbox(area, get_extents(surface.expolygon).inflated(SCALED_EPSILON))).empty();
+}
+
+// EdgeSlicer, light wall protection (LightWallProtection.hpp): cut the band behind light walls (LayerRegion::light_wall_band)
+// out of the sparse fills and return it as fills of its own, one per region and sparse fill, printed in the walls' filament
+// at their line width and nozzle. By geometry, since a sparse fill may hold several regions. The rest of the sparse fill
+// keeps its pattern and overlaps the band as it would overlap the walls. Nothing is touched without a band.
+static std::vector<SurfaceFill> split_light_wall_bands(const Layer &layer, std::vector<SurfaceFill> &surface_fills)
+{
+    std::vector<SurfaceFill> bands;
+    for (size_t region_id = 0; region_id < layer.regions().size(); ++ region_id) {
+        const LayerRegion &layerm = *layer.regions()[region_id];
+        if (layerm.light_wall_band.empty())
+            continue;
+        for (SurfaceFill &fill : surface_fills) {
+            if (fill.surface.surface_type != stInternal || fill.expolygons.empty() ||
+                std::find(fill.region_id_group.begin(), fill.region_id_group.end(), region_id) == fill.region_id_group.end())
+                continue;
+            ExPolygons band = opening_ex(intersection_ex(fill.expolygons, layerm.light_wall_band), float(scale_(0.05)));
+            if (band.empty())
+                continue;
+            // What the band leaves too narrow for a line of infill joins it where the two touch.
+            const ExPolygons rest = diff_ex(fill.expolygons, band);
+            ExPolygons       core = opening_ex(rest, 0.5f * float(fill.params.flow.scaled_width()));
+            ExPolygons       joined;
+            const ExPolygons near_band = offset_ex(band, float(scale_(0.01)));
+            for (ExPolygon &piece : diff_ex(rest, core))
+                (intersection_ex(ExPolygons{ piece }, near_band).empty() ? core : joined).emplace_back(std::move(piece));
+            if (! joined.empty()) {
+                append(joined, std::move(band));
+                band = union_safety_offset_ex(joined);
+            }
+            const Flow   wall_flow = layerm.flow(frPerimeter);
+            const double overlap   = layerm.region().config().infill_wall_overlap.get_abs_value(0.5 * (wall_flow.spacing() + fill.params.flow.spacing()));
+            if (! core.empty())
+                core = intersection_ex(offset_ex(core, float(scale_(std::max(0., overlap)))), fill.expolygons);
+            fill.expolygons = std::move(core);
+
+            SurfaceFillParams params;
+            params.extruder        = layerm.extruder(frPerimeter);
+            params.pattern         = ipConcentricInternal; // lines of variable width: fills any width of band
+            params.density         = 100.f;
+            params.bridge          = false;
+            params.bridge_angle    = -1.f;
+            params.extrusion_role  = erSolidInfill;
+            // As thick as the fill it is cut from: a merged layer of the larger nozzle is thicker than this layer.
+            params.flow            = layerm.flow(frPerimeter, fill.surface.thickness == -1 ? layer.height : fill.surface.thickness,
+                                                 layer.id() == 0 || layerm.bed_slab());
+            params.spacing         = params.flow.spacing();
+            params.light_wall_band = true;
+            SurfaceFill out(params);
+            out.region_id                = region_id;
+            out.region_id_group          = { region_id };
+            out.surface.surface_type     = stInternalSolid;
+            out.surface.thickness        = fill.surface.thickness;
+            out.surface.thickness_layers = fill.surface.thickness_layers;
+            // The filler stays inside this, so the band does not run over the walls.
+            out.no_overlap_expolygons    = layerm.fill_no_overlap_expolygons.empty() ? band : layerm.fill_no_overlap_expolygons;
+            out.expolygons               = std::move(band);
+            bands.emplace_back(std::move(out));
+        }
+    }
+    return bands;
+}
+
+// The lines of such a band, for what looks at the infill before it is made.
+static void append_light_wall_band_lines(const Layer &layer, const SurfaceFill &band, Polylines &out)
+{
+    FillConcentricInternal filler;
+    filler.layer_id            = layer.id();
+    filler.z                   = layer.print_z;
+    filler.print_config        = &layer.object()->print()->config();
+    filler.print_object_config = &layer.object()->config();
+    FillParams params;
+    params.density             = 1.f;
+    params.use_arachne         = true;
+    params.layer_height        = layer.height;
+    params.flow                = band.params.flow;
+    params.extrusion_role      = band.params.extrusion_role;
+    params.config              = &layer.regions()[band.region_id]->region().config();
+    params.pattern             = band.params.pattern;
+    for (const ExPolygon &expolygon : band.expolygons) {
+        filler.no_overlap_expolygons = intersection_ex(band.no_overlap_expolygons, ExPolygons{ expolygon }, ApplySafetyOffset::Yes);
+        filler.spacing               = band.params.spacing;
+        Surface                   surface(stInternalSolid, expolygon);
+        ExtrusionEntityCollection lines;
+        filler.fill_surface_extrusion(&surface, params, lines.entities);
+        lines.collect_polylines(out);
+    }
+}
 
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
@@ -1462,10 +1646,13 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     if (surface.is_external() && !is_bridge) {
                         if (surface.is_top()) {
                             params.pattern = region_config.top_surface_pattern.value;
-                            params.density = float(region_config.top_surface_density);
+                            // The floor of a resin well is always closed.
+                            params.density = touches_resin_well(surface, layer.resin_well_floors) ?
+                                100.f : float(region_config.top_surface_density);
                         } else { // Surface is bottom
                             params.pattern = region_config.bottom_surface_pattern.value;
-                            params.density = float(region_config.bottom_surface_density);
+                            // A bottom just below a resin well is part of its floor.
+                            params.density = touches_resin_well(surface, layer.resin_well_solid) ? 100.f : float(region_config.bottom_surface_density);
                         }
                     } else if (surface.is_solid_infill()) {
                         if (region_config.undertop_surface_pattern.value != ipCount && region_config.top_shell_layers > 2 &&
@@ -1475,8 +1662,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                             params.pattern = region_config.internal_solid_infill_pattern.value;
                         params.density = 100.f;
                     } else {
-                        if (surface.is_external() && (region_config.bridge_pattern != ipRectilinear || region_config.bridge_global_fill))
-                            params.pattern = region_config.bridge_pattern.value;
+                        const InfillPattern pattern = surface.is_external() ? bridge_pattern(surface.expolygon, layerm) : ipRectilinear;
+                        if (pattern != ipRectilinear || (surface.is_external() && region_config.bridge_global_fill))
+                            params.pattern = pattern;
                         else if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
                             params.pattern = ipMonotonic;
                         else
@@ -1485,6 +1673,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     }
                 }
                 // Always set: params is reused from one surface to the next.
+                params.layout_width = params.pattern == ipLightning || is_octree_infill_pattern(params.pattern) ?
+                                          float(layerm.region().sparse_infill_width(*layer.object())) : 0.f;
                 params.lightning_angles = {};
                 if (params.pattern == ipLightning)
                     params.lightning_angles = {float(region_config.lightning_overhang_angle), float(region_config.lightning_prune_angle),
@@ -1556,9 +1746,14 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.global_fill = true;
                     else if (params.fill_order == SurfaceFillOrder::Default)
                         params.fill_order = params.pattern == ipContourConcentric ? SurfaceFillOrder::Inward : SurfaceFillOrder::Outward;
-                }
+                } else if (params.pattern == ipOneWayRectilinear)
+                    params.global_fill = true;
                 // Orca: apply fill multiline only for sparse infill
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
+                // Edge (consistent layer time PR 10): the layer's own sparse infill, chosen by PrintObject::infill().
+                if (params.extrusion_role == erInternalInfill && (layer.clt_infill_lines > 0 || layer.clt_infill_density > 0.f))
+                    consistent_layer_time_infill_override(region_config, layer.clt_infill_lines, layer.clt_infill_density,
+                                                          params.multiline, params.density);
                 // Orca: resolved, so the regions printing the same paths share a fill.
                 // EdgeSlicer: Default keeps EdgeSlicer's paths. Crossing prints the same paths as Default except for the
                 // octree patterns with more than one line, so elsewhere it is folded into Default.
@@ -1635,8 +1830,14 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 const PrintConfig  &print_config = layer.object()->print()->config();
                 const unsigned int  filament_id  = params.extruder > 0 ? params.extruder - 1 : 0;
 				params.role_speed = 0;
-                if (params.extrusion_role == erBridgeInfill)
-                    params.role_speed = float(get_value_at(print_config, region_config.bridge_speed, ConfigFlowDomain::Process, filament_id));
+                if (params.extrusion_role == erBridgeInfill) {
+                    if (is_wave_pattern(params.pattern)) {
+                        const FloatOrPercent wave_fop  = get_value_at(print_config, region_config.wave_bridge_speed, ConfigFlowDomain::Process, filament_id);
+                        const double         wave_base = get_value_at(print_config, region_config.bridge_speed, ConfigFlowDomain::Process, filament_id);
+                        params.role_speed = float(wave_fop.percent ? wave_fop.value * 0.01 * wave_base : wave_fop.value);
+                    } else
+                        params.role_speed = float(get_value_at(print_config, region_config.bridge_speed, ConfigFlowDomain::Process, filament_id));
+                }
                 else if (params.extrusion_role == erInternalBridgeInfill) {
                     // internal_bridge_speed is a FloatOrPercent vector over bridge_speed, resolved as GCode::_extrude does.
                     const FloatOrPercent ib_fop  = get_value_at(print_config, region_config.internal_bridge_speed, ConfigFlowDomain::Process, filament_id);
@@ -1661,10 +1862,18 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 }
 				// Calculate flow spacing for infill pattern generation.
 		        if (surface.is_solid() || is_bridge) {
-		            params.spacing = params.flow.spacing();
+		            if (is_wave_pattern(params.pattern) && region_config.thick_wave_bridges) {
+		                // Orca: lines in the air stay round, and melt into the one beside them only when laid closer than they are
+		                // wide: 0.15 mm3/mm every 0.35 mm with a 0.4 mm nozzle, from the wave overhang research.
+		                // EdgeSlicer: on the nozzle of the bottom surface filament, as the flow above.
+		                params.flow    = Flow::bridging_flow(1.09f * layerm.bridging_flow(extrusion_role, true, surface_fill_role).width(), params.flow.nozzle_diameter());
+		                params.spacing = 0.8 * params.flow.width();
+		            } else
+		                params.spacing = params.flow.spacing();
 		            // Don't limit anchor length for solid or bridging infill.
-		            params.anchor_length = 1000.f;
-					params.anchor_length_max = 1000.f;
+		            // Orca: except for lines that print on their own.
+		            params.anchor_length = params.pattern == ipOneWayRectilinear ? 0.f : 1000.f;
+					params.anchor_length_max = params.anchor_length;
 		        } else {
 					// Internal infill pattern spacing must stay independent of the current layer height and first-layer line width,
 					// so sparse infill stays aligned over all layers of the current region.
@@ -1765,6 +1974,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 					append(all_polygons, to_polygons(fill.expolygons));
 	        }
 	}
+
+    // EdgeSlicer: before the steps below, which must neither widen the band nor cut it up.
+    std::vector<SurfaceFill> light_wall_bands = split_light_wall_bands(layer, surface_fills);
 
     // we need to detect any narrow surfaces that might collapse
     // when adding spacing below
@@ -1949,6 +2161,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
         }
     }
 
+    append(surface_fills, std::move(light_wall_bands));
+
 	return surface_fills;
 }
 
@@ -1994,9 +2208,14 @@ void Layer::set_outlook_range(LockRegionParam &lock_param)
         // solid infill under them, bridges - becomes skin, and is re-typed to stInternal so the
         // sparse infill (rather than the solid fills) is what draws it.
         ExPolygons non_internal;
+        Surfaces   well_floors; // the solid floors of resin wells stay solid
         for (const Surface &surface : layerm.fill_surfaces.surfaces)
-            if (surface.surface_type != stInternal)
-                non_internal.push_back(surface.expolygon);
+            if (surface.surface_type != stInternal) {
+                if (! this->resin_well_solid.empty() && ! intersection_ex(surface.expolygon, this->resin_well_solid).empty())
+                    well_floors.push_back(surface);
+                else
+                    non_internal.push_back(surface.expolygon);
+            }
         if (non_internal.empty())
             continue;
 
@@ -2005,6 +2224,8 @@ void Layer::set_outlook_range(LockRegionParam &lock_param)
 
         layerm.fill_surfaces.keep_type(stInternal);
         layerm.fill_surfaces.append(std::move(non_internal), stInternal);
+        for (Surface &surface : well_floors)
+            layerm.fill_surfaces.surfaces.push_back(std::move(surface));
     }
 }
 
@@ -2041,8 +2262,6 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 {
 	for (LayerRegion *layerm : m_regions)
 		layerm->fills.clear();
-    if (resin_rim)
-        return;
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
 //	this->export_region_fill_surfaces_to_svg_debug("10_fill-initial");
@@ -2095,7 +2314,8 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             lightning->tree_layer_id = this->id() - this->object()->get_layer(0)->id(); // We need to subtract raft layers.
         }
         // calculate flow spacing for infill pattern generation
-        bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
+        // Orca: the lines of a wave overlap, so their flow does not follow from their spacing either.
+        bool using_internal_flow = (! surface_fill.surface.is_solid() && ! surface_fill.params.bridge) || is_wave_pattern(surface_fill.params.pattern);
         double link_max_length = 0.;
         if (! surface_fill.params.bridge) {
 #if 0
@@ -2147,6 +2367,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         params.pattern              = surface_fill.params.pattern;
         params.fill_order           = surface_fill.params.fill_order;
         params.global_fill          = surface_fill.params.global_fill;
+        params.lower_slices         = this->lower_layer != nullptr ? &this->lower_layer->lslices : nullptr;
 
         // Orca: the centered top/bottom surface patterns are centered as center_of_surface_pattern says.
         if (params.extrusion_role == erTopSolidInfill || params.extrusion_role == erBottomSurface)
@@ -2175,7 +2396,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         } else if (surface_fill.params.pattern == ip3DHoneycomb) {
             params.infill_complete_top = surface_fill.params.infill_complete_top;
         }
-		if (surface_fill.params.pattern == ipGrid)
+		if (surface_fill.params.pattern == ipGrid || is_wave_pattern(surface_fill.params.pattern))
 			params.can_reverse = false;
 
 		// Phase 3 (image row): built once per SurfaceFill, not per ExPolygon - region_config and
@@ -2226,6 +2447,8 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 
 			if(surface_fill.params.bridge && surface_fill.surface.is_external() && surface_fill.params.density > 99.0){
 				params.density = layerm->region().config().bridge_density.get_abs_value(1.0);
+				if (params.density < 1.f && touches_resin_well(surface_fill.surface, this->resin_well_solid))
+					params.density = 1.f;
 				params.dont_adjust = true;
 			}
             if(surface_fill.surface.is_internal_bridge()){
@@ -2236,7 +2459,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             // EdgeSlicer: only when the object sits on the bed (no raft), as the elephant foot compensation itself.
             const float elefant_density = float(f->print_object_config->elefant_foot_layers_density.get_abs_value(1.0));
             if (!is_approx(elefant_density, 1.0f) && surface_fill.surface.is_solid_infill() &&
-                f->print_object_config->raft_layers.value == 0) {
+                f->print_object_config->raft_layers.value == 0 && ! touches_resin_well(surface_fill.surface, this->resin_well_solid)) {
                 const size_t elefant_layers = size_t(std::max(f->print_object_config->elefant_foot_compensation_layers.value, 1));
                 if (f->layer_id > 0 && f->layer_id <= elefant_layers)
                     // Orca #13523: the second layer gets the set density and the following layers get linearly
@@ -2249,6 +2472,12 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
 			f->fill_surface_extrusion(&surface_fill.surface,
 				params,
 				region_fill_entities);
+
+			// EdgeSlicer, light wall protection: from here on the collection carries what the band is.
+			if (surface_fill.params.light_wall_band)
+				for (size_t i = entities_before; i < region_fill_entities.size(); ++ i)
+					if (auto *band = dynamic_cast<ExtrusionEntityCollection *>(region_fill_entities[i]); band != nullptr)
+						band->light_wall_band = true;
 
 			// Phase 3 (image row): fill_surface_extrusion() above pushed the new top-level
 			// entities for this expolygon (normally exactly one collection; FillLockedZag's own
@@ -2332,12 +2561,19 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
     Polylines sparse_infill_polylines{};
 
     for (SurfaceFill &surface_fill : surface_fills) {
+		// EdgeSlicer: a bridge ends on the band behind light walls as well as on the infill it is cut from.
+		if (surface_fill.params.light_wall_band) {
+			append_light_wall_band_lines(*this, surface_fill, sparse_infill_polylines);
+			continue;
+		}
 		if (surface_fill.surface.surface_type != stInternal) {
 			continue;
 		}
 
         switch (surface_fill.params.pattern) {
         case ipCount: continue; break;
+        case ipAuto: continue; break;
+        case ipSame: continue; break;
         case ipSupportBase: continue; break;
         case ipConcentricInternal: continue; break;
         case ipLightning:
@@ -2365,6 +2601,9 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipHilbertCurve:
         case ipArchimedeanChords:
         case ipOctagramSpiral:
+        case ipWave:
+        case ipWaveZigZag:
+        case ipOneWayRectilinear:
         case ipZigZag:
         case ipCrossZag:
 		case ipLockedZag: break;
@@ -2505,10 +2744,6 @@ static constexpr uint8_t IRON_SOLID  = 4;
 // Create ironing extrusions over top surfaces.
 void Layer::make_ironing()
 {
-    // AllSolid can iron the entire slice even when there are no fill surfaces.
-    if (resin_rim)
-        return;
-
 	// LayerRegion::slices contains surfaces marked with SurfaceType.
 	// Here we want to collect top surfaces extruded with the same extruder.
 	// A surface will be ironed with the same extruder to not contaminate the print with another material leaking from the nozzle.
@@ -2614,7 +2849,7 @@ void Layer::make_ironing()
 			    (config.ironing_type == IroningType::AllSolid ||
 				    ((config.top_shell_layers > 0 || (this->object()->print()->config().spiral_mode && config.bottom_shell_layers > 1)) &&
 					    (config.ironing_type == IroningType::TopSurfaces ||
-					        (config.ironing_type == IroningType::TopmostOnly && is_top_fill_layer()))))) {
+					        (config.ironing_type == IroningType::TopmostOnly && (layerm->layer()->upper_layer == nullptr || ! layerm->layer()->resin_well_floors.empty())))))) {
 				// EdgeSlicer: ironing follows the filament of the surface it irons (ironing_filament_1based(): the
 				// ironing filament when one is set, else the top surface filament on top surfaces, the bottom
 				// surface filament on bottom surfaces and the solid infill's on internal solid infill). One entry
@@ -2720,6 +2955,7 @@ void Layer::make_ironing()
 				const PrintRegionConfig  &region_config   = ironing_params.layerm->region().config();
 				bool					  iron_everything = region_config.ironing_type == IroningType::AllSolid;
 				bool					  iron_completely = iron_everything;
+				const size_t			  polys_before    = polys.size();
 				// EdgeSlicer: this entry irons only the surfaces whose filament it is. All of them (one filament
 				// for the whole region, always the case outside "All solid layers"): exactly as before.
 				const uint8_t             surfaces        = ironing_params.surfaces;
@@ -2751,6 +2987,12 @@ void Layer::make_ironing()
 						     (all_surfaces || (surfaces & IRON_BOTTOM) != 0)))
 							// stBottomBridge is not being ironed on purpose, as it would likely destroy the bridges.
 							polygons_append(polys, surface.expolygon);
+				}
+				// Topmost only: below the last layer, only the floors of resin wells.
+				if (region_config.ironing_type == IroningType::TopmostOnly && this->upper_layer != nullptr) {
+					const Polygons tops(polys.begin() + polys_before, polys.end());
+					polys.erase(polys.begin() + polys_before, polys.end());
+					polygons_append(polys, intersection(tops, to_polygons(this->resin_well_floors)));
 				}
 				if (iron_everything && ! iron_completely && (all_surfaces || (surfaces & IRON_SOLID) != 0)) {
 					// Add solid fill surfaces. This may not be ideal, as one will not iron perimeters touching these

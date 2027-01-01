@@ -9,10 +9,12 @@ the bundle name and the user-visible metadata are EdgeSlicer.
 
 | File | Purpose |
 | --- | --- |
-| `io.github.acerage.EdgeSlicer.yml` | The flatpak-builder manifest (7 modules). |
+| `io.github.acerage.EdgeSlicer.yml` | The flatpak-builder manifest (9 modules). |
 | `io.github.acerage.EdgeSlicer.metainfo.xml` | AppStream metadata for GNOME Software et al. |
 | `entrypoint` | Launcher: NVIDIA/WebKit DMA-BUF workaround, opt-in Zink, then `exec /app/bin/EdgeSlicer`. |
 | `umount` | Redirects umount calls to UDisks2 over D-Bus. |
+| `ultranet.sh` | Builds, load-tests and verifies the bundled network plug-in (see below). |
+| `ultranet/` | Where CI puts the compiled plug-in for the manifest; empty in the repository. |
 | `images/` | Screenshots referenced by the metainfo. |
 
 ## CI
@@ -36,6 +38,23 @@ of the workflow down with it:
   had already fetched every source successfully.
 - `concurrency: flatpak-<arch>-<ref>` with `cancel-in-progress: false` — a new push queues
   behind a running Flatpak build per arch rather than cancelling it.
+
+### The network plug-in (UltraNet)
+
+With the `ULTRANET_DEPLOY_KEY` secret the job also ships EdgeSlicer's private Bambu network
+plug-in, as the other packages do, in `/app/bin/ultranet`. Without the secret (forks) and in a
+local `build_flatpak.sh` the folder `scripts/flatpak/ultranet/` stays empty and the Flatpak
+carries no plug-in.
+
+- The plug-in is compiled **before** flatpak-builder starts, inside the manifest's SDK
+  (`ultranet.sh build`), because the job's container is another system than the runtime. It
+  links the pinned static OpenSSL of `deps/OpenSSL`, as the AppImage's plug-in does.
+- Its source must never become a flatpak-builder source or lie in the workspace while
+  flatpak-builder runs: `.flatpak-builder` is saved in the Actions cache, which pull requests
+  from forks can read. A step checks the workspace before flatpak-builder starts.
+- `ultranet.sh check` loads both libraries in the Platform runtime, and `ultranet.sh verify`
+  takes them out of the finished bundle, compares them with what was built and loads those. The
+  job fails when the plug-in is missing, differs, or needs something the runtime lacks.
 
 ### Flaky source downloads
 

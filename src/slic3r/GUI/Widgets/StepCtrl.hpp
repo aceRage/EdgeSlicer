@@ -2,6 +2,7 @@
 #define slic3r_GUI_StepCtrlBase_hpp_
 
 #include "StaticBox.hpp"
+#include "../AgentRegions.hpp"
 
 wxDECLARE_EVENT( EVT_STEP_CHANGING, wxCommandEvent );
 wxDECLARE_EVENT( EVT_STEP_CHANGED, wxCommandEvent );
@@ -61,7 +62,7 @@ private:
     bool sendStepCtrlEvent(bool changing = false);
 };
 
-class StepCtrl : public StepCtrlBase
+class StepCtrl : public StepCtrlBase, public Slic3r::GUI::HasAgentRegions
 {
     ScalableBitmap bmp_thumb;
 
@@ -73,6 +74,9 @@ public:
              long            style     = 0);
 
     virtual void Rescale();
+
+    // The steps, for the automation. A click on one moves the thumb one step towards it, as mouseDown() does.
+    std::vector<Slic3r::GUI::AgentRegion> agent_regions() const override;
 
 private:
     void mouseDown(wxMouseEvent &event);

@@ -6,6 +6,7 @@
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Preset.hpp>
 #include <libslic3r/PresetBundle.hpp>
+#include <libslic3r/PrintConfig.hpp>
 #include <libslic3r/TriangleMesh.hpp>
 
 #include <boost/beast/core/detail/base64.hpp>
@@ -106,7 +107,9 @@ json volume_json(ModelVolume& volume)
          {{"support", volume.is_fdm_support_painted()},
           {"seam", volume.is_seam_painted()},
           {"mm", volume.is_mm_painted()},
-          {"fuzzy_skin", volume.is_fuzzy_skin_painted()}}},
+          {"fuzzy_skin", volume.is_fuzzy_skin_painted()},
+          {"inset", volume.is_inset_painted()},
+          {"open_top", volume.is_open_top_painted()}}},
         {"bbox", bbox(bbox_from_stats(mesh.stats()))},
         {"config", config_json(volume.config.get())},
     };
@@ -164,7 +167,9 @@ json object_json(ModelObject& object)
          {{"support", object.is_fdm_support_painted()},
           {"seam", object.is_seam_painted()},
           {"mm", object.is_mm_painted()},
-          {"fuzzy_skin", object.is_fuzzy_skin_painted()}}},
+          {"fuzzy_skin", object.is_fuzzy_skin_painted()},
+          {"inset", object.is_inset_painted()},
+          {"open_top", object.is_open_top_painted()}}},
         // min_z/max_z/bounding_box need an instance: an object without one reports 0 / undefined.
         {"min_z", has_instances ? object.min_z() : 0.0},
         {"max_z", has_instances ? object.max_z() : 0.0},
@@ -202,11 +207,8 @@ void filter_paths(json& node, const std::function<std::string(const std::string&
 bool is_secret_config_key(const std::string& key)
 {
     // PresetBundle::full_config_secure() erases these; a hosted plugin never sees them either.
-    static const char* const k_exact[] = {"print_host", "print_host_webui", "printhost_apikey", "printhost_cafile",
-                                          "printhost_user", "printhost_password", "printhost_port"};
-    for (const char* k : k_exact)
-        if (key == k)
-            return true;
+    if (is_printer_identity_key(key))
+        return true;
     static const char* const k_parts[] = {"password", "apikey", "api_key", "token", "secret", "access_code"};
     for (const char* part : k_parts)
         if (key.find(part) != std::string::npos)
@@ -243,7 +245,9 @@ json model_json(Model& model)
          {{"support", model.is_fdm_support_painted()},
           {"seam", model.is_seam_painted()},
           {"mm", model.is_mm_painted()},
-          {"fuzzy_skin", model.is_fuzzy_skin_painted()}}},
+          {"fuzzy_skin", model.is_fuzzy_skin_painted()},
+          {"inset", model.is_inset_painted()},
+          {"open_top", model.is_open_top_painted()}}},
         {"bbox", any ? bbox(model.bounding_box_exact()) : bbox(BoundingBoxf3())},
         {"bbox_approx", any ? bbox(model.bounding_box_approx()) : bbox(BoundingBoxf3())},
         {"objects", std::move(objects)},

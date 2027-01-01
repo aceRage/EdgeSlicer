@@ -7,11 +7,14 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpCustomView.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/RemoteAccess.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -47,17 +50,17 @@ std::string check(const char* name, const char* args) { return validate_argument
 
 TEST_CASE("the settings reach commands are registered as reads and changes", "[Mcp][McpReach]")
 {
-    for (const char* name : {"settings_list_pages", "project_get_settings"}) {
+    for (const char* name : {"settings_list_pages", "settings_groups", "project_get_settings"}) {
         INFO(name);
         CHECK(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Inspect);
     }
-    for (const char* name : {"settings_page_select", "project_set_settings", "view_set", "window_set", "settings_set", "project_open"}) {
+    for (const char* name : {"settings_page_select", "settings_group_fold", "project_set_settings", "view_set", "window_set", "settings_set", "project_open"}) {
         INFO(name);
         CHECK_FALSE(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Mutate);
     }
-    for (const char* name : {"settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings"}) {
+    for (const char* name : {"settings_list_pages", "settings_page_select", "settings_groups", "settings_group_fold", "project_get_settings", "project_set_settings"}) {
         INFO(name);
         CHECK(tool(name).listed);
         CHECK(tool(name).description.size() > 100);
@@ -93,6 +96,21 @@ TEST_CASE("settings_list_pages and settings_page_select take the panel's words",
     CHECK_FALSE(check("settings_page_select", R"({"region": "object"})").empty());
     CHECK_FALSE(check("settings_page_select", R"({"page": 3})").empty());
     CHECK_FALSE(check("settings_page_select", R"({"tab": "Support"})").empty());
+    CHECK(check("settings_page_select", R"({"region": "global", "setting": "seam_position"})").empty());
+    CHECK_FALSE(check("settings_page_select", R"({"setting": 1})").empty());
+}
+
+TEST_CASE("settings_groups and settings_group_fold take a window and a group", "[Mcp][McpReach]")
+{
+    CHECK(check("settings_groups", "{}").empty());
+    CHECK(check("settings_groups", R"({"where": "filament"})").empty());
+    CHECK_FALSE(check("settings_groups", R"({"where": "object"})").empty());
+
+    CHECK(check("settings_group_fold", R"({"expanded": false})").empty());
+    CHECK(check("settings_group_fold", R"({"group": "Seam", "expanded": true, "where": "process"})").empty());
+    CHECK_FALSE(check("settings_group_fold", R"({"group": "Seam"})").empty()); // expanded is required
+    CHECK_FALSE(check("settings_group_fold", R"({"expanded": "no"})").empty());
+    CHECK(gcode_viewer_rule("settings_group_fold") == GcodeViewerRule::Runs);
 }
 
 TEST_CASE("project_get_settings and project_set_settings take a plate and the tower keys", "[Mcp][McpReach]")
@@ -119,6 +137,54 @@ TEST_CASE("project_get_settings and project_set_settings take a plate and the to
         CHECK(is_project_config_key(key));
         CHECK(is_project_setting_key(key));
         CHECK(refused_write_class(key).empty());
+    }
+}
+
+TEST_CASE("a plate's own filament map keys are project settings the plate modes parse", "[Mcp][McpReach]")
+{
+    CHECK(check("project_set_settings", R"({"plate": 0, "values": {"filament_map": [2, 1]}})").empty());
+    CHECK(check("project_set_settings", R"({"plate": 0, "values": {"filament_map_mode": "Auto For Flush"}})").empty());
+    for (const std::string& key : plate_map_keys()) {
+        INFO(key);
+        CHECK(is_project_config_key(key));
+    }
+    // The names resolve_plate_map() knows are the config's own.
+    for (const char* mode : {"Manual", "Auto For Flush"}) {
+        INFO(mode);
+        Slic3r::DynamicPrintConfig config;
+        CHECK_NOTHROW(config.set_deserialize_strict("filament_map_mode", mode));
+        CHECK(config.opt_serialize("filament_map_mode") == mode);
+    }
+}
+
+TEST_CASE("plate_slice takes no_dialog", "[Mcp][McpReach]")
+{
+    CHECK(check("plate_slice", R"({"no_dialog": true})").empty());
+    CHECK(check("plate_slice", R"({"plates": "all", "no_dialog": false})").empty());
+    CHECK_FALSE(check("plate_slice", R"({"no_dialog": "yes"})").empty());
+}
+
+TEST_CASE("a slice goes without the filament arrangement question only in agent test mode and only for its scope", "[Mcp][AgentTestMode]")
+{
+    SECTION("in agent test mode")
+    {
+        Slic3r::AgentTestMode::ScopedForTests on;
+        CHECK(RemoteAccess::asks_for_arrangement());
+        {
+            RemoteAccess::NoArrangementDialogScope quiet;
+            CHECK_FALSE(RemoteAccess::asks_for_arrangement());
+            // No other dialog is answered for the agent.
+            CHECK(RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive);
+        }
+        CHECK(RemoteAccess::asks_for_arrangement());
+    }
+    SECTION("outside it the scope does nothing")
+    {
+        Slic3r::AgentTestMode::ScopedForTests off(false);
+        const bool                            asks = RemoteAccess::asks_for_arrangement();
+        RemoteAccess::NoArrangementDialogScope quiet;
+        CHECK(RemoteAccess::asks_for_arrangement() == asks);
+        CHECK(asks == (RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive));
     }
 }
 
@@ -200,11 +266,51 @@ TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer 
     CHECK_FALSE(check("view_set", R"({"view_type": "summary"})").empty());
     CHECK(check("view_set", R"({"user_mode": "develop"})").empty());
     CHECK_FALSE(check("view_set", R"({"user_mode": "expert"})").empty());
+    CHECK(check("view_set", R"({"settings_view": "custom"})").empty());
+    CHECK_FALSE(check("view_set", R"({"settings_view": "simple"})").empty());
+    CHECK(check("view_set", R"({"custom_view": {"base": "bambu", "reset": true, "hide": [{"page": "Others"}], "show": [{"type": "printer", "setting": "nozzle_type"}]}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"base": "custom"}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"hide": ["Others"]}})").empty());
+    CHECK_FALSE(check("view_set", R"({"custom_view": {"order": []}})").empty());
+}
+
+TEST_CASE("view_set edits the Custom settings view by name", "[Mcp][McpReach][CustomView]")
+{
+    using namespace Slic3r;
+    CustomViewCatalogue catalogue;
+    catalogue.process = {{"Quality", {{"Layer height", {{{"layer_height"}, comSimple}}}, {"#1", {{{"seam_gap", "seam_position"}, comAdvanced}}}}},
+                         {"Others", {{"Notes", {{{"notes"}, comAdvanced}}}}}};
+    catalogue.printer = {{"extruder", {{"Retraction", {{{"retraction_length#0"}, comSimple}}}}}, {"Motion ability", {{"Speed", {{{"machine_max_speed_x"}, comSimple}}}}}};
+    CustomViewEditor editor(catalogue, {}, false, false);
+    const auto       edit = [&editor](const char* text) { return edit_custom_view(editor, json::parse(text)).code; };
+
+    CHECK(edit(R"({"base": "basic", "hide": [{"page": "others"}, {"page": "quality", "section": "#1"}, {"type": "printer", "setting": "retraction_length"}]})").empty());
+    CHECK(editor.layout().base == ViewChoice::Basic);
+    CHECK(editor.layout().process.page_hidden("Others"));
+    CHECK(editor.layout().process.section_hidden("Quality", "#1"));
+    CHECK(editor.layout().printer.hidden_keys == std::set<std::string>{"retraction_length"});
+    // The last page can go when another one comes in the same call.
+    CHECK(edit(R"({"hide": [{"page": "Quality"}]})") == "last_page");
+    CHECK(edit(R"({"hide": [{"page": "Quality"}], "show": [{"page": "Others"}]})").empty());
+    // A row by its second setting: the row goes, under the name of its first.
+    CHECK(edit(R"({"reset": true, "base": "advanced", "hide": [{"setting": "seam_position"}]})").empty());
+    CHECK(editor.layout().process.hidden_keys == std::set<std::string>{"seam_gap"});
+    CHECK(editor.layout().printer.empty());
+
+    CHECK(edit(R"({"hide": [{"page": "Speed"}]})") == "no_such_page");
+    CHECK(edit(R"({"hide": [{"page": "Quality", "section": "Ironing"}]})") == "no_such_section");
+    CHECK(edit(R"({"hide": [{"setting": "wall_loops"}]})") == "no_such_setting");
+    CHECK(edit(R"({"hide": [{}]})") == "invalid_argument");
+    CHECK(edit(R"({"hide": [{"page": "Quality", "setting": "layer_height"}]})") == "invalid_argument");
+    CHECK(edit(R"({"base": "custom"})") == "invalid_argument");
+    CHECK(edit("{}") == "invalid_argument");
 }
 
 TEST_CASE("window_set takes state and/or geometry", "[Mcp][McpReach]")
 {
     CHECK(check("window_set", R"({"state": "maximized"})").empty());
+    CHECK(check("window_set", R"({"target": "w3", "state": "closed"})").empty());
+    CHECK_FALSE(check("window_set", R"({"target": "w3", "state": "gone"})").empty());
     CHECK(check("window_set", R"({"state": "normal"})").empty());
     CHECK(check("window_set", R"({"state": "minimized"})").empty());
     CHECK(check("window_set", R"({"target": "main", "width": 1280, "height": 800})").empty());
@@ -291,6 +397,29 @@ TEST_CASE("an object takes the keys its settings tab shows", "[Mcp][McpReach]")
         INFO(key);
         CHECK(refused_write_class(key).empty());
     }
+}
+
+TEST_CASE("the settings with one value per extruder or flow type are known", "[Mcp][McpReach]")
+{
+    // The gap's own setting, a process speed, a printer's retraction, a machine limit (normal, silent), and lists of texts
+    // and points with one entry per extruder.
+    for (const char* key : {"override_process_overhang_speed", "outer_wall_speed", "overhang_1_4_speed", "nozzle_temperature", "retraction_length",
+                            "z_hop_types", "machine_max_speed_x", "nozzle_diameter", "extruder_offset", "extruder_colour"}) {
+        INFO(key);
+        CHECK(is_per_slot_setting(key));
+    }
+    // One value, and lists of any length.
+    for (const char* key : {"layer_height", "wall_loops", "compatible_printers", "printable_area", "bed_exclude_area", "default_filament_profile",
+                            "post_process", "filament_start_gcode", "no_such_setting"}) {
+        INFO(key);
+        CHECK_FALSE(is_per_slot_setting(key));
+    }
+    // Every setting the app edits per flow type or extruder is one of them, whatever is added later.
+    for (const std::vector<std::string>& keys : {Slic3r::filament_flow_variant_options(), Slic3r::process_flow_variant_options()})
+        for (const std::string& key : keys) {
+            INFO(key);
+            CHECK(is_per_slot_setting(key));
+        }
 }
 
 TEST_CASE("an object, a part and a height range take the keys their rows offer", "[Mcp][McpReach]")
@@ -444,14 +573,46 @@ TEST_CASE("painting tools are registered", "[Mcp][Painting]")
                 R"({"object": 0, "kind": "supports", "state": "enforcer", "select": "height_band", "z_min": 0, "z_max": 5})")
               .empty());
     CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "supports"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "inset", "slot": 4, "select": "all"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "none", "select": "painted_with", "painted_state": "inset", "painted_slot": 2})").empty());
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "inset", "slot": 5, "select": "all"})").empty());
+    CHECK_FALSE(check("paint_facets", R"({"object": 0, "kind": "inset", "state": "inset", "slot": 0, "select": "all"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "open_top", "state": "open_top", "select": "all"})").empty());
+    CHECK(check("paint_facets", R"({"object": 0, "kind": "open_top", "state": "none", "select": "painted_with", "painted_state": "open_top"})").empty());
+    CHECK(check("clear_painting", R"({"object": 0, "kind": "open_top"})").empty());
     CHECK(check("clear_painting", R"({"object": 0, "kind": "seam"})").empty());
     CHECK_FALSE(check("clear_painting", R"({"object": 0})").empty());
     CHECK(check("get_painting", R"({"object": 0})").empty());
     CHECK_FALSE(check("get_painting", "{}").empty());
+    CHECK(tool("apply_inset").listed);
+    CHECK_FALSE(tool("apply_inset").read_only);
+    CHECK(tool("apply_inset").guard == GuardClass::Mutate);
+    CHECK(check("apply_inset", R"({"object": 0})").empty());
+    CHECK(check("apply_inset", R"({"object": 0, "part": 1})").empty());
+    CHECK_FALSE(check("apply_inset", "{}").empty());
 }
 
 // Review fix (#1538 a, c): sizes, moves, turns, scale factors and copies have upper bounds; huge and infinite
 // numbers are refused by the schema before a handler runs.
+TEST_CASE("add_volume without a position takes the centre of the object's parts", "[Mcp][Scene]")
+{
+    Slic3r::Model        model;
+    Slic3r::ModelObject* object = model.add_object();
+    // One part from 0 to 20 mm, one from 40 to 60 in x, and a modifier far off that does not count.
+    object->add_volume(Slic3r::make_cube(20., 20., 10.), Slic3r::ModelVolumeType::MODEL_PART, false);
+    object->add_volume(Slic3r::make_cube(20., 20., 10.), Slic3r::ModelVolumeType::MODEL_PART, false)->set_offset(Slic3r::Vec3d(40., 0., 0.));
+    object->add_volume(Slic3r::make_cube(5., 5., 5.), Slic3r::ModelVolumeType::PARAMETER_MODIFIER, false)->set_offset(Slic3r::Vec3d(0., 0., 500.));
+    // Where the object stands on the plate and how it is turned makes no difference.
+    Slic3r::ModelInstance* instance = object->add_instance();
+    instance->set_offset(Slic3r::Vec3d(128., 100., 5.));
+    instance->set_rotation(Slic3r::Vec3d(0., 0., 0.5));
+
+    const Slic3r::Vec3d centre = object_parts_centre(*object);
+    CHECK(std::abs(centre.x() - 30.) < 1e-4);
+    CHECK(std::abs(centre.y() - 10.) < 1e-4);
+    CHECK(std::abs(centre.z() - 5.) < 1e-4);
+}
+
 TEST_CASE("scene edit tools refuse absurd sizes, moves and counts", "[Mcp][Scene]")
 {
     CHECK(check("add_volume", R"({"object": 0, "volume_type": "part", "shape": "cube", "size": [10000, 1, 1]})").empty());

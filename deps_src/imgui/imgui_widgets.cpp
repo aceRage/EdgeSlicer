@@ -233,6 +233,7 @@ void ImGui::TextEx(const char* text, const char* text_end, ImGuiTextFlags flags)
         text_size.y = (pos - text_pos).y;
 
         ImRect bb(text_pos, text_pos + text_size);
+        IMGUI_TEST_ENGINE_TEXT(bb, text, text_end);
         ItemSize(text_size, 0.0f);
         ItemAdd(bb, 0);
     }
@@ -242,6 +243,7 @@ void ImGui::TextEx(const char* text, const char* text_end, ImGuiTextFlags flags)
         const ImVec2 text_size = CalcTextSize(text_begin, text_end, false, wrap_width);
 
         ImRect bb(text_pos, text_pos + text_size);
+        IMGUI_TEST_ENGINE_TEXT(bb, text_begin, text_end); // before the clip test: a scrolled-out text is told too
         ItemSize(text_size, 0.0f);
         if (!ItemAdd(bb, 0))
             return;
@@ -5571,6 +5573,9 @@ bool ImGui::InputTextEx(const char* label, const char* hint, char* buf, int buf_
         MarkItemEdited(id);
 
     IMGUI_TEST_ENGINE_ITEM_INFO(id, label, window->DC.LastItemStatusFlags);
+    // Edge: a recorder of the frame's items learns that this is a text field and what it shows; a password is never told.
+    IMGUI_TEST_ENGINE_ITEM_VALUE(id, is_password ? "input_secret" : is_readonly ? "input_readonly" : is_multiline ? "input_multiline" : "input",
+                                 is_password || is_displaying_hint ? "" : buf_display);
     if ((flags & ImGuiInputTextFlags_EnterReturnsTrue) != 0)
         return enter_pressed;
     else
@@ -7225,7 +7230,7 @@ bool ImGui::BBLImageSelectable(ImTextureID user_texture_id, const ImVec2& size_a
     if (pressed && (window->Flags & ImGuiWindowFlags_Popup) && !(flags & ImGuiSelectableFlags_DontClosePopups) && !(g.CurrentItemFlags & ImGuiItemFlags_SelectableDontClosePopup))
         CloseCurrentPopup();
 
-    IMGUI_TEST_ENGINE_ITEM_INFO(id, label, window->DC.LastItemStatusFlags);
+    IMGUI_TEST_ENGINE_ITEM_INFO(id, nullptr, window->DC.LastItemStatusFlags);
 
     return pressed;
 }

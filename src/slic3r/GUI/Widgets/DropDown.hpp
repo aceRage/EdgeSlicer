@@ -26,6 +26,7 @@ class DropDown : public PopupWindow
     const std::vector<wxBitmap> *action_icons = nullptr;
     const std::vector<char> *     disabled     = nullptr;
     bool                          need_sync  = false;
+    int                           measured_parent_width = -1; // ORCA The list is as wide as its parent, see messureSize()
     int                         selection = -1;
     int                         hover_item = -1;
 
@@ -116,6 +117,29 @@ public:
         this->action_icons = action_icons;
         this->disabled     = disabled;
     }
+    // Where the open list is scrolled to: how far the rows are moved up, in pixels (0 at the top), and which of the
+    // rows it has now (all items, or the filter matches) lie in it, counted from 0. For the MCP tools.
+    struct ScrollPlace
+    {
+        int offset = 0;
+        int first  = 0;
+        int last   = -1; // before `first` when no row is shown
+        int rows   = 0;
+    };
+    ScrollPlace GetScrollPlace() const;
+    // The rows the list has now (all items, or the filter matches) from the top, in the popup's client coordinates.
+    // For the MCP tools.
+    struct ListedRow
+    {
+        int    item = -1;       // the item's index
+        wxRect rect;            // may lie outside what is scrolled into view
+        wxRect action;          // where a click works the item's action icon; empty for an item without one
+        bool   in_view = false; // a click on the middle of the row reaches it
+    };
+    std::vector<ListedRow> GetListedRows() const;
+    const wxString &GetItemText(int item) const { return texts[item]; }
+    // Scrolls the list just far enough to show the item, as Up and Down do. Whether it moved.
+    bool ScrollToItem(int item);
     bool IsItemDisabled(int n) const { return disabled && n >= 0 && n < int(disabled->size()) && (*disabled)[n]; }
     
 public:
@@ -144,6 +168,7 @@ private:
     void relayoutForFilter();
     void resetFilterState();
     void moveHighlight(int step);
+    bool scrollToRow(int row);
     const wxBitmap *actionIcon(int n) const;
     std::pair<int, int> actionColumn() const;
 

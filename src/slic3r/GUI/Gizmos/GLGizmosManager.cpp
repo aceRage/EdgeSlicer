@@ -16,6 +16,8 @@
 //#include "slic3r/GUI/Gizmos/GLGizmoSlaSupports.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoFdmSupports.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoFuzzySkin.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoInset.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoNoTopLayers.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBrimEars.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoCut.hpp"
 //#include "slic3r/GUI/Gizmos/GLGizmoFaceDetector.hpp"
@@ -82,13 +84,19 @@ std::vector<size_t> GLGizmosManager::get_selectable_idxs() const
         // stays last, so m_gizmos, the sprite ids and icon texture rows, the shortcut lookup and every
         // index by EType are unchanged. Everything that maps a toolbar slot to a gizmo goes through
         // this list (mouse hit test, drawing, the arrow, lookup by icon name).
-        // Paint Split (D14) follows Split to Fit the same way.
+        // Paint Split (D14) follows Split to Fit the same way, and Inset and No top layers follow Fuzzy skin.
         const bool split_fit_known   = size_t(SplitToFit) < m_gizmos.size();
         const bool paint_split_known = size_t(PaintSplit) < m_gizmos.size();
+        const bool inset_known       = size_t(Inset) < m_gizmos.size();
+        const bool open_top_known    = size_t(NoTopLayers) < m_gizmos.size();
         for (size_t i = 0; i < m_gizmos.size(); ++i) {
             if (split_fit_known && i == size_t(SplitToFit))
                 continue;
             if (paint_split_known && i == size_t(PaintSplit))
+                continue;
+            if (inset_known && i == size_t(Inset))
+                continue;
+            if (open_top_known && i == size_t(NoTopLayers))
                 continue;
             if (m_gizmos[i]->is_selectable())
                 out.push_back(i);
@@ -96,6 +104,10 @@ std::vector<size_t> GLGizmosManager::get_selectable_idxs() const
                 out.push_back(size_t(SplitToFit));
             if (paint_split_known && i == size_t(Cut) && m_gizmos[PaintSplit]->is_selectable())
                 out.push_back(size_t(PaintSplit));
+            if (inset_known && i == size_t(FuzzySkin) && m_gizmos[Inset]->is_selectable())
+                out.push_back(size_t(Inset));
+            if (open_top_known && i == size_t(FuzzySkin) && m_gizmos[NoTopLayers]->is_selectable())
+                out.push_back(size_t(NoTopLayers));
         }
     }
     return out;
@@ -123,7 +135,7 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
         top_x = m_parent.get_main_toolbar_offset();
         top_x += m_parent.get_main_toolbar_width() + separator_width / 2 + border;
     }
-    float top_y = 0;
+    float top_y = m_parent.get_toolbars_top();
     float stride_x = m_layout.scaled_stride_x();
 
     // is mouse vertically in the area?
@@ -219,6 +231,12 @@ void GLGizmosManager::switch_gizmos_icon_filename()
         case (EType::PaintSplit):
             gizmo->set_icon_filename(m_is_dark ? "toolbar_paint_split_dark.svg" : "toolbar_paint_split.svg");
             break;
+        case (EType::Inset):
+            gizmo->set_icon_filename(m_is_dark ? "toolbar_inset_dark.svg" : "toolbar_inset.svg");
+            break;
+        case (EType::NoTopLayers):
+            gizmo->set_icon_filename(m_is_dark ? "toolbar_no_top_layers_dark.svg" : "toolbar_no_top_layers.svg");
+            break;
         }
 
     }
@@ -268,6 +286,8 @@ bool GLGizmosManager::init()
     m_gizmos.emplace_back(new GLGizmoCadFillet(m_parent, m_is_dark ? "toolbar_edit_dark.svg" : "toolbar_edit.svg", EType::CadFillet));
     m_gizmos.emplace_back(new GLGizmoSplitToFit(m_parent, m_is_dark ? "toolbar_split_fit_dark.svg" : "toolbar_split_fit.svg", EType::SplitToFit));
     m_gizmos.emplace_back(new GLGizmoPaintSplit(m_parent, m_is_dark ? "toolbar_paint_split_dark.svg" : "toolbar_paint_split.svg", EType::PaintSplit));
+    m_gizmos.emplace_back(new GLGizmoInset(m_parent, m_is_dark ? "toolbar_inset_dark.svg" : "toolbar_inset.svg", EType::Inset));
+    m_gizmos.emplace_back(new GLGizmoNoTopLayers(m_parent, m_is_dark ? "toolbar_no_top_layers_dark.svg" : "toolbar_no_top_layers.svg", EType::NoTopLayers));
     //m_gizmos.emplace_back(new GLGizmoSlaSupports(m_parent, "sla_supports.svg", sprite_id++));
     //m_gizmos.emplace_back(new GLGizmoFaceDetector(m_parent, "face recognition.svg", sprite_id++));
     //m_gizmos.emplace_back(new GLGizmoHollow(m_parent, "hollow.svg", sprite_id++));
@@ -615,6 +635,10 @@ bool GLGizmosManager::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_p
         return dynamic_cast<GLGizmoCut3D*>(m_gizmos[Cut].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == FuzzySkin)
         return dynamic_cast<GLGizmoFuzzySkin*>(m_gizmos[FuzzySkin].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
+    else if (m_current == Inset)
+        return dynamic_cast<GLGizmoInset*>(m_gizmos[Inset].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
+    else if (m_current == NoTopLayers)
+        return dynamic_cast<GLGizmoNoTopLayers*>(m_gizmos[NoTopLayers].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == PaintSplit)
         return dynamic_cast<GLGizmoPaintSplit*>(m_gizmos[PaintSplit].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == TextureDisplacement)
@@ -629,20 +653,23 @@ bool GLGizmosManager::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_p
         return false;
 }
 
-bool GLGizmosManager::is_paint_gizmo()
+bool GLGizmosManager::is_paint_gizmo() const
 {
     return m_current == EType::FdmSupports ||
            m_current == EType::MmSegmentation ||
            m_current == EType::FuzzySkin ||
            m_current == EType::TextureDisplacement ||
            m_current == EType::PaintSplit ||
+           m_current == EType::Inset ||
+           m_current == EType::NoTopLayers ||
            m_current == EType::Seam;
 }
 
 bool GLGizmosManager::owns_mesh_annotations(EType type)
 {
     return type == EType::FdmSupports || type == EType::Seam || type == EType::FuzzySkin || type == EType::MmSegmentation ||
-           type == EType::TextureDisplacement || type == EType::PaintSplit;
+           type == EType::TextureDisplacement || type == EType::PaintSplit || type == EType::Inset ||
+           type == EType::NoTopLayers;
 }
 
 bool GLGizmosManager::is_allow_select_all() {
@@ -684,6 +711,14 @@ void GLGizmosManager::flush_pending_paint(bool commit)
         return;
     if (auto *mmu = dynamic_cast<GLGizmoMmuSegmentation *>(m_gizmos[m_current].get()))
         mmu->airbrush_flush_pending(commit);
+}
+
+bool GLGizmosManager::paint_pending() const
+{
+    if (m_current != MmSegmentation)
+        return false;
+    const auto *mmu = dynamic_cast<const GLGizmoMmuSegmentation *>(m_gizmos[m_current].get());
+    return mmu != nullptr && mmu->airbrush_pending();
 }
 
 bool GLGizmosManager::wants_reslice_supports_on_undo() const
@@ -765,7 +800,7 @@ bool GLGizmosManager::on_mouse_wheel(const wxMouseEvent &evt)
         return false;
 
     if (/*m_current == SlaSupports || m_current == Hollow ||*/ m_current == FdmSupports || m_current == Seam || m_current == MmSegmentation || m_current == FuzzySkin || m_current == BrimEars || m_current == Sculpt ||
-        m_current == PaintSplit || m_current == TextureDisplacement) {
+        m_current == PaintSplit || m_current == TextureDisplacement || m_current == Inset || m_current == NoTopLayers) {
         float rot = (float)evt.GetWheelRotation() / (float)evt.GetWheelDelta();
         // Orca: on macOS take both Cmd, which the shortcut tooltips name, and Control, which was the only
         // key taken before. Elsewhere both are the Ctrl key.
@@ -1219,6 +1254,13 @@ bool GLGizmosManager::on_key(wxKeyEvent& evt)
                 }
             }
         }
+        else if (m_current == Inset) {
+            if (keyCode >= WXK_NUMPAD0 && keyCode <= WXK_NUMPAD9)
+                keyCode = keyCode - WXK_NUMPAD0 + '0';
+            GLGizmoInset *inset = dynamic_cast<GLGizmoInset *>(get_current());
+            if (inset != nullptr && keyCode >= '1' && keyCode <= '9')
+                processed = inset->on_number_key_down(keyCode - '0');
+        }
         else if (m_current == FdmSupports) {
             GLGizmoFdmSupports* fdm_support = dynamic_cast<GLGizmoFdmSupports*>(get_current());
             if (fdm_support != nullptr && (keyCode == 'F' || keyCode == 'S' || keyCode == 'C' || keyCode == 'G')) {
@@ -1411,7 +1453,7 @@ void GLGizmosManager::do_render_overlay() const
         top_x = main_toolbar_left + main_toolbar_width * 2 + separator_width;
         top_x = top_x * inv_cnv_w;
     }
-    float top_y = 1.0f;
+    float top_y = 1.0f - 2.0f * m_parent.get_toolbars_top() * inv_cnv_h;
 
     render_background(top_x, top_y, top_x + width, top_y - height, border_w, border_h);
 
@@ -1458,7 +1500,7 @@ void GLGizmosManager::do_render_overlay() const
             //render_input_window uses a different coordination(imgui)
             //1. no need to scale by camera zoom, set {0,0} at left-up corner for imgui
             //gizmo->render_input_window(width, 0.5f * cnv_h - zoomed_top_y * zoom, toolbar_top);
-            m_gizmos[m_current]->render_input_window(0.5 * cnv_w + 0.5f * top_x * cnv_w, get_scaled_total_height(), cnv_h);
+            m_gizmos[m_current]->render_input_window(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
 
             is_render_current = true;
         }
@@ -1467,7 +1509,7 @@ void GLGizmosManager::do_render_overlay() const
 
     // BBS simplify gizmo is not a selected gizmo and need to render input window
     if (!is_render_current && m_current != Undefined) {
-        m_gizmos[m_current]->render_input_window(0.5 * cnv_w + 0.5f * top_x * cnv_w, get_scaled_total_height(), cnv_h);
+        m_gizmos[m_current]->render_input_window(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
     }
 }
 
@@ -1560,7 +1602,7 @@ void GLGizmosManager::update_hover_state(const EType &type)
 
     const GLGizmoBase &hovered_gizmo = *m_gizmos[type];
     m_hover = hovered_gizmo.is_activable() ? type : Undefined;    
-    m_tooltip = hovered_gizmo.get_name();
+    m_tooltip = hovered_gizmo.get_toolbar_tooltip();
 }
 
 bool GLGizmosManager::activate_gizmo(EType type)
@@ -1655,6 +1697,11 @@ bool GLGizmosManager::is_hiding_instances() const
          && m_common_gizmos_data->instances_hider()->is_valid());
 }
 
+GLGizmosManager::EType GLGizmosManager::tool_for_slicing_warning(int message_id)
+{
+    return message_id == PrintStateBase::SlicingNoTopLayers ? NoTopLayers : Undefined;
+}
+
 std::string get_name_from_gizmo_etype(GLGizmosManager::EType type)
 {
     switch (type) {
@@ -1690,6 +1737,10 @@ std::string get_name_from_gizmo_etype(GLGizmosManager::EType type)
         return "Split to Fit";
     case GLGizmosManager::EType::PaintSplit:
         return "Paint Split";
+    case GLGizmosManager::EType::Inset:
+        return "Inset Painting";
+    case GLGizmosManager::EType::NoTopLayers:
+        return "No Top Layers Painting";
     case GLGizmosManager::EType::TextureDisplacement:
         return "Texture Displacement";
     default:

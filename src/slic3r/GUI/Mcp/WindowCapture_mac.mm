@@ -27,18 +27,6 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 
 namespace {
 
-// Copies `src` into `dst` at (x, y), clipped to `dst`.
-void paste(RgbImage& dst, const RgbImage& src, int x, int y)
-{
-    const int x0 = std::max(0, x), y0 = std::max(0, y);
-    const int x1 = std::min(dst.width, x + src.width), y1 = std::min(dst.height, y + src.height);
-    if (x1 <= x0 || y1 <= y0)
-        return;
-    for (int row = y0; row < y1; ++row)
-        std::memcpy(dst.rgb.data() + (std::size_t(row) * std::size_t(dst.width) + std::size_t(x0)) * 3,
-                    src.rgb.data() + (std::size_t(row - y) * std::size_t(src.width) + std::size_t(x0 - x)) * 3, std::size_t(x1 - x0) * 3);
-}
-
 void add_note(WindowCapture& out, const std::string& text)
 {
     out.approximate = true;
@@ -77,7 +65,7 @@ bool to_rgb(NSBitmapImageRep* rep, RgbImage& image)
 
 bool window_capture_supported() { return true; }
 
-bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& err, std::string& code)
+bool capture_window(wxNonOwnedWindow& window, WindowCapture& out, std::string& err, std::string& code)
 {
     out        = WindowCapture();
     out.source = "cache_display";
@@ -89,7 +77,8 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
             code = "capture_failed";
             return false;
         }
-        if (!window.IsShown() || window.IsIconized() || [ns isMiniaturized]) {
+        const auto* tlw = dynamic_cast<wxTopLevelWindow*>(&window);
+        if (!window.IsShown() || (tlw != nullptr && tlw->IsIconized()) || [ns isMiniaturized]) {
             err  = "The window is minimized or hidden";
             code = "not_shown";
             return false;
@@ -124,6 +113,20 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
                 const double sy    = double(out.image.height) / bounds.size.height;
                 const double left  = area.origin.x - bounds.origin.x;
                 const double top   = [frame_view isFlipped] ? area.origin.y - bounds.origin.y : NSMaxY(bounds) - NSMaxY(area);
+                // The views that lie over it (a compact column of the sidebar).
+                std::vector<ImageRect> covered;
+                for (NSView* level = gl; level != nil && level != frame_view && [level superview] != nil; level = [level superview]) {
+                    NSArray<NSView*>* siblings = [[level superview] subviews];
+                    for (NSUInteger i = [siblings indexOfObjectIdenticalTo:level] + 1; i < [siblings count]; ++i) {
+                        NSView* above = [siblings objectAtIndex:i];
+                        if ([above isHidden])
+                            continue;
+                        const NSRect rect  = [above convertRect:[above bounds] toView:frame_view];
+                        const double above_top = [frame_view isFlipped] ? rect.origin.y - bounds.origin.y : NSMaxY(bounds) - NSMaxY(rect);
+                        covered.push_back({int(std::lround((rect.origin.x - bounds.origin.x) * sx)), int(std::lround(above_top * sy)),
+                                           int(std::lround(rect.size.width * sx)), int(std::lround(rect.size.height * sy))});
+                    }
+                }
                 WindowCapture view;
                 std::string   view_err, view_code;
                 if (capture_canvas(*canvas, view, view_err, view_code)) {
@@ -131,7 +134,7 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
                     if (std::abs(view.image.width - want_w) > 2 || std::abs(view.image.height - want_h) > 2)
                         add_note(out, "the 3D view's frame (" + std::to_string(view.image.width) + "x" + std::to_string(view.image.height) +
                                           ") is pasted at its own size into an area of " + std::to_string(want_w) + "x" + std::to_string(want_h));
-                    paste(out.image, view.image, int(std::lround(left * sx)), int(std::lround(top * sy)));
+                    paste(out.image, view.image, int(std::lround(left * sx)), int(std::lround(top * sy)), covered);
                 } else
                     add_note(out, "the 3D view's area is not drawn: " + view_err);
             }

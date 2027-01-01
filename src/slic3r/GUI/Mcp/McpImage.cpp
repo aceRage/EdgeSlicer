@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -136,6 +137,33 @@ bool encode_for_reply(const RgbImage& capture, int max_dim, EncodedImage& out, s
         height               = std::max(1, height / 2);
         out.shrunk_for_bytes = true;
     }
+}
+
+void paste(RgbImage& dst, const RgbImage& src, int x, int y, const std::vector<ImageRect>& covered)
+{
+    const int x0 = std::max(0, x), y0 = std::max(0, y);
+    const int x1 = std::min(dst.width, x + src.width), y1 = std::min(dst.height, y + src.height);
+    for (int row = y0; row < y1; ++row)
+        for (int from = x0; from < x1;) {
+            // The next piece of the row: up to a covered part, or past it.
+            int  to   = x1;
+            bool skip = false;
+            for (const ImageRect& rect : covered) {
+                if (row < rect.y || row >= rect.y + rect.height || rect.width <= 0)
+                    continue;
+                if (from >= rect.x && from < rect.x + rect.width) {
+                    skip = true;
+                    to   = std::min(x1, rect.x + rect.width);
+                    break;
+                }
+                if (rect.x > from)
+                    to = std::min(to, rect.x);
+            }
+            if (!skip)
+                std::memcpy(dst.rgb.data() + (std::size_t(row) * std::size_t(dst.width) + std::size_t(from)) * 3,
+                            src.rgb.data() + (std::size_t(row - y) * std::size_t(src.width) + std::size_t(from - x)) * 3, std::size_t(to - from) * 3);
+            from = to;
+        }
 }
 
 nlohmann::json image_block(const std::string& png)

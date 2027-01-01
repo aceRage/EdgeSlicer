@@ -1,6 +1,10 @@
 #ifndef slic3r_FillConcentric_hpp_
 #define slic3r_FillConcentric_hpp_
 
+#include "libslic3r/AABBTreeLines.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Line.hpp"
+#include "libslic3r/Point.hpp"
 #include "FillBase.hpp"
 
 namespace Slic3r {
@@ -42,6 +46,19 @@ protected:
 
 private:
     ThickPolylines cut_at_holes(ThickPolylines &&loops, const ExPolygon &region, SurfaceFillOrder fill_order) const;
+};
+
+// Orca: where to start the loops of an external bridge, so that none starts in the air beside its open side.
+class BridgeLoopStart
+{
+public:
+    BridgeLoopStart(const ExPolygon &surface, const FillParams &params, coord_t spacing);
+    // Index of the point nearest to the given one among those closest to the support, or of the nearest point of all.
+    int operator()(const Points &loop, const Point &nearest_to) const;
+
+private:
+    AABBTreeLines::LinesDistancer<Line> m_support;
+    double                              m_tolerance;
 };
 
 } // namespace Slic3r

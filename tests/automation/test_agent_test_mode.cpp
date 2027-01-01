@@ -16,6 +16,9 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <iterator>
+#include <map>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -76,6 +79,33 @@ TEST_CASE("--mcp: the ports EdgeSlicer uses for something else are refused", "[M
         CHECK(Guard::port_reserved(port));
     for (int port : {0, 80, 13617, 13620, 13639, 13660, 50000})
         CHECK_FALSE(Guard::port_reserved(port));
+}
+
+TEST_CASE("--mcp-instance: a name that is safe as part of a folder name, and only with --mcp", "[McpLaunchGuard]")
+{
+    for (const char* good : {"a", "B2", "second-copy", "x_1", "nul", "0123456789abcdef0123456789ABCDEF"}) {
+        INFO(good);
+        CHECK(Guard::instance_name_ok(good));
+    }
+    for (const char* bad : {"", "-a", "_a", "a b", "a/b", "a\\b", "..", "a.b", "a:b", "\xc3\xa9", "0123456789abcdef0123456789ABCDEF0"}) {
+        INFO(bad);
+        CHECK_FALSE(Guard::instance_name_ok(bad));
+    }
+    ScopedTemporaryDir          dir("edge-mcp-instance");
+    const std::filesystem::path scratch(dir.path().string());
+    Guard::Request              request;
+    request.mcp          = true;
+    request.datadir      = scratch.generic_u8string();
+    request.has_instance = true;
+    request.instance     = "b";
+    CHECK(Guard::refusal(request, scratch, {}).empty());
+    request.instance = "../b";
+    CHECK(Guard::refusal(request, scratch, {}).find("--mcp-instance") == 0);
+    request.instance = "";
+    CHECK(Guard::refusal(request, scratch, {}).find("--mcp-instance") == 0);
+    request.instance = "b";
+    request.mcp      = false;
+    CHECK(Guard::refusal(request, scratch, {}).find("needs --mcp") != std::string::npos);
 }
 
 TEST_CASE("--mcp: refused unless --datadir is a scratch folder outside every folder with real profiles", "[McpLaunchGuard]")
@@ -205,11 +235,12 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
                                "add_shape", "add_volume", "transform_objects", "set_instance_count", "delete_objects",
                                "add_height_range", "move_height_range", "delete_height_ranges", "get_layer_height_profile",
                                "set_layer_height_profile", "paint_facets", "clear_painting",
-                               "get_painting", "plate_arrange", "plate_list",
-                               "plate_select", "plate_slice", "get_gcode_layers", "export_gcode", "job_cancel", "view_set", "vendor_list", "preset_add_system",
+                               "get_painting", "plate_add", "plate_delete", "plate_arrange", "plate_list",
+                               "plate_select", "plate_slice", "get_gcode_layers", "get_gcode_text", "layer_command", "export_gcode", "job_cancel", "view_set", "vendor_list", "preset_add_system",
                                "preset_list", "preset_select", "settings_get", "settings_set",
-                               "settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings",
-                               "skip_objects_sample"})
+                               "settings_list_pages", "settings_page_select", "settings_groups", "settings_group_fold", "project_get_settings", "project_set_settings",
+                               "skip_objects_sample", "pretend_printer_load", "pretend_printer_report", "pretend_printer_state", "pretend_printer_remove", "web_list", "web_read", "web_click", "web_set", "web_scroll", "web_wait",
+                               "canvas_state", "canvas_click", "canvas_drag", "canvas_key", "widget_key", "widget_drag", "menu_list", "menu_choose"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
     for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_save_screenshot", "recording_",
@@ -241,6 +272,75 @@ TEST_CASE("D15: no call site opens a browser or another program past the wrapper
     }
     INFO("use Slic3r::GUI::launch_default_browser / launch_default_application (slic3r/GUI/AgentLaunch.hpp)");
     CHECK(raw == std::vector<std::string>{});
+}
+
+// Edge: a menu or a multi-file picker reached past the helpers would run a loop of the system's own in a test copy, or
+// give its opener an empty list there (AgentMenu.hpp, AgentPicker.hpp).
+TEST_CASE("Edge: no call site opens a popup menu or reads a picker's files past the helpers", "[AgentTestMode][Edge]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path root = fs::path(EDGE_SOURCE_DIR) / "src" / "slic3r";
+    REQUIRE(fs::is_directory(root / "GUI"));
+    // Plater::PopupMenu() wraps popup_menu(): its declarations and the calls of it are fine.
+    static const std::vector<std::string> wrapper{"bool Plater::PopupMenu(", "bool PopupMenu(wxMenu", "plater()->PopupMenu(", "plater->PopupMenu(", "q->PopupMenu("};
+    std::vector<std::string> raw;
+    int                      wrapped = 0;
+    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        const fs::path&   file = it->path();
+        const std::string ext  = file.extension().string();
+        if (!fs::is_regular_file(file) || (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".mm"))
+            continue;
+        if (file.stem() == "AgentMenu" || file.stem() == "AgentPicker")
+            continue;
+        boost::nowide::ifstream in(file.string().c_str());
+        std::string             line;
+        for (int number = 1; std::getline(in, line); ++number) {
+            const std::string code  = line.substr(0, line.find("//"));
+            const std::size_t at    = code.find("PopupMenu(");
+            const bool        opens = at != std::string::npos && (at == 0 || !Slic3r::is_ascii_alnum(static_cast<unsigned char>(code[at - 1])));
+            const bool        known = opens && std::any_of(wrapper.begin(), wrapper.end(), [&code](const std::string& w) { return code.find(w) != std::string::npos; });
+            wrapped += known ? 1 : 0;
+            if ((opens && !known) || code.find("GetPopupMenuSelectionFromUser(") != std::string::npos || code.find(".GetPaths(") != std::string::npos ||
+                code.find("->GetPaths(") != std::string::npos)
+                raw.push_back(file.string() + ":" + std::to_string(number));
+        }
+    }
+    INFO("use popup_menu / popup_menu_selection (AgentMenu.hpp) and AgentPicker::picked_paths (AgentPicker.hpp)");
+    CHECK(raw == std::vector<std::string>{});
+    CHECK(wrapped >= 5); // the scan read the files
+}
+
+// Edge: what the two searches and the sandbox preference do differently in a test copy hangs on the mode, so a normal
+// start keeps a search closing by itself and the checkbox taking the user's click.
+TEST_CASE("Edge: the two searches and the sandbox preference change in agent test mode only", "[AgentTestMode][Edge]")
+{
+    const auto text = [](const char* file) {
+        boost::nowide::ifstream in((boost::filesystem::path(EDGE_SOURCE_DIR) / "src" / "slic3r" / "GUI" / file).string().c_str());
+        std::string             all, line;
+        while (std::getline(in, line)) {
+            line = line.substr(0, line.find("//"));
+            for (char c : line)
+                if (c != ' ' && c != '\r')
+                    all += c;
+        }
+        return all;
+    };
+    const auto count = [](const std::string& all, const std::string& what) {
+        int n = 0;
+        for (std::size_t at = all.find(what); at != std::string::npos; at = all.find(what, at + 1))
+            ++n;
+        return n;
+    };
+    const std::string search = text("Search.cpp");
+    // Once in the settings search (SearchDialog), once in the object list's (SearchObjectDialog).
+    const std::size_t second = search.find("SearchObjectDialog::SearchObjectDialog(");
+    REQUIRE(second != std::string::npos);
+    for (const std::string& part : {search.substr(0, second), search.substr(second)}) {
+        CHECK(count(part, "if(AgentTestMode::enabled()&&search_line->IsShownOnScreen())return;") == 1);
+        CHECK(count(part, "if(AgentTestMode::enabled())Bind(wxEVT_CLOSE_WINDOW,") == 1);
+        CHECK(count(part, "wxEVT_CLOSE_WINDOW") == 1);
+    }
+    CHECK(count(text("Preferences.cpp"), "[](boolwant,bool){returnwant&&!AgentTestMode::refuse(") == 1);
 }
 
 // A reply that tells the agent to call a command must name one this build registers. Upstream's texts name commands
@@ -382,6 +482,84 @@ TEST_CASE("Phase 3: no call site drives the system pointer or keyboard", "[Agent
     INFO("in-app input only: synthesize wx events or call the handler; never the system's pointer or keyboard");
     CHECK(found == std::vector<std::string>{});
     CHECK(allowed_hits <= 1);
+}
+
+// Every call that opens a socket or a client's connection has an AgentTestMode::refuse not far above it, or is on the
+// list below with the reason it needs none: a page of the app or a plug-in can lead to any of them. A scan of the text:
+// it looks for the spellings in `raw` and at the lines above, not at which function they are in, so it catches a new
+// call with no refusal near it and does not prove that a refusal is the right one.
+TEST_CASE("Agent test mode: a connect call without a refusal near it is a known one", "[AgentTestMode]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path root = fs::path(EDGE_SOURCE_DIR) / "src" / "slic3r";
+    REQUIRE(fs::is_directory(root / "GUI"));
+    static const std::map<std::string, int> allowed{
+        {"DiscordIPC.cpp", 1},         // a local socket file
+        {"ElegooCc2.cpp", 1},          // the transport's own connect() asks (ElegooCc2Net.cpp)
+        {"ElegooLink.cpp", 1},         // WebSocketClient asks
+        {"HttpServer.cpp", 1},         // this process's own page server
+        {"LoopbackAcceptLoop.cpp", 1}, // loopback
+        {"MoonRaker.cpp", 1},          // UDP, asks the system for the own address; sends nothing
+        {"RemoteHub.cpp", 2},          // the same, and go2rtc on 127.0.0.1
+        {"RemoteSnapmaker.cpp", 1},    // the same as MoonRaker.cpp
+        {"SSWCP.cpp", 1},              // the log console on 127.0.0.1
+        {"U1MoonrakerProbe.cpp", 1},   // run(), the only way in, asks for the host
+        {"U1WsRoute.cpp", 1},          // MoonrakerWs asks
+    };
+    const std::regex             raw(R"(\basync_connect\(|\b(asio|net)::connect\(|(^|[^\w.>])::connect\(\w+, *(\(|reinterpret)|\w\.connect\(|\b(client_|m_client|ws)->connect\()");
+    static constexpr std::size_t kAbove = 75; // lines
+    std::vector<std::string>     open;
+    std::map<std::string, int>   listed;
+    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        const std::string ext = it->path().extension().string();
+        if (!fs::is_regular_file(it->path()) || (ext != ".cpp" && ext != ".hpp" && ext != ".mm"))
+            continue;
+        boost::nowide::ifstream in(it->path().string().c_str());
+        std::size_t             asked = 0, number = 0;
+        for (std::string line; std::getline(in, line);) {
+            ++number;
+            const std::string code = line.substr(0, line.find("//"));
+            if (code.find("AgentTestMode::refuse") != std::string::npos)
+                asked = number;
+            if (code.find("connect(") == std::string::npos || !std::regex_search(code, raw) || (asked != 0 && number - asked <= kAbove))
+                continue;
+            const std::string name = it->path().filename().string();
+            if (const auto known = allowed.find(name); known == allowed.end() || ++listed[name] > known->second)
+                open.push_back(name + ":" + std::to_string(number));
+        }
+    }
+    INFO("ask AgentTestMode::refuse_host() before connecting (libslic3r/AgentTestMode.hpp)");
+    CHECK(open == std::vector<std::string>{});
+}
+
+// Functions a unit test cannot run without the app, a hub or a printer: their source asks first.
+TEST_CASE("Agent test mode: what only the running app reaches asks before it acts", "[AgentTestMode]")
+{
+    struct Site
+    {
+        const char *file, *function, *asks, *acts;
+    };
+    for (const Site& site : {
+             Site{"GUI/RemoteHub.cpp", "static long spawn_process(", "refuse(\"starting a hub helper program\")", "CreateProcessW("},
+             Site{"GUI/RemoteHub.cpp", "static void relay_h264(", "refuse_host(host, \"camera stream relay\")", "resolver.resolve("},
+             Site{"GUI/RemoteTimelapse.cpp", "void moon_video(", "refuse_host(ht.host, \"timelapse video from a printer\")", "tcp::socket "},
+             Site{"GUI/NetworkTestDialog.cpp", "::test_telnet(", "refuse_host(server.ToStdString(), \"network test connection\")", "async_connect("},
+             Site{"GUI/GUI_App.cpp", "int GUI_App::download_plugin(", "refuse(\"downloading a plug-in\")", "Http::get("},
+             Site{"GUI/Widgets/WebView.cpp", "bool WebView::RunScriptForResult(", "AgentTestMode::enabled()", "->ExecuteScript("},
+             Site{"GUI/GLCanvas3D.cpp", "bool GLCanvas3D::agent_send_mouse(", "AgentTestMode::enabled()", "HandleWindowEvent("},
+             Site{"GUI/GLCanvas3D.cpp", "bool GLCanvas3D::agent_send_key(", "AgentTestMode::enabled()", "HandleWindowEvent("},
+         }) {
+        INFO(site.file << " " << site.function);
+        boost::nowide::ifstream in((boost::filesystem::path(EDGE_SOURCE_DIR) / "src" / "slic3r" / site.file).string().c_str());
+        REQUIRE(in);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::size_t from = text.find(site.function);
+        REQUIRE(from != std::string::npos);
+        const std::size_t asks = text.find(site.asks, from), acts = text.find(site.acts, from);
+        REQUIRE(asks != std::string::npos);
+        REQUIRE(acts != std::string::npos);
+        CHECK(asks < acts);
+    }
 }
 #endif
 

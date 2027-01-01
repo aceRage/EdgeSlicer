@@ -3,6 +3,9 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "GLCanvas3D.hpp"
+#include "Widgets/TextSize.hpp"
+#include "CanvasInput.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "SelectionHighlightStyle.hpp"
 #include "RightUpSelect.hpp"
 #include "SequentialPrintClearance.hpp"
@@ -650,7 +653,7 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(const GLCanv
     const Size& cnv_size = canvas.get_canvas_size();
     float left_pos = canvas.m_main_toolbar.get_item("layersediting")->render_left_pos;
     const float x = (1 + left_pos) * cnv_size.get_width() / 2;
-    imgui.set_next_window_pos(x, canvas.m_main_toolbar.get_height(), ImGuiCond_Always, 0.0f, 0.0f);
+    imgui.set_next_window_pos(x, canvas.get_toolbars_top() + canvas.m_main_toolbar.get_height(), ImGuiCond_Always, 0.0f, 0.0f);
 
     imgui.push_toolbar_style(canvas.get_scale());
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f * canvas.get_scale(), 4.0f * canvas.get_scale()));
@@ -727,7 +730,7 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(const GLCanv
 
     ImGui::Separator();
 
-    float get_cur_y = ImGui::GetContentRegionMax().y + ImGui::GetFrameHeight() + canvas.m_main_toolbar.get_height();
+    float get_cur_y = ImGui::GetContentRegionMax().y + ImGui::GetFrameHeight() + canvas.get_toolbars_top() + canvas.m_main_toolbar.get_height();
     std::map<wxString, wxString> captions_texts = {
         {_L("Left mouse button") + ":" , _L("Add detail")},
         {_L("Right mouse button") + ":", _L("Remove detail")},
@@ -794,7 +797,7 @@ bool GLCanvas3D::LayersEditing::bar_rect_contains(const GLCanvas3D& canvas, floa
 Rect GLCanvas3D::LayersEditing::get_bar_rect_screen(const GLCanvas3D& canvas)
 {
     const Size& cnv_size = canvas.get_canvas_size();
-    float w = (float)cnv_size.get_width();
+    float w = canvas.get_free_right();
     float h = (float)cnv_size.get_height();
 
     return { w - thickness_bar_width(canvas), 0.0f, w, h };
@@ -831,6 +834,13 @@ std::string GLCanvas3D::LayersEditing::get_tooltip(const GLCanvas3D& canvas) con
     return ret;
 }
 
+// The bar is drawn at the view's right end, and moved from there to where get_bar_rect_screen() has it.
+static Transform3d bar_shift(const GLCanvas3D& canvas)
+{
+    const float width = float(canvas.get_canvas_size().get_width());
+    return Geometry::translation_transform(2. * double(canvas.get_free_right() - width) / double(width) * Vec3d::UnitX());
+}
+
 void GLCanvas3D::LayersEditing::render_active_object_annotations(const GLCanvas3D& canvas)
 {
     if (!m_enabled)
@@ -855,7 +865,7 @@ void GLCanvas3D::LayersEditing::render_active_object_annotations(const GLCanvas3
     shader->set_uniform("z_cursor", m_object_max_z * this->get_cursor_z_relative(canvas));
     shader->set_uniform("z_cursor_band_width", band_width);
     shader->set_uniform("object_max_z", m_object_max_z);
-    shader->set_uniform("view_model_matrix", Transform3d::Identity());
+    shader->set_uniform("view_model_matrix", bar_shift(canvas));
     shader->set_uniform("projection_matrix", Transform3d::Identity());
     shader->set_uniform("view_normal_matrix", (Matrix3d)Matrix3d::Identity());
 
@@ -963,7 +973,7 @@ void GLCanvas3D::LayersEditing::render_profile(const GLCanvas3D& canvas)
     GLShaderProgram* shader = wxGetApp().get_shader("flat");
     if (shader != nullptr) {
         shader->start_using();
-        shader->set_uniform("view_model_matrix", Transform3d::Identity());
+        shader->set_uniform("view_model_matrix", bar_shift(canvas));
         shader->set_uniform("projection_matrix", Transform3d::Identity());
         m_profile.baseline.render();
         m_profile.profile.render();
@@ -1877,6 +1887,22 @@ GLCanvas3D::ArrangeSettings& GLCanvas3D::get_arrange_settings()
     return *ptr;
 }
 
+std::string GLCanvas3D::align_to_y_axis_key(bool by_object) const
+{
+    const char *mode = current_printer_technology() == ptSLA ? "_sla" : by_object ? "_fff_seq_print" : "_fff";
+    return arrangement::align_to_y_config_key(arrangement::is_bed_slinger(wxGetApp().preset_bundle->printers.get_edited_preset().config), mode);
+}
+
+arrangement::AlignToY GLCanvas3D::align_to_y_axis(bool by_object, bool auto_rotate) const
+{
+    std::optional<bool> choice;
+    const std::string   stored = wxGetApp().app_config->get("arrange", align_to_y_axis_key(by_object));
+    if (!stored.empty())
+        choice = stored == "1" || stored == "true";
+    return arrangement::resolve_align_to_y(choice, arrangement::is_bed_slinger(wxGetApp().preset_bundle->printers.get_edited_preset().config),
+                                           by_object, auto_rotate);
+}
+
 int GLCanvas3D::GetHoverId()
 {
     if (m_hover_plate_idxs.size() == 0) {
@@ -2091,9 +2117,9 @@ bool GLCanvas3D::init()
 
 float GLCanvas3D::GetSelectionHighlightPixelScale() const
 {
-    // Framebuffer pixels per logical pixel. em_unit() is 10 at 100 % display scaling on
+    // Framebuffer pixels per logical pixel. display_em_unit() is 10 at 100 % display scaling on
     // Windows/Linux; on macOS the Retina factor carries the scaling instead.
-    float scale = static_cast<float>(wxGetApp().em_unit()) / 10.0f;
+    float scale = static_cast<float>(wxGetApp().display_em_unit()) / 10.0f;
 #if ENABLE_RETINA_GL
     if (m_retina_helper != nullptr)
         scale = std::max(scale, m_retina_helper->get_scale_factor());
@@ -2819,10 +2845,15 @@ void GLCanvas3D::ReleaseSelectionHighlightResources()
 
 void GLCanvas3D::on_change_color_mode(bool is_dark, bool reinit) {
     m_is_dark = is_dark;
+    // colors of the color set for this mode
+    set_ui_dark_mode(is_dark);
+    set_ui_color_set(wxGetApp().app_config->get("ui_color_set"));
+    sync_ui_color_legacy();
     // Bed color
     m_bed.on_change_color_mode(is_dark);
     // GcodeViewer color
     m_gcode_viewer.on_change_color_mode(is_dark);
+    m_gcode_viewer.update_ranges_colors();
     // ImGui Style
     wxGetApp().imgui()->on_change_color_mode(is_dark);
     // Notification
@@ -3254,7 +3285,9 @@ void GLCanvas3D::toggle_model_objects_visibility(bool visible, const ModelObject
                     if (  (gizmo_type == GLGizmosManager::FdmSupports
                         || gizmo_type == GLGizmosManager::Seam
                         || gizmo_type == GLGizmosManager::Cut
-                        || gizmo_type == GLGizmosManager::FuzzySkin)
+                        || gizmo_type == GLGizmosManager::FuzzySkin
+                        || gizmo_type == GLGizmosManager::Inset
+                        || gizmo_type == GLGizmosManager::NoTopLayers)
                         && !vol->is_modifier) {
                         vol->force_neutral_color = true;
                     }
@@ -3687,6 +3720,7 @@ bool GLCanvas3D::ensure_gl_ready()
         // text with ImGui; on the desktop render() has always called imgui->new_frame() (font atlas
         // + texture) before that could happen. Establish the font the same way: one empty frame.
         ImGuiWrapper* imgui = wxGetApp().imgui();
+        imgui->set_frame_owner(this);
         imgui->new_frame();
         imgui->render();
         report_frame_gl_errors("off-screen first initialisation");
@@ -3802,7 +3836,9 @@ void GLCanvas3D::render(bool only_init)
 
     camera.apply_projection(_max_bounding_box(true, true, true));
     camera.UpdateFrustum();
+    wxGetApp().imgui()->set_frame_owner(this);
     wxGetApp().imgui()->new_frame();
+    _place_page_tabs();
 
     // Edge, MCP port: no picking in a captured frame. It reads single pixels back, which a multisampled
     // framebuffer object does not allow, and a capture must not change what is hovered.
@@ -3855,7 +3891,7 @@ void GLCanvas3D::render(bool only_init)
         only_current = true;
     }
     else if ((gizmo_type == GLGizmosManager::FdmSupports) || (gizmo_type == GLGizmosManager::Seam) || (gizmo_type == GLGizmosManager::MmSegmentation) || (gizmo_type == GLGizmosManager::FuzzySkin)
-             || (gizmo_type == GLGizmosManager::PaintSplit) || _is_below_plate_view_active())
+             || (gizmo_type == GLGizmosManager::PaintSplit) || (gizmo_type == GLGizmosManager::Inset) || (gizmo_type == GLGizmosManager::NoTopLayers) || _is_below_plate_view_active())
         no_partplate = true;
     else if (gizmo_type == GLGizmosManager::BrimEars && !camera.is_looking_downward())
         show_grid = false;
@@ -4120,6 +4156,10 @@ void GLCanvas3D::render(bool only_init)
             right_margin = SLIDER_RIGHT_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
             bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
         }
+        // From the bottom up: a column of the sidebar that ends in the upper half is not in the way, but in Preview the layers
+        // slider stands beside it all the way down.
+        right_margin += float(get_canvas_size().get_width()) -
+                        (m_canvas_type == ECanvasType::CanvasPreview ? get_panels_right() : get_free_right(0.5f * float(get_canvas_size().get_height())));
         wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin);
         wxGetApp().plater()->get_dailytips()->render();
     }
@@ -4488,6 +4528,9 @@ void GLCanvas3D::remove_curr_plate_all()
 
 void GLCanvas3D::update_plate_thumbnails()
 {
+    // Edge: the pictures are new, so the buttons are out of date even when the toolbar has drawn them already. During a
+    // frame they stay for the next idle event: the toolbar itself calls Plater::update(), which ends here, from its buttons.
+    m_sel_plate_toolbar.needs_rebuild = true;
     _update_imgui_select_plate_toolbar();
 }
 
@@ -5094,29 +5137,10 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                 Vec3d wipe_tower_size(footprint.width, footprint.depth, footprint.height);
 
                 // set_default_wipe_tower_pos_for_plate doesn't rerun when painting changes the
-                // filament count, so redo its clamp here on every reload.
-                {
-                    Vec3d clamped_pos, clamped_size;
-                    WipeTowerRelocation relocation;
-                    part_plate->estimate_wipe_tower_polygon(full_config, plate_id, clamped_pos, clamped_size, 0, false, &relocation);
-                    if (std::abs(x - (float) clamped_pos(0)) > EPSILON || std::abs(y - (float) clamped_pos(1)) > EPSILON) {
-                        x = (float) clamped_pos(0);
-                        y = (float) clamped_pos(1);
-                        ConfigOptionFloat wt_x_opt(x), wt_y_opt(y);
-                        dynamic_cast<ConfigOptionFloats*>(proj_cfg.option("wipe_tower_x"))->set_at(&wt_x_opt, plate_id, 0);
-                        dynamic_cast<ConfigOptionFloats*>(proj_cfg.option("wipe_tower_y"))->set_at(&wt_y_opt, plate_id, 0);
-                        // Orca #16728: the stored position changes once, so this is shown once per move.
-                        if (NotificationManager *notifications = wxGetApp().notification_manager(); notifications != nullptr && relocation.moved) {
-                            if (relocation.overlaps_objects)
-                                notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
-                                    // TRN %1% is the plate number.
-                                    format(_u8L("The prime tower on plate %1% no longer fits where it was placed. There is no free space left on the plate for it, so it was moved onto an object."), plate_id + 1));
-                            else
-                                notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
-                                    // TRN %1% is the plate number.
-                                    format(_u8L("The prime tower on plate %1% no longer fits where it was placed, so it was moved to free space on the plate."), plate_id + 1));
-                        }
-                    }
+                // filament count, so the position is checked again here on every reload.
+                if (ppl.settle_wipe_tower(plate_id, full_config)) {
+                    x = dynamic_cast<const ConfigOptionFloats*>(proj_cfg.option("wipe_tower_x"))->get_at(plate_id);
+                    y = dynamic_cast<const ConfigOptionFloats*>(proj_cfg.option("wipe_tower_y"))->get_at(plate_id);
                 }
 
                 int volume_idx_wipe_tower_new = m_volumes.load_wipe_tower_preview(
@@ -5357,6 +5381,8 @@ void GLCanvas3D::load_sla_preview()
     _set_warning_notification_if_needed(EWarning::ToolpathOutside);
 }*/
 
+static void ctrl_key_released();
+
 void GLCanvas3D::bind_event_handlers()
 {
     if (m_canvas != nullptr) {
@@ -5388,6 +5414,8 @@ void GLCanvas3D::bind_event_handlers()
         m_canvas->Bind(wxEVT_SET_FOCUS, &GLCanvas3D::on_set_focus, this);
         m_canvas->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& evt) {
                 ImGui::SetWindowFocus(nullptr);
+                // KEY_UP may never arrive after Alt+Tab; do not treat the next Ctrl press as a repeat.
+                ctrl_key_released();
                 render();
                 evt.Skip();
             });
@@ -5938,6 +5966,22 @@ public:
     }
 };
 
+// wxGTK does not report IsAutoRepeat(), and Linux may still use wx 3.0, so track
+// Ctrl KEY_DOWN ourselves. Windows repeats that event while Ctrl is held.
+static bool s_ctrl_key_held = false;
+
+static bool ctrl_key_down_is_repeat()
+{
+    const bool repeat = s_ctrl_key_held;
+    s_ctrl_key_held = true;
+    return repeat;
+}
+
+static void ctrl_key_released()
+{
+    s_ctrl_key_held = false;
+}
+
 void GLCanvas3D::on_key(wxKeyEvent& evt)
 {
     static GLCanvas3D const * thiz = nullptr;
@@ -6041,8 +6085,10 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
                     }
 #endif
                 }
-                else if (keyCode == WXK_CONTROL)
+                else if (keyCode == WXK_CONTROL) {
+                    ctrl_key_released();
                     m_dirty = true;
+                }
                 else if (m_gizmos.is_enabled() && !m_selection.is_empty() && m_canvas_type != CanvasAssembleView) {
                     translationProcessor.process(evt);
 
@@ -6121,7 +6167,7 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                        set_cursor(Cross);
                     }
                 }
-                else if (keyCode == WXK_CONTROL)
+                else if (keyCode == WXK_CONTROL && !ctrl_key_down_is_repeat())
                     m_dirty = true;
                 else if (m_gizmos.is_enabled() && !m_selection.is_empty() && m_canvas_type != CanvasAssembleView) {
                     auto _do_rotate = [this](double angle_z_rad) {
@@ -6458,6 +6504,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 {
     if (!m_initialized || !_set_current())
         return;
+
+    // Edge: a person's own click in the view of a test copy takes the pointer back from the canvas commands.
+    if (!m_agent_sending && evt.ButtonDown())
+        AgentPointer::let_go();
 
     // BBS: single snapshot
     Plater::SingleSnapshot single(wxGetApp().plater());
@@ -6950,7 +7000,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 const Vec3d rot = (Vec3d(pos.x(), pos.y(), 0.) - m_mouse.drag.start_position_3D) * (PI * TRACKBALLSIZE / 180.) * mult;
                 if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.get_current_type() == GLGizmosManager::FdmSupports ||
                     m_gizmos.get_current_type() == GLGizmosManager::Seam || m_gizmos.get_current_type() == GLGizmosManager::MmSegmentation ||
-                    m_gizmos.get_current_type() == GLGizmosManager::FuzzySkin || m_gizmos.get_current_type() == GLGizmosManager::PaintSplit) {
+                    m_gizmos.get_current_type() == GLGizmosManager::FuzzySkin || m_gizmos.get_current_type() == GLGizmosManager::PaintSplit ||
+                    m_gizmos.get_current_type() == GLGizmosManager::Inset || m_gizmos.get_current_type() == GLGizmosManager::NoTopLayers) {
                     Vec3d rotate_target = Vec3d::Zero();
                     if (!m_selection.is_empty())
                         rotate_target = m_selection.get_bounding_box().center();
@@ -7259,6 +7310,8 @@ void GLCanvas3D::force_set_focus() {
 
 void GLCanvas3D::on_set_focus(wxFocusEvent& evt)
 {
+    if (!canvas_key_down(WXK_CONTROL))
+        ctrl_key_released();
     m_tooltip_enabled = false;
     if (m_canvas_type == ECanvasType::CanvasPreview) {
         // update thumbnails and update plate toolbar
@@ -7312,6 +7365,12 @@ Vec2d GLCanvas3D::get_local_mouse_position() const
     if (m_canvas == nullptr)
 		return Vec2d::Zero();
 
+    // Edge: agent test mode, the pointer the canvas commands move (AgentPointer.hpp).
+    if (AgentPointer::engaged()) {
+        const AgentPointer::State& s = AgentPointer::state();
+        return s.canvas == m_canvas && s.inside ? Vec2d(s.x, s.y) : Vec2d(-1.0, -1.0);
+    }
+
     wxPoint mouse_pos = m_canvas->ScreenToClient(wxGetMousePosition());
     const double factor =
 #if ENABLE_RETINA_GL
@@ -7326,6 +7385,33 @@ void GLCanvas3D::set_tooltip(const std::string& tooltip)
 {
     if (m_canvas != nullptr)
         m_tooltip.set_text(tooltip);
+}
+
+bool GLCanvas3D::move_changes_nothing() const
+{
+    if (m_model == nullptr || m_canvas_type == ECanvasType::CanvasAssembleView || m_selection.get_mode() != Selection::Instance)
+        return false;
+
+    const int object_count = static_cast<int>(m_model->objects.size());
+    // A prime tower is not an object: do_move() writes where it went into the settings.
+    for (unsigned int i : m_selection.get_volume_idxs()) {
+        const int object_idx = m_volumes.volumes[i]->object_idx();
+        if (object_idx < 0 || object_idx >= object_count)
+            return false;
+    }
+
+    AutoDropRule rule;
+    rule.sla = current_printer_technology() == ptSLA;
+    // Every instance, not only the selected ones: do_move() drops whichever of them floats.
+    std::set<std::pair<int, int>> done;
+    for (const GLVolume* v : m_volumes.volumes) {
+        const int object_idx = v->object_idx();
+        if (v->volume_idx() < 0 || object_idx < 0 || object_idx >= object_count || !done.emplace(object_idx, v->instance_idx()).second)
+            continue;
+        if (!auto_drop_undoes_move(*m_model->objects[object_idx], size_t(v->instance_idx()), v->get_instance_transformation().get_matrix(), rule))
+            return false;
+    }
+    return true;
 }
 
 void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_move, bool fix_flying_instances)
@@ -8061,6 +8147,164 @@ void GLCanvas3D::export_toolpaths_to_obj(const char* filename) const
     m_gcode_viewer.export_toolpaths_to_obj(filename);
 }
 
+// Edge: agent test mode, what the canvas commands send (Mcp/Tools/CanvasTools.cpp). The event goes to the canvas window
+// as one from wx does, so on_mouse() and everything it calls take it as they take a hand's.
+bool GLCanvas3D::agent_send_mouse(wxEventType type, const AgentPointer::State& state)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+        return false;
+    const bool   double_click = type == wxEVT_LEFT_DCLICK || type == wxEVT_MIDDLE_DCLICK || type == wxEVT_RIGHT_DCLICK;
+    wxMouseEvent evt(type);
+    evt.SetEventObject(m_canvas);
+    evt.SetId(m_canvas->GetId());
+    evt.SetX(int(std::lround(state.x)));
+    evt.SetY(int(std::lround(state.y)));
+    evt.SetLeftDown(state.left);
+    evt.SetMiddleDown(state.middle);
+    evt.SetRightDown(state.right);
+    evt.SetShiftDown(state.shift);
+    evt.SetControlDown(state.ctrl);
+    evt.SetAltDown(state.alt);
+    evt.m_clickCount = double_click ? 2 : evt.IsButton() ? 1 : 0;
+
+    const bool outer = !m_agent_sending;
+    m_agent_sending  = true;
+    ScopeGuard sending_guard([this, outer]() { if (outer) m_agent_sending = false; });
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+bool GLCanvas3D::agent_send_wheel(int notch, const AgentPointer::State& state)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || notch == 0 || !AgentPointer::set(state))
+        return false;
+    wxMouseEvent evt(wxEVT_MOUSEWHEEL);
+    evt.SetEventObject(m_canvas);
+    evt.SetId(m_canvas->GetId());
+    evt.SetX(int(std::lround(state.x)));
+    evt.SetY(int(std::lround(state.y)));
+    evt.SetShiftDown(state.shift);
+    evt.SetControlDown(state.ctrl);
+    evt.SetAltDown(state.alt);
+    evt.m_wheelAxis      = wxMOUSE_WHEEL_VERTICAL;
+    evt.m_wheelDelta     = 120;
+    evt.m_wheelRotation  = notch > 0 ? 120 : -120;
+    evt.m_linesPerAction = 3;
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+static wxKeyEvent agent_key_event(wxEventType type, wxGLCanvas& canvas, int key, const AgentPointer::State& state)
+{
+    wxKeyEvent evt(type);
+    evt.SetEventObject(&canvas);
+    evt.SetId(canvas.GetId());
+    evt.m_keyCode = key;
+    evt.SetShiftDown(state.shift);
+    evt.SetControlDown(state.ctrl);
+    evt.SetAltDown(state.alt);
+    return evt;
+}
+
+bool GLCanvas3D::agent_send_key(int key, bool down, const AgentPointer::State& state, bool* taken)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+        return false;
+    wxKeyEvent evt  = agent_key_event(down ? wxEVT_KEY_DOWN : wxEVT_KEY_UP, *m_canvas, key, state);
+    const bool kept = m_canvas->HandleWindowEvent(evt);
+    if (taken != nullptr)
+        *taken = kept;
+    return true;
+}
+
+bool GLCanvas3D::agent_send_char(int key, int unicode, const AgentPointer::State& state)
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr || !AgentPointer::set(state))
+        return false;
+    wxKeyEvent evt = agent_key_event(wxEVT_CHAR, *m_canvas, key, state);
+    evt.m_uniChar  = wxChar(unicode);
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+bool GLCanvas3D::agent_leave_focus()
+{
+    if (!AgentTestMode::enabled() || m_canvas == nullptr)
+        return false;
+    wxFocusEvent evt(wxEVT_KILL_FOCUS, m_canvas->GetId());
+    evt.SetEventObject(m_canvas);
+    m_canvas->HandleWindowEvent(evt);
+    return true;
+}
+
+GLCanvas3D::AgentProbe GLCanvas3D::agent_probe(const Vec2d& pos) const
+{
+    AgentProbe out;
+
+    const auto toolbar_item = [this, &pos, &out](const char* bar, const GLToolbar& toolbar) {
+        const int id = toolbar.item_at(pos, *this);
+        if (id == -1 || !out.toolbar.empty())
+            return;
+        out.toolbar = bar;
+        out.button  = toolbar.item_name(id);
+    };
+    toolbar_item("main", m_main_toolbar);
+    toolbar_item("assemble", m_assemble_view_toolbar);
+    toolbar_item("collapse", wxGetApp().plater()->get_collapse_toolbar());
+    if (const GLGizmosManager::EType icon = m_gizmos.gizmo_at(pos); icon != GLGizmosManager::Undefined) {
+        out.toolbar = "gizmos";
+        out.gizmo   = int(icon);
+    } else if (out.toolbar.empty() && _is_mouse_over_top_toolbar(pos))
+        out.toolbar = "main";
+    if (!out.toolbar.empty())
+        return out;
+
+    const Camera& camera        = wxGetApp().plater()->get_camera();
+    GLGizmoBase*  current_gizmo = m_gizmos.get_current();
+    // The part a painting tool works on: the tool finds the surface by its own ray over the selected instance's parts
+    // (GLGizmoPainterBase::update_raycast_cache()), and the scene's picking leaves them out.
+    if (m_gizmos.is_paint_gizmo()) {
+        const ClippingPlane          clip = m_gizmos.get_clipping_plane().inverted_normal();
+        double                       best = DBL_MAX;
+        const Selection::IndicesList selected = m_selection.get_volume_idxs();
+        const int                    object   = m_selection.get_object_idx();
+        const int                    instance = m_selection.get_instance_idx();
+        for (int i = 0; i < int(m_volumes.volumes.size()); ++i) {
+            const GLVolume& v = *m_volumes.volumes[i];
+            if (selected.empty() || v.object_idx() != object || v.instance_idx() != instance || v.is_modifier || v.volume_idx() < 0 || !v.mesh_raycaster)
+                continue;
+            const Transform3d world = v.world_matrix();
+            Vec3f             hit, normal;
+            size_t            facet = 0;
+            if (!v.mesh_raycaster->unproject_on_mesh(pos, world, camera, hit, normal, &clip, &facet, m_canvas_type != ECanvasType::CanvasAssembleView))
+                continue;
+            const Vec3d  position = world * hit.cast<double>();
+            const double depth    = (position - camera.get_position()).squaredNorm();
+            if (depth >= best)
+                continue;
+            best         = depth;
+            out.type     = SceneRaycaster::EType::Volume;
+            out.id       = i;
+            out.position = position;
+            out.normal   = (world.linear().inverse().transpose() * normal.cast<double>()).normalized();
+        }
+        if (out.id >= 0)
+            return out;
+    }
+
+    // As _picking_pass() asks.
+    const ClippingPlane clip = ((!current_gizmo || current_gizmo->apply_clipping_plane()) ? m_gizmos.get_clipping_plane() :
+                                                                                            ClippingPlane::ClipsNothing()).inverted_normal();
+    const SceneRaycaster::HitResult hit = m_scene_raycaster.hit(pos, camera, &clip);
+    if (hit.is_valid()) {
+        out.type     = hit.type;
+        out.id       = hit.raycaster_id;
+        out.position = hit.position.cast<double>();
+        out.normal   = hit.normal.cast<double>();
+    }
+    return out;
+}
+
 void GLCanvas3D::mouse_up_cleanup()
 {
     m_moving = false;
@@ -8354,7 +8598,7 @@ bool GLCanvas3D::_render_orient_menu(float left, float right, float bottom, floa
 #if BBS_TOOLBAR_ON_TOP
     const float x = (1 + left) * canvas_w / 2;
     ImGuiWrapper::push_toolbar_style(get_scale());
-    imgui->set_next_window_pos(x, m_main_toolbar.get_height(), ImGuiCond_Always, 0.5f, 0.0f);
+    imgui->set_next_window_pos(x, m_toolbars_top + m_main_toolbar.get_height(), ImGuiCond_Always, 0.5f, 0.0f);
 #else
     const float x = canvas_w - m_main_toolbar.get_width();
     const float y = 0.5f * canvas_h - top * float(wxGetApp().plater()->get_camera().get_zoom());
@@ -8439,7 +8683,7 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
 #if BBS_TOOLBAR_ON_TOP
     float left_pos = m_main_toolbar.get_item("arrange")->render_left_pos;
     const float x = (1 + left_pos) * canvas_w / 2;
-    imgui->set_next_window_pos(x, m_main_toolbar.get_height(), ImGuiCond_Always, 0.0f, 0.0f);
+    imgui->set_next_window_pos(x, m_toolbars_top + m_main_toolbar.get_height(), ImGuiCond_Always, 0.0f, 0.0f);
 
 #else
     const float x = canvas_w - m_main_toolbar.get_width();
@@ -8533,15 +8777,22 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
 
     // Align to Y axis. Only enable this option when auto rotation not enabled
     {
-        if (settings_out.enable_rotation) {  // do not allow align to Y axis if rotation is enabled
+        const bool auto_rotate = settings_out.enable_rotation;
+        bool       align       = align_to_y_axis(seq_print, auto_rotate) != arrangement::AlignToY::Off;
+        if (auto_rotate)
             imgui->disabled_begin(true);
-            settings_out.align_to_y_axis = false;
-        }
 
-        // Not persisted: Plater sets it from printer_structure on every printer change.
-        imgui->bbl_checkbox(_L("Align to Y axis"), settings_out.align_to_y_axis);
+        // Remembered for this kind of printer (bed-slinger or not) and this print sequence.
+        if (imgui->bbl_checkbox(_L("Align to Y axis"), align) && !auto_rotate)
+            appcfg->set("arrange", align_to_y_axis_key(seq_print), align);
+        if (ImGui::IsItemHovered())
+            imgui->tooltip(_L("Turn long objects so their long side runs along the Y axis, if they fit that way. "
+                              "Until you set this yourself, it is on only for bed-slingers printing by layer, "
+                              "and then turns an object only where that packs better."),
+                           imgui->scaled(20.f));
 
-        if (settings_out.enable_rotation == true) { imgui->disabled_end(); }
+        if (auto_rotate)
+            imgui->disabled_end();
     }
 
     ImGui::Separator();
@@ -8558,12 +8809,7 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
         //BBS: add specific arrange settings
         if (seq_print) settings_out.is_seq_print = true;
 
-        if (auto printer_structure_opt = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure")) {
-            settings_out.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
-        }
-        else
-            settings_out.align_to_y_axis = false;
-
+        appcfg->erase("arrange", align_to_y_axis_key(seq_print));
         appcfg->erase("arrange", dist_key);
         appcfg->erase("arrange", rot_key);
         appcfg->erase("arrange", multi_material_key);
@@ -8580,6 +8826,16 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
 }
 
 static const float cameraProjection[16] = {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f};
+
+// A translated name can be longer than ImGuizmo's fixed label buffer. Cut it there, but not inside a UTF-8 character.
+template<size_t N> static void copy_face_label(char (&label)[N], const std::string& text)
+{
+    size_t len = std::min(text.size(), N - 1);
+    while (len > 0 && len < text.size() && (static_cast<unsigned char>(text[len]) & 0xC0) == 0x80)
+        --len;
+    memcpy(label, text.data(), len);
+    label[len] = '\0';
+}
 
 void GLCanvas3D::_render_3d_navigator()
 {
@@ -8599,20 +8855,20 @@ void GLCanvas3D::_render_3d_navigator()
     ImGuizmo::BeginFrame();
 
     auto& style                                = ImGuizmo::GetStyle();
-    style.Colors[ImGuizmo::COLOR::DIRECTION_X] = ImGuiWrapper::to_ImVec4(ColorRGBA::Y());
-    style.Colors[ImGuizmo::COLOR::DIRECTION_Y] = ImGuiWrapper::to_ImVec4(ColorRGBA::Z());
-    style.Colors[ImGuizmo::COLOR::DIRECTION_Z] = ImGuiWrapper::to_ImVec4(ColorRGBA::X());
+    style.Colors[ImGuizmo::COLOR::DIRECTION_X] = ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]);
+    style.Colors[ImGuizmo::COLOR::DIRECTION_Y] = ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]);
+    style.Colors[ImGuizmo::COLOR::DIRECTION_Z] = ImGuiWrapper::to_ImVec4(ui_colors().axes[X]);
     style.Colors[ImGuizmo::COLOR::TEXT] = m_is_dark ? ImVec4(224 / 255.f, 224 / 255.f, 224 / 255.f, 1.f) : ImVec4(.2f, .2f, .2f, 1.0f);
     style.Colors[ImGuizmo::COLOR::FACE]        = m_is_dark ? ImVec4(0.23f, 0.23f, 0.23f, 1.f) : ImVec4(0.77f, 0.77f, 0.77f, 1);
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_X], "Y"); // ORCA use uppercase to match text on tranform widgets
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_Y], "Z"); // ORCA use uppercase to match text on tranform widgets
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_Z], "X"); // ORCA use uppercase to match text on tranform widgets
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_FRONT], _utf8("Front").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_BACK], _utf8("Back").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_TOP], _utf8("Top").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_BOTTOM], _utf8("Bottom").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_LEFT], _utf8("Left").c_str());
-    strcpy(style.FaceLabels[ImGuizmo::FACES::FACE_RIGHT], _utf8("Right").c_str());
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_FRONT], _utf8("Front"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_BACK], _utf8("Back"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_TOP], _utf8("Top"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_BOTTOM], _utf8("Bottom"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_LEFT], _utf8("Left"));
+    copy_face_label(style.FaceLabels[ImGuizmo::FACES::FACE_RIGHT], _utf8("Right"));
 
     float sc = get_scale();
 #ifdef WIN32
@@ -8620,8 +8876,8 @@ void GLCanvas3D::_render_3d_navigator()
     sc *= (float) dpi / (float) DPI_DEFAULT;
 #endif // WIN32
 
-    const float viewManipulateLeft = 0;
     const float viewManipulateTop  = io.DisplaySize.y;
+    const float viewManipulateLeft = get_covered_left(viewManipulateTop - 128 * sc);
     const float camDistance        = 8.f;
 
     Camera&     camera           = wxGetApp().plater()->get_camera();
@@ -8696,15 +8952,15 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
 {
     Plater* plater = wxGetApp().plater();
     std::vector<ViewOption> options;
-    // To add one (e.g. Smooth normals, Shadows), append it here: label, tooltip, shortcut (empty for
+    // To add one (e.g. Smooth normals, Shadows), append it here: untranslated name, label, tooltip, shortcut (empty for
     // none), and the getters / toggle of the setting the View menu or Preferences already own.
-    options.push_back({ _L("X-Ray"),
+    options.push_back({ "X-Ray", _L("X-Ray"),
                         _L("Show every object as a translucent, edge-weighted surface to see inside and behind parts. Prepare only."),
                         std::string(),
                         [plater]() { return plater->is_show_xray(); },
                         [this]() { return m_canvas_type != ECanvasType::CanvasPreview; },
                         [plater]() { plater->toggle_show_xray(); } });
-    options.push_back({ _L("Realistic View"),
+    options.push_back({ "Realistic View", _L("Realistic View"),
                         _L("Render objects with Phong shading, and optionally ambient occlusion and cast shadows (Preferences > Graphics)."),
                         std::string(),
                         []() { return wxGetApp().app_config->get_bool(SETTING_OPENGL_REALISTIC_MODE); },
@@ -8713,19 +8969,67 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
                             AppConfig* cfg = wxGetApp().app_config;
                             cfg->set_bool(SETTING_OPENGL_REALISTIC_MODE, !cfg->get_bool(SETTING_OPENGL_REALISTIC_MODE));
                         } });
-    options.push_back({ _L("Center of Mass"),
+    options.push_back({ "Center of Mass", _L("Center of Mass"),
                         _L("Show the center of mass of each plate, object, separate part and support in Prepare and Preview. Click a marker for its weight, volume and moment of inertia."),
                         std::string(),
                         []() { return wxGetApp().show_center_of_mass(); },
                         []() { return true; },
                         []() { wxGetApp().toggle_show_center_of_mass(); } });
-    options.push_back({ _L("Surface Collision"),
+    options.push_back({ "Surface Collision", _L("Surface Collision"),
                         _L("Show where the surfaces of two parts touch (blue) or cross into each other (red), like the outline drawn where an object meets the bed. Prepare only."),
                         std::string(),
                         []() { return wxGetApp().show_surface_collision(); },
                         [this]() { return m_canvas_type != ECanvasType::CanvasPreview; },
                         []() { wxGetApp().toggle_show_surface_collision(); } });
     return options;
+}
+
+float GLCanvas3D::get_covered_left(float below) const
+{
+    const Plater *plater = wxGetApp().plater();
+    return plater != nullptr ? float(plater->get_view_covered(false, int(below / get_scale() + 0.01f))) * get_scale() : 0.f;
+}
+
+float GLCanvas3D::get_covered_right(float below) const
+{
+    const Plater *plater = wxGetApp().plater();
+    return plater != nullptr ? float(plater->get_view_covered(true, int(below / get_scale() + 0.01f))) * get_scale() : 0.f;
+}
+
+void GLCanvas3D::_place_page_tabs()
+{
+    m_page_tabs.hide();
+    ParamsPanel* params = wxGetApp().params_panel();
+    if (params == nullptr || this != wxGetApp().plater()->get_current_canvas3D())
+        return;
+    TabRailLayout::Content content = params->page_icons();
+    if (content.pages.empty() || content.side == TabRailLayout::Side::None)
+        return;
+    float sc = get_scale();
+    // The page's place on the screen in this canvas' pixels, which differ from the screen's as the mouse's do.
+    content.top = (content.top - float(m_canvas->GetScreenPosition().y)) * sc;
+#ifdef WIN32
+    sc *= float(get_dpi_for_window(wxGetApp().GetTopWindow())) / float(DPI_DEFAULT);
+#endif // WIN32
+    const Size& cnv_size = get_canvas_size();
+    TabRailLayout::Room room;
+    room.width  = float(cnv_size.get_width());
+    room.height = float(cnv_size.get_height());
+    // Under the toolbars at the top, and over the view cube in the lower left corner.
+    room.top    = m_toolbars_top + std::max(get_collapse_toolbar_height(), m_canvas_type == ECanvasType::CanvasPreview ? 0.f : get_top_toolbar_height()) + 8.f * sc;
+    room.bottom = room.height - (content.side == TabRailLayout::Side::Left && wxGetApp().show_3d_navigator() ? 128.f : 8.f) * sc;
+    m_page_tabs.place(std::move(content), room, sc);
+}
+
+void GLCanvas3D::_render_page_tabs()
+{
+    const wxColour& changed = wxGetApp().get_label_clr_modified();
+    if (const int page = m_page_tabs.render(*wxGetApp().imgui(), m_is_dark, ImVec4(changed.Red() / 255.f, changed.Green() / 255.f, changed.Blue() / 255.f, 1.f)); page >= 0)
+        if (ParamsPanel* params = wxGetApp().params_panel(); params != nullptr)
+            params->select_page(page);
+    if (const int page = m_page_tabs.right_clicked(); page >= 0)
+        if (ParamsPanel* params = wxGetApp().params_panel(); params != nullptr)
+            params->show_page_menu(page, m_canvas);
 }
 
 void GLCanvas3D::_render_view_options()
@@ -8756,7 +9060,8 @@ void GLCanvas3D::_render_view_options()
     const float  cube_size   = 128.0f * sc;
     // Right of the fit button; where the fit button would be when the view cube is hidden (the cube's
     // column is kept free either way: Preview's plate list runs down the left edge when it is hidden).
-    float left = cube_size + gap + (wxGetApp().show_3d_navigator() ? button_size + gap : 0.0f);
+    const float  cube_right  = get_covered_left(display.y - cube_size) + cube_size;
+    float left = cube_right + gap + (wxGetApp().show_3d_navigator() ? button_size + gap : 0.0f);
     float top  = display.y - button_size - 20.0f * sc;
     const float bottom_row_top = top;
     // Edge: the streamer mode button sits right of the eye.
@@ -8765,9 +9070,9 @@ void GLCanvas3D::_render_view_options()
     // Preview: if the moves slider along the bottom would reach it, stack it above the fit button.
     if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data()) {
         const IMSlider* moves = m_gcode_viewer.get_moves_slider();
-        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(display.x) : display.x;
+        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(get_panels_right()) : display.x;
         if (moves != nullptr && left + button_size + gap > slider_left) {
-            left = cube_size + gap;
+            left = cube_right + gap;
             if (wxGetApp().show_3d_navigator())
                 top -= button_size + gap;
         }
@@ -8792,10 +9097,14 @@ void GLCanvas3D::_render_view_options()
     imgui.set_next_window_size(button_size, button_size, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     imgui.begin(std::string("ViewOptionsButtonWindow"), window_flags);
+    imgui.name_window("View options");
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
     // Open, it keeps its hover look, the way a pressed toggle would.
-    if (ImGui::ImageButton3(m_view_options_open ? hover_id : normal_id, hover_id, ImVec2(button_size, button_size))) {
+    const bool view_options_clicked = ImGui::ImageButton3(m_view_options_open ? hover_id : normal_id, hover_id, ImVec2(button_size, button_size));
+    // Checked while its flyout is open, which is what a click toggles.
+    imgui.record_named_item("View options", "button", m_view_options_open ? 1 : 0);
+    if (view_options_clicked) {
         m_view_options_open = !m_view_options_open;
         set_as_dirty();
         request_extra_frame();
@@ -8822,6 +9131,7 @@ void GLCanvas3D::_render_view_options()
     ImGuiWrapper::push_toolbar_style(scale);
     imgui.begin(std::string("ViewOptionsFlyout"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    imgui.name_window("View options menu");
     for (const ViewOption& option : _view_options()) {
         bool value = option.active();
         const bool enabled = option.enabled();
@@ -8829,7 +9139,11 @@ void GLCanvas3D::_render_view_options()
             ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
         }
-        if (imgui.bbl_checkbox(option.label, value) && enabled) {
+        const bool toggled = imgui.bbl_checkbox(option.label, value);
+        // The checkbox already reports its eye and its translated label; the untranslated name keeps
+        // widget_list's name the same in every UI language.
+        imgui.record_named_item(option.name, "checkbox", value ? 1 : 0);
+        if (toggled && enabled) {
             option.toggle();
             changed = true;
         }
@@ -8888,9 +9202,12 @@ void GLCanvas3D::_render_streamer_mode_button(float left, float top, float butto
     imgui.begin(std::string("StreamerModeButtonWindow"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
                                                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                                                          ImGuiWindowFlags_NoSavedSettings);
+    imgui.name_window("Streamer mode");
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    if (ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size))) {
+    const bool streamer_clicked = ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size));
+    imgui.record_named_item("Streamer mode", "button", on ? 1 : 0);
+    if (streamer_clicked) {
         nm->set_streamer_mode(!on);
         // Both canvases draw the notifications; the other one redraws when it is shown.
         wxGetApp().plater()->set_current_canvas_as_dirty();
@@ -8941,10 +9258,13 @@ void GLCanvas3D::RenderFitCameraButton(float left, float top, float buttonSize)
                                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                                                       ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                                                       ImGuiWindowFlags_NoSavedSettings);
+    imgui.name_window("Fit in all view");
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    if (ImGui::ImageButton3(normalId, hoverId, ImVec2(buttonSize, buttonSize)))
+    const bool fit_clicked = ImGui::ImageButton3(normalId, hoverId, ImVec2(buttonSize, buttonSize));
+    imgui.record_named_item("Fit in all view");
+    if (fit_clicked)
     {
         ZoomToFit();
     }
@@ -9922,7 +10242,21 @@ void GLCanvas3D::_update_select_plate_toolbar_stats_item(bool force_selected) {
 bool GLCanvas3D::_update_imgui_select_plate_toolbar()
 {
     bool result = true;
-    if (!m_sel_plate_toolbar.is_enabled() || m_sel_plate_toolbar.is_render_finish) return false;
+    if (!m_sel_plate_toolbar.is_enabled()) return false;
+    // Edge: never while a frame is drawn (a dialog opened from a toolbar button runs the idle events there): the frame
+    // still holds the items and their textures.
+    if (is_frame_in_progress()) return false;
+
+    PartPlateList& plate_list = wxGetApp().plater()->get_partplate_list();
+    std::vector<PlateButtons::Button> plates;
+    for (int i = 0; i < plate_list.get_plate_count(); i++) {
+        const PartPlate* plate = plate_list.get_plate(i);
+        plates.push_back({plate != nullptr ? plate->id().id : 0, plate != nullptr && plate->thumbnail_data.is_valid()});
+    }
+    // Edge: is_render_finish alone kept the list of the first frame until the Preview was left, so a plate that was added
+    // or removed with the Preview open got no button, and the drawing met a list that was not the plates'.
+    if (m_sel_plate_toolbar.is_render_finish && !m_sel_plate_toolbar.needs_rebuild && !PlateButtons::is_stale(m_sel_plate_toolbar.m_item_plates, plates))
+        return false;
     // del_all_item() -> glDeleteTextures and generate_texture() -> glGenTextures; reached from
     // on_idle() and update_plate_thumbnails(), i.e. outside any render pass.
     if (!ensure_gl_ready()) return false;
@@ -9930,8 +10264,10 @@ bool GLCanvas3D::_update_imgui_select_plate_toolbar()
     _update_select_plate_toolbar_stats_item();
 
     m_sel_plate_toolbar.del_all_item();
+    m_sel_plate_toolbar.needs_rebuild = false;
+    if (m_sel_plate_toolbar.is_render_finish)
+        m_dirty = true;
 
-    PartPlateList& plate_list = wxGetApp().plater()->get_partplate_list();
     for (int i = 0; i < plate_list.get_plate_count(); i++) {
         IMToolbarItem* item = new IMToolbarItem();
         PartPlate* plate = plate_list.get_plate(i);
@@ -9944,6 +10280,7 @@ bool GLCanvas3D::_update_imgui_select_plate_toolbar()
         }
         m_sel_plate_toolbar.m_items.push_back(item);
     }
+    m_sel_plate_toolbar.m_item_plates = std::move(plates);
 
     m_sel_plate_toolbar.is_display_scrollbar = false;
     return result;
@@ -10120,7 +10457,7 @@ void GLCanvas3D::apply_imgui_scaling()
     if (m_canvas == nullptr)
         return;
 
-    float font_size = wxGetApp().em_unit();
+    float font_size = wxGetApp().display_em_unit();
 
 #ifdef _WIN32
     // On Windows, if manually scaled here, rendering issues can occur when the system's Display
@@ -10130,6 +10467,7 @@ void GLCanvas3D::apply_imgui_scaling()
 #else
     font_size *= 1.5f;
 #endif
+    font_size = TextSize::imgui_font(font_size, TextSize::percent()); // Preferences > General > Text size
 
     auto* imgui = wxGetApp().imgui();
 #if ENABLE_RETINA_GL
@@ -10210,7 +10548,7 @@ void GLCanvas3D::_apply_emboss_footprint_hover(bool gizmo_element_hovered)
     if (gizmo_element_hovered)
         return;
     // Same rule as the hover itself: CTRL with a tool open hovers no volume.
-    if (wxGetKeyState(WXK_CONTROL))
+    if (canvas_key_down(WXK_CONTROL))
         return;
 
     const Selection::IndicesList& selected = m_selection.get_volume_idxs();
@@ -10315,7 +10653,7 @@ void GLCanvas3D::_picking_pass()
                 const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
                 if (volume->is_active && !volume->disabled && (volume->composite_id.volume_id >= 0 || m_render_sla_auxiliaries)) {
                     // do not add the volume id if any gizmo is active and CTRL is pressed
-                    if (m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined || !wxGetKeyState(WXK_CONTROL))
+                    if (m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined || !canvas_key_down(WXK_CONTROL))
                         m_hover_volume_idxs.emplace_back(hit.raycaster_id);
                     m_gizmos.set_hover_id(-1);
                 }
@@ -11131,8 +11469,7 @@ void GLCanvas3D::_render_fps_overlay(int fps) const
 
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     const float margin = 10.0f * get_scale();
-    const ImVec2 display_size = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(display_size.x - margin, margin), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowPos(ImVec2(get_panels_right() - margin, m_toolbars_top + margin), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.35f);
     imgui.begin(
         std::string("###fps_overlay"),
@@ -11680,7 +12017,7 @@ void GLCanvas3D::_render_xray_volumes()
 //BBS: GUI refactor: add canvas size as parameters
 void GLCanvas3D::_render_gcode(int canvas_width, int canvas_height)
 {
-    m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE);
+    m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE, canvas_width - int(get_panels_right()), m_toolbars_top);
     IMSlider *layers_slider = m_gcode_viewer.get_layers_slider();
     IMSlider *moves_slider  = m_gcode_viewer.get_moves_slider();
 
@@ -11835,6 +12172,19 @@ void GLCanvas3D::_render_selection_center()
 }
 #endif // ENABLE_RENDER_SELECTION_CENTER
 
+void GLCanvas3D::_place_toolbars(float enough)
+{
+#ifdef __APPLE__
+    const float display = 1.f;
+#else
+    const float display = 0.1f * wxGetApp().display_em_unit();
+#endif
+    const Plater* plater = wxGetApp().plater();
+    const float   sc     = get_scale();
+    const Size    size   = get_canvas_size();
+    m_toolbars_top = float(plater->get_view_toolbars_top({int(size.get_width() / sc), int(size.get_height() / sc)}, int(enough * display))) * sc;
+}
+
 void GLCanvas3D::_check_and_update_toolbar_icon_scale()
 {
     // Update collapse toolbar
@@ -11843,6 +12193,8 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
 
     // Don't update a toolbar scale, when we are on a Preview
     if (wxGetApp().plater()->is_preview_shown()) {
+        // Edge: the legend with the vertical slider, and the list of the plates.
+        _place_toolbars(560.f);
         IMSlider   *m_layers_slider = get_gcode_viewer().get_layers_slider();
         IMSlider   *m_moves_slider  = get_gcode_viewer().get_moves_slider();
         float sc              = get_scale();
@@ -11889,8 +12241,11 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
     int   items_cnt = m_main_toolbar.get_visible_items_cnt() + m_gizmos.get_selectable_icons_cnt() + m_assemble_view_toolbar.get_visible_items_cnt() + m_separator_toolbar.get_visible_items_cnt() + collapse_toolbar.get_visible_items_cnt();
     float noitems_width = top_tb_width - size * items_cnt; // width of separators and borders in top toolbars
 
+    // Edge: below the sidebar's columns rather than with icons of less than half the size beside them; 15 % for the separators.
+    _place_toolbars(items_cnt * GLToolbar::Default_Icons_Size * 0.5f * 1.15f);
+
     // calculate scale needed for items in all top toolbars
-    float new_h_scale = (cnv_size.get_width() - noitems_width) / (items_cnt * GLToolbar::Default_Icons_Size);
+    float new_h_scale = (cnv_size.get_width() - get_covered_left(m_toolbars_top) - get_covered_right(m_toolbars_top) - noitems_width) / (items_cnt * GLToolbar::Default_Icons_Size);
 
     //for protect
     if (new_h_scale <= 0) {
@@ -11979,6 +12334,7 @@ void GLCanvas3D::_render_overlays()
 
     _render_3d_navigator();
     _render_view_options();
+    _render_page_tabs();
 }
 
 void GLCanvas3D::_render_style_editor()
@@ -12152,15 +12508,16 @@ float GLCanvas3D::get_top_toolbar_height() const
 
 int GLCanvas3D::get_main_toolbar_offset() const
 {
-    const float cnv_width              = get_canvas_size().get_width();
+    const float covered_left           = get_covered_left(m_toolbars_top);
+    const float cnv_width              = float(get_canvas_size().get_width()) - covered_left - get_covered_right(m_toolbars_top);
     const float collapse_toolbar_width = get_collapse_toolbar_width() * 2;
     const float toolbar_total_width    = get_top_toolbar_width() + collapse_toolbar_width;
 
     if (cnv_width < toolbar_total_width) {
-        return is_collapse_toolbar_on_left() ? collapse_toolbar_width : 0;
+        return covered_left + (is_collapse_toolbar_on_left() ? collapse_toolbar_width : 0);
     } else {
         const float offset = (cnv_width - toolbar_total_width) / 2;
-        return is_collapse_toolbar_on_left() ? offset + collapse_toolbar_width : offset;
+        return covered_left + (is_collapse_toolbar_on_left() ? offset + collapse_toolbar_width : offset);
     }
 }
 
@@ -12172,7 +12529,7 @@ void GLCanvas3D::_render_main_toolbar()
         return;
 
     const Size cnv_size = get_canvas_size();
-    const float top = 0.5f * (float)cnv_size.get_height();
+    const float top = 0.5f * (float)cnv_size.get_height() - m_toolbars_top;
 
     const float left = -0.5f * cnv_size.get_width() + get_main_toolbar_offset();
     m_main_toolbar.set_position(top, left);
@@ -12196,32 +12553,22 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     PartPlateList& plate_list = wxGetApp().plater()->get_partplate_list();
     size_t         sliced_plates_cnt = 0; // ORCA make it accesable for other conditions
 
+    // Edge: the states are the plates' own, not the buttons': the plates can have changed since the buttons were made
+    // (_update_imgui_select_plate_toolbar() makes them anew at the next idle event).
+    std::vector<PlateButtons::PlateState> plate_states;
     for (int i = 0; i < plate_list.get_plate_count(); i++) {
-        if (i < m_sel_plate_toolbar.m_items.size()) {
-            if (i == plate_list.get_curr_plate_index() && !all_plates_stats_item->selected)
-                m_sel_plate_toolbar.m_items[i]->selected = true;
-            else
-                m_sel_plate_toolbar.m_items[i]->selected = false;
-
-            m_sel_plate_toolbar.m_items[i]->percent = plate_list.get_plate(i)->get_slicing_percent();
-
-            if (plate_list.get_plate(i)->is_slice_result_valid()) {
-                if (plate_list.get_plate(i)->is_slice_result_ready_for_print())
-                    m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICED;
-                else
-                    m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICE_FAILED;
-            }
-            else {
-                if (!wxGetApp().plater()->is_plate_sliceable(i))
-                    m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICE_FAILED;
-                else {
-                    if (plate_list.get_plate(i)->get_slicing_percent() < 0.0f)
-                        m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::UNSLICED;
-                    else
-                        m_sel_plate_toolbar.m_items[i]->slice_state = IMToolbarItem::SliceState::SLICING;
-                }
-            }
-        }
+        PartPlate* plate = plate_list.get_plate(i);
+        const bool valid = plate->is_slice_result_valid();
+        // is_plate_sliceable() is not free: asked only for a plate without a result.
+        plate_states.push_back(PlateButtons::plate_state(valid, plate->is_slice_result_ready_for_print(),
+                                                         valid || wxGetApp().plater()->is_plate_sliceable(i), plate->get_slicing_percent()));
+    }
+    const int button_count = int(std::min(m_sel_plate_toolbar.m_items.size(), plate_states.size()));
+    for (int i = 0; i < button_count; i++) {
+        IMToolbarItem* item = m_sel_plate_toolbar.m_items[i];
+        item->selected      = i == plate_list.get_curr_plate_index() && !all_plates_stats_item->selected;
+        item->percent       = plate_states[i].percent;
+        item->slice_state   = plate_states[i].state;
     }
     if (m_sel_plate_toolbar.show_stats_item) {
         all_plates_stats_item->percent = 0.0f;
@@ -12242,8 +12589,8 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         else if (all_plates_stats_item->percent < 100.0f)
             all_plates_stats_item->slice_state = IMToolbarItem::SliceState::SLICING;
 
-        for (auto toolbar_item : m_sel_plate_toolbar.m_items) {
-            if(toolbar_item->slice_state == IMToolbarItem::SliceState::SLICE_FAILED) {
+        for (const PlateButtons::PlateState& plate_state : plate_states) {
+            if (plate_state.state == IMToolbarItem::SliceState::SLICE_FAILED) {
                 all_plates_stats_item->slice_state = IMToolbarItem::SliceState::SLICE_FAILED;
                 all_plates_stats_item->selected = false;
                 break;
@@ -12290,7 +12637,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     float margin_size = 4.0f * f_scale;
     float button_margin = frame_padding;
 
-    const float y_offset = is_collapse_toolbar_on_left() ? (get_collapse_toolbar_height() + 5) : 0;
+    const float y_offset = is_collapse_toolbar_on_left() ? (m_toolbars_top + get_collapse_toolbar_height() + 5) : 0;
     // Make sure the window does not overlap the 3d navigator
     auto window_height_max = canvas_h - y_offset;
     if (wxGetApp().show_3d_navigator()) {
@@ -12303,7 +12650,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f) * f_scale);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,   ImVec2(4.0f, 4.0f) * f_scale);
 
-    int item_count           = m_sel_plate_toolbar.m_items.size() + (m_sel_plate_toolbar.show_stats_item ? 1 : 0);
+    int item_count           = button_count + (m_sel_plate_toolbar.show_stats_item ? 1 : 0);
     float window_height_calc = (item_count * (button_height + (margin_size + button_margin) * 2.0f) + (item_count - 1) * ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y * 2.0f);
     bool  show_scroll        = m_sel_plate_toolbar.is_display_scrollbar && (window_height_calc > window_height_max);
     float scrollbar_size     = 10.0f * f_scale ;
@@ -12333,7 +12680,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, show_scroll ? (4.0f * f_scale) : (button_radius + margin_size + frame_padding + ImGui::GetStyle().WindowPadding.x));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, button_radius + margin_size);
 
-    imgui.set_next_window_pos(canvas_w * 0 + 5.0f * f_scale, canvas_h * 0 + y_offset, ImGuiCond_Always, 0, 0); // ORCA Add slight gap on left edge so toolbar looks like floating and it creates separation with sidebar
+    imgui.set_next_window_pos(get_free_left(y_offset) + 5.0f * f_scale, canvas_h * 0 + y_offset, ImGuiCond_Always, 0, 0); // ORCA Add slight gap on left edge so toolbar looks like floating and it creates separation with sidebar
     imgui.set_next_window_size(window_width, window_height, ImGuiCond_Always);
 
     if (show_scroll)
@@ -12411,15 +12758,13 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         if (all_plates_stats_item->slice_state == IMToolbarItem::SliceState::UNSLICED || all_plates_stats_item->slice_state == IMToolbarItem::SliceState::SLICING) {
             float bar_current_perc_pos  = 0;
             float bar_total_perc_pos    = all_plates_stats_item->percent * (bar_size.x / 100.0f);
-            int   current_slicing_plate = 0;
             if (m_process->running()) {
-                for (int i = 0; i < total_plates_cnt; i++) {
-                    if (m_sel_plate_toolbar.m_items[i]->slice_state == IMToolbarItem::SliceState::SLICING) {
-                        current_slicing_plate = i;
-                        bar_current_perc_pos  = m_sel_plate_toolbar.m_items[i]->percent * (bar_size.x / total_plates_cnt / 100.0f);
-                    }
-                }
-                text_top = _u8L("Slicing") + ": " + std::to_string(current_slicing_plate + 1);
+                // Edge: looked up among all plates. This went over the first total_plates_cnt buttons, the number of plates
+                // with objects: past the end of a list that lacked a new plate, and short of a plate behind an empty one.
+                const PlateButtons::SlicingPlate slicing = PlateButtons::slicing_plate(plate_states, plate_list.get_curr_plate_index());
+                if (total_plates_cnt > 0)
+                    bar_current_perc_pos = slicing.percent * (bar_size.x / total_plates_cnt / 100.0f);
+                text_top = _u8L("Slicing") + ": " + std::to_string(slicing.plate + 1);
             } else {
                 text_top = _u8L("Slice all");
             }
@@ -12451,7 +12796,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         ImGui::SetWindowFontScale(1.2f);
     }
 
-    for (int i = 0; i < m_sel_plate_toolbar.m_items.size(); i++) {
+    for (int i = 0; i < button_count; i++) {
         IMToolbarItem* item = m_sel_plate_toolbar.m_items[i];
 
         // draw image
@@ -12563,7 +12908,7 @@ void GLCanvas3D::_render_assemble_view_toolbar() const
     const Size cnv_size = get_canvas_size();
     const float gizmo_width = m_gizmos.get_scaled_total_width();
     const float separator_width = m_separator_toolbar.get_width();
-    const float top = 0.5f * (float)cnv_size.get_height();
+    const float top = 0.5f * (float)cnv_size.get_height() - m_toolbars_top;
     const float main_toolbar_left = -0.5f * cnv_size.get_width() + get_main_toolbar_offset();
     const float left = main_toolbar_left + (m_main_toolbar.get_width() + gizmo_width + separator_width);
 
@@ -12586,8 +12931,8 @@ void GLCanvas3D::_render_return_toolbar() const
     auto canvas_h = float(cnv_size.get_height());
     float window_width = real_size.x + button_icon_size.x + imgui.scaled(2.0f);
     float window_height = button_icon_size.y + imgui.scaled(2.0f);
-    float window_pos_x = 30.0f + (is_collapse_toolbar_on_left() ? (get_collapse_toolbar_width() + 5.f) : 0);
-    float window_pos_y = 14.0f;
+    float window_pos_x = get_covered_left(m_toolbars_top) + 30.0f + (is_collapse_toolbar_on_left() ? (get_collapse_toolbar_width() + 5.f) : 0);
+    float window_pos_y = m_toolbars_top + 14.0f;
 
     imgui.set_next_window_pos(window_pos_x, window_pos_y, ImGuiCond_Always, 0, 0);
 #ifdef __WINDOWS__
@@ -12657,7 +13002,7 @@ void GLCanvas3D::_render_separator_toolbar_right() const
     const Size cnv_size = get_canvas_size();
     const float gizmo_width = m_gizmos.get_scaled_total_width();
     const float separator_width = m_separator_toolbar.get_width();
-    const float top = 0.5f * (float)cnv_size.get_height();
+    const float top = 0.5f * (float)cnv_size.get_height() - m_toolbars_top;
     const float main_toolbar_left = -0.5f * cnv_size.get_width() + get_main_toolbar_offset();
     const float left = main_toolbar_left + (m_main_toolbar.get_width() + gizmo_width + separator_width / 2);
 
@@ -12671,7 +13016,7 @@ void GLCanvas3D::_render_separator_toolbar_left() const
         return;
 
     const Size cnv_size = get_canvas_size();
-    const float top = 0.5f * (float)cnv_size.get_height();
+    const float top = 0.5f * (float)cnv_size.get_height() - m_toolbars_top;
     const float main_toolbar_left = -0.5f * cnv_size.get_width() + get_main_toolbar_offset();
     const float left = main_toolbar_left + (m_main_toolbar.get_width());
 
@@ -12699,7 +13044,7 @@ bool GLCanvas3D::_is_mouse_over_top_toolbar(const Vec2d& mouse_pos) const
     }
 
     return left <= (float)mouse_pos.x() && (float)mouse_pos.x() <= left + width &&
-           0.f  <= (float)mouse_pos.y() && (float)mouse_pos.y() <= height;
+           m_toolbars_top <= (float)mouse_pos.y() && (float)mouse_pos.y() <= m_toolbars_top + height;
 }
 
 void GLCanvas3D::_render_collapse_toolbar() const
@@ -12713,9 +13058,9 @@ void GLCanvas3D::_render_collapse_toolbar() const
     GLToolbar& collapse_toolbar = plater.get_collapse_toolbar();
 
     const Size cnv_size = get_canvas_size();
-    const float top  = 0.5f * (float)cnv_size.get_height();
-    const float left = sidebar_docking_dir == Sidebar::Right ? 0.5f * (float) cnv_size.get_width() - (float) collapse_toolbar.get_width() :
-                                                               -0.5f * (float) cnv_size.get_width();
+    const float top  = 0.5f * (float)cnv_size.get_height() - m_toolbars_top;
+    const float left = sidebar_docking_dir == Sidebar::Right ? 0.5f * (float) cnv_size.get_width() - get_covered_right(m_toolbars_top) - (float) collapse_toolbar.get_width() :
+                                                               -0.5f * (float) cnv_size.get_width() + get_covered_left(m_toolbars_top);
 
     collapse_toolbar.set_position(top, left);
     collapse_toolbar.render(*this);
@@ -12731,7 +13076,7 @@ void GLCanvas3D::_render_paint_toolbar() const
 #else
     float f_scale = 1.0f;
 #endif
-    int em_unit = wxGetApp().em_unit() / 10;
+    int em_unit = wxGetApp().display_em_unit() / 10;
 
     const std::vector<std::string> actual_colors = wxGetApp().plater()->get_extruder_colors_from_plater_config();
     const std::vector<unsigned int> display_filament_ids =
@@ -13093,7 +13438,7 @@ void GLCanvas3D::_render_assemble_info() const
     ImGui::PushFont(font);
     ImGui::PopFont();
     float margin = 10.0f * get_scale();
-    imgui->set_next_window_pos(canvas_w - margin, canvas_h - margin, ImGuiCond_Always, 1.0f, 1.0f);
+    imgui->set_next_window_pos(get_free_right(0.5f * canvas_h) - margin, canvas_h - margin, ImGuiCond_Always, 1.0f, 1.0f);
     ImGuiWrapper::push_common_window_style(get_scale()); // ORCA use window style for popups with title
     imgui->begin(_L("Assembly Info"), ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
     font->Scale = origScale;
@@ -13130,7 +13475,7 @@ void GLCanvas3D::_render_camera_target()
 
             GLModel::Geometry init_data;
             init_data.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3, GLModel::Geometry::EIndexType::USHORT };
-            init_data.color = (i == X) ? ColorRGBA::X() : ((i == Y) ? ColorRGBA::Y() : ColorRGBA::Z());
+            init_data.color = ui_colors().axes[i];
             init_data.reserve_vertices(2);
             init_data.reserve_indices(2);
 
@@ -13314,9 +13659,9 @@ void GLCanvas3D::_update_volumes_hover_state()
     if (m_hover_volume_idxs.empty())
         return;
 
-    bool ctrl_pressed = wxGetKeyState(WXK_CONTROL); // additive select/deselect
-    bool shift_pressed = wxGetKeyState(WXK_SHIFT);  // select by rectangle
-    bool alt_pressed = wxGetKeyState(WXK_ALT);      // deselect by rectangle
+    bool ctrl_pressed = canvas_key_down(WXK_CONTROL); // additive select/deselect
+    bool shift_pressed = canvas_key_down(WXK_SHIFT);  // select by rectangle
+    bool alt_pressed = canvas_key_down(WXK_ALT);      // deselect by rectangle
 
     // Alt+Shift clicking on a volume adds/removes that single volume to/from the selection
     if (alt_pressed && shift_pressed && !ctrl_pressed && !m_rectangle_selection.is_dragging()) {
@@ -13642,7 +13987,7 @@ bool GLCanvas3D::_is_any_volume_near_boundary_for_spiral_lift() const
 
 void GLCanvas3D::_update_selection_from_hover()
 {
-    bool ctrl_pressed = wxGetKeyState(WXK_CONTROL);
+    bool ctrl_pressed = canvas_key_down(WXK_CONTROL);
 
     if (m_hover_volume_idxs.empty()) {
         // As below for a rectangle that leaves nothing selected: close the gizmos and update the object list.

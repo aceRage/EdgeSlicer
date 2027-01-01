@@ -11,6 +11,7 @@
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include "Widgets/Label.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/Utils/BambuSetupNotice.hpp"
@@ -90,6 +91,9 @@ public:
 
     void request(BambuSetup::Trigger trigger, int delay_ms)
     {
+        // A test copy's agent has no printer to set up, and the notice would hold its next command. The menu still opens it.
+        if (AgentTestMode::enabled())
+            return;
         // Cheap early outs, so most selections never start a timer.
         if (wxGetApp().app_config == nullptr || wxGetApp().app_config->get_bool(BambuSetup::CONFIG_KEY) || g_shown_this_session)
             return;

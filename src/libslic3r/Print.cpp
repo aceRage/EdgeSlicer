@@ -12,6 +12,7 @@
 #include "Brim.hpp"
 #include "CostEstimate.hpp"
 #include "BrimFilament.hpp"
+#include "BrimSkirtReach.hpp"
 #include "ClipperUtils.hpp"
 #include "Extruder.hpp"
 #include "Flow.hpp"
@@ -20,6 +21,7 @@
 #include "LocalesUtils.hpp"
 #include <set>
 #include "LocalZOrderOptimizer.hpp"
+#include "PrimeIntoModel.hpp"
 #include "MixedSublayer.hpp"
 #include "ParallelForFirstError.hpp"
 #include "ShortestPath.hpp"
@@ -27,11 +29,13 @@
 #include "Time.hpp"
 #include "GCode.hpp"
 #include "ConsistentLayerTime.hpp"
+#include "ConsistentLayerTimeInfill.hpp"
 #include "GCode/PostProcessor.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
 #include "GCode/MixedLayeringTower.hpp"
+#include "GCode/SupportFilament.hpp"
 #include "MixedFilamentCliGates.hpp"
 #include "Geometry.hpp"
 #include "Utils.hpp"
@@ -62,6 +66,7 @@
 #include "nlohmann/json.hpp"
 
 #include "GCode/ConflictChecker.hpp"
+#include "GCode/ExtruderReachCheck.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
 
 #include <codecvt>
@@ -95,6 +100,11 @@ Print::SlicingPipelineHookFn Print::slicing_pipeline_hook_fn()
 
 PrintRegion::PrintRegion(const PrintRegionConfig &config) : PrintRegion(config, config.hash()) {}
 PrintRegion::PrintRegion(PrintRegionConfig &&config) : PrintRegion(std::move(config), config.hash()) {}
+
+size_t local_z_layer_id(const Layer &layer)
+{
+    return layer.id() - std::min(layer.id(), layer.object()->slicing_parameters().raft_layers());
+}
 
 bool local_z_interval_has_passes(const LocalZInterval &interval, const std::vector<SubLayerPlan> &plans)
 {
@@ -269,7 +279,7 @@ static bool local_z_layers_have_ratio_pass(const std::vector<GCode::LayerToPrint
             layer_to_print.original_object != nullptr ? layer_to_print.original_object : layer_to_print.object();
         if (print_object == nullptr)
             continue;
-        const size_t layer_id  = size_t(layer_to_print.object_layer->id());
+        const size_t layer_id  = local_z_layer_id(*layer_to_print.object_layer);
         const auto  &intervals = print_object->local_z_intervals();
         const auto  &plans     = print_object->local_z_sublayer_plan();
         for (const LocalZInterval &interval : intervals) {
@@ -304,7 +314,7 @@ static std::vector<LocalZWipeTowerToolchange> collect_local_z_wipe_tower_toolcha
         if (print_object == nullptr)
             continue;
 
-        const size_t       layer_id   = size_t(layer_to_print.object_layer->id());
+        const size_t       layer_id   = local_z_layer_id(*layer_to_print.object_layer);
         const auto        &intervals  = print_object->local_z_intervals();
         const auto        &plans      = print_object->local_z_sublayer_plan();
         const auto interval_it = std::find_if(intervals.begin(), intervals.end(), [layer_id](const LocalZInterval &interval) {
@@ -635,7 +645,16 @@ void Print::clear()
     m_object_wipe_towers.clear();
     m_object_towers_signature.clear();
     m_object_tower_statistics.clear();
+    m_tool_ordering_reach.clear();
+    m_planned_unprintable_filaments.clear();
+    m_prime_into_model_signature.clear();
+    m_filament_map_decided = false;
+    m_decided_filament_map.clear();
+    m_filament_map_decision.reset();
     m_support_interface_temperatures = {};
+    m_object_temperature_deltas      = {};
+    m_printed_temperature_deltas     = {};
+    m_borrowed_support_filaments.clear();
 }
 
 void apply_support_interface_temperatures(ConfigBase &config, const std::map<unsigned int, int> &temperatures)
@@ -714,11 +733,212 @@ SupportInterfaceTemperatures Print::resolve_support_interface_temperatures() con
 
 const PrintConfig &Print::config_with_interface_temperatures(PrintConfig &storage) const
 {
-    if (m_support_interface_temperatures.temperatures.empty())
+    if (m_support_interface_temperatures.temperatures.empty() && m_printed_temperature_deltas.plate.empty())
         return m_config;
     storage = m_config;
     apply_support_interface_temperatures(storage, m_support_interface_temperatures.temperatures);
+    // Object filament overrides PR 5, case A. A filament with an interface temperature never has one (resolve below).
+    apply_object_temperature_deltas(storage, m_printed_temperature_deltas.plate);
     return storage;
+}
+
+const PrintConfig &Print::config_with_object_temperatures(PrintConfig &storage, const PrintObject *object) const
+{
+    const PrintConfig &plate = this->config_with_interface_temperatures(storage);
+    if (object == nullptr || this->object_temperature_deltas().by_object.empty())
+        return plate;
+    const ObjectFilamentOverrideValues values = resolve_object_filament_overrides(object->config());
+    std::map<unsigned int, int>        deltas;
+    for (unsigned int f : this->object_temperature_deltas().by_object)
+        if (const int delta = values.temperature_delta_for(f); delta != 0)
+            deltas.emplace(f, delta);
+    if (deltas.empty())
+        return plate;
+    if (&plate != &storage)
+        storage = plate;
+    apply_object_temperature_deltas(storage, deltas);
+    return storage;
+}
+
+std::set<unsigned int> Print::object_filaments_for_temperature(const PrintObject &object) const
+{
+    const size_t           filaments = m_config.filament_diameter.size();
+    std::set<unsigned int> out;
+    for (unsigned int f : object.object_extruders())
+        if (f < filaments)
+            out.insert(f);
+    const PrintObjectConfig &cfg = object.config();
+    auto add_1based = [&out, filaments](int id) {
+        if (id > 0 && size_t(id) <= filaments)
+            out.insert(unsigned(id - 1));
+    };
+    // Free support (filament 0) prints with a filament of the layer, not always one of these: borrowed_support_filaments().
+    if (object.has_support_material()) {
+        add_1based(cfg.support_filament.value);
+        add_1based(cfg.support_interface_filament.value);
+    }
+    if (cfg.brim_type.value != btNoBrim)
+        add_1based(cfg.brim_filament_id.value);
+    return out;
+}
+
+const std::set<unsigned int> &Print::borrowed_support_filaments(const PrintObject &object) const
+{
+    static const std::set<unsigned int> none;
+    for (size_t i = 0; i < m_borrowed_support_filaments.size() && i < m_objects.size(); ++i)
+        if (m_objects[i] == &object)
+            return m_borrowed_support_filaments[i];
+    return none;
+}
+
+// Free support is given to a filament of its layer (support_layer_filaments()), the one the layer starts with when its nozzle
+// reaches it: by layer that may be another object's on every printer, by object it is on the dual-nozzle ones when the
+// object's own filaments do not reach it.
+std::vector<std::set<unsigned int>> Print::collect_borrowed_support_filaments() const
+{
+    std::vector<std::set<unsigned int>> out(m_objects.size());
+    const size_t                        filaments = m_config.filament_diameter.size();
+    std::optional<SupportReach>         reach;
+    auto collect = [&](size_t idx, const ToolOrdering &ordering) {
+        const PrintObject       &object = *m_objects[idx];
+        const PrintObjectConfig &cfg    = object.config();
+        if (ordering.empty() || (cfg.support_filament.value != 0 && cfg.support_interface_filament.value != 0))
+            return;
+        if (!reach)
+            reach.emplace(*this);
+        const std::set<unsigned int> own = this->object_filaments_for_temperature(object);
+        for (const SupportLayer *layer : object.support_layers()) {
+            if (layer->support_fills.entities.empty())
+                continue;
+            const LayerTools &tools = ordering.tools_for_layer(layer->print_z);
+            if (tools.extruders.empty())
+                continue;
+            // As the export asks (GCode::process_layer()).
+            const LayerToolsGradientObject gradient_scope(tools, &object);
+            const SupportFilaments         chosen = support_layer_filaments(*this, object, *layer, tools, tools.extruders, *reach);
+            const ExtrusionRole            role   = layer->support_fills.role();
+            const bool has_base = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
+            for (const auto &[printed, f] : { std::make_pair(has_base, chosen.base_filament),
+                                              std::make_pair(support_role_needs_interface_extruder(role), chosen.interface_filament) })
+                if (printed && f < filaments && own.count(f) == 0)
+                    out[idx].insert(f);
+        }
+    };
+    if (m_config.print_sequence.value == PrintSequence::ByObject && !this->has_wipe_tower()) {
+        std::set<int> seen; // copies share an ordering
+        for (const ByObjectBlock &block : m_by_object_plan.blocks) {
+            if (block.ordering < 0 || !seen.insert(block.ordering).second)
+                continue;
+            const auto it = std::find(m_objects.begin(), m_objects.end(), block.instance->print_object);
+            if (it != m_objects.end())
+                collect(size_t(it - m_objects.begin()), m_by_object_plan.orderings[size_t(block.ordering)].tool_ordering);
+        }
+    } else {
+        const ToolOrdering &ordering = this->has_wipe_tower() ? m_wipe_tower_data.tool_ordering : m_tool_ordering;
+        for (size_t i = 0; i < m_objects.size(); ++i)
+            collect(i, ordering);
+    }
+    return out;
+}
+
+void Print::resolve_printed_temperature_deltas()
+{
+    m_borrowed_support_filaments.clear();
+    m_printed_temperature_deltas = m_object_temperature_deltas;
+    if (this->calib_mode() != CalibMode::Calib_None ||
+        std::none_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+            return resolve_object_filament_overrides(object->config()).nozzle_temperature_delta.has_value();
+        }))
+        return;
+    m_borrowed_support_filaments = this->collect_borrowed_support_filaments();
+    if (std::any_of(m_borrowed_support_filaments.begin(), m_borrowed_support_filaments.end(), [](const auto &f) { return !f.empty(); }))
+        m_printed_temperature_deltas = this->resolve_object_temperature_deltas(m_borrowed_support_filaments);
+}
+
+// Object filament overrides PR 5 (design 7.2, D7 / D8): per filament, the deltas of every object that may print with it.
+ObjectTemperatureDeltas Print::resolve_object_temperature_deltas(const std::vector<std::set<unsigned int>> &borrowed) const
+{
+    ObjectTemperatureDeltas out;
+    // Calibration plates never take overrides (ObjectFilamentOverrides::init()).
+    if (this->calib_mode() != CalibMode::Calib_None)
+        return out;
+    std::vector<ObjectFilamentOverrideValues> values;
+    values.reserve(m_objects.size());
+    bool any_set = false;
+    for (const PrintObject *object : m_objects) {
+        values.emplace_back(resolve_object_filament_overrides(object->config()));
+        any_set |= values.back().nozzle_temperature_delta.has_value();
+    }
+    if (!any_set)
+        return out;
+    // Print by object takes the by-object path of the export only without a plate tower (GCode::_do_export).
+    const bool by_object = m_config.print_sequence.value == PrintSequence::ByObject && !this->has_wipe_tower();
+    const bool clt       = m_config.consistent_layer_time.value;
+    // filament -> (object index, delta) of every object that may print with it.
+    std::map<unsigned int, std::vector<std::pair<size_t, int>>> users;
+    for (size_t i = 0; i < m_objects.size(); ++i)
+        for (unsigned int f : this->object_filaments_for_temperature(*m_objects[i]))
+            users[f].emplace_back(i, values[i].temperature_delta_for(f));
+    // By object, support in another object's filament is one more block that filament prints in.
+    if (by_object)
+        for (size_t i = 0; i < borrowed.size() && i < m_objects.size(); ++i)
+            for (unsigned int f : borrowed[i])
+                users[f].emplace_back(i, values[i].temperature_delta_for(f));
+    auto add_ignored = [&out](ObjectTemperatureDeltas::Ignored reason, unsigned int filament, int delta, const std::string &object) {
+        ObjectTemperatureDeltas::IgnoredEntry e{ reason, int(filament), delta, object };
+        if (std::find(out.ignored.begin(), out.ignored.end(), e) == out.ignored.end())
+            out.ignored.push_back(std::move(e));
+    };
+    for (const auto &[filament, list] : users) {
+        const bool any_delta = std::any_of(list.begin(), list.end(), [](const auto &e) { return e.second != 0; });
+        if (!any_delta)
+            continue;
+        if (m_support_interface_temperatures.temperatures.count(filament) != 0) {
+            for (const auto &[i, delta] : list)
+                if (delta != 0)
+                    add_ignored(ObjectTemperatureDeltas::Ignored::InterfaceTemperature, filament, delta, m_objects[i]->model_object()->name);
+            continue;
+        }
+        const int  first = list.front().second;
+        const bool same  = std::all_of(list.begin(), list.end(), [first](const auto &e) { return e.second == first; });
+        if (same) {
+            out.plate.emplace(filament, first);
+            continue;
+        }
+        if (by_object) {
+            out.by_object.insert(filament);
+            continue;
+        }
+        for (const auto &[i, delta] : list) {
+            if (delta == 0)
+                continue;
+            if (values[i].temperature_change_in_layers && !clt)
+                out.in_layers.insert(filament);
+            else
+                add_ignored(values[i].temperature_change_in_layers ? ObjectTemperatureDeltas::Ignored::ConsistentLayerTime :
+                                                                     ObjectTemperatureDeltas::Ignored::SharedByLayer,
+                            filament, delta, m_objects[i]->model_object()->name);
+        }
+    }
+    // By layer it changes nothing for the objects whose filament it is: the tower and their parts keep the temperature the
+    // filament has. The support takes its object's inside the layer when that object opts in.
+    if (!by_object)
+        for (size_t i = 0; i < borrowed.size() && i < m_objects.size(); ++i)
+            for (unsigned int f : borrowed[i]) {
+                const int  delta = values[i].temperature_delta_for(f);
+                const auto plate = out.plate.find(f);
+                if (delta == 0 || (plate != out.plate.end() && plate->second == delta))
+                    continue;
+                if (m_support_interface_temperatures.temperatures.count(f) != 0)
+                    add_ignored(ObjectTemperatureDeltas::Ignored::InterfaceTemperature, f, delta, m_objects[i]->model_object()->name);
+                else if (values[i].temperature_change_in_layers && !clt)
+                    out.in_layers.insert(f);
+                else
+                    add_ignored(values[i].temperature_change_in_layers ? ObjectTemperatureDeltas::Ignored::ConsistentLayerTime :
+                                                                         ObjectTemperatureDeltas::Ignored::SharedByLayer,
+                                f, delta, m_objects[i]->model_object()->name);
+            }
+    return out;
 }
 
 // Ultra (dual-nozzle): classify each filament as model-only / support-only / hybrid from object extruder
@@ -771,6 +991,47 @@ ExtruderAreas Print::get_extruder_areas() const
     return extruder_areas_from_config(m_config);
 }
 
+bool Print::has_fixed_tools() const
+{
+    const size_t nozzles = m_config.nozzle_diameter.size();
+    return nozzles >= 2 && !m_config.single_extruder_multi_material.value && !is_bambu_grouping_machine(m_config, nozzles);
+}
+
+int Print::fixed_tool_of_filament(unsigned int filament) const
+{
+    if (!this->has_fixed_tools())
+        return -1;
+    return m_print_mode.copy_or_mirror() ? 0 : int(physical_extruder_for_filament(m_config, filament + 1));
+}
+
+ExtruderAreas Print::fixed_tool_areas() const
+{
+    if (!this->has_fixed_tools())
+        return {};
+    ExtruderAreas areas = this->get_extruder_areas();
+    if (print_mode_exclude_area(m_print_mode, m_config) != nullptr) {
+        const size_t nozzles = m_config.nozzle_diameter.size();
+        if (!areas.multi()) {
+            Polygon bed;
+            bed.points = get_bed_shape(m_config);
+            areas.printable.assign(nozzles, Polygons{ bed });
+            areas.heights.assign(nozzles, 0.);
+        }
+        // Print::apply() made the mode's area the bed_exclude_area.
+        const Polygons kept_free = get_bed_excluded_area(m_config);
+        for (Polygons &area : areas.printable)
+            area = diff(area, kept_free);
+        // The strips and the shared part are not asked for in these modes: one head lays every line.
+        areas.shared = areas.printable.front();
+        areas.unprintable.clear();
+        areas.only.clear();
+        return areas;
+    }
+    if (!areas.multi() || (!areas.has_exclusive_regions() && !areas.has_height_limits()))
+        return {};
+    return areas;
+}
+
 std::vector<Polygons> Print::get_extruder_printable_polygons() const
 {
     return get_extruder_areas().printable;
@@ -783,7 +1044,7 @@ std::vector<Polygons> Print::get_extruder_unprintable_polygons() const
 
 // Called by Print::apply().
 // This method only accepts PrintConfig option keys.
-bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* new_config */, const std::vector<t_config_option_key> &opt_keys)
+bool Print::invalidate_state_by_config_options(const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys)
 {
     if (opt_keys.empty())
         return false;
@@ -803,6 +1064,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "nozzle_slot_process_missing",
         // Chip-scope fix: the tool record of the per-filament values (the values themselves invalidate what they change).
         "nozzle_filament_tool",
+        "nozzle_tool_values",
         // Per-nozzle process P4: the per-nozzle filament values reach the slicer as the filament values they set
         // (resolve_filament_nozzle_variants), which invalidate what they change; the physical nozzle declaration
         // is a G-code line.
@@ -895,6 +1157,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "first_layer_travel_jerk",
         "top_surface_acceleration",
         "bridge_acceleration",
+        "overhang_ramp_acceleration",
         "travel_acceleration",
         "sparse_infill_acceleration",
         "internal_solid_infill_acceleration",
@@ -1051,10 +1314,9 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "consistent_layer_time_dip",
         "consistent_layer_time_dip_min_wait",
         "consistent_layer_time_tower_min_speed",
-        // Edge: minimum layer time pause position (G-code export only).
-        "min_layer_time_pause_park",
-        "min_layer_time_pause_park_x",
-        "min_layer_time_pause_park_y"
+        // Edge (consistent layer time PR 10): chosen at slice time; they re-make the infill (below).
+        "consistent_layer_time_infill_lines_max",
+        "consistent_layer_time_infill_density_max"
     };
 
     static std::unordered_set<std::string> steps_ignore;
@@ -1062,6 +1324,26 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
     std::vector<PrintStep> steps;
     std::vector<PrintObjectStep> osteps;
     bool invalidated = false;
+
+    // Edge (consistent layer time PR 10): the extra sparse infill of short layers is chosen at slice time from the mode's
+    // target and a prediction of each layer's time (speeds, accelerations, retraction, the time tower). While the range is
+    // set, before or after this change, those keys re-make the infill too; its own keys always do.
+    {
+        const bool clt_infill = consistent_layer_time_infill_requested(m_config, nullptr) ||
+                                consistent_layer_time_infill_requested(new_config, nullptr);
+        for (const t_config_option_key &opt_key : opt_keys)
+            if ((opt_key.rfind("consistent_layer_time_infill_", 0) == 0) ||
+                (clt_infill && ((opt_key.rfind("consistent_layer_time", 0) == 0 &&
+                                 opt_key.rfind("consistent_layer_time_dip", 0) != 0) || // the dip takes no time
+                                opt_key.find("speed") != std::string::npos ||
+                                opt_key.find("acceleration") != std::string::npos || opt_key.find("retraction") != std::string::npos ||
+                                opt_key.find("prime_tower") != std::string::npos || opt_key.find("wipe_tower") != std::string::npos ||
+                                (opt_key.rfind("slow_down", 0) == 0) || opt_key == "enable_prime_tower" ||
+                                opt_key == "filament_adaptive_flow_table"))) {
+                osteps.emplace_back(posInfill);
+                break;
+            }
+    }
 
     for (const t_config_option_key &opt_key : opt_keys) {
         if (steps_gcode.find(opt_key) != steps_gcode.end()) {
@@ -1321,6 +1603,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "enable_filament_ramming"
             || opt_key == "tool_change_on_wipe_tower"
             || opt_key == "wait_for_temp_on_wipe_tower"
+            || opt_key == "toolchange_prime_in_model"
             || opt_key == "purge_in_prime_tower"
             || opt_key == "wipe_tower_type"
             || opt_key == "z_offset"
@@ -2636,7 +2919,8 @@ static Polygon estimated_compacted_wipe_tower_footprint(const Print &print)
 StringObjectException Print::compacted_wipe_tower_clearance_valid(const Print &print, Polygons *polygons, std::vector<std::pair<Polygon, float>> *height_polygons)
 {
     const PrintConfig &config = print.config();
-    if (! wipe_tower_sparse_layers_skipped(config) || config.print_sequence != PrintSequence::ByLayer || ! print.has_wipe_tower())
+    // Printed by object too: the one copy of such a plate prints beside the same tower, layer by layer.
+    if (! wipe_tower_sparse_layers_skipped(config) || ! print.has_wipe_tower())
         return {};
 
     const CompactedTowerZone zone = compacted_wipe_tower_zone(config, estimated_compacted_wipe_tower_footprint(print));
@@ -2712,7 +2996,8 @@ void Print::validate_compacted_wipe_tower_clearance() const
     // Nothing to check when the tower is not compacted: it then follows the object as usual and the
     // regular by-layer clearance check already covers it. Asking wipe_tower_sparse_layers_skipped()
     // rather than the raw option keeps this from rejecting plates whose tower is in fact full height.
-    if (! wipe_tower_sparse_layers_skipped(m_config) || m_config.print_sequence != PrintSequence::ByLayer)
+    // The towers of "Prime tower per object" are never compacted.
+    if (! wipe_tower_sparse_layers_skipped(m_config))
         return;
 
     const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes = m_wipe_tower_data.tool_changes;
@@ -2758,35 +3043,24 @@ void Print::validate_compacted_wipe_tower_clearance() const
     }
 }
 
-// Estimated outline of the prime tower's first layer, brim included, in bed coordinates (the plate origin
-// is added, like for the objects). Empty when the plate prints no tower. Before the tower is generated this
-// is the same estimate the plater draws, so a check built on it can run while the plate is still being laid
-// out. with_brim = false leaves the brim (and the interface run-in reserve folded into it) out.
-static Polygons estimated_prime_tower_outline(const Print &print, bool with_brim = true)
+// Outline of a prime tower of this size on its first layer, in bed coordinates (the plate origin is added, like for the
+// objects). Empty for a size of 0.
+static Polygons prime_tower_outline(const Print &print, double width, double depth, double height, double brim_width)
 {
-    const PrintConfig &config = print.config();
-    // Custom G-code tool changes (MultiAsSingle) build a real tower on a plate whose objects
-    // all use one filament, so they have to be counted or the hull below collapses to a point.
-    const int           filaments_count = int(print.extruders(true).size());
+    const PrintConfig  &config          = print.config();
     const int           plate_index     = print.get_plate_index();
     const Vec3d         plate_origin    = print.get_plate_origin();
     const float         x               = config.wipe_tower_x.get_at(plate_index) + plate_origin(0);
     const float         y               = config.wipe_tower_y.get_at(plate_index) + plate_origin(1);
     const float         a               = config.wipe_tower_rotation_angle.value;
 
-    // The estimate resolves the effective width (a rib wall squares the tower).
-    const WipeTowerData &wipe_tower_estimate = print.wipe_tower_data(filaments_count);
-    const float          width               = wipe_tower_estimate.width;
-    const float          depth               = wipe_tower_estimate.depth;
-    const float          brim_width          = wipe_tower_estimate.brim_width;
-
     Polygons outline;
     // No gate on "is there a tower": one that is not printed estimates to zero, so the hull
     // is degenerate and every check passes. Re-deriving it here missed towers printed with
     // no tool change to purge for (smooth timelapse / wrapping detection).
     if (width > EPSILON && depth > EPSILON) {
-        Polygon wipe_tower_convex_hull = estimate_wipe_tower_first_layer_outline(config, resolve_wipe_tower_type(config), width, depth, wipe_tower_estimate.height);
-        if (with_brim && brim_width > EPSILON) {
+        Polygon wipe_tower_convex_hull = estimate_wipe_tower_first_layer_outline(config, resolve_wipe_tower_type(config), width, depth, height);
+        if (brim_width > EPSILON) {
             Polygons brimmed = offset(wipe_tower_convex_hull, float(scale_(brim_width)));
             if (!brimmed.empty())
                 wipe_tower_convex_hull = brimmed.front();
@@ -2796,6 +3070,19 @@ static Polygons estimated_prime_tower_outline(const Print &print, bool with_brim
         outline.push_back(wipe_tower_convex_hull);
     }
     return outline;
+}
+
+// Estimated outline of the prime tower's first layer, brim included, in bed coordinates (the plate origin
+// is added, like for the objects). Empty when the plate prints no tower. Before the tower is generated this
+// is the same estimate the plater draws, so a check built on it can run while the plate is still being laid
+// out. with_brim = false leaves the brim (and the interface run-in reserve folded into it) out.
+static Polygons estimated_prime_tower_outline(const Print &print, bool with_brim = true)
+{
+    // Custom G-code tool changes (MultiAsSingle) build a real tower on a plate whose objects
+    // all use one filament, so they have to be counted or the hull collapses to a point.
+    // The estimate resolves the effective width (a rib wall squares the tower).
+    const WipeTowerData &estimate = print.wipe_tower_data(print.extruders(true).size());
+    return prime_tower_outline(print, estimate.width, estimate.depth, estimate.height, with_brim ? estimate.brim_width : 0.);
 }
 
 // Review #1062 (a): with Bambu Studio's tower interface features a contact-layer purge or fill starts up to
@@ -2908,8 +3195,9 @@ std::string Print::prime_tower_off_bed_error() const
 // one that cannot reach the tower makes the G-code unprintable. With automatic grouping the nozzle is not
 // known yet, so before slicing only a warning is possible (see layered_print_cleareance_valid()); once the
 // grouping has run (`grouping_done`, from Print::process()) the map in the config is the final one and is
-// checked whatever the mode was. Returns an empty string for everything that cannot be affected: one nozzle,
-// no declared areas (the U1, the Creator 5), no tower, or nozzles that reach the same bed.
+// checked whatever the mode was. A printer whose filaments keep their own tool (Sovol M1D) is always known. Returns an
+// empty string for everything that cannot be affected: one nozzle, no declared areas (the U1, the Creator 5), no tower,
+// or nozzles that reach the same bed.
 static std::string prime_tower_reach_error(const Print &print, bool grouping_done = false)
 {
     const ExtruderAreas areas = print.get_extruder_areas();
@@ -2917,7 +3205,8 @@ static std::string prime_tower_reach_error(const Print &print, bool grouping_don
         return {};
     const PrintConfig &config = print.config();
     const FilamentMapMode mode = config.filament_map_mode.value;
-    if ((!grouping_done && mode != fmmManual && mode != fmmNozzleManual) || !print.has_wipe_tower())
+    const bool            fixed_tools = print.has_fixed_tools();
+    if ((!grouping_done && !fixed_tools && mode != fmmManual && mode != fmmNozzleManual && !print.filament_map_decided()) || !print.has_wipe_tower())
         return {};
     // Print by object with several objects builds no tower.
     if (config.print_sequence == PrintSequence::ByObject && print.objects().size() > 1)
@@ -2934,12 +3223,23 @@ static std::string prime_tower_reach_error(const Print &print, bool grouping_don
     std::vector<std::vector<unsigned int>> filaments_of(areas.count());
     const std::vector<int> &filament_map = grouping_done ? config.filament_map.values : print.filament_map_input();
     for (unsigned int f : print.extruders(true)) {
-        if (f >= filament_map.size())
+        if (!fixed_tools && f >= filament_map.size())
             continue;
-        const int e = filament_map[f] - 1;
+        const int e = fixed_tools ? print.fixed_tool_of_filament(f) : filament_map[f] - 1;
         if (e >= 0 && e < int(areas.count()))
             filaments_of[size_t(e)].push_back(f);
     }
+    // One line for all the tools of one head, which reach the same.
+    if (fixed_tools)
+        for (size_t e = 1; e < areas.count(); ++e)
+            for (size_t first = 0; first < e; ++first)
+                if (!filaments_of[first].empty() && diff(areas.printable[first], areas.printable[e]).empty() &&
+                    diff(areas.printable[e], areas.printable[first]).empty()) {
+                    append(filaments_of[first], std::move(filaments_of[e]));
+                    filaments_of[e].clear();
+                    std::sort(filaments_of[first].begin(), filaments_of[first].end());
+                    break;
+                }
 
     const Vec3d        origin = print.get_plate_origin();
     const ExtruderAreas world = translate_extruder_areas(areas, Vec2d(origin(0), origin(1)));
@@ -2955,6 +3255,15 @@ static std::string prime_tower_reach_error(const Print &print, bool grouping_don
         for (size_t i = 0; i < filaments_of[e].size(); ++i)
             filament_list += (i == 0 ? "" : ", ") + std::to_string(filaments_of[e][i] + 1);
         const BoundingBox bb = get_extents(areas.printable[e]);
+        if (fixed_tools) {
+            if (!text.empty())
+                text += "\n";
+            text += Slic3r::format(_u8L("The prime tower is outside what the tool of filament %1% can reach (X:%2$.0f-%3$.0f, Y:%4$.0f-%5$.0f). "
+                                        "Move the prime tower toward the middle of the plate."),
+                                   filament_list, unscale<double>(bb.min.x()), unscale<double>(bb.max.x()), unscale<double>(bb.min.y()),
+                                   unscale<double>(bb.max.y()));
+            continue;
+        }
         const std::string nozzle = areas.count() == 2 ? (e == 0 ? _u8L("left") : _u8L("right"))
                                                       : Slic3r::format(_u8L("nozzle %1%"), e + 1);
         if (!text.empty())
@@ -3066,7 +3375,8 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
     // so this is only a warning (the tower outline is an estimate too). A manual grouping names the nozzles,
     // and prime_tower_reach_error() makes it an error for the ones that cannot reach the tower.
     const FilamentMapMode map_mode = config.filament_map_mode.value;
-    if (warning && !convex_hulls_temp.empty() && map_mode != fmmManual && map_mode != fmmNozzleManual) {
+    if (warning && !convex_hulls_temp.empty() && map_mode != fmmManual && map_mode != fmmNozzleManual && !print.filament_map_decided() &&
+        !print.has_fixed_tools()) {
         const ExtruderAreas areas = print.get_extruder_areas();
         if (areas.multi() && areas.has_exclusive_regions()) {
             const ExtruderAreas world = translate_extruder_areas(areas, Vec2d(plate_origin(0), plate_origin(1)));
@@ -3088,6 +3398,49 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         return {L("Prime Tower") + L(" is too close to exclusion area, and collisions will be caused.\n")};
     }
     return {};
+}
+
+// Printing by object, a combined skirt goes round the whole plate and is built with the first copies. The head then goes down
+// to the bed inside it for the next one: only a skirt lower than the nozzle tip is long stays clear of the head. The layers the
+// last copy prints are laid as by layer, so they don't count. Needs the print order of sequential_print_clearance_valid().
+static StringObjectException by_object_combined_skirt_error(const Print &print)
+{
+    const PrintConfig &config = print.config();
+    if (config.skirt_loops.value <= 0 || config.skirt_type.value != stCombined || !(print.has_skirt() || print.has_infinite_skirt()) ||
+        print.printed_copies_count() < 2)
+        return {};
+
+    int last = 0;
+    for (const PrintObject *object : print.objects())
+        for (const PrintInstance &instance : object->instances())
+            last = std::max(last, instance.model_instance->arrange_order);
+
+    double top = 0.;
+    for (const PrintObject *object : print.objects()) {
+        if (std::all_of(object->instances().begin(), object->instances().end(),
+                        [last](const PrintInstance &instance) { return instance.model_instance->arrange_order == last; }))
+            continue;
+        double skirt_top = unscale<double>(object->print_z_max());
+        if (!print.has_infinite_skirt()) {
+            // Not sliced yet: the thickest layers the object can have, raft included.
+            const SlicingParameters &params = object->slicing_parameters();
+            double layer_height = object->model_object()->has_custom_layering() ? params.max_layer_height : params.layer_height;
+            if (params.raft_layers() > 0)
+                layer_height = std::max({ layer_height, params.base_raft_layer_height, params.interface_raft_layer_height, params.contact_raft_layer_height });
+            skirt_top = std::min(skirt_top, params.first_print_layer_height + (config.skirt_height.value - 1) * layer_height);
+        }
+        top = std::max(top, skirt_top);
+    }
+    if (top < config.nozzle_height.value)
+        return {};
+
+    // TRN %1%: height of the skirt in mm, %2%: the "Nozzle height" setting in mm. "Skirt type", "Per object", "Draft shield" and
+    // "By layer" are the names of settings and of their values.
+    return { (boost::format(L("Printing by object, the head would hit the skirt or draft shield around the plate: it is %1% mm tall when the next "
+                              "object starts, and only %2% mm fit under the head. Set Skirt type to Per object, lower the skirt or turn "
+                              "off the draft shield, or print by layer.")) %
+              Slic3r::float_to_string_decimal_point(top, 2) % Slic3r::float_to_string_decimal_point(config.nozzle_height.value, 2)).str(),
+             nullptr, "skirt_type" };
 }
 
 // Review #1056 S1: print by object runs sequential_print_clearance_valid() instead of the by-layer check, which has
@@ -3206,18 +3559,17 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
 // to its own height (extruder_printable_height). A filament tied to one nozzle must only print what that nozzle
 // reaches; Bambu Studio refuses such a plate, so does this. Returns an empty string for everything that cannot
 // be affected: one nozzle, no declared areas (the U1), or nozzles that reach the same bed to the same height.
-static std::string extruder_reach_error(const Print &print, const ModelObject **first_object)
+// What each nozzle reaches of every copy of every object. Empty when nothing is out of reach of any.
+static std::vector<ObjectReach> object_reaches(const Print &print, const ExtruderAreas &areas, std::vector<const ModelObject*> &owners)
 {
-    const ExtruderAreas areas = print.get_extruder_areas();
+    std::vector<ObjectReach> reaches;
     if (!areas.multi() || (!areas.has_exclusive_regions() && !areas.has_height_limits()))
-        return {};
+        return reaches;
 
     // Print instances sit in the plate grid; the areas are plate-local like printable_area.
     const Vec3d origin = print.get_plate_origin();
     const Point shift(scaled(origin.x()), scaled(origin.y()));
 
-    std::vector<ObjectReach>        reaches;
-    std::vector<const ModelObject*> owners; // ObjectReach::id -> the model object
     for (const PrintObject *object : print.objects()) {
         const ModelObject *model_object = object->model_object();
         std::vector<int>   filaments;
@@ -3236,17 +3588,151 @@ static std::string extruder_reach_error(const Print &print, const ModelObject **
             reaches.push_back(std::move(reach));
         }
     }
+    return reaches;
+}
+
+static std::string nozzle_side_name(size_t extruder) { return extruder == 0 ? _u8L("left") : _u8L("right"); }
+
+std::vector<int> Print::rack_pin_map(const std::vector<int> &map) const
+{
+    if (m_filament_map_decided || !rack_pins_follow_grouping(m_config))
+        return map;
+    const std::vector<unsigned int> used = this->extruders();
+    if (!has_used_rack_pins(m_config, used))
+        return map;
+    std::vector<std::set<int>> out_of_reach;
+    // Several objects print the map as it is, and extruder_reach_error() judges them as wholes.
+    if (m_objects.size() > 1) {
+        const ExtruderAreas             areas = this->get_extruder_areas();
+        std::vector<const ModelObject*> owners;
+        out_of_reach.resize(areas.count());
+        for (const ObjectReach &object : object_reaches(*this, areas, owners))
+            for (size_t e = 0; e < std::min(object.reach.size(), out_of_reach.size()); ++e)
+                if (!object.reach[e])
+                    out_of_reach[e].insert(object.filaments.begin(), object.filaments.end());
+    }
+    return rack_pin_filament_map(m_config, used, map, out_of_reach);
+}
+
+std::string Print::rack_pin_conflict_error(const ModelObject **object) const
+{
+    if (m_config.print_sequence != PrintSequence::ByObject || m_objects.size() < 2 || !rack_pins_follow_grouping(m_config))
+        return {};
+    const std::vector<unsigned int> used = this->extruders();
+    if (!has_used_rack_pins(m_config, used))
+        return {};
+    const std::vector<RackPinConflict> conflicts = rack_pin_conflicts(m_config, used, this->rack_pin_map(this->filament_map_input()));
+    if (conflicts.empty())
+        return {};
+    std::vector<const ModelObject*> owners;
+    const std::vector<ObjectReach>  reaches = object_reaches(*this, this->get_extruder_areas(), owners);
+    std::string                     text;
+    for (const RackPinConflict &conflict : conflicts) {
+        const size_t       other = 1 - conflict.extruder;
+        const ModelObject *held  = nullptr;
+        for (const ObjectReach &reach : reaches)
+            if (held == nullptr && other < reach.reach.size() && !reach.reach[other] &&
+                std::find(reach.filaments.begin(), reach.filaments.end(), int(conflict.filament)) != reach.filaments.end())
+                held = owners[size_t(reach.id)];
+        if (object != nullptr && *object == nullptr)
+            *object = held;
+        if (!text.empty())
+            text += "\n";
+        text += Slic3r::format(_u8L("Filament %1% has to print with the %2% nozzle (%3% mm), because the %4% nozzle does not reach %5%. "
+                                    "Filament %6% is pinned to a %7% mm rack nozzle, and the printer cannot change between two rack nozzle "
+                                    "sizes during a print. Move it to where the %4% nozzle reaches, or remove the rack nozzle size of "
+                                    "filament %6%."),
+                               conflict.filament + 1, nozzle_side_name(conflict.extruder), format_diameter_to_str(conflict.size),
+                               nozzle_side_name(other), held != nullptr ? held->name : _u8L("everything it prints, or the prime tower"),
+                               conflict.pinned + 1, format_diameter_to_str(conflict.pinned_size));
+    }
+    return text;
+}
+
+// The same for a printer whose filaments keep their own tool (Sovol M1D: the left head reaches X 0-300, the right one
+// 60-360). An object of several filaments may stand where each tool reaches its own part, so it is refused here only when it
+// leaves what its tools reach together; which part each of them prints where is checked on the finished G-code
+// (check_gcode_extruder_reach()).
+static std::string fixed_tool_reach_error(const Print &print, const ModelObject **first_object)
+{
+    const ExtruderAreas areas = print.fixed_tool_areas();
+    if (areas.printable.empty())
+        return {};
+    // Print instances sit in the plate grid; the areas are plate-local like printable_area.
+    const Vec3d              origin = print.get_plate_origin();
+    const Point              shift(scaled(origin.x()), scaled(origin.y()));
+    std::vector<std::string> lines;
+    for (const PrintObject *object : print.objects()) {
+        const ModelObject *model_object = object->model_object();
+        std::string        filaments;
+        std::set<size_t>   tools;
+        bool               known = true;
+        for (unsigned int f : object->object_extruders()) {
+            const int tool = print.fixed_tool_of_filament(f);
+            known &= tool >= 0 && size_t(tool) < areas.count();
+            tools.insert(size_t(std::max(0, tool)));
+            filaments += (filaments.empty() ? "" : ", ") + std::to_string(f + 1);
+        }
+        if (!known || tools.empty())
+            continue;
+        Polygons reach;
+        double   height = 0.; // 0 = no limit
+        bool     limited = true;
+        for (size_t tool : tools) {
+            append(reach, areas.printable[tool]);
+            limited &= areas.height_limit(tool) > 0.;
+            height = std::max(height, areas.height_limit(tool));
+        }
+        reach = union_(reach);
+        for (const PrintInstance &instance : object->instances()) {
+            Polygon hull = model_object->convex_hull_2d(instance.model_instance->get_matrix());
+            hull.translate(-shift);
+            const double top = model_object->instance_bounding_box(*instance.model_instance, false).max.z();
+            if (footprint_within(Polygons{ std::move(hull) }, reach) && (!limited || top <= height + REACH_TOLERANCE_Z))
+                continue;
+            if (*first_object == nullptr)
+                *first_object = model_object;
+            const BoundingBox bb   = get_extents(reach);
+            std::string       line = Slic3r::format(_u8L("%1% is outside what the tool of filament %2% can reach (%3%)."), model_object->name, filaments,
+                                                    Slic3r::format("X:%1$.0f-%2$.0f, Y:%3$.0f-%4$.0f, Z:0-%5$.0f", unscale<double>(bb.min.x()),
+                                                                   unscale<double>(bb.max.x()), unscale<double>(bb.min.y()), unscale<double>(bb.max.y()),
+                                                                   limited ? height : print.config().printable_height.value));
+            if (std::find(lines.begin(), lines.end(), line) == lines.end())
+                lines.push_back(std::move(line));
+        }
+    }
+    if (lines.empty())
+        return {};
+    // Three are enough to see what is wrong.
+    std::string text;
+    for (size_t i = 0; i < lines.size() && i < 3; ++i)
+        text += lines[i] + "\n";
+    if (print.print_mode().copy_or_mirror())
+        return text + _u8L("Move the object into that area.");
+    return text + _u8L("Move the object into that area, or print it with a filament whose tool reaches it.");
+}
+
+static std::string extruder_reach_error(const Print &print, const ModelObject **first_object)
+{
+    if (print.has_fixed_tools())
+        return fixed_tool_reach_error(print, first_object);
+    const ExtruderAreas             areas = print.get_extruder_areas();
+    std::vector<const ModelObject*> owners; // ObjectReach::id -> the model object
+    const std::vector<ObjectReach>  reaches = object_reaches(print, areas, owners);
+    if (reaches.empty())
+        return {};
 
     // Print by object with several objects skips the filament grouping, so the filament_map the settings carry
-    // is what the G-code uses even when the plate says "auto"; treat it as binding there too.
+    // is what the G-code uses even when the plate says "auto"; treat it as binding there too. Not a map decided before
+    // slicing: it knows what each filament prints, where this only knows whole objects.
     const FilamentMapMode mode       = print.config().filament_map_mode.value;
-    const bool            sequential = print.config().print_sequence == PrintSequence::ByObject && print.objects().size() > 1;
+    const bool            sequential = print.config().print_sequence == PrintSequence::ByObject && print.objects().size() > 1 &&
+                                       !print.filament_map_decided();
     const bool            binding    = mode == fmmManual || mode == fmmNozzleManual || sequential;
-    // R1 (rack pins): a by-object plate of an automatic map prints the map the pin rules move (rack_pin_filament_map, as
+    // R1 (rack pins): a by-object plate of an automatic map prints the map the pin rules move (as
     // Print::group_print_by_object writes it); check that one. The plate map itself everywhere else.
-    const std::vector<int> map = print.config().print_sequence == PrintSequence::ByObject ?
-                                     rack_pin_filament_map(print.config(), print.extruders(), print.filament_map_input()) :
-                                     print.filament_map_input();
+    const std::vector<int> map = print.config().print_sequence == PrintSequence::ByObject ? print.rack_pin_map(print.filament_map_input()) :
+                                                                                            print.filament_map_input();
     const std::vector<ReachViolation> violations = find_reach_violations(reaches, areas.count(), map, binding);
     if (violations.empty())
         return {};
@@ -3278,8 +3764,11 @@ static std::string extruder_reach_error(const Print &print, const ModelObject **
         if (*first_object == nullptr && !v.object_ids.empty())
             *first_object = owners[size_t(v.object_ids.front())];
         if (v.extruder >= 0)
-            text += Slic3r::format(_u8L("Filament %1% is assigned to the %2% nozzle, but %3% is outside what that nozzle can reach (%4%). "
-                                        "Move the object into the area the %2% nozzle reaches, or assign the filament to the other nozzle."),
+            text += Slic3r::format(tied_to_rack_nozzle(print.config(), unsigned(v.filament), size_t(v.extruder)) ?
+                                       _u8L("Filament %1% is assigned to the %2% nozzle, but %3% is outside what that nozzle can reach (%4%). "
+                                            "Move the object into the area the %2% nozzle reaches, or remove the filament's rack nozzle size.") :
+                                       _u8L("Filament %1% is assigned to the %2% nozzle, but %3% is outside what that nozzle can reach (%4%). "
+                                            "Move the object into the area the %2% nozzle reaches, or assign the filament to the other nozzle."),
                                    v.filament + 1, nozzle_name(v.extruder), object_names(v.object_ids), range_text(v.extruder));
         else
             text += Slic3r::format(_u8L("No nozzle can print everything filament %1% is used for: %2% are outside what some nozzle can reach. "
@@ -3608,21 +4097,52 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     // Edge (consistent layer time, PR 2): say when the mode does nothing, or does it with a longer target.
     if (m_config.consistent_layer_time.value) {
-        if (consistent_layer_time_auto_refused_low_ram(m_config))
+        // The filaments as the export counts them (with the custom tool changes).
+        const std::vector<unsigned int> clt_filaments = this->extruders(true);
+        if (m_config.spiral_mode.value)
+            warn(L("Consistent layer time is off in spiral vase mode."), "consistent_layer_time");
+        else if (consistent_layer_time_wait_only(m_config, clt_filaments)) {
+            // More than one filament, or by object (owner 2026-12-26): short layers wait, the speeds stay as with the mode off.
+            const float       target    = consistent_layer_time_wait_target(m_config, clt_filaments);
+            const bool        automatic = m_config.consistent_layer_time_target.value <= 0.;
+            const std::string seconds   = float_to_string_decimal_point(target, 1);
+            if (m_config.consistent_layer_time_wait.value == cltwOff)
+                warn(L("Consistent layer time does nothing in this print: speeds are only evened out with one filament printed "
+                       "by layer, and \"Wait for the rest\" is off."),
+                     "consistent_layer_time_wait");
+            else if (target <= 0.f)
+                warn(L("Consistent layer time does nothing in this print: the automatic target only works with one filament "
+                       "printed by layer, and no filament has a minimum layer time to use instead. Set a target layer time."),
+                     "consistent_layer_time_target");
+            else {
+                if (m_config.print_sequence.value == PrintSequence::ByObject)
+                    warn(Slic3r::format(L("Consistent layer time does not even out the speeds when printing by object. Layers shorter "
+                                          "than %1% s wait beside the object instead."), seconds),
+                         "consistent_layer_time");
+                else if (m_config.consistent_layer_time_wait.value == cltwPrimeTower && this->has_wipe_tower())
+                    warn(Slic3r::format(L("Consistent layer time does not even out the speeds with more than one filament. Layers shorter "
+                                          "than %1% s wait over the prime tower instead."), seconds),
+                         "consistent_layer_time");
+                else
+                    warn(Slic3r::format(L("Consistent layer time does not even out the speeds with more than one filament. Layers shorter "
+                                          "than %1% s wait away from the print instead."), seconds),
+                         "consistent_layer_time");
+                if (automatic)
+                    warn(Slic3r::format(L("Consistent layer time: the automatic target only works with one filament printed by layer. "
+                                          "This print uses %1% s, the longest minimum layer time of its filaments. Set a target "
+                                          "layer time to use another."), seconds),
+                         "consistent_layer_time_target");
+                else if (target > m_config.consistent_layer_time_target.value + 1e-3)
+                    warn((boost::format(L("Consistent layer time uses a target of %1% s, the longest minimum layer time of the filaments "
+                                          "in use, which is longer than the target layer time.")) % seconds)
+                             .str(),
+                         "consistent_layer_time_target");
+            }
+        } else if (consistent_layer_time_auto_refused_low_ram(m_config))
             // PR 7 (design 5.2): the automatic target buffers the whole print.
             warn(L("Consistent layer time: the automatic target layer time (0) is not available in Low RAM mode, so consistent "
                    "layer time does nothing. Set a target layer time."),
                  "consistent_layer_time_target");
-        else if (m_config.spiral_mode.value)
-            warn(L("Consistent layer time is off in spiral vase mode."), "consistent_layer_time");
-        else if (m_config.print_sequence.value == PrintSequence::ByObject)
-            warn(L("Consistent layer time is off when printing by object."), "consistent_layer_time");
-        else if (this->extruders(true).size() > 1)
-            // Stage 1 (owner 2026-12-17): one filament only; the G-code is as with the mode off. With the custom tool
-            // changes, as the export counts them.
-            warn(L("Consistent layer time works with one filament for now. This print uses more than one filament, so "
-                   "consistent layer time does nothing (the G-code is as with it off)."),
-                 "consistent_layer_time");
         else {
             const float target = consistent_layer_time_effective_target(m_config, extruders);
             if (m_config.consistent_layer_time_target.value > 0. && target > m_config.consistent_layer_time_target.value + 1e-3)
@@ -3648,6 +4168,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             if (m_config.consistent_layer_time_wait.value == cltwPrimeTower && !this->has_wipe_tower())
                 warn(L("Consistent layer time waits away from the print: this print has no prime tower to wait over."),
                      "consistent_layer_time_wait");
+            // PR 10: the extra sparse infill of short layers, when it is set and cannot act.
+            if (const ConsistentLayerTimeInfillNotice notice = consistent_layer_time_infill_notice(*this); !notice.text.empty())
+                warn(notice.text, notice.opt_key);
         }
     }
 
@@ -3807,11 +4330,21 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             ret.type = STRING_EXCEPT_OBJECT_COLLISION_IN_SEQ_PRINT;
             return ret;
         }
+        if (StringObjectException skirt_error = by_object_combined_skirt_error(*this); !skirt_error.string.empty())
+            return skirt_error;
         if (!rod_warning.string.empty())
             add_warning(rod_warning);
+        if (std::string notice = this->by_object_custom_gcodes_notice(); !notice.empty())
+            warn(std::move(notice), "print_sequence");
         // A single object printed by object can still build a tower: test it against the object (warning only).
         if (StringObjectException tower_warning = by_object_tower_clearance_warning(*this); !tower_warning.string.empty())
             add_warning(tower_warning);
+        // Compacted by "No sparse layers", the head comes down to that tower beside the object, as by layer.
+        ret = compacted_wipe_tower_clearance_valid(*this, collison_polygons, height_polygons);
+        if (!ret.string.empty()) {
+            ret.type = STRING_EXCEPT_OBJECT_COLLISION_IN_SEQ_PRINT;
+            return ret;
+        }
         // Per-object prime towers: the copies that print without the tower the setting asks for (cap, no room, a
         // feature that does not combine with them, a printer without per-object towers yet). Warnings only; the same
         // notices are raised again when the towers are made (psWipeTower), for the preview and the CLI.
@@ -3855,6 +4388,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     {
         const ModelObject *offending = nullptr;
         std::string        reach_error = extruder_reach_error(*this, &offending);
+        if (reach_error.empty())
+            reach_error = this->rack_pin_conflict_error(&offending);
         if (!reach_error.empty())
             return { reach_error, offending, "" };
         // The prime tower is printed by the nozzles the used filaments are mapped to, so it has to be inside their reach too.
@@ -3998,14 +4533,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                             float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
                             float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
              "initial_layer_print_height");
-    // Re-review R4: by object, an object that touches the bed only through a bed slab prints its brim at the plate's first
-    // layer with the first filament on the bed, sized for the plate's first layer filament: a thin line for that nozzle.
-    if (m_mixed_bed_first_layer.bed_slab && m_config.print_sequence == PrintSequence::ByObject && m_objects.size() > 1 &&
-        std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().brim_type.value != btNoBrim; }))
-        warn(_u8L("Printing by object with a thicker first slab for a bigger nozzle: the brim of an object that touches the bed "
-                  "only with that nozzle is printed by it at the plate's first layer height, too thin to hold well. Print by layer, "
-                  "or turn the brim off for that object."),
-             "print_sequence");
 
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
@@ -4116,7 +4643,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             for (const FilamentNozzleVariant &variant : parse_filament_nozzle_variants(key_value))
                 for (const auto &kv : variant.values)
                     if (! is_filament_nozzle_variant_key(kv.first))
-                        variant_errors.push_back("\"" + kv.first + "\" is not a filament value");
+                        variant_errors.push_back(Slic3r::format(_u8L("\"%1%\" is not a filament value"), kv.first));
         if (! variant_errors.empty())
             warn(std::string(L("Some per-nozzle filament values were ignored: ")) + variant_errors.front(), "filament_nozzle_variants");
         bool shared_tool = false;
@@ -4979,6 +5506,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (!motion_warning.string.empty())
             add_warning(motion_warning);
     }
+    for (const PrintObject *object : m_objects)
+        for (size_t region_id = 0; region_id < object->num_printing_regions(); ++ region_id) {
+            const PrintRegionConfig &config = object->printing_region(region_id).config();
+            if (config.counterbore_hole_bridging == chbBridges && (config.bridge_pattern == ipContourConcentric || config.bridge_pattern == ipSpiralInset)) {
+                warn(L("Partially bridged counterbore holes do not print well with the Contour Concentric and Spiral Inset external bridge patterns in most cases: "
+                       "the loops run along the open side of each strip and leave small gaps. Auto, Rectilinear or One-way Rectilinear suit them better."),
+                     "bridge_pattern", object);
+                break;
+            }
+        }
     if (!this->has_same_shrinkage_compensations())
         warn(L("Filament shrinkage will not be used because filament shrinkage for the used filaments differs significantly."));
     if (std::string off_bed = this->prime_tower_off_bed_error(); !off_bed.empty())
@@ -5104,6 +5641,51 @@ Flow Print::brim_flow() const
 		width,
         (float)nozzle_diameter_for_filament(m_config, brim_filament),
 		(float)this->skirt_first_layer_height());
+}
+
+bool PrintObject::lies_on_bed_slabs() const
+{
+    if (! this->bed_slab_allowed() || m_layers.empty())
+        return false;
+    const LayerRegionPtrs &regions = m_layers.front()->regions();
+    auto has_slab = [](const LayerRegion *layerm) {
+        return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                           [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && patch.top_idx > 0 && ! patch.area().empty(); });
+    };
+    // What a region with a slab prints on the first layer itself is only the low end of a wedge.
+    return std::any_of(regions.begin(), regions.end(), has_slab) &&
+           std::none_of(regions.begin(), regions.end(), [&has_slab](const LayerRegion *layerm) {
+               return layerm->has_extrusions() && ! has_slab(layerm); });
+}
+
+const LayerRegion *Print::slab_brim_region(const PrintObject &object, double *slab_height) const
+{
+    if (m_config.print_sequence != PrintSequence::ByObject || object.config().brim_filament_id.value > 0 || ! object.lies_on_bed_slabs())
+        return nullptr;
+    // The largest slab on the bed.
+    const LayerRegion *out       = nullptr;
+    double             best_area = 0.;
+    const Layer       &first     = *object.layers().front();
+    for (size_t region_id = 0; region_id < first.regions().size(); ++ region_id)
+        for (const AdaptiveMergePatch &patch : first.regions()[region_id]->adaptive_merge_patches) {
+            if (patch.bottom_idx != 0 || patch.top_idx == 0 || patch.top_idx >= object.layer_count())
+                continue;
+            const LayerRegion *layerm = object.get_layer(int(patch.top_idx))->regions()[region_id];
+            if (const double area = Slic3r::area(patch.area()); area > best_area && layerm->has_extrusions()) {
+                best_area = area;
+                out       = layerm;
+                if (slab_height != nullptr)
+                    *slab_height = patch.merged_height;
+            }
+        }
+    return out;
+}
+
+Flow Print::brim_flow(const PrintObject &object) const
+{
+    double             height = 0.;
+    const LayerRegion *slab   = this->slab_brim_region(object, &height);
+    return slab != nullptr ? slab->flow(frPerimeter, height) : this->brim_flow();
 }
 
 Flow Print::skirt_flow() const
@@ -7306,16 +7888,6 @@ void Print::group_print_by_object()
     // its grouping, from Print::_make_wipe_tower; keep that one.)
     if (is_bbl_printers && print.config().print_sequence == PrintSequence::ByObject && print.config().nozzle_diameter.size() >= 2 &&
         (print.objects().size() > 1 || !print.has_wipe_tower())) {
-        // R1 (rack pins, review of PR 1163): on an automatic map the pin rules can move a filament off the plate map's extruder
-        // (rack_pin_filament_map; the reach check and the grouping read the same). The moved map is the slice's map: write it
-        // where the header, the logical extruders, the temperatures and the start G-code read filament_map, as
-        // ToolOrdering::reorder_extruders_for_minimum_flush_volume does for a by-layer plate. Unchanged without pins.
-        if (const std::vector<int> moved = rack_pin_filament_map(print.config(), print.extruders(), print.filament_map_input());
-            moved != print.filament_map_input()) {
-            const_cast<PrintConfig &>(print.config()).filament_map.values = moved;
-            if (auto *opt = const_cast<DynamicPrintConfig &>(print.full_print_config()).option<ConfigOptionInts>("filament_map", true))
-                opt->values = moved;
-        }
         std::vector<std::vector<unsigned int>> layer_filaments;
         for (const PrintObject *object : print.objects()) {
             ToolOrdering object_ordering(*object, (unsigned int) -1);
@@ -7334,8 +7906,28 @@ void Print::group_print_by_object()
                 grouping.reset();
             }
         }
+        // As ToolOrdering does for a plate printed by layer. Before the pin rules' map is written below: the plate was cut for
+        // the one it had, and a refused plate keeps that one for the next slice.
+        if (grouping) {
+            if (const std::string mismatch = check_rack_nozzle_diameters(print.config(), *grouping, &print.full_print_config()); !mismatch.empty())
+                throw Slic3r::SlicingError(mismatch);
+            if (const std::string conflict = print.rack_pin_conflict_error(); !conflict.empty())
+                throw Slic3r::SlicingError(conflict);
+        }
+        // R1 (rack pins, review of PR 1163): on an automatic map the pin rules can move a filament off the plate map's extruder
+        // (rack_pin_map; the reach check and the grouping read the same). The moved map is the slice's map: write it
+        // where the header, the logical extruders, the temperatures and the start G-code read filament_map, as
+        // ToolOrdering::reorder_extruders_for_minimum_flush_volume does for a by-layer plate. Unchanged without pins.
+        if (const std::vector<int> moved = print.rack_pin_map(print.filament_map_input());
+            moved != print.filament_map_input()) {
+            const_cast<PrintConfig &>(print.config()).filament_map.values = moved;
+            if (auto *opt = const_cast<DynamicPrintConfig &>(print.full_print_config()).option<ConfigOptionInts>("filament_map", true))
+                opt->values = moved;
+        }
         // Always replace: a result from an earlier by-layer slice of this Print must not describe this one.
         print.set_nozzle_group_result(grouping);
+        if (grouping)
+            print.follow_nozzle_flow_types(*grouping);
     } else if (is_bbl_printers && print.config().print_sequence == PrintSequence::ByObject && print.config().nozzle_diameter.size() < 2 &&
                hotend_as_extruder(print.config()) && (print.objects().size() > 1 || !print.has_wipe_tower())) {
         // H3C (one extruder, its rack hotends handled as extruders): the shim above needs two extruders, so a
@@ -7359,9 +7951,9 @@ void Print::group_print_by_object()
     }
 }
 
-// The chain GCode::_do_export prints a by-object plate with: the first copy that prints anything starts from
-// ToolOrdering(object, -1); every later copy is chained from the last filament of the block before it, and keeps the
-// previous ordering when it is a copy of the same object that starts with that filament. Built after the grouping
+// The chain GCode::_do_export prints a by-object plate with: the first copy that prints anything prints with
+// ToolOrdering(object, -1), whose first filament the start G-code loads; every later copy is chained from the last
+// filament of the block before it, and keeps the previous ordering when it is a copy of the same object that starts with that filament. Built after the grouping
 // (and its filament_map write), as the export built it. The export reads these orderings (by_object_tool_ordering).
 void Print::plan_print_by_object()
 {
@@ -7414,16 +8006,15 @@ void Print::plan_print_by_object()
 
     unsigned int       final_extruder = plan.orderings[size_t(current)].tool_ordering.last_extruder();
     const PrintObject *prev_object    = instances[idx]->print_object;
-    // The filament the start G-code loads: the first copy's ToolOrdering(object, -1) starts with it. The export chains
-    // even the first block from that ordering's last filament (as above) but makes no tool change before it, so the
-    // first block starts with this one loaded, whatever its own ordering starts with.
+    // The filament the start G-code loads: the first copy's ToolOrdering(object, -1) starts with it.
     const unsigned int start_extruder = plan.orderings[size_t(current)].tool_ordering.first_extruder();
     for (; idx < instances.size(); ++idx) {
         const PrintObject &object = *instances[idx]->print_object;
         ByObjectBlock      block;
         block.instance             = instances[idx];
         block.nozzle_status_before = status;
-        if (&object != prev_object || plan.orderings[size_t(current)].tool_ordering.first_extruder() != final_extruder) {
+        if (!plan.blocks.empty() &&
+            (&object != prev_object || plan.orderings[size_t(current)].tool_ordering.first_extruder() != final_extruder)) {
             block.rebuilt      = true;
             block.chained_from = final_extruder;
             current            = ordering_index(object, final_extruder);
@@ -7484,6 +8075,30 @@ static std::string shared_pass_note(const MixedLayeringSharedPlan &plan)
                             "the plate makes %3% tool changes instead of %4%.")) %
             plan.shared_layers % plan.layers % plan.with % plan.without)
         .str();
+}
+
+// Resin wells: areas that don't work are left out with a line per object. Only a plate that asks for wells and gets none at all stops.
+void Print::check_resin_wells() const
+{
+    const PrintObject *asked = nullptr;
+    for (const PrintObject *object : m_objects) {
+        const ResinWellsSummary &wells = object->resin_wells();
+        if (!wells.enabled)
+            continue;
+        if (wells.vase || wells.made > 0)
+            return;
+        if (asked == nullptr)
+            asked = object;
+    }
+    if (asked == nullptr)
+        return;
+    const std::string reasons = asked->resin_wells().reasons();
+    throw SlicingError(reasons.empty() ?
+                           _u8L("No resin well could be made on this plate: there is no flat top or recess for the chosen Resin wells mode. "
+                                "Choose another mode, or set Resin wells to Off.") :
+                           // TRN %1% lists the areas left out, e.g. "2 too narrow, 1 sloped top".
+                           Slic3r::format(_u8L("No resin well could be made on this plate (%1%). Choose another mode, or set Resin wells to Off."), reasons),
+                       asked->id().id);
 }
 
 void Print::process(long long *time_cost_with_cache, bool use_cache)
@@ -7560,6 +8175,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             if (!model_volume1.mmu_segmentation_facets.equals(model_volume2.mmu_segmentation_facets))
                 return false;
             if (!model_volume1.fuzzy_skin_facets.equals(model_volume2.fuzzy_skin_facets))
+                return false;
+            if (!model_volume1.inset_facets.equals(model_volume2.inset_facets))
+                return false;
+            if (!model_volume1.open_top_facets.equals(model_volume2.open_top_facets))
                 return false;
             if (model_volume1.config.get() != model_volume2.config.get())
                 return false;
@@ -7709,6 +8328,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                     for (PrintObjectStep step : { posPerimeters, posPrepareInfill, posInfill, posIroning, posContouring, posSupportMaterial,
                                                   posSimplifyPath, posSimplifyInfill, posSimplifySupportPath })
                         obj->invalidate_step_from_worker(step);
+            for (PrintObject *obj : m_objects)
+                // Its line about the "No top layers" paint is counted from the infill and the supports.
+                if (obj->model_object()->is_open_top_painted() && ! obj->is_step_done(posPrepareInfill))
+                    obj->invalidate_step_from_worker(posDetectOverhangsForLift);
         }
 
         auto needs_slicing = [&need_slicing_objects](PrintObject *obj) { return need_slicing_objects.count(obj) != 0; };
@@ -7729,18 +8352,30 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 obj->make_perimeters();   // slices first unless posSlice is already done
                 hook_after(obj, was_done, posPerimeters, SlicingPipelineStepPlugin::posPerimeters);
             }, [](PrintObject *obj) {
-                if (obj->set_started(posSlice))
+                if (obj->set_started(posSlice)) {
+                    // The wells and the painted insets came with the layers.
+                    if (const PrintObject *src = obj->get_shared_object()) {
+                        obj->m_resin_wells        = src->m_resin_wells;
+                        obj->m_painted_insets     = src->m_painted_insets;
+                        obj->m_inset_paint_counts = src->m_inset_paint_counts;
+                    }
                     obj->set_done(posSlice);
+                }
                 if (obj->set_started(posPerimeters))
                     obj->set_done(posPerimeters);
             });
+        this->check_painted_insets();
+        this->check_resin_wells();
         for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posEstimateCurledExtrusions);
                 obj->estimate_curled_extrusions();
                 hook_after(obj, was_done, posEstimateCurledExtrusions, SlicingPipelineStepPlugin::posEstimateCurledExtrusions);
             }, [](PrintObject *obj) {
-                if (obj->set_started(posEstimateCurledExtrusions))
+                if (obj->set_started(posEstimateCurledExtrusions)) {
+                    obj->warn_painted_insets();
+                    obj->warn_resin_wells();
                     obj->set_done(posEstimateCurledExtrusions);
+                }
             });
         for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 if (m_pipeline_plugin_active) {
@@ -7833,8 +8468,15 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 obj->detect_overhangs_for_lift();
                 hook_after(obj, was_done, posDetectOverhangsForLift, SlicingPipelineStepPlugin::posDetectOverhangsForLift);
             }, [](PrintObject *obj) {
-                if (obj->set_started(posDetectOverhangsForLift))
+                if (obj->set_started(posDetectOverhangsForLift)) {
+                    // Counted on the object whose layers this one shares.
+                    if (const PrintObject *src = obj->get_shared_object()) {
+                        obj->m_no_top_layers = src->m_no_top_layers;
+                        obj->m_open_top_areas.clear();
+                    }
+                    obj->warn_no_top_layers();
                     obj->set_done(posDetectOverhangsForLift);
+                }
             });
     }
     else {
@@ -7894,6 +8536,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     // (something it prints lies in the strip only the other nozzle reaches, or above its own height limit),
     // so an automatic grouping never assigns a filament to a nozzle that would have to leave its reach.
     // Cheap no-op (empty sets) for single-nozzle machines and the U1, which declare no extruder areas.
+    std::vector<std::set<int>> unprintable_filaments;
     {
         std::vector<std::set<int>> geometric_unprintables(m_config.nozzle_diameter.size());
         for (PrintObject *obj : m_objects) {
@@ -7905,23 +8548,35 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         // any of them. Telling the grouping keeps an automatic grouping off that nozzle (a project whose
         // tower sits in a strip only one nozzle reaches would otherwise be grouped onto the other one). When
         // no nozzle reaches the tower there is nothing to steer towards, and the warning/error says so.
-        if (this->has_wipe_tower()) {
-            const ExtruderAreas areas = this->get_extruder_areas();
-            const Polygons      tower = estimated_prime_tower_outline(*this);
-            if (areas.multi() && areas.has_exclusive_regions() && !tower.empty()) {
-                const Vec3d         origin = this->get_plate_origin();
-                const ExtruderAreas world  = translate_extruder_areas(areas, Vec2d(origin(0), origin(1)));
-                std::vector<bool>   reaches(areas.count());
-                for (size_t e = 0; e < areas.count(); ++e)
-                    reaches[e] = footprint_within(tower, world.printable[e], 0.5);
-                if (std::any_of(reaches.begin(), reaches.end(), [](bool r) { return r; }))
-                    for (size_t e = 0; e < reaches.size() && e < geometric_unprintables.size(); ++e)
-                        if (!reaches[e])
-                            for (unsigned int f : this->extruders(true))
-                                geometric_unprintables[e].insert(int(f));
-            }
-        }
+        // Always from the estimate, also when the tower is made already: a plate that is sliced again must be grouped
+        // as a fresh slice of it, which knows no more than that. The map as it was asked for, also when it is shorter than
+        // the filament list: filament_map_input() gives the computed one then.
+        const std::vector<bool> reaches = this->prime_tower_reach(&m_filament_map_input);
+        for (size_t e = 0; e < reaches.size() && e < geometric_unprintables.size(); ++e)
+            if (!reaches[e])
+                for (unsigned int f : this->extruders(true))
+                    geometric_unprintables[e].insert(int(f));
+        if (const FilamentMapMode mode = m_config.filament_map_mode.value;
+            mode != FilamentMapMode::fmmManual && mode != FilamentMapMode::fmmNozzleManual && !this->filament_map_decided())
+            unprintable_filaments = geometric_unprintables;
+        add_support_geometric_unprintables(*this, geometric_unprintables);
         this->set_geometric_unprintable_filaments(geometric_unprintables);
+    }
+
+    // A moved copy or a moved prime tower leaves the tower step done. When other nozzles reach the tower, or the copy's
+    // walls, its support or the parts it takes flushes into now, the grouping and the tool ordering were planned with the
+    // wrong reach: take the step back.
+    if (std::vector<unsigned int> reach = tool_ordering_reach(*this);
+        reach != m_tool_ordering_reach || unprintable_filaments != m_planned_unprintable_filaments) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
+        m_tool_ordering_reach           = std::move(reach);
+        m_planned_unprintable_filaments = std::move(unprintable_filaments);
+    }
+    // Tools primed in the model: what they prime in also follows settings that only the export reads otherwise.
+    if (prime_into_model_signature(*this) != m_prime_into_model_signature) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
     }
 
     // Print by object: group the filaments onto the nozzles and plan every copy's chained tool ordering before the
@@ -7929,22 +8584,41 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     // grouped on every export: moving a copy changes the print order but leaves psWipeTower done.
     this->group_print_by_object();
     this->plan_print_by_object();
-    // Per-object prime towers are planned from that plan. A change of the clearance settings re-orders the blocks but
-    // only invalidates the G-code: make them again now, unless the skirt step below re-runs and does (with its notices).
+    if (m_config.print_sequence.value == PrintSequence::ByObject && !this->has_wipe_tower())
+        // The prime tower per object is made with the filaments' temperatures. By layer the tool ordering is still to come.
+        this->resolve_printed_temperature_deltas();
+    // A moved copy leaves the tower step done, and with it the automatic filament map. When its brim is within reach of
+    // other nozzles now, make both again: the map was steered by the brims as they were.
+    if (m_brim_reach_demands && this->is_step_done(psWipeTower) && !m_tool_ordering.empty() &&
+        brim_reach_demands(*this, m_tool_ordering.front()) != *m_brim_reach_demands) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
+    }
+    // Per-object prime towers are planned from that plan. A change of the clearance settings re-orders the blocks and may
+    // move the towers but only invalidates the G-code: the skirt step below makes them again, and then lays the skirt and
+    // the brims for them.
     if (this->object_tower_mode() && this->is_step_done(psWipeTower) && this->is_step_done(psSkirtBrim) &&
-        this->object_towers_signature() != m_object_towers_signature)
-        this->make_object_wipe_towers(false);
+        this->object_towers_signature() != m_object_towers_signature) {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psSkirtBrim, psConflictCheck });
+    }
 
     if (this->set_started(psWipeTower)) {
         m_wipe_tower_data.clear();
         m_tool_ordering.clear();
+        m_brim_reach_demands.reset();
+        m_prime_into_model_signature = prime_into_model_signature(*this);
         // Orca: _make_wipe_tower() sets it up only for a tower it generates, so none is left from an earlier
         // slicing of the plate, nor uninitialized when the plate turns out to change no filament.
         m_fake_wipe_tower = FakeWipeTower();
         // Per-object prime towers (none, and no notice, unless prime_tower_per_object is on).
         this->make_object_wipe_towers();
         if (this->has_wipe_tower()) {
-            this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
+            this->_make_wipe_tower(m_wipe_tower_data, m_fake_wipe_tower, nullptr, this->plate_wipe_tower_position());
+            // By object (one object), the filaments were grouped only now, after the plan above. Which filament prints
+            // support, or takes a flush, that not every nozzle reaches follows the map, so plan again.
+            if (m_config.print_sequence == PrintSequence::ByObject && ! m_tool_ordering_reach.empty())
+                this->plan_print_by_object();
             this->warn_if_tower_flush_large();
             this->warn_mixed_layering();
         } else if (this->config().print_sequence != PrintSequence::ByObject) {
@@ -7953,6 +8627,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         	m_tool_ordering = ToolOrdering(*this, -1, false, true);
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.");
+            // A tool changer without a tower: which infill and support its tools prime in.
+            plan_prime_into_model(*this, m_tool_ordering);
             if (const MixedLayeringSharedPlan &plan = m_tool_ordering.shared_pass(); plan.watches_positions) {
                 log_shared_pass(plan);
                 if (plan.applied)
@@ -7962,8 +8638,17 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
+        // The skirt goes around the tower just made and the object brims leave room for it; whether the skirt is laid per
+        // object follows the filament map (_make_skirt).
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        this->invalidate_steps_without_cancel({ psSkirtBrim });
     }
+    // Again with the tool ordering just made.
+    this->resolve_printed_temperature_deltas();
     if (this->has_wipe_tower()) {
+        // The tower may have moved since it was made: its stand-in, which the object brims below and the conflict check
+        // read, moves along.
+        m_fake_wipe_tower.set_pos_and_rotation(this->plate_wipe_tower_position().cast<float>(), float(m_config.wipe_tower_rotation_angle.value));
         // Validated on every process() run rather than only when the wipe tower step is (re)generated.
         // Moving the tower changes only wipe_tower_x/y, which invalidates psSkirtBrim but not psWipeTower,
         // so a validate call living inside _make_wipe_tower would be skipped and keep using the stale
@@ -8310,13 +8995,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     {
         using Clock                 = std::chrono::high_resolution_clock;
         auto            startTime   = Clock::now();
-        std::optional<const FakeWipeTower *> wipe_tower_opt = {};
-        // Orca: only a tower that is printed can collide with the objects.
-        if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.has_wipe_tower()) {
-            m_fake_wipe_tower.set_pos({m_config.wipe_tower_x.get_at(m_plate_index), m_config.wipe_tower_y.get_at(m_plate_index)});
-            wipe_tower_opt = std::make_optional<const FakeWipeTower *>(&m_fake_wipe_tower);
-        }
-        auto            conflictRes = ConflictChecker::find_inter_of_lines_in_diff_objs(m_objects, wipe_tower_opt);
+        auto            conflictRes = ConflictChecker::find_inter_of_lines_in_diff_objs(m_objects, this->conflict_towers());
         auto            endTime     = Clock::now();
         volatile double seconds     = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count() / (double) 1000;
         BOOST_LOG_TRIVIAL(info) << "gcode path conflicts check takes " << seconds << " secs.";
@@ -8374,6 +9053,59 @@ std::string Print::export_gcode(const std::string& path_template, GCodeProcessor
 }
 
 void Print::_make_skirt()
+{
+    m_skirt_split_for_reach = false;
+    this->make_skirt_brim_groups();
+    // A dual-nozzle printer: no nozzle may reach round the whole plate. Each object's own filament then lays a skirt round
+    // it. Not printing object by object: the clearance between the objects was checked without skirts of their own, and
+    // the skirt is cut at export instead, as it is where the parts of the plate are one group anyway. Nor in Copy / Mirror,
+    // where one head lays every skirt and skirts of their own reach no further.
+    if (m_print_mode.copy_or_mirror() || m_config.skirt_type != stCombined || m_config.print_sequence == PrintSequence::ByObject || this->combined_skirt_within_reach())
+        return;
+    const auto skirts = [this]() {
+        return std::count_if(m_skirt_brim_groups.begin(), m_skirt_brim_groups.end(), [](const SkirtBrimGroup &group) { return !group.skirt.empty(); });
+    };
+    m_skirt_split_for_reach = true;
+    m_skirt_convex_hull.clear();
+    this->make_skirt_brim_groups();
+    if (skirts() > 1) {
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                      _u8L("Skirt laid per object: no nozzle reaches around the whole plate."),
+                                      PrintStateBase::SlicingSkirtPerObjectForReach);
+        return;
+    }
+    m_skirt_split_for_reach = false;
+    m_skirt_convex_hull.clear();
+    this->make_skirt_brim_groups();
+}
+
+bool Print::combined_skirt_within_reach() const
+{
+    const NozzleReach reach(*this);
+    if (reach.empty())
+        return true;
+    const auto group = std::find_if(m_skirt_brim_groups.begin(), m_skirt_brim_groups.end(), [](const SkirtBrimGroup &g) { return !g.skirt.empty(); });
+    if (group == m_skirt_brim_groups.end())
+        return true;
+    int    loaded = -1, layer = -1;
+    size_t laid   = 0;
+    for (const LayerTools &tools : m_tool_ordering) {
+        ++layer;
+        const std::vector<unsigned int> order = tools.nominal_extruder_order(loaded);
+        if (order.empty())
+            continue;
+        if (tools.has_skirt && (this->has_infinite_skirt() || laid < size_t(std::max(0, m_config.skirt_height.value)))) {
+            const size_t first_loop = laid > 0 && m_config.single_loop_draft_shield ? group->skirt.entities.size() - 1 : 0;
+            if (!skirt_layer_filament(*this, reach, group->skirt, first_loop, order, loaded, layer).reached)
+                return false;
+            ++laid;
+        }
+        loaded = int(order.back());
+    }
+    return true;
+}
+
+void Print::make_skirt_brim_groups()
 {
     const bool generate_skirt = this->has_skirt() || this->has_infinite_skirt();
 
@@ -8580,7 +9312,7 @@ void Print::_make_skirt()
         };
 
         // Orca: Combined skirt starts with all items in the same group.
-        if (m_config.skirt_type == stCombined && !group_items.empty())
+        if (!this->skirt_per_object() && !group_items.empty())
             for (size_t i = 1; i < group_items.size(); ++i)
                 unite(0, i);
 
@@ -8602,7 +9334,7 @@ void Print::_make_skirt()
             return grouped;
         };
 
-        bool groups_changed = m_config.skirt_type == stPerObject;
+        bool groups_changed = this->skirt_per_object();
         while (groups_changed) {
             groups_changed = false;
             auto grouped_points = build_skirt_brim_groups();
@@ -8648,7 +9380,8 @@ void Print::_make_skirt()
                 owners.push_back({ instance.object_id, i });
             return owners;
         };
-        auto make_brims_for_skirt_brim_group = [this, &brim_owners](const std::vector<ObjectInstanceID>& group_instances) {
+        const bool keep_brim_areas = !NozzleReach(*this).empty();
+        auto make_brims_for_skirt_brim_group = [this, &brim_owners, keep_brim_areas](const std::vector<ObjectInstanceID>& group_instances) {
             std::vector<SkirtBrimGroup::Brim> brims;
             std::vector<ObjectInstanceID> brim_instances;
             for (const ObjectInstanceID& instance : group_instances) {
@@ -8657,10 +9390,16 @@ void Print::_make_skirt()
                     brim_instances.push_back(instance);
             }
 
+            // None for a brim merged from several copies: its lines are cut instead.
+            auto brim_area = [this, keep_brim_areas](const ObjectInstanceID& instance) {
+                const auto area = m_objectBrimAreasByInstance.find(instance);
+                return keep_brim_areas && area != m_objectBrimAreasByInstance.end() && m_brimMergedObjects.count(instance.object_id) == 0 ?
+                    area->second : ExPolygons();
+            };
             const bool combine_group_brims = m_config.combine_brims && brim_instances.size() > 1;
             if (!combine_group_brims) {
                 for (const ObjectInstanceID& instance : brim_instances)
-                    brims.push_back({ m_brimMapByInstance.at(instance), brim_owners(instance) });
+                    brims.push_back({ m_brimMapByInstance.at(instance), brim_owners(instance), brim_area(instance) });
                 return brims;
             }
 
@@ -8687,12 +9426,17 @@ void Print::_make_skirt()
                 const PrintObject* object = this->get_object(instance.object_id);
                 return object != nullptr ? object->config().brim_filament_id.value : 0;
             };
+            // A brim that goes down with its object's bed slab has a height and a layer of its own.
+            auto slab_brim = [this](const ObjectInstanceID& instance) {
+                const PrintObject* object = this->get_object(instance.object_id);
+                return object != nullptr && this->slab_brim_region(*object) != nullptr;
+            };
             for (size_t i = 0; i < brim_instances.size(); ++i) {
                 const auto area_i = m_objectBrimAreasByInstance.find(brim_instances[i]);
-                if (area_i == m_objectBrimAreasByInstance.end())
+                if (area_i == m_objectBrimAreasByInstance.end() || slab_brim(brim_instances[i]))
                     continue;
                 for (size_t j = i + 1; j < brim_instances.size(); ++j) {
-                    if (chosen_brim_filament(brim_instances[i]) != chosen_brim_filament(brim_instances[j]))
+                    if (chosen_brim_filament(brim_instances[i]) != chosen_brim_filament(brim_instances[j]) || slab_brim(brim_instances[j]))
                         continue;
                     const auto area_j = m_objectBrimAreasByInstance.find(brim_instances[j]);
                     if (area_j != m_objectBrimAreasByInstance.end() &&
@@ -8708,7 +9452,7 @@ void Print::_make_skirt()
             for (const auto& [_, instances] : combined_brim_ids) {
                 if (instances.size() == 1) {
                     const ObjectInstanceID& instance = instances.front();
-                    brims.push_back({ m_brimMapByInstance.at(instance), brim_owners(instance) });
+                    brims.push_back({ m_brimMapByInstance.at(instance), brim_owners(instance), brim_area(instance) });
                     continue;
                 }
 
@@ -8721,7 +9465,8 @@ void Print::_make_skirt()
                 combined_area = offset2_ex(combined_area, brim_cleanup_delta, -brim_cleanup_delta, jtRound, scaled_resolution);
 
                 Polygons islands_area;
-                brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area), instances });
+                brims.push_back({ makeBrimInfillFromPlateCoordinates(combined_area, *this, islands_area, this->brim_flow()), instances,
+                                  keep_brim_areas ? combined_area : ExPolygons() });
             }
 
             return brims;
@@ -8737,7 +9482,7 @@ void Print::_make_skirt()
             if (generate_skirt)
                 append_skirt_loops_for_hull(Geometry::convex_hull(group.points), group_skirt, true);
             // Edge: only a skirt that really has loops can be shared (skirt_loops 0 keeps skirt_height > 0).
-            if (generate_skirt && m_config.skirt_type == stPerObject && group.instances.size() > 1 && !group_skirt.empty())
+            if (generate_skirt && this->skirt_per_object() && group.instances.size() > 1 && !group_skirt.empty())
                 m_has_shared_per_object_skirt = true;
             std::vector<SkirtBrimGroup::Brim> group_brims = make_brims_for_skirt_brim_group(group.instances);
             if (!group_skirt.empty()) {
@@ -9051,6 +9796,26 @@ size_t Print::printed_copies_count() const
     return count;
 }
 
+bool Print::custom_gcodes_at_height_apply() const
+{
+    return m_config.print_sequence != PrintSequence::ByObject || this->printed_copies_count() == 1;
+}
+
+std::string Print::by_object_custom_gcodes_notice() const
+{
+    if (this->custom_gcodes_at_height_apply())
+        return {};
+    const CustomGCode::Info custom_gcodes = m_model.get_curr_plate_custom_gcodes();
+    // By layer, a filament change at a height only counts where the objects print with one filament.
+    const bool filament_changes = custom_gcodes.mode != CustomGCode::MultiExtruder && this->object_extruders().size() == 1;
+    if (std::none_of(custom_gcodes.gcodes.begin(), custom_gcodes.gcodes.end(), [filament_changes](const CustomGCode::Item &item) {
+            return item.type != CustomGCode::ToolChange || filament_changes;
+        }))
+        return {};
+    return L("Printing several objects or copies by object: the pauses, filament changes and custom G-code set at a height are "
+             "left out. Print by layer to use them.");
+}
+
 bool Print::object_towers_requested() const
 {
     // enable_prime_tower is still on for a plate printed by object with several copies only when normalize_fdm_2 kept it
@@ -9078,6 +9843,17 @@ std::string Print::object_towers_unsupported_reason() const
         return L("Prime tower per object does not work with ooze prevention on a single-extruder multi-material printer. "
                  "The objects print without prime towers.");
     return {};
+}
+
+std::vector<ConflictTower> Print::conflict_towers() const
+{
+    std::vector<ConflictTower> towers;
+    // Orca: only a tower that is printed can collide with the objects.
+    if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.has_wipe_tower())
+        towers.push_back({ &m_fake_wipe_tower, nullptr });
+    for (const std::unique_ptr<ObjectWipeTower> &tower : m_object_wipe_towers)
+        towers.push_back({ &tower->walls, tower->instance });
+    return towers;
 }
 
 const ObjectWipeTower *Print::object_wipe_tower(const PrintInstance *instance) const
@@ -9122,6 +9898,43 @@ static bool object_tower_units_collide(const Polygon &a, const Polygon &b, float
     const Polygons ga = offset(a, distance, jtRound, scale_(0.1));
     const Polygons gb = offset(b, distance, jtRound, scale_(0.1));
     return !intersection(ga, gb).empty();
+}
+
+// Whether supports or a raft, as sliced, are printed where a prime tower stands. outline: the tower's first layer, brim
+// included, in bed coordinates (plate origin added, scaled).
+static bool support_in_object_tower(const PrintObjectPtrs &objects, const Polygon &outline, double brim_width)
+{
+    const float    half_line = float(scale_(0.2));
+    const Polygons foot      = offset(outline, half_line);
+    // Above the first layer the tower has no brim.
+    const Polygons body      = offset(outline, half_line - float(scale_(std::max(0., brim_width))));
+    for (const PrintObject *object : objects)
+        for (const SupportLayer *layer : object->support_layers()) {
+            const Polygons &tower = layer->print_z - layer->height < EPSILON ? foot : body;
+            if (tower.empty())
+                continue;
+            Points points;
+            layer->support_fills.collect_points(points);
+            for (const auto &[extruder, fills] : layer->interface_by_extruder)
+                fills.collect_points(points);
+            const BoundingBox reach(points);
+            Polylines         lines;
+            for (const PrintInstance &instance : object->instances()) {
+                Polygons local = tower;
+                for (Polygon &polygon : local)
+                    polygon.translate(-instance.shift);
+                if (!reach.defined || !reach.overlap(get_extents(local)))
+                    continue;
+                if (lines.empty()) {
+                    layer->support_fills.collect_polylines(lines);
+                    for (const auto &[extruder, fills] : layer->interface_by_extruder)
+                        fills.collect_polylines(lines);
+                }
+                if (!intersection_pl(lines, local).empty())
+                    return true;
+            }
+        }
+    return false;
 }
 
 ObjectTowerPlan Print::plan_object_towers() const
@@ -9181,11 +9994,17 @@ ObjectTowerPlan Print::plan_object_towers() const
     const ExtruderAreas areas = translate_extruder_areas(this->get_extruder_areas(), Vec2d(origin3.x(), origin3.y()));
     const float   unit_distance = object_tower_unit_distance(*this);
     // Room between a tower and its own copy: the side scrape's reach and a little air, as the plate tower keeps by layer.
-    // The copy's own brim and per-object skirt stand between the two as well.
+    // The copy's own brim, or its supports or raft, and per-object skirt stand between the two as well.
     const double  skirt_gap = double(std::get<0>(this->object_skirt_offset()));
+    auto foot_of = [](const PrintObject &object) {
+        const PrintObjectConfig &config = object.config();
+        const double brim = config.brim_type.value != btNoBrim ? std::max(0., config.brim_width.value) : 0.;
+        return std::max(brim, object_support_reach(object.has_support(), object.has_raft(),
+                                                   is_tree(config.support_type.value) ? 0. : config.support_expansion.value,
+                                                   config.raft_expansion.value, config.raft_first_layer_expansion.value));
+    };
     auto own_gap_of = [&](const PrintObject &object) -> coord_t {
-        const double brim = object.config().brim_type.value != btNoBrim ? std::max(0., object.config().brim_width.value) : 0.;
-        return scale_(std::max(3., prime_tower_side_scrape_margin(m_config) + 2.) + brim + skirt_gap);
+        return scale_(std::max(3., prime_tower_side_scrape_margin(m_config) + 2.) + foot_of(object) + skirt_gap);
     };
     const coord_t step      = scale_(5.);
     // The rod rule (see clear_at): whether a copy reaches above the rod, and whether `tall` (a copy, with its placed
@@ -9204,6 +10023,54 @@ ObjectTowerPlan Print::plan_object_towers() const
         const coord_t     lo    = std::max(band.min.y() + tol, other.min.y() - coord_t(unit_distance));
         const coord_t     hi    = std::min(band.max.y() - tol, other.max.y() + coord_t(unit_distance));
         return hi - lo > 0;
+    };
+
+    // The skirt goes round the towers too (make_skirt_brim_groups()): the combined one round everything, one per object
+    // round a tower it would run into. How far past `tower` it then reaches; the bed is convex, so it stays on it when it
+    // does round every part of its group.
+    const bool                skirt = m_config.skirt_loops.value > 0 && (this->has_skirt() || this->has_infinite_skirt());
+    const Flow                skirt_line = skirt ? this->skirt_flow() : Flow();
+    std::vector<double>       skirt_e_per_mm;
+    if (skirt && m_config.min_skirt_length.value > 0) {
+        PrintConfig config = m_config; // Extruder takes a mutable one
+        for (unsigned int filament : this->extruders())
+            skirt_e_per_mm.push_back(Extruder(filament, &config, config.single_extruder_multi_material).e_per_mm(skirt_line.mm3_per_mm()));
+    }
+    auto skirt_reach_of = [&](size_t idx, const Polygon &tower) {
+        if (!skirt)
+            return 0.;
+        const double spacing = skirt_line.spacing();
+        const double reach   = m_config.skirt_distance.value + m_config.skirt_loops.value * spacing;
+        Points       round   = tower.points;
+        bool         joined  = m_config.skirt_type.value != stPerObject;
+        for (size_t i = 0; i < copies.size(); ++i) {
+            const Polygon unit = i == idx ? copies[i].hull : object_tower_unit(copies[i].hull, copies[i].tower);
+            if (m_config.skirt_type.value == stPerObject) {
+                if (intersection(offset(unit, float(scale_(foot_of(*copies[i].object) + reach)), jtRound, scale_(0.1)), Polygons{ tower }).empty())
+                    continue;
+                joined = true;
+            }
+            append(round, unit.points);
+        }
+        if (!joined)
+            return 0.;
+        if (skirt_e_per_mm.empty())
+            return reach;
+        // The minimum length adds loops, as make_skirt_brim_groups() does.
+        const double        length = unscale<double>(Geometry::convex_hull(round).length());
+        std::vector<double> extruded(skirt_e_per_mm.size(), 0.);
+        double              distance = m_config.skirt_distance.value - 0.5 * spacing;
+        constexpr int       max_loops = 1000;
+        for (int left = m_config.skirt_loops.value, filament = 0, loops = 0; left > 0 && loops < max_loops; --left, ++loops) {
+            distance += spacing;
+            extruded[filament] += (length + 2. * PI * distance) * skirt_e_per_mm[filament];
+            if (extruded[filament] < m_config.min_skirt_length.value) {
+                if (left == 1)
+                    ++left;
+            } else if (size_t(filament) + 1 < extruded.size())
+                ++filament;
+        }
+        return distance + 0.5 * spacing;
     };
 
     for (size_t idx = 0; idx < copies.size(); ++idx) {
@@ -9269,6 +10136,8 @@ ObjectTowerPlan Print::plan_object_towers() const
         // and the unit clear of every other unit); score: the distance to the nearest other unit.
         // Set when a spot clear in X/Y was refused for the rod rule alone (the notice then says so).
         bool rod_blocked = false;
+        // Set when a spot clear in every other way was refused because the skirt round the tower would leave the bed.
+        bool skirt_blocked = false;
         auto clear_at = [&](const Point &anchor, Polygon &tower, double &score) {
             tower = local;
             tower.translate(anchor);
@@ -9307,6 +10176,11 @@ ObjectTowerPlan Print::plan_object_towers() const
                         rod_blocked = true;
                         return false;
                     }
+            }
+            if (const double reach = skirt_reach_of(idx, tower);
+                reach > 0. && !diff(offset(tower, float(scale_(reach)), jtRound, scale_(0.1)), Polygons{ bed }).empty()) {
+                skirt_blocked = true;
+                return false;
             }
             return true;
         };
@@ -9347,10 +10221,13 @@ ObjectTowerPlan Print::plan_object_towers() const
                 placement.pos      = unscale(anchor) - Vec2d(origin3.x(), origin3.y());
             }
         }
-        if (placement.placed)
-            copy.tower = placement.outline;
-        else
-            plan.warnings.push_back(rod_blocked ?
+        if (placement.placed) {
+            placement.skirt_reach = skirt_reach_of(idx, placement.outline);
+            copy.tower            = placement.outline;
+        } else
+            plan.warnings.push_back(skirt_blocked ?
+                (boost::format(L("%1% prints without a prime tower: the skirt around the tower would leave the plate. Move the object away from the edge, or turn off the skirt.")) % name).str() :
+                rod_blocked ?
                 (boost::format(L("%1% prints without a prime tower: there is no room for one beside it that keeps a print order (the object is taller than the X rod clearance, and a tower in front of or behind it would reach the other objects). Move the objects apart in Y, or drag its tower beside it.")) % name).str() :
                 (boost::format(L("%1% prints without a prime tower: there is no room for one beside it.")) % name).str());
         plan.towers.push_back(std::move(placement));
@@ -9368,10 +10245,19 @@ std::string Print::object_towers_signature() const
         out << t.instance << ':' << t.placed << ':' << t.pos.x() << ',' << t.pos.y() << ';';
     for (const ByObjectBlock &block : m_by_object_plan.blocks)
         out << block.instance << '>' << block.ordering << '/' << block.first_extruder << '/' << block.last_extruder << ';';
+    for (const auto &[filament, delta] : m_printed_temperature_deltas.plate)
+        out << 't' << filament << ':' << delta << ';';
+    // The towers are made with the filaments' temperatures, and with those of the object they stand beside.
+    if (!this->object_temperature_deltas().by_object.empty())
+        for (const PrintObject *object : m_objects) {
+            const ObjectFilamentOverrideValues values = resolve_object_filament_overrides(object->config());
+            for (unsigned int f : this->object_temperature_deltas().by_object)
+                out << 'o' << f << ':' << values.temperature_delta_for(f) << ';';
+        }
     return out.str();
 }
 
-void Print::make_object_wipe_towers(bool raise_notices)
+void Print::make_object_wipe_towers()
 {
     m_object_wipe_towers.clear();
     m_object_tower_statistics.clear();
@@ -9413,7 +10299,7 @@ void Print::make_object_wipe_towers(bool raise_notices)
             tower->tool_ordering    = std::make_unique<ToolOrdering>();
             tower->data.reset(new WipeTowerData(*tower->tool_ordering));
             try {
-                this->_make_wipe_tower(*tower->data, block.instance, placement->pos);
+                this->_make_wipe_tower(*tower->data, tower->walls, block.instance, placement->pos);
             } catch (const Slic3r::SlicingError &e) {
                 notices.push_back((boost::format(L("%1% prints without a prime tower: %2%")) % name % e.what()).str());
                 continue;
@@ -9422,6 +10308,7 @@ void Print::make_object_wipe_towers(bool raise_notices)
             if (tower->data->tool_changes.empty())
                 continue;
             // The tower generated larger than the estimate it was placed with: test it once more, as generated.
+            Polygon standing = placement->outline;
             if (tower->data->wipe_tower_mesh_data.has_value() && !tower->data->wipe_tower_mesh_data->bottom.empty()) {
                 Polygon generated = tower->data->wipe_tower_mesh_data->bottom;
                 generated.rotate(Geometry::deg2rad(m_config.wipe_tower_rotation_angle.value));
@@ -9429,7 +10316,7 @@ void Print::make_object_wipe_towers(bool raise_notices)
                 if (!diff(Polygons{ generated }, offset(placement->outline, float(scale_(0.5)))).empty()) {
                     const PrintObject &object = *block.instance->print_object;
                     const Polygon      unit   = object_tower_unit(object_tower_copy_hull(object, *block.instance), generated);
-                    bool               clear  = diff(Polygons{ generated }, Polygons{ bed }).empty() &&
+                    bool               clear  = diff(offset(generated, float(scale_(placement->skirt_reach)), jtRound, scale_(0.1)), Polygons{ bed }).empty() &&
                                                 intersection(get_bed_excluded_area(m_config), Polygons{ generated }).empty();
                     for (const auto &[instance, other] : units)
                         if (clear && instance != block.instance && object_tower_units_collide(unit, other, unit_distance))
@@ -9440,9 +10327,27 @@ void Print::make_object_wipe_towers(bool raise_notices)
                         continue;
                     }
                 }
+                standing = std::move(generated);
+            }
+            // The place was chosen before the supports were known, from how far the settings let them reach. It stays: the
+            // print order was checked with it.
+            if (support_in_object_tower(m_objects, standing, tower->data->brim_width)) {
+                notices.push_back((boost::format(L("%1% prints without a prime tower: supports or a raft stand in its place. "
+                                                   "Drag the tower farther away from the object.")) % name).str());
+                continue;
             }
             m_object_wipe_towers.push_back(std::move(tower));
         }
+
+        // Said only where the option would have left layers out.
+        if (wipe_tower_sparse_layers_skipped(m_config) &&
+            std::any_of(m_object_wipe_towers.begin(), m_object_wipe_towers.end(), [](const std::unique_ptr<ObjectWipeTower> &tower) {
+                const auto &layers = tower->data->tool_changes;
+                return std::any_of(layers.begin(), layers.end(), wipe_tower_layer_is_sparse);
+            }))
+            // TRN "No sparse layers" and "Prime tower per object" are the names of settings.
+            notices.push_back(L("\"No sparse layers\" is not used with \"Prime tower per object\": the towers print on every layer. "
+                                "The toolhead would hit the object beside a lower tower."));
 
         // The plate statistics: the towers' used filament and tool changes summed.
         if (!m_object_wipe_towers.empty()) {
@@ -9469,7 +10374,7 @@ void Print::make_object_wipe_towers(bool raise_notices)
             m_object_tower_statistics.number_of_toolchanges = changes;
         }
     }
-    if (raise_notices && !notices.empty()) {
+    if (!notices.empty()) {
         std::string text;
         for (const std::string &notice : notices)
             text += (text.empty() ? "" : "\n") + notice;
@@ -9552,7 +10457,7 @@ PlannedObjectLayering planned_object_layering(const DynamicPrintConfig &full_con
     const bool custom = object.has_custom_layering();
     if ((!custom && !with_profile) || object.instances.empty())
         return out;
-    // PrintObject::update_slicing_parameters(): the object's top as ModelObject::max_z() gives it (the first instance; a
+    // PrintObject::update_slicing_parameters(): the object's top as ModelObject::max_z() gives it (of the first instance; a
     // sunk object's part above the bed), and the plate's shrinkage compensation.
     const double object_max_z = object.max_z();
     if (object_max_z < EPSILON)
@@ -9608,8 +10513,36 @@ std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
     return objects;
 }
 
-WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) const
+std::vector<bool> Print::prime_tower_reach(const std::vector<int> *filament_map, const PrintConfig *config) const
 {
+    const ExtruderAreas areas = this->get_extruder_areas();
+    if (!this->has_wipe_tower() || !areas.multi() || !areas.has_exclusive_regions())
+        return {};
+    const WipeTowerFootprint estimate = this->estimate_plate_wipe_tower_footprint(true, filament_map, config);
+    const Polygons           tower    = prime_tower_outline(*this, estimate.width, estimate.depth, estimate.height, estimate.brim_width);
+    if (tower.empty())
+        return {};
+    const Vec3d         origin = this->get_plate_origin();
+    const ExtruderAreas world  = translate_extruder_areas(areas, Vec2d(origin(0), origin(1)));
+    std::vector<bool>   reaches(areas.count());
+    for (size_t e = 0; e < areas.count(); ++e)
+        reaches[e] = footprint_within(tower, world.printable[e], 0.5);
+    if (std::none_of(reaches.begin(), reaches.end(), [](bool r) { return r; }))
+        return {};
+    return reaches;
+}
+
+WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass, const std::vector<int> *filament_map,
+                                                              const PrintConfig *base) const
+{
+    if (base == nullptr)
+        base = &m_config;
+    std::optional<PrintConfig> mapped;
+    if (filament_map != nullptr && *filament_map != base->filament_map.values) {
+        mapped.emplace(*base);
+        mapped->filament_map.values = *filament_map;
+    }
+    const PrintConfig &config = mapped ? *mapped : *base;
     double max_height   = 0.;
     double layer_height = std::numeric_limits<double>::max();
     for (const PrintObject *object : m_objects) {
@@ -9621,15 +10554,15 @@ WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) 
     // Mixed layer heights with a prime tower (PR 2): the tower layers hold the tool changes of several object layers;
     // 1 on a plate whose objects share one layer height, which keeps the estimate as it was.
     const std::vector<MixedLayeringObject> objects_unshared = this->mixed_layering_objects();
-    const double                           purge_factor     = mixed_layering_purge_factor(m_config, objects_unshared);
+    const double                           purge_factor     = mixed_layering_purge_factor(config, objects_unshared);
     const std::vector<unsigned int>        filaments    = this->extruders(true);
-    WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height,
+    WipeTowerFootprint footprint = estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filaments, layer_height, max_height,
                                                                  true, purge_factor);
     // Shared tool pass S3: the tower layers of the groups, when the slice is sure to make them all. The objects are tested
     // against the box above (PR 3's), the box ToolOrdering::plan_shared_pass() tests them against too.
-    if (shared_pass && purge_factor > 1. && footprint.depth > EPSILON && m_config.mixed_layering_shared_pass.value) {
+    if (shared_pass && purge_factor > 1. && footprint.depth > EPSILON && config.mixed_layering_shared_pass.value) {
         const Vec3d   origin = this->get_plate_origin();
-        const Polygon tower  = placed_wipe_tower_footprint(m_config, footprint,
+        const Polygon tower  = placed_wipe_tower_footprint(config, footprint,
                                                            this->plate_wipe_tower_position() + Vec2d(origin.x(), origin.y()));
         // Each instance's footprint on the plate (the frame of get_plate_origin() + wipe_tower_x / y; the model's convex
         // hull), and whether the object prints supports, a raft or support add-ons. Only here: plates of one layer height
@@ -9642,10 +10575,10 @@ WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) 
                     objects[i].hulls.emplace_back(std::move(hull));
             objects[i].supports = m_objects[i]->uses_support_filament() || model_object->is_fdm_support_painted();
         }
-        if (mixed_layering_shared_estimate(m_config, objects, this->is_BBL_printer(),
+        if (mixed_layering_shared_estimate(config, objects, this->is_BBL_printer(),
                                            ! this->model().get_curr_plate_custom_gcodes().gcodes.empty(), tower))
-            footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height, true,
-                                                      mixed_layering_purge_factor(m_config, objects, true));
+            footprint = estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filaments, layer_height, max_height, true,
+                                                      mixed_layering_purge_factor(config, objects, true));
     }
     return footprint;
 }
@@ -9746,7 +10679,7 @@ static bool plate_has_bed_slab(const Print &print)
     return false;
 }
 
-void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos)
+void Print::_make_wipe_tower(WipeTowerData &data, FakeWipeTower &walls, const PrintInstance *inst, const Vec2d &pos)
 {
     // The plate tower (inst == nullptr) keeps everything it did before this took its data and position as parameters;
     // a per-object tower works on its own copy's object and leaves the plate's state alone.
@@ -9941,6 +10874,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // the way the export's GCodeProcessor reads it (";TYPE:" rather than "; FEATURE: "), or the
         // preview and the statistics lose the tower. Bambu Lab printers keep the Bambu tags.
         wipe_tower.set_bbl_gcode_tags(is_BBL_printer());
+        if (!plate_tower)
+            wipe_tower.set_object_tower(m_config);
         // Edge (consistent layer time PR 4): the time tower, its loops ending at the part's outer-wall flow rate.
         if (this->consistent_layer_time_tower())
             wipe_tower.set_time_tower(m_config.consistent_layer_time_tower_loops.value, this->consistent_layer_time_conditioning());
@@ -10031,7 +10966,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // wipe_tower.set_zhop();
 
         // Set the extruder & material properties at the wipe tower object.
-        const PrintConfig &tower_temperature_config = this->config_with_interface_temperatures(tower_temperature_storage);
+        const PrintConfig &tower_temperature_config =
+            this->config_with_object_temperatures(tower_temperature_storage, inst != nullptr ? inst->print_object : nullptr);
         for (size_t i = 0; i < number_of_extruders; ++i)
             wipe_tower.set_extruder(i, tower_temperature_config);
 
@@ -10200,9 +11136,12 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                         // try to assign some infills/objects for the wiping:
                         // Not for a copy's tower (design D9): the marking walks every object of the plate, and the other
                         // copies print in other blocks. Its whole flush goes to the tower.
-                        if (plate_tower && (volume_to_purge > 0.f || !hotends.active()))
+                        if (plate_tower && (volume_to_purge > 0.f || !hotends.active())) {
+                            const float flush = volume_to_purge;
                             volume_to_purge = layer_tools.wiping_extrusions().mark_wiping_extrusions(*this, current_extruder_id, extruder_id,
                                                                                                      volume_to_purge);
+                            data.flush_into_print |= volume_to_purge < flush;
+                        }
 
                         // add back the minimal amount toforce on the wipe tower:
                         // volume_to_purge += (float)get_value_at(m_config, m_config.filament_minimal_purge_on_wipe_tower, ConfigFlowDomain::Filament, extruder_id);
@@ -10333,15 +11272,16 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
 
         data.used_filament         = wipe_tower.get_used_filament();
         data.number_of_toolchanges = wipe_tower.get_number_of_toolchanges();
-        if (plate_tower) {
-            const Vec3d origin                      = this->get_plate_origin();
-            m_fake_wipe_tower.set_fake_extrusion_data(wipe_tower.position(), data.width, wipe_tower.get_height(),
-                                                      wipe_tower.get_layer_height(), data.depth, data.brim_width,
-                                                      {scale_(origin.x()), scale_(origin.y())});
-            // The rib wall's real outline for the conflict checker and the object brim, as Bambu Studio
-            // hands over its outer walls; a rectangle tower keeps the box model.
-            m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
-        }
+        data.bed_outline           = wipe_tower.get_bed_outline();
+        const Vec3d origin = this->get_plate_origin();
+        walls.set_fake_extrusion_data(wipe_tower.position(), data.width, wipe_tower.get_height(),
+                                      wipe_tower.get_layer_height(), data.depth, data.brim_width,
+                                      {scale_(origin.x()), scale_(origin.y())});
+        walls.rotation_angle = float(m_config.wipe_tower_rotation_angle.value);
+        // The rib wall's real outline for the conflict checker, as Bambu Studio hands over its outer walls, or the
+        // rectangle tower's wall.
+        walls.outer_wall    = wipe_tower.get_outer_wall();
+        walls.conflict_wall = wipe_tower.get_plain_wall();
     } else {
         // A copy's tower (per-object prime towers, PR 4) starts with the filament loaded when its block starts
         // (ByObjectBlock::loaded_extruder, as the Type 1 branch above): its block's ordering is not reordered for
@@ -10352,6 +11292,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // Initialize the wipe tower.
         WipeTower2 wipe_tower(m_config, m_default_region_config, pos, m_origin, wipe_volumes,
                               plate_tower ? data.tool_ordering.first_extruder() : copy_start_extruder);
+        if (!plate_tower)
+            wipe_tower.set_object_tower(m_config);
         // Edge (consistent layer time PR 5): the single-filament time tower on WipeTower2. Every object layer has a tower
         // layer (ToolOrdering sets has_wipe_tower on every layer, as for smooth timelapse), none with a tool change.
         const bool time_tower = plate_tower && this->consistent_layer_time_tower();
@@ -10366,7 +11308,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // wipe_tower.set_zhop();
 
         // Set the extruder & material properties at the wipe tower object.
-        const PrintConfig &tower_temperature_config = this->config_with_interface_temperatures(tower_temperature_storage);
+        const PrintConfig &tower_temperature_config =
+            this->config_with_object_temperatures(tower_temperature_storage, inst != nullptr ? inst->print_object : nullptr);
         for (size_t i = 0; i < number_of_extruders; ++i)
             wipe_tower.set_extruder(i, tower_temperature_config);
 
@@ -10458,9 +11401,12 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                             // try to assign some infills/objects for the wiping:
                             // Not for a copy's tower (design D9): the marking walks every object of the plate, and the
                             // other copies print in other blocks. Its whole flush goes to the tower.
-                            if (plate_tower)
+                            if (plate_tower) {
+                                const float flush = volume_to_wipe;
                                 volume_to_wipe = layer_tools.wiping_extrusions().mark_wiping_extrusions(*this, current_extruder_id, extruder_id,
                                                                                                         volume_to_wipe);
+                                data.flush_into_print |= volume_to_wipe < flush;
+                            }
 
                             // add back the minimal amount toforce on the wipe tower:
                             volume_to_wipe += (float) get_value_at(m_config, m_config.filament_minimal_purge_on_wipe_tower, ConfigFlowDomain::Filament, extruder_id);
@@ -10499,6 +11445,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         data.local_z_reserve_boxes = wipe_tower.get_local_z_reserve_boxes();
         data.brim_width        = wipe_tower.get_brim_width();
         data.height            = wipe_tower.get_wipe_tower_height();
+        data.bed_outline       = wipe_tower.get_bed_outline();
         // Only a cone wall prints the stabilization cone, whatever cone angle the config holds.
         const float cone_angle = m_config.wipe_tower_wall_type.value == WipeTowerWallType::wtwCone ?
                                      float(m_config.wipe_tower_cone_angle) : 0.f;
@@ -10596,15 +11543,14 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             data.used_filament         = wipe_tower.get_used_filament();
             data.number_of_toolchanges = wipe_tower.get_number_of_toolchanges();
         }
-        if (plate_tower) {
-            const Vec3d origin                      = this->get_plate_origin();
-            m_fake_wipe_tower.set_fake_extrusion_data(wipe_tower.position(), wipe_tower.width(), wipe_tower.get_wipe_tower_height(),
-                                                      config().initial_layer_print_height, data.depth,
-                                                      data.z_and_depth_pairs, data.brim_width,
-                                                      config().wipe_tower_rotation_angle, cone_angle,
-                                                      {scale_(origin.x()), scale_(origin.y())});
-            m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();
-        }
+        const Vec3d origin = this->get_plate_origin();
+        walls.set_fake_extrusion_data(wipe_tower.position(), wipe_tower.width(), wipe_tower.get_wipe_tower_height(),
+                                      config().initial_layer_print_height, data.depth,
+                                      data.z_and_depth_pairs, data.brim_width,
+                                      config().wipe_tower_rotation_angle, cone_angle,
+                                      {scale_(origin.x()), scale_(origin.y())});
+        walls.outer_wall    = wipe_tower.get_outer_wall();
+        walls.conflict_wall = wipe_tower.get_printed_wall();
     }
 
     // The clamps and checks above work from estimates; re-test the exact generated footprint
@@ -11139,16 +12085,26 @@ std::tuple<float, float> Print::object_skirt_offset(double margin_height) const
     if (config().skirt_loops == 0 || config().skirt_type != stPerObject || m_objects.empty())
         return std::make_tuple(0, 0);
     
-    float max_nozzle_diameter = *std::max_element(m_config.nozzle_diameter.values.begin(), m_config.nozzle_diameter.values.end());
     float max_layer_height    = *std::max_element(config().max_layer_height.values.begin(), config().max_layer_height.values.end());
-    float line_width = m_config.initial_layer_line_width.get_abs_value(max_nozzle_diameter);
     float object_skirt_witdh  = skirt_flow().width() + (config().skirt_loops - 1) * skirt_flow().spacing();
     float object_skirt_offset = 0;
+
+    // From the outline of the object to the outer edge of its brim.
+    auto widest_brim = [this]() {
+        double widest = 0.;
+        for (const PrintObject *object : m_objects)
+            if (object->has_brim())
+                if (const Polygon outline = object->model_object()->convex_hull_2d(object->trafo()); outline.points.size() >= 3)
+                    if (const double brim_width = estimated_brim_width(*object, outline); brim_width > 0.)
+                        widest = std::max(widest, brim_width + object->config().brim_object_gap.value);
+        return float(widest);
+    };
 
     if (is_all_objects_are_short())
         object_skirt_offset = config().skirt_distance + object_skirt_witdh;
     else if (config().draft_shield == dsEnabled || config().skirt_height * max_layer_height > config().nozzle_height - margin_height)
-        object_skirt_offset = config().skirt_distance + line_width;
+        // The head has to pass beside the whole width of a skirt this tall, which stands outside the object's brim.
+        object_skirt_offset = widest_brim() + config().skirt_distance + (config().single_loop_draft_shield ? skirt_flow().width() : object_skirt_witdh);
     else if (config().skirt_distance + object_skirt_witdh > sequential_clearance_radius(config()) / 2)
         object_skirt_offset = (config().skirt_distance + object_skirt_witdh - sequential_clearance_radius(config()) / 2);
     else
@@ -11303,6 +12259,8 @@ const std::string PrintStatistics::TotalFilamentUsedWipeTowerValueMask = "; tota
 //extrusions
 #define JSON_EXTRUSION_ENTITY_TYPE             "entity_type"
 #define JSON_EXTRUSION_NO_SORT                 "no_sort"
+#define JSON_EXTRUSION_PRINT_BEFORE_WALLS      "print_before_walls"
+#define JSON_EXTRUSION_LIGHT_WALL_BAND         "light_wall_band"
 #define JSON_EXTRUSION_PATHS                   "paths"
 #define JSON_EXTRUSION_ENTITIES                "entities"
 #define JSON_EXTRUSION_TYPE_PATH               "path"
@@ -11456,6 +12414,9 @@ static bool convert_extrusion_to_json(json& entity_json, json& entity_paths_json
     else {
         //recursive collections
         entity_json[JSON_EXTRUSION_NO_SORT] = collection->no_sort;
+        entity_json[JSON_EXTRUSION_PRINT_BEFORE_WALLS] = collection->print_before_walls;
+        if (collection->light_wall_band)
+            entity_json[JSON_EXTRUSION_LIGHT_WALL_BAND] = true;
         for (const ExtrusionEntity* recursive_extrusion_entity : collection->entities) {
             json recursive_entity_json, recursive_entity_paths_json = json::array();
             bool ret = convert_extrusion_to_json(recursive_entity_json, recursive_entity_paths_json, recursive_extrusion_entity);
@@ -11737,6 +12698,8 @@ static bool convert_extrusion_from_json(const json& entity_json, ExtrusionEntity
             return false;
         }
         collection->no_sort = entity_json[JSON_EXTRUSION_NO_SORT];
+        collection->print_before_walls = entity_json.value(JSON_EXTRUSION_PRINT_BEFORE_WALLS, false);
+        collection->light_wall_band = entity_json.value(JSON_EXTRUSION_LIGHT_WALL_BAND, false);
         int entities_count = entity_json[JSON_EXTRUSION_ENTITIES].size();
         for (int entity_index = 0; entity_index < entities_count; entity_index++)
         {
@@ -12493,10 +13456,36 @@ int PrintObjectRegions::FuzzySkinPaintedRegion::parent_print_object_region_id(co
     return this->parent_print_object_region(layer_range)->print_object_region_id();
 }
 
+// Lines through the inside of a layer's wall, so that a part standing wholly inside the tower crosses something. The wall is
+// the smallest outline of the layer; brim loops go around it.
+static Polylines tower_inside_lines(const Polylines &outlines)
+{
+    constexpr double SPACING = 2.; // mm
+    Polygon wall;
+    double  wall_area = std::numeric_limits<double>::max();
+    for (const Polyline &outline : outlines) {
+        Polygon      polygon(outline.points);
+        const double area = std::abs(polygon.area());
+        if (area > 0. && area < wall_area) {
+            wall      = std::move(polygon);
+            wall_area = area;
+        }
+    }
+    if (wall.empty())
+        return {};
+    wall.make_counter_clockwise();
+    const BoundingBox bbox = get_extents(wall);
+    Polylines         lines;
+    for (coord_t y = bbox.min.y() + coord_t(scale_(SPACING)); y < bbox.max.y(); y += coord_t(scale_(SPACING)))
+        lines.emplace_back(Points{ Point(bbox.min.x(), y), Point(bbox.max.x(), y) });
+    return intersection_pl(lines, wall);
+}
+
 ExtrusionLayers FakeWipeTower::getTrueExtrusionLayersFromWipeTower() const 
 { 
     ExtrusionLayers wtels;
     wtels.type = ExtrusionLayersType::WIPE_TOWER;
+    const std::map<float, Polylines> &outer_wall = conflict_wall.empty() ? this->outer_wall : conflict_wall;
 
     std::vector<float> layer_heights;
     layer_heights.reserve(outer_wall.size());
@@ -12510,16 +13499,21 @@ ExtrusionLayers FakeWipeTower::getTrueExtrusionLayersFromWipeTower() const
         }
     }
     Point trans = {scale_(pos.x()), scale_(pos.y())};
+    const double rotation = Geometry::deg2rad(double(rotation_angle));
     for (auto it = outer_wall.begin(); it != outer_wall.end(); ++it) {
         int index = std::distance(outer_wall.begin(), it);
         ExtrusionLayer el;
         ExtrusionPaths paths;
-        paths.reserve(it->second.size());
-        for (auto& polyline : it->second) {
+        Polylines polylines = it->second;
+        append(polylines, tower_inside_lines(it->second));
+        paths.reserve(polylines.size());
+        for (auto& polyline : polylines) {
             ExtrusionPath path(ExtrusionRole::erWipeTower, 0.0, 0.0, layer_heights[index]);
-            path.polyline = polyline;
-            for (auto& p : path.polyline.points)
-                p += trans;
+            // As the G-code: turned about the tower's corner, then moved.
+            if (rotation != 0.)
+                polyline.rotate(rotation);
+            polyline.translate(trans);
+            path.polyline = std::move(polyline);
             paths.push_back(path);
         }
         el.paths = std::move(paths);

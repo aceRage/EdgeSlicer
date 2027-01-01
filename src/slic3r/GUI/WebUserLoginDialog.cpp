@@ -388,7 +388,7 @@ void ZUserLogin::OnScriptMessage(wxWebViewEvent &evt)
                 }).detach();
                 Close();
             } else {
-                wxMessageBox("Login failed. Please try again.", "Login", wxICON_WARNING);
+                wxMessageBox(_L("Login failed. Please try again."), _L("Login"), wxICON_WARNING);
             }
         }
         else if (strCmd == "get_localhost_url") {
@@ -441,7 +441,7 @@ void ZUserLogin::OnScriptMessage(wxWebViewEvent &evt)
             return;
         }
     } catch (std::exception &e) {
-        wxMessageBox(e.what(), "parse json failed", wxICON_WARNING);
+        wxMessageBox(e.what(), _L("parse json failed"), wxICON_WARNING);
         Close();
     }
 }

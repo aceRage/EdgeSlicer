@@ -1,0 +1,9 @@
+# Case lines for the G-code gate (GATE_EXTRA): name|@project|file|plate|args. H2D, two cubes in the strips only one nozzle
+# reaches. Left nozzle 0.4 mm and right 0.6 mm, except in the last case (both 0.4 mm). The first three have an automatic
+# map, decided before the plate is cut: stored as 1,1, as 2,1 (an earlier slice's) and by object. The last two are the
+# guard: a manual map and one nozzle size.
+h2d_sizes_auto|@project|tests/data/h2d_grouping/h2d_sizes_auto.3mf|1|
+h2d_map_stored|@project|tests/data/h2d_grouping/h2d_map_stored.3mf|1|
+h2d_map_by_object|@project|tests/data/h2d_grouping/h2d_map_by_object.3mf|1|
+h2d_map_manual|@project|tests/data/h2d_grouping/h2d_map_manual.3mf|1|
+h2d_map_one_size|@project|tests/data/h2d_grouping/h2d_map_one_size.3mf|1|

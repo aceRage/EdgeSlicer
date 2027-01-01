@@ -1,5 +1,6 @@
 #include "SettingsView.hpp"
 
+#include "CustomView.hpp"
 #include "Preset.hpp"
 #include "PrintConfig.hpp"
 #include "Format/BambuKeyAliases.hpp"
@@ -12,34 +13,39 @@ namespace Slic3r {
 
 SettingsView settings_view_from_string(const std::string &value)
 {
-    return value == "bambu" ? SettingsView::Bambu : SettingsView::Default;
+    return value == "bambu" ? SettingsView::Bambu : value == "custom" ? SettingsView::Custom : SettingsView::Default;
 }
 
 std::string settings_view_to_string(SettingsView view)
 {
-    return view == SettingsView::Bambu ? "bambu" : "";
+    return view == SettingsView::Bambu ? "bambu" : view == SettingsView::Custom ? "custom" : "";
 }
 
 ViewChoice view_choice(const std::string &user_mode, const std::string &settings_view)
 {
-    if (settings_view_from_string(settings_view) == SettingsView::Bambu)
-        return ViewChoice::Bambu;
+    switch (settings_view_from_string(settings_view)) {
+    case SettingsView::Bambu: return ViewChoice::Bambu;
+    case SettingsView::Custom: return ViewChoice::Custom;
+    case SettingsView::Default: break;
+    }
     return user_mode == "advanced" || user_mode == "develop" ? ViewChoice::Advanced : ViewChoice::Basic;
 }
 
-ViewChoiceConfig view_choice_config(ViewChoice choice)
+ViewChoiceConfig view_choice_config(ViewChoice choice, ViewChoice custom_base)
 {
     switch (choice) {
     case ViewChoice::Basic: return { "simple", "" };
     case ViewChoice::Advanced: return { "advanced", "" };
+    case ViewChoice::Custom:
+        return { custom_base == ViewChoice::Basic ? "simple" : "advanced", settings_view_to_string(SettingsView::Custom) };
     case ViewChoice::Bambu: break;
     }
     return { "advanced", settings_view_to_string(SettingsView::Bambu) };
 }
 
-ConfigOptionMode effective_level(ViewChoice choice, bool developer_mode)
+ConfigOptionMode effective_level(ViewChoice choice, bool developer_mode, ViewChoice custom_base)
 {
-    if (choice == ViewChoice::Basic)
+    if ((choice == ViewChoice::Custom ? custom_base : choice) == ViewChoice::Basic)
         return comSimple;
     return developer_mode ? comDevelop : comAdvanced;
 }
@@ -105,7 +111,10 @@ size_t bambu_list_size() { return bambu_list().size(); }
 
 } // namespace SettingsViewKeys
 
-LineShow line_show(const ViewFilter &filter, const std::vector<std::string> &option_ids, ConfigOptionMode line_mode)
+namespace {
+
+// Basic, Advanced and Bambu; in the Custom view what its base shows.
+LineShow base_line_show(const ViewFilter &filter, const std::vector<std::string> &option_ids, ConfigOptionMode line_mode)
 {
     if (!filter.bambu())
         return line_mode <= filter.level ? LineShow::Shown : LineShow::Hidden;
@@ -134,21 +143,85 @@ LineShow line_show(const ViewFilter &filter, const std::vector<std::string> &opt
     return exception ? LineShow::ShownNotInBambu : LineShow::Hidden;
 }
 
-LineShow widget_line_show(const ViewFilter &filter, bool group_has_visible_option_line, ConfigOptionMode widget_mode)
+bool any_in(const std::set<std::string> *keys, const std::vector<std::string> &option_ids)
 {
-    if (!filter.bambu())
-        return widget_mode <= filter.level ? LineShow::Shown : LineShow::Hidden;
-    return group_has_visible_option_line ? LineShow::Shown : LineShow::Hidden;
+    if (keys != nullptr && !keys->empty())
+        for (const std::string &id : option_ids)
+            if (keys->count(SettingsViewKeys::base_key(id)) != 0)
+                return true;
+    return false;
+}
+
+// A line in the Custom view, with what the user did to it.
+struct CustomLine
+{
+    LineShow show           = LineShow::Hidden;
+    bool     hidden_by_user = false; // it would show otherwise
+};
+
+CustomLine custom_line(const ViewFilter &filter, const std::vector<std::string> &option_ids, ConfigOptionMode line_mode, const std::string &row)
+{
+    CustomLine out;
+    // Developer lines come with Developer mode only, ticked or not.
+    if (option_ids.empty() || (line_mode == comDevelop && filter.level < comDevelop))
+        return out;
+    if (filter.picked) {
+        out.show = filter.container_hidden ? LineShow::Hidden : LineShow::Shown;
+        return out;
+    }
+    const std::string key      = row.empty() ? SettingsViewKeys::base_key(option_ids.front()) : row;
+    const LineShow    base     = base_line_show(filter, option_ids, line_mode);
+    const bool        wanted   = shown(base) || filter.custom->shown_keys.count(key) != 0;
+    const bool        revealed = any_in(filter.revealed, option_ids);
+    if (!filter.container_hidden && filter.custom->hidden_keys.count(key) == 0) {
+        out.show = shown(base) ? base : wanted || revealed ? LineShow::Shown : LineShow::Hidden;
+        return out;
+    }
+    // A line its base hides anyway follows the base's rules: only an unhidden or opened one comes back.
+    if (wanted && any_in(filter.changed, option_ids))
+        out.show = LineShow::ShownHiddenChanged;
+    else if (wanted && any_in(filter.unsaved, option_ids))
+        out.show = LineShow::ShownHiddenUnsaved;
+    else if (revealed)
+        out.show = LineShow::ShownHiddenRevealed;
+    out.hidden_by_user = wanted && !shown(out.show);
+    return out;
+}
+
+} // namespace
+
+LineShow line_show(const ViewFilter &filter, const std::vector<std::string> &option_ids, ConfigOptionMode line_mode, const std::string &row)
+{
+    return filter.custom != nullptr ? custom_line(filter, option_ids, line_mode, row).show : base_line_show(filter, option_ids, line_mode);
+}
+
+bool line_hidden_by_user(const ViewFilter &filter, const std::vector<std::string> &option_ids, ConfigOptionMode line_mode, const std::string &row)
+{
+    return filter.custom != nullptr && custom_line(filter, option_ids, line_mode, row).hidden_by_user;
+}
+
+LineShow widget_line_show(const ViewFilter &filter, bool group_has_visible_option_line, ConfigOptionMode widget_mode,
+                          bool group_has_line_hidden_by_user)
+{
+    bool show = filter.bambu() ? group_has_visible_option_line : widget_mode <= filter.level;
+    if (filter.custom != nullptr) {
+        if (filter.container_hidden)
+            show = show && group_has_visible_option_line && !group_has_line_hidden_by_user;
+        else if (group_has_line_hidden_by_user)
+            show = show && group_has_visible_option_line;
+    }
+    return show ? LineShow::Shown : LineShow::Hidden;
 }
 
 bool group_visible(const ViewFilter &filter, const std::vector<ConfigOptionMode> &line_modes,
-                   const std::vector<std::vector<std::string>> &line_ids)
+                   const std::vector<std::vector<std::string>> &line_ids, const std::vector<std::string> &rows)
 {
     if (line_modes.empty())
-        return true;
+        return !filter.container_hidden;
     static const std::vector<std::string> no_ids;
+    static const std::string              no_row;
     for (size_t i = 0; i < line_modes.size(); ++i)
-        if (shown(line_show(filter, i < line_ids.size() ? line_ids[i] : no_ids, line_modes[i])))
+        if (shown(line_show(filter, i < line_ids.size() ? line_ids[i] : no_ids, line_modes[i], i < rows.size() ? rows[i] : no_row)))
             return true;
     return false;
 }

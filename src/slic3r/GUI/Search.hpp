@@ -15,6 +15,7 @@
 #include <wx/checkbox.h>
 #include <wx/dialog.h>
 #include <wx/srchctrl.h>
+#include <wx/weakref.h>
 
 #include "wxExtensions.hpp"
 #include "GUI_Utils.hpp"
@@ -22,6 +23,7 @@
 #include "Widgets/ScrolledWindow.hpp"
 #include "Widgets/TextInput.hpp"
 #include "Widgets/PopupWindow.hpp"
+#include "AgentRegions.hpp"
 #include "GUI_ObjectList.hpp"
 
 namespace Slic3r {
@@ -160,7 +162,7 @@ public:
 //------------------------------------------
 class SearchDialog;
 class SearchObjectDialog;
-class SearchItem : public wxWindow
+class SearchItem : public wxWindow, public GUI::HasAgentRegions
 {
 public:
     wxString      m_text;
@@ -173,6 +175,8 @@ public:
     ~SearchItem(){};
 
     wxSize DrawTextString(wxDC &dc, const wxString &text, const wxPoint &pt, bool bold);
+    // For the automation: the row itself, with its text.
+    std::vector<GUI::AgentRegion> agent_regions() const override;
     void   OnPaint(wxPaintEvent &event);
     void   on_mouse_enter(wxMouseEvent &evt);
     void   on_mouse_leave(wxMouseEvent &evt);
@@ -197,15 +201,17 @@ public:
     wxWindow *m_border_panel{nullptr};
     wxWindow *m_client_panel{nullptr};
 
-    wxWindow *m_event_tag{nullptr};
-    wxWindow *m_search_item_tag{nullptr};
+    // Weak: these belong to the settings page the popup hangs on. When the page is destroyed (app exit) they go
+    // before the popup, which can still be asked to close.
+    wxWeakRef<wxWindow> m_event_tag;
+    wxWeakRef<wxWindow> m_search_item_tag;
 
     int       em;
     const int POPUP_WIDTH  = 38;
     const int POPUP_HEIGHT = 40;
 
-    TextInput *  search_line{nullptr};
-    wxTextCtrl *  search_line2{nullptr};
+    wxWeakRef<TextInput>  search_line;
+    wxWeakRef<wxTextCtrl> search_line2;
     Preset::Type     search_type = Preset::TYPE_INVALID;
 
     ScrolledWindow * m_scrolledWindow{nullptr};
@@ -227,6 +233,10 @@ public:
     void Dismiss();
     void Die();
     void msw_rescale();
+
+private:
+    // False once the settings page or one of its search controls is gone or being destroyed.
+    bool page_alive() const;
 
 };
 
@@ -277,14 +287,15 @@ public:
     void update_list();
 
 public:
-    GUI::ObjectList* m_object_list{ nullptr };
+    // Weak, as in SearchDialog: the sidebar destroys them before the popup.
+    wxWeakRef<GUI::ObjectList> m_object_list;
 
     int       em;
     const int POPUP_WIDTH = 41;
     const int POPUP_HEIGHT = 45;
 
-    TextInput*  search_line{nullptr};
-    wxTextCtrl* search_line2{nullptr};
+    wxWeakRef<TextInput>  search_line;
+    wxWeakRef<wxTextCtrl> search_line2;
 
     ScrolledWindow* m_scrolledWindow{ nullptr };
 
@@ -299,6 +310,9 @@ public:
     wxWindow* m_client_panel{ nullptr };
 
 private:
+    // False once the object list or the search field is gone or being destroyed.
+    bool page_alive() const;
+
     bool m_is_dismissing{ false };
 };
 

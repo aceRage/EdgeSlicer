@@ -157,6 +157,8 @@ void GCodeWriter::apply_print_config(const PrintConfig &print_config)
 const Polygon *GCodeWriter::active_printable_area() const
 {
     if (const Extruder *e = this->extruder()) {
+        if (e->id() < m_filament_printable_areas.size() && m_filament_printable_areas[e->id()].points.size() >= 3)
+            return &m_filament_printable_areas[e->id()];
         // Edge: our Extruder is a filament slot and has no extruder_id(); the extruder a filament
         // prints from is filament_map (1-based), as in GCode::logical_extruder_for_filament() and
         // find_reach_violations(). Printers without extruder_printable_area use the bed below.
@@ -715,6 +717,16 @@ std::string GCodeWriter::toolchange_prefix() const
            FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
 }
 
+void GCodeWriter::set_filament_paths(std::function<size_t(unsigned int)> path_of_filament)
+{
+    m_path_of_filament = std::move(path_of_filament);
+    if (!m_path_of_filament)
+        return;
+    Extruder::reset_shared_retractions();
+    for (Extruder &e : m_extruders)
+        e.set_shared_retraction(m_path_of_filament(e.id()));
+}
+
 std::string GCodeWriter::toolchange(unsigned int extruder_id)
 {
     // set the new extruder
@@ -731,6 +743,8 @@ std::string GCodeWriter::toolchange(unsigned int extruder_id)
         throw SlicingError(msg);
     }
     m_extruder = &*it_extruder;
+    if (m_path_of_filament)
+        m_extruder->set_shared_retraction(m_path_of_filament(extruder_id));
     m_object_block_give_back = 0.;
 
     // return the toolchange command
@@ -898,6 +912,11 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     // Snapmaker #993 (Edge): where the head physically is in Z. It differs from m_pos.z() between a layer
     // change and its travel; the Z speed cap measures from here, the lift geometry still from m_pos.
     const double head_z = this->physical_z();
+    // Edge: with the position unclear the travel goes XY first, for a head that custom G-code (a filament change, a
+    // timelapse photo) left above the layer. Left below the target it would cross the plate low, so it rises first.
+    // Not while the Z isn't known yet (after the start G-code), nor for the Z step of a layer change without a move.
+    const bool rise_first = !this->is_current_position_clear() && !m_has_deferred_z && m_pos.z() > EPSILON &&
+        m_pos.z() < point.z() - EPSILON;
     //BBS: a z_hop need to be handle when travel
     if (std::abs(m_to_lift) > EPSILON) {
         assert(std::abs(m_lifted) < EPSILON);
@@ -963,6 +982,10 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
             }
         }
 
+        // A slope or spiral lift writes nothing while the position is unclear.
+        if (rise_first && slop_move.empty())
+            slop_move = _travel_to_z(target.z(), "rise before travel Z");
+
         std::string xy_z_move;
         {
             GCodeG1Formatter w0;
@@ -1015,6 +1038,8 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     GCodeG1Formatter w;
     if (!this->is_current_position_clear() || descend_after_xy)
     {
+        if (rise_first)
+            out_string = _travel_to_z(point_on_plate.z(), "rise before travel Z");
         //force to move xy first then z after filament change, or when coming down from a lift
         w.emit_xy(Vec2d(point_on_plate.x(), point_on_plate.y()));
         this->seed_formatter_guard(w);
@@ -1022,7 +1047,7 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
         w.emit_comment(GCodeWriter::full_gcode_comment, comment);
         // The Z move happens at the target, so it is emitted and timed from there.
         m_pos = Vec3d(dest_point.x(), dest_point.y(), m_pos(2));
-        out_string = w.string() + _travel_to_z(point_on_plate.z(), comment) + this->restore_uncapped_z_feedrate();
+        out_string += w.string() + _travel_to_z(point_on_plate.z(), comment) + this->restore_uncapped_z_feedrate();
     } else {
         GCodeG1Formatter w;
         w.emit_xyz(point_on_plate);
@@ -1303,6 +1328,8 @@ std::string GCodeWriter::retract_for_toolchange(bool before_wipe, double retract
 
 std::string GCodeWriter::_retract(double length, double restart_extra, const std::string &comment, bool toolchange)
 {
+    if (m_hold_retraction)
+        return {};
     /*  If firmware retraction is enabled, we use a fake value of 1
     since we ignore the actual configured retract_length which
     might be 0, in which case the retraction logic gets skipped. */
@@ -1389,6 +1416,17 @@ std::string GCodeWriter::lift(LiftType lift_type, bool spiral_vase)
         }
     }
     return "";
+}
+
+std::string GCodeWriter::apply_pending_lift()
+{
+    if (m_extruder == nullptr || std::abs(m_to_lift) <= EPSILON || std::abs(m_lifted) > EPSILON)
+        return "";
+    // Always a straight lift: the tower travel that follows is raw G-code, so a spiral or slope
+    // would start from a position the writer does not track through that travel.
+    m_lifted  = m_to_lift;
+    m_to_lift = 0.;
+    return this->_travel_to_z(m_pos(2) + m_lifted, "normal lift Z");
 }
 
 std::string GCodeWriter::unlift()
@@ -1587,10 +1625,14 @@ std::string GCodeWriter::set_exhaust_fan( int speed,bool add_eol)
 void GCodeWriter::add_object_start_labels(std::string& gcode)
 {
     if (!m_gcode_label_objects_start.empty()) {
+        if (m_object_label_hook)
+            gcode += m_object_label_hook(true);
         if (m_neutral_object_blocks) {
             gcode += this->give_back_object_block_retraction();
             gcode += this->retract_at_object_block_end();
-            m_object_block_start_retracted = m_extruder != nullptr ? m_extruder->retracted() : 0.;
+            // What the block gives back is what it has to end retracted by: after a tool change, with its extra length.
+            m_object_block_start_extra     = m_extruder != nullptr ? m_extruder->toolchange_restart_extra() : 0.;
+            m_object_block_start_retracted = m_extruder != nullptr ? m_extruder->retracted() + m_object_block_start_extra : 0.;
             m_object_block_start_z         = this->physical_z();
         }
         gcode += m_gcode_label_objects_start;
@@ -1610,6 +1652,8 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
             return;
         }
         // Neutral blocks: see the header.
+        double retract_after = 0., retract_after_restart_extra = 0.;
+        bool   retract_after_toolchange = false;
         if (m_neutral_object_blocks) {
             m_object_block_give_back = 0.;
             gcode += this->retract_at_object_block_end();
@@ -1618,6 +1662,12 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
                 if (give_back > EPSILON) {
                     gcode += this->_retract(m_object_block_start_retracted, m_extruder->restart_extra(), "retract as at the start of the object");
                     m_object_block_give_back = give_back;
+                } else if (m_object_blocks_both_ways && give_back < -EPSILON) {
+                    retract_after               = m_extruder->retracted();
+                    retract_after_restart_extra = m_extruder->restart_extra();
+                    // A tool change's extra length still to be primed: the next travel must not replace it with its own.
+                    retract_after_toolchange    = m_extruder->toolchange_restart_extra() != 0.;
+                    gcode += this->unretract_to(m_object_block_start_retracted, "back to the retraction at the start of the object");
                 }
             }
             if (std::abs(m_to_lift) < EPSILON && std::abs(this->physical_z() - m_object_block_start_z) > EPSILON)
@@ -1630,7 +1680,37 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
         // ref to: https://github.com/SoftFever/OrcaSlicer/pull/205/commits/7f1fe0bd544077626080aa1a9a0576aa735da1a4#r1083470162
         if (!this->config.use_relative_e_distances)
             gcode += reset_e(true);
+        if (m_object_label_hook)
+            gcode += m_object_label_hook(false);
+        if (retract_after > 0.)
+            gcode += this->_retract(retract_after, retract_after_restart_extra, "retract as the next object asks", retract_after_toolchange);
     }
+}
+
+std::string GCodeWriter::unretract_to(double length, const std::string &comment)
+{
+    if (m_extruder == nullptr || this->config.use_firmware_retraction || m_extruder->retracted() < length + EPSILON)
+        return {};
+    const double restart_extra = std::max(0., m_extruder->restart_extra());
+    m_extruder->extrude(m_extruder->retracted() - length);
+    m_extruder->set_retracted(length, restart_extra);
+    GCodeG1Formatter w;
+    w.emit_e(m_extruder->E());
+    this->seed_formatter_guard(w);
+    w.emit_f(m_extruder->deretract_speed() * 60.);
+    w.emit_comment(GCodeWriter::full_gcode_comment, comment);
+    return w.string();
+}
+
+std::string GCodeWriter::end_object_retraction()
+{
+    if (!m_object_blocks_both_ways || m_extruder == nullptr)
+        return {};
+    std::string gcode = this->unretract_to(std::max(m_extruder->retraction_length(), m_extruder->retract_length_toolchange()),
+                                           "back to the filament's own retraction");
+    if (!gcode.empty())
+        m_object_block_give_back = 0.;
+    return gcode;
 }
 
 // By object, at both ends of a neutral block: the retraction every block of the object starts and ends with.

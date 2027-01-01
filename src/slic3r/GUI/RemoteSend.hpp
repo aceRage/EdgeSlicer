@@ -10,6 +10,7 @@
 
 #include "BambuSendDiagnosis.hpp"
 #include "GcodeArchive.hpp"
+#include "SnapmakerCloudRoute.hpp"
 #include "SnapmakerLan.hpp"
 #include "slic3r/Utils/ElegooCanvasMapping.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
@@ -62,7 +63,37 @@ struct Request
     // A Bambu preview: select and connect the printer to read its AMS live (live=1). Without it the
     // preview uses only what the PC already holds for that printer (SliceV1::CachedPrinter).
     bool        live { false };
+    // Work List PR 5: a queued job's send (prepare_from_payload). Its id, and the plate input
+    // fingerprint it was made from (plate print history is recorded only when the open project has
+    // exactly one plate with that fingerprint).
+    std::string worklist_job;
+    std::string worklist_input_hash;
+    // Work List PR 11: `mapping` is what was chosen when the job was queued and may leave filaments out
+    // (SnapmakerLan::complete_mapping fills them in). The confirm sheet's own mapping never does.
+    bool        complete_mapping { false };
+    // Work List PR 8b: an automatic start (the scheduler's ticket, trigger "auto"). For a Bambu
+    // printer the window must already have the printer selected and connected (nothing is selected),
+    // the send must be LAN-only start_local_print, and BambuReprint::auto_start_refusal() must pass
+    // against what the hub verified: `worklist_verified` (the ticket's overrides.verified) and the
+    // job's colour policy.
+    bool           worklist_auto { false };
+    nlohmann::json worklist_verified = nlohmann::json::array();
+    bool           worklist_colour_ignore { false };
+    // Work List PR 12: a U1 whose LAN card does not answer may be reached through the Device tab's
+    // Snapmaker cloud session (SnapmakerCloudRoute): the confirm sheet, which says so, and the start it led
+    // to. Never an automatic start.
+    bool           allow_cloud { false };
+    // Work List: the warnings the person ticked "Start anyway" for on the confirm sheet, by id
+    // (BambuReprint::Request::accepted_warnings). Never an automatic start, never a phone's.
+    std::vector<std::string> accepted_warnings;
 };
+
+// prepare_from_payload(): the way to the printer is gone (another printer on the Device tab, the session
+// lost). Nothing was sent; the job goes back to Waiting.
+constexpr int PREPARE_ROUTE_GONE = 423;
+// prepare_from_payload(): a warning a person may overrule came up that the Start did not accept. Nothing was sent;
+// the job goes back to Waiting, and the next Start's sheet shows the warning.
+constexpr int PREPARE_NEEDS_PERSON = 428;
 
 // Everything prepare() worked out on the GUI thread; run() only performs the transfer.
 struct Prepared
@@ -109,6 +140,10 @@ struct Prepared
     std::vector<SnapmakerLan::FileFilament> file_filaments;
     std::vector<int>                        mapping;      // toolhead per project filament, -1 = unused
     std::vector<SnapmakerLan::Toolhead>     toolheads;
+    // Work List PR 12: through the Snapmaker cloud instead, on this very session.
+    bool                                          cloud { false };
+    std::string                                   cloud_serial, cloud_note;
+    std::shared_ptr<SnapmakerCloudRoute::Session> cloud_session;
     // The printer preset's unload_filaments_at_end, for a Snapmaker tool changer. The flag cannot
     // ride in the G-code (the firmware refuses print_task_config commands while it is printing),
     // so it goes with the print start as END_UNLOAD_FILAMENT.
@@ -133,6 +168,11 @@ struct Prepared
     // Plate print history: the id of the entry archive_sent() recorded, so a print start that
     // follows an upload (a two-step host send, a Snapmaker LAN start) can upgrade it.
     std::string history_uid;
+    // Work List PR 5: this send is a queued job's (its id). Like a reprint (from_record) its bytes
+    // are a file kept on this PC, never the plater's; unlike one there is no archive record yet:
+    // archive_sent() archives it with source "worklist", and records plate history only for the
+    // matching open plate (`plate`, -1 when none).
+    std::string worklist_job;
 };
 
 struct Sink
@@ -181,6 +221,18 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
 // it talks to the printer, and only steps onto the GUI thread for the printer preset. Errors as
 // prepare(), plus 409 when the record's file is gone or the target printer is of another kind.
 std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_ptr<Prepared>& out);
+
+// Work List PR 5: the same as prepare_from_record(), for a payload that is not (yet) an archive
+// record - a queued job's frozen file. `payload` carries the file (path, file, size) and its
+// sidecar (WorkListDispatch::payload_sidecar: the target printer, filaments, mapping, nozzles); its
+// id stays empty. req.worklist_job must be set. Never reuses a file already on the printer, never
+// writes a reprint note. Any thread but the GUI one.
+std::pair<int, std::string> prepare_from_payload(const Request& req, const GcodeArchive::Record& payload, std::shared_ptr<Prepared>& out);
+// The Work List's confirm sheet for that payload: for a Bambu printer the reprint preview
+// (preview_record's sheet: the printer is selected, which connects it, as the send dialog does);
+// for the rest the plate send preview's sheet (toolheads, CANVAS, QIDI Box, or "none"). Nothing is
+// sent. Any thread but the GUI one.
+std::pair<int, std::string> preview_payload(const Request& req, const GcodeArchive::Record& payload, nlohmann::json& out);
 
 // A Bambu reprint's mapping sheet, before anything is sent: the record's job read back from its
 // .gcode.3mf, the target printer selected (and so connected, as picking it in the send dialog

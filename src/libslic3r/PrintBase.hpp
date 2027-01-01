@@ -238,12 +238,39 @@ public:
         // PR 3: the tower made overlaps an object, or came out larger than the pre-slice box (warn_mixed_layering_tower_placement()).
         // Raised in psSkirtBrim; own id.
         SlicingMixedLayeringTowerPlacement,
+        // Resin wells (ResinWells.hpp): areas left out or limited, and features switched off, one line per object. Raised in
+        // posEstimateCurledExtrusions, after the check of the whole plate; own id.
+        SlicingResinWells,
         // Consistent layer time PR 7: the automatic target refused in Low RAM mode, or turned into a ramp by the time
         // budget. Raised during export_gcode; appended, own id.
         SlicingConsistentLayerTimeAuto,
         // Sparse infill in a pattern that makes the printer vibrate, printed at a high acceleration (InfillVibration.hpp).
         // Raised during export_gcode; appended, own id. The user can switch it off (slicing_warning_switched_off()).
-        SlicingInfillVibration
+        SlicingInfillVibration,
+        // Dual-nozzle printers (BrimSkirtReach.hpp): the skirt laid per object because no nozzle reaches round the whole
+        // plate (raised in psSkirtBrim); a brim and a skirt cut at the edge of the reach of the nozzle that lays them
+        // (raised during export_gcode). Appended, own ids.
+        SlicingSkirtPerObjectForReach,
+        SlicingBrimCutToReach,
+        SlicingSkirtCutToReach,
+        // Object filament overrides PR 6: the override values that were ignored or limited
+        // (object_filament_override_notice_text()). Raised at the end of export_gcode; appended, own id.
+        SlicingObjectFilamentOverrides,
+        // Painted insets (PaintedInset.hpp): painted areas left out or limited, and features switched off, one line per object.
+        // Raised in posEstimateCurledExtrusions, after the check of the whole plate; appended, own id.
+        SlicingPaintedInsets,
+        // First layer calibration: its squares are on the plate, but the test is no longer active, so their Z offsets are
+        // not applied. Raised during export_gcode; appended, own id.
+        SlicingFirstLayerTestInactive,
+        // "No top layers" paint (NoTopLayers.hpp): painted areas that print solid all the same, and supports that stand on open ones, one
+        // line per object. Raised in posDetectOverhangsForLift, the last step of an object: it needs the infill and the supports. Own id.
+        SlicingNoTopLayers,
+        // Print by object with several copies: the pauses, filament changes and custom G-code at a height are left out.
+        // The same text as the validation warning, raised again during export_gcode. Appended, own id.
+        SlicingByObjectCustomGcodes,
+        // Tools primed in the model instead of on a prime tower (PrimeIntoModel.hpp): the plate is refused, or some tool
+        // changes got less than they need. Raised during export_gcode; appended, own id.
+        SlicingPrimeIntoModel
     };
 
     typedef size_t TimeStamp;
@@ -471,6 +498,7 @@ public:
     // Update list of warnings of the current milestone with a new warning.
     // The warning may already exist in the list, marked as current or not current.
     // If it already exists, mark it as current.
+    // With no active milestone (a fault of the caller) there is no list to update: the warning only goes to the log.
     // Return value:
     // 		Current milestone (StepType).
     // 		bool indicates whether the UI has to be updated or not.
@@ -478,6 +506,10 @@ public:
     {
         std::scoped_lock<std::mutex> lock(mtx);
         assert(m_step_active != -1);
+        if (m_step_active == -1) {
+            BOOST_LOG_TRIVIAL(error) << "Slicing warning raised with no active step: " << message;
+            return std::make_pair(static_cast<StepType>(0), false);
+        }
         StateWithWarnings &state = m_state[m_step_active];
         assert(state.state == STARTED);
         std::pair<StepType, bool> retval(static_cast<StepType>(m_step_active), true);

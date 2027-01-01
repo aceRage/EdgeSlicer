@@ -18,7 +18,7 @@ OBSOLETE_KEYS = {
     "retraction_distance_when_cut", "extruder_type", "internal_bridge_support_thickness",
     "extruder_clearance_max_radius", "top_area_threshold", "reduce_wall_solid_infill",
     "filament_load_time", "filament_unload_time", "smooth_coefficient",
-    "overhang_totally_speed", "silent_mode", "overhang_speed_classic"
+    "silent_mode", "overhang_speed_classic"
 }
 
 # Utility functions for printing messages in different colors.

@@ -127,6 +127,35 @@ TEST_CASE("Phase 4: scaling down averages the pixels a target pixel covers", "[M
     CHECK_FALSE(scale_down(RgbImage(), 1, 1).valid());
 }
 
+TEST_CASE("The 3D view goes into a window's picture around the windows that lie over it", "[Mcp][Image]")
+{
+    RgbImage window{6, 4, std::vector<unsigned char>(6 * 4 * 3, 1)};
+    const RgbImage view{5, 4, std::vector<unsigned char>(5 * 4 * 3, 9)};
+    const auto rows = [&window] {
+        std::vector<std::string> out;
+        for (int y = 0; y < window.height; ++y) {
+            out.emplace_back();
+            for (int x = 0; x < window.width; ++x)
+                out.back() += window.rgb[std::size_t(y * window.width + x) * 3 + 2] == 9 ? 'v' : '.';
+        }
+        return out;
+    };
+    SECTION("nothing over it, clipped to the picture")
+    {
+        paste(window, view, 2, 1);
+        CHECK(rows() == std::vector<std::string>{"......", "..vvvv", "..vvvv", "..vvvv"});
+        paste(window, view, -3, -3);
+        CHECK(rows() == std::vector<std::string>{"vv....", "..vvvv", "..vvvv", "..vvvv"});
+        paste(window, view, 40, 40);
+        CHECK(rows()[3] == "..vvvv");
+    }
+    SECTION("two columns that share a part, and one outside")
+    {
+        paste(window, view, 1, 0, {{0, 0, 3, 2}, {2, 1, 2, 2}, {5, 3, 9, 9}, {-9, -9, 2, 2}});
+        CHECK(rows() == std::vector<std::string>{"...vvv", "....vv", ".v..vv", ".vvvv."});
+    }
+}
+
 TEST_CASE("Phase 4: base64 pads as the standard says", "[Mcp][Image]")
 {
     CHECK(base64("") == "");

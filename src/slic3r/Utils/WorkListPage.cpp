@@ -1,5 +1,6 @@
 #include "WorkListPage.hpp"
 #include "WorkList.hpp"
+#include "WorkListDispatch.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -92,7 +93,11 @@ Message parse_message(const std::string& raw)
         if (!j.contains("id") || !j["id"].is_string() || !plain_id(j["id"].get<std::string>())) return m;
         if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
         json body = { { "rev", j["rev"] } };
-        // Only what the tab edits in this PR. Never a start rule, a mapping or a payload.
+        // Only what the tab edits. Never a state, a mapping or a payload. PR 7: the start rule.
+        if (j.contains("start")) {
+            if (!j["start"].is_string() || (j["start"] != "manual" && j["start"] != "auto")) return m;
+            body["start"] = j["start"];
+        }
         if (j.contains("hold")) {
             if (!j["hold"].is_boolean()) return m;
             body["hold"] = j["hold"];
@@ -123,6 +128,155 @@ Message parse_message(const std::string& raw)
         m.id   = j["id"].get<std::string>();
         m.rev  = j["rev"].get<long long>();
         m.body = body;
+        return m;
+    }
+    // PR 5. <rev>:<id> forms.
+    for (const auto& [prefix, kind] : { std::pair<const char*, Message::Kind>{ "worklist_handoff:", Message::Kind::HandOff },
+                                        { "worklist_requeue:", Message::Kind::Requeue },
+                                        { "worklist_printed:", Message::Kind::Printed } }) {
+        const size_t n = std::strlen(prefix);
+        if (raw.compare(0, n, prefix) != 0) continue;
+        const std::string rest = raw.substr(n);
+        const size_t      a    = rest.find(':');
+        long long         rev  = 0;
+        if (a == std::string::npos || !parse_rev(rest.substr(0, a), rev) || !plain_id(rest.substr(a + 1))) return m;
+        m.kind = kind;
+        m.rev  = rev;
+        m.id   = rest.substr(a + 1);
+        return m;
+    }
+    // PR 7: a lane resumed after a failure: <rev>:<printer id> (the id may carry colons).
+    if (raw.compare(0, 16, "worklist_resume:") == 0) {
+        const std::string rest = raw.substr(16);
+        const size_t      a    = rest.find(':');
+        long long         rev  = 0;
+        if (a == std::string::npos || !parse_rev(rest.substr(0, a), rev) || !WorkList::valid_target_id(rest.substr(a + 1))) return m;
+        m.kind = Message::Kind::Resume;
+        m.rev  = rev;
+        m.id   = rest.substr(a + 1);
+        m.body = { { "rev", rev } };
+        return m;
+    }
+    // PR 7: a printer's auto-start switch.
+    if (raw.compare(0, 14, "worklist_rule:") == 0) {
+        const json j = json::parse(raw.substr(14), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return m;
+        if (!j.contains("printer") || !j["printer"].is_string() || !WorkList::valid_target_id(j["printer"].get<std::string>())) return m;
+        if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
+        if (!j.contains("auto_start") || !j["auto_start"].is_boolean()) return m;
+        json body = { { "rev", j["rev"] }, { "auto_start", j["auto_start"] } };
+        if (j.contains("acknowledged")) {
+            if (!j["acknowledged"].is_boolean()) return m;
+            body["acknowledged"] = j["acknowledged"];
+        }
+        m.kind = Message::Kind::Rule;
+        m.id   = j["printer"].get<std::string>();
+        m.rev  = j["rev"].get<long long>();
+        m.body = body;
+        return m;
+    }
+    // PR 7: quiet hours.
+    if (raw.compare(0, 18, "worklist_settings:") == 0) {
+        const json j = json::parse(raw.substr(18), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return m;
+        if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
+        json body = { { "rev", j["rev"] } };
+        if (j.contains("quiet_hours")) {
+            const json& q = j["quiet_hours"];
+            if (q.is_null()) body["quiet_hours"] = nullptr;
+            else {
+                if (!q.is_object() || !q.contains("start_min") || !q.contains("end_min") || !q["start_min"].is_number_integer() ||
+                    !q["end_min"].is_number_integer())
+                    return m;
+                const long long a = q["start_min"].get<long long>(), b = q["end_min"].get<long long>();
+                if (a < 0 || a >= 1440 || b < 0 || b >= 1440 || a == b) return m;
+                body["quiet_hours"] = { { "start_min", a }, { "end_min", b } };
+            }
+        }
+        // PR 10: the hidden dispatcher switch (the page showed its warning first).
+        if (j.contains("hidden_dispatcher")) {
+            if (!j["hidden_dispatcher"].is_boolean()) return m;
+            body["hidden_dispatcher"] = j["hidden_dispatcher"];
+            if (j.contains("acknowledged")) {
+                if (!j["acknowledged"].is_boolean()) return m;
+                body["acknowledged"] = j["acknowledged"];
+            }
+        }
+        if (body.size() == 1) return m;
+        m.kind = Message::Kind::Settings;
+        m.rev  = j["rev"].get<long long>();
+        m.body = body;
+        return m;
+    }
+    // A Snapmaker's own address: SnapmakerLan::add judges it (never the cloud, and the printer must answer).
+    if (raw.compare(0, 21, "worklist_add_address:") == 0) {
+        const json j = json::parse(raw.substr(21), nullptr, false);
+        if (j.is_discarded() || !j.is_object() || !j.contains("address") || !j["address"].is_string()) return m;
+        const std::string a = j["address"].get<std::string>();
+        if (a.empty() || a.size() > 253) return m;
+        for (char c : a)
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == ':' || c == '-' || c == '_')) return m;
+        m.kind    = Message::Kind::AddAddress;
+        m.address = a;
+        return m;
+    }
+    if (raw.compare(0, 16, "worklist_export:") == 0) {
+        const std::string id = raw.substr(16);
+        if (!plain_id(id) || id.empty()) return m;
+        m.kind = Message::Kind::Export;
+        m.id   = id;
+        return m;
+    }
+    const bool preview = raw.compare(0, 23, "worklist_start_preview:") == 0;
+    if (preview || raw.compare(0, 15, "worklist_start:") == 0) {
+        const json j = json::parse(raw.substr(preview ? 23 : 15), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return m;
+        if (!j.contains("id") || !j["id"].is_string() || j["id"].get<std::string>().empty() || !plain_id(j["id"].get<std::string>())) return m;
+        std::string printer;
+        if (j.contains("printer")) {
+            if (!j["printer"].is_string()) return m;
+            printer = j["printer"].get<std::string>();
+            if (!printer.empty() && !WorkList::valid_target_id(printer)) return m;
+        }
+        // A wire the send takes: digits, ':', '-' and ',' only.
+        auto wire_ok = [](const json& v) {
+            if (!v.is_string() || v.get<std::string>().size() > 2000) return false;
+            for (char c : v.get<std::string>())
+                if (!((c >= '0' && c <= '9') || c == ':' || c == '-' || c == ',')) return false;
+            return true;
+        };
+        if (preview) {
+            m.kind    = Message::Kind::StartPreview;
+            m.id      = j["id"].get<std::string>();
+            m.printer = printer;
+            if (j.contains("mapping")) {
+                if (!wire_ok(j["mapping"]) || j["mapping"].get<std::string>().empty()) return Message();
+                m.body = json{ { "mapping", j["mapping"] } };
+            }
+            return m;
+        }
+        if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
+        // The tick is the person's: it must be there and true. The page never sends a dry run or a force.
+        if (!j.contains("plate_clear") || !j["plate_clear"].is_boolean() || !j["plate_clear"].get<bool>()) return m;
+        json body = { { "rev", j["rev"] }, { "confirm", true }, { "plate_clear", true } };
+        if (!printer.empty()) body["printer"] = printer;
+        for (const char* k : { "mapping", "ams_mapping" })
+            if (j.contains(k)) {
+                if (!wire_ok(j[k])) return m;
+                body[k] = j[k];
+            }
+        // PR 12: the sheet said that this send goes through the Snapmaker cloud.
+        if (j.contains("route") && j["route"] == "cloud") body["route"] = "cloud";
+        // The warnings the sheet showed and the person ticked, by id.
+        if (j.contains("accept_warnings")) {
+            if (!WorkListDispatch::valid_warning_ids(j["accept_warnings"])) return m;
+            body["accept_warnings"] = j["accept_warnings"];
+        }
+        m.kind    = Message::Kind::Start;
+        m.id      = j["id"].get<std::string>();
+        m.rev     = j["rev"].get<long long>();
+        m.printer = printer;
+        m.body    = body;
         return m;
     }
     return m;
@@ -177,6 +331,8 @@ long long parse_duration(const std::string& s)
     return have_num || !any ? 0 : total;
 }
 
+static bool wlp_ends_with_ci(const std::string& s, const char* suffix);
+
 static std::vector<int> split_ints(const std::string& s)
 {
     std::vector<int> out;
@@ -191,6 +347,23 @@ double sliced_nozzle(const FileMeta& meta, int tool)
     const size_t nozzle    = physical_extruder_for_filament(meta.nozzles.size(), filaments, meta.filament_map, unsigned(tool) + 1,
                                                             meta.nozzle_assignment);
     return nozzle < meta.nozzles.size() ? meta.nozzles[nozzle] : 0.;
+}
+
+std::string sliced_flow(const FileMeta& meta, int tool)
+{
+    if (tool < 0 || meta.filament_flows.empty()) return std::string();
+    // The slicer reads a filament past the end of the list as Standard (filament_volume_type_at).
+    return tool < (int) meta.filament_flows.size() ? meta.filament_flows[(size_t) tool] : std::string("standard");
+}
+
+void check_amounts(FileMeta& meta, const std::string& path)
+{
+    if (meta.filament_grams.empty() || wlp_ends_with_ci(path, ".3mf")) return;
+    for (int t : used_tools(path))
+        if (t >= (int) meta.filament_grams.size() || !(meta.filament_grams[(size_t) t] > 0)) {
+            meta.filament_grams.clear();
+            return;
+        }
 }
 
 std::set<int> used_tools(const std::string& path)
@@ -229,6 +402,16 @@ FileMeta read_gcode_meta(const std::string& text)
             m.filament_types = split(val, ";,");
         } else if (key == "filament_colour" && m.filament_colours.empty()) {
             m.filament_colours = split(val, ";,");
+        } else if (key == "filament used [g]" && m.filament_grams.empty()) {
+            for (const std::string& p : split(val, ",;")) {
+                char*        end = nullptr;
+                const double g   = strtod_decimal_point(p.c_str(), &end); // whatever the UI language's decimal sign
+                if (p.empty() || end == p.c_str() || !std::isfinite(g) || g < 0 || g > 1e6) {
+                    m.filament_grams.clear();
+                    break;
+                }
+                m.filament_grams.push_back(g);
+            }
         } else if (key == "filament_volume_type" && m.filament_flows.empty()) {
             m.filament_flows = split(val, ";,");
         } else if (key == "filament_nozzle_assignment" && m.nozzle_assignment.empty()) {
@@ -264,7 +447,7 @@ FileMeta read_3mf_meta(const std::string& project_settings, const std::string& s
         if (!model.empty() && model.front().size() <= 200) m.printer_model = trim(model.front());
         for (const std::string& p : strings("nozzle_diameter")) {
             char*        end = nullptr;
-            const double d   = std::strtod(p.c_str(), &end);
+            const double d   = strtod_decimal_point(p.c_str(), &end);
             if (p.empty() || end == p.c_str() || !std::isfinite(d) || d <= 0 || d > 5) {
                 m.nozzles.clear();
                 break;
@@ -283,6 +466,38 @@ FileMeta read_3mf_meta(const std::string& project_settings, const std::string& s
             long long    secs = 0;
             if (e != std::string::npos && parse_rev(slice_info.substr(b, e - b), secs)) m.estimated_time_s = secs;
         }
+    }
+    // <filament id="1" type="PLA" color="#FFFFFF" used_m="..." used_g="3.2"/> of the first plate: the
+    // filaments the print uses (id = project filament, from 1). Not listed = not used.
+    const size_t plate_end = slice_info.find("</plate>");
+    const std::string first = slice_info.substr(0, plate_end);
+    auto attr = [](const std::string& tag, const char* name) {
+        const std::string key = std::string(" ") + name + "=\"";
+        const size_t      a   = tag.find(key);
+        if (a == std::string::npos) return std::string();
+        const size_t b = a + key.size(), e = tag.find('"', b);
+        return e == std::string::npos ? std::string() : tag.substr(b, e - b);
+    };
+    std::vector<double> grams;
+    bool                bad = false;
+    for (size_t pos = first.find("<filament "); pos != std::string::npos; pos = first.find("<filament ", pos + 1)) {
+        const size_t      end = first.find('>', pos);
+        const std::string tag = first.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+        char*             e1  = nullptr;
+        const std::string ids = attr(tag, "id"), gs = attr(tag, "used_g");
+        const long        id  = std::strtol(ids.c_str(), &e1, 10);
+        char*             e2  = nullptr;
+        const double      g   = strtod_decimal_point(gs.c_str(), &e2);
+        if (ids.empty() || e1 == ids.c_str() || id < 1 || id > 256 || gs.empty() || e2 == gs.c_str() || !std::isfinite(g) || g < 0) {
+            bad = true;
+            break;
+        }
+        if (grams.size() < (size_t) id) grams.resize((size_t) id, 0.0);
+        grams[(size_t) id - 1] = g;
+    }
+    if (!bad && !grams.empty()) {
+        if (grams.size() < m.filament_types.size()) grams.resize(m.filament_types.size(), 0.0);
+        m.filament_grams = grams;
     }
     return m;
 }
@@ -329,6 +544,7 @@ static FileMeta wlp_read_gcode_3mf(const std::string& path)
             if (m.nozzles.empty()) m.nozzles = g.nozzles;
             if (m.filament_types.empty()) m.filament_types = g.filament_types;
             if (m.filament_colours.empty()) m.filament_colours = g.filament_colours;
+            if (m.filament_grams.empty()) m.filament_grams = g.filament_grams;
             if (m.estimated_time_s == 0) m.estimated_time_s = g.estimated_time_s;
             break;
         }
@@ -410,8 +626,10 @@ json page_rows(const json& rows, long long now)
         std::string model = str("model_key");
         if (model.empty()) model = str("model");
         std::string state = !p.online ? "offline" : stale || p.state.empty() ? "unknown" : p.state;
-        out.push_back({ { "id", id }, { "name", name }, { "model", model }, { "online", p.online }, { "state", state },
-                        { "plate_offered", !stale && WorkList::can_confirm_plate(p) } });
+        out.push_back({ { "id", id }, { "name", name }, { "model", model }, { "kind", p.kind }, { "online", p.online }, { "state", state },
+                        { "plate_offered", !stale && WorkList::can_confirm_plate(p) },
+                        { "can_send", WorkList::capability(p).can_send }, { "can_auto", WorkList::auto_rollout(p) },
+                        { "auto_why", WorkList::manual_only_reason(p) }, { "route", p.cloud_route ? "cloud" : "" } });
     }
     return out;
 }
@@ -422,8 +640,19 @@ json add_body(const std::string& path, const FileMeta& meta, const std::string& 
     for (double d : meta.nozzles) nozzles.push_back(d);
     json fil = json::array();
     for (size_t i = 0; i < meta.filament_types.size(); ++i)
+    {
         fil.push_back({ { "index", (int) i }, { "type", meta.filament_types[i] },
                         { "colour", i < meta.filament_colours.size() ? meta.filament_colours[i] : std::string() } });
+        // PR 6: the grams say which filaments the print uses (the checks skip the others).
+        if (meta.filament_grams.size() >= meta.filament_types.size()) fil.back()["grams"] = meta.filament_grams[i];
+        // A .gcode header lists its filaments by the G-code's tools, so filament i is tool i.
+        if (!wlp_ends_with_ci(path, ".3mf")) {
+            const double nozzle = sliced_nozzle(meta, (int) i);
+            if (nozzle > 0) fil.back()["nozzle"] = nozzle;
+            const std::string flow = sliced_flow(meta, (int) i);
+            if (!flow.empty()) fil.back()["flow"] = flow;
+        }
+    }
     const size_t slash = path.find_last_of("/\\");
     std::string  title = slash == std::string::npos ? path : path.substr(slash + 1);
     json        job   = { { "title", title },

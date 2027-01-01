@@ -119,16 +119,21 @@ bool print_window(HWND hwnd, int width, int height, UINT flags, std::vector<unsi
     return ok;
 }
 
-// Copies `src` into `dst` at (x, y), clipped to `dst`.
-void paste(RgbImage& dst, const RgbImage& src, int x, int y)
+// The windows that lie over `child` in `top` (a compact column of the sidebar over the 3D view), in pixels from `frame`. As
+// Windows clips what is drawn: a window above counts where the one below it has WS_CLIPSIBLINGS.
+std::vector<ImageRect> windows_over(HWND child, HWND top, const RECT& frame)
 {
-    const int x0 = (std::max)(0, x), y0 = (std::max)(0, y);
-    const int x1 = (std::min)(dst.width, x + src.width), y1 = (std::min)(dst.height, y + src.height);
-    if (x1 <= x0 || y1 <= y0)
-        return;
-    for (int row = y0; row < y1; ++row)
-        std::memcpy(dst.rgb.data() + (std::size_t(row) * std::size_t(dst.width) + std::size_t(x0)) * 3,
-                    src.rgb.data() + (std::size_t(row - y) * std::size_t(src.width) + std::size_t(x0 - x)) * 3, std::size_t(x1 - x0) * 3);
+    std::vector<ImageRect> out;
+    for (HWND level = child; level != nullptr && level != top; level = ::GetAncestor(level, GA_PARENT)) {
+        if ((::GetWindowLongPtr(level, GWL_STYLE) & WS_CLIPSIBLINGS) == 0)
+            continue;
+        for (HWND above = ::GetWindow(level, GW_HWNDPREV); above != nullptr; above = ::GetWindow(above, GW_HWNDPREV)) {
+            RECT rect;
+            if (::IsWindowVisible(above) && ::GetWindowRect(above, &rect))
+                out.push_back({int(rect.left - frame.left), int(rect.top - frame.top), int(rect.right - rect.left), int(rect.bottom - rect.top)});
+        }
+    }
+    return out;
 }
 
 void add_note(WindowCapture& out, const std::string& text)
@@ -141,7 +146,7 @@ void add_note(WindowCapture& out, const std::string& text)
 
 bool window_capture_supported() { return true; }
 
-bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& err, std::string& code)
+bool capture_window(wxNonOwnedWindow& window, WindowCapture& out, std::string& err, std::string& code)
 {
     out        = WindowCapture();
     out.source = "print_window";
@@ -160,7 +165,8 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
         code = "not_own_window";
         return false;
     }
-    if (!window.IsShown() || window.IsIconized() || !::IsWindowVisible(hwnd)) {
+    const auto* tlw = dynamic_cast<wxTopLevelWindow*>(&window);
+    if (!window.IsShown() || (tlw != nullptr && tlw->IsIconized()) || !::IsWindowVisible(hwnd)) {
         err  = "The window is minimized or hidden";
         code = "not_shown";
         return false;
@@ -218,7 +224,7 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
             WindowCapture view;
             std::string   view_err, view_code;
             if (capture_canvas(*canvas, view, view_err, view_code))
-                paste(out.image, view.image, origin.x - frame.left, origin.y - frame.top);
+                paste(out.image, view.image, origin.x - frame.left, origin.y - frame.top, windows_over(canvas_hwnd, hwnd, frame));
             else
                 add_note(out, "the 3D view's area is not drawn: " + view_err);
         }
@@ -230,7 +236,7 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
 
 bool window_capture_supported() { return false; }
 
-bool capture_window(wxTopLevelWindow&, WindowCapture& out, std::string& err, std::string& code)
+bool capture_window(wxNonOwnedWindow&, WindowCapture& out, std::string& err, std::string& code)
 {
     out  = WindowCapture();
     err  = "Window pictures are made on Windows and macOS only in this build; target \"canvas\" gives the 3D view everywhere";

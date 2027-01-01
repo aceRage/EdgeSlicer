@@ -171,6 +171,15 @@ void                start_discovery();
 // address answers as a Snapmaker is that printer, with the camera's alias as its name. Bambu
 // cameras are left alone - those printers arrive through the device manager.
 void                merge_stream_devices();
+// A printer the app has just asked who it is at `d.ip` (identify_at) and which answered as `d.id`: kept
+// as a LAN card, or moved to that address. "Remove printer" still holds, and the cloud is never an address.
+void                remember(const Device& d, const std::string& source);
+// The network half of the search the phone's printer list makes: the mDNS pass and the cameras.
+// Any thread but the GUI one.
+void                search_network();
+// The whole search (the Device tab's devices, then search_network() on a worker), for a view that shows
+// Snapmaker printers. GUI thread; returns at once. One at a time and at most once a minute.
+void                search_in_background();
 
 // ---- live state ----
 // (temperature, target) of extruder, extruder1, ... in a /printer/objects/query status object, in
@@ -180,6 +189,13 @@ std::vector<std::pair<double, double>> nozzle_temps_of(const nlohmann::json& sta
 // The toolheads of a /printer/objects/query status object: print_task_config's per-toolhead arrays
 // and each extruder's nozzle.
 std::vector<Toolhead> toolheads_of(const nlohmann::json& status_obj);
+// The objects a status query asks for ("print_stats&display_status&..."), and what the answer's status
+// object says, but for the progress (print_stats, the heaters, the controls, the print's objects). Shared
+// by the LAN probe and the Snapmaker cloud route.
+std::string           status_query();
+void                  read_status(const nlohmann::json& status_obj, Status& s);
+// The `toolheads` of a printer row.
+nlohmann::json        toolheads_json(const std::vector<Toolhead>& heads);
 // Probes the printer, at most once every few seconds per device. Online/offline follows Presence:
 // a probe that does not answer leaves a printer that was online online (with its last reading)
 // until it has missed FAILS_TO_OFFLINE probes or been silent for SILENCE_MS.
@@ -264,6 +280,9 @@ std::string nozzle_misfit(const FileFilament& filament, const Toolhead& head);
 // one that fits, else the choice without the nozzle: both are refused by the send with the reason.
 // Returns one toolhead per filament (-1 for a filament the file does not use).
 std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads);
+// A mapping that names only some of the used filaments (the Prepare tab's toolhead choice, which may be
+// for one filament of three): the others get auto_match()'s toolhead, on one nobody named when it can.
+void             complete_mapping(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads, std::vector<int>& mapping);
 
 // POST /printer/gcode/script?script= - one or more macros, run at once. The transport every
 // task-config command below travels on.

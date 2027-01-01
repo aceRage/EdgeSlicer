@@ -22,11 +22,22 @@ and has a control port of its own, so a test can change how the "printer" behave
   GET /fake/mode?m=slow&delay=6     answer every printer request after `delay` seconds
   GET /fake/mode?m=down             stop listening on the printer port (connection refused)
   GET /fake/mode?m=up               listen again and answer at once (same as normal)
-  GET /fake/state?state=printing    what print_stats.state says (standby, printing, paused, ...)
+  GET /fake/state?state=printing    what print_stats.state says (standby, printing, paused, complete,
+                                    cancelled, error); &file=a.gcode also names the job print_stats shows
+                                    (Work List PR 5: a print can be walked to its end). The job's name
+                                    stays shown in complete / cancelled / error, as Klipper keeps it.
+  GET /fake/strict?on=1             refuse /printer/print/start while printing or paused (400), as a
+                                    real printer does (off by default: older tests start at will)
+  GET /fake/fail_start?on=1         answer /printer/print/start with 500 and start nothing (Work List
+                                    PR 7: an automatic send that fails after its upload)
   GET /fake/stats                   {"mode":..., "requests": {path: count}}
   GET /fake/files                   {"files": {name: size}, "started": [names], "uploads": n, "deleted": [names]}
   GET /fake/add?name=a.gcode&size=n put a file there without an upload
-  GET /fake/reset                   forget every file and start, state standby
+  GET /fake/reset                   forget every file and start, state standby (the nozzle stays)
+  GET /fake/nozzle?d=0.6            the nozzle diameter every toolhead reports (default 0.4)
+  GET /fake/hold_upload?on=1        keep every upload's answer back (the file is stored first) until
+                                    on=0 or 300 s (Work List PR 10: a send that is cut mid-upload);
+                                    /fake/files "holding" counts the uploads waiting right now
 
 Nothing here ever talks to a real printer: both ports bind to 127.0.0.1 only.
 
@@ -43,7 +54,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 LOCK = threading.Lock()
 STATE = {"mode": "normal", "delay": 0.0, "state": "printing", "requests": {},
-         "files": {}, "started": [], "uploads": 0, "current": "", "deleted": []}
+         "files": {}, "started": [], "uploads": 0, "current": "", "deleted": [], "strict": False,
+         "nozzle": 0.4, "fail_start": False, "hold_upload": False, "holding": 0}
 ARGS = None
 # server.files.metadata for the job a fresh fake prints (fake_job.gcode): body 100000..900000 of a
 # 1 MB file and a 3600 s slicer estimate, so at file_position 300000 the hub should say 25 % and
@@ -85,7 +97,8 @@ def query_status(state):
     status = {
         "print_stats": {
             "state": state,
-            "filename": (STATE["current"] or "fake_job.gcode") if state in ("printing", "paused") else "",
+            "filename": (STATE["current"] or "fake_job.gcode") if state in ("printing", "paused")
+                        else (STATE["current"] if state in ("complete", "cancelled", "error") else ""),
             "message": "",
             "print_duration": 600.0,
             "total_duration": 640.0,
@@ -110,7 +123,7 @@ def query_status(state):
     }
     for i, (t, target) in enumerate(temps):
         status["extruder" if i == 0 else "extruder%d" % i] = {
-            "temperature": t, "target": target, "nozzle_diameter": 0.4}
+            "temperature": t, "target": target, "nozzle_diameter": STATE["nozzle"]}
     return {"result": {"eventtime": time.time(), "status": status}}
 
 
@@ -188,12 +201,32 @@ class Printer(BaseHTTPRequestHandler):
             with LOCK:
                 STATE["files"][name] = len(data)
                 STATE["uploads"] += 1
+                hold = STATE["hold_upload"]
+                if hold:
+                    STATE["holding"] += 1
+            if hold:
+                t0 = time.time()
+                while time.time() - t0 < 300:
+                    with LOCK:
+                        if not STATE["hold_upload"]:
+                            break
+                    time.sleep(0.2)
+                with LOCK:
+                    STATE["holding"] -= 1
+                try:
+                    return reply(self, 201, {"result": {"item": {"path": name, "root": "gcodes"}, "action": "create_file"}})
+                except OSError:
+                    return None  # the sender went away while it was held
             return reply(self, 201, {"result": {"item": {"path": name, "root": "gcodes"}, "action": "create_file"}})
         if u.path == "/printer/print/start":
             name = q.get("filename", "")
             with LOCK:
                 if name not in STATE["files"]:
                     return reply(self, 404, {"error": {"code": 404, "message": "File not found: " + name}})
+                if STATE["fail_start"]:
+                    return reply(self, 500, {"error": {"code": 500, "message": "Internal error (fake fail_start)"}})
+                if STATE["strict"] and STATE["state"] in ("printing", "paused"):
+                    return reply(self, 400, {"error": {"code": 400, "message": "Printer is busy"}})
                 STATE["started"].append(name)
                 STATE["current"] = name
                 STATE["state"] = "printing"
@@ -281,11 +314,34 @@ class Control(BaseHTTPRequestHandler):
         if u.path == "/fake/state":
             with LOCK:
                 STATE["state"] = q.get("state", "standby")
-            return reply(self, 200, {"state": STATE["state"]})
+                if "file" in q:
+                    STATE["current"] = q["file"]
+            return reply(self, 200, {"state": STATE["state"], "file": STATE["current"]})
+        if u.path == "/fake/nozzle":
+            with LOCK:
+                try:
+                    STATE["nozzle"] = float(q.get("d", "0.4"))
+                except ValueError:
+                    return reply(self, 400, {"error": "d must be a number"})
+            return reply(self, 200, {"nozzle": STATE["nozzle"]})
+        if u.path == "/fake/strict":
+            with LOCK:
+                STATE["strict"] = q.get("on", "1") == "1"
+            return reply(self, 200, {"strict": STATE["strict"]})
+        if u.path == "/fake/fail_start":
+            with LOCK:
+                STATE["fail_start"] = q.get("on", "1") == "1"
+            return reply(self, 200, {"fail_start": STATE["fail_start"]})
+        if u.path == "/fake/hold_upload":
+            with LOCK:
+                STATE["hold_upload"] = q.get("on", "1") == "1"
+            return reply(self, 200, {"hold_upload": STATE["hold_upload"]})
         if u.path == "/fake/files":
             with LOCK:
                 return reply(self, 200, {"files": dict(STATE["files"]), "started": list(STATE["started"]),
-                                         "uploads": STATE["uploads"], "deleted": list(STATE["deleted"])})
+                                         "uploads": STATE["uploads"], "deleted": list(STATE["deleted"]),
+                                         "holding": STATE["holding"],
+                                         "state": STATE["state"], "current": STATE["current"]})
         if u.path == "/fake/add":
             with LOCK:
                 STATE["files"][q.get("name", "added.gcode")] = int(q.get("size", "1000"))

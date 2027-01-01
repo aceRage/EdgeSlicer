@@ -8,6 +8,11 @@
 #include <map>
 #include <utility>
 
+// Marks a text for translation; the dialog translates it.
+#ifndef L
+#define L(s) s
+#endif
+
 namespace Slic3r {
 namespace StartupSound {
 
@@ -102,7 +107,7 @@ bool parse_track(Reader &r, std::vector<RawNote> &notes, std::vector<Tempo> &tem
         if (status < 0x80) {
             // Running status: this byte is the first data byte.
             if (running_status == 0) {
-                error = "MIDI: data byte without a status byte";
+                error = L("MIDI: data byte without a status byte");
                 return false;
             }
             --r.pos;
@@ -128,7 +133,7 @@ bool parse_track(Reader &r, std::vector<RawNote> &notes, std::vector<Tempo> &tem
         }
         if (status >= 0xF0) {
             // System common / real-time messages do not belong in a file.
-            error = "MIDI: unexpected system message";
+            error = L("MIDI: unexpected system message");
             return false;
         }
         running_status       = status;
@@ -154,7 +159,7 @@ bool parse_track(Reader &r, std::vector<RawNote> &notes, std::vector<Tempo> &tem
             if (notes.size() < MAX_NOTES)
                 notes.push_back({on.first, std::max(tick, on.first), kv.first % 128, on.second, kv.first / 128});
     if (!r.ok) {
-        error = "MIDI: track data is cut short";
+        error = L("MIDI: track data is cut short");
         return false;
     }
     return true;
@@ -236,13 +241,13 @@ bool parse_midi(const std::vector<uint8_t> &bytes, std::vector<MidiNote> &out, s
     error.clear();
     Reader r{bytes.data(), bytes.size()};
     if (bytes.size() < 14 || bytes[0] != 'M' || bytes[1] != 'T' || bytes[2] != 'h' || bytes[3] != 'd') {
-        error = "Not a MIDI file";
+        error = L("Not a MIDI file");
         return false;
     }
     r.skip(4);
     const uint32_t header_len = r.be(4);
     if (!r.ok || header_len < 6) {
-        error = "MIDI: bad header";
+        error = L("MIDI: bad header");
         return false;
     }
     const uint32_t format   = r.be(2);
@@ -250,15 +255,15 @@ bool parse_midi(const std::vector<uint8_t> &bytes, std::vector<MidiNote> &out, s
     const uint32_t division = r.be(2);
     r.skip(header_len - 6);
     if (!r.ok) {
-        error = "MIDI: bad header";
+        error = L("MIDI: bad header");
         return false;
     }
     if (format > 1) {
-        error = "MIDI format 2 (independent sequences) is not supported; save the file as format 0 or 1";
+        error = L("MIDI format 2 (independent sequences) is not supported; save the file as format 0 or 1");
         return false;
     }
     if (division == 0) {
-        error = "MIDI: bad time division";
+        error = L("MIDI: bad time division");
         return false;
     }
 
@@ -276,7 +281,7 @@ bool parse_midi(const std::vector<uint8_t> &bytes, std::vector<MidiNote> &out, s
             if (!parse_track(tr, raw, tempos, error))
                 return false;
             if (len > available) {
-                error = "MIDI: track data is cut short";
+                error = L("MIDI: track data is cut short");
                 return false;
             }
             ++tracks;
@@ -286,7 +291,7 @@ bool parse_midi(const std::vector<uint8_t> &bytes, std::vector<MidiNote> &out, s
         r.skip(len);
     }
     if (tracks == 0) {
-        error = "MIDI: no tracks";
+        error = L("MIDI: no tracks");
         return false;
     }
 
@@ -297,7 +302,7 @@ bool parse_midi(const std::vector<uint8_t> &bytes, std::vector<MidiNote> &out, s
         const double fps      = fps_code == 29 ? 29.97 : double(fps_code);
         const int    tpf      = int(division & 0xFF);
         if (fps <= 0. || tpf <= 0) {
-            error = "MIDI: bad time division";
+            error = L("MIDI: bad time division");
             return false;
         }
         const double ticks_per_s = fps * tpf;
@@ -518,7 +523,7 @@ Result midi_to_steps(const std::vector<uint8_t> &bytes, const Options &opt)
     }
     Result r = convert(notes, opt);
     if (r.steps.empty())
-        r.error = "The MIDI file has no playable notes";
+        r.error = L("The MIDI file has no playable notes");
     return r;
 }
 

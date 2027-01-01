@@ -4,6 +4,7 @@
 
 #include "OBJ.hpp"
 #include "objparser.hpp"
+#include "ResourcePathUtils.hpp"
 
 #include <array>
 #include <string>
@@ -42,22 +43,16 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
                 continue;
             }
             exist_mtl = true;
-            bool                    mtl_name_is_path = false;
-            boost::filesystem::path mtl_abs_path(mtl_name);
-            if (boost::filesystem::exists(mtl_abs_path)) {
-                mtl_name_is_path = true;
-            }
-            boost::filesystem::path mtl_path;
-            if (!mtl_name_is_path) {
-                boost::filesystem::path full_path(path);
-                std::string             dir = full_path.parent_path().string();
-                auto                    mtl_file = dir + "/" + mtl_name;
-                boost::filesystem::path temp_mtl_path(mtl_file);
-                mtl_path = temp_mtl_path;
-            }
+            // Edge: the .mtl is taken only from the OBJ's own folder (a relative name, or an absolute one that lies
+            // inside it, else a file of the same name next to the OBJ). The old code called exists() on whatever the
+            // line said, so an mtllib naming \\host\share made Windows contact that machine (MCP / phone imports).
+            const boost::filesystem::path obj_dir =
+                boost::filesystem::absolute(boost::filesystem::path(path)).parent_path();
+            const boost::filesystem::path mtl_found =
+                resource_path::resolve_external_resource_path(obj_dir, mtl_name, "load_obj");
             // Orca #15406: keep the string alive; c_str() of a temporary dangled.
-            const std::string _mtl_path = (mtl_name_is_path ? mtl_abs_path : mtl_path).string();
-            if (boost::filesystem::exists(mtl_name_is_path ? mtl_abs_path : mtl_path)) {
+            const std::string _mtl_path = mtl_found.empty() ? mtl_name : mtl_found.string();
+            if (!mtl_found.empty()) {
                 if (!ObjParser::mtlparse(_mtl_path.c_str(), mtl_data)) {
                     BOOST_LOG_TRIVIAL(error) << "load_obj:load_mtl: failed to parse " << _mtl_path;
                     message = _L("load mtl in obj: failed to parse");

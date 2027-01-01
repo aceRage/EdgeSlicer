@@ -31,6 +31,7 @@
 #include "Widgets/Button.hpp"
 #include "Widgets/StepCtrl.hpp"
 #include "Widgets/CheckBox.hpp"
+#include "CalibrationButton.hpp"
 
 namespace Slic3r { namespace GUI {
 
@@ -58,6 +59,7 @@ public:
     std::vector<int> last_stage_list_info; 
     int              m_state{0};
     void             update_cali(MachineObject *obj);
+    CalibrationButton button_state(MachineObject *obj);
     bool             is_stage_list_info_changed(MachineObject *obj);
     void             on_start_calibration(wxMouseEvent &event);
     void             update_machine_obj(MachineObject *obj);
