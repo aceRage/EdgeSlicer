@@ -4395,6 +4395,23 @@ void MainFrame::init_menubar_as_editor()
             },
             this);
 
+        // What the right-click menu of each section's title has: a section whose title is out of sight comes back from here.
+        auto *     sections_menu = new wxMenu();
+        const auto sidebar_shown = [this]() {
+            return (m_tabpanel->GetSelection() == TabPosition::tp3DEditor || m_tabpanel->GetSelection() == TabPosition::tpPreview) &&
+                   m_plater->is_sidebar_enabled();
+        };
+        for (const SidebarSections::Section section : SidebarSections::ALL) {
+            auto *section_menu = new wxMenu();
+            for (const SidebarSections::Move move : SidebarSections::MOVES)
+                append_menu_item(
+                    section_menu, wxID_ANY, Sidebar::section_move_label(move), wxEmptyString,
+                    [this, section, move](wxCommandEvent &) { m_plater->move_sidebar_section(section, move); }, "", this,
+                    [this, section, move, sidebar_shown]() { return sidebar_shown() && m_plater->can_move_sidebar_section(section, move); }, this);
+            append_submenu(sections_menu, section_menu, wxID_ANY, Sidebar::section_title(section), wxEmptyString, "", sidebar_shown, this);
+        }
+        append_submenu(viewMenu, sections_menu, wxID_ANY, _L("Sidebar sections"), wxEmptyString, "", sidebar_shown, this);
+
         // Window size presets and the aspect-ratio lock, for screen recording.
         append_window_size_menu(viewMenu);
 

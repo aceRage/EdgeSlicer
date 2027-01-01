@@ -91,6 +91,7 @@ class DailyTipsWindow;
 struct Camera;
 class GLToolbar;
 class PlaterPresetComboBox;
+class SidebarColumn;
 class PartPlateList;
 
 using t_optgroups = std::vector <std::shared_ptr<ConfigOptionsGroup>>;
@@ -333,6 +334,17 @@ public:
     wxPanel*                scrolled_panel();
     // One section with its title: the window that moves as a whole.
     wxPanel*                section_panel(SidebarSections::Section section) const;
+    // The columns the sections are in. Column 0 is in this window; the others are windows of their own, hidden while empty.
+    SidebarColumn*          column(size_t index) const;
+    wxWindow*               column_window(size_t index) const; // what moves with the column: for 0 this window
+    wxWindow*               column_window(SidebarSections::Section section) const; // also the parent of its dialogs
+    const SidebarSections::Arrangement& arrangement() const;
+    // The windows only; Plater::priv shows and places the columns.
+    void                    place_sections(const SidebarSections::Arrangement &arrangement);
+    static wxString         section_title(SidebarSections::Section section);
+    static wxString         section_move_label(SidebarSections::Move move);
+    // The right-click menu of a section's title.
+    void                    popup_section_menu(SidebarSections::Section section, wxWindow *title, const wxPoint &screen_pos);
     // After a change of the section's height or content.
     void                    relayout_section(SidebarSections::Section section);
     void                    relayout_sections();
@@ -376,7 +388,14 @@ public:
     const std::vector<std::string>& get_bed_type_combo_enum_values() const { return m_bed_type_combo_enum_values; }
     ComboBox*                       get_bed_type_combox() { return m_bed_type_list; }
 
+protected:
+    // The other columns too: what freezes the sidebar changes rows that may be in one of them.
+    void DoFreeze() override;
+    void DoThaw() override;
+
 private:
+    void fill_columns();
+
     struct priv;
     std::unique_ptr<priv> p;
 
@@ -676,7 +695,19 @@ public:
     void enable_sidebar(bool enabled);
     bool is_sidebar_collapsed() const;
     void collapse_sidebar(bool collapse);
+    // Of the column with the collapse button: the first docked one. None: every column floats.
     Sidebar::DockingState get_sidebar_docking_state() const;
+    // Of the column the section is in.
+    Sidebar::DockingState get_section_docking_state(SidebarSections::Section section) const;
+
+    // Moving the sidebar's sections (their titles' right-click menu, View > Sidebar sections). A move happens after the
+    // current event. `screen_pos`: where the menu was opened, for a new window.
+    bool can_move_sidebar_section(SidebarSections::Section section, SidebarSections::Move move) const;
+    void move_sidebar_section(SidebarSections::Section section, SidebarSections::Move move, const wxPoint &screen_pos = wxDefaultPosition);
+    // A section in a window of its own comes to the front.
+    void raise_sidebar_section(SidebarSections::Section section);
+    // ... and a collapsed sidebar opens: something in the section is about to be shown.
+    void reveal_sidebar_section(SidebarSections::Section section);
 
     void reset_window_layout();
 
