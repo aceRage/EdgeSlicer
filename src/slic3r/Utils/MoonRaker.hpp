@@ -343,7 +343,9 @@ private:
                         const nlohmann::json& params,
                         bool need_response,
                         std::function<void(const nlohmann::json& response)> callback,
-                        std::function<void()> timeout_callback);
+                        std::function<void()> timeout_callback,
+                        const std::string& only_serial = std::string(), // not empty: to this printer or not at all
+                        bool* handed_over = nullptr);                   // set once the message went to the MQTT client
 
     bool add_response_target(int64_t id,
                            std::function<void(const nlohmann::json&)> callback,
@@ -388,6 +390,20 @@ public:
     // does it itself; a caller that handed over an already-connected engine (set_engine) has to
     // ask, or no reply to a request would ever come back.
     bool subscribe_device_topics(std::string& msg);
+
+    // The Work List's cloud route (GUI/SnapmakerCloudRoute.hpp). One request to the printer `serial`
+    // and to no other: the session's serial is compared where the topic is built, since the Device tab
+    // can be given another printer at any moment. NotSent = nothing was published; Failed = the MQTT
+    // client did not confirm it took the message. `callback` hears {"data": ...}, {"error": ...} or, after
+    // the usual 80 s, {"error": "timeout"}.
+    enum class SerialRequest { NotSent, Failed, Sent };
+    SerialRequest request_to_serial(const std::string& serial, const std::string& method, const nlohmann::json& params,
+                                    std::function<void(const nlohmann::json&)> callback);
+    // The MQTT session is up now (check_sn_arrived() only says that a serial is known).
+    bool          session_connected();
+    // Hear every printer notification with the serial it came from (the page callbacks carry none).
+    static int    add_notification_tap(std::function<void(const std::string& serial, const std::string& method, const nlohmann::json& params)> tap);
+    static void   remove_notification_tap(int id);
 
     // Wait up to timeout_ms for this printer's response topic to be subscribed on the engine in
     // use (the Device page subscribes it itself, on another worker). True once it is.
