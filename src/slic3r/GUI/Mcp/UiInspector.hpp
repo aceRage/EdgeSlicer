@@ -97,6 +97,24 @@ struct SentInput
     nlohmann::json result = nlohmann::json::object();
 };
 
+// A place for UiInspector::drag(): a point in an element (0 to 1 across and down it), or, without a ref, a pixel of the main
+// window, counted as widget_list counts.
+struct DragPlace
+{
+    std::string ref;
+    double      across = 0.5, down = 0.5;
+    int         x = 0, y = 0;
+};
+
+struct DragCall
+{
+    std::optional<DragPlace> from; // nothing: go on with the drag that `hold` left
+    DragPlace                to;
+    int                      steps = 8;
+    bool                     shift = false, ctrl = false, alt = false;
+    bool                     hold  = false; // leave the button down
+};
+
 struct SnapshotOptions
 {
     std::string root = "all"; // all | main | dialog | popup
@@ -171,6 +189,11 @@ public:
     // that opens over it comes between the two and takes the release. Our own Button and SideButton only (unsupported).
     // Queued, with its answer in `sent`: `pressed`, then `released` and `acted` (its click was raised). Throws as click() does.
     nlohmann::json press_then_release(const std::string& ref, const std::shared_ptr<SentInput>& sent);
+    // Presses the left button at a place, moves in steps to another and lets go there: the window under the first place gets
+    // the events, or the one that takes the mouse meanwhile. Only in this process: the real pointer and the real button do
+    // not change, so code that asks the system for them does not see the drag. Queued, with its answer in `sent`. Throws as
+    // click() does; the 3D view and web pages have tools of their own (unsupported).
+    nlohmann::json drag(const DragCall& call, const std::shared_ptr<SentInput>& sent);
     // The canvas and the ImGui id of an item in the 3D view, or nothing for a ref of any other kind or a stale one.
     std::optional<std::pair<GLCanvas3D*, unsigned>> imgui_target(const std::string& ref) const;
 
@@ -197,6 +220,9 @@ private:
     ModalTracker&             m_modals;
     std::function<uint64_t()> m_ui_generation;
     RefTable<UiTarget>        m_refs;
+    // drag() with `hold`: the window that gets the next events, and where the pointer is on the screen.
+    wxWeakRef<wxWindow>       m_drag_window;
+    wxPoint                   m_drag_at;
 };
 
 // The top-level window a window belongs to; for one in a popup, the window the popup opened from.

@@ -2729,6 +2729,121 @@ json UiInspector::take_focus(const std::string& ref, const std::shared_ptr<SentI
 
 namespace {
 
+// The topmost window of `w` at a place on the screen: where windows overlap, the one made last is on top.
+wxWindow* topmost_at(wxWindow* w, const wxPoint& at)
+{
+    for (bool deeper = true; deeper;) {
+        deeper               = false;
+        const auto& children = w->GetChildren();
+        for (auto it = children.rbegin(); it != children.rend(); ++it)
+            if (wxWindow* child = *it; child->IsShown() && !ends_clipping(child) && !skipped_by_walks(child) && child->GetScreenRect().Contains(at)) {
+                w      = child;
+                deeper = true;
+                break;
+            }
+    }
+    return w;
+}
+
+void send_drag_event(wxWindow* w, wxEventType type, const wxPoint& screen, const DragCall& call)
+{
+    wxMouseEvent  event(type);
+    const wxPoint at = w->ScreenToClient(screen);
+    event.SetEventObject(w);
+    event.SetId(w->GetId());
+    event.m_x           = at.x;
+    event.m_y           = at.y;
+    event.m_leftDown    = type != wxEVT_LEFT_UP;
+    event.m_shiftDown   = call.shift;
+    event.m_controlDown = call.ctrl;
+    event.m_altDown     = call.alt;
+    w->GetEventHandler()->ProcessEvent(event);
+}
+
+} // namespace
+
+json UiInspector::drag(const DragCall& call, const std::shared_ptr<SentInput>& sent)
+{
+    wxWindow* const main = wxGetApp().mainframe;
+    if (main == nullptr)
+        throw ToolFailure("There is no main window", {{"code", "not_shown"}});
+    const auto on_screen = [this, main](const DragPlace& place) {
+        if (place.ref.empty())
+            return main->ClientToScreen(wxPoint(place.x, place.y));
+        const UiTarget& t = input_target(place.ref);
+        if (t.kind != UiTarget::Kind::Window || t.page >= 0)
+            throw ToolFailure("widget_drag goes from and to windows and controls; give x and y for a place in between", {{"code", "unsupported"}});
+        const wxRect rect = usable_window(t, true)->GetScreenRect();
+        return wxPoint(rect.x + int(place.across * std::max(0, rect.width - 1)), rect.y + int(place.down * std::max(0, rect.height - 1)));
+    };
+
+    wxWindow* pressed = nullptr;
+    wxPoint   start   = m_drag_at;
+    if (call.from) {
+        if (m_drag_window.get() != nullptr)
+            throw ToolFailure("The button is still down from a drag with hold: leave out `from` to go on with it", {{"code", "button_held"}});
+        start   = on_screen(*call.from);
+        pressed = topmost_at(call.from->ref.empty() ? main : usable_window(input_target(call.from->ref)), start);
+        for (wxWindow* x = pressed; x != nullptr && !ends_clipping(x); x = x->GetParent()) {
+            const std::string kind = kind_of(x);
+            if (kind == "canvas" || kind == "webview")
+                throw ToolFailure(kind == "canvas" ? "canvas_drag drags in the 3D view" : "A web page takes no drag", {{"code", "unsupported"}});
+        }
+        if (hidden_from_automation(pressed))
+            throw ToolFailure("That element is hidden from automation", {{"code", "hidden"}});
+        if (!still_usable(pressed))
+            throw ToolFailure("What is at that place is not shown or is disabled", {{"code", "not_shown"}});
+        refuse_input_to(pressed);
+    } else if ((pressed = m_drag_window.get()) == nullptr)
+        throw ToolFailure("No drag was left with hold: give `from`", {{"code", "nothing_held"}});
+    const wxPoint end = on_screen(call.to);
+
+    json reply{{"pressed_on", {{"label", label_of(pressed)}, {"class", short_class(pressed)}, {"name", into_u8(pressed->GetName())}}}};
+    if (call.from)
+        m_drag_window = pressed;
+    m_drag_at = end;
+
+    // One event per turn of the event loop, as from a real mouse: what one sets off runs before the next.
+    const std::uint64_t dialogs = m_modals.opened();
+    const auto          step    = std::make_shared<std::function<void(int)>>();
+    *step = [this, call, start, end, dialogs, sent, weak_step = std::weak_ptr<std::function<void(int)>>(step)](int i) {
+        const auto finish = [this, &sent](const char* why) {
+            if (why != nullptr)
+                sent->result["stopped"] = why;
+            m_drag_window = nullptr;
+            sent->done    = true;
+        };
+        // The window that took the mouse, as the system does it, else the one that was pressed.
+        wxWindow* const captured = wxWindow::GetCapture();
+        wxWindow* const target   = captured != nullptr ? captured : m_drag_window.get();
+        if (target == nullptr)
+            return finish("the window went");
+        if (m_modals.held() || m_modals.opened() != dialogs)
+            return finish("a dialog or a menu opened");
+        const wxPoint at(start.x + (end.x - start.x) * i / call.steps, start.y + (end.y - start.y) * i / call.steps);
+        if (i == 0) {
+            if (call.from)
+                send_drag_event(m_drag_window.get(), wxEVT_LEFT_DOWN, at, call);
+        } else if (i <= call.steps)
+            send_drag_event(target, wxEVT_MOTION, at, call);
+        else if (call.hold) {
+            sent->result["held"] = true;
+            sent->done           = true;
+            return;
+        } else {
+            send_drag_event(target, wxEVT_LEFT_UP, end, call);
+            sent->result["released"] = true;
+            return finish(nullptr);
+        }
+        if (const auto next = weak_step.lock())
+            wxGetApp().CallAfter([next, i] { (*next)(i + 1); });
+    };
+    wxGetApp().CallAfter([step] { (*step)(0); });
+    return reply;
+}
+
+namespace {
+
 // Counts a button's clicks beside its own handlers, which still get them.
 struct ClickCount : wxEvtHandler
 {
