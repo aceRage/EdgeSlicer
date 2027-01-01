@@ -290,14 +290,14 @@ Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dra
             const Rect &rect = scene.columns[i];
             if (arrangement.column(i).empty() || places[i].floating != floating || !rect.contains(x, y))
                 continue;
-            if (whole && i == what.column) {
-                // A window is moved on; a docked column has to leave its place first.
-                if (floating || !may_dock)
-                    return window;
-                return {};
-            }
+            // A window that is dragged is always under the pointer: what counts is what lies below it.
+            if (whole && floating && i == what.column)
+                continue;
             if (!may_dock)
                 return window;
+            // A docked column has to leave its place first.
+            if (whole && i == what.column)
+                return {};
             if (!floating) {
                 const bool left = x < rect.x + scene.column_edge, right = x >= rect.x + rect.w - scene.column_edge;
                 if (left || right)
