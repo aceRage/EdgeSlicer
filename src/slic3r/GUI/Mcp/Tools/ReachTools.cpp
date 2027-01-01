@@ -30,6 +30,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/ObjectDataViewModel.hpp"
+#include "slic3r/GUI/ParamsDialog.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
@@ -46,6 +47,8 @@
 #include "libslic3r/PlateBedTypes.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/SettingsFolds.hpp"
+#include "libslic3r/SettingsView.hpp"
 
 #include <wx/button.h>
 
@@ -160,6 +163,57 @@ json panel_json(const std::string& only)
         out["page"]                       = sel >= 0 && sel < int(names.size()) ? json(names[size_t(sel)].title) : json(nullptr);
     }
     return out;
+}
+
+// The settings tab whose sections `where` means: the Process panel's (""), or the one in the open Filament or Printer
+// settings window. With the page it shows.
+std::pair<Tab*, const Page*> sections_page(const std::string& where)
+{
+    Tab* tab = nullptr;
+    if (where.empty() || where == "process") {
+        const std::vector<PanelTab> tabs  = panel_tabs();
+        const PanelTab*             shown = shown_tab(tabs);
+        if (shown == nullptr)
+            fail("not_shown", "The Process panel shows no settings tab: settings_page_select picks one");
+        tab = shown->tab;
+    } else {
+        ParamsDialog* dialog = wxGetApp().params_dialog();
+        tab                  = dialog != nullptr && dialog->IsShown() ? dynamic_cast<Tab*>(dialog->panel()->get_current_tab()) : nullptr;
+        if (tab == nullptr || (tab->fold_kind() == SettingsFoldKind::Printer) != (where == "printer"))
+            fail("not_shown", "The " + where + " settings window is not open: widget_click opens it from the sidebar");
+    }
+    TabCtrl*  strip = tab->page_strip();
+    const int item  = strip != nullptr ? strip->GetSelection() : -1;
+    if (item >= 0)
+        for (const auto& page : tab->get_pages())
+            if (tab->page_shown(*page) && Tab::translate_category(page->title(), tab->type()) == strip->GetItemText((unsigned int) item))
+                return {tab, page.get()};
+    fail("not_shown", "No settings page is shown");
+}
+
+json sections_json(const std::string& where)
+{
+    const auto [tab, page] = sections_page(where);
+    json list              = json::array();
+    for (const ConfigOptionsGroupShp& group : page->m_optgroups) {
+        const bool shown = group->stb != nullptr && !group->title.empty() ? group->stb->IsShown() : group->sizer != nullptr;
+        list.push_back({{"title", into_u8(group->title)}, {"label", group->title.empty() ? std::string() : into_u8(_(group->title))},
+                        {"can_fold", bool(group->m_is_folded)}, {"expanded", !group->is_folded()}, {"shown", shown},
+                        {"changed", tab->changed_settings_count(*group)}});
+    }
+    return {{"page", into_u8(page->title())}, {"groups", std::move(list)}};
+}
+
+// The page of `tab` that holds a setting, or nullptr.
+const Page* page_of_setting(Tab& tab, const std::string& key)
+{
+    for (const auto& page : tab.get_pages())
+        for (const ConfigOptionsGroupShp& group : page->m_optgroups)
+            for (const Line& line : group->get_lines())
+                for (const std::string& id : line_option_ids(line))
+                    if (id == key || SettingsViewKeys::base_key(id) == key)
+                        return page.get();
+    return nullptr;
 }
 
 // What settings_page_select selects in the object list, read off the call.
@@ -464,7 +518,8 @@ void register_reach_tools(CommandCatalog& catalog)
         "object_list) selects that object's row in the object list, with `part` (its index in the object; an object of "
         "one part has no part rows) a part's or modifier's row, or with `min_z` and `max_z` a height range's row; "
         "`page` then picks a page of the page list by its title or label, any case (Quality, Strength, Speed, Support, "
-        "Multimaterial, Others, Filament, ...). An object row turns the switch to Objects unless `region` says otherwise. Nothing "
+        "Multimaterial, Others, Filament, ...); `setting` instead goes to a setting by its key, as a search result does: its page opens, "
+        "a folded group that holds it opens for this visit, and its field takes the focus. An object row turns the switch to Objects unless `region` says otherwise. Nothing "
         "changes a setting. A page hidden in the Custom settings view opens as a search result does: its settings show until the view changes (`opened_hidden`). The page draws a moment later: read it with settings_list_pages and widget_list. Refused: "
         "no_such_page (the reply lists the pages), not_shown (Objects with nothing selected has no page to pick). The "
         "sidebar shows on Prepare and Preview; from another tab this shows Prepare.",
@@ -473,7 +528,8 @@ void register_reach_tools(CommandCatalog& catalog)
                        {"part", {{"type", "integer"}, {"minimum", 0}, {"description", "With object: select this part's row (index in the object)."}}},
                        {"min_z", {{"type", "number"}, {"minimum", 0}, {"description", "With object and max_z: select this height range's row."}}},
                        {"max_z", {{"type", "number"}, {"minimum", 0}, {"description", "With object and min_z: the range's top, mm."}}},
-                       {"page", prop("string", "The page to pick, by title or label.")}}),
+                       {"page", prop("string", "The page to pick, by title or label.")},
+                       {"setting", prop("string", "Instead of page: the key of the setting to go to, for example seam_position.")}}),
         [](const json& args, ToolContext& ctx) {
             RowArgs row;
             row.object       = args.is_object() && args.contains("object");
@@ -486,8 +542,14 @@ void register_reach_tools(CommandCatalog& catalog)
             const std::string region = arg_string(args, "region");
             const std::string page   = arg_string(args, "page");
             const bool        paged  = args.is_object() && args.contains("page");
-            if (!row.object && !paged && region.empty())
-                fail("invalid_argument", "Give region, object or page");
+            const std::string setting = arg_string(args, "setting");
+            const bool        jump    = args.is_object() && args.contains("setting");
+            if (!row.object && !paged && !jump && region.empty())
+                fail("invalid_argument", "Give region, object, page or setting");
+            if (paged && jump)
+                fail("invalid_argument", "Give page or setting, not both");
+            if (jump && setting.empty())
+                fail("invalid_argument", "setting names a setting");
             if ((row.part || row.range) && !row.object)
                 fail("invalid_argument", "part, min_z and max_z go with object");
             if (row.part && row.range)
@@ -513,6 +575,19 @@ void register_reach_tools(CommandCatalog& catalog)
                     panel.switch_to_object(false);
                 return json();
             });
+            if (jump)
+                return ToolResult::ok(ctx.run_ui([setting] {
+                    const std::vector<PanelTab> tabs  = panel_tabs();
+                    const PanelTab*             shown = shown_tab(tabs);
+                    if (shown == nullptr)
+                        fail("not_shown", "The Process panel shows no settings tab: select an object (object) or switch to region global");
+                    if (page_of_setting(*shown->tab, setting) == nullptr)
+                        fail("no_such_setting", "No page of the " + std::string(shown->name) + " tab has the setting \"" + setting + "\"");
+                    shown->tab->activate_option(setting, wxEmptyString);
+                    json reply       = panel_json("");
+                    reply["setting"] = setting;
+                    return reply;
+                }));
             bool opened = false;
             if (paged)
                 opened = ctx.run_ui([page]() -> json {
@@ -555,6 +630,65 @@ void register_reach_tools(CommandCatalog& catalog)
             }));
         });
     catalog.add(select);
+
+    const json where_prop = enum_prop({"process", "filament", "printer"}, "process (default): the Process panel, whatever tab it shows; filament or printer: that settings window, which has to be open.");
+
+    NativeCommand groups = inspect_tool(
+        "settings_groups", L("List the groups of a settings page"),
+        "The groups of the settings page on screen (Layer height, Seam, Precision, ...), top to bottom: `title` (English, as "
+        "settings_group_fold takes it), `label` (as shown), `expanded` (false: folded to its title, its rows are not on screen), "
+        "`can_fold` (a group without a title cannot), `shown` (false: the settings view hides it) and `changed`, how many of its "
+        "settings are changed, which a folded title shows. It only reads.",
+        object_schema({{"where", where_prop}}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string where = arg_string(args, "where");
+            return ToolResult::ok(ctx.run_ui([where] { return sections_json(where); }));
+        });
+    groups.group = "Presets";
+    catalog.add(groups);
+
+    catalog.add(change_tool(
+        "settings_group_fold", L("Fold or unfold settings groups"), "Presets",
+        "Fold a group of the settings page on screen to its title or open it again (`expanded`), as a click on the title does: `group` by "
+        "its title or label, any case, or without it every group the page shows. It is remembered for all presets and printers, and "
+        "the object, part, height range and plate tabs share it with the process. No setting changes, and settings_get / settings_set work on a "
+        "folded group as before. The reply is settings_groups'.",
+        object_schema({{"expanded", {{"type", "boolean"}, {"description", "true opens, false folds."}}},
+                       {"group", prop("string", "The group, by title or label; default every group the page shows.")},
+                       {"where", where_prop}},
+                      {"expanded"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string where    = arg_string(args, "where");
+            const std::string group    = arg_string(args, "group");
+            const bool        one      = args.contains("group");
+            const bool        expanded = arg_bool(args, "expanded", true);
+            return ToolResult::ok(ctx.run_ui([where, group, one, expanded] {
+                const auto [tab, page] = sections_page(where);
+                std::vector<PageName>    names;
+                std::vector<std::string> keys;
+                for (const ConfigOptionsGroupShp& g : page->m_optgroups)
+                    if (g->m_is_folded) {
+                        names.push_back({into_u8(g->title), into_u8(_(g->title))});
+                        keys.push_back(g->view_key);
+                    }
+                std::string clicked;
+                if (one) {
+                    const int index = match_settings_page(names, group);
+                    if (index < 0) {
+                        json titles = json::array();
+                        for (const PageName& n : names)
+                            titles.push_back(n.title);
+                        throw ToolFailure("The page has no group \"" + group + "\" that folds", {{"code", "no_such_group"}, {"groups", std::move(titles)}});
+                    }
+                    clicked = keys[size_t(index)];
+                    keys    = {clicked};
+                } else
+                    keys = tab->foldable_sections(*page);
+                const std::string page_key = page->view_key; // the page may be built again meanwhile
+                tab->fold_sections(page_key, keys, !expanded, clicked);
+                return sections_json(where);
+            }));
+        }));
 
     const json plate_prop = {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index from plate_list; default the current plate."}};
 

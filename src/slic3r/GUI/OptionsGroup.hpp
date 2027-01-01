@@ -173,6 +173,12 @@ public:
     std::function<bool(const Line* line, wxWindow* where)> m_on_view_menu { nullptr };
     // Whether that menu would open now.
     std::function<bool()> m_has_view_menu { nullptr };
+    // Set by Page::new_optgroup() for a section with a title: it can be folded to that title (libslic3r/SettingsFolds.hpp).
+    // Asked each time, since the tabs of the sidebar share their folds.
+    std::function<bool()> m_is_folded { nullptr };
+    std::function<void()> m_on_fold_click { nullptr };
+    // How many of the section's settings are changed; a folded title says so.
+    std::function<int()>  m_changed_count { nullptr };
     
     wxFont			sidetext_font {wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT) };
     wxFont			label_font {wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT) };
@@ -241,7 +247,7 @@ public:
 	~OptionsGroup() { clear(true); }
 
     wxGridSizer*        get_grid_sizer() { return m_grid_sizer; }
-	const std::vector<Line>& get_lines() { return m_lines; }
+	const std::vector<Line>& get_lines() const { return m_lines; }
 	bool				is_legend_line();
 	// if we have to set the same control alignment for different option groups, 
     // we have to set same max contrtol width to all of them
@@ -344,6 +350,11 @@ public:
     // return value shows visibility : false => all options are hidden
     void        Hide();
     void        Show(const bool show);
+    // The section's rows stay away while it is folded, whatever showed them again: a change of the view or of another
+    // setting, or code that shows a widget of a row itself. Its title follows.
+    bool        is_folded() const { return m_is_folded && m_is_folded(); }
+    void        apply_fold();
+    void        update_fold_title();
     bool        is_visible(ConfigOptionMode mode) { return is_visible(view_filter_for_level(mode)); }
     bool        update_visibility(ConfigOptionMode mode) { return update_visibility(view_filter_for_level(mode)); }
     // Settings views (SettingsView.hpp): the level plus the optional Bambu key filter.

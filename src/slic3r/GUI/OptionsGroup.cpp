@@ -547,6 +547,8 @@ bool OptionsGroup::activate(std::function<void()> throw_if_canceled/* = [](){}*/
                     if (!m_on_view_menu(nullptr, stl))
                         event.Skip();
                 });
+            if (m_is_folded)
+                stl->SetFoldable(m_on_fold_click);
 		}
 
 		auto num_columns = 1U;
@@ -821,11 +823,39 @@ void ConfigOptionsGroup::Hide()
 
 void ConfigOptionsGroup::Show(const bool show)
 {
+    if (show && is_folded()) {
+        stb->Show();
+        apply_fold();
+        return;
+    }
     sizer->ShowItems(show);
+    update_fold_title();
 #if 0//#ifdef __WXGTK__
     m_panel->Show(show);
     m_grid_sizer->Show(show);
 #endif /* __WXGTK__ */
+}
+
+void ConfigOptionsGroup::apply_fold()
+{
+    if (sizer == nullptr || stb == nullptr || !m_is_folded)
+        return;
+    // A section the view hides has no title on the page either.
+    if (is_folded() && stb->IsShown())
+        for (wxSizerItem* item : sizer->GetChildren())
+            if (item->GetWindow() != stb)
+                item->Show(false);
+    update_fold_title();
+}
+
+void ConfigOptionsGroup::update_fold_title()
+{
+    if (!m_is_folded)
+        return;
+    if (auto* line = dynamic_cast<::StaticLine*>(stb)) {
+        const bool folded = m_is_folded();
+        line->SetFolded(folded, folded && m_changed_count ? m_changed_count() : 0, wxGetApp().get_label_clr_modified());
+    }
 }
 
 bool ConfigOptionsGroup::is_visible(const ViewFilter& filter)
@@ -872,6 +902,7 @@ bool ConfigOptionsGroup::update_visibility(const ViewFilter& filter)
             m_hidden_by_view = filter.container_hidden;
             this->Show(!m_hidden_by_view);
         }
+        apply_fold();
         return !filter.container_hidden;
     }
 
@@ -888,8 +919,10 @@ bool ConfigOptionsGroup::update_visibility(const ViewFilter& filter)
 
 	int opt_mode_size = m_options_mode.size();
 	if (m_grid_sizer->GetEffectiveRowsCount() != opt_mode_size &&
-		opt_mode_size == 1)
+		opt_mode_size == 1) {
+		apply_fold();
 		return line_shown(m_lines.front(), m_options_mode[0]);
+	}
 
 	Show(true);
 
@@ -916,6 +949,7 @@ bool ConfigOptionsGroup::update_visibility(const ViewFilter& filter)
         sizer->ShowItems(false);
         return false;
     }
+    apply_fold();
     return true;
 }
 
@@ -978,6 +1012,13 @@ void ConfigOptionsGroup::sys_color_changed()
     if (custom_ctrl)
         wxGetApp().UpdateDarkUI(custom_ctrl);
 #endif
+
+    // The arrow of a title that folds has a colour of its own per theme, and so has the count.
+    if (auto* line = dynamic_cast<::StaticLine*>(stb); line != nullptr && m_is_folded) {
+        line->Rescale();
+        update_fold_title();
+        line->Refresh();
+    }
 
     auto update = [](wxSizer* sizer) {
         for (wxSizerItem* item : sizer->GetChildren())
