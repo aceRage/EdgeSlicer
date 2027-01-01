@@ -28,6 +28,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_ui_keys.cpp
 	test_custom_view.cpp
 	test_custom_view_edit.cpp
+	test_settings_folds.cpp
 	test_settings_view.cpp
 	test_bambu_nil_override.cpp
 	test_object_filament_overrides.cpp

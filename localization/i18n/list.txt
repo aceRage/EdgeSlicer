@@ -430,6 +430,7 @@ src/slic3r/GUI/Widgets/NewTempInput.cpp
 src/slic3r/GUI/Widgets/NozzleStrip.cpp
 src/slic3r/GUI/Widgets/ProgressDialog.cpp
 src/slic3r/GUI/Widgets/ProgressDialog.hpp
+src/slic3r/GUI/Widgets/StaticLine.cpp
 src/slic3r/GUI/Widgets/TempInput.cpp
 src/slic3r/GUI/filamentsync/FilamentColorMapBoxGroup.cpp
 src/slic3r/GUI/filamentsync/PlaterPreview.cpp
