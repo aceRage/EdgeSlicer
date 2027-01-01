@@ -140,8 +140,15 @@ json list(const json& store_list, const json& rows, Time now)
     json o = store_list.is_object() ? store_list : json::object();
     // A dry run is the PC's test tool (PR 5); the phone never makes one.
     if (o.contains("jobs") && o["jobs"].is_array())
-        for (json& j : o["jobs"])
-            if (j.is_object()) j.erase("dry_run");
+        for (json& j : o["jobs"]) {
+            if (!j.is_object()) continue;
+            j.erase("dry_run");
+            // A Start that came back to waiting (a warning only the PC can accept): the app shows a waiting
+            // job's auto_wait.text, not its attempt's error, so the reason goes there.
+            const std::string why = j.contains("attempt") ? sval(j["attempt"], "error") : std::string();
+            if (!why.empty() && is_waiting(state_from_name(sval(j, "state"))) && !j.contains("auto_wait"))
+                j["auto_wait"] = { { "reason", "returned" }, { "printer_name", "" }, { "text", why } };
+        }
     const json rules  = o.contains("rules") && o["rules"].is_object() ? o["rules"] : json::object();
     const json tokens = o.contains("plate_tokens") && o["plate_tokens"].is_object() ? o["plate_tokens"] : json::object();
 

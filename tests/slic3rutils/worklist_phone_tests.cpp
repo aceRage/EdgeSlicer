@@ -288,6 +288,15 @@ TEST_CASE("work list phone: a phone Start is a real, manual start by the phone",
     REQUIRE(d.jobs.size() == 1);
     CHECK(d.jobs[0].state == State::Sending);
     CHECK(d.jobs[0].attempt.token_by == "phone");
+
+    // The live check met a warning only the PC can accept: the job waits again, and the phone's list says why.
+    const std::string why = "Not started: another nozzle. Press Start on the PC to see this warning and decide.";
+    REQUIRE(s.redeem(json{ { "ticket", st.body["ticket"] } }, NOW).status == 200);
+    CHECK_FALSE(Phone::list(s.list(NOW, rows).body, rows, NOW)["jobs"][0].contains("auto_wait"));
+    REQUIRE(s.outcome(id, json{ { "attempt", st.body["attempt"] }, { "result", "returned" }, { "error", why } }, NOW).status == 200);
+    const json j = Phone::list(s.list(NOW, rows).body, rows, NOW)["jobs"][0];
+    CHECK(j["state"] != "failed");
+    CHECK(j["auto_wait"]["text"] == why);
 }
 
 TEST_CASE("work list phone: /pair lists work_list", "[WorkList][WorkListPhone][RemoteHub]")
