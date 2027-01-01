@@ -4156,8 +4156,10 @@ void GLCanvas3D::render(bool only_init)
             right_margin = SLIDER_RIGHT_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
             bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
         }
-        // From the bottom up: a column of the sidebar that ends in the upper half is not in the way.
-        right_margin += float(get_canvas_size().get_width()) - get_free_right(0.5f * float(get_canvas_size().get_height()));
+        // From the bottom up: a column of the sidebar that ends in the upper half is not in the way, but in Preview the layers
+        // slider stands beside it all the way down.
+        right_margin += float(get_canvas_size().get_width()) -
+                        (m_canvas_type == ECanvasType::CanvasPreview ? get_panels_right() : get_free_right(0.5f * float(get_canvas_size().get_height())));
         wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin);
         wxGetApp().plater()->get_dailytips()->render();
     }
