@@ -83,11 +83,17 @@ struct Request
     // Snapmaker cloud session (SnapmakerCloudRoute): the confirm sheet, which says so, and the start it led
     // to. Never an automatic start.
     bool           allow_cloud { false };
+    // Work List: the warnings the person ticked "Start anyway" for on the confirm sheet, by id
+    // (BambuReprint::Request::accepted_warnings). Never an automatic start, never a phone's.
+    std::vector<std::string> accepted_warnings;
 };
 
 // prepare_from_payload(): the way to the printer is gone (another printer on the Device tab, the session
 // lost). Nothing was sent; the job goes back to Waiting.
 constexpr int PREPARE_ROUTE_GONE = 423;
+// prepare_from_payload(): a warning a person may overrule came up that the Start did not accept. Nothing was sent;
+// the job goes back to Waiting, and the next Start's sheet shows the warning.
+constexpr int PREPARE_NEEDS_PERSON = 428;
 
 // Everything prepare() worked out on the GUI thread; run() only performs the transfer.
 struct Prepared

@@ -97,6 +97,9 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
 #start .tick input { width: 16px; height: 16px; }
 .sheet-msg { margin-top: 8px; font-size: 13px; color: var(--mute); }
 .sheet-msg.err { color: var(--err-fg); }
+.swarn { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--warn-fg); border-radius: 6px; }
+.swarn p { color: var(--warn-fg); font-size: 13px; line-height: 1.4; }
+#start .swarn .tick { margin: 8px 0 0; }
 .jerr { color: var(--err-fg); font-size: 12px; }
 .jok { color: var(--ok-fg); font-size: 12px; }
 .jwarn { color: var(--warn-fg); font-size: 12px; }
@@ -151,6 +154,7 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
     <div id="start-compat" class="sheet-msg" role="status"></div>
     <div id="start-sheet"></div>
     <div id="start-msg" class="sheet-msg" role="status"></div>
+    <div id="start-warn" role="alert"></div>
     <label class="tick" for="start-plate"><input type="checkbox" id="start-plate"> The plate is clear</label>
     <div class="lmeta">Check the printer's build plate before you tick this. The job starts printing at once.</div>
     <div class="dacts"><button id="start-cancel">Cancel</button><button id="start-go" class="primary" disabled>Start</button></div>
@@ -572,8 +576,22 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
         });
     }
     function sheetMsg(t, isErr) { var m = $('start-msg'); m.textContent = t || ''; m.className = 'sheet-msg' + (isErr ? ' err' : ''); }
+    // Warnings a person may overrule (another nozzle size), each with a tick of its own. They come from the
+    // sheet just read and start unticked every time; the Start names exactly the ones ticked here.
+    function warnTicks() { return Array.prototype.slice.call(document.querySelectorAll('#start-warn input')); }
+    function renderWarnings(s) {
+        var box = $('start-warn'); box.textContent = '';
+        ((s && s.confirm_warnings) || []).forEach(function(w, i) {
+            var d = el('div', 'swarn'), p = el('p', '', w.text || ''), l = el('label', 'tick'), c = el('input');
+            p.id = 'start-warn-' + i;
+            c.type = 'checkbox'; c.value = w.id || ''; c.setAttribute('aria-describedby', p.id); c.onchange = updateGo;
+            l.appendChild(c); l.appendChild(document.createTextNode('Start anyway. The print may fail or look wrong.'));
+            d.appendChild(p); d.appendChild(l); box.appendChild(d);
+        });
+    }
     function updateGo() {
-        var ok = !!(starting && sheet && sheet.can_send !== false && $('start-plate').checked && $('start-printer').value);
+        var ok = !!(starting && sheet && sheet.can_send !== false && $('start-plate').checked && $('start-printer').value) &&
+            warnTicks().every(function(c) { return c.checked; });
         $('start-go').disabled = !ok;
     }
     // What the hub's check says about the picked printer: the job's own, or the pool candidate's.
@@ -588,7 +606,9 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
         var box = $('start-compat'), c = starting ? sheetCompat(starting, $('start-printer').value) : null;
         box.textContent = ''; box.className = 'sheet-msg';
         if (!c) return;
-        if (c.state === 'ok') { box.textContent = 'Model, nozzle and filament checked.'; return; }
+        if (c.state === 'ok') { // ... unless the sheet's own, closer look found something
+            box.textContent = sheet && (sheet.confirm_warnings || []).length ? '' : 'Model, nozzle and filament checked.'; return;
+        }
         var parts = [];
         if (c.text) parts.push(c.text);
         (c.notes || []).forEach(function(n) { if (n !== c.text) parts.push(n); });
@@ -596,7 +616,7 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
         if (c.state === 'mismatch') box.className = 'sheet-msg err';
     }
     function askSheet() {
-        sheet = null; sheetChoice = {}; sheetPicked = false; $('start-sheet').textContent = ''; updateGo();
+        sheet = null; sheetChoice = {}; sheetPicked = false; $('start-sheet').textContent = ''; renderWarnings(null); updateGo();
         showSheetCompat();
         var printer = $('start-printer').value;
         if (!printer) { sheetMsg('No printer of this model can be started from here.', true); return; }
@@ -610,7 +630,7 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
         if (s.mapping_kind !== 'toolheads' || !starting) return;
         var open = (s.filaments || []).some(function(f) { return !(sheetChoice.hasOwnProperty(f.index) ? sheetChoice[f.index] : f.target); });
         if (open) { s.can_send = false; updateGo(); sheetMsg('Every filament needs a toolhead.', true); return; }
-        sheet = null; sheetPicked = true; updateGo();
+        sheet = null; sheetPicked = true; renderWarnings(null); updateGo();
         sheetMsg('Checking the toolheads\u2026', false);
         post('worklist_start_preview:' + JSON.stringify({ id: starting.id, printer: $('start-printer').value, mapping: sheetWire(s) }));
     }
@@ -670,7 +690,7 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
                     tt.appendChild(sel);
                 } else {
                     var lt = targets.filter(function(x) { return x.id === cur; })[0];
-                    tt.textContent = lt ? lt.label : (s.mapping_kind === 'none' ? 'as sliced' : '(none)');
+                    tt.textContent = lt ? lt.label : (s.mapping_kind === 'none' ? 'as sliced' : s.ams_off ? 'External spool' : '(none)');
                 }
                 tr.appendChild(tt);
                 if (f.problems && f.problems.length) { var pr = el('td', 'reason', f.problems.map(function(p) { return p.text || p; }).join(' ')); tr.appendChild(pr); }
@@ -688,15 +708,19 @@ dialog input[type="text"], dialog input[type="datetime-local"], dialog input[typ
     }
     window.__worklistSheet = function(a) {
         if (!a || !starting || a.id !== starting.id || a.printer !== $('start-printer').value) return;
-        if (!a.ok) { sheet = null; sheetMsg(a.error || 'The printer could not be read.', true); updateGo(); return; }
+        if (!a.ok) { sheet = null; renderWarnings(null); sheetMsg(a.error || 'The printer could not be read.', true); updateGo(); return; }
         sheet = a.sheet || {}; sheetChoice = {};
         renderSheet(sheet);
+        renderWarnings(sheet);
+        showSheetCompat();
         updateGo();
     };
     $('start-go').onclick = function() {
         var j = starting, s = sheet;
-        if (!j || !s || !$('start-plate').checked) return;
+        if (!j || !s || $('start-go').disabled || !$('start-plate').checked) return;
         var msg = { id: j.id, rev: rev(), plate_clear: true };
+        var accepted = warnTicks().filter(function(c) { return c.checked; }).map(function(c) { return c.value; });
+        if (accepted.length) msg.accept_warnings = accepted;
         if (!(j.target && j.target.printer)) msg.printer = $('start-printer').value;
         if (s.route === 'cloud') msg.route = 'cloud'; // the sheet said so: the hub starts no cloud send without it
         var wire = sheetWire(s);

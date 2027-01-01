@@ -112,7 +112,8 @@ Reply body(Route::Kind kind, const json& in, json& out)
         break; // the printer is in the path; who said it is the phone
     case Route::Kind::Start:
         // The confirm sheet's ticks and the mapping the person picked. Never a dry run, never a
-        // window of the phone's choosing, never forced: those keys are not copied.
+        // window of the phone's choosing, never forced, no accepted warning (accept_warnings: the phone
+        // shows none, so a send that meets one comes back with the reason): those keys are not copied.
         for (const char* k : { "rev", "printer", "confirm", "plate_clear", "mapping", "ams_mapping" }) copy_key(in, out, k);
         out["by"] = "phone";
         break;
@@ -139,8 +140,15 @@ json list(const json& store_list, const json& rows, Time now)
     json o = store_list.is_object() ? store_list : json::object();
     // A dry run is the PC's test tool (PR 5); the phone never makes one.
     if (o.contains("jobs") && o["jobs"].is_array())
-        for (json& j : o["jobs"])
-            if (j.is_object()) j.erase("dry_run");
+        for (json& j : o["jobs"]) {
+            if (!j.is_object()) continue;
+            j.erase("dry_run");
+            // A Start that came back to waiting (a warning only the PC can accept): the app shows a waiting
+            // job's auto_wait.text, not its attempt's error, so the reason goes there.
+            const std::string why = j.contains("attempt") ? sval(j["attempt"], "error") : std::string();
+            if (!why.empty() && is_waiting(state_from_name(sval(j, "state"))) && !j.contains("auto_wait"))
+                j["auto_wait"] = { { "reason", "returned" }, { "printer_name", "" }, { "text", why } };
+        }
     const json rules  = o.contains("rules") && o["rules"].is_object() ? o["rules"] : json::object();
     const json tokens = o.contains("plate_tokens") && o["plate_tokens"].is_object() ? o["plate_tokens"] : json::object();
 

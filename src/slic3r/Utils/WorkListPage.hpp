@@ -39,7 +39,8 @@ namespace WorkListPage {
 //                                        (mapping preview read from the printer): __worklistSheet(payload).
 //                                        `mapping`: checked again with the toolheads the person picked
 //   worklist_start:<json>                PR 5: {id, rev, printer?, route?: "cloud" (PR 12), plate_clear: true, mapping?,
-//                                        ams_mapping?} the confirm sheet's Start: __worklistDone
+//                                        ams_mapping?, accept_warnings?: [id] the sheet's warnings the person
+//                                        ticked "Start anyway" for} the confirm sheet's Start: __worklistDone
 //   worklist_handoff:<rev>:<id>          PR 5: give a Bambu job to Bambu Connect (a person's click)
 //   worklist_export:<id>                 PR 5: save a copy of the job's file
 //   worklist_requeue:<rev>:<id>          PR 5: a failed / cancelled / unknown job waits again

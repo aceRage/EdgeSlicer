@@ -267,7 +267,10 @@ public:
         SlicingNoTopLayers,
         // Print by object with several copies: the pauses, filament changes and custom G-code at a height are left out.
         // The same text as the validation warning, raised again during export_gcode. Appended, own id.
-        SlicingByObjectCustomGcodes
+        SlicingByObjectCustomGcodes,
+        // Tools primed in the model instead of on a prime tower (PrimeIntoModel.hpp): the plate is refused, or some tool
+        // changes got less than they need. Raised during export_gcode; appended, own id.
+        SlicingPrimeIntoModel
     };
 
     typedef size_t TimeStamp;

@@ -965,3 +965,124 @@ TEST_CASE("a mapping without an external spool keeps its use_ams and its strings
     CHECK(ext.slot_id == "0");
     CHECK_FALSE(x2d.obj.external_spool_mapping_info(254, ext)); // empty holder
 }
+
+// The Work List's confirm sheet and the Start it leads to (design 4.3): a warning is accepted by what it says, never by force.
+TEST_CASE("a Work List send goes past exactly the nozzle warning the person accepted", "[BambuReprint][WorkList]")
+{
+    const BambuReprint::Job job = BambuReprint::load_job(fixture("h2d_two_sided.gcode.3mf"));
+    BambuReprint::Printer   pr  = idle_h2d();
+    pr.diameters                = { { 0.6 }, { 0.4 } };
+    auto run = [&](const BambuReprint::Request& r) { return BambuReprint::evaluate(pr, job, r, all_on(), auto_h2d(job)); };
+    BambuReprint::Request sheet;
+    sheet.worklist = true;
+    sheet.preview  = true;
+    BambuReprint::Request send;
+    send.worklist = true;
+
+    const BambuReprint::Evaluation shown = run(sheet);
+    REQUIRE(shown.status == 200);
+    REQUIRE(shown.preview["confirm_warnings"].size() == 1);
+    const std::string id = shown.preview["confirm_warnings"][0]["id"];
+
+    SECTION("the sheet shows it once, in words, apart from the other warnings")
+    {
+        CHECK(id == "nozzle_size:0=0.4/0.6");
+        CHECK(shown.preview["confirm_warnings"][0]["text"] ==
+              "This job was sliced for a 0.4 mm nozzle on the left extruder, and Workshop H2D has 0.6 mm there.");
+        CHECK(shown.preview["warnings"].dump().find("0.6 mm") == std::string::npos);
+        CHECK(shown.can_send);
+    }
+    SECTION("not accepted: refused, for a person to decide, without force=1")
+    {
+        const BambuReprint::Evaluation ev = run(send);
+        CHECK(ev.status == 409);
+        CHECK(ev.needs_person);
+        CHECK(ev.error.find("0.6 mm") != std::string::npos);
+        CHECK(ev.error.find("force") == std::string::npos);
+    }
+    SECTION("force is no acceptance")
+    {
+        send.force = true;
+        CHECK(run(send).status == 409);
+    }
+    SECTION("accepted: it goes")
+    {
+        send.accepted_warnings = { id };
+        CHECK(run(send).status == 200);
+    }
+    SECTION("the size as the printer reports it, a float, is the same warning")
+    {
+        pr.diameters           = { { (double) 0.6f }, { (double) 0.4f } };
+        send.accepted_warnings = { id };
+        CHECK(run(send).status == 200);
+    }
+    SECTION("changed after the sheet: refused again, and the next sheet names the new one")
+    {
+        send.accepted_warnings = { id };
+        pr.diameters           = { { 0.8 }, { 0.4 } };
+        CHECK(run(send).needs_person);
+        pr.diameters = { { 0.6 }, { 0.6 } }; // the accepted one and another
+        CHECK(run(send).needs_person);
+        const std::string next = run(sheet).preview["confirm_warnings"][0]["id"];
+        CHECK(next != id);
+        send.accepted_warnings = { next };
+        CHECK(run(send).status == 200);
+    }
+    SECTION("the right nozzle is back: nothing to accept")
+    {
+        pr.diameters = { { 0.4 }, { 0.4 } };
+        CHECK(run(send).status == 200);
+        CHECK(run(sheet).preview["confirm_warnings"].empty());
+    }
+    SECTION("a refusal stays one: too soft a nozzle, no storage, a rack without the size")
+    {
+        send.accepted_warnings = { id };
+        BambuReprint::Env env  = all_on();
+        env.required_hrc       = [](const std::string& type) { return type == "PETG" ? 40 : 0; };
+        pr.nozzle_hrc          = { 20, 20 };
+        BambuReprint::Evaluation ev = BambuReprint::evaluate(pr, job, send, env, auto_h2d(job));
+        CHECK(ev.status == 409);
+        CHECK_FALSE(ev.needs_person);
+        pr.sdcard = 0;
+        ev        = run(send);
+        CHECK(ev.status == 409);
+        CHECK_FALSE(ev.needs_person);
+        pr.nozzle_rack = true;
+        ev             = run(send);
+        CHECK(ev.status == 409);
+        CHECK_FALSE(ev.needs_person);
+        CHECK(ev.error.find("has no nozzle of that size") != std::string::npos);
+        CHECK(run(sheet).status == 409); // no tick is offered for it either
+    }
+}
+
+TEST_CASE("a Work List sheet without the AMS names the spool holders and offers no slot to pick", "[BambuReprint][WorkList]")
+{
+    const BambuReprint::Job job = BambuReprint::load_job(fixture("h2d_two_sided.gcode.3mf"));
+    BambuReprint::Printer   pr  = idle_h2d();
+    pr.maps_spool_holders       = true;
+    std::vector<FilamentInfo> holders;
+    for (const BambuReprint::Filament& f : job.filaments) {
+        FilamentInfo r;
+        r.id      = f.id;
+        r.tray_id = f.extruder == 0 ? 254 : 255;
+        r.ams_id  = std::to_string(r.tray_id);
+        r.slot_id = "0";
+        r.type    = f.type;
+        holders.push_back(r);
+    }
+    BambuReprint::Request req;
+    req.preview = true;
+    req.use_ams = 0;
+    CHECK_FALSE(BambuReprint::evaluate(pr, job, req, all_on(), holders).preview.contains("editable")); // the other sheets: as before
+    req.worklist                      = true;
+    const BambuReprint::Evaluation ev = BambuReprint::evaluate(pr, job, req, all_on(), holders);
+    REQUIRE(ev.status == 200);
+    CHECK(ev.spool_holders);
+    CHECK(ev.preview["editable"] == false);
+    CHECK(ev.preview["ams_off"] == true);
+    for (const auto& f : ev.preview["filaments"])
+        CHECK(f["tray"] == (f["side"] == "L" ? "254-0" : "255-0"));
+    req.use_ams = 1;
+    CHECK_FALSE(BambuReprint::evaluate(pr, job, req, all_on(), auto_h2d(job)).preview.contains("editable"));
+}

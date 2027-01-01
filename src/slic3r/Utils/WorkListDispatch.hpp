@@ -16,6 +16,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -48,6 +49,12 @@ struct SendPlan
 // ({mapping?, ams_mapping?}): a sheet's choice wins over the job's stored mapping. The mode is
 // always "print": a Start starts a print. force is never set (design 4.3).
 SendPlan send_plan(const nlohmann::json& job, const std::string& printer, const nlohmann::json& overrides, bool dry_run);
+
+// A Start's "accept_warnings": the ids of the sheet's "confirm_warnings" the person ticked. An id is 1-200 characters of
+// a-z 0-9 _ . : = / , - and there are at most 8. valid_warning_ids: whether `v` is such a list (not empty).
+bool valid_warning_ids(const nlohmann::json& v);
+// The ids in a redeemed ticket's overrides; none when they are missing or not valid.
+std::vector<std::string> accepted_warnings(const nlohmann::json& overrides);
 
 // The queued job as a G-code archive sidecar (GcodeArchive's JSON: printer {id, kind, model},
 // filaments [{index, type, colour, grams}], mode, sent_name, mapping, unload_at_end), so the

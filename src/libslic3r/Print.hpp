@@ -2425,6 +2425,8 @@ private:
     // objects' walls and infill and the prime tower's place keep off each nozzle.
     std::vector<unsigned int>                              m_tool_ordering_reach;
     std::vector<std::set<int>>                             m_planned_unprintable_filaments;
+    // prime_into_model_signature() the parts that prime the tools were chosen with ("": none were).
+    std::string                                            m_prime_into_model_signature;
     // Ultra (Phase 10): AMS-aware grouping inputs kept out of the print config (see accessors).
     std::vector<std::string>                              m_ultra_ams_count;
     bool                                                  m_ultra_force_match_mode = false;
