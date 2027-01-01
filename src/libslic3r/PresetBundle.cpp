@@ -987,6 +987,8 @@ bool PresetBundle::has_project_embedded_presets() const
 //BBS: reset project embedded presets
 void PresetBundle::reset_project_embedded_presets()
 {
+    // The project closes: what it set on the printers it was on goes with it.
+    m_print_carry_own_values.clear();
     std::string prefer_printer;
     Preset& current_printer = this->printers.get_selected_preset();
     ConfigOption* inherits = current_printer.config.option("inherits");
@@ -5544,6 +5546,7 @@ PresetBundle::ProjectPresetState PresetBundle::capture_project_presets(bool with
     capture(this->printers, state.printers);
     capture(this->prints, state.prints);
     capture(this->filaments, state.filaments);
+    state.printer_own_values = m_print_carry_own_values;
     state.filament_presets = this->filament_presets;
     state.project_config   = this->project_config;
     state.mixed_filaments  = this->mixed_filaments;
@@ -5577,6 +5580,9 @@ bool PresetBundle::project_presets_current(const ProjectPresetState &state) cons
     if (!same(this->printers, state.printers) || !same(this->prints, state.prints) || !same(this->filaments, state.filaments))
         return false;
     if (this->filament_presets != state.filament_presets || !this->project_config.equals(state.project_config))
+        return false;
+    if (!std::equal(m_print_carry_own_values.begin(), m_print_carry_own_values.end(), state.printer_own_values.begin(), state.printer_own_values.end(),
+                    [](const auto &a, const auto &b) { return a.first == b.first && a.second.equals(b.second); }))
         return false;
     std::vector<const Preset *> loaded;
     for (const PresetCollection *presets : { static_cast<const PresetCollection *>(&this->prints), static_cast<const PresetCollection *>(&this->filaments),
@@ -5657,6 +5663,7 @@ void PresetBundle::restore_project_presets(const ProjectPresetState &state, std:
     restore(this->filaments, state.filaments);
     this->update_compatible(PresetSelectCompatibleType::Never);
     this->update_multi_material_filament_presets();
+    m_print_carry_own_values = state.printer_own_values;
     // Last, as update_multi_material_filament_presets() resizes filament_presets and the flush data in project_config.
     this->filament_presets = state.filament_presets;
     this->project_config   = state.project_config;
@@ -5683,6 +5690,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
     m_flush_matrix_needs_recalc = false;
     std::unique_ptr<LastProjectLoad> this_load;
     if (is_external) {
+        // Another project's settings: what the previous one set on its printers is not theirs.
+        m_print_carry_own_values.clear();
         this_load = std::make_unique<LastProjectLoad>();
         this_load->name_or_path = name_or_path;
         this_load->config       = config;
@@ -7660,6 +7669,14 @@ bool print_carry_is_motion_key(const std::string &key)
     return (boost::ends_with(key, "_acceleration") && !print_carry_is_opt_in(key)) || travel.count(key) > 0;
 }
 
+bool print_carry_returns_with_printer(const std::string &key)
+{
+    static const std::set<std::string> not_returned { "inherits", "compatible_printers", "compatible_printers_condition", "compatible_prints",
+                                                      "compatible_prints_condition", "print_extruder_id", "print_extruder_variant",
+                                                      "process_flow_support", "calib_flowrate_topinfill_special_order" };
+    return print_carry_is_printer_coupled(key) && not_returned.count(key) == 0;
+}
+
 bool print_carry_is_nozzle_geometry(const std::string &key)
 {
     return s_print_carry_nozzle_geometry_keys.count(key) > 0 || boost::ends_with(key, "line_width");
@@ -7977,6 +7994,39 @@ static std::vector<double> print_carry_nozzles(const Preset &printer)
     return {};
 }
 
+std::string PresetBundle::print_carry_printer_key(const Preset &printer) const
+{
+    const auto       *model_opt = printer.config.option<ConfigOptionString>("printer_model");
+    const std::string model     = model_opt != nullptr ? model_opt->value : std::string();
+    bool              generic   = model.empty();
+    if (const auto custom = this->vendors.find(PRESET_CUSTOM_VENDOR); !generic && custom != this->vendors.end())
+        generic = std::any_of(custom->second.models.begin(), custom->second.models.end(),
+                              [&model](const VendorProfile::PrinterModel &m) { return m.id == model || m.name == model; });
+    std::string key = generic ? "preset " + printer.name : "model " + model;
+    for (const double diameter : print_carry_nozzles(printer))
+        key += (boost::format(" %.3f") % diameter).str();
+    return key;
+}
+
+// The values of src that differ in dst, onto dst. A list of another length belongs to another layout and is left alone.
+static std::vector<std::string> put_back_printer_own_values(DynamicPrintConfig &dst, const DynamicPrintConfig &src)
+{
+    std::vector<std::string> changed;
+    for (const std::string &key : src.keys()) {
+        const ConfigOption *src_opt = src.option(key);
+        ConfigOption       *dst_opt = dst.option(key);
+        if (dst_opt == nullptr || dst_opt->type() != src_opt->type() || *dst_opt == *src_opt)
+            continue;
+        const auto *src_vec = dynamic_cast<const ConfigOptionVectorBase *>(src_opt);
+        const auto *dst_vec = dynamic_cast<const ConfigOptionVectorBase *>(dst_opt);
+        if (src_vec != nullptr && dst_vec != nullptr && src_vec->size() != dst_vec->size())
+            continue;
+        dst_opt->set(src_opt);
+        changed.emplace_back(key);
+    }
+    return changed;
+}
+
 PrintSettingsCarry PresetBundle::capture_print_settings_carry() const
 {
     PrintSettingsCarry carry;
@@ -7992,6 +8042,10 @@ PrintSettingsCarry PresetBundle::capture_print_settings_carry() const
                                                                                                              carry.from_preset;
     carry.config           = this->prints.get_edited_preset().config;
     carry.nozzle_diameters = print_carry_nozzles(printer);
+    carry.from_printer_key = this->print_carry_printer_key(printer);
+    for (const std::string &key : this->prints.current_dirty_options())
+        if (const ConfigOption *opt = carry.config.option(key); opt != nullptr && print_carry_returns_with_printer(key))
+            carry.own_values.set_key_value(key, opt->clone());
     // Values the previous carry could not apply here because of a settings conflict travel on, as long
     // as the user has not changed the value that was kept in their place.
     if (m_print_carry_applied_onto == carry.from_preset)
@@ -8040,8 +8094,26 @@ std::vector<std::string> PresetBundle::apply_print_settings_carry(const PrintSet
     const bool  same_model       = carry.from_printer_model.empty() || (model_opt != nullptr && model_opt->value == carry.from_printer_model);
     std::map<std::string, std::string>  kept_local;
     std::map<std::string, std::string> &why     = kept != nullptr ? *kept : kept_local;
+    // The printer left keeps the values changed on it; the one selected gets back its own. First, so that the carried
+    // settings are checked for conflicts against them.
+    if (!carry.from_printer_key.empty()) {
+        if (carry.own_values.empty())
+            m_print_carry_own_values.erase(carry.from_printer_key);
+        else
+            m_print_carry_own_values[carry.from_printer_key] = carry.own_values;
+    }
+    const std::string printer_key = this->print_carry_printer_key(printer);
+    // A process preset that fits both printers stays selected with its changes; these ones do not go along.
+    if (printer_key != carry.from_printer_key)
+        this->prints.get_edited_preset().config.apply_only(this->prints.get_selected_preset().config, carry.own_values.keys(), true);
+    std::vector<std::string> put_back;
+    if (const auto own = m_print_carry_own_values.find(printer_key); own != m_print_carry_own_values.end())
+        put_back = put_back_printer_own_values(this->prints.get_edited_preset().config, own->second);
     std::vector<std::string>            changed = carry_print_settings(this->prints.get_edited_preset().config, carry.config, same_nozzle_size,
                                                                        &printer.config, &why, same_model);
+    for (const std::string &key : put_back)
+        why.erase(key);
+    changed.insert(changed.end(), put_back.begin(), put_back.end());
     this->prints.update_dirty();
     m_print_carry_origin       = carry.origin_preset;
     m_print_carry_applied_onto = this->prints.get_edited_preset().name;
@@ -8055,7 +8127,8 @@ std::vector<std::string> PresetBundle::apply_print_settings_carry(const PrintSet
         }
     BOOST_LOG_TRIVIAL(info) << "Print settings carry: " << changed.size() << " setting(s) from \"" << carry.from_preset << "\" (origin \""
                             << carry.origin_preset << "\") onto \"" << this->prints.get_edited_preset().name << "\""
-                            << (same_nozzle_size ? "" : " (nozzle size changed, geometry kept)");
+                            << (same_nozzle_size ? "" : " (nozzle size changed, geometry kept)") << ", " << put_back.size()
+                            << " of them this printer's own: " << boost::algorithm::join(put_back, ", ");
     for (const auto &[key, reason] : why)
         BOOST_LOG_TRIVIAL(info) << "Print settings carry: kept the matched value of " << key << ": " << reason;
     return changed;

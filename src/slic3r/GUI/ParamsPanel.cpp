@@ -526,6 +526,14 @@ void ParamsPanel::update_page_strips()
     wxGetApp().sidebar().relayout_params_section();
 }
 
+void ParamsPanel::set_page_icons(bool icons)
+{
+    AppConfig *config = wxGetApp().app_config;
+    config->set(SETTING_SETTINGS_PAGES, icons ? OPTION_SETTINGS_PAGES_ICONS : OPTION_SETTINGS_PAGES_TABS);
+    config->save();
+    update_page_strips();
+}
+
 TabRailLayout::Side ParamsPanel::page_icons_side() const
 {
     using TabRailLayout::Side;

@@ -1032,3 +1032,387 @@ TEST_CASE("A project saved without the 100% overhang speed takes its preset's", 
     CHECK(edited.config.option<ConfigOptionFloatsOrPercents>("overhang_totally_speed")->values.front() == FloatOrPercent{ 50., false });
     CHECK_FALSE(bundle->prints.current_is_dirty());
 }
+
+// ---------------------------------------------------------------------------------------------
+// Each printer's own values (owner report 2026-12-31): a U1 project with the prime tower off, flush into infill on and
+// Exclude objects off lost all three on the way U1 -> X1C -> U1.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+void add_model_printer(PresetBundle &bundle, const std::string &name, const std::string &model, std::vector<double> nozzles)
+{
+    add_printer(bundle, name, std::move(nozzles)).config.set_key_value("printer_model", new ConfigOptionString(model));
+}
+
+// A process with the prime tower on, flushing into infill off and Exclude objects on, as the U1 profiles have them.
+void add_tower_process(PresetBundle &bundle, const std::string &name, const std::vector<std::string> &printers, double tower_width)
+{
+    DynamicPrintConfig cfg = bundle.prints.default_preset().config;
+    cfg.set_key_value("compatible_printers", new ConfigOptionStrings(printers));
+    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
+    cfg.set_key_value("prime_tower_width", new ConfigOptionFloat(tower_width));
+    cfg.set_key_value("flush_into_infill", new ConfigOptionBool(false));
+    cfg.set_key_value("exclude_object", new ConfigOptionBool(true));
+    cfg.set_key_value("enable_arc_fitting", new ConfigOptionBool(true));
+    bundle.prints.load_preset(std::string(), name, cfg, false).is_visible = true;
+}
+
+const std::vector<std::string> OWN_KEYS { "enable_prime_tower", "exclude_object", "flush_into_infill" };
+
+void set_own_values(DynamicPrintConfig &config)
+{
+    config.set_key_value("enable_prime_tower", new ConfigOptionBool(false));
+    config.set_key_value("flush_into_infill", new ConfigOptionBool(true));
+    config.set_key_value("exclude_object", new ConfigOptionBool(false));
+}
+
+// own: the values of set_own_values(), otherwise the profile's.
+void check_own_values(const PresetBundle &bundle, bool own)
+{
+    const DynamicPrintConfig &config = bundle.prints.get_edited_preset().config;
+    CHECK(config.opt_bool("enable_prime_tower") == !own);
+    CHECK(config.opt_bool("flush_into_infill") == own);
+    CHECK(config.opt_bool("exclude_object") == !own);
+}
+
+PresetBundle own_values_bundle()
+{
+    PresetBundle bundle;
+    add_model_printer(bundle, "U1", "Snapmaker U1", { 0.4, 0.4, 0.4, 0.4 });
+    add_model_printer(bundle, "U1 - Copy", "Snapmaker U1", { 0.4, 0.4, 0.4, 0.4 });
+    add_model_printer(bundle, "U1 0.6", "Snapmaker U1", { 0.6, 0.6, 0.6, 0.6 });
+    add_model_printer(bundle, "U1 one tool 0.6", "Snapmaker U1", { 0.4, 0.4, 0.4, 0.6 });
+    add_model_printer(bundle, "U1 two tools", "Snapmaker U1", { 0.4, 0.4 });
+    add_model_printer(bundle, "X1C", "Bambu Lab X1 Carbon", { 0.4 });
+    add_model_printer(bundle, "Other four tools", "Other", { 0.4, 0.4, 0.4, 0.4 });
+    add_tower_process(bundle, "Proc U1", { "U1", "U1 - Copy", "U1 0.6", "U1 one tool 0.6", "U1 two tools" }, 35.);
+    add_tower_process(bundle, "Proc U1 other", { "U1", "U1 - Copy" }, 20.);
+    add_tower_process(bundle, "Proc X1C", { "X1C" }, 60.);
+    add_tower_process(bundle, "Proc Other", { "Other four tools" }, 50.);
+    select_printer(bundle, "U1", "Proc U1");
+    return bundle;
+}
+
+// switch_printer(), returning the keys the "Kept N process settings" note counts.
+std::vector<std::string> switch_printer_counted(PresetBundle &bundle, const std::string &printer)
+{
+    const PrintSettingsCarry carry = bundle.capture_print_settings_carry();
+    REQUIRE(bundle.printers.select_preset_by_name(printer, true));
+    bundle.update_compatible(PresetSelectCompatibleType::Always);
+    bundle.select_print_carry_target(carry);
+    return bundle.apply_print_settings_carry(carry);
+}
+
+} // namespace
+
+TEST_CASE("Print settings carry: which values return with their printer", "[Preset][PrintSettingsCarry][PrinterOwnValues]")
+{
+    for (const char *key : { "enable_prime_tower", "prime_tower_width", "wipe_tower_rotation_angle", "flush_into_infill", "exclude_object",
+                             "ooze_prevention", "timelapse_type", "enable_arc_fitting", "xy_hole_compensation", "notes" }) {
+        INFO(key);
+        CHECK(print_carry_returns_with_printer(key));
+    }
+    // Which printers the preset is for, its layout, the calibration's switch; and everything that is carried anyway.
+    for (const char *key : { "inherits", "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
+                             "print_extruder_id", "print_extruder_variant", "process_flow_support", "calib_flowrate_topinfill_special_order",
+                             "wall_loops", "outer_wall_speed", "default_acceleration", "overhang_ramp_acceleration" }) {
+        INFO(key);
+        CHECK_FALSE(print_carry_returns_with_printer(key));
+    }
+}
+
+TEST_CASE("Print settings carry: a printer gets its own values back when it is selected again", "[Preset][PrintSettingsCarry][PrinterOwnValues]")
+{
+    PresetBundle        bundle = own_values_bundle();
+    DynamicPrintConfig &edited = bundle.prints.get_edited_preset().config;
+    set_own_values(edited);
+
+    SECTION("U1 -> X1C -> U1: put back as unsaved changes, and the X1C never had them")
+    {
+        switch_printer(bundle, "X1C");
+        CHECK(bundle.prints.get_edited_preset().name == "Proc X1C");
+        check_own_values(bundle, false);
+        CHECK_FALSE(bundle.prints.current_is_dirty());
+
+        const auto counted = switch_printer_counted(bundle, "U1");
+        CHECK(bundle.prints.get_edited_preset().name == "Proc U1");
+        check_own_values(bundle, true);
+        CHECK(bundle.prints.current_dirty_options() == OWN_KEYS);
+        for (const std::string &key : OWN_KEYS) {
+            INFO(key);
+            CHECK(std::count(counted.begin(), counted.end(), key) == 1);
+        }
+
+        // Revertable: one by one, and all of them.
+        edited.apply_only(bundle.prints.get_selected_preset().config, { "enable_prime_tower" });
+        CHECK(edited.opt_bool("enable_prime_tower"));
+        CHECK(edited.opt_bool("flush_into_infill"));
+        bundle.prints.discard_current_changes();
+        check_own_values(bundle, false);
+    }
+
+    SECTION("U1 -> X1C -> a user's copy of the U1, the owner's case")
+    {
+        switch_printer(bundle, "X1C");
+        switch_printer(bundle, "U1 - Copy");
+        check_own_values(bundle, true);
+        CHECK(bundle.prints.current_dirty_options() == OWN_KEYS);
+        // And the U1 itself is that same printer.
+        switch_printer(bundle, "X1C");
+        switch_printer(bundle, "U1");
+        check_own_values(bundle, true);
+    }
+
+    SECTION("straight from the U1 to its copy")
+    {
+        switch_printer(bundle, "U1 - Copy");
+        check_own_values(bundle, true);
+        CHECK(bundle.prints.current_dirty_options() == OWN_KEYS);
+    }
+
+    SECTION("through several other printers")
+    {
+        for (const char *other : { "X1C", "Other four tools", "X1C" }) {
+            INFO(other);
+            switch_printer(bundle, other);
+            check_own_values(bundle, false);
+        }
+        switch_printer(bundle, "U1");
+        check_own_values(bundle, true);
+    }
+
+    SECTION("not on other nozzle sizes, another number of tools or another model")
+    {
+        for (const char *other : { "U1 0.6", "U1 one tool 0.6", "U1 two tools", "Other four tools" }) {
+            DYNAMIC_SECTION(other)
+            {
+                switch_printer(bundle, other);
+                check_own_values(bundle, false);
+                switch_printer(bundle, "X1C");
+                switch_printer(bundle, other);
+                check_own_values(bundle, false);
+            }
+        }
+    }
+
+    SECTION("each printer has its own: a change on the X1C stays there")
+    {
+        switch_printer(bundle, "X1C");
+        edited.set_key_value("prime_tower_width", new ConfigOptionFloat(44.));
+        edited.set_key_value("flush_into_infill", new ConfigOptionBool(true));
+        edited.set_key_value("exclude_object", new ConfigOptionBool(true));
+        switch_printer(bundle, "U1");
+        check_own_values(bundle, true);
+        CHECK_THAT(edited.opt_float("prime_tower_width"), Catch::Matchers::WithinAbs(35., 1e-9));
+        switch_printer(bundle, "X1C");
+        CHECK_THAT(edited.opt_float("prime_tower_width"), Catch::Matchers::WithinAbs(44., 1e-9));
+        CHECK(edited.opt_bool("flush_into_infill"));
+        CHECK(edited.opt_bool("enable_prime_tower"));
+    }
+
+    SECTION("discarding everything on the X1C is about the X1C")
+    {
+        switch_printer(bundle, "X1C");
+        bundle.prints.discard_current_changes();
+        switch_printer(bundle, "U1");
+        check_own_values(bundle, true);
+    }
+
+    SECTION("discarded on the U1: they do not come back later")
+    {
+        switch_printer(bundle, "X1C");
+        switch_printer(bundle, "U1");
+        bundle.prints.discard_current_changes();
+        switch_printer(bundle, "X1C");
+        switch_printer(bundle, "U1");
+        check_own_values(bundle, false);
+        CHECK_FALSE(bundle.prints.current_is_dirty());
+    }
+
+    SECTION("one reverted on the U1: the others still come back")
+    {
+        switch_printer(bundle, "X1C");
+        switch_printer(bundle, "U1");
+        edited.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
+        switch_printer(bundle, "X1C");
+        switch_printer(bundle, "U1");
+        CHECK(bundle.prints.current_dirty_options() == std::vector<std::string>{ "exclude_object", "flush_into_infill" });
+    }
+
+    SECTION("another process on the way back gets them too; what that process sets itself stays")
+    {
+        switch_printer(bundle, "X1C");
+        // The process the values were set on can no longer be picked.
+        bundle.prints.find_preset("Proc U1", false, true)->is_visible = false;
+        const PrintSettingsCarry carry = bundle.capture_print_settings_carry();
+        REQUIRE(bundle.printers.select_preset_by_name("U1", true));
+        bundle.update_compatible(PresetSelectCompatibleType::Never);
+        REQUIRE(bundle.prints.select_preset_by_name("Proc U1 other", true));
+        bundle.select_print_carry_target(carry);
+        bundle.apply_print_settings_carry(carry);
+        REQUIRE(bundle.prints.get_edited_preset().name == "Proc U1 other");
+        check_own_values(bundle, true);
+        CHECK_THAT(edited.opt_float("prime_tower_width"), Catch::Matchers::WithinAbs(20., 1e-9));
+    }
+
+    SECTION("a carried setting that needs the printer's own value comes back with it")
+    {
+        // Extrusion rate smoothing needs arc fitting off, which the X1C's process has on.
+        edited.set_key_value("enable_arc_fitting", new ConfigOptionBool(false));
+        edited.set_key_value("max_volumetric_extrusion_rate_slope", new ConfigOptionFloats({ 300. }));
+        switch_printer(bundle, "X1C");
+        CHECK(edited.opt_bool("enable_arc_fitting"));
+        CHECK(edited.option<ConfigOptionFloats>("max_volumetric_extrusion_rate_slope")->values == std::vector<double>{ 0. });
+        switch_printer(bundle, "U1");
+        CHECK_FALSE(edited.opt_bool("enable_arc_fitting"));
+        CHECK(edited.option<ConfigOptionFloats>("max_volumetric_extrusion_rate_slope")->values == std::vector<double>{ 300. });
+    }
+
+    SECTION("a list of another length is left alone")
+    {
+        PrintSettingsCarry carry = bundle.capture_print_settings_carry();
+        carry.own_values.set_key_value("wiping_volumes_extruders", new ConfigOptionFloats({ 1., 2., 3. }));
+        const auto before = edited.option<ConfigOptionFloats>("wiping_volumes_extruders")->values;
+        REQUIRE(before.size() != 3);
+        bundle.prints.discard_current_changes();
+        bundle.apply_print_settings_carry(carry);
+        CHECK(edited.option<ConfigOptionFloats>("wiping_volumes_extruders")->values == before);
+        check_own_values(bundle, true);
+    }
+
+    SECTION("a new project does not get them")
+    {
+        switch_printer(bundle, "X1C");
+        bundle.reset_project_embedded_presets(); // what Plater::priv::reset() does
+        switch_printer(bundle, "U1");
+        check_own_values(bundle, false);
+    }
+}
+
+TEST_CASE("Print settings carry: generic printers are told apart by preset", "[Preset][PrintSettingsCarry][PrinterOwnValues]")
+{
+    PresetBundle bundle;
+    VendorProfile custom(PRESET_CUSTOM_VENDOR);
+    VendorProfile::PrinterModel model;
+    model.id = model.name = "Generic Klipper Printer";
+    custom.models.push_back(model);
+    bundle.vendors.emplace(custom.id, custom);
+    add_model_printer(bundle, "My first machine", "Generic Klipper Printer", { 0.4 });
+    add_model_printer(bundle, "My second machine", "Generic Klipper Printer", { 0.4 });
+    add_model_printer(bundle, "No model", "", { 0.4 });
+    add_model_printer(bundle, "No model either", "", { 0.4 });
+    add_tower_process(bundle, "Proc", { "My first machine", "My second machine", "No model", "No model either" }, 35.);
+
+    for (const auto &[one, other] : std::vector<std::pair<std::string, std::string>>{ { "My first machine", "My second machine" },
+                                                                                      { "No model", "No model either" } }) {
+        INFO(one);
+        select_printer(bundle, one.c_str(), "Proc");
+        bundle.prints.discard_current_changes();
+        set_own_values(bundle.prints.get_edited_preset().config);
+        // The process fits both and stays selected; its tower settings do not go along.
+        switch_printer(bundle, other);
+        check_own_values(bundle, false);
+        switch_printer(bundle, one);
+        check_own_values(bundle, true);
+    }
+}
+
+TEST_CASE("Print settings carry: a printer's own values belong to the open project", "[Preset][PrintSettingsCarry][PrinterOwnValues][ProjectPresetState]")
+{
+    // Two open projects, both left on the X1C with the same presets; only the first one was on the U1 with changes.
+    PresetBundle bundle = own_values_bundle();
+    set_own_values(bundle.prints.get_edited_preset().config);
+    switch_printer(bundle, "X1C");
+    const PresetBundle::ProjectPresetState first = bundle.capture_project_presets();
+    CHECK(bundle.project_presets_current(first));
+
+    bundle.reset_project_embedded_presets(); // the second project starts
+    const PresetBundle::ProjectPresetState second = bundle.capture_project_presets();
+    CHECK_FALSE(bundle.project_presets_current(first));
+    switch_printer(bundle, "U1");
+    check_own_values(bundle, false);
+
+    bundle.restore_project_presets(first);
+    CHECK(bundle.project_presets_current(first));
+    switch_printer(bundle, "U1");
+    check_own_values(bundle, true);
+
+    bundle.restore_project_presets(second);
+    CHECK(bundle.project_presets_current(second));
+    switch_printer(bundle, "U1");
+    check_own_values(bundle, false);
+}
+
+TEST_CASE("A U1 project opened on another printer gives the U1 its settings back", "[Preset][PrintSettingsCarry][PrinterOwnValues]")
+{
+    const char *U1       = "Snapmaker U1 (0.4 nozzle)";
+    const char *U1_COPY  = "Snapmaker U1 (0.4 nozzle) - Copy";
+    const char *J1       = "Snapmaker J1 (0.4 nozzle)";
+    const char *PROCESS  = "0.20mm Standard @Snapmaker U1 (0.4 nozzle)";
+
+    DynamicPrintConfig project, plain_project;
+    {
+        auto bundle = vendor_bundle("Snapmaker");
+        select_printer(*bundle, U1, PROCESS);
+        check_own_values(*bundle, false);
+        plain_project = bundle->full_config_secure();
+        set_own_values(bundle->prints.get_edited_preset().config);
+        bundle->prints.update_dirty();
+        project = bundle->full_config_secure();
+    }
+
+    auto bundle = vendor_bundle("Snapmaker");
+    {
+        // What "Save as" on the U1 makes.
+        DynamicPrintConfig copy = bundle->printers.find_preset(U1, false, true)->config;
+        copy.set_key_value("inherits", new ConfigOptionString(U1));
+        Preset &preset    = bundle->printers.load_preset(std::string(), U1_COPY, copy, false);
+        preset.is_visible = true;
+    }
+    auto open = [&bundle](DynamicPrintConfig settings) {
+        const t_config_option_keys file_keys = settings.keys();
+        DynamicPrintConfig         config;
+        config.apply(FullPrintConfig::defaults());
+        config += std::move(settings);
+        bundle->load_config_model("u1_project.3mf", std::move(config), Semver(), &file_keys);
+    };
+    // The printer's own values among the unsaved changes.
+    auto own_changes = [&bundle]() {
+        std::vector<std::string> keys = bundle->prints.current_dirty_options();
+        keys.erase(std::remove_if(keys.begin(), keys.end(), [](const std::string &key) { return !print_carry_returns_with_printer(key); }), keys.end());
+        return keys;
+    };
+    open(project);
+    REQUIRE(bundle->printers.get_edited_preset().name == U1);
+    REQUIRE(bundle->prints.get_edited_preset().name == PROCESS);
+    check_own_values(*bundle, true);
+    REQUIRE(own_changes() == OWN_KEYS);
+
+    SECTION("the app switches to the J1, the user picks the copy of the U1")
+    {
+        switch_printer(*bundle, J1);
+        CHECK(own_changes().empty());
+        switch_printer(*bundle, U1_COPY);
+        CHECK(bundle->prints.get_edited_preset().name == PROCESS);
+        check_own_values(*bundle, true);
+        CHECK(own_changes() == OWN_KEYS);
+    }
+
+    SECTION("the app switches to the copy of the U1")
+    {
+        switch_printer(*bundle, U1_COPY);
+        check_own_values(*bundle, true);
+        CHECK(own_changes() == OWN_KEYS);
+    }
+
+    SECTION("another U1 project opened from the J1 keeps its own")
+    {
+        switch_printer(*bundle, J1);
+        open(plain_project);
+        check_own_values(*bundle, false);
+        switch_printer(*bundle, J1);
+        switch_printer(*bundle, U1);
+        check_own_values(*bundle, false);
+    }
+}
