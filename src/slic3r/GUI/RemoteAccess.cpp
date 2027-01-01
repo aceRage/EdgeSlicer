@@ -2051,12 +2051,17 @@ RemoteAccess::ApiResponse RemoteAccess::api_plate_delete(int plate, const std::s
 // Work List (design tests/design_work_list_queue.md, PR 4): "plate -> store". The plate's file is
 // exported the way its send would upload it and handed to the hub's Work List as a manual job;
 // nothing is sent to a printer and nothing starts. Form: [printer={id}] (a Bambu dev_id, sm:<id>,
-// ph:<id>; empty, "host" or "connect" = the pool of the plate's model), [name=] (the file's name),
+// ph:<id>; "selected" = as the print button's drop-down: the printer selected in the slicer, else the
+// pool; empty, "host" or "connect" = the pool of the plate's model), [name=] (the file's name),
 // [notify=0] (no notification on the PC). PC only: the hub's phone allow-list does not carry it.
 RemoteAccess::ApiResponse RemoteAccess::api_plate_worklist(int plate, const std::string& form)
 {
     WorkListPlate::Options o;
     o.choice.printer_id = query_param(form, "printer");
+    if (o.choice.printer_id == "selected") {
+        o.choice.printer_id.clear();
+        o.selected_printer = true;
+    }
     o.file_name         = query_param(form, "name");
     o.notify            = query_param(form, "notify") != "0";
     ApiResponse r;
@@ -3120,6 +3125,8 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         req.dry_run            = plan.dry_run;
         req.name               = plan.name;
         req.mapping            = plan.mapping;
+        // The sheet's (or the scheduler's) mapping names every filament; the job's own may leave some out.
+        req.complete_mapping   = !t.value("overrides", json::object()).contains("mapping");
         req.ams_mapping        = plan.ams_mapping;
         req.unload_at_end      = plan.unload_at_end;
         req.bed_leveling       = plan.bed_leveling;
@@ -3550,8 +3557,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_snapmaker_devices()
     });
     ApiResponse r;
     if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
-    try { SnapmakerLan::start_discovery(); } catch (...) {}      // mDNS, at most once a minute
-    try { SnapmakerLan::merge_stream_devices(); } catch (...) {} // the Stream tab's cameras
+    SnapmakerLan::search_network(); // mDNS, at most once a minute, and the Stream tab's cameras
     nlohmann::json out;
     SnapmakerLan::list_json(out);
     // The PC-side MQTT connect: optional, and only interesting for the printers it knows.

@@ -19,12 +19,14 @@
 #include <boost/nowide/fstream.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <ctime>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <future>
 #include <map>
 #include <set>
@@ -492,6 +494,9 @@ static Bonjour::Ptr s_lookup; // kept alive while it runs
 
 void start_discovery()
 {
+    // Gates against an emulated printer: no search, so a real printer on this network is never found or probed.
+    static const bool off = std::getenv("EDGESLICER_NO_DISCOVERY") != nullptr;
+    if (off) return;
     std::lock_guard<std::mutex> lock(s_discovery_mutex);
     if (s_last_discovery != 0 && now_ms() - s_last_discovery < 60000)
         return;
@@ -583,6 +588,47 @@ void merge_stream_devices()
         d.added_by = "streams";
         BOOST_LOG_TRIVIAL(info) << "[SnapmakerLan] the camera at " << ip << " is a " << d.model;
         store_device(d);
+    }
+}
+
+void remember(const Device& d, const std::string& source)
+{
+    if (d.id.empty() || d.id == d.ip || !is_local_address(d.ip))
+        return;
+    Device card   = d;
+    card.added_by = source;
+    try { store_device(card); } catch (...) {}
+}
+
+void search_network()
+{
+    try { start_discovery(); } catch (...) {}
+    try { merge_stream_devices(); } catch (...) {}
+}
+
+void search_in_background()
+{
+    static std::atomic<bool>      running { false };
+    static std::atomic<long long> last { 0 };
+    const long long now = now_ms();
+    if (last.load() != 0 && now - last.load() < 65000) // a little over the mDNS pass's own minute
+        return;
+    if (running.exchange(true))
+        return;
+    last = now;
+    try { merge_app_devices(); } catch (...) {}
+    // Gates and agent copies: nothing is asked over the network.
+    if (std::getenv("EDGESLICER_NO_DISCOVERY") != nullptr) {
+        running = false;
+        return;
+    }
+    try {
+        std::thread([]() {
+            search_network();
+            running = false;
+        }).detach();
+    } catch (...) {
+        running = false;
     }
 }
 
@@ -1488,6 +1534,29 @@ std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const st
         if (out[i] < 0) out[i] = 0;
     }
     return out;
+}
+
+void complete_mapping(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads, std::vector<int>& mapping)
+{
+    mapping.resize(filaments.size(), -1);
+    std::vector<FileFilament> open  = filaments;
+    std::vector<Toolhead>     spare = heads;
+    bool                      any   = false;
+    for (size_t i = 0; i < open.size(); ++i) {
+        if (mapping[i] >= 0) {
+            open[i].used = false;
+            if (mapping[i] < (int) spare.size()) spare[(size_t) mapping[i]].loaded = false;
+        }
+        any |= open[i].used;
+    }
+    if (!any) return;
+    const std::vector<int> first = auto_match(open, spare), all = auto_match(open, heads);
+    for (size_t i = 0; i < open.size(); ++i) {
+        if (!open[i].used) continue;
+        const int  h  = first[i];
+        const bool ok = h >= 0 && h < (int) spare.size() && spare[(size_t) h].loaded && nozzle_misfit(open[i], spare[(size_t) h]).empty();
+        mapping[i]    = ok ? h : all[i];
+    }
 }
 
 std::vector<int> gcode_mapping(const std::vector<FileFilament>& filaments, const std::vector<int>& mapping)

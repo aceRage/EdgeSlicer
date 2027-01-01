@@ -207,6 +207,18 @@ Message parse_message(const std::string& raw)
         m.body = body;
         return m;
     }
+    // A Snapmaker's own address: SnapmakerLan::add judges it (never the cloud, and the printer must answer).
+    if (raw.compare(0, 21, "worklist_add_address:") == 0) {
+        const json j = json::parse(raw.substr(21), nullptr, false);
+        if (j.is_discarded() || !j.is_object() || !j.contains("address") || !j["address"].is_string()) return m;
+        const std::string a = j["address"].get<std::string>();
+        if (a.empty() || a.size() > 253) return m;
+        for (char c : a)
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == ':' || c == '-' || c == '_')) return m;
+        m.kind    = Message::Kind::AddAddress;
+        m.address = a;
+        return m;
+    }
     if (raw.compare(0, 16, "worklist_export:") == 0) {
         const std::string id = raw.substr(16);
         if (!plain_id(id) || id.empty()) return m;
@@ -236,6 +248,10 @@ Message parse_message(const std::string& raw)
             m.kind    = Message::Kind::StartPreview;
             m.id      = j["id"].get<std::string>();
             m.printer = printer;
+            if (j.contains("mapping")) {
+                if (!wire_ok(j["mapping"]) || j["mapping"].get<std::string>().empty()) return Message();
+                m.body = json{ { "mapping", j["mapping"] } };
+            }
             return m;
         }
         if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;

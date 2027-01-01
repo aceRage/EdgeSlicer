@@ -129,6 +129,9 @@ struct Pool
     Block                  block { Block::None };
     std::string            state;     // ok | waiting | mismatch | none
     std::string            text;
+    // state "none", but a printer of the model is connected on the Device tab: only its address on this
+    // network is missing (the page offers to enter it).
+    bool                   needs_address { false };
 };
 
 // The printers of the job's model (model_matches) a person's Start could go to right now: the manual

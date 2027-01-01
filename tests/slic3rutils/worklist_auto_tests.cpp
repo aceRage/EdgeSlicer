@@ -456,6 +456,12 @@ TEST_CASE("work list auto: moved filaments start only on toolheads with their no
     Job fixed     = j;
     fixed.mapping = json{ { "kind", "slots" }, { "wire", "0:1,1:0" } };
     CHECK(plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000", true, 0.6) }), fixed).has_pick);
+    // One toolhead chosen (red on T4), the other left automatic: both go out as checked.
+    Job part     = j;
+    part.mapping = json{ { "kind", "slots" }, { "wire", "0:3" } };
+    p = plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000", true, 0.6), toolhead("PETG", "#FFFFFF"), toolhead("PLA", "#FF0000", true, 0.6) }), part);
+    REQUIRE(p.has_pick);
+    CHECK(p.pick.overrides["mapping"] == "0:3,1:0");
     p = plan(row({ toolhead("PLA", "#0000FF"), toolhead("PLA", "#FF0000"), toolhead("PLA", "#FF0000", true, 0.6) }), fixed);
     CHECK_FALSE(p.has_pick);
     CHECK(p.waits["a"].reason == Block::FilamentMismatch);

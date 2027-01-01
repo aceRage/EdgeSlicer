@@ -130,6 +130,18 @@ TEST_CASE("Work List page: garbage is refused", "[WorkList]")
     CHECK(parse_message("worklist_get" + std::string(70000, ' ')).kind == Kind::Invalid);
 }
 
+TEST_CASE("Work List page: a printer's address", "[WorkList]")
+{
+    const Message m = parse_message(R"(worklist_add_address:{"address":"192.0.2.10:7125"})");
+    CHECK(m.kind == Kind::AddAddress);
+    CHECK(m.address == "192.0.2.10:7125");
+    CHECK(parse_message(R"(worklist_add_address:{"address":"u1.local"})").kind == Kind::AddAddress);
+    for (const char* bad : { "worklist_add_address:", "worklist_add_address:192.0.2.10", R"(worklist_add_address:{"address":""})",
+                             R"(worklist_add_address:{"address":7})", R"(worklist_add_address:{"address":"http://192.0.2.10/x"})",
+                             R"(worklist_add_address:{"address":"192.0.2.10 x"})" })
+        CHECK(parse_message(bad).kind == Kind::Invalid);
+}
+
 TEST_CASE("Work List page: durations", "[WorkList]")
 {
     CHECK(parse_duration("1h 2m 3s") == 3723);
@@ -350,6 +362,20 @@ TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkLis
     CHECK(out[5]["state"] == "finished");
     CHECK(out[5]["plate_offered"] == false);
     CHECK(page_rows(json::object(), now).empty());
+}
+
+TEST_CASE("Work List page: PR 11 the sheet is checked again with picked toolheads", "[WorkList]")
+{
+    Message m = parse_message(R"(worklist_start_preview:{"id":"j1","printer":"sm:U1-1","mapping":"0:1,1:0"})");
+    CHECK(m.kind == Kind::StartPreview);
+    CHECK(m.printer == "sm:U1-1");
+    CHECK(m.body["mapping"] == "0:1,1:0");
+    m = parse_message(R"(worklist_start_preview:{"id":"j1","printer":"sm:U1-1"})");
+    CHECK(m.kind == Kind::StartPreview);
+    CHECK_FALSE(m.body.contains("mapping"));
+    for (const char* bad : { R"(worklist_start_preview:{"id":"j1","mapping":"M112"})", R"(worklist_start_preview:{"id":"j1","mapping":""})",
+                             R"(worklist_start_preview:{"id":"j1","mapping":{"kind":"slots"}})" })
+        CHECK(parse_message(bad).kind == Kind::Invalid);
 }
 
 TEST_CASE("Work List page: PR 5 start, hand off, export, queue again, printed", "[WorkList]")

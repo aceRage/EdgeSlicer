@@ -76,7 +76,9 @@ main { flex: 1; overflow: auto; padding: 12px 16px 24px; }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(127,127,127,0.6); vertical-align: -1px; margin-right: 3px; }
 .reason { color: var(--err-fg); font-size: 12px; }
 .jacts { display: flex; flex-wrap: wrap; gap: 4px; }
-.jacts button { font-size: 12px; padding: 3px 8px; }
+.jacts button, button.addr { font-size: 12px; padding: 3px 8px; }
+button.addr { align-self: flex-start; }
+#addr-in { width: 100%; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--mute); font-weight: 600; font-size: 12px; }
@@ -103,7 +105,7 @@ dialog textarea, dialog select { width: 100%; background: var(--ctl); color: var
 .autosw[aria-checked="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .lpause { color: var(--err-fg); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 .await { color: var(--warn-fg); font-size: 12px; }
-dialog input[type="datetime-local"], dialog input[type="time"] { background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px; font: inherit; }
+dialog input[type="text"], dialog input[type="datetime-local"], dialog input[type="time"] { background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px; font: inherit; }
 #autoon ul, #hdispdlg ul { margin: 8px 0 0 18px; line-height: 1.5; color: var(--fg2); }
 #hdisp[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .tick { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--fg); font-size: 14px; }
@@ -186,6 +188,13 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     <label for="quiet-from">From</label><input type="time" id="quiet-from" value="22:00">
     <label for="quiet-to">Until</label><input type="time" id="quiet-to" value="07:00">
     <div class="dacts"><button id="quiet-cancel">Cancel</button><button id="quiet-save" class="primary">Save</button></div>
+</dialog>
+<dialog id="addrdlg" aria-labelledby="addr-title">
+    <h2 id="addr-title">Printer address</h2>
+    <label for="addr-in">Address on your network (the printer's screen shows it)</label>
+    <input type="text" id="addr-in" maxlength="253" spellcheck="false" autocomplete="off" placeholder="192.168.1.50">
+    <div id="addr-msg" class="sheet-msg" role="status"></div>
+    <div class="dacts"><button id="addr-cancel">Cancel</button><button id="addr-go" class="primary" disabled>Add printer</button></div>
 </dialog>
 <dialog id="confirm" aria-labelledby="confirm-text">
     <p id="confirm-text"></p>
@@ -403,6 +412,35 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
         post('worklist_settings:' + JSON.stringify({ rev: rev(), quiet_hours: on ? { start_min: a, end_min: b } : null }));
     };
 
+    // ---- a printer's address on this network ----
+    // For a Snapmaker that is only connected through the account. The slicer asks the printer at that
+    // address who it is before it keeps it; the dialog stays open until it answered.
+    function addressMsg(t, isErr) { var m = $('addr-msg'); m.textContent = t || ''; m.className = 'sheet-msg' + (isErr ? ' err' : ''); }
+    function openAddress() {
+        $('addr-in').value = ''; $('addr-in').disabled = false; $('addr-go').disabled = true; addressMsg('');
+        $('addrdlg').showModal();
+        $('addr-in').focus();
+    }
+    function addressDone(a) {
+        if (a.ok || !$('addrdlg').open) { $('addrdlg').close(); return false; }
+        $('addr-in').disabled = false; $('addr-go').disabled = false;
+        addressMsg(a.error || 'The printer could not be added.', true);
+        $('addr-in').focus();
+        return true;
+    }
+    function sendAddress() {
+        var v = $('addr-in').value.trim();
+        if (!v || $('addr-go').disabled) return;
+        if (!/^[0-9A-Za-z._:-]+$/.test(v)) { addressMsg('Type only the address, for example 192.168.1.50.', true); return; }
+        $('addr-in').disabled = true; $('addr-go').disabled = true;
+        addressMsg('Asking the printer\u2026');
+        if (!post('worklist_add_address:' + JSON.stringify({ address: v }))) addressDone({ ok: false, error: 'This page is not connected to EdgeSlicer.' });
+    }
+    $('addr-in').oninput = function() { $('addr-go').disabled = !$('addr-in').value.trim(); };
+    $('addr-in').onkeydown = function(e) { if (e.key === 'Enter') { e.preventDefault(); sendAddress(); } };
+    $('addr-go').onclick = sendAddress;
+    $('addr-cancel').onclick = function() { $('addrdlg').close(); };
+
     // ---- rendering ----
     function stateChip(j) {
         var s = j.hold && (j.state === 'queued' || j.state === 'blocked' || j.state === 'ready') ? 'hold' : j.state;
@@ -442,6 +480,11 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
         if (!c) return;
         if (c.pool) {
             into.appendChild(el('div', c.state === 'ok' ? 'jline' : (c.state === 'waiting' ? 'jwarn' : 'reason'), c.text || ''));
+            if (c.needs_address && !READONLY) {
+                var ab = el('button', 'addr', 'Enter address\u2026');
+                ab.onclick = openAddress;
+                into.appendChild(ab);
+            }
             var best = (c.candidates || []).filter(function(x) { return x.id === c.printer; })[0];
             if (best && best.compat && best.compat.state !== 'ok') { var bl = el('div', 'jline'); compatBadges(best.compat, bl); if (bl.childNodes.length) into.appendChild(bl); }
             return;
@@ -519,7 +562,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     // ---- the confirm sheet (PR 5) ----
     // The job's own file is read back and matched against the printer (the same sheet a phone send
     // shows); the person checks it, ticks "The plate is clear" and starts. Nothing is sent before.
-    var starting = null, sheet = null, sheetChoice = {};
+    var starting = null, sheet = null, sheetChoice = {}, sheetPicked = false;
     function startPrinters(j) {
         var model = (j.target && j.target.model) || (j.sliced_for && j.sliced_for.printer_model);
         return printers.filter(function(p) {
@@ -552,13 +595,23 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
         if (c.state === 'mismatch') box.className = 'sheet-msg err';
     }
     function askSheet() {
-        sheet = null; sheetChoice = {}; $('start-sheet').textContent = ''; updateGo();
+        sheet = null; sheetChoice = {}; sheetPicked = false; $('start-sheet').textContent = ''; updateGo();
         showSheetCompat();
         var printer = $('start-printer').value;
         if (!printer) { sheetMsg('No printer of this model can be started from here.', true); return; }
         sheetMsg('Reading the printer\u2026', false);
         if (!post('worklist_start_preview:' + JSON.stringify({ id: starting.id, printer: printer })))
             sheetMsg('This page is not connected to EdgeSlicer.', true);
+    }
+    // A U1's sheet is checked again with the toolheads just picked: another one may have the wrong nozzle, or
+    // put right what the first choice got wrong. The other printers judge a picked slot when they start.
+    function recheckSheet(s) {
+        if (s.mapping_kind !== 'toolheads' || !starting) return;
+        var open = (s.filaments || []).some(function(f) { return !(sheetChoice.hasOwnProperty(f.index) ? sheetChoice[f.index] : f.target); });
+        if (open) { s.can_send = false; updateGo(); sheetMsg('Every filament needs a toolhead.', true); return; }
+        sheet = null; sheetPicked = true; updateGo();
+        sheetMsg('Checking the toolheads\u2026', false);
+        post('worklist_start_preview:' + JSON.stringify({ id: starting.id, printer: $('start-printer').value, mapping: sheetWire(s) }));
     }
     function openStart(j) {
         starting = j;
@@ -612,7 +665,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
                     var none = el('option', '', '(none)'); none.value = ''; sel.appendChild(none);
                     targets.forEach(function(x) { var o = el('option', '', x.label + (x.ready ? '' : ' (empty)')); o.value = x.id; sel.appendChild(o); });
                     sel.value = cur || '';
-                    sel.onchange = function() { sheetChoice[f.index] = sel.value; };
+                    sel.onchange = function() { sheetChoice[f.index] = sel.value; recheckSheet(s); };
                     tt.appendChild(sel);
                 } else {
                     var lt = targets.filter(function(x) { return x.id === cur; })[0];
@@ -625,6 +678,8 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
             box.appendChild(t);
         }
         var notes = [];
+        // Toolheads the job was queued with (the Prepare tab's, or a send dialog's) are what the sheet shows.
+        if (s.mapping_kind === 'toolheads' && !sheetPicked && starting && starting.mapping === 'fixed') notes.push('Toolheads as chosen when the job was queued.');
         (s.problems || []).forEach(function(p) { if (p && (p.filament === undefined || p.filament < 0)) notes.push(p.text || String(p)); });
         (s.warnings || []).forEach(function(w) { notes.push(typeof w === 'string' ? w : (w.text || '')); });
         if (s.can_send === false) sheetMsg(notes.join(' ') || 'This job cannot start on this printer as it is now.', true);
@@ -633,7 +688,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     window.__worklistSheet = function(a) {
         if (!a || !starting || a.id !== starting.id || a.printer !== $('start-printer').value) return;
         if (!a.ok) { sheet = null; sheetMsg(a.error || 'The printer could not be read.', true); updateGo(); return; }
-        sheet = a.sheet || {};
+        sheet = a.sheet || {}; sheetChoice = {};
         renderSheet(sheet);
         updateGo();
     };
@@ -841,7 +896,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
     }
 
     // ---- the slicer's answers ----
-    function busy() { return !!dragId || $('edit').open || $('confirm').open || $('start').open || $('autoon').open || $('quietdlg').open || $('hdispdlg').open; }
+    function busy() { return !!dragId || $('edit').open || $('confirm').open || $('start').open || $('autoon').open || $('quietdlg').open || $('hdispdlg').open || $('addrdlg').open; }
     window.__worklist = function(payload) {
         if (!payload) return;
         if (payload.ok) banner(''); else banner(payload.error || 'The Work List could not be read.');
@@ -863,6 +918,7 @@ dialog input[type="datetime-local"], dialog input[type="time"] { background: var
         // In #result, not the banner: the list read that follows every action clears the banner at
         // once, which turned every action error into a flash nobody could read.
         if (a.action === 'add') { result(a.message || a.error || (a.ok ? '' : 'That did not work.'), !a.ok); announce(a.message || ''); return; }
+        if (a.action === 'address' && addressDone(a)) return;
         if (a.action === 'start') {
             if (a.ok) { result('Sent to an EdgeSlicer window: the job follows the printer from here.', false); announce('Started'); }
             else result(a.error || START_CODES[a.code] || REASONS[a.code] || 'The job did not start.', true);

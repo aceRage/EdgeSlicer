@@ -22,6 +22,10 @@
 // PR 10: "Start while closed" is Off by default; turning it on asks first (Turn on stays off until
 // "I understand" is ticked) and sends the acknowledgement; Cancel sends nothing; off needs no dialog.
 //
+// A pool job whose printer is only connected through the account says so and offers "Enter address...":
+// the dialog sends the address once, shows a refusal in place, closes on success; a pool nothing is
+// known for has no such button. SHOT_DIR=<folder> saves pictures of the message and the dialog.
+//
 // Run: node tests/phone/worklist_sheet_gate.js     (skips, exit 0, when no Chromium is found)
 'use strict';
 const fs = require('fs');
@@ -59,11 +63,13 @@ const PRINTERS = [
 ];
 const NOZZLE_TEXT = 'U1 Lab has a 0.6 mm nozzle; the file needs 0.4 mm.';
 const FIL_NOTE = 'Filament not checked: U1 Lab does not report its loaded filament.';
+const ACCT_TEXT = 'Workshop U1 is connected only through the Snapmaker account. The Work List needs its address on your network.';
 const job = (id, state, printer, extra) => Object.assign({ id, title: 'Job ' + id, state, target: { printer },
     sliced_for: { printer_model: 'Snapmaker U1', nozzles: [0.4] }, start: 'manual' }, extra || {});
 const LIST = { rev: 7, paused: true, jobs: [
     job('j-u1', 'queued', 'sm:U1-GATE'),
     job('j-bbl', 'queued', '01P00AGATE01', { sliced_for: { printer_model: 'Bambu Lab P1S', nozzles: [0.4] } }),
+    job('j-fix', 'queued', 'sm:U1-GATE', { mapping: 'fixed' }),
     job('j-fail', 'failed', 'sm:U1-GATE', { attempt: { id: 'a1', printer: 'sm:U1-GATE', error: 'the printer refused the print start' } }),
     job('j-unk', 'unknown', 'sm:U1-GATE'),
     job('j-noz', 'queued', 'sm:U1-GATE', { compat: { state: 'mismatch', block: 'nozzle_mismatch', text: NOZZLE_TEXT, notes: [],
@@ -74,6 +80,10 @@ const LIST = { rev: 7, paused: true, jobs: [
         block: '', text: 'Next free: U1 Two.', candidates: [
             { id: 'sm:U1-GATE', name: 'U1 Lab', eligible: false, reason: 'printer_busy', text: 'busy', compat: { state: 'ok' } },
             { id: 'sm:U1-GATE2', name: 'U1 Two', eligible: true, reason: '', text: '', compat: { state: 'ok' } }] } }),
+    Object.assign(job('j-acct', 'queued', null), { target: { model: 'Snapmaker U1' }, compat: { pool: true, state: 'none', printer: '',
+        block: 'no_printer_of_model', text: ACCT_TEXT, needs_address: true, candidates: [] } }),
+    Object.assign(job('j-none', 'queued', null), { target: { model: 'Snapmaker J1' }, compat: { pool: true, state: 'none', printer: '',
+        block: 'no_printer_of_model', text: 'No Snapmaker J1 is set up on this PC.', needs_address: false, candidates: [] } }),
     job('j-auto', 'blocked', 'sm:U1-GATE2', { start: 'auto', not_before: 1800000000,
         auto_wait: { reason: 'plate_not_cleared', printer_name: 'U1 Two', text: 'Waiting for someone to confirm the plate of U1 Two is clear.' } }),
 ], plate_tokens: {}, settings: { stagger_s: 30, quiet_hours: null },
@@ -89,11 +99,14 @@ const SHIM = `(function(){
             var a = JSON.parse(m.slice(23));
             setTimeout(function() {
                 if (window.__sheetMode === 'hold') return;
+                // PR 11: a U1 is asked again with the picked toolheads. 'misfit': toolhead 1 has the wrong nozzle.
+                var head = a.mapping === '0:1' ? 't1' : 't0', bad = window.__sheetMode === 'misfit' && head === 't0';
                 window.__worklistSheet({ id: a.id, ok: true, printer: a.printer, sheet: {
-                    mapping_kind: 'toolheads', can_send: window.__sheetMode !== 'cannot',
+                    mapping_kind: 'toolheads', can_send: window.__sheetMode !== 'cannot' && !bad,
                     targets: [{ id: 't0', label: 'Toolhead 1', type: 'PLA', wire: '0', ready: true },
                               { id: 't1', label: 'Toolhead 2', type: 'PLA', wire: '1', ready: true }],
-                    filaments: [{ index: 0, type: 'PLA<img src=x onerror="window.__xss=1">', colour: '#ff0000', target: 't0' }],
+                    filaments: [{ index: 0, type: 'PLA<img src=x onerror="window.__xss=1">', colour: '#ff0000', target: head,
+                                 problems: bad ? ['toolhead 1 has a 0.4 mm nozzle'] : [] }],
                     warnings: window.__sheetMode === 'cannot' ? ['Toolhead 2 is empty.'] : [] } });
             }, 20);
         }
@@ -188,7 +201,13 @@ async function main() {
         // A redraw now must not take the sheet away.
         await js(`window.__list = JSON.parse(JSON.stringify(window.__list)); window.__list.rev = 8; window.__worklist({ ok: true, list: window.__list, printers: window.__printers }); 1`);
         check('a list read while the sheet is open does not close it', await js(`document.getElementById('start').open`));
+        n = (await js('window.__sent')).length;
         await js(`(function(){ var sel = document.querySelector('#start-sheet select'); sel.value = 't1'; sel.dispatchEvent(new Event('change')); return 1; })()`);
+        check('Start is off while a picked toolhead is checked', await js(`document.getElementById('start-go').disabled`));
+        await sleep(200);
+        const again = (await sentSince(n)).find(m => m.indexOf('worklist_start_preview:') === 0);
+        check('a picked toolhead is checked with the printer (mapping 0:1)', !!again && JSON.parse(again.slice(23)).mapping === '0:1', again);
+        check('... and Start is on again, the pick kept', await js(`!document.getElementById('start-go').disabled && document.querySelector('#start-sheet select').value === 't1'`));
         n = (await js('window.__sent')).length;
         await js(`document.getElementById('start-go').click(), 1`);
         await sleep(200);
@@ -214,6 +233,22 @@ async function main() {
         await js(`document.getElementById('start-cancel').click(), 1`);
         check('Cancel closes it', !(await js(`document.getElementById('start').open`)));
 
+        // ---- PR 11: toolheads chosen when the job was queued, and picking another one ----
+        await js(`window.__sheetMode = 'misfit', 1`);
+        await click('j-fix', 'Start');
+        await sleep(300);
+        check('the sheet says the toolheads were chosen when the job was queued', (await js(`document.getElementById('start-msg').textContent`)).indexOf('as chosen when the job was queued') >= 0);
+        await js(`document.getElementById('start-plate').click(), 1`);
+        check('a toolhead with the wrong nozzle keeps Start off and says so', await js(`document.getElementById('start-go').disabled && document.getElementById('start-sheet').textContent.indexOf('0.4 mm nozzle') >= 0`));
+        await js(`(function(){ var sel = document.querySelector('#start-sheet select'); sel.value = ''; sel.dispatchEvent(new Event('change')); return 1; })()`);
+        await sleep(100);
+        check('a filament without a toolhead keeps Start off', (await js(`document.getElementById('start-go').disabled`)) && (await js(`document.getElementById('start-msg').textContent`)).indexOf('needs a toolhead') >= 0);
+        await js(`(function(){ var sel = document.querySelector('#start-sheet select'); sel.value = 't1'; sel.dispatchEvent(new Event('change')); return 1; })()`);
+        await sleep(300);
+        check('picking one that fits puts Start on', await js(`!document.getElementById('start-go').disabled`));
+        await js(`document.getElementById('start-cancel').click(), 1`);
+        await js(`window.__sheetMode = 'ok', 1`);
+
         // ---- PR 6: compatibility ----
         const noz = await buttons('j-noz');
         check('a nozzle mismatch dims Start', !!noz && noz.some(b => b.t.indexOf('Start') === 0 && b.d), JSON.stringify(noz));
@@ -237,6 +272,36 @@ async function main() {
         await sleep(200);
         const pst = (await sentSince(n)).find(m => m.indexOf('worklist_start:') === 0);
         check('... and starts there, naming the printer', !!pst && JSON.parse(pst.slice(15)).printer === 'sm:U1-GATE2', pst);
+
+        // ---- a printer known only through the account ----
+        const shot = async name => {
+            if (!process.env.SHOT_DIR) return;
+            const r = await S('Page.captureScreenshot', { format: 'png' });
+            fs.writeFileSync(path.join(process.env.SHOT_DIR, name), Buffer.from(r.result.data, 'base64'));
+        };
+        const ac = await buttons('j-acct');
+        check('an account-only printer is named, not "not set up"', (await js(`document.querySelector('[data-job="j-acct"]').textContent`)).indexOf(ACCT_TEXT) >= 0);
+        check('... Start is dimmed and Enter address is offered', !!ac && ac.some(b => b.t.indexOf('Start') === 0 && b.d) && ac.some(b => b.t.indexOf('Enter address') === 0 && !b.d), JSON.stringify(ac));
+        const no = await buttons('j-none');
+        check('nothing known: no address button', !!no && !no.some(b => b.t.indexOf('Enter address') === 0), JSON.stringify(no));
+        await js(`document.querySelector('[data-job="j-acct"]').scrollIntoView({ block: 'center' }), 1`);
+        await shot('worklist_account_only.png');
+        n = (await js('window.__sent')).length;
+        await click('j-acct', 'Enter address');
+        check('Enter address opens its dialog, Add printer off', await js(`document.getElementById('addrdlg').open && document.getElementById('addr-go').disabled`));
+        const typeAddr = v => js(`(function(){ document.getElementById('addr-in').value = ${JSON.stringify(v)}; return 1; })()`);
+        await typeAddr('http://192.0.2.10/');
+        await js(`document.getElementById('addr-in').oninput(), document.getElementById('addr-go').click(), 1`);
+        check('... something that is no address is not sent', !(await sentSince(n)).some(m => m.indexOf('worklist_add_address:') === 0));
+        await typeAddr(' 192.0.2.10 ');
+        await js(`document.getElementById('addr-go').click(), document.getElementById('addr-go').click(), 1`);
+        let am = (await sentSince(n)).filter(m => m.indexOf('worklist_add_address:') === 0);
+        check('... an address is sent once', am.length === 1 && JSON.parse(am[0].slice(21)).address === '192.0.2.10', JSON.stringify(am));
+        await js(`window.__worklistDone({ action: 'address', ok: false, error: 'no Snapmaker answered at 192.0.2.10' }), 1`);
+        check('... a refusal stays in the dialog', await js(`document.getElementById('addrdlg').open && document.getElementById('addr-msg').textContent.indexOf('no Snapmaker answered') === 0 && !document.getElementById('addr-go').disabled`));
+        await shot('worklist_enter_address.png');
+        await js(`window.__worklistDone({ action: 'address', ok: true, message: 'Added Workshop U1.' }), 1`);
+        check('... success closes it and says so', await js(`!document.getElementById('addrdlg').open && document.getElementById('result-text').textContent === 'Added Workshop U1.'`));
 
         // ---- row actions ----
         n = (await js('window.__sent')).length;

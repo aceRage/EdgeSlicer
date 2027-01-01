@@ -536,6 +536,66 @@ TEST_CASE("work list compat: an \"Any <model>\" pool resolves to a free, compati
     CHECK(pj["block"] == "no_printer_of_model");
 }
 
+TEST_CASE("work list compat: a pool whose printer is known only through the account says so", "[WorkList]")
+{
+    Document d;
+    // The Device tab's connection through the Snapmaker account, as RemoteSend::list_hosts writes it.
+    const json account = { { "id", "connect" }, { "kind", "connect" }, { "name", "Workshop U1" }, { "model", "Snapmaker U1" },
+                           { "model_key", "Snapmaker U1" }, { "via", "cloud" }, { "lan_id", "sm:U1-0001" }, { "online", true },
+                           { "can_upload", true }, { "can_print", true } };
+    const std::string nothing = "No Snapmaker U1 is set up on this PC.";
+
+    SECTION("nothing known")
+    {
+        const Pool pool = resolve_pool(pool_job(), json::array(), d, NOW);
+        CHECK(pool.state == "none");
+        CHECK(pool.text == nothing);
+        CHECK_FALSE(pool.needs_address);
+        CHECK(pool_json(pool)["needs_address"] == false);
+    }
+    SECTION("only the account knows it")
+    {
+        const Pool pool = resolve_pool(pool_job(), json::array({ account }), d, NOW);
+        CHECK(pool.state == "none");
+        CHECK(pool.block == Block::NoPrinterOfModel);
+        CHECK(pool.printer.empty());
+        CHECK(pool.candidates.empty()); // "connect" is never a target
+        CHECK(pool.text == "Workshop U1 is connected only through the Snapmaker account. The Work List needs its address on your network.");
+        CHECK(pool.needs_address);
+        CHECK(pool_json(pool)["needs_address"] == true);
+    }
+    SECTION("the account and a LAN card: the card is the printer")
+    {
+        const Pool pool = resolve_pool(pool_job(), json::array({ account, u1_row("sm:U1-0001") }), d, NOW);
+        CHECK(pool.state == "ok");
+        CHECK(pool.printer == "sm:U1-0001");
+        CHECK(pool.candidates.size() == 1);
+        CHECK_FALSE(pool.needs_address);
+    }
+    SECTION("a LAN card only")
+    {
+        const Pool pool = resolve_pool(pool_job(), json::array({ u1_row("sm:U1-0001") }), d, NOW);
+        CHECK(pool.printer == "sm:U1-0001");
+        CHECK_FALSE(pool.needs_address);
+    }
+    SECTION("another model is connected through the account")
+    {
+        json other         = account;
+        other["model"]     = "Snapmaker J1";
+        other["model_key"] = "Snapmaker J1";
+        const Pool pool    = resolve_pool(pool_job(), json::array({ other }), d, NOW);
+        CHECK(pool.text == nothing);
+        CHECK_FALSE(pool.needs_address);
+    }
+    SECTION("connected on this network, without a card yet")
+    {
+        json lan   = account;
+        lan["via"] = "lan";
+        CHECK(resolve_pool(pool_job(), json::array({ lan }), d, NOW).text ==
+              "Workshop U1 is connected on the Device tab. The Work List needs its address on your network.");
+    }
+}
+
 TEST_CASE("work list compat: the store's list and Start", "[WorkList]")
 {
     TempDir           t;

@@ -574,6 +574,21 @@ static std::string wlc_short(Block b)
 
 static bool wlc_compat_block(Block b) { return b == Block::ModelMismatch || b == Block::NozzleMismatch || b == Block::FilamentMismatch; }
 
+// The Device tab's connection (the "connect" row) to a printer of this model that has no card of its own:
+// through the Snapmaker account the row carries no address the Work List could send to. "" = none.
+static std::string wlc_connected_without_address(const json& rows, const std::string& model)
+{
+    if (!rows.is_array()) return std::string();
+    for (const json& row : rows) {
+        if (!row.is_object() || wlc_str(row, "id") != "connect" || !model_matches(model, printer_from_row(row, 0).model)) continue;
+        const std::string name = wlc_str(row, "alias").empty() ? wlc_str(row, "name") : wlc_str(row, "alias");
+        return (name.empty() ? "A " + model : name) +
+               (wlc_str(row, "via") == "cloud" ? " is connected only through the Snapmaker account." : " is connected on the Device tab.") +
+               " The Work List needs its address on your network.";
+    }
+    return std::string();
+}
+
 Pool resolve_pool(const Job& j, const json& rows, const Document& d, Time now)
 {
     Pool pool;
@@ -608,6 +623,9 @@ Pool resolve_pool(const Job& j, const json& rows, const Document& d, Time now)
     if (pool.candidates.empty()) {
         pool.block = Block::NoPrinterOfModel;
         pool.state = "none";
+        pool.text  = wlc_connected_without_address(rows, model);
+        pool.needs_address = !pool.text.empty();
+        if (pool.needs_address) return pool;
         pool.text  = "No " + (model.empty() ? std::string("printer of this model") : model) + " is set up on this PC.";
         return pool;
     }
@@ -639,7 +657,8 @@ json pool_json(const Pool& p)
     for (const Candidate& x : p.candidates)
         c.push_back({ { "id", x.id }, { "name", x.name }, { "eligible", x.eligible }, { "reason", block_name(x.reason) }, { "text", x.text },
                       { "compat", report_json(x.report) } });
-    return { { "pool", true }, { "state", p.state }, { "printer", p.printer }, { "block", block_name(p.block) }, { "text", p.text }, { "candidates", c } };
+    return { { "pool", true }, { "state", p.state }, { "printer", p.printer }, { "block", block_name(p.block) }, { "text", p.text }, { "candidates", c },
+             { "needs_address", p.needs_address } };
 }
 
 void annotate_list(json& list, const Document& d, const json& rows, Time now)
