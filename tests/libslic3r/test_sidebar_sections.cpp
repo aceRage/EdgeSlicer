@@ -101,7 +101,18 @@ Drop joins(size_t into, size_t index)
     return drop;
 }
 
-Drop docks(Side side, size_t outside) { return {Drop::Kind::Column, side, outside}; }
+Drop docks(Side side, size_t outside, bool bottom = false)
+{
+    Drop drop{Drop::Kind::Column, side, outside};
+    drop.bottom = bottom;
+    return drop;
+}
+
+Placement at_bottom(Placement place)
+{
+    place.bottom = true;
+    return place;
+}
 
 // A main window of 2000 x 1000 at (100, 50). Sections are 100 (Printer) and 200 high, the Process section takes the rest; a
 // column has a grip of 10.
@@ -147,7 +158,8 @@ namespace SidebarSections {
 std::ostream &operator<<(std::ostream &os, const Drop &d)
 {
     static const char *const kinds[] = {"none", "window", "column", "join"};
-    return os << kinds[size_t(d.kind)] << " side " << size_t(d.side) << " outside " << d.outside << " into " << d.into << " index " << d.index;
+    return os << kinds[size_t(d.kind)] << " side " << size_t(d.side) << " outside " << d.outside << " into " << d.into << " index " << d.index
+              << (d.bottom ? " bottom" : "");
 }
 } // namespace SidebarSections
 } // namespace Slic3r
@@ -723,7 +735,7 @@ TEST_CASE("A docked column without the Process section is as high as its section
         // Between the two, at the edge of the view below them, and over the free view.
         CHECK(drop_at(a, places, {0, {}}, 1590, 60, true, scene) == docks(Side::Right, 1));
         CHECK(drop_at(a, places, {0, {}}, 1196, 60, true, scene) == docks(Side::Right, 2));
-        CHECK(drop_at(a, places, {0, {}}, 1590, 700, true, scene) == docks(Side::Right, 1));
+        CHECK(drop_at(a, places, {0, {}}, 1590, 700, true, scene) == docks(Side::Right, 1, true));
         CHECK(drop_at(a, places, {0, {}}, 1400, 700, true, scene) == Drop{Drop::Kind::Window});
         CHECK(drop_at(a, places, {0, {}}, 1400, 250, true, scene) == joins(1, 1));
         CHECK(drop_hint(a, places, {0, {}}, docks(Side::Right, 1), window, scene) == Rect{1295, 50, 300, 112});
@@ -769,21 +781,212 @@ TEST_CASE("Compact columns wider than the view share it", "[SidebarSections]")
     CHECK(compact_rects(a, places, {0, 0, 0, 0}, scene)[1].w == 0);
 }
 
+TEST_CASE("Compact columns get narrower down to what their sections need, and below that only when they must", "[SidebarSections]")
+{
+    const Arrangement a = arranged({Process}, {Printer}, {Filaments});
+    Placements        places;
+    places[1] = docked(Side::Left, 1, 0, 400);
+    places[2] = docked(Side::Right, 1, 0, 300);
+    Scene scene;
+    scene.heights    = {100, 50, 0};
+    scene.min_widths = {200, 260, 280};
+    CHECK(min_width(a, 0, scene.min_widths) == 280);
+    CHECK(min_width(arranged({Filaments, Printer}, {Process}), 0, scene.min_widths) == 260);
+    const auto widths = [&](int view_w) {
+        const std::array<Rect, COUNT> rects = compact_rects(a, places, {0, 0, view_w, 600}, scene);
+        return std::array<int, 2>{rects[1].w, rects[2].w};
+    };
+    CHECK(widths(700) == std::array<int, 2>{400, 300});
+    CHECK(widths(580) == std::array<int, 2>{300, 280});
+    CHECK(widths(460) == std::array<int, 2>{200, 260});
+    CHECK(widths(230) == std::array<int, 2>{100, 130});
+}
+
+TEST_CASE("A compact column is at the top or at the bottom of its side", "[SidebarSections]")
+{
+    Arrangement a = arranged({Process}, {Printer}, {Filaments});
+    Placements  places;
+    places[0] = docked(Side::Left, 1, 0, 400);
+    places[1] = docked(Side::Right, 1, 0, 300);
+    places[2] = at_bottom(docked(Side::Right, 2, 0, 350));
+    const Rect window{900, 500, 420, 240};
+    Scene      scene = scene_of(a, places, true);
+
+    SECTION("Two at the two ends lie above each other")
+    {
+        CHECK(scene.columns[1] == Rect{1800, 50, 300, 112});
+        CHECK(scene.columns[2] == Rect{1750, 838, 350, 212});
+        // At the same end they stand side by side.
+        places[1].bottom = true;
+        CHECK(column_rects(a, places, scene)[2] == Rect{1750, 838, 350, 212});
+        CHECK(column_rects(a, places, scene)[1] == Rect{1445, 938, 300, 112});
+    }
+    SECTION("Not high enough for both")
+    {
+        CHECK(compact_rects(a, places, {0, 0, 800, 305}, scene)[1] == Rect{500, 0, 300, 112});
+        CHECK(compact_rects(a, places, {0, 0, 800, 305}, scene)[2] == Rect{450, 117, 350, 188});
+        CHECK(compact_rects(a, places, {0, 0, 800, 105}, scene)[1] == Rect{500, 0, 300, 50});
+        CHECK(compact_rects(a, places, {0, 0, 800, 105}, scene)[2] == Rect{450, 55, 350, 50});
+        CHECK(compact_rects(a, places, {0, 0, 325, 600}, scene)[1].w == 300);
+        CHECK(compact_rects(a, places, {0, 0, 325, 600}, scene)[2].w == 320);
+    }
+    SECTION("Dragged to the edge of the view: where the pointer is, or the end that is free")
+    {
+        places[1] = in_window(window);
+        places[2] = in_window({600, 300, 420, 240});
+        scene     = scene_of(a, places, true);
+        CHECK(drop_at(a, places, {1, {}}, 2099, 549, true, scene) == docks(Side::Right, 0));
+        CHECK(drop_at(a, places, {1, {}}, 2099, 550, true, scene) == docks(Side::Right, 0, true));
+        CHECK(drop_at(a, places, {1, {}}, 510, 1000, true, scene) == docks(Side::Left, 1, true));
+        CHECK(drop_at(a, places, {1, {}}, 2099, 1000, false, scene) == Drop{Drop::Kind::Window});
+        // The Process section takes the whole side.
+        CHECK(drop_at(a, places, {0, {}}, 2099, 1000, true, scene) == docks(Side::Right, 0));
+        places[2] = docked(Side::Right, 1, 0, 350);
+        scene     = scene_of(a, places, true);
+        CHECK(drop_at(a, places, {1, {}}, 2099, 300, true, scene) == docks(Side::Right, 0, true));
+        places[2].bottom = true;
+        scene            = scene_of(a, places, true);
+        CHECK(drop_at(a, places, {1, {}}, 2099, 800, true, scene) == docks(Side::Right, 0));
+        // At its side: beside it.
+        CHECK(drop_at(a, places, {1, {}}, 1751, 900, true, scene) == docks(Side::Right, 1, true));
+        // Without compact columns there is no bottom.
+        scene.compact = false;
+        CHECK(drop_at(a, places, {1, {}}, 600, 1000, true, scene).bottom == false);
+    }
+    SECTION("Straight down and up again")
+    {
+        places[2] = in_window(window);
+        scene     = scene_of(a, places, true);
+        const Dragged printer{1, Printer};
+        CHECK(drop_at(a, places, printer, 1900, 937, true, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_at(a, places, printer, 1900, 938, true, scene) == docks(Side::Right, 0, true));
+        CHECK(drop_at(a, places, printer, 1900, 938, false, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_hint(a, places, printer, docks(Side::Right, 0, true), window, scene) == Rect{1800, 938, 300, 112});
+        CHECK(apply_drop(a, places, printer, docks(Side::Right, 0, true), window, true));
+        CHECK(places[1].bottom);
+        scene = scene_of(a, places, true);
+        CHECK(drop_at(a, places, printer, 1900, 161, true, scene) == docks(Side::Right, 0));
+    }
+    SECTION("In the menu")
+    {
+        CHECK(can_move(a, places, Printer, Move::Bottom));
+        CHECK_FALSE(can_move(a, places, Printer, Move::Top));
+        CHECK(can_move(a, places, Filaments, Move::Top));
+        CHECK_FALSE(can_move(a, places, Process, Move::Top));
+        CHECK_FALSE(can_move(a, places, Process, Move::Bottom));
+        CHECK(apply_move(a, places, Filaments, Move::Top));
+        CHECK_FALSE(places[2].bottom);
+        // A new column beside another compact one goes to the end that is free.
+        CHECK(apply_move(a, places, Printer, Move::LeftColumn));
+        CHECK_FALSE(places[1].bottom);
+        CHECK(apply_move(a, places, Printer, Move::RightColumn));
+        CHECK(places[1].bottom);
+    }
+    SECTION("With Process, and in a window, it is no longer at the bottom")
+    {
+        Placements joined = places;
+        Arrangement b     = a;
+        CHECK(apply_drop(b, joined, {0, {}}, joins(2, 0), window, true));
+        for (size_t i = 0; i < COUNT; ++i)
+            CHECK_FALSE(joined[i].bottom);
+        CHECK(apply_move(a, places, Filaments, Move::Window, window));
+        CHECK_FALSE(places[2].bottom);
+    }
+}
+
+TEST_CASE("The end of the view a column is at is saved", "[SidebarSections]")
+{
+    const Arrangement saved = arranged({Printer}, {Process}, {Filaments});
+    Placements        places;
+    places[0] = at_bottom(docked(Side::Right, 1, 0, 300));
+    places[1] = docked(Side::Left, 1, 0, 400);
+    places[2] = at_bottom(docked(Side::Left, 2, 0, 350));
+    Arrangement a;
+    Placements  loaded;
+    REQUIRE(load(save(saved, places), a, loaded));
+    CHECK(loaded[0].bottom);
+    CHECK(loaded[1] == places[1]);
+    CHECK(loaded[2] == places[2]);
+    // Written before there was a bottom.
+    const std::string old = R"({"version":1,"columns":[{"sections":["printer"]},{"sections":["process"],"side":"left","layer":1},)"
+                            R"({"sections":["filaments"],"side":"left","layer":2,"width":350}]})";
+    REQUIRE(load(old, a, loaded));
+    for (size_t i = 0; i < COUNT; ++i)
+        CHECK_FALSE(loaded[i].bottom);
+    // Damaged, and on a column with Process.
+    REQUIRE(load(R"({"version":1,"columns":[{"sections":["printer"],"bottom":7},{"sections":["process"],"bottom":true}]})", a, loaded));
+    CHECK_FALSE(loaded[0].bottom);
+    CHECK_FALSE(loaded[1].bottom);
+}
+
+TEST_CASE("Compact columns never cover each other and stay in the view", "[SidebarSections]")
+{
+    const auto apart = [](const Rect &a, const Rect &b) {
+        return a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+    };
+    bool ok = true;
+    for (const Arrangement &a : {arranged({Process}, {Printer}, {Filaments}), arranged({Filaments}, {Process}, {Printer}),
+                                 arranged({Process}, {Filaments, Printer})})
+        for (int ends = 0; ends < 64; ++ends)
+            for (const int view_w : {120, 400, 700, 1500})
+                for (const int view_h : {90, 300, 320, 900}) {
+                    Placements places;
+                    for (size_t i = 0; i < COUNT; ++i) {
+                        places[i]        = docked(ends >> i & 1 ? Side::Right : Side::Left, int(i) + 1, 0, i == 1 ? 420 : 300);
+                        places[i].bottom = ends >> (i + 3) & 1;
+                    }
+                    separate(a, places);
+                    Scene scene;
+                    scene.sash       = 4;
+                    scene.frame      = 12;
+                    scene.heights    = {200, 180, 0};
+                    scene.min_widths = {180, 220, 280};
+                    const Rect                    view{10, 20, view_w, view_h};
+                    const std::array<Rect, COUNT> rects = compact_rects(a, places, view, scene);
+                    for (size_t i = 0; i < COUNT; ++i) {
+                        const Rect &r = rects[i];
+                        if (!is_compact(a, places, i)) {
+                            ok = ok && r == Rect{};
+                            continue;
+                        }
+                        ok = ok && r.w > 0 && r.h > 0 && r.x >= view.x && r.y >= view.y && r.x + r.w <= view.x + view.w && r.y + r.h <= view.y + view.h;
+                        for (size_t j = 0; j < i; ++j)
+                            ok = ok && (!is_compact(a, places, j) || apart(r, rects[j]));
+                    }
+                    // Columns that are never compact (Linux) do not know a bottom.
+                    scene.area          = view;
+                    Placements all_top = places;
+                    for (Placement &place : all_top)
+                        place.bottom = false;
+                    ok = ok && column_rects(a, places, scene) == column_rects(a, all_top, scene);
+                    INFO("ends " << ends << " view " << view_w << "x" << view_h);
+                    REQUIRE(ok);
+                }
+}
+
 TEST_CASE("The toolbars of the 3D view go below the compact columns when it is too narrow beside them", "[SidebarSections]")
 {
     using Sides = std::array<std::vector<Covered>, 2>;
-    const Sides none, left{{{{400, 200}}, {}}}, both{{{{400, 200}}, {{300, 50}}}}, two{{{{400, 200}, {800, 50}}, {}}}, high{{{{400, 500}}, {}}};
-    CHECK(toolbars_top(none, 1000, 600, 2000) == 0);
-    CHECK(toolbars_top(left, 1000, 600, 600) == 0);
-    CHECK(toolbars_top(left, 1000, 600, 601) == 200);
+    const Sides none, left{{{{400, 0, 200}}, {}}}, both{{{{400, 0, 200}}, {{300, 0, 50}}}}, two{{{{400, 0, 200}, {800, 0, 50}}, {}}},
+        high{{{{400, 0, 500}}, {}}};
+    CHECK(toolbars_top(none, 1000, 600, 40, 2000) == 0);
+    CHECK(toolbars_top(left, 1000, 600, 40, 600) == 0);
+    CHECK(toolbars_top(left, 1000, 600, 40, 601) == 200);
     // Hardly more room below: they stay.
-    CHECK(toolbars_top(left, 4000, 600, 5000) == 0);
-    CHECK(toolbars_top(both, 1000, 600, 300) == 0);
-    CHECK(toolbars_top(both, 1000, 600, 500) == 50);
-    CHECK(toolbars_top(both, 1000, 600, 700) == 200);
-    CHECK(toolbars_top(two, 800, 600, 400) == 50);
-    CHECK(toolbars_top(two, 800, 600, 700) == 200);
+    CHECK(toolbars_top(left, 4000, 600, 40, 5000) == 0);
+    CHECK(toolbars_top(both, 1000, 600, 40, 300) == 0);
+    CHECK(toolbars_top(both, 1000, 600, 40, 500) == 50);
+    CHECK(toolbars_top(both, 1000, 600, 40, 700) == 200);
+    CHECK(toolbars_top(two, 800, 600, 40, 400) == 50);
+    CHECK(toolbars_top(two, 800, 600, 40, 700) == 200);
     // Not near the lower edge.
-    CHECK(toolbars_top(high, 1000, 600, 900) == 0);
-    CHECK(toolbars_top(high, 1000, 750, 900) == 500);
+    CHECK(toolbars_top(high, 1000, 600, 40, 900) == 0);
+    CHECK(toolbars_top(high, 1000, 750, 40, 900) == 500);
+    // A column at the bottom takes no room from them, unless they reach down to it.
+    const Sides bottom{{{{400, 0, 200}, {300, 400, 600}}, {{500, 450, 600}}}};
+    CHECK(covered_width(bottom[0], 0, 1000) == 400);
+    CHECK(covered_width(bottom[0], 200, 400) == 0);
+    CHECK(covered_width(bottom[0], 200, 401) == 300);
+    CHECK(toolbars_top(bottom, 1000, 600, 40, 900) == 200);
+    CHECK(toolbars_top(bottom, 1000, 600, 40, 600) == 0);
 }

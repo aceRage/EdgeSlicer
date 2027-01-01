@@ -111,16 +111,18 @@ struct Placement
     int  layer{ 0 };
     int  row{ 0 };
     int  width{ 0 };  // docked; 0 = as shipped
+    bool bottom{ false }; // a compact column (is_compact()): at the lower end of the view, not at the upper one
     Rect window;      // floating, on the screen; no size = not known
     bool operator==(const Placement &o) const
     {
-        return floating == o.floating && side == o.side && layer == o.layer && row == o.row && width == o.width && window == o.window;
+        return floating == o.floating && side == o.side && layer == o.layer && row == o.row && width == o.width && bottom == o.bottom &&
+               window == o.window;
     }
 };
 using Placements = std::array<Placement, COUNT>;
 
 // Two columns docked in the same place would share it one above the other: the later one goes outside of every column.
-// A column without sections does not float.
+// A column without sections does not float, and only a compact one is at the bottom.
 void separate(const Arrangement &arrangement, Placements &places);
 
 // A docked column without the Process section is only as high as its sections: it lies over the edge of the 3D view, which goes on
@@ -131,9 +133,9 @@ bool is_compact(const Arrangement &arrangement, const Placements &places, size_t
 // None: every column floats.
 std::optional<size_t> main_column(const Arrangement &arrangement, const Placements &places);
 
-// What the menu of a section title does.
-enum class Move { Window, LeftColumn, RightColumn, Up, Down, Back };
-constexpr std::array<Move, 6> MOVES{ Move::Window, Move::LeftColumn, Move::RightColumn, Move::Up, Move::Down, Move::Back };
+// What the menu of a section title does. Top and Bottom are for compact columns.
+enum class Move { Window, LeftColumn, RightColumn, Top, Bottom, Up, Down, Back };
+constexpr std::array<Move, 8> MOVES{ Move::Window, Move::LeftColumn, Move::RightColumn, Move::Top, Move::Bottom, Move::Up, Move::Down, Move::Back };
 bool can_move(const Arrangement &arrangement, const Placements &places, Section section, Move move);
 // `window`: where the section's window opens (Move::Window). False: nothing to do.
 bool apply_move(Arrangement &arrangement, Placements &places, Section section, Move move, const Rect &window = {});
@@ -166,6 +168,7 @@ struct Scene
     int                     bar{ 0 };        // height of the bar that shows where a section goes in
     bool                    compact{ false }; // compact columns can be shown (is_compact()); else every column is full height
     std::array<int, COUNT>  heights{};        // by Section, as far as it needs them
+    std::array<int, COUNT>  min_widths{};     // by Section
     int                     frame{ 0 };       // what a compact column adds: its grip and its lower border
 };
 
@@ -182,9 +185,10 @@ struct Drop
     size_t outside{ 0 };
     size_t into{ 0 };
     size_t index{ 0 };
+    bool   bottom{ false }; // a compact column at the lower end of the view
     bool   operator==(const Drop &o) const
     {
-        return kind == o.kind && side == o.side && outside == o.outside && into == o.into && index == o.index;
+        return kind == o.kind && side == o.side && outside == o.outside && into == o.into && index == o.index && bottom == o.bottom;
     }
 };
 
@@ -193,18 +197,24 @@ struct Drop
 std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placements &places, Side side, bool compact);
 // Where the docked columns are: no size for the others. From `scene` the area, the usual width and what a compact column needs.
 std::array<Rect, COUNT> column_rects(const Arrangement &arrangement, const Placements &places, const Scene &scene);
+// As narrow as the sections of a column allow.
+int min_width(const Arrangement &arrangement, size_t column, const std::array<int, COUNT> &min_widths);
 // Only the compact ones, at the edges of `view`. Wider than the view together: all of them narrower, so that they fit beside
-// each other.
+// each other. Two at the two ends of one side lie above each other, and share the height when it is not enough for both.
 std::array<Rect, COUNT> compact_rects(const Arrangement &arrangement, const Placements &places, const Rect &view, const Scene &scene);
-// How far down in the view its toolbars start: at the top, beside the compact columns, or below some of them when less than
-// `enough` of the width is free there. `covered`: how far each compact column reaches in from the left or the right, and down.
-// Never in the lowest third of the view.
+// How far a compact column reaches into the view from the left or the right, and from where to where down.
 struct Covered
 {
-    int width{ 0 };
-    int height{ 0 };
+    int  width{ 0 };
+    int  top{ 0 };
+    int  bottom{ 0 };
+    bool operator==(const Covered &o) const { return width == o.width && top == o.top && bottom == o.bottom; }
 };
-int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int enough);
+// The most that the columns of a side cover between `from` and `to`.
+int covered_width(const std::vector<Covered> &side, int from, int to);
+// How far down in the view its toolbars, `height` high, start: at the top, beside the compact columns, or below some of them when
+// less than `enough` of the width is free there. Never in the lowest third of the view.
+int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int height, int enough);
 
 // What letting go at this place does. `may_dock` false: always a window (a key is held).
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene);
@@ -252,9 +262,10 @@ private:
     int   m_x{ 0 }, m_y{ 0 };
 };
 
-// AppConfig "sidebar_sections": the arrangement and the places of columns 1 and 2. Empty for the default one.
+// AppConfig "sidebar_sections": the arrangement and the places of columns 1 and 2; of column 0 only the end of the view it is at.
+// Empty for the default one.
 std::string save(const Arrangement &arrangement, const Placements &places);
-// False: nothing saved, damaged or from a later version; the default then. Column 0's place is left alone.
+// False: nothing saved, damaged or from a later version; the default then. The rest of column 0's place is left alone.
 bool load(const std::string &text, Arrangement &arrangement, Placements &places);
 
 // A wxAUI layout string ("layout2|name=...|dock_size(...)=...|") without the panes `names`, as versions that do not know them
