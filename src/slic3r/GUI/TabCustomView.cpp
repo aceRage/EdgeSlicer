@@ -7,9 +7,11 @@
 #include "CustomViewDialog.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "ParamsPanel.hpp"
 #include "Widgets/TabCtrl.hpp"
 #include "Widgets/TabWrap.hpp"
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/CustomView.hpp"
 
 #include <wx/menu.h>
@@ -130,12 +132,15 @@ bool Tab::custom_view_keeps_a_page(const CustomViewSets& sets) const
 }
 
 // The entries, those that fold, and "Customize view..." opening at `page` (not for settings without a Custom view).
+// `strip`: the sidebar, whose pages the menu also turns from tabs into icons and back.
 static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMenuEntry>& choices, const std::string& page,
-                             const std::vector<FoldMenuEntry>& folds = {})
+                             const std::vector<FoldMenuEntry>& folds = {}, const ParamsPanel* strip = nullptr)
 {
     const int  first      = wxID_HIGHEST + 1;
     const int  customize  = int(choices.size());
     const int  first_fold = customize + 1;
+    const int  tabs       = first_fold + int(folds.size());
+    const int  icons      = tabs + 1;
     const bool views      = tab.custom_view_kind() != CustomViewKind::None;
     wxMenu    menu;
     for (size_t i = 0; i < choices.size(); ++i) {
@@ -155,12 +160,25 @@ static bool choose_from_menu(Tab& tab, wxWindow* where, const std::vector<ViewMe
         menu.AppendSeparator();
     if (views)
         menu.Append(first + customize, _L("Customize view") + dots);
+    const bool icons_set = wxGetApp().app_config->get(SETTING_SETTINGS_PAGES) == OPTION_SETTINGS_PAGES_ICONS;
+    if (strip != nullptr) {
+        menu.AppendSeparator();
+        menu.AppendRadioItem(first + tabs, _L("Text tabs"));
+        menu.AppendRadioItem(first + icons, _L("Icons beside the sidebar"))->Enable(icons_set || strip->page_icons_fit());
+        menu.Check(first + (icons_set ? icons : tabs), true);
+    }
     const int picked = popup_menu_selection(where, menu) - first;
     // Later, as the changes below: the click came from a title of the page.
     if (picked >= first_fold && picked < first_fold + int(folds.size()))
         wxGetApp().CallAfter(folds[size_t(picked - first_fold)].fold);
     if (picked == customize)
         wxGetApp().CallAfter([&tab, page]() { show_custom_view_dialog(&tab, tab.custom_view_kind(), page); });
+    // Later: the strip the click came from is hidden.
+    if (strip != nullptr && (picked == tabs || picked == icons) && (picked == icons) != icons_set)
+        wxGetApp().CallAfter([to_icons = picked == icons]() {
+            if (ParamsPanel* params = wxGetApp().params_panel(); params != nullptr)
+                params->set_page_icons(to_icons);
+        });
     if (picked < 0 || picked >= int(choices.size()))
         return true;
     // Later: the change rebuilds the page the click came from.
@@ -219,6 +237,8 @@ bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
     if (custom_view_kind() == CustomViewKind::None)
         return false;
     const CustomViewSets* sets = custom_view_sets();
+    // The settings windows keep their tabs.
+    const ParamsPanel* strip = dynamic_cast<TabWrap*>(m_tabctrl) != nullptr ? wxGetApp().params_panel() : nullptr;
     std::vector<ViewMenuEntry> choices;
     const wxString      name = item >= 0 && item < int(m_tabctrl->GetCount()) ? m_tabctrl->GetItemText(item) : wxString();
     const auto          clicked = std::find_if(m_pages.begin(), m_pages.end(), [&](const PageShp& page) {
@@ -226,7 +246,7 @@ bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
     });
     const std::string clicked_key = clicked != m_pages.end() ? (*clicked)->view_key : std::string();
     if (sets == nullptr)
-        return choose_from_menu(*this, where, {}, clicked_key);
+        return choose_from_menu(*this, where, {}, clicked_key, {}, strip);
     if (clicked != m_pages.end()) {
         const std::string key = (*clicked)->view_key;
         if (!sets->page_hidden(key)) {
@@ -246,7 +266,7 @@ bool Tab::show_custom_view_page_menu(int item, wxWindow* where)
         if (const std::string key = page->view_key; sets->page_hidden(key) && listed.insert(key).second)
             choices.push_back({page_entry(false, translate_category(page->title(), m_type), key == extruder_page_view_key),
                                [key](CustomViewSets& s) { s.hide_page(key, false); }, {}});
-    return choose_from_menu(*this, where, choices, clicked_key);
+    return choose_from_menu(*this, where, choices, clicked_key, {}, strip);
 }
 
 void Tab::bind_custom_view_page_menu()
