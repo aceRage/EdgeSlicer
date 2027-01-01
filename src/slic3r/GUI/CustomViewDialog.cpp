@@ -319,8 +319,11 @@ wxString CustomViewTree::name_of(const Item& item) const
 
 wxString CustomViewTree::note_of(const Item& item) const
 {
-    if (item.on_frequent())
-        return wxString();
+    if (item.on_frequent()) { // "Outer wall" of what
+        Item section = own_row(item);
+        section.row  = -1;
+        return name_of(section);
+    }
     if (item.row >= 0)
         return m_names.pages.at(m_kind)[item.page].sections[item.section].changed[item.row] &&
                        m_editor.row_hidden_by_user(m_kind, item.page, item.section, item.row) ?
@@ -423,7 +426,7 @@ void CustomViewTree::OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const
     int            end  = rect.GetRight() - FromDIP(10);
     if (!note.empty()) {
         dc.SetFont(Label::Body_12);
-        dc.SetTextForeground(themed(item.row >= 0 ? "#009688" : "#6B6B6B"));
+        dc.SetTextForeground(themed(item.row >= 0 && !item.on_frequent() ? "#009688" : "#6B6B6B"));
         const wxSize extent = dc.GetTextExtent(note);
         end -= extent.x;
         dc.DrawText(note, end, rect.y + (rect.height - extent.y) / 2);
